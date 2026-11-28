@@ -39,6 +39,7 @@ val OrchJson = Json {
     ignoreUnknownKeys = true
     explicitNulls = false
     coerceInputValues = true
+    encodeDefaults = true
 }
 
 inline fun <T> runCatchingSuspend(block: () -> T): Result<T> = try {
