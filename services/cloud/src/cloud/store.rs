@@ -72,18 +72,14 @@ pub struct CloudSessionRecord {
     pub title: String,
     pub workspace_path: String,
     pub user_id: String,
-    pub repo_url: String,
     pub updated_at: i64,
-    pub next_seq: i64,
     pub context_tokens: i64,
     pub input_tokens: i64,
     pub output_tokens: i64,
     pub cached_tokens: i64,
     pub reasoning_tokens: i64,
     pub run_status: String,
-    pub run_id: String,
     pub run_heartbeat: i64,
-    pub cancel_requested: bool,
 }
 
 impl CloudSessionRecord {
