@@ -1437,19 +1437,16 @@ impl WorkspaceOps for CloudWorkspaceOps {
         };
 
         let mut args = vec![
-            "--no-heading".to_string(),
+            "-rnIE".to_string(),
             "--with-filename".to_string(),
-            "--line-number".to_string(),
-            "--ignore-case".to_string(),
-            "--hidden".to_string(),
             "--color=never".to_string(),
         ];
         for skipped in hconfig::SKIP_DIRS {
-            args.push("--glob".to_string());
-            args.push(format!("!{skipped}/**"));
+            args.push(format!("--exclude-dir={skipped}"));
         }
-        args.push("--".to_string());
+        args.push("-e".to_string());
         args.push(query.to_string());
+        args.push("--".to_string());
         args.push(search_target.to_string());
 
         let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -1458,7 +1455,7 @@ impl WorkspaceOps for CloudWorkspaceOps {
             .manager
             .run_oneshot(
                 &self.lease.conn,
-                "rg",
+                "grep",
                 &arg_refs,
                 Some(&self.repo_dir),
                 None,

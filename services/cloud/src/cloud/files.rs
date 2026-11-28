@@ -66,23 +66,12 @@ async fn list_files(
     query: Option<&str>,
     limit: usize,
 ) -> ApiResult<Vec<FileEntry>> {
-    let mut args = vec![
-        "--files".to_string(),
-        "--hidden".to_string(),
-        "--color=never".to_string(),
-    ];
-    for skipped in hconfig::SKIP_DIRS {
-        args.push("--glob".to_string());
-        args.push(format!("!{skipped}/**"));
-    }
-    args.push("--".to_string());
-    args.push(".".to_string());
-    let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let args = ["ls-files", "--cached", "--others", "--exclude-standard"];
     let (code, stdout, stderr) = lease
         .manager
-        .run_oneshot(&lease.conn, "rg", &arg_refs, Some(&cloud_ws.repo_dir), None, 30)
+        .run_oneshot(&lease.conn, "git", &args, Some(&cloud_ws.repo_dir), None, 30)
         .await?;
-    if code != 0 && code != 1 {
+    if code != 0 {
         return Err(ApiError::bad_gateway(format!(
             "workspace file index failed: {}",
             stderr.trim()
