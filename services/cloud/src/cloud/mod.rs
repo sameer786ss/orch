@@ -28,7 +28,7 @@ pub async fn owned_session(
     if !is_safe_session_id(session_id) {
         return Err(ApiError::bad_request("Invalid sessionId"));
     }
-    match state.firestore.get_session(session_id).await? {
+    match state.db.get_session(session_id).await? {
         Some(record) if record.user_id != user.id => {
             Err(ApiError::forbidden("session does not belong to user"))
         }

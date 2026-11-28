@@ -32,6 +32,14 @@ struct Page<T> {
 }
 
 #[derive(Deserialize)]
+struct AuthConfigItem {
+    id: String,
+    #[serde(default)]
+    is_disabled: bool,
+    toolkit: ToolkitRef,
+}
+
+#[derive(Deserialize)]
 struct ConnectedAccount {
     id: String,
     status: String,
@@ -195,20 +203,36 @@ async fn call<T: DeserializeOwned>(
         .map_err(|error| ApiError::unreachable(SERVICE, error))
 }
 
-fn toolkit_query(state: &ServerState, user_id: &str) -> Vec<(&'static str, String)> {
-    let mut query = vec![
-        ("user_ids", user_id.to_string()),
-        ("limit", PAGE_LIMIT.to_string()),
-    ];
-    query.extend(
-        state
-            .config
-            .composio
-            .auth_config_ids
-            .keys()
-            .map(|toolkit| ("toolkit_slugs", toolkit.clone())),
-    );
-    query
+async fn auth_config_map(state: &ServerState) -> ApiResult<Arc<HashMap<String, String>>> {
+    let state_bg = state.clone();
+    state
+        .connector_auth_configs_cache
+        .try_get_with((), async move {
+            let page: Page<AuthConfigItem> = call(
+                &state_bg,
+                Method::GET,
+                "/auth_configs",
+                &[("limit", PAGE_LIMIT.to_string())],
+                None,
+                LIST_TIMEOUT_SECS,
+            )
+            .await?;
+            let mut map = HashMap::with_capacity(page.items.len());
+            for item in page.items {
+                if item.is_disabled {
+                    continue;
+                }
+                let slug = item.toolkit.slug.trim().to_ascii_lowercase();
+                if !slug.is_empty() {
+                    map.entry(slug).or_insert(item.id);
+                }
+            }
+            Ok::<_, ApiError>(Arc::new(map))
+        })
+        .await
+        .map_err(|err| {
+            Arc::try_unwrap(err).unwrap_or_else(|e| ApiError::upstream(e.status.as_u16(), e.message()))
+        })
 }
 
 fn is_supported_slug(toolkits: &HashMap<String, String>, slug: &str) -> bool {
@@ -269,13 +293,8 @@ async fn catalog_entries(state: &ServerState) -> ApiResult<Vec<ConnectorCatalogE
     let cached = state
         .connector_catalog_cache
         .try_get_with((), async move {
-            let slugs: Vec<String> = state_bg
-                .config
-                .composio
-                .auth_config_ids
-                .keys()
-                .map(|s| s.to_ascii_lowercase())
-                .collect();
+            let auth_configs = auth_config_map(&state_bg).await?;
+            let slugs: Vec<String> = auth_configs.keys().cloned().collect();
             let mut entries =
                 try_join_all(slugs.iter().map(|slug| load_toolkit_entry(&state_bg, slug))).await?;
             entries.sort_by(|a, b| a.name.cmp(&b.name));
@@ -294,13 +313,16 @@ async fn fetch_active_accounts(
     state: &ServerState,
     user_id: &str,
 ) -> ApiResult<Vec<ConnectedAccount>> {
-    let mut query = toolkit_query(state, user_id);
-    query.push(("statuses", "ACTIVE".to_string()));
+    let auth_configs = auth_config_map(state).await?;
     let page: Page<ConnectedAccount> = call(
         state,
         Method::GET,
         "/connected_accounts",
-        &query,
+        &[
+            ("user_ids", user_id.to_string()),
+            ("limit", PAGE_LIMIT.to_string()),
+            ("statuses", "ACTIVE".to_string()),
+        ],
         None,
         LIST_TIMEOUT_SECS,
     )
@@ -308,7 +330,10 @@ async fn fetch_active_accounts(
     Ok(page
         .items
         .into_iter()
-        .filter(|account| !account.is_disabled)
+        .filter(|account| {
+            !account.is_disabled
+                && auth_configs.contains_key(&account.toolkit.slug.to_ascii_lowercase())
+        })
         .collect())
 }
 
@@ -354,13 +379,13 @@ pub async fn connect(
     Extension(user): Extension<VerifiedUser>,
     ApiJson(request): ApiJson<ConnectRequest>,
 ) -> ApiResult<Json<Value>> {
-    let composio = &state.config.composio;
+    let auth_configs = auth_config_map(&state).await?;
     let toolkit = request.toolkit.trim().to_ascii_lowercase();
-    let auth_config_id = composio
-        .auth_config_ids
+    let auth_config_id = auth_configs
         .get(&toolkit)
         .ok_or_else(|| ApiError::bad_request("Unknown connector").with_code("UNKNOWN_CONNECTOR"))?;
-    let callback_url = callback_url_for_platform(&composio.callback_url, request.platform.as_deref());
+    let callback_url =
+        callback_url_for_platform(&state.config.composio.callback_url, request.platform.as_deref());
     let link: Link = call(
         &state,
         Method::POST,
@@ -393,7 +418,10 @@ pub async fn disconnect(
         &state,
         Method::GET,
         "/connected_accounts",
-        &toolkit_query(&state, &user.id),
+        &[
+            ("user_ids", user.id.clone()),
+            ("limit", PAGE_LIMIT.to_string()),
+        ],
         None,
         LIST_TIMEOUT_SECS,
     )
@@ -420,8 +448,9 @@ pub struct ToolsQuery {
 }
 
 async fn fetch_toolkit_tools(state: &ServerState, toolkit: &str) -> ApiResult<Vec<Tool>> {
+    let auth_configs = auth_config_map(state).await?;
     let key = toolkit.trim().to_ascii_lowercase();
-    if !state.config.composio.auth_config_ids.contains_key(&key) {
+    if !auth_configs.contains_key(&key) {
         return Err(ApiError::bad_request("Unknown connector").with_code("UNKNOWN_CONNECTOR"));
     }
     let page: Page<Tool> = call(
@@ -471,7 +500,8 @@ async fn execute_tool(
     version: &str,
     arguments: Value,
 ) -> ApiResult<ExecuteResult> {
-    if !is_supported_slug(&state.config.composio.auth_config_ids, slug) {
+    let auth_configs = auth_config_map(state).await?;
+    if !is_supported_slug(&auth_configs, slug) {
         return Err(ApiError::bad_request("Unsupported tool").with_code("BAD_SLUG"));
     }
     if version.is_empty() {

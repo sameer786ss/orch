@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::cloud::owned_session;
-use crate::cloud::store::{CloudSessionStore, StorageClient};
+use crate::cloud::store::CloudSessionStore;
 use crate::cloud::workspace;
 use crate::shared::auth::VerifiedUser;
 use crate::shared::config::{self, CLOUD_WORKSPACE_PREFIX};
@@ -40,7 +40,7 @@ pub async fn list(
         None => None,
     };
     let sessions = state
-        .firestore
+        .db
         .list_sessions(&user.id, canonical.as_deref())
         .await?;
     Ok(Json(sessions))
@@ -57,11 +57,8 @@ pub async fn history(
         .unwrap_or(config::DEFAULT_HISTORY_LIMIT)
         .clamp(1, config::MAX_HISTORY_LIMIT);
     let store = CloudSessionStore::new(
-        state.firestore.clone(),
-        state.http.clone(),
-        &state.config.gcs_bucket,
-        &session_id,
-        1,
+        state.db.clone(),
+        state.storage.for_session(&session_id),
     );
     let (record, page) = tokio::try_join!(
         owned_session(&state, &session_id, &user),
@@ -91,15 +88,14 @@ pub async fn purge_session(state: &ServerState, session_id: &str) -> ApiResult<(
         }
     }
 
-    let storage = StorageClient::new(
-        state.http.clone(),
-        state.firestore.auth_provider(),
-        &state.config.gcs_bucket,
-        session_id,
-    );
-    storage.delete_prefix().await.map_err(ApiError::internal)?;
     state
-        .firestore
+        .storage
+        .for_session(session_id)
+        .delete_prefix()
+        .await
+        .map_err(ApiError::internal)?;
+    state
+        .db
         .delete_session_and_entries(session_id)
         .await?;
     Ok(())
@@ -111,23 +107,20 @@ pub async fn delete(
     ApiPath(session_id): ApiPath<String>,
 ) -> ApiResult<Json<Value>> {
     let record = owned_session(&state, &session_id, &user).await?;
+    if let Some((_, run)) = state.active_runs.remove(&session_id) {
+        run.cancel.cancel();
+    }
     if record.is_some() {
-        if let Some((_, run)) = state.active_runs.remove(&session_id) {
-            run.cancel.cancel();
-        }
         state
-            .firestore
-            .delete_document(&format!("orch_cloud_sessions/{session_id}"))
+            .db
+            .delete_session_and_entries(&session_id)
             .await?;
-        let state_bg = state.clone();
-        let sid = session_id.clone();
+        let storage = state.storage.for_session(session_id.clone());
         tokio::spawn(async move {
-            if let Err(error) = purge_session(&state_bg, &sid).await {
-                tracing::warn!(session = %sid, ?error, "background session cleanup failed");
+            if let Err(error) = storage.delete_prefix().await {
+                tracing::warn!(session = %session_id, %error, "background R2 session cleanup failed");
             }
         });
-    } else if let Some((_, run)) = state.active_runs.remove(&session_id) {
-        run.cancel.cancel();
     }
     Ok(Json(json!({ "ok": true })))
 }

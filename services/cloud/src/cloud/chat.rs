@@ -107,7 +107,7 @@ pub async fn cancel(
     if let Some(run) = live {
         run.cancel.cancel();
     } else if record.is_running(now_ms()) {
-        state.firestore.request_cancel(&request.session_id).await?;
+        state.db.request_cancel(&request.session_id).await?;
     }
     Ok(Json(json!({ "ok": true })))
 }
@@ -131,7 +131,7 @@ pub async fn resume(
         return Ok(sse_response(runs::spawn_subscriber(run, last_event_id)));
     }
     Ok(sse_response(runs::spawn_tail(
-        state.firestore.clone(),
+        state.db.clone(),
         query.session_id,
     )))
 }
@@ -242,7 +242,7 @@ fn spawn_heartbeat(state: ServerState, session_id: String, run: Arc<LiveRun>) {
             tokio::select! {
                 _ = run.cancel.cancelled() => return,
                 _ = ticker.tick() => {
-                    match state.firestore.heartbeat(&session_id, &run.run_id).await {
+                    match state.db.heartbeat(&session_id, &run.run_id).await {
                         Ok(Beat::Gone) => {
                             run.cancel.cancel();
                             return;
@@ -273,7 +273,7 @@ fn spawn_title(state: ServerState, session_id: String, prompt: String) {
             return;
         }
         let clipped = orchharness::util::truncate_chars(trimmed, 120).to_string();
-        if let Err(error) = state.firestore.set_session_title(&session_id, &clipped).await {
+        if let Err(error) = state.db.set_session_title(&session_id, &clipped).await {
             tracing::warn!(session = %session_id, %error, "failed to store session title");
         }
     });
@@ -321,7 +321,6 @@ pub async fn stream(
     let outcome = start_turn(
         &state,
         request,
-        existing,
         &user,
         &workspace,
         &model,
@@ -341,7 +340,6 @@ pub async fn stream(
 async fn start_turn(
     state: &ServerState,
     request: CloudChatStreamReq,
-    existing: Option<CloudSessionRecord>,
     user: &VerifiedUser,
     workspace: &CloudWorkspace,
     model: &ModelInfo,
@@ -349,10 +347,9 @@ async fn start_turn(
     run: &Arc<LiveRun>,
 ) -> ApiResult<Response> {
     let (record, created) = state
-        .firestore
+        .db
         .ensure_session(
             &request.session_id,
-            existing,
             &workspace.uri,
             &user.id,
             &workspace.repo_url,
@@ -375,7 +372,7 @@ async fn start_turn(
     if outcome.is_err()
         && created
         && let Err(error) = state
-            .firestore
+            .db
             .delete_session_and_entries(&session_id)
             .await
     {
@@ -454,11 +451,8 @@ async fn launch(
     };
 
     let store: Arc<dyn SessionStore> = Arc::new(CloudSessionStore::new(
-        state.firestore.clone(),
-        state.http.clone(),
-        &state.config.gcs_bucket,
-        &request.session_id,
-        record.next_seq,
+        state.db.clone(),
+        state.storage.for_session(&request.session_id),
     ));
     let summarizer: Arc<dyn SummarizerBackend> = Arc::new(InProcessSummarizerBackend {
         state: state.clone(),
@@ -480,8 +474,8 @@ async fn launch(
     .map_err(|e| ApiError::internal(e.to_string()))?;
 
     match state
-        .firestore
-        .acquire_run(&request.session_id, &run.run_id, Some(record))
+        .db
+        .acquire_run(&request.session_id, &run.run_id)
         .await?
     {
         Acquire::Acquired => {}
@@ -584,7 +578,7 @@ async fn launch(
         run_bg.finish();
 
         if let Err(error) = state_bg
-            .firestore
+            .db
             .release_run(&session_id_bg, &run_bg.run_id)
             .await
         {

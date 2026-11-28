@@ -37,10 +37,10 @@ Every user gets $20 per calendar month, resetting on the 1st (UTC). Usage is cou
 | `GET /cloud/projects` | Saved cloud projects `[{id, name, workspace, repoUrl, repoDir, githubAccountId, accountLogin, isPrivate, accountConnected, updatedAt}]`. |
 | `POST /cloud/projects` `{repoUrl, accountId}` | Add/open an existing GitHub repository as a cloud project. |
 | `POST /cloud/projects/create` `{accountId, name, description?, private}` | Create a new GitHub repository (`auto_init: true`) and open it as a cloud project. |
-| `DELETE /cloud/projects/{id}` | Destroy the project's E2B sandbox, delete all its cloud sessions and GCS artifacts, and remove the project. |
+| `DELETE /cloud/projects/{id}` | Destroy the project's E2B sandbox, delete all its cloud sessions and R2 artifacts, and remove the project. |
 | `GET /cloud/sessions?workspace=` | Sessions, newest first. Each has `running: true` while a run is active. |
 | `GET /cloud/sessions/{id}/history?limit&before` | Saved `ChatEvent` entries, oldest first. `before` is a `seq` cursor. |
-| `DELETE /cloud/sessions/{id}` | Stop the run and delete the session GCS prefix and Firestore entries. |
+| `DELETE /cloud/sessions/{id}` | Stop the run and delete the session R2 prefix and PostgreSQL entries. |
 | `POST /cloud/chat/stream` | Send a message. Returns an SSE stream. |
 | `GET /cloud/chat/resume?sessionId=&lastEventId=` | Rejoin a run. Returns an SSE stream. |
 | `POST /cloud/chat/cancel` `{sessionId}` | Stop the run. Works from any device. |

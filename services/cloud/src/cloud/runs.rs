@@ -7,7 +7,7 @@ use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::shared::config;
-use crate::shared::firestore::FirestoreClient;
+use crate::shared::db::Database;
 use crate::shared::sse::KEEP_ALIVE_BLOCK;
 use crate::shared::util::now_ms;
 
@@ -169,14 +169,14 @@ async fn emit_error(tx: &mpsc::Sender<String>, message: &str, code: &str) {
     let _ = tx.send(ChatEvent::error_with_code(message, code).to_sse_block()).await;
 }
 
-async fn tail(firestore: &FirestoreClient, session_id: &str, tx: &mpsc::Sender<String>) {
+async fn tail(db: &Database, session_id: &str, tx: &mpsc::Sender<String>) {
     if tx.send(ChatEvent::Resync.to_sse_block()).await.is_err() {
         return;
     }
 
     let mut failures = 0u32;
     loop {
-        let record = match firestore.get_session(session_id).await {
+        let record = match db.get_session(session_id).await {
             Ok(Some(rec)) => {
                 failures = 0;
                 rec
@@ -214,10 +214,10 @@ async fn tail(firestore: &FirestoreClient, session_id: &str, tx: &mpsc::Sender<S
     }
 }
 
-pub fn spawn_tail(firestore: FirestoreClient, session_id: String) -> mpsc::Receiver<String> {
+pub fn spawn_tail(db: Database, session_id: String) -> mpsc::Receiver<String> {
     let (tx, rx) = mpsc::channel(config::SUBSCRIBER_CHANNEL_CAPACITY);
     tokio::spawn(async move {
-        tail(&firestore, &session_id, &tx).await;
+        tail(&db, &session_id, &tx).await;
         let _ = tx.send(ChatEvent::Done.to_sse_block()).await;
     });
     rx

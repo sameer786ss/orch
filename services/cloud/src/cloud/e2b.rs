@@ -23,8 +23,8 @@ use crate::cloud::store::workspace_doc_id;
 use crate::cloud::workspace::CloudWorkspace;
 use crate::shared::config::{self, Config};
 use crate::shared::crypto;
+use crate::shared::db::Database;
 use crate::shared::error::{ApiError, ApiResult};
-use crate::shared::firestore::FirestoreClient;
 use crate::shared::util::now_ms;
 
 const E2B_SERVICE: &str = "E2B sandbox";
@@ -373,7 +373,7 @@ pub struct SandboxManager {
     config: Arc<Config>,
     http: reqwest::Client,
     streaming_http: reqwest::Client,
-    firestore: FirestoreClient,
+    db: Database,
     slots: Arc<DashMap<String, Arc<Mutex<ManagedSandbox>>>>,
     user_leases: Arc<DashMap<String, Arc<Semaphore>>>,
     global_leases: Arc<Semaphore>,
@@ -385,13 +385,13 @@ impl SandboxManager {
         config: Arc<Config>,
         http: reqwest::Client,
         streaming_http: reqwest::Client,
-        firestore: FirestoreClient,
+        db: Database,
     ) -> Self {
         Self {
             config,
             http,
             streaming_http,
-            firestore,
+            db,
             slots: Arc::new(DashMap::new()),
             user_leases: Arc::new(DashMap::new()),
             global_leases: Arc::new(Semaphore::new(config::MAX_SANDBOX_LEASES_TOTAL)),
@@ -420,7 +420,7 @@ impl SandboxManager {
     ) -> ApiResult<SandboxLease> {
         let doc_id = workspace_doc_id(user_id, &workspace.uri);
         let mut record = self
-            .firestore
+            .db
             .get_workspace(&doc_id)
             .await?
             .filter(|rec| rec.user_id == user_id)
@@ -428,7 +428,7 @@ impl SandboxManager {
                 ApiError::not_found("Project not found. Open or create a GitHub project first.")
             })?;
         let account = self
-            .firestore
+            .db
             .get_github_account(user_id)
             .await?
             .filter(|acc| acc.user_id == user_id)
@@ -485,7 +485,7 @@ impl SandboxManager {
                 record.domain = resumed.domain.clone();
                 record.envd_access_token = resumed.access_token.clone();
                 record.updated_at = now_ms();
-                let _ = self.firestore.upsert_workspace(&record).await;
+                let _ = self.db.upsert_workspace(&record).await;
                 conn = Some(resumed);
             }
         }
@@ -496,7 +496,7 @@ impl SandboxManager {
             record.domain = created.domain.clone();
             record.envd_access_token = created.access_token.clone();
             record.updated_at = now_ms();
-            self.firestore
+            self.db
                 .upsert_workspace(&record)
                 .await
                 .map_err(ApiError::internal)?;

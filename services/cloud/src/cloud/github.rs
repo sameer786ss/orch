@@ -177,7 +177,7 @@ pub async fn require_account(
     user_id: &str,
 ) -> ApiResult<DecryptedGithubAccount> {
     let record = state
-        .firestore
+        .db
         .get_github_account(user_id)
         .await?
         .filter(|acc| acc.user_id == user_id)
@@ -334,7 +334,7 @@ pub async fn connect(
     let state_token = crypto::random_token_url_safe(32)?;
     let expires_at = now_ms() + config::OAUTH_STATE_TTL_SECS * 1000;
     state
-        .firestore
+        .db
         .put_oauth_state(&OAuthStateRecord {
             state: state_token.clone(),
             user_id: user.id,
@@ -372,7 +372,7 @@ pub async fn callback(
         );
     };
 
-    let saved = match state.firestore.take_oauth_state(state_token).await {
+    let saved = match state.db.take_oauth_state(state_token).await {
         Ok(Some(record)) if record.expires_at >= now_ms() => record,
         _ => {
             return handoff_redirect(
@@ -455,7 +455,7 @@ pub async fn callback(
         updated_at: now_ms(),
     };
 
-    if let Err(err) = state.firestore.upsert_github_account(&record).await {
+    if let Err(err) = state.db.upsert_github_account(&record).await {
         tracing::error!(%err, "failed to store GitHub account");
         return handoff_redirect(
             &state,
@@ -481,7 +481,7 @@ pub async fn get_account(
     State(state): State<ServerState>,
     Extension(user): Extension<VerifiedUser>,
 ) -> ApiResult<Json<Option<GithubAccountDto>>> {
-    let record = state.firestore.get_github_account(&user.id).await?;
+    let record = state.db.get_github_account(&user.id).await?;
     Ok(Json(record.as_ref().map(GithubAccountDto::from)))
 }
 
@@ -489,11 +489,11 @@ pub async fn disconnect_account(
     State(state): State<ServerState>,
     Extension(user): Extension<VerifiedUser>,
 ) -> ApiResult<Json<Value>> {
-    let existing = state.firestore.get_github_account(&user.id).await?;
+    let existing = state.db.get_github_account(&user.id).await?;
     if existing.is_none() {
         return Err(ApiError::not_found("GitHub account not found"));
     }
-    state.firestore.delete_github_account(&user.id).await?;
+    state.db.delete_github_account(&user.id).await?;
     state
         .sandbox_manager
         .invalidate_github_account(&user.id)
@@ -547,7 +547,7 @@ pub async fn list_repos(
     Extension(user): Extension<VerifiedUser>,
     ApiQuery(query): ApiQuery<ReposQuery>,
 ) -> ApiResult<Json<Vec<GithubRepoDto>>> {
-    let Some(account) = state.firestore.get_github_account(&user.id).await? else {
+    let Some(account) = state.db.get_github_account(&user.id).await? else {
         return Ok(Json(Vec::new()));
     };
 

@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use serde::de::DeserializeOwned;
 
 use crate::shared::crypto;
@@ -7,15 +5,23 @@ use crate::shared::crypto;
 pub struct Config {
     pub port: u16,
     pub project_id: String,
+    pub database_url: String,
     pub tavily_api_key: String,
     pub groq_api_key: String,
     pub e2b_api_key: String,
     pub e2b_template_id: String,
     pub e2b_domain: String,
-    pub gcs_bucket: String,
+    pub r2: R2Config,
     pub antigravity: AntigravityConfig,
     pub composio: ComposioConfig,
     pub github: GithubConfig,
+}
+
+pub struct R2Config {
+    pub endpoint: String,
+    pub access_key_id: String,
+    pub secret_access_key: String,
+    pub bucket: String,
 }
 
 pub struct AntigravityConfig {
@@ -29,7 +35,6 @@ pub struct AntigravityConfig {
 pub struct ComposioConfig {
     pub api_key: String,
     pub callback_url: String,
-    pub auth_config_ids: HashMap<String, String>,
 }
 
 pub struct GithubConfig {
@@ -54,14 +59,6 @@ fn optional_var(key: &str, default: &str) -> String {
     }
 }
 
-fn normalize_bucket(raw: String) -> String {
-    raw.trim()
-        .strip_prefix("gs://")
-        .unwrap_or(raw.trim())
-        .trim_matches('/')
-        .to_string()
-}
-
 fn json_var<T: DeserializeOwned>(key: &str) -> T {
     serde_json::from_str(&var(key)).unwrap_or_else(|error| panic!("{key} must be valid JSON: {error}"))
 }
@@ -73,17 +70,6 @@ impl Config {
             !refresh_tokens.is_empty(),
             "ANTIGRAVITY_REFRESH_TOKENS must contain at least one token"
         );
-        let auth_config_ids: HashMap<String, String> =
-            json_var::<HashMap<String, String>>("COMPOSIO_AUTH_CONFIG_IDS")
-                .into_iter()
-                .map(|(k, v)| (k.trim().to_ascii_lowercase(), v))
-                .collect();
-        assert!(
-            !auth_config_ids.is_empty(),
-            "COMPOSIO_AUTH_CONFIG_IDS must contain at least one toolkit"
-        );
-        let gcs_bucket = normalize_bucket(var("GCS_BUCKET"));
-        assert!(!gcs_bucket.is_empty(), "GCS_BUCKET must not be empty");
         let github_token_key = crypto::parse_key(&var("GITHUB_TOKEN_KEY"));
         let github_callback_url = var("GITHUB_CALLBACK_URL");
         let github_web_handoff_url = var("GITHUB_WEB_HANDOFF_URL");
@@ -92,12 +78,18 @@ impl Config {
         Self {
             port: var("PORT").parse().expect("PORT must be a valid port number"),
             project_id: var("VERTEX_PROJECT_ID"),
+            database_url: var("DATABASE_URL"),
             tavily_api_key: var("TAVILY_API_KEY"),
             groq_api_key: var("GROQ_API_KEY"),
             e2b_api_key: var("E2B_API_KEY"),
             e2b_template_id: var("E2B_TEMPLATE_ID"),
             e2b_domain: optional_var("E2B_DOMAIN", "e2b.app"),
-            gcs_bucket,
+            r2: R2Config {
+                endpoint: var("R2_ENDPOINT").trim_end_matches('/').to_string(),
+                access_key_id: var("R2_ACCESS_KEY_ID"),
+                secret_access_key: var("R2_SECRET_ACCESS_KEY"),
+                bucket: var("R2_BUCKET"),
+            },
             antigravity: AntigravityConfig {
                 client_id: var("ANTIGRAVITY_CLIENT_ID"),
                 client_secret: var("ANTIGRAVITY_CLIENT_SECRET"),
@@ -108,7 +100,6 @@ impl Config {
             composio: ComposioConfig {
                 api_key: var("COMPOSIO_API_KEY"),
                 callback_url: var("COMPOSIO_CALLBACK_URL"),
-                auth_config_ids,
             },
             github: GithubConfig {
                 client_id: var("GITHUB_CLIENT_ID"),
@@ -130,9 +121,6 @@ pub const GITHUB_AUTHORIZE_URL: &str = "https://github.com/login/oauth/authorize
 pub const GITHUB_TOKEN_URL: &str = "https://github.com/login/oauth/access_token";
 pub const GITHUB_API_BASE: &str = "https://api.github.com";
 pub const OAUTH_STATE_TTL_SECS: i64 = 600;
-pub const FIRESTORE_SCOPE: &str = "https://www.googleapis.com/auth/datastore";
-pub const GCS_STORAGE_BASE: &str = "https://storage.googleapis.com";
-pub const GCS_SCOPE: &str = "https://www.googleapis.com/auth/devstorage.read_write";
 
 pub const E2B_API_BASE: &str = "https://api.e2b.app";
 pub const E2B_ENVD_PORT: u16 = 49983;
@@ -146,7 +134,6 @@ pub const VERTEX_USER_AGENT: &str = "antigravity/2.28.2 darwin/arm64";
 
 pub const DEFAULT_BUDGET_LIMIT_USD: f64 = 20.0;
 pub const BUDGET_CACHE_TTL_SECS: u64 = 30;
-pub const BUDGET_WRITE_ATTEMPTS: u32 = 3;
 
 pub const AUTH_CACHE_TTL_SECS: u64 = 300;
 pub const AUTH_CACHE_CAPACITY: u64 = 2000;
@@ -154,9 +141,8 @@ pub const AUTH_CACHE_CAPACITY: u64 = 2000;
 pub const HTTP_CONNECT_TIMEOUT_SECS: u64 = 15;
 pub const HTTP_REQUEST_TIMEOUT_SECS: u64 = 120;
 pub const UPSTREAM_OPEN_TIMEOUT_SECS: u64 = 60;
-pub const FIRESTORE_TIMEOUT_SECS: u64 = 15;
-pub const FIRESTORE_RETRY_ATTEMPTS: u32 = 2;
-pub const FIRESTORE_BATCH_LIMIT: usize = 450;
+pub const DB_MAX_CONNECTIONS: u32 = 16;
+pub const DB_ACQUIRE_TIMEOUT_SECS: u64 = 15;
 pub const SHUTDOWN_GRACE_SECS: u64 = 25;
 
 pub const DEFAULT_BODY_LIMIT_BYTES: usize = 1024 * 1024;

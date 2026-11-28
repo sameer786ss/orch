@@ -10,7 +10,6 @@ use crate::cloud::workspace;
 use crate::shared::auth::VerifiedUser;
 use crate::shared::error::{ApiError, ApiResult};
 use crate::shared::extract::{ApiJson, ApiPath};
-use crate::shared::util::now_ms;
 use crate::state::ServerState;
 
 #[derive(Serialize)]
@@ -64,36 +63,17 @@ async fn save_project(
     is_private: bool,
 ) -> ApiResult<CloudProjectDto> {
     let doc_id = workspace_doc_id(user_id, &ws.uri);
-    let existing = state.firestore.get_workspace(&doc_id).await?;
-    let now = now_ms();
-    let record = match existing {
-        Some(mut prev) => {
-            prev.name = ws.full_name.clone();
-            prev.workspace_uri = ws.uri.clone();
-            prev.repo_url = ws.repo_url.clone();
-            prev.repo_dir = ws.repo_dir.clone();
-            prev.is_private = is_private;
-            prev.updated_at = now;
-            prev
-        }
-        None => CloudWorkspaceRecord {
-            doc_id: doc_id.clone(),
-            user_id: user_id.to_string(),
-            name: ws.full_name.clone(),
-            workspace_uri: ws.uri.clone(),
-            repo_url: ws.repo_url.clone(),
-            repo_dir: ws.repo_dir.clone(),
+    let record = state
+        .db
+        .save_workspace(
+            &doc_id,
+            user_id,
+            &ws.full_name,
+            &ws.uri,
+            &ws.repo_url,
+            &ws.repo_dir,
             is_private,
-            sandbox_id: String::new(),
-            domain: String::new(),
-            envd_access_token: String::new(),
-            created_at: now,
-            updated_at: now,
-        },
-    };
-    state
-        .firestore
-        .upsert_workspace(&record)
+        )
         .await
         .map_err(ApiError::internal)?;
 
@@ -105,8 +85,8 @@ pub async fn list(
     Extension(user): Extension<VerifiedUser>,
 ) -> ApiResult<Json<Vec<CloudProjectDto>>> {
     let (workspaces, account) = tokio::try_join!(
-        state.firestore.list_workspaces(&user.id),
-        state.firestore.get_github_account(&user.id),
+        state.db.list_workspaces(&user.id),
+        state.db.get_github_account(&user.id),
     )?;
     let projects = workspaces
         .into_iter()
@@ -155,7 +135,7 @@ pub async fn delete(
         return Err(ApiError::bad_request("Invalid project id"));
     }
     let record = state
-        .firestore
+        .db
         .get_workspace(&project_id)
         .await?
         .ok_or_else(|| ApiError::not_found("Project not found"))?;
@@ -163,23 +143,18 @@ pub async fn delete(
         return Err(ApiError::forbidden("Project does not belong to user"));
     }
 
-    loop {
-        let session_ids = state
-            .firestore
-            .list_all_session_ids_for_workspace(&user.id, &record.workspace_uri)
-            .await?;
-        if session_ids.is_empty() {
-            break;
-        }
-        for session_id in session_ids {
-            purge_session(&state, &session_id).await?;
-        }
+    let session_ids = state
+        .db
+        .list_all_session_ids_for_workspace(&user.id, &record.workspace_uri)
+        .await?;
+    for session_id in session_ids {
+        purge_session(&state, &session_id).await?;
     }
 
     state
         .sandbox_manager
         .destroy_workspace(&record.doc_id, &record.sandbox_id)
         .await?;
-    state.firestore.delete_workspace(&record.doc_id).await?;
+    state.db.delete_workspace(&record.doc_id).await?;
     Ok(Json(json!({ "ok": true })))
 }

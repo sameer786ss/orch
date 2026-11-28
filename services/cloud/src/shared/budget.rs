@@ -1,19 +1,14 @@
-use std::time::Duration;
-
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::{Extension, Json};
 use chrono::{Datelike, Utc};
 use serde::Serialize;
-use serde_json::{json, Map, Value};
 
 use crate::shared::auth::VerifiedUser;
 use crate::shared::config;
+use crate::shared::db::Database;
 use crate::shared::error::{ApiError, ApiResult};
-use crate::shared::firestore::{fields, FirestoreClient, Precondition};
 use crate::state::ServerState;
-
-const BUDGET_COLLECTION: &str = "budget";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -73,91 +68,30 @@ fn current_period() -> Period {
     }
 }
 
-fn firestore_budget_limit(stored: &Value) -> Result<f64, String> {
-    if stored.get("limitUsd").is_none() {
-        return Err("Firebase budget document has no limitUsd".to_string());
-    }
-    let limit = fields::read_f64(stored, "limitUsd");
-    if !limit.is_finite() || limit < 0.0 {
-        return Err("Firebase budget limitUsd must be a finite non-negative number".to_string());
-    }
-    Ok(limit)
-}
+impl Database {
+    async fn budget_cost(&self, user_id: &str, period: &Period) -> Result<(f64, f64), String> {
+        let row: (f64, f64) = sqlx::query_as(
+            r#"
+            INSERT INTO budget (user_id, cost_usd, limit_usd, period)
+            VALUES ($1, 0.0, $2, $3)
+            ON CONFLICT (user_id) DO UPDATE
+            SET cost_usd = CASE WHEN budget.period = EXCLUDED.period THEN budget.cost_usd ELSE 0.0 END,
+                period = EXCLUDED.period
+            RETURNING cost_usd, limit_usd
+            "#,
+        )
+        .bind(user_id)
+        .bind(config::DEFAULT_BUDGET_LIMIT_USD)
+        .bind(&period.id)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|e| format!("budget query failed: {e}"))?;
 
-impl FirestoreClient {
-    async fn budget_cost(
-        &self,
-        user_id: &str,
-        period: &Period,
-    ) -> Result<(f64, f64, String), String> {
-        let path = format!("{BUDGET_COLLECTION}/{user_id}");
-        for _ in 0..config::BUDGET_WRITE_ATTEMPTS {
-            let existing = self.get_document(&path).await?;
-            let Some(document) = &existing else {
-                let mut initial = Map::new();
-                initial.insert("costUsd".to_string(), fields::double(0.0));
-                initial.insert(
-                    "limitUsd".to_string(),
-                    fields::double(config::DEFAULT_BUDGET_LIMIT_USD),
-                );
-                initial.insert("period".to_string(), fields::string(&period.id));
-                let reply = self
-                    .write_document(&path, &initial, false, Precondition::Exists(false))
-                    .await?;
-                if reply.status.is_success() {
-                    let update_time = reply
-                        .body
-                        .get("updateTime")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_string();
-                    return Ok((0.0, config::DEFAULT_BUDGET_LIMIT_USD, update_time));
-                }
-                if !reply.is_precondition_failure() {
-                    return Err(reply.error("budget init"));
-                }
-                continue;
-            };
-            let stored = document.get("fields").unwrap_or(&Value::Null);
-            let limit = firestore_budget_limit(stored)?;
-            let update_time = document
-                .get("updateTime")
-                .and_then(Value::as_str)
-                .ok_or_else(|| "Firebase budget document has no updateTime".to_string())?;
-            if fields::read_string(stored, "period") == period.id {
-                return Ok((
-                    fields::read_f64(stored, "costUsd"),
-                    limit,
-                    update_time.to_string(),
-                ));
-            }
-
-            let mut reset = Map::new();
-            reset.insert("costUsd".to_string(), fields::double(0.0));
-            reset.insert("limitUsd".to_string(), fields::double(limit));
-            reset.insert("period".to_string(), fields::string(&period.id));
-            let reply = self
-                .write_document(
-                    &path,
-                    &reset,
-                    false,
-                    Precondition::UpdateTime(update_time),
-                )
-                .await?;
-            if reply.status.is_success() {
-                let new_update_time = reply
-                    .body
-                    .get("updateTime")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string();
-                return Ok((0.0, limit, new_update_time));
-            }
-            if !reply.is_precondition_failure() {
-                return Err(reply.error("budget reset"));
-            }
+        let (cost, limit) = row;
+        if !limit.is_finite() || limit < 0.0 {
+            return Err("budget limit_usd must be a finite non-negative number".to_string());
         }
-        Err("Firestore budget reset kept conflicting".to_string())
+        Ok((cost, limit))
     }
 
     async fn add_budget_cost(
@@ -166,33 +100,25 @@ impl FirestoreClient {
         period: &Period,
         cost_usd: f64,
     ) -> Result<f64, String> {
-        let path = format!("{BUDGET_COLLECTION}/{user_id}");
-        for _ in 0..config::BUDGET_WRITE_ATTEMPTS {
-            let (_cost, _limit, update_time) = self.budget_cost(user_id, period).await?;
-            let mut write = json!({
-                "update": { "name": self.document_name(&path) },
-                "updateMask": { "fieldPaths": [] },
-                "updateTransforms": [{
-                    "fieldPath": "costUsd",
-                    "increment": { "doubleValue": cost_usd },
-                }],
-            });
-            if !update_time.is_empty() {
-                write["currentDocument"] = json!({ "updateTime": update_time });
-            }
-            let reply = self.commit_reply(vec![write]).await?;
-            if reply.status.is_success() {
-                return reply
-                    .body
-                    .pointer("/writeResults/0/transformResults/0")
-                    .map(fields::read_number)
-                    .ok_or_else(|| "Firestore budget increment returned no result".to_string());
-            }
-            if !reply.is_precondition_failure() {
-                return Err(reply.error("budget increment"));
-            }
-        }
-        Err("Firestore budget increment kept conflicting".to_string())
+        let (total,): (f64,) = sqlx::query_as(
+            r#"
+            INSERT INTO budget (user_id, cost_usd, limit_usd, period)
+            VALUES ($1, $2, $3, $4)
+            ON CONFLICT (user_id) DO UPDATE
+            SET cost_usd = CASE WHEN budget.period = EXCLUDED.period THEN budget.cost_usd + EXCLUDED.cost_usd ELSE EXCLUDED.cost_usd END,
+                period = EXCLUDED.period
+            RETURNING cost_usd
+            "#,
+        )
+        .bind(user_id)
+        .bind(cost_usd)
+        .bind(config::DEFAULT_BUDGET_LIMIT_USD)
+        .bind(&period.id)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|e| format!("budget increment failed: {e}"))?;
+
+        Ok(total)
     }
 }
 
@@ -209,7 +135,7 @@ impl ServerState {
             return Ok(cached);
         }
         let period = current_period();
-        let (cost, limit, _) = self.firestore.budget_cost(user_id, &period).await?;
+        let (cost, limit) = self.db.budget_cost(user_id, &period).await?;
         let status = BudgetStatus::new(cost, limit, &period);
         self.budget_cache
             .insert(user_id.to_string(), status.clone())
@@ -231,21 +157,13 @@ impl ServerState {
             return None;
         }
         let period = current_period();
-        let mut outcome = None;
-        for attempt in 1..=config::BUDGET_WRITE_ATTEMPTS {
-            match self.firestore.add_budget_cost(user_id, &period, cost_usd).await {
-                Ok(total) => {
-                    outcome = Some(total);
-                    break;
-                }
-                Err(error) => {
-                    tracing::error!(user = user_id, attempt, %error, "failed to record usage cost");
-                    if attempt < config::BUDGET_WRITE_ATTEMPTS {
-                        tokio::time::sleep(Duration::from_millis(200 * u64::from(attempt))).await;
-                    }
-                }
+        let outcome = match self.db.add_budget_cost(user_id, &period, cost_usd).await {
+            Ok(total) => Some(total),
+            Err(error) => {
+                tracing::error!(user = user_id, %error, "failed to record usage cost");
+                None
             }
-        }
+        };
         self.budget_cache.invalidate(user_id).await;
         outcome
     }
