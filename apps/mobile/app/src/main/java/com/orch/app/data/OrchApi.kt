@@ -46,7 +46,7 @@ inline fun <T> runCatchingSuspend(block: () -> T): Result<T> = try {
 } catch (cancelled: CancellationException) {
     throw cancelled
 } catch (failure: Throwable) {
-    if ((failure as? HttpException)?.code()?.let { it >= 500 } != true) Sentry.captureException(failure)
+    if (failure !is HttpException && failure !is IOException) Sentry.captureException(failure)
     Result.failure(failure)
 }
 
@@ -58,7 +58,7 @@ interface OrchApi {
     suspend fun budget(): Budget
 
     @GET("github/account")
-    suspend fun githubAccount(): GithubAccount?
+    suspend fun githubAccount(): ResponseBody
 
     @POST("github/connect")
     suspend fun connectGithub(@Body body: GithubConnectRequest = GithubConnectRequest()): GithubConnectResponse

@@ -5,7 +5,6 @@ use std::time::Duration;
 use async_trait::async_trait;
 use axum::extract::State;
 use axum::{Extension, Json};
-use futures::future::try_join_all;
 use orchharness::connector_tools::client::{
     AccountWire, ComposioError, ComposioTransport, ConnectorCatalogEntry, ExecuteWire, ToolWire,
 };
@@ -25,6 +24,7 @@ const LIST_TIMEOUT_SECS: u64 = 20;
 const TOOLS_TIMEOUT_SECS: u64 = 30;
 const EXECUTE_TIMEOUT_SECS: u64 = 120;
 const PAGE_LIMIT: &str = "100";
+const CATALOG_LIMIT: &str = "1000";
 
 #[derive(Deserialize)]
 struct Page<T> {
@@ -37,6 +37,16 @@ struct AuthConfigItem {
     #[serde(default)]
     is_disabled: bool,
     toolkit: ToolkitRef,
+}
+
+#[derive(Deserialize)]
+struct CreatedAuthConfig {
+    auth_config: CreatedAuthConfigInner,
+}
+
+#[derive(Deserialize)]
+struct CreatedAuthConfigInner {
+    id: String,
 }
 
 #[derive(Deserialize)]
@@ -76,7 +86,13 @@ struct ToolkitMeta {
 #[derive(Deserialize)]
 struct ToolkitWire {
     #[serde(default)]
+    slug: String,
+    #[serde(default)]
     name: String,
+    #[serde(default)]
+    no_auth: bool,
+    #[serde(default)]
+    composio_managed_auth_schemes: Vec<String>,
     #[serde(default)]
     meta: ToolkitMeta,
 }
@@ -212,7 +228,7 @@ async fn auth_config_map(state: &ServerState) -> ApiResult<Arc<HashMap<String, S
                 &state_bg,
                 Method::GET,
                 "/auth_configs",
-                &[("limit", PAGE_LIMIT.to_string())],
+                &[("limit", CATALOG_LIMIT.to_string())],
                 None,
                 LIST_TIMEOUT_SECS,
             )
@@ -235,11 +251,39 @@ async fn auth_config_map(state: &ServerState) -> ApiResult<Arc<HashMap<String, S
         })
 }
 
-fn is_supported_slug(toolkits: &HashMap<String, String>, slug: &str) -> bool {
+async fn ensure_auth_config_id(state: &ServerState, toolkit: &str) -> ApiResult<String> {
+    let existing = auth_config_map(state).await?;
+    if let Some(id) = existing.get(toolkit) {
+        return Ok(id.clone());
+    }
+    let catalog = catalog_entries(state).await?;
+    if !catalog.iter().any(|entry| entry.id == toolkit) {
+        return Err(ApiError::bad_request("Unknown connector").with_code("UNKNOWN_CONNECTOR"));
+    }
+    let created: CreatedAuthConfig = call(
+        state,
+        Method::POST,
+        "/auth_configs",
+        &[],
+        Some(json!({
+            "toolkit": { "slug": toolkit },
+            "auth_config": { "type": "use_composio_managed_auth" }
+        })),
+        LIST_TIMEOUT_SECS,
+    )
+    .await?;
+    state.connector_auth_configs_cache.invalidate(&()).await;
+    Ok(created.auth_config.id)
+}
+
+fn is_supported_slug(catalog: &[ConnectorCatalogEntry], slug: &str) -> bool {
     slug.chars()
         .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
         && slug.split_once('_').is_some_and(|(prefix, rest)| {
-            !rest.is_empty() && toolkits.contains_key(&prefix.to_ascii_lowercase())
+            !rest.is_empty()
+                && catalog
+                    .iter()
+                    .any(|entry| entry.id.eq_ignore_ascii_case(prefix))
         })
 }
 
@@ -260,43 +304,60 @@ fn extract_category(wire: &ToolkitWire) -> String {
         .to_string()
 }
 
-async fn load_toolkit_entry(state: &ServerState, toolkit: &str) -> ApiResult<ConnectorCatalogEntry> {
-    let path = format!("/toolkits/{toolkit}");
-    let wire: ToolkitWire = call(state, Method::GET, &path, &[], None, LIST_TIMEOUT_SECS).await?;
-    let id = toolkit.to_ascii_lowercase();
-    let name = wire.name.trim().to_string();
-    let description = wire
-        .meta
-        .description
-        .as_deref()
-        .unwrap_or_default()
-        .trim()
-        .to_string();
-    let category = extract_category(&wire);
-    let icon_url = wire
-        .meta
-        .logo
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
-    Ok(ConnectorCatalogEntry {
-        id,
-        name,
-        description,
-        category,
-        icon_url,
-        tool_count: wire.meta.tools_count,
-    })
-}
-
 async fn catalog_entries(state: &ServerState) -> ApiResult<Vec<ConnectorCatalogEntry>> {
     let state_bg = state.clone();
     let cached = state
         .connector_catalog_cache
         .try_get_with((), async move {
-            let auth_configs = auth_config_map(&state_bg).await?;
-            let slugs: Vec<String> = auth_configs.keys().cloned().collect();
-            let mut entries =
-                try_join_all(slugs.iter().map(|slug| load_toolkit_entry(&state_bg, slug))).await?;
+            let page: Page<ToolkitWire> = call(
+                &state_bg,
+                Method::GET,
+                "/toolkits",
+                &[
+                    ("managed_by", "composio".to_string()),
+                    ("limit", CATALOG_LIMIT.to_string()),
+                ],
+                None,
+                LIST_TIMEOUT_SECS,
+            )
+            .await?;
+            let mut entries: Vec<ConnectorCatalogEntry> = page
+                .items
+                .into_iter()
+                .filter(|wire| {
+                    !wire.no_auth
+                        && !wire.composio_managed_auth_schemes.is_empty()
+                        && wire.meta.tools_count > 0
+                })
+                .filter_map(|wire| {
+                    let id = wire.slug.trim().to_ascii_lowercase();
+                    if id.is_empty() {
+                        return None;
+                    }
+                    let name = wire.name.trim().to_string();
+                    let description = wire
+                        .meta
+                        .description
+                        .as_deref()
+                        .unwrap_or_default()
+                        .trim()
+                        .to_string();
+                    let category = extract_category(&wire);
+                    let icon_url = wire
+                        .meta
+                        .logo
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty());
+                    Some(ConnectorCatalogEntry {
+                        id,
+                        name,
+                        description,
+                        category,
+                        icon_url,
+                        tool_count: wire.meta.tools_count,
+                    })
+                })
+                .collect();
             entries.sort_by(|a, b| a.name.cmp(&b.name));
             Ok::<_, ApiError>(Arc::new(entries))
         })
@@ -313,7 +374,6 @@ async fn fetch_active_accounts(
     state: &ServerState,
     user_id: &str,
 ) -> ApiResult<Vec<ConnectedAccount>> {
-    let auth_configs = auth_config_map(state).await?;
     let page: Page<ConnectedAccount> = call(
         state,
         Method::GET,
@@ -330,10 +390,7 @@ async fn fetch_active_accounts(
     Ok(page
         .items
         .into_iter()
-        .filter(|account| {
-            !account.is_disabled
-                && auth_configs.contains_key(&account.toolkit.slug.to_ascii_lowercase())
-        })
+        .filter(|account| !account.is_disabled)
         .collect())
 }
 
@@ -379,11 +436,8 @@ pub async fn connect(
     Extension(user): Extension<VerifiedUser>,
     ApiJson(request): ApiJson<ConnectRequest>,
 ) -> ApiResult<Json<Value>> {
-    let auth_configs = auth_config_map(&state).await?;
     let toolkit = request.toolkit.trim().to_ascii_lowercase();
-    let auth_config_id = auth_configs
-        .get(&toolkit)
-        .ok_or_else(|| ApiError::bad_request("Unknown connector").with_code("UNKNOWN_CONNECTOR"))?;
+    let auth_config_id = ensure_auth_config_id(&state, &toolkit).await?;
     let callback_url =
         callback_url_for_platform(&state.config.composio.callback_url, request.platform.as_deref());
     let link: Link = call(
@@ -448,9 +502,9 @@ pub struct ToolsQuery {
 }
 
 async fn fetch_toolkit_tools(state: &ServerState, toolkit: &str) -> ApiResult<Vec<Tool>> {
-    let auth_configs = auth_config_map(state).await?;
+    let catalog = catalog_entries(state).await?;
     let key = toolkit.trim().to_ascii_lowercase();
-    if !auth_configs.contains_key(&key) {
+    if !catalog.iter().any(|entry| entry.id == key) {
         return Err(ApiError::bad_request("Unknown connector").with_code("UNKNOWN_CONNECTOR"));
     }
     let page: Page<Tool> = call(
@@ -500,8 +554,8 @@ async fn execute_tool(
     version: &str,
     arguments: Value,
 ) -> ApiResult<ExecuteResult> {
-    let auth_configs = auth_config_map(state).await?;
-    if !is_supported_slug(&auth_configs, slug) {
+    let catalog = catalog_entries(state).await?;
+    if !is_supported_slug(&catalog, slug) {
         return Err(ApiError::bad_request("Unsupported tool").with_code("BAD_SLUG"));
     }
     if version.is_empty() {

@@ -34,6 +34,7 @@ import com.orch.app.data.HistoryPage
 import com.orch.app.data.ModelInfo
 import com.orch.app.data.OpenProjectRequest
 import com.orch.app.data.OrchClient
+import com.orch.app.data.OrchJson
 import com.orch.app.data.OrchPreferences
 import com.orch.app.data.OrchStream
 import com.orch.app.data.SessionSummary
@@ -66,6 +67,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import java.io.IOException
 import java.util.UUID
 import kotlin.math.min
 
@@ -455,7 +457,11 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshGithubAccounts(reloadRepos: Boolean = false) {
         viewModelScope.launch {
             _github.update { it.copy(accountLoading = true) }
-            runCatchingSuspend { api.githubAccount() }
+            runCatchingSuspend {
+                api.githubAccount().use { body ->
+                    OrchJson.decodeFromString<GithubAccount?>(body.string())
+                }
+            }
                 .onSuccess { account ->
                     _github.update { it.copy(account = account, accountLoading = false, error = null) }
                     if (reloadRepos && account != null) {
@@ -1012,7 +1018,7 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: Throwable) {
-                    Sentry.captureException(failure)
+                    if (failure !is IOException) Sentry.captureException(failure)
                     failure.toApiError()
                 }
                 if (finished) break

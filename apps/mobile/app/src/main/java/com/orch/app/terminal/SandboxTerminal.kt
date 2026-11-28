@@ -138,7 +138,7 @@ class SandboxTerminal(private val client: OrchClient) {
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    Sentry.captureException(t)
+                    if (t !is java.io.IOException) Sentry.captureException(t)
                     synchronized(lock) {
                         if (connectionGen != gen) return
                         socket = null
