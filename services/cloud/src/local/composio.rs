@@ -598,10 +598,7 @@ pub async fn execute(
     Extension(user): Extension<VerifiedUser>,
     ApiJson(request): ApiJson<ConnectorExecuteRequest>,
 ) -> ApiResult<Json<ConnectorExecuteResponse>> {
-    if !request.arguments.is_object() {
-        return Err(ApiError::bad_request("arguments must be a JSON object"));
-    }
-    let res = execute_tool(&state, &user.id, &request.slug, &request.version, request.arguments).await?;
+    let res = execute_tool(&state, &user.id, &request.slug, &request.version, Value::Object(request.arguments)).await?;
     Ok(Json(res))
 }
 
