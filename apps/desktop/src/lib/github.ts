@@ -13,6 +13,7 @@ interface GithubState {
 }
 
 interface GithubActions {
+  hydrate: (account: GithubAccountDto | null) => void;
   refresh: () => Promise<void>;
   connect: () => Promise<void>;
   disconnect: () => Promise<void>;
@@ -23,14 +24,6 @@ interface GithubActions {
 }
 
 let refreshSeq = 0;
-let stopFocusListener: (() => void) | null = null;
-let preConnectUpdatedAt: number | null = null;
-
-function detachFocusListener() {
-  stopFocusListener?.();
-  stopFocusListener = null;
-  preConnectUpdatedAt = null;
-}
 
 export const useGithubStore = create<GithubState & GithubActions>()((set, get) => ({
   account: null,
@@ -39,19 +32,17 @@ export const useGithubStore = create<GithubState & GithubActions>()((set, get) =
   disconnecting: false,
   error: null,
 
+  hydrate: (account) => {
+    refreshSeq += 1;
+    set({ account, loaded: true, error: null });
+  },
+
   refresh: async () => {
     const seq = ++refreshSeq;
     try {
       const account = await api.getGithubAccount();
       if (seq !== refreshSeq) return;
-      const connectedNewAccount =
-        preConnectUpdatedAt !== null && account !== null && account.updatedAt !== preConnectUpdatedAt;
-      if (connectedNewAccount) {
-        detachFocusListener();
-        set({ account, loaded: true, connecting: false });
-      } else {
-        set({ account, loaded: true });
-      }
+      set({ account, loaded: true, connecting: false });
     } catch (e) {
       if (seq !== refreshSeq) return;
       set({ loaded: true, error: api.errorMessage(e) });
@@ -61,18 +52,10 @@ export const useGithubStore = create<GithubState & GithubActions>()((set, get) =
   connect: async () => {
     if (get().connecting) return;
     set({ connecting: true, error: null });
-    detachFocusListener();
-    preConnectUpdatedAt = get().account?.updatedAt ?? 0;
-    const onFocus = () => {
-      void get().refresh();
-    };
-    window.addEventListener("focus", onFocus);
-    stopFocusListener = () => window.removeEventListener("focus", onFocus);
     try {
       const url = await api.getGithubConnectUrl();
       await openUrl(url);
     } catch (e) {
-      detachFocusListener();
       set({ connecting: false, error: api.errorMessage(e) });
     }
   },
@@ -93,7 +76,6 @@ export const useGithubStore = create<GithubState & GithubActions>()((set, get) =
   },
 
   finishConnect: async (error?: string | null) => {
-    detachFocusListener();
     set({ connecting: false, error: error || null });
     await Promise.all([
       get().refresh(),
@@ -102,21 +84,13 @@ export const useGithubStore = create<GithubState & GithubActions>()((set, get) =
   },
 
   cancelConnect: () => {
-    detachFocusListener();
     set({ connecting: false });
   },
 
   clearError: () => set({ error: null }),
 
   reset: () => {
-    detachFocusListener();
     refreshSeq += 1;
-    set({
-      account: null,
-      loaded: false,
-      connecting: false,
-      disconnecting: false,
-      error: null,
-    });
+    set({ account: null, loaded: false, connecting: false, disconnecting: false, error: null });
   },
 }));

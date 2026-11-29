@@ -90,7 +90,7 @@ class SandboxTerminal(private val client: OrchClient) {
             .build()
 
         val request = Request.Builder().url(url).build()
-        val opened = client.sseHttp.newWebSocket(
+        val opened = client.wsHttp.newWebSocket(
             request,
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {

@@ -2,7 +2,8 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::{Extension, Json};
 use chrono::{Datelike, Utc};
-use serde::Serialize;
+use orch_protocol::events::UserEvent;
+pub use orch_protocol::models::BudgetDto as BudgetStatus;
 
 use crate::shared::auth::VerifiedUser;
 use crate::shared::config;
@@ -10,44 +11,31 @@ use crate::shared::db::Database;
 use crate::shared::error::{ApiError, ApiResult};
 use crate::state::ServerState;
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BudgetStatus {
-    pub cost_usd: f64,
-    pub limit_usd: f64,
-    pub remaining: f64,
-    pub period: String,
-    pub resets_on: String,
-    pub allowed: bool,
+fn new_budget(cost_usd: f64, limit_usd: f64, period: &Period) -> BudgetStatus {
+    let remaining = (limit_usd - cost_usd).max(0.0);
+    BudgetStatus {
+        cost_usd,
+        limit_usd,
+        remaining,
+        period: period.id.clone(),
+        resets_on: period.resets_on.clone(),
+        allowed: remaining > 0.0,
+    }
 }
 
-impl BudgetStatus {
-    fn new(cost_usd: f64, limit_usd: f64, period: &Period) -> Self {
-        let remaining = (limit_usd - cost_usd).max(0.0);
-        Self {
-            cost_usd,
-            limit_usd,
-            remaining,
-            period: period.id.clone(),
-            resets_on: period.resets_on.clone(),
-            allowed: remaining > 0.0,
-        }
-    }
-
-    pub fn exceeded_error(&self) -> ApiError {
-        ApiError::new(
-            StatusCode::TOO_MANY_REQUESTS,
-            format!(
-                "Monthly budget of ${:.2} reached. Used: ${:.2}. Resets {}.",
-                self.limit_usd, self.cost_usd, self.resets_on
-            ),
-        )
-        .with_code("BUDGET_EXCEEDED")
-        .with_field("cost_usd", self.cost_usd)
-        .with_field("limit_usd", self.limit_usd)
-        .with_field("period", self.period.clone())
-        .with_field("resets_on", self.resets_on.clone())
-    }
+fn exceeded_error(status: &BudgetStatus) -> ApiError {
+    ApiError::new(
+        StatusCode::TOO_MANY_REQUESTS,
+        format!(
+            "Monthly budget of ${:.2} reached. Used: ${:.2}. Resets {}.",
+            status.limit_usd, status.cost_usd, status.resets_on
+        ),
+    )
+    .with_code("BUDGET_EXCEEDED")
+    .with_field("cost_usd", status.cost_usd)
+    .with_field("limit_usd", status.limit_usd)
+    .with_field("period", status.period.clone())
+    .with_field("resets_on", status.resets_on.clone())
 }
 
 struct Period {
@@ -122,6 +110,11 @@ impl Database {
     }
 }
 
+#[utoipa::path(
+    get,
+    path = "/budget",
+    responses((status = 200, body = BudgetStatus))
+)]
 pub async fn handle(
     State(state): State<ServerState>,
     Extension(user): Extension<VerifiedUser>,
@@ -136,7 +129,7 @@ impl ServerState {
         }
         let period = current_period();
         let (cost, limit) = self.db.budget_cost(user_id, &period).await?;
-        let status = BudgetStatus::new(cost, limit, &period);
+        let status = new_budget(cost, limit, &period);
         self.budget_cache
             .insert(user_id.to_string(), status.clone())
             .await;
@@ -148,7 +141,7 @@ impl ServerState {
         if status.allowed {
             Ok(status)
         } else {
-            Err(status.exceeded_error())
+            Err(exceeded_error(&status))
         }
     }
 
@@ -165,6 +158,7 @@ impl ServerState {
             }
         };
         self.budget_cache.invalidate(user_id).await;
+        self.user_events.emit(user_id, UserEvent::BudgetChanged);
         outcome
     }
 }

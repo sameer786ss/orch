@@ -18,14 +18,23 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: apps/mobile
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          sparse-checkout: apps/mobile
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - name: Build Rust client-core & UniFFI Kotlin bindings
+        run: bash scripts/build-android-core.sh
 
       - uses: actions/setup-java@v6
         with:
@@ -37,6 +46,7 @@ jobs:
           gradle-version: 9.3.1
 
       - name: Build signed release APK
+        working-directory: apps/mobile
         env:
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
@@ -84,6 +94,7 @@ jobs:
           EOF
 
       - name: Publish Orch.apk
+        working-directory: apps/mobile
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

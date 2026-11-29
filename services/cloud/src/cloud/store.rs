@@ -80,12 +80,17 @@ pub struct CloudSessionRecord {
     pub reasoning_tokens: i64,
     pub run_status: String,
     pub run_heartbeat: i64,
+    pub next_seq: i64,
 }
 
 impl CloudSessionRecord {
     pub fn is_running(&self, now_ms: i64) -> bool {
         self.run_status == "running"
             && now_ms.saturating_sub(self.run_heartbeat) < config::RUN_LEASE_SECS * 1000
+    }
+
+    pub fn last_seq(&self) -> i64 {
+        self.next_seq.saturating_sub(1).max(0)
     }
 
     fn into_summary(self) -> SessionSummary {
@@ -541,6 +546,50 @@ impl CloudSessionStore {
         Self { db, storage }
     }
 
+    pub async fn get_entries_after(
+        &self,
+        session_id: &str,
+        after_seq: i64,
+    ) -> AppResult<Vec<SessionRecord>> {
+        let rows: Vec<(i64, String)> = sqlx::query_as(
+            r#"
+            SELECT seq, record
+            FROM orch_cloud_session_entries
+            WHERE session_id = $1 AND seq > $2
+            ORDER BY seq ASC
+            "#,
+        )
+        .bind(session_id)
+        .bind(after_seq)
+        .fetch_all(&self.db.pool)
+        .await
+        .map_err(|e| AppError::other(format!("get entries after failed: {e}")))?;
+
+        let parsed = rows
+            .into_iter()
+            .map(|(seq, raw)| {
+                serde_json::from_str::<ChatEvent>(&raw)
+                    .map(|event| (seq, event))
+                    .map_err(|e| {
+                        AppError::other(format!("corrupt session entry {session_id}/{seq}: {e}"))
+                    })
+            })
+            .collect::<AppResult<Vec<_>>>()?;
+
+        let media_budget = Arc::new(std::sync::atomic::AtomicUsize::new(MAX_HYDRATED_MEDIA_BYTES));
+        stream::iter(parsed)
+            .map(|(seq, mut event)| {
+                let budget = media_budget.clone();
+                async move {
+                    self.hydrate_media(&mut event, &budget).await?;
+                    Ok::<_, AppError>(SessionRecord { seq, event })
+                }
+            })
+            .buffered(8)
+            .try_collect::<Vec<_>>()
+            .await
+    }
+
     async fn externalize_media(&self, records: &[ChatEvent]) -> AppResult<Vec<ChatEvent>> {
         let storage = self.storage.clone();
         stream::iter(records.iter().cloned())
@@ -758,7 +807,7 @@ impl SessionStore for CloudSessionStore {
                 let budget = media_budget.clone();
                 async move {
                     self.hydrate_media(&mut record, &budget).await?;
-                    Ok::<_, AppError>(SessionRecord { seq, record })
+                    Ok::<_, AppError>(SessionRecord { seq, event: record })
                 }
             })
             .buffered(8)

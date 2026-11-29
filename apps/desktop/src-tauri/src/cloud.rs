@@ -1,6 +1,6 @@
 use orchharness::backend::normalize_workspace_subpath;
 
-pub use crate::gateway::CloudProjectDto;
+pub use orch_protocol::models::CloudProjectDto;
 
 pub use orchharness::config::{is_cloud_workspace, CLOUD_WORKSPACE_PREFIX};
 

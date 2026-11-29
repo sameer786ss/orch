@@ -4,7 +4,7 @@ import { ErrorBoundary, type FallbackProps } from "react-error-boundary";
 import { reportError } from "./lib/api";
 import { useAuthStore } from "./lib/auth";
 import { useChatStore } from "./lib/store";
-import { useCrossDeviceSync } from "./lib/sync";
+import { useCloudEvents } from "./lib/events";
 import { useUpdaterStore } from "./lib/updater";
 import { useWorkspaceStore } from "./lib/workspace";
 import { Button } from "./components/ui/Button";
@@ -18,7 +18,7 @@ import { ProjectPicker } from "./components/screens/ProjectPicker";
 import { SignIn } from "./components/screens/SignIn";
 
 function Shell() {
-  useCrossDeviceSync();
+  useCloudEvents();
   return (
     <div className="app">
       <Frame />

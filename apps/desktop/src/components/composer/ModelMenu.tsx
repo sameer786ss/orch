@@ -19,7 +19,7 @@ export function ModelMenu() {
       <MenuContent align="start" side="top">
         {models.length === 0 && <MenuItem disabled>No models available</MenuItem>}
         {models.map((model) => (
-          <MenuItem key={model.key} selected={model.key === selected?.key} onSelect={() => setModel(model.key)}>
+          <MenuItem key={model.id} selected={model.id === selected?.id} onSelect={() => setModel(model.id)}>
             <span className="row-label">{model.name}</span>
             {model.badge && (
               <span className="row-end">

@@ -4,8 +4,6 @@ use axum::body::Body;
 use axum::http::{header, HeaderValue};
 use axum::response::Response;
 use futures::StreamExt;
-use orchharness::events::parse_sse_block;
-pub use orchharness::events::SseBlockSplitter as BlockSplitter;
 use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
@@ -31,15 +29,3 @@ pub fn sse_response(receiver: mpsc::Receiver<String>) -> Response {
     headers.insert("x-accel-buffering", HeaderValue::from_static("no"));
     response
 }
-
-pub struct Block {
-    pub data: Option<String>,
-}
-
-pub fn parse_block(block: &str) -> Block {
-    let frame = parse_sse_block(block);
-    Block {
-        data: (!frame.data.is_empty()).then_some(frame.data),
-    }
-}
-

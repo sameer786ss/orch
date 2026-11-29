@@ -30,7 +30,7 @@ sealed interface ArtifactState {
     ) : ArtifactState
 }
 
-class ArtifactLoader(private val api: OrchApi, cacheDir: File) {
+class ArtifactLoader(private val core: CoreBridge, cacheDir: File) {
     private val root = File(cacheDir, "artifacts")
     private val fsLock = Any()
     private val initialized = AtomicBoolean(false)
@@ -62,9 +62,7 @@ class ArtifactLoader(private val api: OrchApi, cacheDir: File) {
         val name = path.trimEnd('/').substringAfterLast('/').ifEmpty { "file" }
         val extension = name.substringAfterLast('.', "").lowercase()
         val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "application/octet-stream"
-
         target(workspace, path, name).delete()
-
         when {
             extension in DOWNLOAD_ONLY -> ArtifactState.Ready(
                 name = name,
@@ -95,7 +93,7 @@ class ArtifactLoader(private val api: OrchApi, cacheDir: File) {
             }
             else -> {
                 val text = try {
-                    api.fileText(workspace, path)
+                    core.fileText(workspace, path)
                 } catch (failure: Throwable) {
                     val apiError = failure.toApiError()
                     if (apiError.status == 400 && apiError.message.contains("binary", ignoreCase = true)) {
@@ -141,9 +139,8 @@ class ArtifactLoader(private val api: OrchApi, cacheDir: File) {
         val file = target(workspace, path, name)
         val partial = File(file.parentFile, file.name + ".part")
         try {
-            api.fileBinary(workspace, path).use { body ->
-                body.byteStream().use { input -> partial.outputStream().use { input.copyTo(it) } }
-            }
+            val bytes = core.fileBinary(workspace, path)
+            partial.writeBytes(bytes)
         } catch (failure: Throwable) {
             partial.delete()
             throw failure
@@ -155,11 +152,7 @@ class ArtifactLoader(private val api: OrchApi, cacheDir: File) {
 
     private companion object {
         val UNSAFE = Regex("[^A-Za-z0-9._-]")
-
-        val RASTER_IMAGES = setOf(
-            "png", "jpg", "jpeg", "webp", "gif", "bmp", "ico", "heic", "heif", "avif"
-        )
-
+        val RASTER_IMAGES = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp", "ico", "heic", "heif", "avif")
         val DOWNLOAD_ONLY = setOf(
             "docx", "doc", "xlsx", "xls", "xlsm", "pptx", "ppt", "odt", "ods", "odp", "rtf",
             "pages", "numbers", "key",

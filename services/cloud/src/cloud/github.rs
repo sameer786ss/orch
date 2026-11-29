@@ -3,7 +3,7 @@ use axum::http::header::ACCEPT;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Json};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::cloud::store::{GithubAccountRecord, OAuthStateRecord};
@@ -19,42 +19,20 @@ const GITHUB_API_VERSION: &str = "2022-11-28";
 const GITHUB_SCOPES: &str = "repo read:user user:email";
 const GITHUB_SERVICE: &str = "GitHub";
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GithubAccountDto {
-    pub id: String,
-    pub login: String,
-    pub name: String,
-    pub avatar_url: String,
-    pub email: String,
-    pub updated_at: i64,
-}
+use orch_protocol::events::UserEvent;
+pub use orch_protocol::models::{
+    GithubAccountDto, GithubConnectRequest, GithubRepoDto, OkResponse, RedirectUrlResponse,
+};
 
-impl From<&GithubAccountRecord> for GithubAccountDto {
-    fn from(record: &GithubAccountRecord) -> Self {
-        Self {
-            id: record.github_id.clone(),
-            login: record.login.clone(),
-            name: record.name.clone(),
-            avatar_url: record.avatar_url.clone(),
-            email: record.email.clone(),
-            updated_at: record.updated_at,
-        }
+fn account_to_dto(record: &GithubAccountRecord) -> GithubAccountDto {
+    GithubAccountDto {
+        id: record.github_id.clone(),
+        login: record.login.clone(),
+        name: record.name.clone(),
+        avatar_url: record.avatar_url.clone(),
+        email: record.email.clone(),
+        updated_at: record.updated_at,
     }
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GithubRepoDto {
-    pub id: String,
-    pub full_name: String,
-    pub owner: String,
-    pub name: String,
-    pub description: String,
-    pub private: bool,
-    pub url: String,
-    pub updated_at: String,
-    pub account_login: String,
 }
 
 #[derive(Debug, Clone)]
@@ -69,10 +47,6 @@ pub struct VerifiedRepo {
     pub private: bool,
 }
 
-#[derive(Deserialize)]
-pub struct ConnectRequest {
-    platform: String,
-}
 
 #[derive(Deserialize)]
 pub struct CallbackQuery {
@@ -325,11 +299,17 @@ async fn fetch_user_profile(state: &ServerState, token: &str) -> Result<GithubAp
     Ok(user)
 }
 
+#[utoipa::path(
+    post,
+    path = "/github/connect",
+    request_body = GithubConnectRequest,
+    responses((status = 200, body = RedirectUrlResponse))
+)]
 pub async fn connect(
     State(state): State<ServerState>,
     Extension(user): Extension<VerifiedUser>,
-    ApiJson(request): ApiJson<ConnectRequest>,
-) -> ApiResult<Json<Value>> {
+    ApiJson(request): ApiJson<GithubConnectRequest>,
+) -> ApiResult<Json<RedirectUrlResponse>> {
     let platform = validate_platform(&request.platform)?;
     let state_token = crypto::random_token_url_safe(32)?;
     let expires_at = now_ms() + config::OAUTH_STATE_TTL_SECS * 1000;
@@ -342,7 +322,6 @@ pub async fn connect(
             expires_at,
         })
         .await?;
-
     let authorize_url = reqwest::Url::parse_with_params(
         config::GITHUB_AUTHORIZE_URL,
         &[
@@ -354,10 +333,22 @@ pub async fn connect(
     )
     .map_err(|e| ApiError::internal(format!("failed to build GitHub OAuth URL: {e}")))?
     .to_string();
-
-    Ok(Json(json!({ "redirectUrl": authorize_url })))
+    Ok(Json(RedirectUrlResponse {
+        redirect_url: authorize_url,
+    }))
 }
 
+#[utoipa::path(
+    get,
+    path = "/github/callback",
+    params(
+        ("code" = Option<String>, Query, description = "OAuth code"),
+        ("state" = Option<String>, Query, description = "OAuth state token"),
+        ("error" = Option<String>, Query, description = "OAuth error"),
+        ("error_description" = Option<String>, Query, description = "OAuth error description")
+    ),
+    responses((status = 303, description = "Redirect back to Orch client"))
+)]
 pub async fn callback(
     State(state): State<ServerState>,
     ApiQuery(query): ApiQuery<CallbackQuery>,
@@ -467,6 +458,13 @@ pub async fn callback(
         );
     }
 
+    state
+        .user_events
+        .emit(&record.user_id, UserEvent::GithubChanged);
+    state
+        .user_events
+        .emit(&record.user_id, UserEvent::ProjectsChanged);
+
     handoff_redirect(
         &state,
         &[
@@ -477,18 +475,35 @@ pub async fn callback(
     )
 }
 
+pub async fn account_for_user(
+    state: &ServerState,
+    user_id: &str,
+) -> ApiResult<Option<GithubAccountDto>> {
+    let record = state.db.get_github_account(user_id).await?;
+    Ok(record.as_ref().map(account_to_dto))
+}
+
+#[utoipa::path(
+    get,
+    path = "/github/account",
+    responses((status = 200, body = Option<GithubAccountDto>))
+)]
 pub async fn get_account(
     State(state): State<ServerState>,
     Extension(user): Extension<VerifiedUser>,
 ) -> ApiResult<Json<Option<GithubAccountDto>>> {
-    let record = state.db.get_github_account(&user.id).await?;
-    Ok(Json(record.as_ref().map(GithubAccountDto::from)))
+    Ok(Json(account_for_user(&state, &user.id).await?))
 }
 
+#[utoipa::path(
+    delete,
+    path = "/github/account",
+    responses((status = 200, body = OkResponse))
+)]
 pub async fn disconnect_account(
     State(state): State<ServerState>,
     Extension(user): Extension<VerifiedUser>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<OkResponse>> {
     let existing = state.db.get_github_account(&user.id).await?;
     if existing.is_none() {
         return Err(ApiError::not_found("GitHub account not found"));
@@ -498,7 +513,9 @@ pub async fn disconnect_account(
         .sandbox_manager
         .invalidate_github_account(&user.id)
         .await;
-    Ok(Json(json!({ "ok": true })))
+    state.user_events.emit(&user.id, UserEvent::GithubChanged);
+    state.user_events.emit(&user.id, UserEvent::ProjectsChanged);
+    Ok(Json(OkResponse { ok: true }))
 }
 
 async fn fetch_account_repos(
@@ -542,6 +559,12 @@ async fn fetch_account_repos(
     Ok(all_repos)
 }
 
+#[utoipa::path(
+    get,
+    path = "/github/repos",
+    params(("query" = Option<String>, Query, description = "Search query")),
+    responses((status = 200, body = [GithubRepoDto]))
+)]
 pub async fn list_repos(
     State(state): State<ServerState>,
     Extension(user): Extension<VerifiedUser>,

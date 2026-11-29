@@ -31,7 +31,8 @@ use crate::shared::auth::VerifiedUser;
 use crate::shared::config::{self, AntigravityConfig};
 use crate::shared::error::{ApiError, ApiResult};
 use crate::shared::extract::{ApiJson, ApiPath, ApiQuery};
-use crate::shared::sse::{self, BlockSplitter};
+use eventsource_stream::Eventsource;
+use crate::shared::sse;
 use crate::state::ServerState;
 
 const SERVICE: &str = "The model provider";
@@ -185,6 +186,11 @@ impl VertexTokenPool {
     }
 }
 
+#[utoipa::path(
+    get,
+    path = "/models",
+    responses((status = 200, body = [ModelInfo]))
+)]
 pub async fn list_models() -> Json<Vec<ModelInfo>> {
     Json(vertex_models_dto())
 }
@@ -205,11 +211,12 @@ fn read_usage(response: &Value, usage: &mut Option<GeminiUsage>) -> Result<(), S
     Ok(())
 }
 
-fn transform_block(block: &str, usage: &mut Option<GeminiUsage>) -> Result<Option<String>, String> {
-    let Some(data) = sse::parse_block(block).data else {
+fn transform_data(data: &str, usage: &mut Option<GeminiUsage>) -> Result<Option<String>, String> {
+    let trimmed = data.trim();
+    if trimmed.is_empty() {
         return Ok(None);
-    };
-    let envelope: Value = serde_json::from_str(&data)
+    }
+    let envelope: Value = serde_json::from_str(trimmed)
         .map_err(|error| format!("model provider event was not JSON: {error}"))?;
     let response = unwrap_envelope(envelope)?;
     read_usage(&response, usage)?;
@@ -329,8 +336,7 @@ async fn relay_stream(
     response: reqwest::Response,
     tx: mpsc::Sender<String>,
 ) {
-    let mut stream = response.bytes_stream();
-    let mut splitter = BlockSplitter::default();
+    let mut stream = response.bytes_stream().eventsource();
     let mut usage: Option<GeminiUsage> = None;
     let mut client_open = true;
     let idle_limit = Duration::from_secs(config::STREAM_IDLE_TIMEOUT_SECS);
@@ -340,24 +346,21 @@ async fn relay_stream(
             Err(_) => break 'stream Some("The model provider stopped responding."),
             Ok(None) => break 'stream None,
             Ok(Some(Err(error))) => {
-                tracing::warn!(error = %error.without_url(), "model provider stream interrupted");
+                tracing::warn!(%error, "model provider stream interrupted");
                 break 'stream Some("The connection to the model provider was interrupted.");
             }
-            Ok(Some(Ok(chunk))) => {
-                splitter.push(&chunk);
-                if splitter.buffered() > config::MAX_STREAM_BUFFER_BYTES {
+            Ok(Some(Ok(event))) => {
+                if event.data.len() > config::MAX_STREAM_BUFFER_BYTES {
                     break 'stream Some("The model provider sent an oversized event.");
                 }
-                while let Some(block) = splitter.next_block() {
-                    match transform_block(&block, &mut usage) {
-                        Ok(Some(output)) if client_open => {
-                            client_open = tx.send(output).await.is_ok();
-                        }
-                        Ok(_) => {}
-                        Err(error) => {
-                            tracing::error!(%error, "invalid model provider stream event");
-                            break 'stream Some("The model provider sent an invalid event.");
-                        }
+                match transform_data(&event.data, &mut usage) {
+                    Ok(Some(output)) if client_open => {
+                        client_open = tx.send(output).await.is_ok();
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        tracing::error!(%error, "invalid model provider stream event");
+                        break 'stream Some("The model provider sent an invalid event.");
                     }
                 }
             }

@@ -1,69 +1,52 @@
 import { invoke, Channel } from "@tauri-apps/api/core";
 
-export type Role = "user" | "assistant" | "system";
-
+export type Role = "user" | "assistant";
 export type ToolStatus = "running" | "done" | "error";
 
-export interface UserAttachment {
+export interface AttachmentView {
   name: string;
   path?: string | null;
   dataUrl?: string | null;
-  isImage?: boolean;
+  isImage: boolean;
 }
 
 export type MessageItem =
-  | {
-      type: "work";
-      id: string;
-      active: boolean;
-      durationSeconds?: number;
-      stopped?: boolean;
-    }
-  | {
-      type: "reasoning";
-      id: string;
-      text: string;
-      active: boolean;
-      durationSeconds?: number;
-      startTime?: number;
-    }
+  | { type: "work"; id: string; active: boolean; durationSeconds?: number | null; stopped: boolean }
+  | { type: "reasoning"; id: string; text: string; active: boolean; durationSeconds?: number | null }
   | {
       type: "toolCall";
       id: string;
-      callId?: string;
       name: string;
-      arguments?: Record<string, unknown>;
-      args?: string;
-      displayInfo: ToolDisplayInfo;
-      output?: string;
+      argumentsJson: string;
+      display: ToolDisplayInfo;
+      output?: string | null;
       status: ToolStatus;
     }
-  | {
-      type: "text";
-      id: string;
-      text: string;
-      active?: boolean;
-    }
-  | {
-      type: "compactionNotice";
-      id: string;
-      originalMessageCount: number;
-      ts: number;
-    };
+  | { type: "text"; id: string; text: string; active: boolean }
+  | { type: "compacted"; id: string; originalMessageCount: number; ts: number };
 
 export interface ChatMessage {
   id: string;
   role: Role;
-  text?: string;
+  text?: string | null;
   items: MessageItem[];
-  attachments: UserAttachment[];
+  attachments: AttachmentView[];
   streaming: boolean;
-  error?: string;
-  notice?: string;
+  error?: string | null;
+  notice?: string | null;
 }
 
-export interface ModelDto {
-  key: string;
+export interface SessionStateView {
+  messages: ChatMessage[];
+  lastSeq: number;
+  earliestSeq?: number | null;
+  hasMore: boolean;
+  streaming: boolean;
+  usage?: TurnUsage | null;
+  lastFileWritten?: string | null;
+}
+
+export interface ModelInfo {
   id: string;
   name: string;
   provider: string;
@@ -72,6 +55,13 @@ export interface ModelDto {
   capabilities: string[];
   badge?: string | null;
   thinkingEfforts: string[];
+}
+
+export interface ClientLimits {
+  maxAttachmentTotalBytes: number;
+  maxAttachmentFileBytes: number;
+  imageExtensions: string[];
+  documentExtensions: string[];
 }
 
 export interface Budget {
@@ -96,15 +86,7 @@ export interface SessionSummary {
   running?: boolean;
 }
 
-export type ToolIcon =
-  | "file"
-  | "folder"
-  | "terminal"
-  | "search"
-  | "globe"
-  | "book"
-  | "cpu"
-  | "zapOff";
+export type ToolIcon = "file" | "folder" | "terminal" | "search" | "globe" | "book" | "cpu" | "zapOff";
 
 export interface ToolDisplayInfo {
   label: string;
@@ -164,61 +146,20 @@ export interface TurnUsage {
   reasoningTokens: number;
 }
 
-export type HistoryUserPart =
-  | { type: "text"; text: string }
-  | { type: "image"; mimeType: string; data?: string; uri?: string }
-  | { type: "document"; name: string; path?: string };
-
-export type ChatEvent =
-  | { type: "user"; content: HistoryUserPart[] }
-  | { type: "workStart" }
-  | { type: "workStop"; durationSeconds: number; stopped: boolean }
-  | { type: "reasoningStart" }
-  | { type: "reasoningDelta"; text: string }
-  | { type: "reasoningStop"; durationSeconds: number; text?: string }
-  | { type: "textDelta"; text: string }
-  | { type: "textStop"; text?: string }
+export type UserEvent =
   | {
-      type: "toolStart";
-      id: string;
-      name: string;
-      arguments: Record<string, unknown>;
-      display: ToolDisplayInfo;
+      type: "sessionChanged";
+      sessionId: string;
+      workspace: string;
+      running: boolean;
+      title?: string | null;
+      lastSeq: number;
+      updatedAt: number;
     }
-  | { type: "toolResult"; callId: string; isError: boolean; output: string }
-  | {
-      type: "toolCall";
-      id: string;
-      name: string;
-      arguments: Record<string, unknown>;
-      display: ToolDisplayInfo;
-      output?: string;
-      isError?: boolean;
-    }
-  | { type: "fileWritten"; path: string }
-  | ({ type: "usage" } & TurnUsage)
-  | { type: "notice"; message: string }
-  | {
-      type: "compacted";
-      id: string;
-      originalMessageCount: number;
-      ts: number;
-      contextTokens: number;
-    }
-  | { type: "resync" }
-  | { type: "cancelled" }
-  | { type: "error"; message: string; code?: string }
-  | { type: "done" };
-
-export type ChatStreamEvent = ChatEvent;
-
-export type SessionRecord = { seq: number } & ChatEvent;
-
-export interface SessionRecordPage {
-  records: SessionRecord[];
-  hasMore: boolean;
-  earliestSeq: number | null;
-}
+  | { type: "sessionDeleted"; sessionId: string; workspace: string }
+  | { type: "projectsChanged" }
+  | { type: "githubChanged" }
+  | { type: "budgetChanged" };
 
 export interface GithubAccountDto {
   id: string;
@@ -241,12 +182,16 @@ export interface CloudProjectDto {
   updatedAt: number;
 }
 
-type DictationEvent =
-  | { type: "final"; text: string }
-  | { type: "error"; message: string };
+export interface BootstrapResponse {
+  models: ModelInfo[];
+  limits: ClientLimits;
+  budget: Budget;
+  githubAccount: GithubAccountDto | null;
+  projects: CloudProjectDto[];
+}
 
+type DictationEvent = { type: "final"; text: string } | { type: "error"; message: string };
 type TerminalEvent = { type: "data"; data: string } | { type: "exit" };
-
 export type HistoryAction = "back" | "forward" | "reload" | "stop";
 
 export function getAuthUser(): Promise<UserDisplay | null> {
@@ -265,11 +210,7 @@ export function setWorkspace(path: string): Promise<string> {
   return invoke("set_workspace", { path });
 }
 
-export function createLocalWorkspace(
-  parentDir: string,
-  folderName: string,
-  initGit: boolean
-): Promise<string> {
+export function createLocalWorkspace(parentDir: string, folderName: string, initGit: boolean): Promise<string> {
   return invoke("create_local_workspace", { parentDir, folderName, initGit });
 }
 
@@ -285,16 +226,8 @@ export function openCloudProject(repoUrl: string): Promise<CloudProjectDto> {
   return invoke("open_cloud_project", { repoUrl });
 }
 
-export function createCloudProject(
-  name: string,
-  description: string | null,
-  privateRepo: boolean
-): Promise<CloudProjectDto> {
-  return invoke("create_cloud_project", {
-    name,
-    description,
-    private: privateRepo,
-  });
+export function createCloudProject(name: string, description: string | null, privateRepo: boolean): Promise<CloudProjectDto> {
+  return invoke("create_cloud_project", { name, description, private: privateRepo });
 }
 
 export function deleteCloudProject(projectId: string, workspaceUri: string): Promise<void> {
@@ -309,24 +242,24 @@ export function listSessionsForWorkspace(workspacePath: string): Promise<Session
   return invoke("list_sessions_for_workspace", { workspacePath });
 }
 
-export function listModels(forceRefresh?: boolean): Promise<ModelDto[]> {
-  return invoke("list_models", { forceRefresh });
+export function getBootstrap(): Promise<BootstrapResponse> {
+  return invoke("get_bootstrap");
 }
 
 export function getBudget(): Promise<Budget> {
   return invoke("get_budget");
 }
 
-export function getSessionRecords(
-  sessionId: string,
-  limit?: number,
-  beforeSeq?: number | null
-): Promise<SessionRecordPage> {
-  return invoke("get_session_records", {
-    sessionId,
-    limit: limit ?? 50,
-    beforeSeq: beforeSeq ?? null,
-  });
+export function resetSession(): Promise<SessionStateView> {
+  return invoke("reset_session");
+}
+
+export function loadSession(sessionId: string, limit = 50): Promise<SessionStateView> {
+  return invoke("load_session", { sessionId, limit });
+}
+
+export function loadEarlierSession(sessionId: string, limit = 50): Promise<SessionStateView> {
+  return invoke("load_earlier_session", { sessionId, limit });
 }
 
 export function clearSession(sessionId: string): Promise<void> {
@@ -348,9 +281,9 @@ export function startChat(
   attachments: AttachmentRef[],
   activeConnectors: string[],
   thinkingEffort: string,
-  onEvent: (evt: ChatStreamEvent) => void
+  onEvent: (state: SessionStateView) => void
 ): Promise<void> {
-  const channel = new Channel<ChatStreamEvent>();
+  const channel = new Channel<SessionStateView>();
   channel.onmessage = onEvent;
   return invoke("start_chat", {
     sessionId,
@@ -363,13 +296,13 @@ export function startChat(
   });
 }
 
-export function resumeChat(
+export function streamCloudSession(
   sessionId: string,
-  onEvent: (evt: ChatStreamEvent) => void
+  onEvent: (state: SessionStateView) => void
 ): Promise<void> {
-  const channel = new Channel<ChatStreamEvent>();
+  const channel = new Channel<SessionStateView>();
   channel.onmessage = onEvent;
-  return invoke("resume_chat", { sessionId, onEvent: channel });
+  return invoke("stream_cloud_session", { sessionId, onEvent: channel });
 }
 
 export function cancelChat(sessionId: string): Promise<void> {
@@ -406,12 +339,7 @@ export function stopDictation(): Promise<void> {
   return invoke("stop_dictation");
 }
 
-export function terminalOpen(
-  id: string,
-  cols: number,
-  rows: number,
-  onEvent: (evt: TerminalEvent) => void
-): Promise<void> {
+export function terminalOpen(id: string, cols: number, rows: number, onEvent: (evt: TerminalEvent) => void): Promise<void> {
   const channel = new Channel<TerminalEvent>();
   channel.onmessage = onEvent;
   return invoke("terminal_open", { id, cols, rows, onEvent: channel });

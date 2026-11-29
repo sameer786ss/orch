@@ -2,10 +2,11 @@ use std::time::Duration;
 
 use axum::extract::State;
 use axum::{Extension, Json};
+use orch_protocol::events::UserEvent;
+use orch_protocol::models::OkResponse;
 use orchharness::backend::SessionStore;
 use orchharness::persistence::{SessionRecordPage, SessionSummary};
 use serde::Deserialize;
-use serde_json::{json, Value};
 
 use crate::cloud::owned_session;
 use crate::cloud::store::CloudSessionStore;
@@ -27,6 +28,12 @@ pub struct HistoryQuery {
     before: Option<i64>,
 }
 
+#[utoipa::path(
+    get,
+    path = "/cloud/sessions",
+    params(("workspace" = Option<String>, Query, description = "Workspace URI filter")),
+    responses((status = 200, body = [SessionSummary]))
+)]
 pub async fn list(
     State(state): State<ServerState>,
     Extension(user): Extension<VerifiedUser>,
@@ -46,6 +53,16 @@ pub async fn list(
     Ok(Json(sessions))
 }
 
+#[utoipa::path(
+    get,
+    path = "/cloud/sessions/{id}/history",
+    params(
+        ("id" = String, Path, description = "Session ID"),
+        ("limit" = Option<usize>, Query, description = "Page size"),
+        ("before" = Option<i64>, Query, description = "Fetch records with seq < before")
+    ),
+    responses((status = 200, body = SessionRecordPage))
+)]
 pub async fn history(
     State(state): State<ServerState>,
     Extension(user): Extension<VerifiedUser>,
@@ -101,20 +118,33 @@ pub async fn purge_session(state: &ServerState, session_id: &str) -> ApiResult<(
     Ok(())
 }
 
+#[utoipa::path(
+    delete,
+    path = "/cloud/sessions/{id}",
+    params(("id" = String, Path, description = "Session ID")),
+    responses((status = 200, body = OkResponse))
+)]
 pub async fn delete(
     State(state): State<ServerState>,
     Extension(user): Extension<VerifiedUser>,
     ApiPath(session_id): ApiPath<String>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<OkResponse>> {
     let record = owned_session(&state, &session_id, &user).await?;
     if let Some((_, run)) = state.active_runs.remove(&session_id) {
         run.cancel.cancel();
     }
-    if record.is_some() {
+    if let Some(rec) = record {
         state
             .db
             .delete_session_and_entries(&session_id)
             .await?;
+        state.user_events.emit(
+            &user.id,
+            UserEvent::SessionDeleted {
+                session_id: session_id.clone(),
+                workspace: rec.workspace_path,
+            },
+        );
         let storage = state.storage.for_session(session_id.clone());
         tokio::spawn(async move {
             if let Err(error) = storage.delete_prefix().await {
@@ -122,5 +152,5 @@ pub async fn delete(
             }
         });
     }
-    Ok(Json(json!({ "ok": true })))
+    Ok(Json(OkResponse { ok: true }))
 }

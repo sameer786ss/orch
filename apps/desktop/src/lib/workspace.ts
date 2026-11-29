@@ -44,12 +44,7 @@ export function workspaceMode(meta: WorkspaceMeta): WorkspaceMode {
   return meta.kind;
 }
 
-type WorkspacePickStatus =
-  | "idle"
-  | "loading"
-  | "needs_pick"
-  | "ready"
-  | "error";
+type WorkspacePickStatus = "idle" | "loading" | "needs_pick" | "ready" | "error";
 
 interface WorkspaceState {
   current: WorkspaceMeta | null;
@@ -61,7 +56,7 @@ interface WorkspaceState {
 }
 
 interface WorkspaceActions {
-  initialize: () => Promise<void>;
+  initialize: (initialCloudProjects?: CloudProjectDto[] | null) => Promise<void>;
   pickAndOpen: () => Promise<boolean>;
   createLocalFolder: (parentDir: string, folderName: string, initGit: boolean) => Promise<boolean>;
   openCloudRepo: (repoUrl: string) => Promise<boolean>;
@@ -124,8 +119,7 @@ function parseLocalList(raw: string | null): LocalWorkspaceMeta[] {
 }
 
 async function loadLocal(): Promise<LocalWorkspaceMeta[]> {
-  const scoped = await getUserPref(PREF_LOCAL_WORKSPACES, true);
-  return parseLocalList(scoped);
+  return parseLocalList(await getUserPref(PREF_LOCAL_WORKSPACES, true));
 }
 
 async function saveLocal(list: WorkspaceMeta[]): Promise<void> {
@@ -177,9 +171,7 @@ export const useWorkspaceStore = create(
     const exclusive = async <T,>(task: () => Promise<T>): Promise<T | undefined> => {
       if (inProgress || get().busy) return undefined;
       inProgress = true;
-      set((s) => {
-        s.busy = true;
-      });
+      set((s) => { s.busy = true; });
       try {
         return await task();
       } catch (e) {
@@ -190,9 +182,7 @@ export const useWorkspaceStore = create(
         return undefined;
       } finally {
         inProgress = false;
-        set((s) => {
-          s.busy = false;
-        });
+        set((s) => { s.busy = false; });
       }
     };
 
@@ -212,20 +202,18 @@ export const useWorkspaceStore = create(
     return {
       ...INITIAL_STATE,
 
-      initialize: async () => {
+      initialize: async (initialCloudProjects) => {
         const epoch = ++initializeEpoch;
         set((s) => {
           s.status = "loading";
           s.error = null;
         });
-
         const [localSettled, cloudSettled, lastSettled] = await Promise.allSettled([
           loadLocal(),
-          listCloudProjects(),
+          initialCloudProjects ? Promise.resolve(initialCloudProjects) : listCloudProjects(),
           loadLastId(),
         ]);
         if (epoch !== initializeEpoch) return;
-
         if (localSettled.status === "rejected") {
           set((s) => {
             s.status = "error";
@@ -233,17 +221,12 @@ export const useWorkspaceStore = create(
           });
           return;
         }
-
         const localList = localSettled.value;
         const cloudError = cloudSettled.status === "rejected" ? errorMessage(cloudSettled.reason) : null;
         const cloudList = cloudSettled.status === "fulfilled" ? cloudSettled.value.map(fromCloudDto) : [];
         const lastId = lastSettled.status === "fulfilled" ? lastSettled.value : null;
-
         const all = mergeAll(localList, cloudList);
-        set((s) => {
-          s.all = all;
-        });
-
+        set((s) => { s.all = all; });
         if (all.length === 0) {
           set((s) => {
             s.status = cloudError ? "error" : "needs_pick";
@@ -251,9 +234,7 @@ export const useWorkspaceStore = create(
           });
           return;
         }
-
         const last = all.find((w) => w.id === lastId) ?? all[0];
-
         try {
           const active = await activateWorkspace(last);
           if (epoch !== initializeEpoch) return;
@@ -299,7 +280,7 @@ export const useWorkspaceStore = create(
         return Boolean(result);
       },
 
-      createLocalFolder: async (parentDir: string, folderName: string, initGit: boolean) => {
+      createLocalFolder: async (parentDir, folderName, initGit) => {
         const result = await exclusive(async () => {
           const canonical = await createLocalWorkspace(parentDir, folderName, initGit);
           const meta: LocalWorkspaceMeta = {
@@ -315,7 +296,7 @@ export const useWorkspaceStore = create(
         return Boolean(result);
       },
 
-      openCloudRepo: async (repoUrl: string) => {
+      openCloudRepo: async (repoUrl) => {
         const result = await exclusive(async () => {
           const trimmed = repoUrl.trim();
           if (!trimmed) return false;
@@ -327,11 +308,7 @@ export const useWorkspaceStore = create(
         return Boolean(result);
       },
 
-      createCloudRepo: async (
-        name: string,
-        description: string | null,
-        privateRepo: boolean
-      ) => {
+      createCloudRepo: async (name, description, privateRepo) => {
         const result = await exclusive(async () => {
           const dto = await createCloudProject(name.trim(), description, privateRepo);
           const meta = fromCloudDto(dto);
@@ -341,7 +318,7 @@ export const useWorkspaceStore = create(
         return Boolean(result);
       },
 
-      switchTo: async (id: string) => {
+      switchTo: async (id) => {
         await exclusive(async () => {
           const meta = get().all.find((w) => w.id === id);
           if (!meta) return;
@@ -350,19 +327,15 @@ export const useWorkspaceStore = create(
         });
       },
 
-      remove: async (id: string) => {
+      remove: async (id) => {
         await exclusive(async () => {
           const target = get().all.find((w) => w.id === id);
           if (!target) return;
-          if (target.kind === "cloud") {
-            await deleteCloudProject(target.id, target.path);
-          } else {
-            await deleteLocalWorkspace(target.path);
-          }
+          if (target.kind === "cloud") await deleteCloudProject(target.id, target.path);
+          else await deleteLocalWorkspace(target.path);
           const next = get().all.filter((w) => w.id !== id);
           await saveLocal(next);
-          const wasCurrent = get().current?.id === id;
-          if (wasCurrent) {
+          if (get().current?.id === id) {
             if (next.length > 0) {
               const active = await activateWorkspace(next[0]);
               await saveLastId(active.id);
@@ -400,13 +373,11 @@ export const useWorkspaceStore = create(
         let removedCurrent = false;
         set((s) => {
           const localList = s.all.filter((w): w is LocalWorkspaceMeta => w.kind === "computer");
-          const merged = mergeAll(localList, cloudList);
-          s.all = merged;
+          s.all = mergeAll(localList, cloudList);
           if (s.current?.kind === "cloud") {
             const refreshedCurrent = cloudList.find((w) => w.id === s.current?.id || w.path === s.current?.path);
-            if (refreshedCurrent) {
-              s.current = refreshedCurrent;
-            } else {
+            if (refreshedCurrent) s.current = refreshedCurrent;
+            else {
               s.current = null;
               s.status = "needs_pick";
               removedCurrent = true;
@@ -420,16 +391,12 @@ export const useWorkspaceStore = create(
       },
 
       dismissError: () => {
-        set((s) => {
-          s.error = null;
-        });
+        set((s) => { s.error = null; });
       },
 
       reset: () => {
         initializeEpoch += 1;
-        set((s) => {
-          Object.assign(s, INITIAL_STATE);
-        });
+        set((s) => { Object.assign(s, INITIAL_STATE); });
       },
     };
   })

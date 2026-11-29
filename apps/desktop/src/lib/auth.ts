@@ -51,6 +51,15 @@ function applySignedOut(s: AuthState, error: string | null) {
   s.error = error;
 }
 
+async function bootstrapWorkspace() {
+  const boot = await api.getBootstrap().catch(() => null);
+  if (boot) {
+    useGithubStore.getState().hydrate(boot.githubAccount);
+    useChatStore.getState().hydrateBootstrap(boot);
+  }
+  await useWorkspaceStore.getState().initialize(boot?.projects ?? null);
+}
+
 export const useAuthStore = create(
   immer<AuthStore>((set, get) => {
     let initializing = false;
@@ -92,7 +101,7 @@ export const useAuthStore = create(
                   s.error = null;
                   s.signingIn = false;
                 });
-                void useWorkspaceStore.getState().initialize();
+                void bootstrapWorkspace();
                 return;
               }
               clearWorkspaceState();
@@ -112,9 +121,7 @@ export const useAuthStore = create(
 
           const user = await api.getAuthUser();
           if (initialAuthVersion !== authChangeVersion) {
-            set((s) => {
-              s.initialized = true;
-            });
+            set((s) => { s.initialized = true; });
             return;
           }
           if (user) {
@@ -123,14 +130,12 @@ export const useAuthStore = create(
               s.user = user;
               s.error = null;
             });
-            await useWorkspaceStore.getState().initialize();
+            await bootstrapWorkspace();
           } else {
             clearWorkspaceState();
             set((s) => applySignedOut(s, null));
           }
-          set((s) => {
-            s.initialized = true;
-          });
+          set((s) => { s.initialized = true; });
         } catch (e) {
           clearWorkspaceState();
           set((s) => {
@@ -147,7 +152,6 @@ export const useAuthStore = create(
       signInWithGoogle: async () => {
         if (get().signingIn) return;
         cancelTimeout();
-
         signInTimeoutId = setTimeout(() => {
           signInTimeoutId = null;
           set((s) => {
@@ -156,12 +160,10 @@ export const useAuthStore = create(
             s.error = "Sign-in timed out. Please try again.";
           });
         }, SIGN_IN_TIMEOUT_MS);
-
         set((s) => {
           s.signingIn = true;
           s.error = null;
         });
-
         try {
           const url = await api.getOAuthUrl();
           await openUrl(url);
@@ -179,9 +181,7 @@ export const useAuthStore = create(
         try {
           await api.signOutAuth();
         } catch (e) {
-          set((s) => {
-            s.error = api.errorMessage(e);
-          });
+          set((s) => { s.error = api.errorMessage(e); });
           return;
         }
         clearWorkspaceState();
@@ -189,9 +189,7 @@ export const useAuthStore = create(
       },
 
       dismissError: () => {
-        set((s) => {
-          s.error = null;
-        });
+        set((s) => { s.error = null; });
       },
     };
   })

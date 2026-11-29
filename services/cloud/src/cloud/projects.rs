@@ -1,7 +1,7 @@
 use axum::extract::State;
 use axum::{Extension, Json};
-use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use orch_protocol::events::UserEvent;
+pub use orch_protocol::models::{CloudProjectDto, CreateProjectRequest, OkResponse, OpenProjectRequest};
 
 use crate::cloud::github;
 use crate::cloud::sessions::purge_session;
@@ -11,35 +11,6 @@ use crate::shared::auth::VerifiedUser;
 use crate::shared::error::{ApiError, ApiResult};
 use crate::shared::extract::{ApiJson, ApiPath};
 use crate::state::ServerState;
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CloudProjectDto {
-    pub id: String,
-    pub name: String,
-    pub workspace: String,
-    pub repo_url: String,
-    pub repo_dir: String,
-    pub account_login: String,
-    pub is_private: bool,
-    pub account_connected: bool,
-    pub updated_at: i64,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct OpenProjectRequest {
-    pub repo_url: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CreateProjectRequest {
-    pub name: String,
-    #[serde(default)]
-    pub description: Option<String>,
-    pub private: bool,
-}
 
 fn to_dto(record: CloudWorkspaceRecord, account: Option<&GithubAccountRecord>) -> CloudProjectDto {
     CloudProjectDto {
@@ -76,25 +47,38 @@ async fn save_project(
         )
         .await
         .map_err(ApiError::internal)?;
-
     Ok(to_dto(record, Some(&account.record)))
 }
 
+pub async fn list_for_user(state: &ServerState, user_id: &str) -> ApiResult<Vec<CloudProjectDto>> {
+    let (workspaces, account) = tokio::try_join!(
+        state.db.list_workspaces(user_id),
+        state.db.get_github_account(user_id),
+    )?;
+    Ok(workspaces
+        .into_iter()
+        .map(|ws| to_dto(ws, account.as_ref()))
+        .collect())
+}
+
+#[utoipa::path(
+    get,
+    path = "/cloud/projects",
+    responses((status = 200, body = [CloudProjectDto]))
+)]
 pub async fn list(
     State(state): State<ServerState>,
     Extension(user): Extension<VerifiedUser>,
 ) -> ApiResult<Json<Vec<CloudProjectDto>>> {
-    let (workspaces, account) = tokio::try_join!(
-        state.db.list_workspaces(&user.id),
-        state.db.get_github_account(&user.id),
-    )?;
-    let projects = workspaces
-        .into_iter()
-        .map(|ws| to_dto(ws, account.as_ref()))
-        .collect();
-    Ok(Json(projects))
+    Ok(Json(list_for_user(&state, &user.id).await?))
 }
 
+#[utoipa::path(
+    post,
+    path = "/cloud/projects",
+    request_body = OpenProjectRequest,
+    responses((status = 200, body = CloudProjectDto))
+)]
 pub async fn open(
     State(state): State<ServerState>,
     Extension(user): Extension<VerifiedUser>,
@@ -105,9 +89,16 @@ pub async fn open(
         github::verify_repo(&state, &user.id, &requested.owner, &requested.repo).await?;
     let canonical = workspace::normalize(&verified.full_name)?;
     let dto = save_project(&state, &user.id, &canonical, &account, verified.private).await?;
+    state.user_events.emit(&user.id, UserEvent::ProjectsChanged);
     Ok(Json(dto))
 }
 
+#[utoipa::path(
+    post,
+    path = "/cloud/projects/create",
+    request_body = CreateProjectRequest,
+    responses((status = 200, body = CloudProjectDto))
+)]
 pub async fn create(
     State(state): State<ServerState>,
     Extension(user): Extension<VerifiedUser>,
@@ -123,14 +114,21 @@ pub async fn create(
     .await?;
     let canonical = workspace::normalize(&verified.full_name)?;
     let dto = save_project(&state, &user.id, &canonical, &account, verified.private).await?;
+    state.user_events.emit(&user.id, UserEvent::ProjectsChanged);
     Ok(Json(dto))
 }
 
+#[utoipa::path(
+    delete,
+    path = "/cloud/projects/{id}",
+    params(("id" = String, Path, description = "Project ID")),
+    responses((status = 200, body = OkResponse))
+)]
 pub async fn delete(
     State(state): State<ServerState>,
     Extension(user): Extension<VerifiedUser>,
     ApiPath(project_id): ApiPath<String>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<OkResponse>> {
     if project_id.is_empty() || !project_id.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(ApiError::bad_request("Invalid project id"));
     }
@@ -156,5 +154,6 @@ pub async fn delete(
         .destroy_workspace(&record.doc_id, &record.sandbox_id)
         .await?;
     state.db.delete_workspace(&record.doc_id).await?;
-    Ok(Json(json!({ "ok": true })))
+    state.user_events.emit(&user.id, UserEvent::ProjectsChanged);
+    Ok(Json(OkResponse { ok: true }))
 }

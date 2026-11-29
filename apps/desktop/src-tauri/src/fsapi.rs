@@ -3,6 +3,9 @@ use std::sync::Arc;
 
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
+pub use orch_protocol::models::{
+    CloudDirListing as DirListing, CloudFileContent as FileContent, CloudTreeEntry as TreeEntry,
+};
 use orchharness::backend::local_fs::fs_util;
 use orchharness::util::{display_path, looks_binary};
 use serde::{Deserialize, Serialize};
@@ -10,7 +13,7 @@ use tauri::State;
 
 use crate::cloud::{absolute_cloud_path, relative_cloud_path, CloudWorkspace};
 use crate::config;
-use crate::state::AppState;
+use crate::state::{map_core_err, AppState};
 
 const MAX_PREVIEW_BYTES: usize = 512 * 1024;
 
@@ -28,28 +31,6 @@ fn compare_ascii_case_insensitive(left: &str, right: &str) -> std::cmp::Ordering
         .cmp(right.bytes().map(|byte| byte.to_ascii_lowercase()))
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TreeEntry {
-    pub name: String,
-    pub path: String,
-    pub is_dir: bool,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DirListing {
-    pub entries: Vec<TreeEntry>,
-    pub truncated: bool,
-}
-
-#[derive(Serialize, Deserialize)]
-pub struct FileContent {
-    pub path: String,
-    pub content: String,
-    pub truncated: bool,
-}
-
 pub fn build_file_index(root: &Path) -> Vec<FileEntry> {
     let mut entries = Vec::new();
     for entry in fs_util::workspace_walker(root).build().flatten() {
@@ -64,7 +45,6 @@ pub fn build_file_index(root: &Path) -> Vec<FileEntry> {
         let depth = rel.matches('/').count().min(u16::MAX as usize) as u16;
         entries.push(FileEntry { path: rel, name, depth });
     }
-
     entries.sort_by(|a, b| {
         a.depth
             .cmp(&b.depth)
@@ -76,11 +56,7 @@ pub fn build_file_index(root: &Path) -> Vec<FileEntry> {
 pub fn build_file_index_from_paths(paths: Vec<String>) -> Vec<FileEntry> {
     let mut entries = Vec::with_capacity(paths.len().min(config::MAX_INDEXED_FILES));
     for rel in paths.into_iter().take(config::MAX_INDEXED_FILES) {
-        let name = rel
-            .rsplit('/')
-            .next()
-            .unwrap_or(&rel)
-            .to_string();
+        let name = rel.rsplit('/').next().unwrap_or(&rel).to_string();
         let depth = rel.matches('/').count().min(u16::MAX as usize) as u16;
         entries.push(FileEntry { path: rel, name, depth });
     }
@@ -100,14 +76,11 @@ pub async fn list_workspace_files(
 ) -> Result<Vec<FileEntry>, String> {
     let query_str = query.unwrap_or_default().trim().to_string();
     let limit = limit.unwrap_or(100).clamp(1, 1000);
-
     let index: Arc<Vec<FileEntry>> = state.file_index().await?;
-
     tokio::task::spawn_blocking(move || {
         if query_str.is_empty() {
             return index.iter().take(limit).cloned().collect();
         }
-
         let mut matcher = Matcher::new(Config::DEFAULT.match_paths());
         let pattern = Pattern::parse(&query_str, CaseMatching::Ignore, Normalization::Smart);
         let mut buf = Vec::new();
@@ -119,13 +92,11 @@ pub async fn list_workspace_files(
                     .map(|score| (score, entry.depth, entry))
             })
             .collect();
-
         let cmp = |a: &(u32, u16, &FileEntry), b: &(u32, u16, &FileEntry)| {
             b.0.cmp(&a.0)
                 .then_with(|| a.1.cmp(&b.1))
                 .then_with(|| compare_ascii_case_insensitive(&a.2.path, &b.2.path))
         };
-
         if scored.len() > limit {
             scored.select_nth_unstable_by(limit, cmp);
             scored.truncate(limit);
@@ -137,22 +108,29 @@ pub async fn list_workspace_files(
     .map_err(|e| e.to_string())
 }
 
+async fn cloud_context(state: &AppState) -> Result<Option<(Arc<CloudWorkspace>, String)>, String> {
+    let Some(cloud) = state.active_cloud_workspace() else {
+        return Ok(None);
+    };
+    state.ensure_fresh_token().await.map_err(|e| e.to_string())?;
+    let tok = state.require_token_str().map_err(|e| e.to_string())?;
+    Ok(Some((cloud, tok)))
+}
+
 #[tauri::command]
 pub async fn list_workspace_dir(
     state: State<'_, AppState>,
     path: Option<String>,
 ) -> Result<DirListing, String> {
     let requested = path.unwrap_or_default();
-    if let Some(cloud) = state.active_cloud_workspace() {
-        state.ensure_fresh_token().await.map_err(|e| e.to_string())?;
+    if let Some((cloud, tok)) = cloud_context(&state).await? {
         return state
-            .gateway
-            .cloud_files_json("tree", &cloud.workspace_uri, &[("path", requested)])
+            .core
+            .cloud_files_tree(&tok, &cloud.workspace_uri, &requested)
             .await
-            .map_err(|e| e.to_string());
+            .map_err(|e| map_core_err(e).to_string());
     }
     let workspace = state.require_workspace().map_err(|e| e.to_string())?;
-
     tokio::task::spawn_blocking(move || {
         let root = dunce::canonicalize(&workspace).map_err(|e| e.to_string())?;
         let target = fs_util::resolve_in_workspace(&root, if requested.is_empty() { "." } else { &requested })
@@ -160,10 +138,8 @@ pub async fn list_workspace_dir(
         if !target.is_dir() {
             return Err(format!("not a folder: {requested}"));
         }
-
         let mut builder = fs_util::workspace_walker(&target);
         builder.max_depth(Some(1));
-
         let mut entries: Vec<TreeEntry> = Vec::new();
         let mut truncated = false;
         for entry in builder.build().flatten() {
@@ -180,7 +156,6 @@ pub async fn list_workspace_dir(
                 is_dir: entry.file_type().map(|t| t.is_dir()).unwrap_or(false),
             });
         }
-
         entries.sort_by(|a, b| {
             b.is_dir
                 .cmp(&a.is_dir)
@@ -192,32 +167,22 @@ pub async fn list_workspace_dir(
     .map_err(|e| e.to_string())?
 }
 
-async fn cloud_context(state: &AppState) -> Result<Option<Arc<CloudWorkspace>>, String> {
-    let Some(cloud) = state.active_cloud_workspace() else {
-        return Ok(None);
-    };
-    state.ensure_fresh_token().await.map_err(|e| e.to_string())?;
-    Ok(Some(cloud))
-}
-
 #[tauri::command]
 pub async fn read_text_file(state: State<'_, AppState>, path: String) -> Result<FileContent, String> {
-    if let Some(cloud) = cloud_context(&state).await? {
+    if let Some((cloud, tok)) = cloud_context(&state).await? {
         let absolute = absolute_cloud_path(&cloud.repo_dir, &path)?;
-        let mut content: FileContent = state
-            .gateway
-            .cloud_files_json("text", &cloud.workspace_uri, &[("path", absolute)])
+        let mut content = state
+            .core
+            .cloud_file_text(&tok, &cloud.workspace_uri, &absolute)
             .await
-            .map_err(|e| format!("cannot read {path}: {e}"))?;
+            .map_err(|e| format!("cannot read {path}: {}", map_core_err(e)))?;
         if let Some(relative) = relative_cloud_path(&cloud.repo_dir, &content.path) {
             content.path = relative;
         }
         return Ok(content);
     }
-
     let workspace = state.require_workspace().map_err(|e| e.to_string())?;
     let resolved = fs_util::resolve_existing_file(&workspace, &path).map_err(|e| e.to_string())?;
-
     use tokio::io::AsyncReadExt;
     let file = tokio::fs::File::open(&resolved)
         .await
@@ -239,7 +204,6 @@ pub async fn read_text_file(state: State<'_, AppState>, path: String) -> Result<
     if looks_binary(&buf) {
         return Err(format!("cannot read binary file as text: {path}"));
     }
-
     Ok(FileContent {
         path: display_path(Some(&workspace), &resolved),
         content: String::from_utf8_lossy(&buf).into_owned(),
@@ -256,21 +220,14 @@ fn file_mime(path: &Path) -> String {
 
 #[tauri::command]
 pub async fn read_image_data_url(state: State<'_, AppState>, path: String) -> Result<String, String> {
-    if let Some(cloud) = cloud_context(&state).await? {
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Resp {
-            data_url: String,
-        }
+    if let Some((cloud, tok)) = cloud_context(&state).await? {
         let absolute = absolute_cloud_path(&cloud.repo_dir, &path)?;
-        let resp: Resp = state
-            .gateway
-            .cloud_files_json("image", &cloud.workspace_uri, &[("path", absolute)])
+        return state
+            .core
+            .cloud_file_image(&tok, &cloud.workspace_uri, &absolute)
             .await
-            .map_err(|e| format!("cannot read {path}: {e}"))?;
-        return Ok(resp.data_url);
+            .map_err(|e| format!("cannot read {path}: {}", map_core_err(e)));
     }
-
     let workspace = state.require_workspace().map_err(|e| e.to_string())?;
     let resolved = fs_util::resolve_existing_file(&workspace, &path).map_err(|e| e.to_string())?;
     let meta = tokio::fs::metadata(&resolved)
@@ -279,16 +236,13 @@ pub async fn read_image_data_url(state: State<'_, AppState>, path: String) -> Re
     if meta.len() > config::MAX_PREVIEW_IMAGE_BYTES {
         return Err(format!("image too large to preview: {path}"));
     }
-
     let mime = file_mime(&resolved);
     if !mime.starts_with("image/") {
         return Err(format!("not a supported image: {path}"));
     }
-
     let bytes = tokio::fs::read(&resolved)
         .await
         .map_err(|e| format!("cannot read {path}: {e}"))?;
-
     use base64::Engine;
     let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
     Ok(format!("data:{mime};base64,{b64}"))
@@ -296,16 +250,15 @@ pub async fn read_image_data_url(state: State<'_, AppState>, path: String) -> Re
 
 #[tauri::command]
 pub async fn read_binary_file(state: State<'_, AppState>, path: String) -> Result<tauri::ipc::Response, String> {
-    if let Some(cloud) = cloud_context(&state).await? {
+    if let Some((cloud, tok)) = cloud_context(&state).await? {
         let absolute = absolute_cloud_path(&cloud.repo_dir, &path)?;
         let bytes = state
-            .gateway
-            .cloud_file_bytes(&cloud.workspace_uri, &absolute)
+            .core
+            .cloud_file_binary(&tok, &cloud.workspace_uri, &absolute)
             .await
-            .map_err(|e| format!("cannot read {path}: {e}"))?;
+            .map_err(|e| format!("cannot read {path}: {}", map_core_err(e)))?;
         return Ok(tauri::ipc::Response::new(bytes));
     }
-
     let workspace = state.require_workspace().map_err(|e| e.to_string())?;
     let resolved = fs_util::resolve_existing_file(&workspace, &path).map_err(|e| e.to_string())?;
     let meta = tokio::fs::metadata(&resolved)

@@ -27,7 +27,7 @@ use crate::backend::{SessionStore, SummarizerBackend, WorkspaceOps};
 use crate::config;
 use crate::connectors::ConnectorCatalogEntry;
 use crate::error::AppResult;
-use crate::events::{ChatEvent, EventSink, TurnUsage};
+use crate::events::{ChatEvent, EventSink, TurnUsage, TurnUsageExt};
 use crate::models::ModelInfo;
 use crate::persistence::{AttachmentRef, SessionSnapshot};
 use crate::session;

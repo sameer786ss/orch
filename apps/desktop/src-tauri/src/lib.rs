@@ -6,7 +6,6 @@ pub mod connectors;
 pub mod credentials;
 pub mod dictation;
 pub mod fsapi;
-pub mod gateway;
 pub mod ipc;
 pub mod ipc_types;
 pub mod llm;
@@ -245,15 +244,17 @@ pub fn run() {
             ipc::delete_cloud_project,
             ipc::delete_local_workspace,
             ipc::list_sessions_for_workspace,
-            ipc::list_models,
+            ipc::get_bootstrap,
             ipc::get_budget,
-            ipc::get_session_records,
+            ipc::reset_session,
+            ipc::load_session,
+            ipc::load_earlier_session,
             ipc::clear_session,
             ipc::get_user_pref,
             ipc::set_user_pref,
             ipc::start_chat,
             ipc::cancel_chat,
-            ipc::resume_chat,
+            ipc::stream_cloud_session,
             ipc::start_dictation,
             ipc::stop_dictation,
             ipc::terminal_open,

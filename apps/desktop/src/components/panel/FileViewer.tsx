@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { LuCheck, LuCode, LuCopy, LuEye, LuRotateCw } from "react-icons/lu";
 import * as api from "../../lib/api";
-import { getBasename, getExt, isImagePath, useCopy } from "../../lib/utils";
+import { getBasename, getExt, useCopy } from "../../lib/utils";
 import { useArtifactsStore } from "../../lib/artifacts";
 import { useImageDataUrl } from "../../lib/images";
 import { useWorkspaceStore, workspaceMode } from "../../lib/workspace";
@@ -19,12 +19,13 @@ const MIMES = {
   audio: { mp3: "audio/mpeg", wav: "audio/wav", flac: "audio/flac", aac: "audio/aac", ogg: "audio/ogg", m4a: "audio/mp4", opus: "audio/opus" },
 } as const;
 
+const PREVIEW_IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "webp", "gif", "bmp", "ico", "svg", "avif", "heic", "heif"]);
 const BINARY = new Set(["zip", "tar", "gz", "bz2", "7z", "rar", "wasm", "ttf", "otf", "woff", "woff2", "db", "sqlite", "sqlite3", "bin", "exe", "dll", "so", "dylib"]);
 const MARKDOWN = /\.(md|markdown|mdown|mkdn|mdx)$/i;
 
 function classify(path: string): FileKind {
   const ext = getExt(path);
-  if (isImagePath(path)) return "image";
+  if (PREVIEW_IMAGE_EXTS.has(ext)) return "image";
   if (ext in MIMES.video) return "video";
   if (ext in MIMES.audio) return "audio";
   if (BINARY.has(ext)) return "binary";

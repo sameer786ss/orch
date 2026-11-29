@@ -4,9 +4,9 @@ use axum::extract::State;
 use axum::Json;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
+use orch_protocol::models::{TranscribeRequest, TranscribeResponse};
 use reqwest::multipart::{Form, Part};
 use serde::Deserialize;
-use serde_json::{json, Value};
 
 use crate::shared::config;
 use crate::shared::error::{ApiError, ApiResult};
@@ -20,20 +20,20 @@ const AUDIO_FORMATS: [&str; 10] = [
 ];
 
 #[derive(Deserialize)]
-pub struct TranscribeRequest {
-    audio: String,
-    format: String,
-}
-
-#[derive(Deserialize)]
 struct Transcription {
     text: String,
 }
 
+#[utoipa::path(
+    post,
+    path = "/transcribe",
+    request_body = TranscribeRequest,
+    responses((status = 200, body = TranscribeResponse))
+)]
 pub async fn handle(
     State(state): State<ServerState>,
     ApiJson(request): ApiJson<TranscribeRequest>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<TranscribeResponse>> {
     if !AUDIO_FORMATS.contains(&request.format.as_str()) {
         return Err(ApiError::bad_request(format!(
             "Unsupported audio format. Use one of: {}",
@@ -46,7 +46,6 @@ pub async fn handle(
     if audio.is_empty() {
         return Err(ApiError::bad_request("audio is required"));
     }
-
     let mime = mime_guess::from_ext(&request.format)
         .first()
         .ok_or_else(|| ApiError::internal(format!("no mime type for {}", request.format)))?;
@@ -57,7 +56,6 @@ pub async fn handle(
     let form = Form::new()
         .part("file", part)
         .text("model", config::GROQ_TRANSCRIBE_MODEL);
-
     let response = state
         .http
         .post(config::GROQ_TRANSCRIBE_URL)
@@ -67,7 +65,6 @@ pub async fn handle(
         .send()
         .await
         .map_err(|error| ApiError::unreachable(SERVICE, error))?;
-
     let status = response.status();
     if !status.is_success() {
         let detail = response.text().await.unwrap_or_default();
@@ -77,5 +74,7 @@ pub async fn handle(
         .json()
         .await
         .map_err(|error| ApiError::unreachable(SERVICE, error))?;
-    Ok(Json(json!({ "text": transcription.text })))
+    Ok(Json(TranscribeResponse {
+        text: transcription.text,
+    }))
 }

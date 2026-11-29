@@ -6,12 +6,18 @@ use std::time::{Duration, Instant};
 use arc_swap::ArcSwapOption;
 use dashmap::DashMap;
 use moka::future::Cache;
+use orch_client_core::error::ClientError;
+use orch_client_core::http::OrchHttpClient;
+use orch_client_core::reducer::{SessionEpoch, SessionLogState};
+use orch_protocol::models::{BootstrapResponse, ClientLimits, ModelInfo};
 use orchharness::backend::local_fs::CommandManager;
 use orchharness::connectors::ConnectorManager;
 use orchharness::error::{AppError, AppResult};
 use orchharness::util::now_secs;
 use parking_lot::Mutex;
 use secrecy::{ExposeSecret, SecretString};
+use serde::Deserialize;
+use serde_json::json;
 use tauri::{Emitter, Manager};
 use tokio_util::sync::CancellationToken;
 
@@ -21,10 +27,71 @@ use crate::config;
 use crate::connectors::new_connector_manager;
 use crate::dictation::DictationHandle;
 use crate::fsapi::FileEntry;
-use crate::gateway::{Gateway, ModelCatalog, TokenHandle};
 use crate::llm::ChatClient;
 use crate::persistence::SqliteMemory;
 use crate::workspace::Workspace;
+
+pub type TokenHandle = Arc<ArcSwapOption<SecretString>>;
+
+#[derive(Debug, Clone, Default)]
+pub struct ModelCatalog {
+    entries: HashMap<String, ModelInfo>,
+    sorted_list: Vec<(String, ModelInfo)>,
+}
+
+impl ModelCatalog {
+    pub fn from_list(models: Vec<ModelInfo>) -> Self {
+        let entries: HashMap<String, ModelInfo> = models
+            .into_iter()
+            .map(|model| (model.id.clone(), model))
+            .collect();
+        let mut sorted_list: Vec<(String, ModelInfo)> = entries
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        sorted_list.sort_by(|a, b| a.1.name.cmp(&b.1.name).then_with(|| a.0.cmp(&b.0)));
+        Self { entries, sorted_list }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn resolve(&self, key: &str) -> Option<&ModelInfo> {
+        self.entries.get(key)
+    }
+
+    pub fn list(&self) -> Vec<(String, ModelInfo)> {
+        self.sorted_list.clone()
+    }
+}
+
+pub fn map_core_err(err: ClientError) -> AppError {
+    if err.is_conflict() {
+        return AppError::RunConflict;
+    }
+    if let Some(status) = err.status {
+        let app_err = AppError::Gateway { status, body: err.message };
+        let expected_limit = err.code.as_deref() == Some("BUDGET_EXCEEDED");
+        if status >= 500 || (status == 429 && !expected_limit) {
+            sentry::capture_error(&app_err);
+        }
+        return app_err;
+    }
+    AppError::other(err.message)
+}
+
+pub fn require_token_handle(token: &TokenHandle) -> AppResult<SecretString> {
+    token
+        .load_full()
+        .filter(|token| !token.expose_secret().is_empty())
+        .map(|token| token.as_ref().clone())
+        .ok_or(AppError::NoToken)
+}
+
+pub fn require_token_str(token: &TokenHandle) -> AppResult<String> {
+    Ok(require_token_handle(token)?.expose_secret().to_string())
+}
 
 pub struct RunHandle {
     pub run_id: String,
@@ -60,8 +127,11 @@ pub struct AppState {
     pub token: TokenHandle,
     pub workspace: ArcSwapOption<Workspace>,
     pub data_dir: PathBuf,
-    pub gateway: Arc<Gateway>,
+    pub core: OrchHttpClient,
     pub catalog: ArcSwapOption<ModelCatalog>,
+    pub limits: ArcSwapOption<ClientLimits>,
+    pub session_epoch: SessionEpoch,
+    pub session_state: Mutex<SessionLogState>,
     pub memory: SqliteMemory,
     pub runs: DashMap<String, RunHandle>,
     pub dictation: Mutex<Option<DictationHandle>>,
@@ -75,7 +145,7 @@ pub struct AppState {
     last_callback: Mutex<Option<(String, Instant)>>,
     run_finished_notify: Arc<tokio::sync::Notify>,
     token_refresh_lock: tokio::sync::Semaphore,
-    catalog_fetch_lock: tokio::sync::Semaphore,
+    bootstrap_lock: tokio::sync::Semaphore,
     client: Mutex<Option<ChatClient>>,
     file_cache: Cache<String, Arc<Vec<FileEntry>>>,
 }
@@ -84,20 +154,21 @@ impl AppState {
     pub fn new(data_dir: &Path) -> AppResult<Self> {
         let db_path = data_dir.join("Orch.db");
         let token: TokenHandle = Arc::new(ArcSwapOption::empty());
-        let gateway = Arc::new(Gateway::new(token.clone())?);
+        let core = OrchHttpClient::new(config::gcp_functions_url()).map_err(map_core_err)?;
         let memory = SqliteMemory::open(&db_path)?;
-        let connector_manager = Arc::new(new_connector_manager(token.clone()));
-
+        let connector_manager = Arc::new(new_connector_manager(core.clone(), token.clone()));
         let file_cache = Cache::builder()
             .time_to_live(Duration::from_secs(config::FILE_INDEX_TTL_SECS))
             .build();
-
         Ok(Self {
             token,
             workspace: ArcSwapOption::empty(),
             data_dir: data_dir.to_path_buf(),
-            gateway,
+            core,
             catalog: ArcSwapOption::empty(),
+            limits: ArcSwapOption::empty(),
+            session_epoch: SessionEpoch::default(),
+            session_state: Mutex::new(SessionLogState::default()),
             memory,
             runs: DashMap::new(),
             dictation: Mutex::new(None),
@@ -111,7 +182,7 @@ impl AppState {
             last_callback: Mutex::new(None),
             run_finished_notify: Arc::new(tokio::sync::Notify::new()),
             token_refresh_lock: tokio::sync::Semaphore::new(1),
-            catalog_fetch_lock: tokio::sync::Semaphore::new(1),
+            bootstrap_lock: tokio::sync::Semaphore::new(1),
             client: Mutex::new(None),
             file_cache,
         })
@@ -134,6 +205,14 @@ impl AppState {
             .load_full()
             .map(|token| token.as_ref().clone())
             .filter(|token| !token.expose_secret().is_empty())
+    }
+
+    pub fn require_token(&self) -> AppResult<SecretString> {
+        require_token_handle(&self.token)
+    }
+
+    pub fn require_token_str(&self) -> AppResult<String> {
+        require_token_str(&self.token)
     }
 
     pub fn has_token(&self) -> bool {
@@ -162,6 +241,9 @@ impl AppState {
         self.set_token(None);
         self.current_user_id.store(None);
         self.catalog.store(None);
+        self.limits.store(None);
+        self.session_epoch.next();
+        self.session_state.lock().reset();
         self.connector_manager.clear_cache();
         *self.client.lock() = None;
     }
@@ -206,6 +288,9 @@ impl AppState {
         self.current_user_id.store(Some(Arc::new(user_id.to_string())));
         if changed {
             self.catalog.store(None);
+            self.limits.store(None);
+            self.session_epoch.next();
+            self.session_state.lock().reset();
             self.connector_manager.clear_cache();
         }
     }
@@ -291,10 +376,13 @@ impl AppState {
         let workspace = self
             .current_workspace()
             .ok_or_else(|| AppError::NoWorkspace.to_string())?;
-        if workspace.cloud().is_some() {
+        let token = if workspace.cloud().is_some() {
             self.ensure_fresh_token().await.map_err(|e| e.to_string())?;
-        }
-        let gateway = self.gateway.clone();
+            Some(self.require_token_str().map_err(|e| e.to_string())?)
+        } else {
+            None
+        };
+        let core = self.core.clone();
         self.file_cache
             .try_get_with(workspace.key(), async move {
                 match workspace.as_ref() {
@@ -306,17 +394,14 @@ impl AppState {
                             .map_err(|e| format!("file index task failed: {e}"))
                     }
                     Workspace::Cloud(cloud) => {
-                        let entries: Vec<FileEntry> = gateway
-                            .cloud_files_json(
-                                "list",
-                                &cloud.workspace_uri,
-                                &[("limit", config::CLOUD_FILE_LIST_LIMIT.to_string())],
-                            )
+                        let tok = token.ok_or_else(|| AppError::NoToken.to_string())?;
+                        let entries = core
+                            .cloud_files_list(&tok, &cloud.workspace_uri, "", config::CLOUD_FILE_LIST_LIMIT)
                             .await
-                            .map_err(|e| e.to_string())?;
+                            .map_err(|e| map_core_err(e).to_string())?;
                         let paths = entries
                             .into_iter()
-                            .filter_map(|e| crate::cloud::relative_cloud_path(&cloud.repo_dir, &e.path))
+                            .map(|e| crate::cloud::relative_cloud_path(&cloud.repo_dir, &e.path).unwrap_or(e.path))
                             .collect();
                         Ok(Arc::new(crate::fsapi::build_file_index_from_paths(paths)))
                     }
@@ -336,19 +421,28 @@ impl AppState {
         Ok(client)
     }
 
-    pub async fn catalog(&self) -> AppResult<Arc<ModelCatalog>> {
-        if let Some(cat) = self.cached_catalog() {
-            return Ok(cat);
+    pub fn set_bootstrap_cache(&self, boot: &BootstrapResponse) {
+        if !boot.models.is_empty() {
+            self.catalog
+                .store(Some(Arc::new(ModelCatalog::from_list(boot.models.clone()))));
         }
-        let _fetch_guard = self
-            .catalog_fetch_lock
+        self.limits.store(Some(Arc::new(boot.limits.clone())));
+    }
+
+    async fn ensure_bootstrap(&self) -> AppResult<()> {
+        let _guard = self
+            .bootstrap_lock
             .acquire()
             .await
             .map_err(|e| AppError::other(e.to_string()))?;
-        if let Some(cat) = self.cached_catalog() {
-            return Ok(cat);
+        if self.cached_catalog().is_some() && self.limits.load().is_some() {
+            return Ok(());
         }
-        self.refresh_catalog().await
+        self.ensure_fresh_token().await?;
+        let tok = self.require_token_str()?;
+        let boot = self.core.bootstrap(&tok).await.map_err(map_core_err)?;
+        self.set_bootstrap_cache(&boot);
+        Ok(())
     }
 
     fn cached_catalog(&self) -> Option<Arc<ModelCatalog>> {
@@ -357,10 +451,37 @@ impl AppState {
             .filter(|catalog| !catalog.is_empty())
     }
 
-    pub async fn refresh_catalog(&self) -> AppResult<Arc<ModelCatalog>> {
-        let fresh = Arc::new(self.gateway.models().await?);
-        self.catalog.store(Some(fresh.clone()));
-        Ok(fresh)
+    pub async fn catalog(&self) -> AppResult<Arc<ModelCatalog>> {
+        if let Some(cat) = self.cached_catalog() {
+            return Ok(cat);
+        }
+        self.ensure_bootstrap().await?;
+        self.cached_catalog()
+            .ok_or_else(|| AppError::other("No models available"))
+    }
+
+    pub async fn limits(&self) -> AppResult<Arc<ClientLimits>> {
+        if let Some(limits) = self.limits.load_full() {
+            return Ok(limits);
+        }
+        self.ensure_bootstrap().await?;
+        self.limits
+            .load_full()
+            .ok_or_else(|| AppError::other("Client limits unavailable"))
+    }
+
+    pub async fn generate_title(&self, prompt: &str) -> AppResult<String> {
+        #[derive(Deserialize)]
+        struct Resp {
+            title: String,
+        }
+        let tok = self.require_token_str()?;
+        let resp: Resp = self
+            .core
+            .post_local_json(&tok, "/title", &json!({ "prompt": prompt }), Duration::from_secs(20))
+            .await
+            .map_err(map_core_err)?;
+        Ok(resp.title)
     }
 
     fn token_is_fresh(token: &str) -> bool {
@@ -374,7 +495,6 @@ impl AppState {
         if self.access_token().is_some_and(|t| Self::token_is_fresh(t.expose_secret())) {
             return Ok(());
         }
-
         let _guard = self
             .token_refresh_lock
             .acquire()
@@ -383,7 +503,6 @@ impl AppState {
         if self.access_token().is_some_and(|t| Self::token_is_fresh(t.expose_secret())) {
             return Ok(());
         }
-
         let refresh_token = auth::load_refresh_token_async().await?.ok_or(AppError::NoToken)?;
         let client = auth::FirebaseAuthClient::new();
         let session = client.refresh_session(refresh_token.expose_secret()).await?;
@@ -404,11 +523,12 @@ impl AppState {
     }
 
     pub fn spawn_background_loops(app: tauri::AppHandle) {
+        let token_app = app.clone();
         tauri::async_runtime::spawn(async move {
             let interval = Duration::from_secs(config::TOKEN_REFRESH_CHECK_INTERVAL_SECS);
             loop {
                 tokio::time::sleep(interval).await;
-                let state = app.state::<AppState>();
+                let state = token_app.state::<AppState>();
                 if state.current_user_id().is_none() {
                     continue;
                 }
@@ -416,7 +536,7 @@ impl AppState {
                     if e.is_fatal_auth() {
                         sentry::capture_error(&e);
                         state.sign_out().await;
-                        let _ = app.emit(
+                        let _ = token_app.emit(
                             "auth-changed",
                             serde_json::json!({ "user": null, "error": "Your session expired. Sign in again to continue." }),
                         );
@@ -426,6 +546,38 @@ impl AppState {
                     }
                 }
             }
+        });
+        let events_app = app;
+        tauri::async_runtime::spawn(async move {
+            let core = events_app.state::<AppState>().core.clone();
+            let cancel = CancellationToken::new();
+            let app_for_tok = events_app.clone();
+            let app_for_emit = events_app.clone();
+            core.run_user_events_loop(
+                || {
+                    let a = app_for_tok.clone();
+                    async move {
+                        let state = a.state::<AppState>();
+                        if state.current_user_id().is_none() {
+                            return Err(ClientError::other("signed out"));
+                        }
+                        state
+                            .ensure_fresh_token()
+                            .await
+                            .map_err(|e| ClientError::other(e.to_string()))?;
+                        state
+                            .access_token()
+                            .map(|s| s.expose_secret().to_string())
+                            .filter(|s| !s.is_empty())
+                            .ok_or_else(|| ClientError::other("no token"))
+                    }
+                },
+                cancel,
+                move |event| {
+                    let _ = app_for_emit.emit("cloud-event", event);
+                },
+            )
+            .await;
         });
     }
 

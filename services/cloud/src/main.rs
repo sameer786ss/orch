@@ -24,7 +24,7 @@ use crate::cloud::e2b::SandboxManager;
 use crate::cloud::runs::LiveRun;
 use crate::shared::config::{self, Config};
 use crate::shared::error::ApiError;
-use crate::shared::{auth, budget};
+use crate::shared::{auth, bootstrap, budget, openapi};
 use crate::state::ServerState;
 
 async fn healthz() -> axum::Json<serde_json::Value> {
@@ -35,10 +35,12 @@ fn api_routes(state: &ServerState) -> Router<ServerState> {
     let public = Router::new()
         .route("/healthz", get(healthz))
         .route("/readyz", get(healthz))
+        .route("/openapi.json", get(openapi::spec))
         .merge(local::public_routes())
         .merge(cloud::public_routes());
     let protected = cloud::protected_routes()
         .merge(local::protected_routes())
+        .route("/bootstrap", get(bootstrap::handle))
         .route("/budget", get(budget::handle))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),

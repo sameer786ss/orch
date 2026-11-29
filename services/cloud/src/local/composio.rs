@@ -5,13 +5,18 @@ use std::time::Duration;
 use async_trait::async_trait;
 use axum::extract::State;
 use axum::{Extension, Json};
+use orch_protocol::models::{
+    ConnectorAccountDto, ConnectorAccountsResponse, ConnectorConnectRequest,
+    ConnectorExecuteRequest, ConnectorExecuteResponse, ConnectorToolDto, ConnectorToolsResponse,
+    OkResponse, RedirectUrlResponse,
+};
 use orchharness::connector_tools::client::{
     AccountWire, ComposioError, ComposioTransport, ConnectorCatalogEntry, ExecuteWire, ToolWire,
 };
 use reqwest::Method;
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize, Serializer};
-use serde_json::{json, Map, Value};
+use serde::Deserialize;
+use serde_json::{json, Value};
 
 use crate::shared::auth::VerifiedUser;
 use crate::shared::config;
@@ -97,33 +102,29 @@ struct ToolkitWire {
     meta: ToolkitMeta,
 }
 
-#[derive(Serialize)]
-struct AccountOut {
-    id: String,
-    toolkit: String,
-    status: String,
-}
-
-fn text_or_empty<S: Serializer>(value: &Option<String>, serializer: S) -> Result<S::Ok, S::Error> {
-    serializer.serialize_str(value.as_deref().unwrap_or_default())
-}
-
-#[derive(Deserialize, Serialize)]
-struct Tool {
+#[derive(Deserialize)]
+struct RawTool {
     slug: String,
-    name: String,
-    #[serde(serialize_with = "text_or_empty")]
     description: Option<String>,
     version: String,
-    #[serde(
-        default,
-        rename(serialize = "isDeprecated", deserialize = "is_deprecated")
-    )]
+    #[serde(default)]
     is_deprecated: bool,
     #[serde(default)]
     tags: Vec<String>,
-    #[serde(rename(serialize = "inputParameters", deserialize = "input_parameters"))]
     input_parameters: Value,
+}
+
+impl From<RawTool> for ConnectorToolDto {
+    fn from(raw: RawTool) -> Self {
+        Self {
+            slug: raw.slug,
+            description: raw.description.unwrap_or_default(),
+            version: raw.version,
+            is_deprecated: raw.is_deprecated,
+            tags: raw.tags,
+            input_parameters: raw.input_parameters,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -136,14 +137,7 @@ struct RawExecuteResult {
     successful: bool,
 }
 
-#[derive(Serialize)]
-pub struct ExecuteResult {
-    data: Value,
-    error: Option<String>,
-    successful: bool,
-}
-
-impl From<RawExecuteResult> for ExecuteResult {
+impl From<RawExecuteResult> for ConnectorExecuteResponse {
     fn from(raw: RawExecuteResult) -> Self {
         let error = match raw.error {
             Value::Null => None,
@@ -366,6 +360,11 @@ async fn catalog_entries(state: &ServerState) -> ApiResult<Vec<ConnectorCatalogE
     Ok((*cached).clone())
 }
 
+#[utoipa::path(
+    get,
+    path = "/composio/catalog",
+    responses((status = 200, body = [ConnectorCatalogEntry]))
+)]
 pub async fn catalog(State(state): State<ServerState>) -> ApiResult<Json<Vec<ConnectorCatalogEntry>>> {
     Ok(Json(catalog_entries(&state).await?))
 }
@@ -394,27 +393,25 @@ async fn fetch_active_accounts(
         .collect())
 }
 
+#[utoipa::path(
+    get,
+    path = "/composio/accounts",
+    responses((status = 200, body = ConnectorAccountsResponse))
+)]
 pub async fn accounts(
     State(state): State<ServerState>,
     Extension(user): Extension<VerifiedUser>,
-) -> ApiResult<Json<Value>> {
-    let accounts: Vec<AccountOut> = fetch_active_accounts(&state, &user.id)
+) -> ApiResult<Json<ConnectorAccountsResponse>> {
+    let accounts: Vec<ConnectorAccountDto> = fetch_active_accounts(&state, &user.id)
         .await?
         .into_iter()
-        .map(|account| AccountOut {
+        .map(|account| ConnectorAccountDto {
             id: account.id,
             toolkit: account.toolkit.slug,
             status: account.status,
         })
         .collect();
-    Ok(Json(json!({ "accounts": accounts })))
-}
-
-#[derive(Deserialize)]
-pub struct ConnectRequest {
-    toolkit: String,
-    #[serde(default)]
-    platform: Option<String>,
+    Ok(Json(ConnectorAccountsResponse { accounts }))
 }
 
 fn callback_url_for_platform(base: &str, platform: Option<&str>) -> String {
@@ -431,11 +428,17 @@ fn callback_url_for_platform(base: &str, platform: Option<&str>) -> String {
     }
 }
 
+#[utoipa::path(
+    post,
+    path = "/composio/connect",
+    request_body = ConnectorConnectRequest,
+    responses((status = 200, body = RedirectUrlResponse))
+)]
 pub async fn connect(
     State(state): State<ServerState>,
     Extension(user): Extension<VerifiedUser>,
-    ApiJson(request): ApiJson<ConnectRequest>,
-) -> ApiResult<Json<Value>> {
+    ApiJson(request): ApiJson<ConnectorConnectRequest>,
+) -> ApiResult<Json<RedirectUrlResponse>> {
     let toolkit = request.toolkit.trim().to_ascii_lowercase();
     let auth_config_id = ensure_auth_config_id(&state, &toolkit).await?;
     let callback_url =
@@ -453,14 +456,22 @@ pub async fn connect(
         LIST_TIMEOUT_SECS,
     )
     .await?;
-    Ok(Json(json!({ "redirectUrl": link.redirect_url })))
+    Ok(Json(RedirectUrlResponse {
+        redirect_url: link.redirect_url,
+    }))
 }
 
+#[utoipa::path(
+    delete,
+    path = "/composio/accounts/{id}",
+    params(("id" = String, Path, description = "Connected account ID")),
+    responses((status = 200, body = OkResponse))
+)]
 pub async fn disconnect(
     State(state): State<ServerState>,
     Extension(user): Extension<VerifiedUser>,
     ApiPath(account_id): ApiPath<String>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<OkResponse>> {
     if account_id.is_empty()
         || !account_id
             .chars()
@@ -492,7 +503,7 @@ pub async fn disconnect(
         LIST_TIMEOUT_SECS,
     )
     .await?;
-    Ok(Json(json!({ "ok": true })))
+    Ok(Json(OkResponse { ok: true }))
 }
 
 #[derive(Deserialize)]
@@ -501,13 +512,13 @@ pub struct ToolsQuery {
     toolkit: Option<String>,
 }
 
-async fn fetch_toolkit_tools(state: &ServerState, toolkit: &str) -> ApiResult<Vec<Tool>> {
+async fn fetch_toolkit_tools(state: &ServerState, toolkit: &str) -> ApiResult<Vec<ConnectorToolDto>> {
     let catalog = catalog_entries(state).await?;
     let key = toolkit.trim().to_ascii_lowercase();
     if !catalog.iter().any(|entry| entry.id == key) {
         return Err(ApiError::bad_request("Unknown connector").with_code("UNKNOWN_CONNECTOR"));
     }
-    let page: Page<Tool> = call(
+    let page: Page<RawTool> = call(
         state,
         Method::GET,
         "/tools",
@@ -521,13 +532,19 @@ async fn fetch_toolkit_tools(state: &ServerState, toolkit: &str) -> ApiResult<Ve
         TOOLS_TIMEOUT_SECS,
     )
     .await?;
-    Ok(page.items)
+    Ok(page.items.into_iter().map(Into::into).collect())
 }
 
+#[utoipa::path(
+    get,
+    path = "/composio/tools",
+    params(("toolkit" = String, Query, description = "Connector toolkit slug")),
+    responses((status = 200, body = ConnectorToolsResponse))
+)]
 pub async fn tools(
     State(state): State<ServerState>,
     ApiQuery(query): ApiQuery<ToolsQuery>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<ConnectorToolsResponse>> {
     let toolkit = query
         .toolkit
         .as_deref()
@@ -537,14 +554,7 @@ pub async fn tools(
             ApiError::bad_request("toolkit query parameter is required").with_code("BAD_QUERY")
         })?;
     let items = fetch_toolkit_tools(&state, toolkit).await?;
-    Ok(Json(json!({ "tools": items })))
-}
-
-#[derive(Deserialize)]
-pub struct ExecuteRequest {
-    slug: String,
-    version: String,
-    arguments: Map<String, Value>,
+    Ok(Json(ConnectorToolsResponse { tools: items }))
 }
 
 async fn execute_tool(
@@ -553,7 +563,7 @@ async fn execute_tool(
     slug: &str,
     version: &str,
     arguments: Value,
-) -> ApiResult<ExecuteResult> {
+) -> ApiResult<ConnectorExecuteResponse> {
     let catalog = catalog_entries(state).await?;
     if !is_supported_slug(&catalog, slug) {
         return Err(ApiError::bad_request("Unsupported tool").with_code("BAD_SLUG"));
@@ -577,19 +587,21 @@ async fn execute_tool(
     Ok(result.into())
 }
 
+#[utoipa::path(
+    post,
+    path = "/composio/execute",
+    request_body = ConnectorExecuteRequest,
+    responses((status = 200, body = ConnectorExecuteResponse))
+)]
 pub async fn execute(
     State(state): State<ServerState>,
     Extension(user): Extension<VerifiedUser>,
-    ApiJson(request): ApiJson<ExecuteRequest>,
-) -> ApiResult<Json<ExecuteResult>> {
-    let res = execute_tool(
-        &state,
-        &user.id,
-        &request.slug,
-        &request.version,
-        Value::Object(request.arguments),
-    )
-    .await?;
+    ApiJson(request): ApiJson<ConnectorExecuteRequest>,
+) -> ApiResult<Json<ConnectorExecuteResponse>> {
+    if !request.arguments.is_object() {
+        return Err(ApiError::bad_request("arguments must be a JSON object"));
+    }
+    let res = execute_tool(&state, &user.id, &request.slug, &request.version, request.arguments).await?;
     Ok(Json(res))
 }
 
@@ -603,17 +615,6 @@ fn map_api_err(err: ApiError) -> ComposioError {
         status: err.status.as_u16(),
         code,
         message: err.message().to_string(),
-    }
-}
-
-fn map_tool_wire(t: Tool) -> ToolWire {
-    ToolWire {
-        slug: t.slug,
-        description: t.description.unwrap_or_default(),
-        version: t.version,
-        is_deprecated: t.is_deprecated,
-        tags: t.tags,
-        input_parameters: t.input_parameters,
     }
 }
 
@@ -660,10 +661,9 @@ impl ComposioTransport for InProcessComposioTransport {
     }
 
     async fn toolkit_tools(&self, toolkit: &str) -> Result<Vec<ToolWire>, ComposioError> {
-        let items = fetch_toolkit_tools(&self.state, toolkit)
+        fetch_toolkit_tools(&self.state, toolkit)
             .await
-            .map_err(map_api_err)?;
-        Ok(items.into_iter().map(map_tool_wire).collect())
+            .map_err(map_api_err)
     }
 
     async fn execute(
@@ -672,13 +672,8 @@ impl ComposioTransport for InProcessComposioTransport {
         version: &str,
         arguments: Value,
     ) -> Result<ExecuteWire, ComposioError> {
-        let res = execute_tool(&self.state, &self.user_id, slug, version, arguments)
+        execute_tool(&self.state, &self.user_id, slug, version, arguments)
             .await
-            .map_err(map_api_err)?;
-        Ok(ExecuteWire {
-            data: res.data,
-            error: res.error,
-            successful: res.successful,
-        })
+            .map_err(map_api_err)
     }
 }

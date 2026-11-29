@@ -161,7 +161,6 @@ pub const KEEPALIVE_SECS: u64 = 15;
 pub const HEARTBEAT_SECS: u64 = 30;
 pub const RUN_LEASE_SECS: i64 = 90;
 pub const RUN_CANCEL_WAIT_SECS: u64 = 15;
-pub const MAX_RUN_BUFFER_BYTES: usize = 512 * 1024;
 pub const MAX_STREAM_BUFFER_BYTES: usize = 32 * 1024 * 1024;
 pub const TAIL_POLL_MS: u64 = 1500;
 pub const TAIL_MAX_FAILURES: u32 = 5;

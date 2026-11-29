@@ -44,3 +44,6 @@ build/
 captures/
 .externalNativeBuild/
 .cxx/
+apps/mobile/app/src/main/jniLibs/
+apps/mobile/app/src/main/java/uniffi/
+

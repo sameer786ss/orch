@@ -1,9 +1,12 @@
 pub mod auth;
+pub mod bootstrap;
 pub mod budget;
 pub mod config;
 pub mod crypto;
 pub mod db;
 pub mod error;
+pub mod events;
 pub mod extract;
+pub mod openapi;
 pub mod sse;
 pub mod util;

@@ -29,8 +29,6 @@ android {
   }
 
   signingConfigs {
-    // Release signing is driven entirely by the environment (set by CI). There are no
-    // fallback keys: an assembleRelease without these variables fails at configuration.
     create("release") {
       providers.environmentVariable("KEYSTORE_PATH").orNull?.let { path ->
         storeFile = file(path)
@@ -83,9 +81,7 @@ dependencies {
   implementation(libs.kotlinx.coroutines.play.services)
   implementation(libs.kotlinx.serialization.json)
   implementation(libs.okhttp)
-  implementation(libs.okhttp.sse)
-  implementation(libs.retrofit)
-  implementation(libs.retrofit.converter.kotlinx.serialization)
+  implementation(libs.jna) { artifact { type = "aar" } }
   implementation(libs.coil.compose)
   implementation(libs.coil.svg)
   implementation(libs.coil.network.okhttp)

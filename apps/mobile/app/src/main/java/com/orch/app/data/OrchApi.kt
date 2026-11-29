@@ -1,9 +1,9 @@
 package com.orch.app.data
 
-import com.orch.app.BuildConfig
 import com.google.android.gms.tasks.Tasks
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import com.orch.app.BuildConfig
 import io.sentry.Sentry
 import io.sentry.okhttp.SentryOkHttpEventListener
 import io.sentry.okhttp.SentryOkHttpInterceptor
@@ -17,20 +17,9 @@ import okhttp3.Authenticator
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Interceptor
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Response
-import okhttp3.ResponseBody
-import retrofit2.HttpException
-import retrofit2.Retrofit
-import retrofit2.converter.kotlinx.serialization.asConverterFactory
-import retrofit2.http.Body
-import retrofit2.http.DELETE
-import retrofit2.http.GET
-import retrofit2.http.POST
-import retrofit2.http.Path
-import retrofit2.http.Query
-import retrofit2.http.Streaming
+import uniffi.orch_client_core.OrchCoreException
 import java.io.IOException
 import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
@@ -47,99 +36,10 @@ inline fun <T> runCatchingSuspend(block: () -> T): Result<T> = try {
 } catch (cancelled: CancellationException) {
     throw cancelled
 } catch (failure: Throwable) {
-    if (failure !is HttpException && failure !is IOException) Sentry.captureException(failure)
+    if (failure !is IOException && failure !is OrchCoreException) {
+        Sentry.captureException(failure)
+    }
     Result.failure(failure)
-}
-
-interface OrchApi {
-    @GET("models")
-    suspend fun models(): List<ModelInfo>
-
-    @GET("budget")
-    suspend fun budget(): Budget
-
-    @GET("github/account")
-    suspend fun githubAccount(): ResponseBody
-
-    @POST("github/connect")
-    suspend fun connectGithub(@Body body: GithubConnectRequest = GithubConnectRequest()): GithubConnectResponse
-
-    @DELETE("github/account")
-    suspend fun disconnectGithub()
-
-    @GET("github/repos")
-    suspend fun githubRepos(
-        @Query("query") query: String? = null
-    ): List<GithubRepo>
-
-    @GET("cloud/projects")
-    suspend fun projects(): List<CloudProject>
-
-    @POST("cloud/projects")
-    suspend fun openProject(@Body body: OpenProjectRequest): CloudProject
-
-    @POST("cloud/projects/create")
-    suspend fun createProject(@Body body: CreateProjectRequest): CloudProject
-
-    @DELETE("cloud/projects/{id}")
-    suspend fun deleteProject(@Path("id") id: String)
-
-    @GET("cloud/sessions")
-    suspend fun sessions(): List<SessionSummary>
-
-    @GET("cloud/sessions/{id}/history")
-    suspend fun history(
-        @Path("id") id: String,
-        @Query("limit") limit: Int,
-        @Query("before") before: Long?
-    ): HistoryPage
-
-    @DELETE("cloud/sessions/{id}")
-    suspend fun deleteSession(@Path("id") id: String)
-
-    @POST("cloud/chat/cancel")
-    suspend fun cancel(@Body body: CancelRequest)
-
-    @GET("cloud/files/list")
-    suspend fun files(
-        @Query("workspace") workspace: String,
-        @Query("query") query: String?,
-        @Query("limit") limit: Int
-    ): List<FileEntry>
-
-    @GET("cloud/files/tree")
-    suspend fun fileTree(
-        @Query("workspace") workspace: String,
-        @Query("path") path: String? = null
-    ): DirListing
-
-    @GET("cloud/files/text")
-    suspend fun fileText(
-        @Query("workspace") workspace: String,
-        @Query("path") path: String
-    ): FileContent
-
-    @Streaming
-    @GET("cloud/files/binary")
-    suspend fun fileBinary(
-        @Query("workspace") workspace: String,
-        @Query("path") path: String
-    ): ResponseBody
-
-    @POST("transcribe")
-    suspend fun transcribe(@Body body: TranscribeRequest): TranscribeResponse
-
-    @GET("composio/catalog")
-    suspend fun connectorCatalog(): List<ConnectorDefinition>
-
-    @GET("composio/accounts")
-    suspend fun connectorAccounts(): ConnectorAccountsResponse
-
-    @POST("composio/connect")
-    suspend fun connectConnector(@Body body: ConnectorConnectRequest): ConnectorConnectResponse
-
-    @DELETE("composio/accounts/{id}")
-    suspend fun disconnectConnector(@Path("id") id: String)
 }
 
 class ApiError(
@@ -153,10 +53,7 @@ class ApiError(
 
 fun Throwable.toApiError(): ApiError = when (this) {
     is ApiError -> this
-    is HttpException -> {
-        val body = runCatching { response()?.errorBody()?.string() }.getOrNull().orEmpty()
-        parseErrorBody(code(), body)
-    }
+    is OrchCoreException.Api -> ApiError(status?.toInt() ?: 0, detail.ifBlank { "Request failed." }, code)
     is UnknownHostException -> ApiError(0, "No internet connection.")
     is IOException -> ApiError(0, message ?: "Connection lost.")
     else -> ApiError(-1, message ?: "Something went wrong.")
@@ -178,13 +75,13 @@ private const val RETRY_HEADER = "X-Auth-Retry"
 private const val TOKEN_TIMEOUT_SECONDS = 10L
 private val refreshLock = Any()
 
-private fun idToken(forceRefresh: Boolean): String? =
+fun fetchFirebaseIdToken(forceRefresh: Boolean): String? =
     Firebase.auth.currentUser?.let {
         Tasks.await(it.getIdToken(forceRefresh), TOKEN_TIMEOUT_SECONDS, TimeUnit.SECONDS).token
     }
 
 private val authInterceptor = Interceptor { chain ->
-    val token = runCatching { idToken(false) }.getOrNull()
+    val token = runCatching { fetchFirebaseIdToken(false) }.getOrNull()
     val request = chain.request().newBuilder().apply {
         if (token != null) header("Authorization", "Bearer $token")
     }.build()
@@ -195,7 +92,7 @@ private val tokenAuthenticator = Authenticator { _, response: Response ->
     if (response.request.header(RETRY_HEADER) != null) return@Authenticator null
     val rejected = response.request.header("Authorization")?.removePrefix("Bearer ")
     val token = synchronized(refreshLock) {
-        runCatching { idToken(false)?.takeIf { it != rejected } ?: idToken(true) }.getOrNull()
+        runCatching { fetchFirebaseIdToken(false)?.takeIf { it != rejected } ?: fetchFirebaseIdToken(true) }.getOrNull()
     } ?: return@Authenticator null
     response.request.newBuilder()
         .header("Authorization", "Bearer $token")
@@ -214,16 +111,9 @@ class OrchClient {
         .authenticator(tokenAuthenticator)
         .build()
 
-    val sseHttp: OkHttpClient = http.newBuilder()
+    val wsHttp: OkHttpClient = http.newBuilder()
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .build()
 
     val baseUrl: HttpUrl = (BuildConfig.ORCH_API_BASE_URL.trimEnd('/') + "/").toHttpUrl()
-
-    val api: OrchApi = Retrofit.Builder()
-        .baseUrl(baseUrl)
-        .client(http)
-        .addConverterFactory(OrchJson.asConverterFactory("application/json".toMediaType()))
-        .build()
-        .create(OrchApi::class.java)
 }

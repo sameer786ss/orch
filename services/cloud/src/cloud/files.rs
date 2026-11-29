@@ -4,10 +4,12 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
+use orch_protocol::models::{
+    CloudDirListing, CloudFileContent, CloudFileEntry, CloudImageResponse, CloudTreeEntry,
+};
 use orchharness::backend::{display_relative_str, normalize_workspace_subpath};
 use orchharness::config as hconfig;
-use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde::Deserialize;
 
 use crate::cloud::e2b::SandboxLease;
 use crate::cloud::workspace::{self, CloudWorkspace};
@@ -17,34 +19,6 @@ use crate::shared::error::{ApiError, ApiResult};
 use crate::shared::extract::{ApiPath, ApiQuery};
 use crate::shared::util;
 use crate::state::ServerState;
-
-#[derive(Serialize)]
-pub struct FileEntry {
-    pub path: String,
-    pub name: String,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TreeEntry {
-    pub name: String,
-    pub path: String,
-    pub is_dir: bool,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DirListing {
-    pub entries: Vec<TreeEntry>,
-    pub truncated: bool,
-}
-
-#[derive(Serialize)]
-pub struct FileContent {
-    pub path: String,
-    pub content: String,
-    pub truncated: bool,
-}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -65,7 +39,7 @@ async fn list_files(
     cloud_ws: &CloudWorkspace,
     query: Option<&str>,
     limit: usize,
-) -> ApiResult<Vec<FileEntry>> {
+) -> ApiResult<Vec<CloudFileEntry>> {
     let args = ["ls-files", "--cached", "--others", "--exclude-standard"];
     let (code, stdout, stderr) = lease
         .manager
@@ -77,14 +51,13 @@ async fn list_files(
             stderr.trim()
         )));
     }
-
     let needle = query.unwrap_or_default().trim().to_ascii_lowercase();
-    let mut entries: Vec<FileEntry> = stdout
+    let mut entries: Vec<CloudFileEntry> = stdout
         .lines()
         .map(|line| line.trim_start_matches("./").to_string())
         .filter(|path| needle.is_empty() || path.to_ascii_lowercase().contains(&needle))
         .take(hconfig::MAX_INDEXED_FILES)
-        .map(|path| FileEntry {
+        .map(|path| CloudFileEntry {
             name: path.rsplit('/').next().unwrap_or(&path).to_string(),
             path,
         })
@@ -104,7 +77,7 @@ async fn list_tree(
     lease: &SandboxLease,
     cloud_ws: &CloudWorkspace,
     subpath: Option<&str>,
-) -> ApiResult<DirListing> {
+) -> ApiResult<CloudDirListing> {
     let requested = subpath.map(str::trim).filter(|s| !s.is_empty()).unwrap_or(".");
     let target = resolve_cloud_path(cloud_ws, requested)?;
     let stat = lease
@@ -115,9 +88,8 @@ async fn list_tree(
     if !stat.is_dir {
         return Err(ApiError::bad_request(format!("not a folder: {requested}")));
     }
-
     let raw_entries = lease.manager.list_dir(&lease.conn, &target, 1).await?;
-    let mut entries: Vec<TreeEntry> = Vec::new();
+    let mut entries: Vec<CloudTreeEntry> = Vec::new();
     let mut truncated = false;
     for entry in raw_entries {
         if entry.is_dir && hconfig::SKIP_DIRS.contains(&entry.name.as_str()) {
@@ -132,7 +104,7 @@ async fn list_tree(
         } else {
             format!("{target}/{}", entry.name)
         };
-        entries.push(TreeEntry {
+        entries.push(CloudTreeEntry {
             name: entry.name,
             path: display_relative_str(&cloud_ws.repo_dir, &full),
             is_dir: entry.is_dir,
@@ -143,7 +115,7 @@ async fn list_tree(
             .cmp(&a.is_dir)
             .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
     });
-    Ok(DirListing { entries, truncated })
+    Ok(CloudDirListing { entries, truncated })
 }
 
 async fn require_file_stat(
@@ -167,7 +139,7 @@ async fn read_text(
     lease: &SandboxLease,
     cloud_ws: &CloudWorkspace,
     path: &str,
-) -> ApiResult<FileContent> {
+) -> ApiResult<CloudFileContent> {
     let (abs, rel, _stat) = require_file_stat(lease, cloud_ws, path).await?;
     let (mut bytes, truncated) = lease
         .manager
@@ -186,7 +158,7 @@ async fn read_text(
             "cannot read binary file as text: {rel}"
         )));
     }
-    Ok(FileContent {
+    Ok(CloudFileContent {
         path: rel,
         content: String::from_utf8_lossy(&bytes).into_owned(),
         truncated,
@@ -235,6 +207,18 @@ async fn read_binary(
     lease.manager.read_bytes(&lease.conn, &abs).await
 }
 
+#[utoipa::path(
+    get,
+    path = "/cloud/files/{kind}",
+    params(
+        ("kind" = String, Path, description = "list, tree, text, image, or binary"),
+        ("workspace" = String, Query, description = "Workspace URI"),
+        ("path" = Option<String>, Query, description = "Relative path"),
+        ("limit" = Option<usize>, Query, description = "Max entries for list"),
+        ("query" = Option<String>, Query, description = "Search filter for list")
+    ),
+    responses((status = 200, description = "File listing, directory tree, text, image data URL, or raw bytes"))
+)]
 pub async fn handle(
     State(state): State<ServerState>,
     Extension(user): Extension<VerifiedUser>,
@@ -249,7 +233,6 @@ pub async fn handle(
             .as_deref()
             .ok_or_else(|| ApiError::bad_request("path is required"))
     };
-
     match kind.as_str() {
         "list" => {
             let limit = query.limit.unwrap_or(config::FILE_LIST_DEFAULT_LIMIT);
@@ -263,7 +246,7 @@ pub async fn handle(
         "text" => Ok(Json(read_text(&lease, &cloud_ws, path()?).await?).into_response()),
         "image" => {
             let data_url = read_image_data_url(&lease, &cloud_ws, path()?).await?;
-            Ok(Json(json!({ "dataUrl": data_url })).into_response())
+            Ok(Json(CloudImageResponse { data_url }).into_response())
         }
         "binary" => {
             let bytes = read_binary(&lease, &cloud_ws, path()?).await?;

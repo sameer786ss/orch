@@ -1,8 +1,5 @@
-# Preserve line numbers for readable crash stack traces
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
-
-# kotlinx.serialization generated serializers and @Serializable models
 -keepattributes *Annotation*, InnerClasses
 -dontnote kotlinx.serialization.AnnotationsKt
 -keepclassmembers class kotlinx.serialization.json.** {
@@ -18,13 +15,11 @@
 -keepclasseswithmembers class com.orch.app.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
-
-# Retrofit service interfaces and generic signatures
 -keepattributes Signature, Exceptions
--keep,allowobfuscation,allowshrinking interface retrofit2.Call
--keep,allowobfuscation,allowshrinking class retrofit2.Response
 -keep,allowobfuscation,allowshrinking class kotlin.coroutines.Continuation
-
-# Manifest-registered components
 -keep class com.orch.app.OrchApplication { *; }
 -keep class com.orch.app.update.UpdateInstallReceiver { *; }
+-keep class com.sun.jna.** { *; }
+-keep class * implements com.sun.jna.** { *; }
+-dontwarn com.sun.jna.**
+-keep class uniffi.** { *; }

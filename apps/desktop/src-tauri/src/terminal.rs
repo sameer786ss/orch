@@ -227,7 +227,7 @@ pub fn open(
 }
 
 fn cloud_terminal_ws_url(workspace: &str, cols: u16, rows: u16) -> AppResult<String> {
-    let base = config::cloud_url("/terminal");
+    let base = format!("{}/cloud/terminal", config::gcp_functions_url());
     let ws_base = if let Some(rest) = base.strip_prefix("https://") {
         format!("wss://{rest}")
     } else if let Some(rest) = base.strip_prefix("http://") {

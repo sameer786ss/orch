@@ -7,24 +7,26 @@ import { useWorkspaceStore } from "./workspace";
 import { useArtifactsStore } from "./artifacts";
 import { useConnectorsStore } from "./connectors";
 import { useGithubStore } from "./github";
-import { recordsToMessages } from "./steps";
 import type {
   AttachmentRef,
+  AttachmentView,
+  BootstrapResponse,
   Budget,
-  ChatStreamEvent,
-  ModelDto,
-  SessionSummary,
-  UserAttachment,
-  MessageItem,
   ChatMessage,
+  ClientLimits,
+  MessageItem,
+  ModelInfo,
+  SessionStateView,
+  SessionSummary,
+  UserEvent,
 } from "./api";
 
-export type MessageAttachment = UserAttachment;
+export type MessageAttachment = AttachmentView;
 export type ReasoningItem = Extract<MessageItem, { type: "reasoning" }>;
 export type ToolCallItem = Extract<MessageItem, { type: "toolCall" }>;
 export type WorkRunItem = Extract<MessageItem, { type: "work" }>;
 export type TextItem = Extract<MessageItem, { type: "text" }>;
-export type CompactionNoticeItem = Extract<MessageItem, { type: "compactionNotice" }>;
+export type CompactedItem = Extract<MessageItem, { type: "compacted" }>;
 export type { MessageItem, ChatMessage };
 
 interface TokenUsage {
@@ -36,21 +38,6 @@ interface TokenUsage {
 }
 
 const ZERO_USAGE: TokenUsage = { contextTokens: 0 };
-
-function mergeAdjacentAssistantMessages(messages: ChatMessage[]): ChatMessage[] {
-  const merged: ChatMessage[] = [];
-  for (const message of messages) {
-    const previous = merged[merged.length - 1];
-    if (previous?.role === "assistant" && message.role === "assistant") {
-      previous.items.push(...message.items);
-      if (message.error) previous.error = message.error;
-      if (message.notice) previous.notice = message.notice;
-      continue;
-    }
-    merged.push({ ...message, items: [...message.items] });
-  }
-  return merged;
-}
 
 function usageFrom(session: SessionSummary): TokenUsage {
   return {
@@ -66,10 +53,19 @@ function showSession(s: ChatState, id: string, tokens: TokenUsage) {
   s.currentSessionId = id;
   s.messages = [];
   s.hasMoreMessages = false;
-  s.earliestSeq = null;
+  s.lastSeq = 0;
   s.loadingEarlierMessages = false;
   s.sessionTokens = tokens;
   s.error = null;
+}
+
+function applySessionView(s: ChatState, sessionId: string, snap: SessionStateView) {
+  if (s.currentSessionId !== sessionId) return;
+  s.messages = snap.messages;
+  s.hasMoreMessages = snap.hasMore;
+  s.lastSeq = snap.lastSeq;
+  s.streaming = snap.streaming;
+  if (snap.usage) s.sessionTokens = snap.usage;
 }
 
 interface ChatState {
@@ -78,20 +74,22 @@ interface ChatState {
   currentSessionId: string;
   messages: ChatMessage[];
   hasMoreMessages: boolean;
-  earliestSeq: number | null;
+  lastSeq: number;
   loadingEarlierMessages: boolean;
   streaming: boolean;
   streamingSessionId: string | null;
   sessionTokens: TokenUsage;
-  models: ModelDto[];
-  selectedModel: ModelDto | null;
+  models: ModelInfo[];
+  selectedModel: ModelInfo | null;
   thinkingEffort: string;
   budget: Budget | null;
+  limits: ClientLimits | null;
   error: string | null;
   initialized: boolean;
 }
 
 interface ChatActions {
+  hydrateBootstrap: (boot: BootstrapResponse) => void;
   initialize: () => Promise<void>;
   reloadForWorkspace: () => Promise<void>;
   reset: () => void;
@@ -100,14 +98,14 @@ interface ChatActions {
   loadEarlierMessages: () => Promise<void>;
   deleteSession: (id: string) => Promise<void>;
   send: (prompt: string, attachments: AttachmentRef[]) => Promise<boolean>;
-  resumeRun: (id: string) => Promise<void>;
+  followCloudSession: (id: string) => Promise<void>;
+  handleCloudEvent: (event: Extract<UserEvent, { type: "sessionChanged" | "sessionDeleted" }>) => void;
   cancel: () => void;
   toggleConnector: (id: string) => void;
   pruneConnectors: (connectedIds: string[]) => void;
-  setSelectedModel: (key: string) => void;
+  setSelectedModel: (id: string) => void;
   setThinkingEffort: (effort: string) => void;
   refreshSessions: () => Promise<void>;
-  refreshModels: () => Promise<void>;
   refreshBudget: () => Promise<void>;
   dismissError: () => void;
 }
@@ -126,7 +124,7 @@ const INITIAL_STATE: ChatState = {
   currentSessionId: newId(),
   messages: [],
   hasMoreMessages: false,
-  earliestSeq: null,
+  lastSeq: 0,
   loadingEarlierMessages: false,
   streaming: false,
   streamingSessionId: null,
@@ -135,6 +133,7 @@ const INITIAL_STATE: ChatState = {
   selectedModel: null,
   thinkingEffort: "low",
   budget: null,
+  limits: null,
   error: null,
   initialized: false,
 };
@@ -166,7 +165,7 @@ async function bindListeners() {
       void useGithubStore.getState().finishConnect(event.payload?.error);
     }),
   ]);
-  const fns = results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
+  const fns = results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
   const failure = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
   if (failure) {
     for (const fn of fns) fn();
@@ -179,72 +178,61 @@ async function bindListeners() {
   boundUnlisteners = fns;
 }
 
-function pickModel(models: ModelDto[], key: string | null | undefined): ModelDto | null {
-  return (key ? models.find((m) => m.key === key) : undefined) ?? models[0] ?? null;
+function pickModel(models: ModelInfo[], id: string | null | undefined): ModelInfo | null {
+  return (id ? models.find((m) => m.id === id) : undefined) ?? models[0] ?? null;
 }
 
-function resolveThinkingEffort(model: ModelDto | null, preferred?: string | null): string {
+function resolveThinkingEffort(model: ModelInfo | null, preferred?: string | null): string {
   const efforts = model?.thinkingEfforts ?? [];
   if (preferred && efforts.includes(preferred)) return preferred;
   return efforts[0] ?? "low";
-}
-
-const activeStreamFlushes = new Map<string, () => void>();
-
-interface CachedSession {
-  messages: ChatMessage[];
-  hasMoreMessages: boolean;
-  earliestSeq: number | null;
-}
-
-const SESSION_CACHE_LIMIT = 20;
-const sessionCache = new Map<string, CachedSession>();
-
-function putSessionCache(id: string, entry: CachedSession) {
-  if (sessionCache.has(id)) sessionCache.delete(id);
-  else if (sessionCache.size >= SESSION_CACHE_LIMIT) {
-    const oldest = sessionCache.keys().next().value;
-    if (oldest !== undefined) sessionCache.delete(oldest);
-  }
-  sessionCache.set(id, entry);
 }
 
 export const useChatStore = create(
   immer<ChatStore>((set, get) => ({
     ...INITIAL_STATE,
 
+    hydrateBootstrap: (boot) => {
+      set((s) => {
+        s.models = boot.models;
+        s.limits = boot.limits;
+        s.budget = boot.budget;
+        const selectedModel = pickModel(boot.models, s.selectedModel?.id);
+        s.selectedModel = selectedModel;
+        s.thinkingEffort = resolveThinkingEffort(selectedModel, s.thinkingEffort);
+      });
+    },
+
     initialize: async () => {
       if (isInitializing || get().initialized) return;
       isInitializing = true;
       const epoch = initEpoch;
-
       try {
         const wsPath = useWorkspaceStore.getState().current?.path ?? null;
-
-        const [sessions, models, savedModel, savedEffort] = await Promise.all([
-          wsPath
-            ? api.listSessionsForWorkspace(wsPath).catch(() => [] as SessionSummary[])
-            : Promise.resolve([] as SessionSummary[]),
-          api.listModels().catch(() => [] as ModelDto[]),
+        const needBoot = get().models.length === 0 || get().limits === null;
+        const [sessions, boot, savedModel, savedEffort] = await Promise.all([
+          wsPath ? api.listSessionsForWorkspace(wsPath).catch(() => [] as SessionSummary[]) : Promise.resolve([] as SessionSummary[]),
+          needBoot ? api.getBootstrap() : Promise.resolve(null),
           api.getUserPref("selectedModel").catch(() => null),
           api.getUserPref("thinkingEffort").catch(() => null),
         ]);
         if (epoch !== initEpoch) return;
-
         set((s) => {
-          const selectedModel = pickModel(models, savedModel);
+          const models = boot ? boot.models : s.models;
+          const selectedModel = pickModel(models, savedModel ?? s.selectedModel?.id);
           s.sessions = sessions;
           s.models = models;
+          if (boot) {
+            s.limits = boot.limits;
+            s.budget = boot.budget;
+          }
           s.selectedModel = selectedModel;
           s.thinkingEffort = resolveThinkingEffort(selectedModel, savedEffort);
         });
-
         await bindListeners();
         if (epoch !== initEpoch) return;
-        set((s) => {
-          s.initialized = true;
-        });
-        void get().refreshBudget();
+        set((s) => { s.initialized = true; });
+        if (!get().budget) void get().refreshBudget();
       } catch (e) {
         if (epoch === initEpoch) {
           set((s) => {
@@ -259,119 +247,64 @@ export const useChatStore = create(
 
     reloadForWorkspace: async () => {
       const running = get().streamingSessionId;
-      if (running) {
-        activeStreamFlushes.get(running)?.();
-        activeStreamFlushes.delete(running);
-        await api.cancelChat(running).catch(() => undefined);
-      }
+      if (running) await api.cancelChat(running).catch(() => undefined);
+      await api.resetSession().catch(() => undefined);
       const wsPath = useWorkspaceStore.getState().current?.path ?? null;
       const freshId = newId();
-      sessionCache.clear();
       useArtifactsStore.getState().dropWorkspaceTabs();
-
-      const sessions = wsPath
-        ? await api.listSessionsForWorkspace(wsPath).catch(() => [] as SessionSummary[])
-        : [];
-
+      const sessions = wsPath ? await api.listSessionsForWorkspace(wsPath).catch(() => [] as SessionSummary[]) : [];
       set((s) => {
         s.sessions = sessions;
-        s.currentSessionId = freshId;
-        s.messages = [];
-        s.sessionTokens = ZERO_USAGE;
+        showSession(s, freshId, ZERO_USAGE);
         s.streaming = false;
         s.streamingSessionId = null;
-        s.error = null;
       });
-      await get().refreshModels();
     },
 
     reset: () => {
       const running = get().streamingSessionId;
       if (running) void api.cancelChat(running).catch(() => undefined);
-      for (const cancel of activeStreamFlushes.values()) cancel();
-      activeStreamFlushes.clear();
+      void api.resetSession().catch(() => undefined);
       initEpoch += 1;
       isInitializing = false;
-      sessionCache.clear();
       unbindListeners();
-      set((s) => {
-        Object.assign(s, INITIAL_STATE, { currentSessionId: newId() });
-      });
+      set((s) => { Object.assign(s, INITIAL_STATE, { currentSessionId: newId() }); });
     },
 
     newChat: () => {
       if (get().streaming) return;
       const freshId = newId();
-      set((s) => {
-        showSession(s, freshId, ZERO_USAGE);
-      });
+      void api.resetSession().catch(() => undefined);
+      set((s) => { showSession(s, freshId, ZERO_USAGE); });
     },
 
-    selectSession: async (id: string) => {
+    selectSession: async (id) => {
       if (get().streaming || get().currentSessionId === id) return;
       const target = get().sessions.find((s) => s.id === id);
-      const cached = sessionCache.get(id);
-
-      set((s) => {
-        showSession(s, id, target ? usageFrom(target) : ZERO_USAGE);
-        if (cached) {
-          s.messages = cached.messages;
-          s.hasMoreMessages = cached.hasMoreMessages;
-          s.earliestSeq = cached.earliestSeq;
-        }
-      });
-
+      set((s) => { showSession(s, id, target ? usageFrom(target) : ZERO_USAGE); });
       try {
-        const page = await api.getSessionRecords(id, 50);
-        const messages = mergeAdjacentAssistantMessages(recordsToMessages(page.records));
-        putSessionCache(id, {
-          messages,
-          hasMoreMessages: page.hasMore,
-          earliestSeq: page.earliestSeq,
-        });
-        set((s) => {
-          if (s.currentSessionId !== id) return;
-          s.hasMoreMessages = page.hasMore;
-          s.earliestSeq = page.earliestSeq;
-          s.messages = messages;
-        });
+        const snap = await api.loadSession(id, 50);
+        set((s) => { applySessionView(s, id, snap); });
         if (get().sessions.find((sess) => sess.id === id)?.running) {
-          void get().resumeRun(id);
+          void get().followCloudSession(id);
         }
       } catch (e) {
-        if (!cached) {
-          set((s) => {
-            if (s.currentSessionId === id) s.error = api.errorMessage(e);
-          });
-        }
+        set((s) => { if (s.currentSessionId === id) s.error = api.errorMessage(e); });
       }
     },
 
     loadEarlierMessages: async () => {
       const state = get();
-      if (!state.hasMoreMessages || state.loadingEarlierMessages || state.earliestSeq == null) return;
+      if (!state.hasMoreMessages || state.loadingEarlierMessages) return;
       const id = state.currentSessionId;
       set((s) => { s.loadingEarlierMessages = true; });
-
       try {
-        const page = await api.getSessionRecords(id, 50, state.earliestSeq);
-        let mergedMessages: ChatMessage[] | null = null;
+        const snap = await api.loadEarlierSession(id, 50);
         set((s) => {
           if (s.currentSessionId !== id) return;
           s.loadingEarlierMessages = false;
-          s.hasMoreMessages = page.hasMore;
-          s.earliestSeq = page.earliestSeq;
-          const earlierMessages: ChatMessage[] = recordsToMessages(page.records);
-          s.messages = mergeAdjacentAssistantMessages([...earlierMessages, ...s.messages]);
-          mergedMessages = s.messages;
+          applySessionView(s, id, snap);
         });
-        if (mergedMessages) {
-          putSessionCache(id, {
-            messages: mergedMessages,
-            hasMoreMessages: page.hasMore,
-            earliestSeq: page.earliestSeq,
-          });
-        }
       } catch (e) {
         set((s) => {
           if (s.currentSessionId === id) {
@@ -382,11 +315,9 @@ export const useChatStore = create(
       }
     },
 
-    deleteSession: async (id: string) => {
+    deleteSession: async (id) => {
       if (get().streaming && (get().streamingSessionId === id || get().currentSessionId === id)) {
-        try {
-          await api.cancelChat(id);
-        } catch {}
+        try { await api.cancelChat(id); } catch {}
       }
       try {
         await api.clearSession(id);
@@ -394,22 +325,20 @@ export const useChatStore = create(
         set((s) => { s.error = api.errorMessage(e); });
         return;
       }
-      sessionCache.delete(id);
+      const isCurrent = get().currentSessionId === id;
+      if (isCurrent) void api.resetSession().catch(() => undefined);
       set((s) => {
         s.sessions = s.sessions.filter((sess) => sess.id !== id);
         delete s.connectorSelections[id];
         if (s.currentSessionId === id) {
-          s.currentSessionId = newId();
-          s.messages = [];
-          s.sessionTokens = ZERO_USAGE;
+          showSession(s, newId(), ZERO_USAGE);
           s.streaming = false;
           if (s.streamingSessionId === id) s.streamingSessionId = null;
-          s.error = null;
         }
       });
     },
 
-    send: async (prompt: string, attachments: AttachmentRef[]) => {
+    send: async (prompt, attachments) => {
       const { streaming, currentSessionId, selectedModel, connectorSelections } = get();
       const text = prompt.trim();
       if (streaming) return false;
@@ -418,72 +347,94 @@ export const useChatStore = create(
         set((s) => { s.error = "Select a model before sending a message"; });
         return false;
       }
-
       const sessionId = currentSessionId;
-      const userMsgId = newId();
-      const assistantMsgId = newId();
-
       set((s) => {
+        if (s.currentSessionId !== sessionId) return;
         s.error = null;
         s.streaming = true;
         s.streamingSessionId = sessionId;
-        s.messages.push({
-          id: userMsgId,
-          role: "user",
-          items: text ? [{ type: "text", id: newId(), text }] : [],
-          attachments: attachments.map((a) => ({
-            name: a.name,
-            isImage: a.isImage,
-            path: a.path,
-          })),
-          streaming: false,
-        });
-        s.messages.push({
-          id: assistantMsgId,
-          role: "assistant",
-          items: [],
-          attachments: [],
-          streaming: true,
-        });
       });
-
-      return streamRun(sessionId, userMsgId, assistantMsgId, (onEvent) =>
-        api.startChat(
+      let received = false;
+      try {
+        await api.startChat(
           sessionId,
-          selectedModel.key,
+          selectedModel.id,
           text,
           attachments,
           connectorSelections[sessionId] ?? [],
           get().thinkingEffort,
-          onEvent
-        )
-      );
+          (snap) => {
+            received = true;
+            set((s) => { applySessionView(s, sessionId, snap); });
+          }
+        );
+        void get().refreshBudget();
+        return true;
+      } catch (e) {
+        const message = api.errorMessage(e);
+        set((s) => {
+          if (s.currentSessionId === sessionId && message !== "cancelled") s.error = message;
+        });
+        return received;
+      } finally {
+        set((s) => {
+          if (s.streamingSessionId === sessionId) s.streamingSessionId = null;
+          if (s.currentSessionId === sessionId) s.streaming = false;
+        });
+      }
     },
 
-    resumeRun: async (id: string) => {
+    followCloudSession: async (id) => {
       if (get().streaming || get().currentSessionId !== id) return;
-      let assistantMsgId = newId();
       set((s) => {
+        if (s.currentSessionId !== id) return;
         s.error = null;
         s.streaming = true;
         s.streamingSessionId = id;
-        const last = s.messages[s.messages.length - 1];
-        if (last?.role === "assistant" && last.streaming) {
-          assistantMsgId = last.id;
-        } else {
-          s.messages.push({
-            id: assistantMsgId,
-            role: "assistant",
-            items: [],
-            attachments: [],
-            streaming: true,
-          });
-        }
       });
-      await streamRun(id, null, assistantMsgId, (onEvent) => api.resumeChat(id, onEvent));
+      try {
+        await api.streamCloudSession(id, (snap) => {
+          set((s) => { applySessionView(s, id, snap); });
+        });
+        void get().refreshBudget();
+      } catch (e) {
+        const message = api.errorMessage(e);
+        set((s) => {
+          if (s.currentSessionId === id && message !== "cancelled") s.error = message;
+        });
+      } finally {
+        set((s) => {
+          if (s.streamingSessionId === id) s.streamingSessionId = null;
+          if (s.currentSessionId === id) s.streaming = false;
+        });
+      }
     },
 
-    toggleConnector: (id: string) => {
+    handleCloudEvent: (event) => {
+      const ws = useWorkspaceStore.getState().current;
+      if (!ws || ws.kind !== "cloud" || ws.path !== event.workspace) return;
+      if (event.type === "sessionDeleted") {
+        if (get().currentSessionId === event.sessionId) void api.resetSession().catch(() => undefined);
+        set((s) => {
+          s.sessions = s.sessions.filter((sess) => sess.id !== event.sessionId);
+          delete s.connectorSelections[event.sessionId];
+          if (s.currentSessionId === event.sessionId) {
+            showSession(s, newId(), ZERO_USAGE);
+            s.streaming = false;
+            if (s.streamingSessionId === event.sessionId) s.streamingSessionId = null;
+          }
+        });
+        return;
+      }
+      void get().refreshSessions();
+      const state = get();
+      if (event.sessionId !== state.currentSessionId || state.streaming) return;
+      if (event.running || event.lastSeq > state.lastSeq) {
+        void state.followCloudSession(event.sessionId);
+      }
+    },
+
+    toggleConnector: (id) => {
       set((s) => {
         const current = s.connectorSelections[s.currentSessionId] ?? [];
         const next = current.includes(id) ? current.filter((entry) => entry !== id) : [...current, id];
@@ -492,7 +443,7 @@ export const useChatStore = create(
       });
     },
 
-    pruneConnectors: (connectedIds: string[]) => {
+    pruneConnectors: (connectedIds) => {
       set((s) => {
         for (const [sessionId, selected] of Object.entries(s.connectorSelections)) {
           const kept = selected.filter((id) => connectedIds.includes(id));
@@ -504,23 +455,21 @@ export const useChatStore = create(
 
     cancel: () => {
       const target = get().streamingSessionId ?? get().currentSessionId;
-      activeStreamFlushes.get(target)?.();
-      activeStreamFlushes.delete(target);
       void api.cancelChat(target).catch(() => undefined);
     },
 
-    setSelectedModel: (key: string) => {
-      const model = get().models.find((m) => m.key === key);
+    setSelectedModel: (id) => {
+      const model = get().models.find((m) => m.id === id);
       if (!model) return;
       const nextEffort = resolveThinkingEffort(model, get().thinkingEffort);
       set((s) => {
         s.selectedModel = model;
         s.thinkingEffort = nextEffort;
       });
-      void api.setUserPref("selectedModel", key).catch(() => undefined);
+      void api.setUserPref("selectedModel", id).catch(() => undefined);
     },
 
-    setThinkingEffort: (effort: string) => {
+    setThinkingEffort: (effort) => {
       const allowed = get().selectedModel?.thinkingEfforts ?? [];
       if (!allowed.includes(effort)) return;
       set((s) => { s.thinkingEffort = effort; });
@@ -545,20 +494,6 @@ export const useChatStore = create(
       }
     },
 
-    refreshModels: async () => {
-      try {
-        const models = await api.listModels();
-        set((s) => {
-          const selectedModel = pickModel(models, s.selectedModel?.key);
-          s.models = models;
-          s.selectedModel = selectedModel;
-          s.thinkingEffort = resolveThinkingEffort(selectedModel, s.thinkingEffort);
-        });
-      } catch {
-        return;
-      }
-    },
-
     refreshBudget: async () => {
       try {
         const budget = await api.getBudget();
@@ -573,340 +508,6 @@ export const useChatStore = create(
     },
   }))
 );
-
-async function streamRun(
-  sessionId: string,
-  userMsgId: string | null,
-  assistantMsgId: string,
-  start: (onEvent: (evt: ChatStreamEvent) => void) => Promise<void>
-): Promise<boolean> {
-  const set = useChatStore.setState;
-    let activeAssistantId = assistantMsgId;
-
-    const patch = (fn: (m: ChatMessage) => void) => {
-      set((s) => {
-        if (s.currentSessionId !== sessionId) return;
-        const last = s.messages[s.messages.length - 1];
-        if (last && last.id === activeAssistantId) {
-          fn(last);
-        } else {
-          const msg = s.messages.find((m) => m.id === activeAssistantId);
-          if (msg) fn(msg);
-        }
-      });
-    };
-
-    let settled = false;
-    const settle = () => {
-      if (settled) return;
-      settled = true;
-      syncFlush();
-      patch((m) => {
-        m.streaming = false;
-        for (const item of m.items) {
-          if (item.type === "toolCall" && item.status === "running") item.status = "error";
-          else if (item.type === "work" && item.active) item.active = false;
-          else if (item.type === "reasoning" && item.active) item.active = false;
-        }
-      });
-      set((s) => {
-        if (s.streamingSessionId === sessionId) s.streamingSessionId = null;
-        if (s.currentSessionId === sessionId) s.streaming = false;
-      });
-    };
-
-    let receivedEvents = false;
-
-    let textBuffer = "";
-    let reasoningBuffer = "";
-    let rafId: number | null = null;
-    let flushTimeoutId: ReturnType<typeof setTimeout> | null = null;
-
-    const flush = () => {
-      const pendingText = textBuffer;
-      const pendingReasoning = reasoningBuffer;
-      textBuffer = "";
-      reasoningBuffer = "";
-      if (!pendingText && !pendingReasoning) return;
-      patch((m) => {
-        if (pendingReasoning) {
-          const last = m.items[m.items.length - 1];
-          if (last?.type === "reasoning" && last.active) last.text += pendingReasoning;
-          else m.items.push({ type: "reasoning", id: newId(), text: pendingReasoning, active: true, startTime: Date.now() });
-        }
-        if (pendingText) {
-          const last = m.items[m.items.length - 1];
-          if (last?.type === "text") last.text += pendingText;
-          else m.items.push({ type: "text", id: newId(), text: pendingText });
-        }
-      });
-    };
-
-    const scheduleFlush = () => {
-      if (rafId === null) {
-        rafId = requestAnimationFrame(() => {
-          rafId = null;
-          if (flushTimeoutId !== null) {
-            clearTimeout(flushTimeoutId);
-            flushTimeoutId = null;
-          }
-          flush();
-        });
-        if (flushTimeoutId !== null) {
-          clearTimeout(flushTimeoutId);
-        }
-        flushTimeoutId = setTimeout(() => {
-          flushTimeoutId = null;
-          if (rafId !== null) {
-            cancelAnimationFrame(rafId);
-            rafId = null;
-            flush();
-          }
-        }, 100);
-      }
-    };
-
-    const syncFlush = () => {
-      if (rafId !== null) {
-        cancelAnimationFrame(rafId);
-        rafId = null;
-      }
-      if (flushTimeoutId !== null) {
-        clearTimeout(flushTimeoutId);
-        flushTimeoutId = null;
-      }
-      flush();
-    };
-
-    activeStreamFlushes.set(sessionId, () => {
-      if (rafId !== null) {
-        cancelAnimationFrame(rafId);
-        rafId = null;
-      }
-      if (flushTimeoutId !== null) {
-        clearTimeout(flushTimeoutId);
-        flushTimeoutId = null;
-      }
-      textBuffer = "";
-      reasoningBuffer = "";
-    });
-
-    const handleEvent = (event: ChatStreamEvent) => {
-      receivedEvents = true;
-
-      switch (event.type) {
-        case "workStart":
-          syncFlush();
-          patch((m) => {
-            m.items.push({ type: "work", id: newId(), active: true });
-          });
-          break;
-        case "workStop":
-          syncFlush();
-          patch((m) => {
-            for (let i = m.items.length - 1; i >= 0; i--) {
-              const item = m.items[i];
-              if (item.type === "work" && item.active) {
-                item.active = false;
-                item.durationSeconds = event.durationSeconds;
-                item.stopped = event.stopped;
-                break;
-              }
-            }
-          });
-          break;
-        case "reasoningStart":
-          syncFlush();
-          patch((m) => {
-            m.items.push({ type: "reasoning", id: newId(), text: "", active: true, startTime: Date.now() });
-          });
-          break;
-        case "reasoningDelta":
-          reasoningBuffer += event.text;
-          scheduleFlush();
-          break;
-        case "reasoningStop":
-          syncFlush();
-          patch((m) => {
-            for (let i = m.items.length - 1; i >= 0; i--) {
-              const item = m.items[i];
-              if (item.type === "reasoning" && item.active) {
-                if (event.text && !item.text.trim()) {
-                  item.text = event.text;
-                }
-                if (!item.text.trim()) {
-                  m.items.splice(i, 1);
-                } else {
-                  item.active = false;
-                  item.durationSeconds = event.durationSeconds;
-                }
-                break;
-              }
-            }
-          });
-          break;
-        case "textDelta":
-          textBuffer += event.text;
-          scheduleFlush();
-          break;
-        case "textStop":
-          syncFlush();
-          if (event.text) {
-            patch((m) => {
-              const last = m.items[m.items.length - 1];
-              if (last?.type === "text" && last.text.trim()) return;
-              if (last?.type === "text") last.text = event.text!;
-              else m.items.push({ type: "text", id: newId(), text: event.text! });
-            });
-          }
-          break;
-        case "toolStart":
-          syncFlush();
-          patch((m) => {
-            m.items.push({
-              type: "toolCall",
-              id: event.id || newId(),
-              name: event.name,
-              args: JSON.stringify(event.arguments ?? {}),
-              displayInfo: event.display,
-              status: "running",
-            });
-          });
-          break;
-        case "toolResult":
-          patch((m) => {
-            for (let i = m.items.length - 1; i >= 0; i--) {
-              const item = m.items[i];
-              if (item.type === "toolCall" && item.id === event.callId) {
-                item.output = event.output;
-                item.status = event.isError ? "error" : "done";
-                break;
-              }
-            }
-          });
-          break;
-        case "usage":
-          set((s) => {
-            if (s.currentSessionId !== sessionId) return;
-            s.sessionTokens = {
-              contextTokens: event.contextTokens,
-              inputTokens: event.inputTokens,
-              outputTokens: event.outputTokens,
-              cachedTokens: event.cachedTokens,
-              reasoningTokens: event.reasoningTokens,
-            };
-          });
-          break;
-        case "notice":
-          patch((m) => {
-            m.notice = event.message || undefined;
-          });
-          break;
-        case "compacted": {
-          syncFlush();
-          set((s) => {
-            if (s.currentSessionId !== sessionId) return;
-            s.sessionTokens.contextTokens = event.contextTokens;
-            const noticeId = event.id || newId();
-            if (s.messages.some((m) => m.id === noticeId)) return;
-
-            const notice: ChatMessage = {
-              id: noticeId,
-              role: "system",
-              items: [
-                {
-                  type: "compactionNotice",
-                  id: `${noticeId}-notice`,
-                  originalMessageCount: event.originalMessageCount,
-                  ts: event.ts,
-                },
-              ],
-              attachments: [],
-              streaming: false,
-            };
-
-            const currentIdx = s.messages.findIndex((m) => m.id === activeAssistantId);
-            if (currentIdx < 0) return;
-            const current = s.messages[currentIdx];
-            if (current.items.length === 0) {
-              s.messages.splice(currentIdx, 0, notice);
-              return;
-            }
-            current.streaming = false;
-            const continuation: ChatMessage = {
-              id: newId(),
-              role: "assistant",
-              items: [],
-              attachments: [],
-              streaming: true,
-            };
-            s.messages.push(notice, continuation);
-            activeAssistantId = continuation.id;
-          });
-          break;
-        }
-        case "cancelled":
-          syncFlush();
-          settle();
-          break;
-        case "error": {
-          syncFlush();
-          const message = event.message || "The agent stopped unexpectedly.";
-          patch((m) => {
-            m.error = message;
-          });
-          settle();
-          break;
-        }
-        case "resync":
-          syncFlush();
-          patch((m) => {
-            m.items = [];
-            m.error = undefined;
-            m.notice = undefined;
-          });
-          break;
-        case "done":
-          syncFlush();
-          settle();
-          void useChatStore.getState().refreshBudget();
-          break;
-      }
-    };
-
-    try {
-      await start(handleEvent);
-      syncFlush(); settle();
-      return true;
-    } catch (e) {
-      const message = api.errorMessage(e);
-      syncFlush(); settle();
-      if (!receivedEvents) {
-        set((s) => {
-          s.messages = s.messages.filter(
-            (m) => m.id !== assistantMsgId && (userMsgId === null || m.id !== userMsgId)
-          );
-          if (s.currentSessionId === sessionId && message !== "cancelled") s.error = message;
-        });
-        return false;
-      }
-      patch((m) => { m.error = message; });
-      set((s) => {
-        if (s.currentSessionId === sessionId) s.error = message;
-      });
-      return true;
-    } finally {
-      activeStreamFlushes.delete(sessionId);
-      const current = useChatStore.getState();
-      if (current.currentSessionId === sessionId && current.messages.length > 0) {
-        putSessionCache(sessionId, {
-          messages: current.messages,
-          hasMoreMessages: current.hasMoreMessages,
-          earliestSeq: current.earliestSeq,
-        });
-      }
-    }
-}
 
 useWorkspaceStore.subscribe((state, prev) => {
   if (state.current?.id !== prev.current?.id && useChatStore.getState().initialized) {

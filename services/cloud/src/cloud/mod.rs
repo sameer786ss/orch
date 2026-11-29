@@ -18,6 +18,7 @@ use crate::cloud::store::CloudSessionRecord;
 use crate::shared::auth::VerifiedUser;
 use crate::shared::config;
 use crate::shared::error::{ApiError, ApiResult};
+use crate::shared::events;
 use crate::state::ServerState;
 
 pub async fn owned_session(
@@ -45,15 +46,16 @@ pub fn protected_routes() -> Router<ServerState> {
         .route("/github/account", get(github::get_account).delete(github::disconnect_account))
         .route("/github/connect", post(github::connect))
         .route("/github/repos", get(github::list_repos))
+        .route("/cloud/events", get(events::stream_user_events))
         .route("/cloud/projects", get(projects::list).post(projects::open))
         .route("/cloud/projects/create", post(projects::create))
         .route("/cloud/projects/{id}", delete(projects::delete))
         .route("/cloud/sessions", get(sessions::list))
         .route("/cloud/sessions/{id}/history", get(sessions::history))
+        .route("/cloud/sessions/{id}/stream", get(chat::stream_session))
         .route("/cloud/sessions/{id}", delete(sessions::delete))
         .route("/cloud/files/{kind}", get(files::handle))
         .route("/cloud/terminal", get(terminal::ws_handler))
-        .route("/cloud/chat/resume", get(chat::resume))
         .route("/cloud/chat/cancel", post(chat::cancel))
         .route(
             "/cloud/chat/stream",

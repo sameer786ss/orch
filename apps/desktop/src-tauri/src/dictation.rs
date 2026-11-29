@@ -10,9 +10,10 @@ use ringbuf::HeapRb;
 use rubato::{Resampler, SincFixedIn, SincInterpolationParameters, SincInterpolationType, WindowFunction};
 use tauri::ipc::Channel;
 
+use orch_client_core::http::OrchHttpClient;
 use orchharness::error::{AppError, AppResult};
 use crate::ipc_types::DictationEvent;
-use crate::gateway::Gateway;
+use crate::state::{map_core_err, require_token_str, TokenHandle};
 
 const MAX_SECONDS: u32 = 300;
 
@@ -42,7 +43,11 @@ impl DictationHandle {
     }
 }
 
-pub fn start(gateway: Arc<Gateway>, channel: Channel<DictationEvent>) -> AppResult<DictationHandle> {
+pub fn start(
+    core: OrchHttpClient,
+    token: TokenHandle,
+    channel: Channel<DictationEvent>,
+) -> AppResult<DictationHandle> {
     let recording = Arc::new(AtomicBool::new(true));
     let finished = Arc::new(AtomicBool::new(false));
     let capture_finished = Arc::new(AtomicBool::new(false));
@@ -87,7 +92,8 @@ pub fn start(gateway: Arc<Gateway>, channel: Channel<DictationEvent>) -> AppResu
         let sample_rate = sample_rate.clone();
         tauri::async_runtime::spawn(async move {
             transcribe_when_stopped(
-                gateway,
+                core,
+                token,
                 channel,
                 recording,
                 finished,
@@ -251,7 +257,8 @@ fn capture_loop(
 }
 
 async fn transcribe_when_stopped(
-    gateway: Arc<Gateway>,
+    core: OrchHttpClient,
+    token: TokenHandle,
     channel: Channel<DictationEvent>,
     recording: Arc<AtomicBool>,
     finished: Arc<AtomicBool>,
@@ -293,7 +300,7 @@ async fn transcribe_when_stopped(
             text: String::new(),
         }
     } else {
-        match transcribe(&gateway, &snapshot, sr).await {
+        match transcribe(&core, &token, &snapshot, sr).await {
             Ok(text) => DictationEvent::Final { text },
             Err(e) => {
                 sentry::capture_error(&e);
@@ -362,7 +369,12 @@ fn resample(samples: &[i16], from_rate: u32, to_rate: u32) -> AppResult<Vec<i16>
     Ok(output)
 }
 
-async fn transcribe(gateway: &Gateway, samples: &[i16], sample_rate: u32) -> AppResult<String> {
+async fn transcribe(
+    core: &OrchHttpClient,
+    token: &TokenHandle,
+    samples: &[i16],
+    sample_rate: u32,
+) -> AppResult<String> {
     let target = crate::config::DICTATION_TARGET_SAMPLE_RATE;
     let input = samples.to_vec();
     let (b64, format) = tokio::task::spawn_blocking(move || -> AppResult<(String, &'static str)> {
@@ -376,7 +388,8 @@ async fn transcribe(gateway: &Gateway, samples: &[i16], sample_rate: u32) -> App
     })
     .await
     .map_err(|error| AppError::other(format!("audio encoding task failed: {error}")))??;
-    gateway.transcribe(&b64, format).await
+    let tok = require_token_str(token)?;
+    core.transcribe(&tok, &b64, format).await.map_err(map_core_err)
 }
 
 fn encode_wav(samples: &[i16], sample_rate: u32) -> AppResult<Vec<u8>> {

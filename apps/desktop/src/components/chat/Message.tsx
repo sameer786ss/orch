@@ -14,10 +14,9 @@ import {
 import type { ToolIcon } from "../../lib/api";
 import type {
   ChatMessage,
-  CompactionNoticeItem,
+  CompactedItem,
   MessageItem,
   ReasoningItem,
-  TextItem,
   ToolCallItem,
   WorkRunItem,
 } from "../../lib/store";
@@ -43,16 +42,18 @@ const TOOL_ICONS: Record<Exclude<ToolIcon, "file" | "folder">, ComponentType> = 
 type StepItem = ReasoningItem | ToolCallItem;
 type Segment =
   | { kind: "work"; id: string; run: WorkRunItem; items: StepItem[] }
-  | { kind: "text"; id: string; text: string };
+  | { kind: "text"; id: string; text: string }
+  | { kind: "compacted"; id: string; item: CompactedItem };
 
-const PENDING_RUN: WorkRunItem = { type: "work", id: "pending", active: true };
+const PENDING_RUN: WorkRunItem = { type: "work", id: "pending", active: true, stopped: false };
 
 function buildSegments(items: MessageItem[]): Segment[] {
   const segments: Segment[] = [];
   for (const item of items) {
-    if (item.type === "compactionNotice") continue;
     const last = segments[segments.length - 1];
-    if (item.type === "work") {
+    if (item.type === "compacted") {
+      segments.push({ kind: "compacted", id: item.id, item });
+    } else if (item.type === "work") {
       segments.push({ kind: "work", id: item.id, run: item, items: [] });
     } else if (item.type === "text") {
       if (!item.text?.trim()) continue;
@@ -62,7 +63,7 @@ function buildSegments(items: MessageItem[]): Segment[] {
       last.items.push(item);
     } else {
       const active = item.type === "reasoning" ? item.active : item.status === "running";
-      const run: WorkRunItem = { type: "work", id: `orphan-${item.id}`, active };
+      const run: WorkRunItem = { type: "work", id: `orphan-${item.id}`, active, stopped: false };
       segments.push({ kind: "work", id: run.id, run, items: [item] });
     }
   }
@@ -70,7 +71,7 @@ function buildSegments(items: MessageItem[]): Segment[] {
 }
 
 function runningText(tool: ToolCallItem): string {
-  const info = tool.displayInfo;
+  const info = tool.display;
   const target = (info.filename ?? info.targetText ?? "").replace(/\s+/g, " ").trim();
   return target ? `${info.activeLabel} ${target}` : info.activeLabel;
 }
@@ -100,7 +101,7 @@ function useAutoOpen(live: boolean) {
   return [toggled ?? live, setToggled] as const;
 }
 
-const Divider = memo(function Divider({ item }: { item: CompactionNoticeItem }) {
+const Divider = memo(function Divider({ item }: { item: CompactedItem }) {
   const time = new Date(item.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   return (
     <Tooltip content={`${item.originalMessageCount} earlier messages were summarised to free up context`}>
@@ -110,7 +111,7 @@ const Divider = memo(function Divider({ item }: { item: CompactionNoticeItem }) 
 });
 
 function ToolTarget({ tool }: { tool: ToolCallItem }) {
-  const info = tool.displayInfo;
+  const info = tool.display;
   if (!info.connector && info.filename) {
     return (
       <FileChip
@@ -159,7 +160,7 @@ const ToolStep = memo(function ToolStep({ tool }: { tool: ToolCallItem }) {
           }
         }}
       >
-        <span>{tool.displayInfo.label || tool.name}</span>
+        <span>{tool.display.label || tool.name}</span>
         <ToolTarget tool={tool} />
         {tool.status === "error" && <LuTriangleAlert aria-label="Tool call failed" />}
         {toggle && <LuChevronRight className="step-chevron chevron" />}
@@ -171,20 +172,22 @@ const ToolStep = memo(function ToolStep({ tool }: { tool: ToolCallItem }) {
 
 const ThinkingStep = memo(function ThinkingStep({ item }: { item: ReasoningItem }) {
   const [open, setOpen] = useAutoOpen(item.active);
+  const startedAt = useRef<number>(Date.now());
   const [elapsed, setElapsed] = useState(() => item.durationSeconds ?? 0);
   const bodyRef = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
 
   useEffect(() => {
     if (!item.active) {
-      if (item.durationSeconds !== undefined) setElapsed(item.durationSeconds);
+      if (item.durationSeconds != null) setElapsed(item.durationSeconds);
       return;
     }
-    const tick = () => setElapsed(Math.max(1, Math.round((Date.now() - (item.startTime ?? Date.now())) / 1000)));
+    startedAt.current = Date.now();
+    const tick = () => setElapsed(Math.max(1, Math.round((Date.now() - startedAt.current) / 1000)));
     tick();
     const id = setInterval(tick, 1000);
     return () => clearInterval(id);
-  }, [item.active, item.startTime, item.durationSeconds]);
+  }, [item.active, item.durationSeconds]);
 
   useEffect(() => {
     const el = bodyRef.current;
@@ -274,7 +277,7 @@ function CopyAction({ text }: { text: string }) {
 }
 
 function UserMessage({ message }: { message: ChatMessage }) {
-  const text = message.items.find((i): i is TextItem => i.type === "text")?.text ?? "";
+  const text = message.text?.trim() ?? "";
   return (
     <div className="msg-user">
       {message.attachments.length > 0 && (
@@ -315,6 +318,8 @@ function AssistantMessage({ message }: { message: ChatMessage }) {
       {segments.map((segment) =>
         segment.kind === "work" ? (
           <WorkRun key={`work-${segment.id}`} run={segment.run} items={segment.items} />
+        ) : segment.kind === "compacted" ? (
+          <Divider key={`cmp-${segment.id}`} item={segment.item} />
         ) : (
           <Markdown key={segment.id}>{segment.text}</Markdown>
         )
@@ -337,10 +342,6 @@ function AssistantMessage({ message }: { message: ChatMessage }) {
 }
 
 export const Message = memo(function Message({ message }: { message: ChatMessage }) {
-  if (message.role === "system") {
-    const notice = message.items.find((i): i is CompactionNoticeItem => i.type === "compactionNotice");
-    return notice ? <Divider item={notice} /> : null;
-  }
   if (message.role === "user") return <UserMessage message={message} />;
   return <AssistantMessage message={message} />;
 });

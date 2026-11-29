@@ -1,11 +1,7 @@
 package com.orch.app.data
 
 import androidx.compose.runtime.Immutable
-import kotlinx.serialization.SerialName
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.JsonObject
 
-@Serializable
 @Immutable
 data class ModelInfo(
     val id: String,
@@ -20,7 +16,14 @@ data class ModelInfo(
     val defaultThinkingEffort: String get() = thinkingEfforts.firstOrNull() ?: "low"
 }
 
-@Serializable
+@Immutable
+data class ClientLimits(
+    val maxAttachmentTotalBytes: Long,
+    val maxAttachmentFileBytes: Long,
+    val imageExtensions: Set<String>,
+    val documentExtensions: Set<String>
+)
+
 @Immutable
 data class Budget(
     val costUsd: Double = 0.0,
@@ -31,7 +34,6 @@ data class Budget(
     val allowed: Boolean = true
 )
 
-@Serializable
 @Immutable
 data class SessionSummary(
     val id: String,
@@ -46,7 +48,6 @@ data class SessionSummary(
     val running: Boolean = false
 )
 
-@Serializable
 @Immutable
 data class GithubAccount(
     val id: String,
@@ -57,7 +58,6 @@ data class GithubAccount(
     val updatedAt: Long = 0
 )
 
-@Serializable
 @Immutable
 data class GithubRepo(
     val id: String,
@@ -71,13 +71,6 @@ data class GithubRepo(
     val accountLogin: String
 )
 
-@Serializable
-data class GithubConnectRequest(val platform: String = "mobile")
-
-@Serializable
-data class GithubConnectResponse(val redirectUrl: String)
-
-@Serializable
 @Immutable
 data class CloudProject(
     val id: String,
@@ -91,44 +84,17 @@ data class CloudProject(
     val updatedAt: Long = 0
 )
 
-@Serializable
-data class OpenProjectRequest(
-    val repoUrl: String
+@Immutable
+data class BootstrapData(
+    val models: List<ModelInfo>,
+    val limits: ClientLimits,
+    val budget: Budget,
+    val githubAccount: GithubAccount?,
+    val projects: List<CloudProject>
 )
 
-@Serializable
-data class CreateProjectRequest(
-    val name: String,
-    val description: String? = null,
-    val private: Boolean = true
-)
+enum class ToolIcon { File, Folder, Terminal, Search, Globe, Book, Cpu, ZapOff }
 
-@Serializable
-data class ChatRequest(
-    val sessionId: String,
-    val prompt: String,
-    val model: String,
-    val workspace: String,
-    val activeConnectors: List<String> = emptyList(),
-    val thinkingEffort: String = "low"
-)
-
-@Serializable
-data class CancelRequest(val sessionId: String)
-
-@Serializable
-enum class ToolIcon {
-    @SerialName("file") File,
-    @SerialName("folder") Folder,
-    @SerialName("terminal") Terminal,
-    @SerialName("search") Search,
-    @SerialName("globe") Globe,
-    @SerialName("book") Book,
-    @SerialName("cpu") Cpu,
-    @SerialName("zapOff") ZapOff
-}
-
-@Serializable
 @Immutable
 data class ToolDisplay(
     val label: String = "",
@@ -144,73 +110,19 @@ data class ToolDisplay(
     val connector: String? = null
 )
 
-@Serializable
-data class HistoryPage(
-    val records: List<JsonObject> = emptyList(),
-    val hasMore: Boolean = false,
-    val earliestSeq: Long? = null
-)
-
-@Serializable
 @Immutable
-data class FileEntry(
-    val path: String,
-    val name: String
-)
+data class FileEntry(val path: String, val name: String)
 
-@Serializable
 @Immutable
-data class TreeEntry(
-    val name: String,
-    val path: String,
-    val isDir: Boolean = false
-)
+data class TreeEntry(val name: String, val path: String, val isDir: Boolean = false)
 
-@Serializable
-data class DirListing(
-    val entries: List<TreeEntry> = emptyList(),
-    val truncated: Boolean = false
-)
+data class DirListing(val entries: List<TreeEntry> = emptyList(), val truncated: Boolean = false)
 
-@Serializable
-data class FileContent(
-    val path: String = "",
-    val content: String,
-    val truncated: Boolean = false
-)
+data class FileContent(val path: String = "", val content: String, val truncated: Boolean = false)
 
-@Serializable
-data class TranscribeRequest(
-    val audio: String,
-    val format: String
-)
-
-@Serializable
-data class TranscribeResponse(val text: String)
-
-@Serializable
 @Immutable
-data class ConnectorAccount(
-    val id: String,
-    val toolkit: String,
-    val status: String = ""
-)
+data class ConnectorAccount(val id: String, val toolkit: String, val status: String = "")
 
-@Serializable
-data class ConnectorAccountsResponse(
-    val accounts: List<ConnectorAccount> = emptyList()
-)
-
-@Serializable
-data class ConnectorConnectRequest(
-    val toolkit: String,
-    val platform: String = "mobile"
-)
-
-@Serializable
-data class ConnectorConnectResponse(val redirectUrl: String)
-
-@Serializable
 @Immutable
 data class ConnectorDefinition(
     val id: String,

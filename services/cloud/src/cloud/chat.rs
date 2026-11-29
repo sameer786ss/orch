@@ -8,6 +8,8 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use dashmap::mapref::entry::Entry;
 use futures::future::join_all;
+use orch_protocol::events::UserEvent;
+use orch_protocol::models::{CloudAttachment, CloudCancelRequest, CloudChatStreamRequest, OkResponse};
 use orchharness::backend::{SessionStore, SummarizerBackend, WebSearchBackend, WorkspaceOps};
 use orchharness::connectors::ConnectorManager;
 use orchharness::events::{ChatEvent, EventSink};
@@ -21,7 +23,6 @@ use orchharness::persistence::AttachmentRef;
 use orchharness::skills::load_embedded_skills;
 use orchharness::tools::ToolContext;
 use serde::Deserialize;
-use serde_json::{json, Value};
 
 use crate::cloud::e2b::{CloudWorkspaceOps, SandboxLease};
 use crate::cloud::owned_session;
@@ -34,7 +35,7 @@ use crate::local::v1internal::{self, InProcessSummarizerBackend, V1InternalHttp}
 use crate::shared::auth::VerifiedUser;
 use crate::shared::config::{self, CLOUD_WORKSPACE_PREFIX};
 use crate::shared::error::{ApiError, ApiResult};
-use crate::shared::extract::{ApiJson, ApiQuery};
+use crate::shared::extract::{ApiJson, ApiPath, ApiQuery};
 use crate::shared::sse::sse_response;
 use crate::shared::util::{now_ms, safe_file_name};
 use crate::state::ServerState;
@@ -42,39 +43,10 @@ use crate::state::ServerState;
 const MEGABYTE: usize = 1024 * 1024;
 const FINISHED_RUN_TTL_SECS: u64 = 120;
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct CloudAttachment {
-    name: String,
-    data_base64: String,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CloudChatStreamReq {
-    session_id: String,
-    prompt: String,
-    model: String,
-    workspace: String,
-    #[serde(default)]
-    attachments: Vec<CloudAttachment>,
-    #[serde(default)]
-    active_connectors: Vec<String>,
-    #[serde(default)]
-    thinking_effort: String,
-}
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CancelRequest {
-    session_id: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ResumeQuery {
-    session_id: String,
-    last_event_id: Option<u64>,
+pub struct StreamSessionQuery {
+    after_seq: Option<i64>,
 }
 
 struct CloudEventSink {
@@ -83,7 +55,7 @@ struct CloudEventSink {
 
 impl EventSink for CloudEventSink {
     fn send(&self, event: ChatEvent) {
-        self.run.push(&event.to_sse_block());
+        self.run.push_event(event);
     }
 }
 
@@ -91,11 +63,17 @@ fn run_active() -> ApiError {
     ApiError::conflict("A run is already active for this session.").with_code("RUN_ACTIVE")
 }
 
+#[utoipa::path(
+    post,
+    path = "/cloud/chat/cancel",
+    request_body = CloudCancelRequest,
+    responses((status = 200, body = OkResponse))
+)]
 pub async fn cancel(
     State(state): State<ServerState>,
     Extension(user): Extension<VerifiedUser>,
-    ApiJson(request): ApiJson<CancelRequest>,
-) -> ApiResult<Json<Value>> {
+    ApiJson(request): ApiJson<CloudCancelRequest>,
+) -> ApiResult<Json<OkResponse>> {
     let record = owned_session(&state, &request.session_id, &user)
         .await?
         .ok_or_else(|| ApiError::not_found("session not found"))?;
@@ -109,35 +87,37 @@ pub async fn cancel(
     } else if record.is_running(now_ms()) {
         state.db.request_cancel(&request.session_id).await?;
     }
-    Ok(Json(json!({ "ok": true })))
+    Ok(Json(OkResponse { ok: true }))
 }
 
-pub async fn resume(
+#[utoipa::path(
+    get,
+    path = "/cloud/sessions/{id}/stream",
+    params(
+        ("id" = String, Path, description = "Session ID"),
+        ("afterSeq" = Option<i64>, Query, description = "Resume after sequence number")
+    ),
+    responses((status = 200, description = "SSE stream of SessionStreamEvent", content_type = "text/event-stream"))
+)]
+pub async fn stream_session(
     State(state): State<ServerState>,
     Extension(user): Extension<VerifiedUser>,
-    ApiQuery(query): ApiQuery<ResumeQuery>,
+    ApiPath(session_id): ApiPath<String>,
+    ApiQuery(query): ApiQuery<StreamSessionQuery>,
 ) -> ApiResult<Response> {
-    owned_session(&state, &query.session_id, &user)
+    owned_session(&state, &session_id, &user)
         .await?
         .ok_or_else(|| ApiError::not_found("session not found"))?;
-    let last_event_id = query.last_event_id.unwrap_or_default();
-    let live = state
-        .active_runs
-        .get(&query.session_id)
-        .map(|entry| entry.value().clone());
-    if let Some(run) = live
-        && !run.has_gap(last_event_id)
-    {
-        return Ok(sse_response(runs::spawn_subscriber(run, last_event_id)));
-    }
-    Ok(sse_response(runs::spawn_tail(
-        state.db.clone(),
-        query.session_id,
+    let after_seq = query.after_seq.unwrap_or(0).max(0);
+    Ok(sse_response(runs::spawn_session_stream(
+        state,
+        session_id,
+        after_seq,
     )))
 }
 
 fn resolve_workspace(
-    request: &CloudChatStreamReq,
+    request: &CloudChatStreamRequest,
     existing: Option<&CloudSessionRecord>,
 ) -> ApiResult<CloudWorkspace> {
     let req_ws = request.workspace.trim();
@@ -190,13 +170,7 @@ async fn stage_attachments(
         let is_pdf = is_pdf_extension(&ext);
         let is_text = !is_image && !is_pdf && !orchharness::util::looks_binary(&bytes);
         let attachable = is_image || is_pdf || is_text;
-        pending.push((
-            attachment.name.clone(),
-            remote_path,
-            bytes,
-            is_image,
-            attachable,
-        ));
+        pending.push((attachment.name.clone(), remote_path, bytes, is_image, attachable));
     }
 
     let manager = lease.manager.clone();
@@ -263,7 +237,13 @@ fn spawn_heartbeat(state: ServerState, session_id: String, run: Arc<LiveRun>) {
     });
 }
 
-fn spawn_title(state: ServerState, session_id: String, prompt: String) {
+fn spawn_title(
+    state: ServerState,
+    user_id: String,
+    workspace: String,
+    session_id: String,
+    prompt: String,
+) {
     tokio::spawn(async move {
         let Ok(title) = v1internal::generate_title(&state, &prompt).await else {
             return;
@@ -275,14 +255,44 @@ fn spawn_title(state: ServerState, session_id: String, prompt: String) {
         let clipped = orchharness::util::truncate_chars(trimmed, 120).to_string();
         if let Err(error) = state.db.set_session_title(&session_id, &clipped).await {
             tracing::warn!(session = %session_id, %error, "failed to store session title");
+            return;
         }
+        let last_seq = state
+            .db
+            .get_session(&session_id)
+            .await
+            .ok()
+            .flatten()
+            .map(|r| r.last_seq())
+            .unwrap_or(0);
+        let running = state
+            .active_runs
+            .get(&session_id)
+            .is_some_and(|r| !r.is_finished());
+        state.user_events.emit(
+            &user_id,
+            UserEvent::SessionChanged {
+                session_id,
+                workspace,
+                running,
+                title: Some(clipped),
+                last_seq,
+                updated_at: now_ms(),
+            },
+        );
     });
 }
 
+#[utoipa::path(
+    post,
+    path = "/cloud/chat/stream",
+    request_body = CloudChatStreamRequest,
+    responses((status = 200, description = "SSE stream of SessionStreamEvent", content_type = "text/event-stream"))
+)]
 pub async fn stream(
     State(state): State<ServerState>,
     Extension(user): Extension<VerifiedUser>,
-    ApiJson(request): ApiJson<CloudChatStreamReq>,
+    ApiJson(request): ApiJson<CloudChatStreamRequest>,
 ) -> ApiResult<Response> {
     if !orchharness::session::is_safe_session_id(&request.session_id) {
         return Err(ApiError::bad_request("Invalid sessionId"));
@@ -303,8 +313,9 @@ pub async fn stream(
         state.require_budget(&user.id),
     )?;
     let workspace = resolve_workspace(&request, existing.as_ref())?;
+    let initial_seq = existing.as_ref().map(|r| r.last_seq()).unwrap_or(0);
 
-    let run = LiveRun::new(uuid::Uuid::new_v4().to_string());
+    let run = LiveRun::new(uuid::Uuid::new_v4().to_string(), initial_seq);
     match state.active_runs.entry(request.session_id.clone()) {
         Entry::Occupied(mut occupied) => {
             if !occupied.get().is_finished() {
@@ -339,7 +350,7 @@ pub async fn stream(
 
 async fn start_turn(
     state: &ServerState,
-    request: CloudChatStreamReq,
+    request: CloudChatStreamRequest,
     user: &VerifiedUser,
     workspace: &CloudWorkspace,
     model: &ModelInfo,
@@ -383,7 +394,7 @@ async fn start_turn(
 
 async fn launch(
     state: &ServerState,
-    mut request: CloudChatStreamReq,
+    mut request: CloudChatStreamRequest,
     user: &VerifiedUser,
     workspace: &CloudWorkspace,
     model: &ModelInfo,
@@ -487,6 +498,8 @@ async fn launch(
     if record.title.is_empty() && !request.prompt.trim().is_empty() {
         spawn_title(
             state.clone(),
+            user.id.clone(),
+            workspace.uri.clone(),
             request.session_id.clone(),
             request.prompt.clone(),
         );
@@ -541,8 +554,33 @@ async fn launch(
         .await
         .map_err(|e| ApiError::internal(e.to_string()))?;
 
+    let base_seq = state
+        .db
+        .get_session(&request.session_id)
+        .await
+        .ok()
+        .flatten()
+        .map(|r| r.last_seq())
+        .unwrap_or(record.last_seq());
+    run.set_base_seq(base_seq);
+
+    let title_opt = (!record.title.is_empty()).then(|| record.title.clone());
+    state.user_events.emit(
+        &user.id,
+        UserEvent::SessionChanged {
+            session_id: request.session_id.clone(),
+            workspace: workspace.uri.clone(),
+            running: true,
+            title: title_opt,
+            last_seq: base_seq,
+            updated_at: now_ms(),
+        },
+    );
+
     let state_bg = state.clone();
     let session_id_bg = request.session_id.clone();
+    let user_id_bg = user.id.clone();
+    let workspace_uri_bg = workspace.uri.clone();
     let run_bg = run.clone();
 
     tokio::spawn(async move {
@@ -575,7 +613,6 @@ async fn launch(
             }
         }
         event_sink.send(ChatEvent::Done);
-        run_bg.finish();
 
         if let Err(error) = state_bg
             .db
@@ -584,6 +621,31 @@ async fn launch(
         {
             tracing::warn!(session = %session_id_bg, %error, "failed to release cloud run");
         }
+
+        let updated = state_bg
+            .db
+            .get_session(&session_id_bg)
+            .await
+            .ok()
+            .flatten();
+        let final_seq = updated.as_ref().map(|r| r.last_seq()).unwrap_or(base_seq);
+        let final_title = updated
+            .as_ref()
+            .filter(|r| !r.title.is_empty())
+            .map(|r| r.title.clone());
+        run_bg.mark_committed(final_seq);
+
+        state_bg.user_events.emit(
+            &user_id_bg,
+            UserEvent::SessionChanged {
+                session_id: session_id_bg.clone(),
+                workspace: workspace_uri_bg,
+                running: false,
+                title: final_title,
+                last_seq: final_seq,
+                updated_at: now_ms(),
+            },
+        );
 
         let runs_map = state_bg.active_runs.clone();
         let sid = session_id_bg;
@@ -594,5 +656,9 @@ async fn launch(
         });
     });
 
-    Ok(sse_response(runs::spawn_subscriber(run.clone(), 0)))
+    Ok(sse_response(runs::spawn_session_stream(
+        state.clone(),
+        request.session_id,
+        record.last_seq(),
+    )))
 }

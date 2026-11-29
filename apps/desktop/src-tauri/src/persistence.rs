@@ -371,7 +371,7 @@ impl SessionStore for SqliteMemory {
             let raw: String = row.get(1);
             let record: ChatEvent = serde_json::from_str(&raw)
                 .map_err(|e| AppError::other(format!("invalid history record: {e}")))?;
-            records.push(SessionRecord { seq, record });
+            records.push(SessionRecord { seq, event: record });
         }
         let earliest_seq = records.first().map(|entry| entry.seq);
 

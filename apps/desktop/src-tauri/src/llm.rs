@@ -1,6 +1,7 @@
-use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
+use orch_client_core::http::OrchHttpClient;
 use orchharness::backend::{SummarizerBackend, TavilyRequest, TavilyResponse, WebSearchBackend};
 use orchharness::error::AppResult;
 pub use orchharness::llm::{
@@ -9,9 +10,11 @@ pub use orchharness::llm::{
 };
 pub use orchharness::persistence::AttachmentRef;
 use secrecy::ExposeSecret;
+use serde::Deserialize;
+use serde_json::json;
 
 use crate::config;
-use crate::gateway::{Gateway, TokenHandle};
+use crate::state::{map_core_err, require_token_str, TokenHandle};
 
 #[derive(Clone, Debug)]
 pub struct AuthMiddleware {
@@ -53,25 +56,46 @@ pub fn build_client(token: TokenHandle) -> AppResult<ChatClient> {
 }
 
 #[derive(Clone)]
-pub struct GatewayWebSearch {
-    pub gateway: Arc<Gateway>,
+pub struct CoreWebSearch {
+    pub core: OrchHttpClient,
+    pub token: TokenHandle,
 }
 
 #[async_trait]
-impl WebSearchBackend for GatewayWebSearch {
+impl WebSearchBackend for CoreWebSearch {
     async fn tavily(&self, req: &TavilyRequest) -> AppResult<TavilyResponse> {
-        self.gateway.tavily(req).await
+        let tok = require_token_str(&self.token)?;
+        self.core
+            .post_local_json(&tok, "/tavily", req, Duration::from_secs(30))
+            .await
+            .map_err(map_core_err)
     }
 }
 
 #[derive(Clone)]
-pub struct GatewaySummarizer {
-    pub gateway: Arc<Gateway>,
+pub struct CoreSummarizer {
+    pub core: OrchHttpClient,
+    pub token: TokenHandle,
 }
 
 #[async_trait]
-impl SummarizerBackend for GatewaySummarizer {
+impl SummarizerBackend for CoreSummarizer {
     async fn summarize(&self, system: &str, prompt: &str, max_tokens: u64) -> AppResult<String> {
-        self.gateway.summarize(system, prompt, max_tokens).await
+        #[derive(Deserialize)]
+        struct Resp {
+            text: String,
+        }
+        let tok = require_token_str(&self.token)?;
+        let resp: Resp = self
+            .core
+            .post_local_json(
+                &tok,
+                "/summarize",
+                &json!({ "system": system, "prompt": prompt, "maxTokens": max_tokens }),
+                Duration::from_secs(config::SUMMARY_REQUEST_TIMEOUT_SECS),
+            )
+            .await
+            .map_err(map_core_err)?;
+        Ok(resp.text)
     }
 }

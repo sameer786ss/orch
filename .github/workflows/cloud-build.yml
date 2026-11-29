@@ -8,6 +8,7 @@ on:
       - Cargo.toml
       - Cargo.lock
       - .cargo/**
+      - crates/protocol/**
       - crates/harness/**
       - services/cloud/**
       - .github/workflows/cloud-build.yml

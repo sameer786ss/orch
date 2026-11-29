@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+pub use orch_protocol::models::ModelInfo;
 
 #[derive(Debug, Clone, Copy)]
 pub struct ModelRates {
@@ -7,38 +7,9 @@ pub struct ModelRates {
 }
 
 impl ModelRates {
-    /// Bills all input tokens (cached and uncached alike) at `input_per_mtok`.
     pub fn cost_usd(self, input_tokens: u64, output_tokens: u64) -> f64 {
         (input_tokens as f64 * self.input_per_mtok + output_tokens as f64 * self.output_per_mtok)
             / 1_000_000.0
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ModelInfo {
-    pub id: String,
-    pub name: String,
-    pub provider: String,
-    pub context_window: u64,
-    pub max_tokens: u64,
-    pub capabilities: Vec<String>,
-    #[serde(default)]
-    pub badge: Option<String>,
-    #[serde(default)]
-    pub thinking_efforts: Vec<String>,
-}
-
-impl ModelInfo {
-    pub fn supports_images(&self) -> bool {
-        self.capabilities.iter().any(|c| c == "images")
-    }
-
-    pub fn default_thinking_effort(&self) -> &str {
-        self.thinking_efforts
-            .first()
-            .map(String::as_str)
-            .unwrap_or(THINKING_EFFORTS[0])
     }
 }
 

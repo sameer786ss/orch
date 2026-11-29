@@ -14,6 +14,7 @@ use crate::shared::auth::CachedUser;
 use crate::shared::budget::BudgetStatus;
 use crate::shared::config::{self, Config};
 use crate::shared::db::{Database, R2Storage};
+use crate::shared::events::UserEventHub;
 
 const USER_AGENT: &str = concat!("OrchCloud/", env!("CARGO_PKG_VERSION"));
 
@@ -33,6 +34,7 @@ pub struct ServerState {
     pub vertex_pool: VertexTokenPool,
     pub sandbox_manager: SandboxManager,
     pub active_runs: Arc<DashMap<String, Arc<LiveRun>>>,
+    pub user_events: UserEventHub,
 }
 
 impl ServerState {
@@ -92,6 +94,7 @@ impl ServerState {
             vertex_pool,
             sandbox_manager,
             active_runs: Arc::new(DashMap::new()),
+            user_events: UserEventHub::new(),
         }
     }
 }

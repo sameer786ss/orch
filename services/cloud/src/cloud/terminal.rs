@@ -81,6 +81,16 @@ impl Utf8Decoder {
     }
 }
 
+#[utoipa::path(
+    get,
+    path = "/cloud/terminal",
+    params(
+        ("workspace" = String, Query, description = "Workspace URI"),
+        ("cols" = Option<u16>, Query, description = "Initial terminal columns"),
+        ("rows" = Option<u16>, Query, description = "Initial terminal rows")
+    ),
+    responses((status = 101, description = "WebSocket PTY stream"))
+)]
 pub async fn ws_handler(
     State(state): State<ServerState>,
     Extension(user): Extension<VerifiedUser>,

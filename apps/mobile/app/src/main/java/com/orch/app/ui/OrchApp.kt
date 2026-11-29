@@ -25,8 +25,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.orch.app.ui.auth.signOutUser
@@ -86,7 +84,6 @@ fun OrchApp(
         }
     }
 
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.onForeground() }
     LaunchedEffect(vm) { vm.notices.collectLatest { snackbar.showSnackbar(it) } }
     LaunchedEffect(vm) {
         vm.saveResults.collect { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
