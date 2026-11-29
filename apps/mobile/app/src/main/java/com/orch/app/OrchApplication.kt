@@ -8,8 +8,12 @@ import coil3.svg.SvgDecoder
 import io.sentry.android.core.SentryAndroid
 
 class OrchApplication : Application(), SingletonImageLoader.Factory {
+    private external fun initializeTlsVerifier()
+
     override fun onCreate() {
         super.onCreate()
+        System.loadLibrary("orch_client_core")
+        initializeTlsVerifier()
         if (BuildConfig.SENTRY_DSN.isNotBlank()) {
             SentryAndroid.init(this) { options ->
                 options.dsn = BuildConfig.SENTRY_DSN

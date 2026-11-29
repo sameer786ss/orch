@@ -1,3 +1,5 @@
+#[cfg(target_os = "android")]
+mod android;
 pub mod error;
 #[cfg(feature = "uniffi")]
 pub mod ffi;
