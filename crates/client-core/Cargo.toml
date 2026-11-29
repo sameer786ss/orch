@@ -38,3 +38,4 @@ uniffi             = { version = "0.30", features = ["tokio"], optional = true }
 [target.'cfg(target_os = "android")'.dependencies]
 jni                     = { version = "0.22.4", default-features = false }
 rustls-platform-verifier = "0.7.1"
+tokio-util              = { workspace = true, features = ["rt"] }

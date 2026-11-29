@@ -78,6 +78,17 @@ impl OrchHttpClient {
         Ok(url)
     }
 
+    async fn send(request: reqwest::RequestBuilder) -> ClientResult<reqwest::Response> {
+        // Android's trust manager can fetch revocation data during the TLS handshake.
+        #[cfg(target_os = "android")]
+        let result = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(request.send()))
+            .await
+            .map_err(ClientError::network)?;
+        #[cfg(not(target_os = "android"))]
+        let result = request.send().await;
+        result.map_err(ClientError::request)
+    }
+
     async fn check(resp: reqwest::Response) -> ClientResult<reqwest::Response> {
         if resp.status().is_success() {
             return Ok(resp);
@@ -101,7 +112,7 @@ impl OrchHttpClient {
         if !query.is_empty() {
             req = req.query(query);
         }
-        let resp = Self::check(req.send().await.map_err(ClientError::network)?).await?;
+        let resp = Self::check(Self::send(req).await?).await?;
         resp.json().await.map_err(ClientError::network)
     }
 
@@ -121,20 +132,13 @@ impl OrchHttpClient {
         if let Some(t) = timeout {
             req = req.timeout(t);
         }
-        let resp = Self::check(req.send().await.map_err(ClientError::network)?).await?;
+        let resp = Self::check(Self::send(req).await?).await?;
         resp.json().await.map_err(ClientError::network)
     }
 
     async fn delete_ok(&self, token: &str, url: String) -> ClientResult<()> {
-        let _ = Self::check(
-            self.http
-                .delete(url)
-                .bearer_auth(token)
-                .send()
-                .await
-                .map_err(ClientError::network)?,
-        )
-        .await?;
+        let request = self.http.delete(url).bearer_auth(token);
+        Self::check(Self::send(request).await?).await?;
         Ok(())
     }
 
@@ -143,7 +147,8 @@ impl OrchHttpClient {
     }
 
     pub async fn models(&self) -> ClientResult<Vec<ModelInfo>> {
-        let resp = Self::check(self.http.get(self.url("/models")).send().await.map_err(ClientError::network)?).await?;
+        let request = self.http.get(self.url("/models"));
+        let resp = Self::check(Self::send(request).await?).await?;
         resp.json().await.map_err(ClientError::network)
     }
 
@@ -338,16 +343,12 @@ impl OrchHttpClient {
     }
 
     pub async fn cloud_file_binary(&self, token: &str, workspace: &str, path: &str) -> ClientResult<Vec<u8>> {
-        let resp = Self::check(
-            self.http
-                .get(self.url("/cloud/files/binary"))
-                .bearer_auth(token)
-                .query(&[("workspace", workspace), ("path", path)])
-                .send()
-                .await
-                .map_err(ClientError::network)?,
-        )
-        .await?;
+        let request = self
+            .http
+            .get(self.url("/cloud/files/binary"))
+            .bearer_auth(token)
+            .query(&[("workspace", workspace), ("path", path)]);
+        let resp = Self::check(Self::send(request).await?).await?;
         Ok(resp.bytes().await.map_err(ClientError::network)?.to_vec())
     }
 
@@ -363,17 +364,13 @@ impl OrchHttpClient {
 
     async fn open_session_stream(&self, token: &str, session_id: &str, after_seq: i64) -> ClientResult<reqwest::Response> {
         let url = self.segment_url("/cloud/sessions", session_id, "stream")?;
-        Self::check(
-            self.streaming_http
-                .get(url)
-                .bearer_auth(token)
-                .header(reqwest::header::ACCEPT, "text/event-stream")
-                .query(&[("afterSeq", after_seq.max(0).to_string())])
-                .send()
-                .await
-                .map_err(ClientError::network)?,
-        )
-        .await
+        let request = self
+            .streaming_http
+            .get(url)
+            .bearer_auth(token)
+            .header(reqwest::header::ACCEPT, "text/event-stream")
+            .query(&[("afterSeq", after_seq.max(0).to_string())]);
+        Self::check(Self::send(request).await?).await
     }
 
     async fn drain_session_response<F>(
@@ -435,17 +432,13 @@ impl OrchHttpClient {
         F: FnMut(SessionStreamEvent),
     {
         let token = get_token().await?;
-        let resp = Self::check(
-            self.streaming_http
-                .post(self.url("/cloud/chat/stream"))
-                .bearer_auth(&token)
-                .header(reqwest::header::ACCEPT, "text/event-stream")
-                .json(request)
-                .send()
-                .await
-                .map_err(ClientError::network)?,
-        )
-        .await?;
+        let stream_request = self
+            .streaming_http
+            .post(self.url("/cloud/chat/stream"))
+            .bearer_auth(&token)
+            .header(reqwest::header::ACCEPT, "text/event-stream")
+            .json(request);
+        let resp = Self::check(Self::send(stream_request).await?).await?;
         let mut cursor = initial_after_seq.max(0);
         match Self::drain_session_response(resp, &cancel, &mut cursor, &mut on_event).await {
             Ok(true) => Ok(()),
@@ -525,13 +518,12 @@ impl OrchHttpClient {
                     }
                 }
             };
-            let open = self
+            let request = self
                 .streaming_http
                 .get(self.url("/cloud/events"))
                 .bearer_auth(&token)
-                .header(reqwest::header::ACCEPT, "text/event-stream")
-                .send()
-                .await;
+                .header(reqwest::header::ACCEPT, "text/event-stream");
+            let open = Self::send(request).await;
             let Ok(resp) = open else {
                 tokio::select! {
                     _ = cancel.cancelled() => return,

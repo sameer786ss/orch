@@ -1,3 +1,5 @@
+use std::error::Error as _;
+
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -11,6 +13,20 @@ pub struct ClientError {
 impl ClientError {
     pub fn network(err: impl std::fmt::Display) -> Self {
         Self { status: None, code: None, message: err.to_string() }
+    }
+
+    pub(crate) fn request(err: reqwest::Error) -> Self {
+        let err = err.without_url();
+        let mut message = err.to_string();
+        if let Some(mut cause) = err.source() {
+            while let Some(next) = cause.source() {
+                cause = next;
+            }
+            message.push_str(" (");
+            message.push_str(&cause.to_string());
+            message.push(')');
+        }
+        Self::network(message)
     }
 
     pub fn http(status: u16, code: Option<String>, message: String) -> Self {
