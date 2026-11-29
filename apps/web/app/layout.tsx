@@ -31,12 +31,7 @@ export const metadata: Metadata = {
   },
   manifest: '/manifest.webmanifest',
   icons: {
-    icon: [
-      { url: '/favicon.ico', sizes: '48x48', type: 'image/x-icon' },
-      { url: '/icon-192.png', sizes: '192x192', type: 'image/png' },
-      { url: '/icon-512.png', sizes: '512x512', type: 'image/png' },
-    ],
-    shortcut: [{ url: '/favicon.ico', sizes: '48x48', type: 'image/x-icon' }],
+    icon: [{ url: '/favicon.ico', sizes: 'any', type: 'image/x-icon' }],
     apple: [{ url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
   },
 }
@@ -50,7 +45,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <JsonLd data={ROOT_JSON_LD} />
         <header>
           <Link href="/" aria-label="Orch home">
-            <Image src="/icon.png" alt="" width={24} height={24} priority />
+            <Image src="/icon-192.png" alt="" width={24} height={24} unoptimized />
             Orch
           </Link>
           <nav aria-label="Sections">

@@ -185,7 +185,6 @@ body > header > a:first-child {
 body > header > a:first-child img {
   width: 24px;
   height: 24px;
-  border-radius: 50%;
   flex: none;
 }
 
