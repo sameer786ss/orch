@@ -578,6 +578,13 @@ pub trait TokenProvider: Send + Sync {
     fn get_token(&self) -> Result<String, OrchCoreError>;
 }
 
+async fn fetch_token(provider: Arc<dyn TokenProvider>) -> Result<String, OrchCoreError> {
+    // The Android token provider waits on Firebase, which forbids blocking on the main thread.
+    tokio::task::spawn_blocking(move || provider.get_token())
+        .await
+        .map_err(ClientError::network)?
+}
+
 #[uniffi::export(with_foreign)]
 pub trait UserEventObserver: Send + Sync {
     fn on_event(&self, event: FfiUserEvent);
@@ -614,67 +621,67 @@ impl OrchCore {
     }
 
     pub async fn bootstrap(&self) -> Result<FfiBootstrap, OrchCoreError> {
-        let token = self.token_provider.get_token()?;
+        let token = fetch_token(self.token_provider.clone()).await?;
         Ok(self.http.bootstrap(&token).await?.into())
     }
 
     pub async fn budget(&self) -> Result<FfiBudget, OrchCoreError> {
-        let token = self.token_provider.get_token()?;
+        let token = fetch_token(self.token_provider.clone()).await?;
         Ok(self.http.budget(&token).await?.into())
     }
 
     pub async fn transcribe(&self, audio: String, format: String) -> Result<String, OrchCoreError> {
-        let token = self.token_provider.get_token()?;
+        let token = fetch_token(self.token_provider.clone()).await?;
         Ok(self.http.transcribe(&token, &audio, &format).await?)
     }
 
     pub async fn composio_catalog(&self) -> Result<Vec<FfiConnectorCatalogEntry>, OrchCoreError> {
-        let token = self.token_provider.get_token()?;
+        let token = fetch_token(self.token_provider.clone()).await?;
         Ok(self.http.composio_catalog(&token).await?.into_iter().map(Into::into).collect())
     }
 
     pub async fn composio_accounts(&self) -> Result<Vec<FfiConnectorAccount>, OrchCoreError> {
-        let token = self.token_provider.get_token()?;
+        let token = fetch_token(self.token_provider.clone()).await?;
         Ok(self.http.composio_accounts(&token).await?.into_iter().map(Into::into).collect())
     }
 
     pub async fn composio_connect(&self, toolkit: String, platform: String) -> Result<String, OrchCoreError> {
-        let token = self.token_provider.get_token()?;
+        let token = fetch_token(self.token_provider.clone()).await?;
         Ok(self.http.composio_connect(&token, &toolkit, &platform).await?)
     }
 
     pub async fn composio_disconnect(&self, account_id: String) -> Result<(), OrchCoreError> {
-        let token = self.token_provider.get_token()?;
+        let token = fetch_token(self.token_provider.clone()).await?;
         Ok(self.http.composio_disconnect(&token, &account_id).await?)
     }
 
     pub async fn github_account(&self) -> Result<Option<FfiGithubAccount>, OrchCoreError> {
-        let token = self.token_provider.get_token()?;
+        let token = fetch_token(self.token_provider.clone()).await?;
         Ok(self.http.github_account(&token).await?.map(Into::into))
     }
 
     pub async fn github_connect(&self, platform: String) -> Result<String, OrchCoreError> {
-        let token = self.token_provider.get_token()?;
+        let token = fetch_token(self.token_provider.clone()).await?;
         Ok(self.http.github_connect(&token, &platform).await?)
     }
 
     pub async fn github_disconnect(&self) -> Result<(), OrchCoreError> {
-        let token = self.token_provider.get_token()?;
+        let token = fetch_token(self.token_provider.clone()).await?;
         Ok(self.http.github_disconnect(&token).await?)
     }
 
     pub async fn github_repos(&self, query: String) -> Result<Vec<FfiGithubRepo>, OrchCoreError> {
-        let token = self.token_provider.get_token()?;
+        let token = fetch_token(self.token_provider.clone()).await?;
         Ok(self.http.github_repos(&token, &query).await?.into_iter().map(Into::into).collect())
     }
 
     pub async fn cloud_projects(&self) -> Result<Vec<FfiCloudProject>, OrchCoreError> {
-        let token = self.token_provider.get_token()?;
+        let token = fetch_token(self.token_provider.clone()).await?;
         Ok(self.http.cloud_projects(&token).await?.into_iter().map(Into::into).collect())
     }
 
     pub async fn open_cloud_project(&self, repo_url: String) -> Result<FfiCloudProject, OrchCoreError> {
-        let token = self.token_provider.get_token()?;
+        let token = fetch_token(self.token_provider.clone()).await?;
         Ok(self.http.open_cloud_project(&token, &repo_url).await?.into())
     }
 
@@ -684,27 +691,27 @@ impl OrchCore {
         description: Option<String>,
         is_private: bool,
     ) -> Result<FfiCloudProject, OrchCoreError> {
-        let token = self.token_provider.get_token()?;
+        let token = fetch_token(self.token_provider.clone()).await?;
         Ok(self.http.create_cloud_project(&token, &name, description, is_private).await?.into())
     }
 
     pub async fn delete_cloud_project(&self, project_id: String) -> Result<(), OrchCoreError> {
-        let token = self.token_provider.get_token()?;
+        let token = fetch_token(self.token_provider.clone()).await?;
         Ok(self.http.delete_cloud_project(&token, &project_id).await?)
     }
 
     pub async fn cloud_sessions(&self, workspace: Option<String>) -> Result<Vec<FfiSessionSummary>, OrchCoreError> {
-        let token = self.token_provider.get_token()?;
+        let token = fetch_token(self.token_provider.clone()).await?;
         Ok(self.http.cloud_sessions(&token, workspace.as_deref()).await?.into_iter().map(Into::into).collect())
     }
 
     pub async fn delete_cloud_session(&self, session_id: String) -> Result<(), OrchCoreError> {
-        let token = self.token_provider.get_token()?;
+        let token = fetch_token(self.token_provider.clone()).await?;
         Ok(self.http.delete_cloud_session(&token, &session_id).await?)
     }
 
     pub async fn cancel_cloud_chat(&self, session_id: String) -> Result<(), OrchCoreError> {
-        let token = self.token_provider.get_token()?;
+        let token = fetch_token(self.token_provider.clone()).await?;
         Ok(self.http.cancel_cloud_chat(&token, &session_id).await?)
     }
 
@@ -714,7 +721,7 @@ impl OrchCore {
         query: String,
         limit: u32,
     ) -> Result<Vec<FfiFileEntry>, OrchCoreError> {
-        let token = self.token_provider.get_token()?;
+        let token = fetch_token(self.token_provider.clone()).await?;
         Ok(self
             .http
             .cloud_files_list(&token, &workspace, &query, limit as usize)
@@ -725,17 +732,17 @@ impl OrchCore {
     }
 
     pub async fn cloud_files_tree(&self, workspace: String, path: String) -> Result<FfiDirListing, OrchCoreError> {
-        let token = self.token_provider.get_token()?;
+        let token = fetch_token(self.token_provider.clone()).await?;
         Ok(self.http.cloud_files_tree(&token, &workspace, &path).await?.into())
     }
 
     pub async fn cloud_file_text(&self, workspace: String, path: String) -> Result<FfiFileContent, OrchCoreError> {
-        let token = self.token_provider.get_token()?;
+        let token = fetch_token(self.token_provider.clone()).await?;
         Ok(self.http.cloud_file_text(&token, &workspace, &path).await?.into())
     }
 
     pub async fn cloud_file_binary(&self, workspace: String, path: String) -> Result<Vec<u8>, OrchCoreError> {
-        let token = self.token_provider.get_token()?;
+        let token = fetch_token(self.token_provider.clone()).await?;
         Ok(self.http.cloud_file_binary(&token, &workspace, &path).await?)
     }
 
@@ -749,7 +756,7 @@ impl OrchCore {
             http.run_user_events_loop(
                 || {
                     let p = provider.clone();
-                    async move { p.get_token().map_err(|e| ClientError::other(e.to_string())) }
+                    async move { fetch_token(p).await.map_err(|e| ClientError::other(e.to_string())) }
                 },
                 cancel,
                 move |event| observer.on_event(event.into()),
@@ -790,7 +797,7 @@ impl OrchCore {
         if let Some(cancel) = self.stream_cancel.lock().take() {
             cancel.cancel();
         }
-        let token = self.token_provider.get_token()?;
+        let token = fetch_token(self.token_provider.clone()).await?;
         let page = self.http.cloud_session_history(&token, &session_id, limit as usize, None).await?;
         if !self.epoch.is_current(epoch) {
             return Ok(self.session_state.lock().snapshot(None).into());
@@ -810,7 +817,7 @@ impl OrchCore {
         let Some(before) = self.session_state.lock().earliest_seq else {
             return Ok(self.session_state.lock().snapshot(None).into());
         };
-        let token = self.token_provider.get_token()?;
+        let token = fetch_token(self.token_provider.clone()).await?;
         let page = self.http.cloud_session_history(&token, &session_id, limit as usize, Some(before)).await?;
         let mut st = self.session_state.lock();
         if self.epoch.is_current(epoch) {
@@ -836,7 +843,7 @@ impl OrchCore {
             .follow_cloud_session(
                 || {
                     let p = provider.clone();
-                    async move { p.get_token().map_err(|e| ClientError::other(e.to_string())) }
+                    async move { fetch_token(p).await.map_err(|e| ClientError::other(e.to_string())) }
                 },
                 &session_id,
                 after_seq,
@@ -883,7 +890,7 @@ impl OrchCore {
             .start_cloud_chat(
                 || {
                     let p = provider.clone();
-                    async move { p.get_token().map_err(|e| ClientError::other(e.to_string())) }
+                    async move { fetch_token(p).await.map_err(|e| ClientError::other(e.to_string())) }
                 },
                 &wire_req,
                 after_seq,
@@ -916,5 +923,40 @@ impl OrchCore {
             st.snapshot(file_written).into()
         };
         observer.on_state(state_out);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::thread::{self, ThreadId};
+
+    struct ThreadCheckingProvider {
+        caller: ThreadId,
+    }
+
+    impl TokenProvider for ThreadCheckingProvider {
+        fn get_token(&self) -> Result<String, OrchCoreError> {
+            assert_ne!(thread::current().id(), self.caller);
+            Err(OrchCoreError::Api {
+                status: Some(401),
+                code: None,
+                detail: "test provider error".into(),
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn token_callback_does_not_block_the_calling_thread() {
+        let provider = Arc::new(ThreadCheckingProvider {
+            caller: thread::current().id(),
+        });
+        let core = OrchCore::new("http://127.0.0.1:1".into(), provider).unwrap();
+
+        assert!(matches!(
+            core.bootstrap().await,
+            Err(OrchCoreError::Api { status: Some(401), detail, .. })
+                if detail == "test provider error"
+        ));
     }
 }
