@@ -58,7 +58,7 @@ class CoreBridge(baseUrl: String = BuildConfig.ORCH_API_BASE_URL) {
                 val tok = runCatching { fetchFirebaseIdToken(false) }.getOrNull()
                     ?: runCatching { fetchFirebaseIdToken(true) }.getOrNull()
                 if (tok.isNullOrBlank()) {
-                    throw OrchCoreException.Api(401u, "unauthenticated", "Authentication required.")
+                    throw OrchCoreException.Api(401u.toUShort(), "unauthenticated", "Authentication required.")
                 }
                 return tok
             }
