@@ -34,7 +34,7 @@ impl ToolSpec {
     }
 
     pub fn to_tool(
-        self: &Arc<Self>,
+        &self,
         client: Arc<dyn ComposioTransport>,
         session_id: Arc<str>,
     ) -> AppResult<DynamicTool> {
