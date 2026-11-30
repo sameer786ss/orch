@@ -765,7 +765,7 @@ class VtTerminalEmulator(
                 AnnotatedString("")
             } else {
                 buildAnnotatedString {
-                    append(chars, 0, end)
+                    append(String(chars, 0, end))
                     var runStart = 0
                     while (runStart < end) {
                         val fg = fgs[runStart]

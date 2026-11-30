@@ -28,7 +28,6 @@ use tauri::ipc::Channel;
 use tauri::{Emitter, Manager, State};
 
 use crate::auth::{self, user_display_from_profile};
-use crate::config;
 use crate::dictation;
 use crate::fsapi::file_mime;
 use crate::llm::{
