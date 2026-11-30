@@ -127,7 +127,7 @@ export function Integrations() {
   );
 
   const filters = useMemo(() => {
-    const categories = Array.from(new Set(connectors.map((c) => c.category))).sort();
+    const categories = Array.from(new Set(connectors.map((c) => c.category).filter(Boolean))).sort();
     return [
       { id: "all", label: "All", count: connectors.length },
       { id: "connected", label: "Connected", count: connectors.filter((c) => c.connected).length },
@@ -155,7 +155,16 @@ export function Integrations() {
   return (
     <>
       <div className="toolbar integrations-bar">
-        <div className="tabs" role="tablist" aria-label="Filter integrations">
+        <div
+          className="tabs"
+          role="tablist"
+          aria-label="Filter integrations"
+          onWheel={(e) => {
+            if (e.deltaY !== 0 && e.deltaX === 0) {
+              e.currentTarget.scrollLeft += e.deltaY;
+            }
+          }}
+        >
           {filters.map((f) => (
             <button
               key={f.id}
@@ -163,7 +172,10 @@ export function Integrations() {
               className="tab"
               role="tab"
               aria-selected={filter === f.id}
-              onClick={() => setFilter(f.id)}
+              onClick={(e) => {
+                setFilter(f.id);
+                e.currentTarget.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
+              }}
             >
               {f.label}
               <span className="badge">{f.count}</span>

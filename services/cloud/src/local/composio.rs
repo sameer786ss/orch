@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -37,24 +36,6 @@ struct Page<T> {
     items: Vec<T>,
     #[serde(default)]
     next_cursor: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct AuthConfigItem {
-    id: String,
-    #[serde(default)]
-    is_disabled: bool,
-    toolkit: ToolkitRef,
-}
-
-#[derive(Deserialize)]
-struct CreatedAuthConfig {
-    auth_config: CreatedAuthConfigInner,
-}
-
-#[derive(Deserialize)]
-struct CreatedAuthConfigInner {
-    id: String,
 }
 
 #[derive(Deserialize)]
@@ -198,9 +179,8 @@ fn failure(status: u16, detail: &str) -> ApiError {
     ApiError::upstream(status, message).with_code(code)
 }
 
-async fn call_base<T: DeserializeOwned>(
+async fn call<T: DeserializeOwned>(
     state: &ServerState,
-    base: &str,
     method: Method,
     path: &str,
     query: &[(&str, String)],
@@ -209,7 +189,7 @@ async fn call_base<T: DeserializeOwned>(
 ) -> ApiResult<T> {
     let mut request = state
         .http
-        .request(method, format!("{base}{path}"))
+        .request(method, format!("{}{path}", config::COMPOSIO_API_BASE))
         .header("x-api-key", &state.config.composio.api_key)
         .query(query)
         .timeout(Duration::from_secs(timeout_secs));
@@ -229,83 +209,6 @@ async fn call_base<T: DeserializeOwned>(
         .json()
         .await
         .map_err(|error| ApiError::unreachable(SERVICE, error))
-}
-
-async fn call<T: DeserializeOwned>(
-    state: &ServerState,
-    method: Method,
-    path: &str,
-    query: &[(&str, String)],
-    body: Option<Value>,
-    timeout_secs: u64,
-) -> ApiResult<T> {
-    call_base(
-        state,
-        config::COMPOSIO_API_BASE,
-        method,
-        path,
-        query,
-        body,
-        timeout_secs,
-    )
-    .await
-}
-
-async fn auth_config_map(state: &ServerState) -> ApiResult<Arc<HashMap<String, String>>> {
-    let state_bg = state.clone();
-    state
-        .connector_auth_configs_cache
-        .try_get_with((), async move {
-            let page: Page<AuthConfigItem> = call(
-                &state_bg,
-                Method::GET,
-                "/auth_configs",
-                &[("limit", CATALOG_LIMIT.to_string())],
-                None,
-                LIST_TIMEOUT_SECS,
-            )
-            .await?;
-            let mut map = HashMap::with_capacity(page.items.len());
-            for item in page.items {
-                if item.is_disabled {
-                    continue;
-                }
-                let slug = item.toolkit.slug.trim().to_ascii_lowercase();
-                if !slug.is_empty() {
-                    map.entry(slug).or_insert(item.id);
-                }
-            }
-            Ok::<_, ApiError>(Arc::new(map))
-        })
-        .await
-        .map_err(|err| {
-            Arc::try_unwrap(err).unwrap_or_else(|e| ApiError::upstream(e.status.as_u16(), e.message()))
-        })
-}
-
-async fn ensure_auth_config_id(state: &ServerState, toolkit: &str) -> ApiResult<String> {
-    let existing = auth_config_map(state).await?;
-    if let Some(id) = existing.get(toolkit) {
-        return Ok(id.clone());
-    }
-    let catalog = catalog_entries(state).await?;
-    if !catalog.iter().any(|entry| entry.id == toolkit) {
-        return Err(ApiError::bad_request("Unknown connector").with_code("UNKNOWN_CONNECTOR"));
-    }
-    let created: CreatedAuthConfig = call(
-        state,
-        Method::POST,
-        "/auth_configs",
-        &[],
-        Some(json!({
-            "toolkit": { "slug": toolkit },
-            "auth_config": { "type": "use_composio_managed_auth" }
-        })),
-        LIST_TIMEOUT_SECS,
-    )
-    .await?;
-    state.connector_auth_configs_cache.invalidate(&()).await;
-    Ok(created.auth_config.id)
 }
 
 fn is_safe_identifier(value: &str) -> bool {
@@ -342,7 +245,7 @@ async fn catalog_entries(state: &ServerState) -> ApiResult<Vec<ConnectorCatalogE
                 Method::GET,
                 "/toolkits",
                 &[
-                    ("managed_by", "composio".to_string()),
+                    ("type", "native".to_string()),
                     ("limit", CATALOG_LIMIT.to_string()),
                 ],
                 None,
@@ -501,20 +404,23 @@ pub async fn connect(
     ApiJson(request): ApiJson<ConnectorConnectRequest>,
 ) -> ApiResult<Json<RedirectUrlResponse>> {
     let toolkit = request.toolkit.trim().to_ascii_lowercase();
-    let auth_config_id = ensure_auth_config_id(&state, &toolkit).await?;
+    let catalog = catalog_entries(&state).await?;
+    if !catalog.iter().any(|entry| entry.id == toolkit) {
+        return Err(ApiError::bad_request("Unknown connector").with_code("UNKNOWN_CONNECTOR"));
+    }
     let callback_url =
         callback_url_for_platform(&state.config.composio.callback_url, request.platform.as_deref());
+    let session_id = create_raw_session(&state, &user.id, &callback_url).await?;
     let link: Link = call(
         &state,
         Method::POST,
-        "/connected_accounts/link",
+        &format!("/tool_router/session/{session_id}/link"),
         &[],
         Some(json!({
-            "auth_config_id": auth_config_id,
-            "user_id": user.id,
+            "toolkit": toolkit,
             "callback_url": callback_url,
         })),
-        LIST_TIMEOUT_SECS,
+        SESSION_TIMEOUT_SECS,
     )
     .await?;
     state.connector_accounts_cache.invalidate(&user.id).await;
@@ -569,23 +475,20 @@ pub async fn disconnect(
     Ok(Json(OkResponse { ok: true }))
 }
 
-async fn create_tool_router_session(
+async fn create_raw_session(
     state: &ServerState,
     user_id: &str,
-    platform: Option<&str>,
-) -> ApiResult<ToolRouterSessionResponse> {
-    let callback_url =
-        callback_url_for_platform(&state.config.composio.callback_url, platform);
-    let created: RawSessionCreate = call_base(
+    callback_url: &str,
+) -> ApiResult<String> {
+    let created: RawSessionCreate = call(
         state,
-        config::COMPOSIO_V31_API_BASE,
         Method::POST,
         "/tool_router/session",
         &[],
         Some(json!({
             "user_id": user_id,
             "manage_connections": {
-                "enabled": true,
+                "enable": true,
                 "callback_url": callback_url,
                 "enable_connection_removal": true,
             },
@@ -604,6 +507,17 @@ async fn create_tool_router_session(
             "The connector service returned an invalid session identifier.",
         ));
     }
+    Ok(created.session_id)
+}
+
+async fn create_tool_router_session(
+    state: &ServerState,
+    user_id: &str,
+    platform: Option<&str>,
+) -> ApiResult<ToolRouterSessionResponse> {
+    let callback_url =
+        callback_url_for_platform(&state.config.composio.callback_url, platform);
+    let session_id = create_raw_session(state, user_id, &callback_url).await?;
     let mut tools = Vec::new();
     let mut cursor: Option<String> = None;
     for _ in 0..MAX_SESSION_TOOL_PAGES {
@@ -611,11 +525,10 @@ async fn create_tool_router_session(
         if let Some(next) = cursor.take() {
             query.push(("cursor", next));
         }
-        let page: Page<RawSessionTool> = call_base(
+        let page: Page<RawSessionTool> = call(
             state,
-            config::COMPOSIO_V31_API_BASE,
             Method::GET,
-            &format!("/tool_router/session/{}/tools", created.session_id),
+            &format!("/tool_router/session/{session_id}/tools"),
             &query,
             None,
             SESSION_TIMEOUT_SECS,
@@ -628,7 +541,7 @@ async fn create_tool_router_session(
         }
     }
     Ok(ToolRouterSessionResponse {
-        session_id: created.session_id,
+        session_id,
         tools,
     })
 }
@@ -662,9 +575,8 @@ async fn execute_tool_router_tool(
     if !is_safe_identifier(tool_slug) {
         return Err(ApiError::bad_request("Invalid tool slug").with_code("BAD_SLUG"));
     }
-    let result: RawSessionExecuteResult = call_base(
+    let result: RawSessionExecuteResult = call(
         state,
-        config::COMPOSIO_V31_API_BASE,
         Method::POST,
         &format!("/tool_router/session/{session_id}/execute"),
         &[],

@@ -38,7 +38,6 @@ pub struct ServerState {
     pub budget_epoch: Arc<DashMap<String, u64>>,
     pub connector_catalog_cache: ConnectorCatalogCache,
     pub connector_accounts_cache: ConnectorAccountsCache,
-    pub connector_auth_configs_cache: Cache<(), Arc<HashMap<String, String>>>,
     pub github_repos_cache: Cache<String, Arc<Vec<GithubRepoDto>>>,
     pub file_index_cache: Cache<String, Arc<Vec<CloudFileEntry>>>,
     pub vertex_pool: VertexTokenPool,
@@ -73,9 +72,6 @@ impl ServerState {
         let vertex_pool = VertexTokenPool::new(&config.antigravity, http.clone());
         let connector_catalog_cache = new_catalog_cache();
         let connector_accounts_cache = new_accounts_cache();
-        let connector_auth_configs_cache = Cache::builder()
-            .time_to_live(Duration::from_secs(300))
-            .build();
         let github_repos_cache = Cache::builder()
             .time_to_live(Duration::from_secs(config::GITHUB_REPOS_CACHE_TTL_SECS))
             .max_capacity(config::AUTH_CACHE_CAPACITY)
@@ -115,7 +111,6 @@ impl ServerState {
             budget_epoch: Arc::new(DashMap::new()),
             connector_catalog_cache,
             connector_accounts_cache,
-            connector_auth_configs_cache,
             github_repos_cache,
             file_index_cache,
             vertex_pool,

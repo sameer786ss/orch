@@ -156,27 +156,6 @@ fn composio_meta_display(name: &str, args: &Value) -> Option<ToolDisplayInfo> {
                 ..Default::default()
             })
         }
-        "COMPOSIO_PROXY_EXECUTE" => {
-            let toolkit = args
-                .get("toolkit")
-                .and_then(scalar)
-                .map(|t| t.to_ascii_lowercase());
-            let method = args.get("method").and_then(scalar);
-            let endpoint = args.get("endpoint").and_then(scalar);
-            let target = match (method, endpoint) {
-                (Some(m), Some(e)) => Some(truncate(&format!("{m} {e}"))),
-                (None, Some(e)) => Some(truncate(&e)),
-                _ => extract_target(args),
-            };
-            Some(ToolDisplayInfo {
-                label: "Called API".to_string(),
-                active_label: "Calling API".to_string(),
-                target_text: target,
-                icon: ToolIcon::Globe,
-                connector: toolkit,
-                ..Default::default()
-            })
-        }
         _ => {
             let action = name.strip_prefix("COMPOSIO_")?;
             if action.is_empty() {
