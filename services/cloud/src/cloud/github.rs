@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use axum::extract::State;
 use axum::http::header::ACCEPT;
 use axum::http::StatusCode;
@@ -19,12 +21,12 @@ const GITHUB_API_VERSION: &str = "2022-11-28";
 const GITHUB_SCOPES: &str = "repo read:user user:email";
 const GITHUB_SERVICE: &str = "GitHub";
 
-use orch_protocol::events::UserEvent;
 pub use orch_protocol::models::{
-    GithubAccountDto, GithubConnectRequest, GithubRepoDto, OkResponse, RedirectUrlResponse,
+    GithubAccountDto, GithubConnectRequest, GithubRepoDto, GithubReposPageResponse, OkResponse,
+    RedirectUrlResponse,
 };
 
-fn account_to_dto(record: &GithubAccountRecord) -> GithubAccountDto {
+pub(crate) fn account_to_dto(record: &GithubAccountRecord) -> GithubAccountDto {
     GithubAccountDto {
         id: record.github_id.clone(),
         login: record.login.clone(),
@@ -47,7 +49,6 @@ pub struct VerifiedRepo {
     pub private: bool,
 }
 
-
 #[derive(Deserialize)]
 pub struct CallbackQuery {
     code: Option<String>,
@@ -60,6 +61,7 @@ pub struct CallbackQuery {
 #[serde(rename_all = "camelCase")]
 pub struct ReposQuery {
     query: Option<String>,
+    cursor: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -156,8 +158,10 @@ pub async fn require_account(
         .await?
         .filter(|acc| acc.user_id == user_id)
         .ok_or_else(|| {
-            ApiError::forbidden("GitHub account is disconnected. Connect a GitHub account to continue.")
-                .with_code("GITHUB_RECONNECT_REQUIRED")
+            ApiError::forbidden(
+                "GitHub account is disconnected. Connect a GitHub account to continue.",
+            )
+            .with_code("GITHUB_RECONNECT_REQUIRED")
         })?;
     decrypt_account(state, record)
 }
@@ -287,7 +291,9 @@ async fn fetch_user_profile(state: &ServerState, token: &str) -> Result<GithubAp
         .await
         .map_err(|e| e.message().to_string())?;
     if user.email.as_deref().is_none_or(|e| e.trim().is_empty()) {
-        if let Ok(emails) = github_get::<Vec<GithubEmailEntry>>(state, token, "/user/emails", &[]).await {
+        if let Ok(emails) =
+            github_get::<Vec<GithubEmailEntry>>(state, token, "/user/emails", &[]).await
+        {
             user.email = emails
                 .iter()
                 .find(|e| e.primary && e.verified)
@@ -353,12 +359,20 @@ pub async fn callback(
     State(state): State<ServerState>,
     ApiQuery(query): ApiQuery<CallbackQuery>,
 ) -> Response {
-    let Some(state_token) = query.state.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+    let Some(state_token) = query
+        .state
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
         return handoff_redirect(
             &state,
             &[
                 ("status", "failed"),
-                ("message", "Missing authorization state. Start GitHub sign-in again from Orch."),
+                (
+                    "message",
+                    "Missing authorization state. Start GitHub sign-in again from Orch.",
+                ),
             ],
         );
     };
@@ -370,7 +384,10 @@ pub async fn callback(
                 &state,
                 &[
                     ("status", "failed"),
-                    ("message", "This GitHub authorization link expired. Start it again from Orch."),
+                    (
+                        "message",
+                        "This GitHub authorization link expired. Start it again from Orch.",
+                    ),
                 ],
             );
         }
@@ -385,11 +402,20 @@ pub async fn callback(
             .unwrap_or(error);
         return handoff_redirect(
             &state,
-            &[("status", "failed"), ("platform", platform), ("message", message)],
+            &[
+                ("status", "failed"),
+                ("platform", platform),
+                ("message", message),
+            ],
         );
     }
 
-    let Some(code) = query.code.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+    let Some(code) = query
+        .code
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
         return handoff_redirect(
             &state,
             &[
@@ -405,7 +431,11 @@ pub async fn callback(
         Err(message) => {
             return handoff_redirect(
                 &state,
-                &[("status", "failed"), ("platform", platform), ("message", &message)],
+                &[
+                    ("status", "failed"),
+                    ("platform", platform),
+                    ("message", &message),
+                ],
             );
         }
     };
@@ -415,7 +445,11 @@ pub async fn callback(
         Err(message) => {
             return handoff_redirect(
                 &state,
-                &[("status", "failed"), ("platform", platform), ("message", &message)],
+                &[
+                    ("status", "failed"),
+                    ("platform", platform),
+                    ("message", &message),
+                ],
             );
         }
     };
@@ -430,7 +464,11 @@ pub async fn callback(
         Err(message) => {
             return handoff_redirect(
                 &state,
-                &[("status", "failed"), ("platform", platform), ("message", &message)],
+                &[
+                    ("status", "failed"),
+                    ("platform", platform),
+                    ("message", &message),
+                ],
             );
         }
     };
@@ -458,12 +496,9 @@ pub async fn callback(
         );
     }
 
-    state
-        .user_events
-        .emit(&record.user_id, UserEvent::GithubChanged);
-    state
-        .user_events
-        .emit(&record.user_id, UserEvent::ProjectsChanged);
+    state.github_repos_cache.invalidate(&record.user_id).await;
+    state.user_events.emit_github_changed(&record.user_id);
+    state.user_events.emit_projects_changed(&record.user_id);
 
     handoff_redirect(
         &state,
@@ -509,12 +544,13 @@ pub async fn disconnect_account(
         return Err(ApiError::not_found("GitHub account not found"));
     }
     state.db.delete_github_account(&user.id).await?;
+    state.github_repos_cache.invalidate(&user.id).await;
     state
         .sandbox_manager
         .invalidate_github_account(&user.id)
         .await;
-    state.user_events.emit(&user.id, UserEvent::GithubChanged);
-    state.user_events.emit(&user.id, UserEvent::ProjectsChanged);
+    state.user_events.emit_github_changed(&user.id);
+    state.user_events.emit_projects_changed(&user.id);
     Ok(Json(OkResponse { ok: true }))
 }
 
@@ -556,22 +592,49 @@ async fn fetch_account_repos(
             break;
         }
     }
+    all_repos.sort_by(|a, b| {
+        b.updated_at
+            .cmp(&a.updated_at)
+            .then_with(|| a.full_name.cmp(&b.full_name))
+    });
     Ok(all_repos)
+}
+
+async fn cached_account_repos(
+    state: &ServerState,
+    account: GithubAccountRecord,
+) -> ApiResult<Arc<Vec<GithubRepoDto>>> {
+    let key = account.user_id.clone();
+    let state_bg = state.clone();
+    state
+        .github_repos_cache
+        .try_get_with(key, async move {
+            let repos = fetch_account_repos(&state_bg, account).await?;
+            Ok::<_, ApiError>(Arc::new(repos))
+        })
+        .await
+        .map_err(|err| {
+            Arc::try_unwrap(err)
+                .unwrap_or_else(|e| ApiError::upstream(e.status.as_u16(), e.message()))
+        })
 }
 
 #[utoipa::path(
     get,
     path = "/github/repos",
-    params(("query" = Option<String>, Query, description = "Search query")),
-    responses((status = 200, body = [GithubRepoDto]))
+    params(
+        ("query" = Option<String>, Query, description = "Search query"),
+        ("cursor" = Option<String>, Query, description = "Pagination offset cursor")
+    ),
+    responses((status = 200, body = GithubReposPageResponse))
 )]
 pub async fn list_repos(
     State(state): State<ServerState>,
     Extension(user): Extension<VerifiedUser>,
     ApiQuery(query): ApiQuery<ReposQuery>,
-) -> ApiResult<Json<Vec<GithubRepoDto>>> {
+) -> ApiResult<Json<GithubReposPageResponse>> {
     let Some(account) = state.db.get_github_account(&user.id).await? else {
-        return Ok(Json(Vec::new()));
+        return Ok(Json(GithubReposPageResponse::default()));
     };
 
     let needle = query
@@ -580,18 +643,33 @@ pub async fn list_repos(
         .map(str::trim)
         .unwrap_or_default()
         .to_ascii_lowercase();
+    let offset = query
+        .cursor
+        .as_deref()
+        .and_then(|c| c.parse::<usize>().ok())
+        .unwrap_or(0);
 
-    let mut repos: Vec<GithubRepoDto> = fetch_account_repos(&state, account)
-        .await?
-        .into_iter()
+    let all_repos = cached_account_repos(&state, account).await?;
+    let filtered: Vec<&GithubRepoDto> = all_repos
+        .iter()
         .filter(|repo| {
             needle.is_empty()
                 || repo.full_name.to_ascii_lowercase().contains(&needle)
                 || repo.description.to_ascii_lowercase().contains(&needle)
         })
         .collect();
-    repos.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then_with(|| a.full_name.cmp(&b.full_name)));
-    Ok(Json(repos))
+
+    let page_size = config::GITHUB_REPOS_PAGE_SIZE;
+    let slice_start = offset.min(filtered.len());
+    let slice_end = (slice_start + page_size).min(filtered.len());
+    let repos = filtered[slice_start..slice_end]
+        .iter()
+        .copied()
+        .cloned()
+        .collect();
+    let next_cursor = (slice_end < filtered.len()).then(|| slice_end.to_string());
+
+    Ok(Json(GithubReposPageResponse { repos, next_cursor }))
 }
 
 pub async fn verify_repo(
@@ -645,7 +723,9 @@ pub async fn create_repo(
     if let Some(desc) = description.map(str::trim).filter(|s| !s.is_empty()) {
         payload["description"] = Value::String(desc.to_string());
     }
-    let api_repo: GithubApiRepo = github_post(state, &account.token, "/user/repos", &payload).await?;
+    let api_repo: GithubApiRepo =
+        github_post(state, &account.token, "/user/repos", &payload).await?;
+    state.github_repos_cache.invalidate(user_id).await;
     let verified = VerifiedRepo {
         full_name: api_repo.full_name,
         private: api_repo.private,

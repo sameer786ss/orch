@@ -1,3 +1,4 @@
+pub mod blobs;
 pub mod chat;
 pub mod e2b;
 pub mod files;
@@ -43,7 +44,10 @@ pub fn public_routes() -> Router<ServerState> {
 
 pub fn protected_routes() -> Router<ServerState> {
     Router::new()
-        .route("/github/account", get(github::get_account).delete(github::disconnect_account))
+        .route(
+            "/github/account",
+            get(github::get_account).delete(github::disconnect_account),
+        )
         .route("/github/connect", post(github::connect))
         .route("/github/repos", get(github::list_repos))
         .route("/cloud/events", get(events::stream_user_events))
@@ -54,6 +58,16 @@ pub fn protected_routes() -> Router<ServerState> {
         .route("/cloud/sessions/{id}/history", get(sessions::history))
         .route("/cloud/sessions/{id}/stream", get(chat::stream_session))
         .route("/cloud/sessions/{id}", delete(sessions::delete))
+        .route(
+            "/cloud/blobs",
+            post(blobs::upload).layer(DefaultBodyLimit::max(config::LARGE_BODY_LIMIT_BYTES)),
+        )
+        .route("/cloud/blobs/{id}", get(blobs::download))
+        .route(
+            "/cloud/transcribe",
+            post(crate::local::transcribe::handle)
+                .layer(DefaultBodyLimit::max(config::LARGE_BODY_LIMIT_BYTES)),
+        )
         .route("/cloud/files/{kind}", get(files::handle))
         .route("/cloud/terminal", get(terminal::ws_handler))
         .route("/cloud/chat/cancel", post(chat::cancel))

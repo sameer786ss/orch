@@ -6,6 +6,8 @@ use std::time::{Duration, Instant};
 use arc_swap::ArcSwapOption;
 use dashmap::DashMap;
 use moka::future::Cache;
+use notify::RecursiveMode;
+use notify_debouncer_mini::{new_debouncer, DebounceEventResult, Debouncer};
 use orch_client_core::error::ClientError;
 use orch_client_core::http::OrchHttpClient;
 use orch_client_core::reducer::{SessionEpoch, SessionLogState};
@@ -18,6 +20,7 @@ use parking_lot::Mutex;
 use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use tauri::{Emitter, Manager};
 use tokio_util::sync::CancellationToken;
 
@@ -148,11 +151,15 @@ pub struct AppState {
     bootstrap_lock: tokio::sync::Semaphore,
     client: Mutex<Option<ChatClient>>,
     file_cache: Cache<String, Arc<Vec<FileEntry>>>,
+    app_handle: ArcSwapOption<tauri::AppHandle>,
+    workspace_watcher: Mutex<Option<Debouncer<notify::RecommendedWatcher>>>,
 }
 
 impl AppState {
     pub fn new(data_dir: &Path) -> AppResult<Self> {
         let db_path = data_dir.join("Orch.db");
+        let blobs_dir = data_dir.join("blobs");
+        let _ = std::fs::create_dir_all(&blobs_dir);
         let token: TokenHandle = Arc::new(ArcSwapOption::empty());
         let core = OrchHttpClient::new(config::gcp_functions_url()).map_err(map_core_err)?;
         let memory = SqliteMemory::open(&db_path)?;
@@ -185,7 +192,107 @@ impl AppState {
             bootstrap_lock: tokio::sync::Semaphore::new(1),
             client: Mutex::new(None),
             file_cache,
+            app_handle: ArcSwapOption::empty(),
+            workspace_watcher: Mutex::new(None),
         })
+    }
+
+    pub fn set_app_handle(&self, handle: tauri::AppHandle) {
+        self.app_handle.store(Some(Arc::new(handle)));
+    }
+
+    pub fn blobs_dir(&self) -> PathBuf {
+        self.data_dir.join("blobs")
+    }
+
+    pub fn blob_path(&self, blob_id: &str) -> Option<PathBuf> {
+        if blob_id.is_empty()
+            || blob_id.len() > 128
+            || !blob_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        {
+            return None;
+        }
+        Some(self.blobs_dir().join(blob_id))
+    }
+
+    pub fn blob_mime_path(&self, blob_id: &str) -> Option<PathBuf> {
+        self.blob_path(blob_id)
+            .map(|p| p.with_extension("mime"))
+    }
+
+    /// Persist bytes into the content-addressed local blob cache, returning `(blob_id, sha256)`.
+    pub async fn store_local_blob_bytes(
+        &self,
+        bytes: &[u8],
+        mime_type: &str,
+    ) -> AppResult<(String, String)> {
+        let mut hasher = Sha256::new();
+        hasher.update(bytes);
+        let sha256 = hex::encode(hasher.finalize());
+        let blob_id = sha256.clone();
+        let blobs_dir = self.blobs_dir();
+        let target = blobs_dir.join(&blob_id);
+        let mime_target = target.with_extension("mime");
+        let data = bytes.to_vec();
+        let mime = mime_type.to_string();
+        tokio::task::spawn_blocking(move || -> AppResult<()> {
+            std::fs::create_dir_all(&blobs_dir)?;
+            if !target.exists() {
+                let mut tmp = tempfile::NamedTempFile::new_in(&blobs_dir)?;
+                use std::io::Write;
+                tmp.write_all(&data)?;
+                let _ = tmp.persist(&target);
+            }
+            if !mime.is_empty() && !mime_target.exists() {
+                let _ = std::fs::write(&mime_target, mime.as_bytes());
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|e| AppError::other(format!("blob store task failed: {e}")))??;
+        Ok((blob_id, sha256))
+    }
+
+    /// Resolve a blob by ID from the local cache or fetch from `/cloud/blobs/{id}` and cache it.
+    pub async fn resolve_blob(&self, blob_id: &str) -> Result<(Vec<u8>, String), String> {
+        let path = self
+            .blob_path(blob_id)
+            .ok_or_else(|| "invalid blob id".to_string())?;
+        let mime_path = self.blob_mime_path(blob_id);
+        if let Ok(bytes) = tokio::fs::read(&path).await {
+            let mime = match mime_path {
+                Some(ref mp) => tokio::fs::read_to_string(mp)
+                    .await
+                    .ok()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| sniff_mime(&bytes).to_string()),
+                None => sniff_mime(&bytes).to_string(),
+            };
+            return Ok((bytes, mime));
+        }
+
+        // Not in local cache: fetch from cloud blob store if authenticated.
+        self.ensure_fresh_token()
+            .await
+            .map_err(|e| e.to_string())?;
+        let tok = self.require_token_str().map_err(|e| e.to_string())?;
+        let blobs_dir = self.blobs_dir();
+        let _ = tokio::fs::create_dir_all(&blobs_dir).await;
+        self.core
+            .download_blob_to_file(&tok, blob_id, &path)
+            .await
+            .map_err(|e| map_core_err(e).to_string())?;
+        let bytes = tokio::fs::read(&path)
+            .await
+            .map_err(|e| format!("failed to read cached blob: {e}"))?;
+        let mime = sniff_mime(&bytes).to_string();
+        if let Some(ref mp) = mime_path {
+            let _ = tokio::fs::write(mp, mime.as_bytes()).await;
+        }
+        Ok((bytes, mime))
     }
 
     pub fn set_token(&self, token: Option<String>) {
@@ -342,8 +449,54 @@ impl AppState {
             level: sentry::Level::Info,
             ..Default::default()
         });
+        let local_root = workspace
+            .as_ref()
+            .and_then(|w| w.local_path().map(Path::to_path_buf));
         self.workspace.store(workspace.map(Arc::new));
         self.invalidate_file_index();
+        self.update_workspace_watcher(local_root);
+    }
+
+    fn update_workspace_watcher(&self, local_root: Option<PathBuf>) {
+        let mut slot = self.workspace_watcher.lock();
+        *slot = None;
+        let Some(root) = local_root else {
+            return;
+        };
+        let Some(handle) = self.app_handle.load_full() else {
+            return;
+        };
+        let file_cache = self.file_cache.clone();
+        let app = (*handle).clone();
+        let watcher = new_debouncer(
+            Duration::from_millis(500),
+            move |res: DebounceEventResult| {
+                if let Ok(events) = res {
+                    let relevant = events.iter().any(|ev| {
+                        !ev.path.components().any(|c| {
+                            let s = c.as_os_str().to_string_lossy();
+                            matches!(s.as_ref(), ".git" | "node_modules" | "target" | ".next" | "dist")
+                        })
+                    });
+                    if relevant {
+                        file_cache.invalidate_all();
+                        let _ = app.emit("workspace-files-changed", ());
+                    }
+                }
+            },
+        );
+        match watcher {
+            Ok(mut debouncer) => {
+                if let Err(err) = debouncer.watcher().watch(&root, RecursiveMode::Recursive) {
+                    tracing::warn!(error = %err, path = %root.display(), "failed to watch local workspace");
+                } else {
+                    *slot = Some(debouncer);
+                }
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "failed to create workspace file watcher");
+            }
+        }
     }
 
     pub fn current_workspace(&self) -> Option<Arc<Workspace>> {
@@ -395,11 +548,12 @@ impl AppState {
                     }
                     Workspace::Cloud(cloud) => {
                         let tok = token.ok_or_else(|| AppError::NoToken.to_string())?;
-                        let entries = core
+                        let resp = core
                             .cloud_files_list(&tok, &cloud.workspace_uri, "", config::CLOUD_FILE_LIST_LIMIT)
                             .await
                             .map_err(|e| map_core_err(e).to_string())?;
-                        let paths = entries
+                        let paths = resp
+                            .files
                             .into_iter()
                             .map(|e| crate::cloud::relative_cloud_path(&cloud.repo_dir, &e.path).unwrap_or(e.path))
                             .collect();
@@ -693,6 +847,7 @@ impl AppState {
     }
 
     pub fn shutdown(&self) {
+        *self.workspace_watcher.lock() = None;
         for entry in self.runs.iter() {
             entry.value().cancel.cancel();
         }
@@ -701,5 +856,21 @@ impl AppState {
         if let Some(handle) = self.dictation.lock().take() {
             handle.cancel();
         }
+    }
+}
+
+fn sniff_mime(bytes: &[u8]) -> &'static str {
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        "image/png"
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        "image/jpeg"
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        "image/gif"
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        "image/webp"
+    } else if bytes.starts_with(b"%PDF") {
+        "application/pdf"
+    } else {
+        "application/octet-stream"
     }
 }

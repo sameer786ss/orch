@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::State;
@@ -8,13 +9,15 @@ use axum::Extension;
 use futures::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use tokio_util::sync::CancellationToken;
 
 use crate::cloud::e2b::{
     parse_process_event, ConnectFrame, ConnectFrameDecoder, EnvdProcessEvent, SandboxLease,
 };
 use crate::cloud::workspace;
 use crate::shared::auth::VerifiedUser;
-use crate::shared::error::ApiResult;
+use crate::shared::config;
+use crate::shared::error::{ApiError, ApiResult};
 use crate::shared::extract::ApiQuery;
 use crate::state::ServerState;
 
@@ -27,58 +30,9 @@ pub struct TerminalQuery {
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
-enum ClientMsg {
-    Input { data: String },
+enum ClientControlMsg {
     Resize { cols: u16, rows: u16 },
     Close,
-}
-
-#[derive(Default)]
-struct Utf8Decoder {
-    pending: Vec<u8>,
-}
-
-impl Utf8Decoder {
-    fn decode(&mut self, chunk: &[u8]) -> String {
-        self.pending.extend_from_slice(chunk);
-        let mut out = String::new();
-        loop {
-            match std::str::from_utf8(&self.pending) {
-                Ok(s) => {
-                    out.push_str(s);
-                    self.pending.clear();
-                    break;
-                }
-                Err(err) => {
-                    let valid_up_to = err.valid_up_to();
-                    if valid_up_to > 0 {
-                        out.push_str(
-                            std::str::from_utf8(&self.pending[..valid_up_to]).unwrap_or_default(),
-                        );
-                    }
-                    if let Some(err_len) = err.error_len() {
-                        out.push('\u{FFFD}');
-                        self.pending.drain(..valid_up_to + err_len);
-                        if self.pending.is_empty() {
-                            break;
-                        }
-                    } else {
-                        self.pending.drain(..valid_up_to);
-                        break;
-                    }
-                }
-            }
-        }
-        out
-    }
-
-    fn flush(&mut self) -> String {
-        if self.pending.is_empty() {
-            return String::new();
-        }
-        let rest = std::mem::take(&mut self.pending);
-        String::from_utf8_lossy(&rest).into_owned()
-    }
 }
 
 #[utoipa::path(
@@ -89,7 +43,7 @@ impl Utf8Decoder {
         ("cols" = Option<u16>, Query, description = "Initial terminal columns"),
         ("rows" = Option<u16>, Query, description = "Initial terminal rows")
     ),
-    responses((status = 101, description = "WebSocket PTY stream"))
+    responses((status = 101, description = "Binary WebSocket PTY stream (binary frames for I/O, JSON text frames for control)"))
 )]
 pub async fn ws_handler(
     State(state): State<ServerState>,
@@ -97,16 +51,23 @@ pub async fn ws_handler(
     ApiQuery(query): ApiQuery<TerminalQuery>,
     ws: WebSocketUpgrade,
 ) -> ApiResult<Response> {
+    if state.is_draining() {
+        return Err(ApiError::unavailable("Server is restarting, please reconnect"));
+    }
     let cloud_ws = workspace::normalize(&query.workspace)?;
     let lease = Arc::new(state.sandbox_manager.acquire(&user.id, &cloud_ws).await?);
     let cols = query.cols.unwrap_or(80).clamp(10, 500);
     let rows = query.rows.unwrap_or(24).clamp(4, 200);
     let repo_dir = cloud_ws.repo_dir;
+    let shutdown = state.shutdown.clone();
 
-    Ok(ws.on_upgrade(move |socket| bridge(socket, lease, repo_dir, cols, rows)))
+    Ok(ws.on_upgrade(move |socket| bridge(socket, lease, repo_dir, cols, rows, shutdown)))
 }
 
-async fn send_ws(sender: &mut futures::stream::SplitSink<WebSocket, Message>, val: Value) -> bool {
+async fn send_control(
+    sender: &mut futures::stream::SplitSink<WebSocket, Message>,
+    val: Value,
+) -> bool {
     sender.send(Message::Text(val.to_string().into())).await.is_ok()
 }
 
@@ -116,6 +77,7 @@ async fn bridge(
     repo_dir: String,
     cols: u16,
     rows: u16,
+    shutdown: CancellationToken,
 ) {
     let (mut ws_tx, mut ws_rx) = socket.split();
     let mut envs = HashMap::new();
@@ -139,36 +101,58 @@ async fn bridge(
         Ok(resp) => resp,
         Err(err) => {
             tracing::warn!(error = %err.message(), "failed to start E2B terminal PTY");
-            let _ = send_ws(&mut ws_tx, json!({ "type": "exit" })).await;
+            let _ = send_control(&mut ws_tx, json!({ "type": "exit" })).await;
             let _ = ws_tx.close().await;
             return;
         }
     };
     let mut pty_stream = resp.bytes_stream();
     let mut decoder = ConnectFrameDecoder::default();
-    let mut utf8 = Utf8Decoder::default();
     let mut pid: Option<u64> = None;
     let mut pending_inputs: Vec<Vec<u8>> = Vec::new();
     let mut pending_resize: Option<(u16, u16)> = None;
+    let mut exit_code: Option<i32> = None;
     let mut exited = false;
+
+    let mut ping_interval = tokio::time::interval(Duration::from_secs(config::TERMINAL_PING_SECS));
+    ping_interval.tick().await;
+    let idle_timeout = Duration::from_secs(config::TERMINAL_IDLE_TIMEOUT_SECS);
+    let mut last_client_activity = Instant::now();
 
     loop {
         tokio::select! {
+            biased;
+            _ = shutdown.cancelled() => {
+                break;
+            }
+            _ = ping_interval.tick() => {
+                if last_client_activity.elapsed() >= idle_timeout {
+                    tracing::debug!("closing idle terminal websocket");
+                    break;
+                }
+                if ws_tx.send(Message::Ping(Vec::new().into())).await.is_err() {
+                    break;
+                }
+            }
             ws_item = ws_rx.next() => {
                 match ws_item {
-                    Some(Ok(Message::Text(text))) => {
-                        match serde_json::from_str::<ClientMsg>(&text) {
-                            Ok(ClientMsg::Input { data }) => {
-                                let bytes = data.into_bytes();
-                                if let Some(p) = pid {
-                                    if lease.manager.send_input_pty(&lease.conn, p, &bytes).await.is_err() {
-                                        break;
-                                    }
-                                } else if pending_inputs.len() < 64 {
-                                    pending_inputs.push(bytes);
-                                }
+                    Some(Ok(Message::Binary(bytes))) => {
+                        last_client_activity = Instant::now();
+                        if bytes.is_empty() {
+                            continue;
+                        }
+                        if let Some(p) = pid {
+                            if lease.manager.send_input_pty(&lease.conn, p, &bytes).await.is_err() {
+                                break;
                             }
-                            Ok(ClientMsg::Resize { cols, rows }) => {
+                        } else if pending_inputs.len() < 64 {
+                            pending_inputs.push(bytes.to_vec());
+                        }
+                    }
+                    Some(Ok(Message::Text(text))) => {
+                        last_client_activity = Instant::now();
+                        match serde_json::from_str::<ClientControlMsg>(&text) {
+                            Ok(ClientControlMsg::Resize { cols, rows }) => {
                                 let c = cols.clamp(10, 500);
                                 let r = rows.clamp(4, 200);
                                 if let Some(p) = pid {
@@ -177,12 +161,20 @@ async fn bridge(
                                     pending_resize = Some((c, r));
                                 }
                             }
-                            Ok(ClientMsg::Close) => break,
+                            Ok(ClientControlMsg::Close) => break,
                             Err(_) => {}
                         }
                     }
+                    Some(Ok(Message::Pong(_))) => {
+                        last_client_activity = Instant::now();
+                    }
+                    Some(Ok(Message::Ping(payload))) => {
+                        last_client_activity = Instant::now();
+                        if ws_tx.send(Message::Pong(payload)).await.is_err() {
+                            break;
+                        }
+                    }
                     Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
-                    Some(Ok(_)) => {}
                 }
             }
             pty_item = pty_stream.next() => {
@@ -215,16 +207,16 @@ async fn bridge(
                                             }
                                             EnvdProcessEvent::Data { stdout, stderr, pty } => {
                                                 for bytes in [pty, stdout, stderr].into_iter().flatten() {
-                                                    let text = utf8.decode(&bytes);
-                                                    if !text.is_empty()
-                                                        && !send_ws(&mut ws_tx, json!({ "type": "data", "data": text })).await
+                                                    if !bytes.is_empty()
+                                                        && ws_tx.send(Message::Binary(bytes.into())).await.is_err()
                                                     {
                                                         exited = true;
                                                         break;
                                                     }
                                                 }
                                             }
-                                            EnvdProcessEvent::End { .. } => {
+                                            EnvdProcessEvent::End { exit_code: code } => {
+                                                exit_code = Some(code);
                                                 exited = true;
                                             }
                                         }
@@ -248,11 +240,11 @@ async fn bridge(
         }
     }
 
-    let tail = utf8.flush();
-    if !tail.is_empty() {
-        let _ = send_ws(&mut ws_tx, json!({ "type": "data", "data": tail })).await;
-    }
-    let _ = send_ws(&mut ws_tx, json!({ "type": "exit" })).await;
+    let _ = send_control(
+        &mut ws_tx,
+        json!({ "type": "exit", "exitCode": exit_code }),
+    )
+    .await;
     let _ = ws_tx.close().await;
 
     if let Some(p) = pid {

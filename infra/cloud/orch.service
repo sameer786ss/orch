@@ -11,8 +11,8 @@ EnvironmentFile=/etc/orch.env
 ExecStart=/opt/orch/orch-cloud-harness
 Restart=always
 RestartSec=2
-# Allows the graceful-shutdown hook to flush active runs.
-TimeoutStopSec=30
+# Allows the graceful-shutdown hook (25s grace) to flush active runs and pause sandboxes.
+TimeoutStopSec=35
 LimitNOFILE=65536
 MemoryMax=1536M
 NoNewPrivileges=true

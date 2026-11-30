@@ -5,11 +5,13 @@ use rig::message::{ImageDetail, ToolResultContent};
 use rig::tool::{Tool, ToolExecutionError, ToolOutput};
 use schemars::JsonSchema;
 use serde::Deserialize;
+use serde_json::Value;
 use similar::TextDiff;
 
-use serde_json::Value;
-
-use crate::backend::{SearchDepth, SearchTopic, TavilyRequest, WebSearchBackend, WorkspaceOps};
+use crate::backend::{
+    window_lines_structured, ReadRangeResult, SearchDepth, SearchTopic, TavilyRequest,
+    WebSearchBackend, WorkspaceOps, OUTPUT_RING_BYTES,
+};
 use crate::config;
 use crate::error::AppError;
 use crate::events::{ChatEvent, EventSink, ToolDisplayInfo, ToolIcon};
@@ -34,6 +36,9 @@ pub const GET_COMMAND_STATUS: &str = "get_command_status";
 pub const STOP_COMMAND: &str = "stop_command";
 pub const READ_SKILL: &str = "read_skill";
 pub const SEARCH: &str = "search";
+
+const MAX_DIFF_HINT_BYTES: usize = 64 * 1024;
+const MAX_DIFF_HINT_LINES: usize = 1_500;
 
 fn arg_str(args: &Value, key: &str) -> Option<String> {
     args.get(key)
@@ -230,43 +235,41 @@ pub fn clamp_timeout_secs(requested: Option<u64>) -> u64 {
         .clamp(1, config::TOOL_EXECUTION_TIMEOUT_SECS)
 }
 
-pub fn window_lines(content: &str, start: Option<usize>, end: Option<usize>) -> String {
-    let lines: Vec<&str> = content.lines().collect();
-    let total = lines.len();
-    if total == 0 {
-        return String::new();
-    }
-    let from = start.unwrap_or(1).max(1).min(total);
-    let requested_to = match (start, end) {
-        (_, Some(e)) => e.max(from).min(total),
-        (Some(_), None) | (None, None) => total,
-    };
-    let line_cap = from + config::MAX_READ_FILE_LINES - 1;
-    let requested_to = requested_to.min(line_cap);
-
-    let mut out = String::new();
-    let mut char_count = 0usize;
-    let mut last = from - 1;
-    for (idx, line) in lines.iter().enumerate().take(requested_to).skip(from - 1) {
-        let numbered = format!("{}: {}", idx + 1, line);
-        let separator = usize::from(!out.is_empty());
-        let added_chars = separator + numbered.chars().count();
-        if char_count + added_chars > config::MAX_READ_FILE_CHARS {
-            break;
-        }
-        if !out.is_empty() {
-            out.push('\n');
-        }
-        out.push_str(&numbered);
-        char_count += added_chars;
-        last = idx + 1;
-    }
-    if last < requested_to || (start.is_none() && end.is_none() && last < total) {
+pub fn format_read_range(result: ReadRangeResult) -> String {
+    let mut out = result.content;
+    if result.line_truncated {
+        let total_desc = result
+            .total_lines
+            .map(|t| format!(" of {t}"))
+            .unwrap_or_default();
         out.push_str(&format!(
-            "\n\n[truncated: showing lines {from}-{last} of {total}. Call view_file with StartLine/EndLine to view other sections.]"
+            "\n\n[truncated: line {} exceeded {} characters (showing bounded prefix; lines {}-{}{total_desc}). Call view_file with StartLine/EndLine to inspect other sections.]",
+            result.end_line,
+            config::MAX_READ_FILE_CHARS,
+            result.start_line,
+            result.end_line,
+        ));
+    } else if result.has_more {
+        let total_desc = result
+            .total_lines
+            .map(|t| format!(" of {t}"))
+            .unwrap_or_default();
+        out.push_str(&format!(
+            "\n\n[truncated: showing lines {}-{}{total_desc}. Call view_file with StartLine/EndLine to view other sections.]",
+            result.start_line, result.end_line
         ));
     }
     out
+}
+
+pub fn window_lines(content: &str, start: Option<usize>, end: Option<usize>) -> String {
+    format_read_range(window_lines_structured(
+        content,
+        start,
+        end,
+        config::MAX_READ_FILE_LINES,
+        config::MAX_READ_FILE_CHARS,
+    ))
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -330,42 +333,38 @@ impl Tool for ViewFile {
         let resolved = self.ops.resolve_in_workspace(&args.absolute_path)?;
         let rel = self.ops.display_relative(&resolved);
         let ext = crate::util::lowercase_extension_str(&resolved);
-        let bytes = self
-            .ops
-            .read_bytes(&resolved, Some(config::FILE_SIZE_LIMIT))
-            .await
-            .map_err(|e| ToolError::msg(format!("cannot read {rel}: {e}")))?;
 
         if crate::media::is_raster_extension(&ext) {
+            let bytes = self
+                .ops
+                .read_bytes(&resolved, Some(config::FILE_SIZE_LIMIT))
+                .await
+                .map_err(|e| ToolError::msg(format!("cannot read {rel}: {e}")))?;
             let summary = format!("[Image file: {rel} ({ext}), size: {} bytes]", bytes.len());
             if self.supports_images
                 && let Ok((b64, media)) = crate::media::encode_native_image_for_tool(&bytes, &ext)
             {
                 return ToolOutput::content(vec![
                     ToolResultContent::text(summary),
-                    ToolResultContent::image_base64(
-                        b64,
-                        Some(media),
-                        Some(ImageDetail::Auto),
-                    ),
+                    ToolResultContent::image_base64(b64, Some(media), Some(ImageDetail::Auto)),
                 ])
                 .map_err(|e| ToolError::msg(e.to_string()));
             }
             return Ok(ToolOutput::text(summary));
         }
 
-        if crate::util::looks_binary(&bytes) {
-            return Err(ToolError::msg(format!(
-                "{rel} is a binary file ({} bytes) and cannot be read as text",
-                bytes.len()
-            )));
-        }
-        let text = String::from_utf8_lossy(&bytes);
-        Ok(ToolOutput::text(window_lines(
-            &text,
-            args.start_line,
-            args.end_line,
-        )))
+        let range = self
+            .ops
+            .read_range(
+                &resolved,
+                args.start_line,
+                args.end_line,
+                config::MAX_READ_FILE_LINES,
+                config::MAX_READ_FILE_CHARS,
+            )
+            .await
+            .map_err(|e| ToolError::msg(format!("cannot read {rel}: {e}")))?;
+        Ok(ToolOutput::text(format_read_range(range)))
     }
 }
 
@@ -424,50 +423,49 @@ impl Tool for WriteToFile {
         let overwrite = args.overwrite.unwrap_or(false);
         let append = args.append.unwrap_or(false);
         if overwrite && append {
-            return Err(ToolError::msg("Append cannot be combined with Overwrite=true."));
+            return Err(ToolError::msg(
+                "Append cannot be combined with Overwrite=true.",
+            ));
         }
 
         let path = self.ops.resolve_in_workspace(&args.target_file)?;
-
-        let stat = self.ops.stat(&path).await?;
         let uri = file_uri_str(&path);
-        if stat.exists && stat.is_dir {
-            return Err(ToolError::msg(format!("{uri} is a directory")));
-        }
-        if stat.exists && !overwrite && !append {
-            return Err(ToolError::msg(format!(
-                "Agent cannot write to {uri} which already exists."
-            )));
-        }
 
-        let bytes = if append && stat.exists {
-            let mut current = self
+        let message = if append {
+            let appended = self
                 .ops
-                .read_bytes(&path, Some(config::FILE_SIZE_LIMIT))
-                .await
-                .map_err(|e| ToolError::msg(format!("cannot read {uri}: {e}")))?;
-            current.extend_from_slice(args.code_content.as_bytes());
-            if current.len() as u64 > config::FILE_SIZE_LIMIT {
-                return Err(ToolError::msg(format!(
-                    "resulting file too large ({} bytes) for {uri}",
-                    current.len()
-                )));
+                .append_file(&path, args.code_content.as_bytes(), config::FILE_SIZE_LIMIT)
+                .await?;
+            if appended {
+                format!("Appended to file {uri}")
+            } else {
+                format!("Created file {uri}")
             }
-            current
+        } else if overwrite {
+            let stat = self.ops.stat(&path).await?;
+            if stat.exists && stat.is_dir {
+                return Err(ToolError::msg(format!("{uri} is a directory")));
+            }
+            self.ops
+                .write_bytes(&path, args.code_content.as_bytes())
+                .await?;
+            format!("Created file {uri}")
         } else {
-            args.code_content.into_bytes()
+            self.ops
+                .create_file_if_absent(&path, args.code_content.as_bytes())
+                .await
+                .map_err(|e| match e {
+                    AppError::Conflict(_) => {
+                        ToolError::msg(format!("Agent cannot write to {uri} which already exists."))
+                    }
+                    other => ToolError::from(other),
+                })?;
+            format!("Created file {uri}")
         };
-
-        self.ops.write_bytes(&path, &bytes).await?;
 
         let rel = self.ops.display_relative(&path);
         self.event_sink.send(ChatEvent::FileWritten { path: rel });
-
-        if append && stat.exists {
-            Ok(format!("Appended to file {uri}"))
-        } else {
-            Ok(format!("Created file {uri}"))
-        }
+        Ok(message)
     }
 }
 
@@ -502,6 +500,12 @@ const EDIT_FAILED_PREFIX: &str =
     "Could not successfully apply any edits. Please review the file and try smaller edits that you are more confident about.";
 
 fn find_diff_hint(section: &str, section_start_line: usize, target: &str) -> Option<String> {
+    if section.len() > MAX_DIFF_HINT_BYTES
+        || target.len() > MAX_DIFF_HINT_BYTES
+        || section.lines().count() > MAX_DIFF_HINT_LINES
+    {
+        return None;
+    }
     let diff = TextDiff::from_lines(section, target);
     let mut best_op = None;
     let mut max_equal = 0;
@@ -592,6 +596,7 @@ impl Tool for ReplaceFileContent {
             .read_bytes(&path, Some(config::FILE_SIZE_LIMIT))
             .await
             .map_err(|e| ToolError::msg(format!("cannot read {uri} as UTF-8 text: {e}")))?;
+        let original_sha256 = crate::util::sha256_hex(&raw_bytes);
         let content = String::from_utf8(raw_bytes)
             .map_err(|e| ToolError::msg(format!("cannot read {uri} as UTF-8 text: {e}")))?;
 
@@ -625,32 +630,35 @@ impl Tool for ReplaceFileContent {
         };
         let range_text = &content[range_start..range_end];
 
-        let crlf = content.contains("\r\n");
-        let attempts = [
-            (args.target_content.clone(), args.replacement_content.clone()),
+        // Lazy EOL normalization: only allocate normalized strings if exact match misses.
+        let exact_found = range_text.matches(args.target_content.as_str()).count();
+        let (target, replacement, found) = if exact_found > 0 {
             (
-                normalize_eol(&args.target_content, crlf),
-                normalize_eol(&args.replacement_content, crlf),
-            ),
-        ];
-        let mut chosen: Option<(String, String, usize)> = None;
-        for (target, replacement) in attempts {
-            let found = range_text.matches(target.as_str()).count();
-            if found > 0 {
-                chosen = Some((target, replacement, found));
-                break;
+                std::borrow::Cow::Borrowed(args.target_content.as_str()),
+                std::borrow::Cow::Borrowed(args.replacement_content.as_str()),
+                exact_found,
+            )
+        } else {
+            let crlf = content.contains("\r\n");
+            let norm_target = normalize_eol(&args.target_content, crlf);
+            let norm_found = range_text.matches(norm_target.as_str()).count();
+            if norm_found > 0 {
+                let norm_replacement = normalize_eol(&args.replacement_content, crlf);
+                (
+                    std::borrow::Cow::Owned(norm_target),
+                    std::borrow::Cow::Owned(norm_replacement),
+                    norm_found,
+                )
+            } else {
+                let mut message = format!(
+                    "{EDIT_FAILED_PREFIX}: chunk 0: target content not found in lines {start_line}-{end_line}"
+                );
+                if let Some(hint) = find_diff_hint(range_text, start_line, &args.target_content) {
+                    message.push_str("\n\n");
+                    message.push_str(&hint);
+                }
+                return Err(ToolError::msg(message));
             }
-        }
-
-        let Some((target, replacement, found)) = chosen else {
-            let mut message = format!(
-                "{EDIT_FAILED_PREFIX}: chunk 0: target content not found in lines {start_line}-{end_line}"
-            );
-            if let Some(hint) = find_diff_hint(range_text, start_line, &args.target_content) {
-                message.push_str("\n\n");
-                message.push_str(&hint);
-            }
-            return Err(ToolError::msg(message));
         };
 
         let allow_multiple = args.allow_multiple.unwrap_or(false);
@@ -661,16 +669,26 @@ impl Tool for ReplaceFileContent {
         }
 
         let replaced = if allow_multiple {
-            range_text.replace(target.as_str(), &replacement)
+            range_text.replace(target.as_ref(), replacement.as_ref())
         } else {
-            range_text.replacen(target.as_str(), &replacement, 1)
+            range_text.replacen(target.as_ref(), replacement.as_ref(), 1)
         };
-        let mut updated = String::with_capacity(content.len() + replaced.len());
+        let final_len = range_start + replaced.len() + (content.len() - range_end);
+        if final_len as u64 > config::FILE_SIZE_LIMIT {
+            return Err(ToolError::msg(format!(
+                "resulting file too large ({final_len} bytes, limit {} bytes) for {uri}",
+                config::FILE_SIZE_LIMIT
+            )));
+        }
+
+        let mut updated = String::with_capacity(final_len);
         updated.push_str(&content[..range_start]);
         updated.push_str(&replaced);
         updated.push_str(&content[range_end..]);
 
-        self.ops.write_bytes(&path, updated.as_bytes()).await?;
+        self.ops
+            .compare_and_replace(&path, &original_sha256, updated.as_bytes())
+            .await?;
         let rel = self.ops.display_relative(&path);
         self.event_sink.send(ChatEvent::FileWritten { path: rel });
 
@@ -827,12 +845,6 @@ impl Tool for ExecuteBash {
 
 const OUTPUT_TAIL_LINES: usize = 200;
 
-fn tail_lines(text: &str) -> String {
-    let lines: Vec<&str> = text.lines().collect();
-    let start = lines.len().saturating_sub(OUTPUT_TAIL_LINES);
-    lines[start..].join("\n")
-}
-
 #[derive(Deserialize, JsonSchema)]
 pub struct GetCommandStatusArgs {
     #[schemars(description = "Exact task_id returned by execute_bash for a command that was handed off to the background. Do not invent or alter this identifier.")]
@@ -867,7 +879,10 @@ impl Tool for GetCommandStatus {
         _ctx: &mut rig::tool::ToolContext,
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
-        let status = self.ops.get_command_status(&args.task_id).await?;
+        let status = self
+            .ops
+            .get_command_tail(&args.task_id, OUTPUT_TAIL_LINES, OUTPUT_RING_BYTES)
+            .await?;
 
         let mut out = String::new();
         out.push_str(&format!("task_id: {}\n", status.task_id));
@@ -877,10 +892,7 @@ impl Tool for GetCommandStatus {
             out.push_str(&format!("exit_code: {code}\n"));
         }
         out.push_str(&format!("elapsed: {}s\n\n", status.elapsed_secs));
-        out.push_str(&format_streams(
-            &tail_lines(&status.stdout),
-            &tail_lines(&status.stderr),
-        ));
+        out.push_str(&format_streams(&status.stdout, &status.stderr));
         Ok(out)
     }
 }
@@ -1017,7 +1029,9 @@ impl Tool for Search {
             .take(MAX_SEARCH_QUERIES)
             .collect();
         if queries.is_empty() {
-            return Err(ToolError::msg("queries must contain at least one non-empty query"));
+            return Err(ToolError::msg(
+                "queries must contain at least one non-empty query",
+            ));
         }
         let max_results = args.max_results.unwrap_or(5).clamp(1, 10);
 
@@ -1052,7 +1066,11 @@ impl Tool for Search {
                 out.push_str(&format!(
                     "{}. {}\n   {}\n   {}\n",
                     i + 1,
-                    if r.title.is_empty() { "(untitled)" } else { &r.title },
+                    if r.title.is_empty() {
+                        "(untitled)"
+                    } else {
+                        &r.title
+                    },
                     r.url,
                     snippet
                 ));

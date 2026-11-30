@@ -38,6 +38,9 @@ fn load_dotenv_for_compile() {
         let value = std::env::var(key)
             .unwrap_or_else(|_| panic!("{key} is not set: define it in .env or the build environment"));
         let value = value.trim().to_string();
+        if value.is_empty() {
+            panic!("{key} must not be empty: define a non-empty value in .env or the build environment");
+        }
         println!("cargo:rustc-env={key}={value}");
         println!("cargo:rerun-if-env-changed={key}");
     }

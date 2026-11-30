@@ -1,197 +1,71 @@
 import { invoke, Channel } from "@tauri-apps/api/core";
+import type {
+  ActiveTurnView,
+  AttachmentView,
+  BootstrapResponse,
+  BudgetDto,
+  ChatMessageView,
+  ClientLimits,
+  CloudDirListing,
+  CloudFileContent,
+  CloudProjectDto,
+  CloudTreeEntry,
+  ConnectorDto,
+  DesktopAttachmentInput,
+  DictationEvent,
+  FileEntry,
+  GithubAccountDto,
+  GithubRepoDto,
+  GithubReposPageResponse,
+  MessageItemView,
+  MessageRole,
+  ModelInfo,
+  SessionPageResponse,
+  SessionPatch,
+  SessionSummary,
+  TerminalEvent,
+  ToolDisplayInfo,
+  ToolIcon,
+  ToolStatus,
+  TurnUsage,
+  UserDisplay,
+  UserEvent,
+} from "./generated";
 
-export type Role = "user" | "assistant";
-export type ToolStatus = "running" | "done" | "error";
+export type Role = MessageRole;
+export type MessageItem = MessageItemView;
+export type ChatMessage = ChatMessageView;
+export type Budget = BudgetDto;
+export type TreeEntry = CloudTreeEntry;
+export type DirListing = CloudDirListing;
+export type FileContent = CloudFileContent;
+export type AttachmentRef = DesktopAttachmentInput;
 
-export interface AttachmentView {
-  name: string;
-  path?: string | null;
-  dataUrl?: string | null;
-  isImage: boolean;
-}
+export type {
+  ActiveTurnView,
+  AttachmentView,
+  BootstrapResponse,
+  ClientLimits,
+  CloudProjectDto,
+  ConnectorDto,
+  DictationEvent,
+  FileEntry,
+  GithubAccountDto,
+  GithubRepoDto,
+  GithubReposPageResponse,
+  ModelInfo,
+  SessionPageResponse,
+  SessionPatch,
+  SessionSummary,
+  TerminalEvent,
+  ToolDisplayInfo,
+  ToolIcon,
+  ToolStatus,
+  TurnUsage,
+  UserDisplay,
+  UserEvent,
+};
 
-export type MessageItem =
-  | { type: "work"; id: string; active: boolean; durationSeconds?: number | null; stopped: boolean }
-  | { type: "reasoning"; id: string; text: string; active: boolean; durationSeconds?: number | null }
-  | {
-      type: "toolCall";
-      id: string;
-      name: string;
-      argumentsJson: string;
-      display: ToolDisplayInfo;
-      output?: string | null;
-      status: ToolStatus;
-    }
-  | { type: "text"; id: string; text: string; active: boolean }
-  | { type: "compacted"; id: string; originalMessageCount: number; ts: number };
-
-export interface ChatMessage {
-  id: string;
-  role: Role;
-  text?: string | null;
-  items: MessageItem[];
-  attachments: AttachmentView[];
-  streaming: boolean;
-  error?: string | null;
-  notice?: string | null;
-}
-
-export interface SessionStateView {
-  messages: ChatMessage[];
-  lastSeq: number;
-  earliestSeq?: number | null;
-  hasMore: boolean;
-  streaming: boolean;
-  usage?: TurnUsage | null;
-  lastFileWritten?: string | null;
-}
-
-export interface ModelInfo {
-  id: string;
-  name: string;
-  provider: string;
-  contextWindow: number;
-  maxTokens: number;
-  capabilities: string[];
-  badge?: string | null;
-  thinkingEfforts: string[];
-}
-
-export interface ClientLimits {
-  maxAttachmentTotalBytes: number;
-  maxAttachmentFileBytes: number;
-  imageExtensions: string[];
-  documentExtensions: string[];
-}
-
-export interface Budget {
-  costUsd: number;
-  limitUsd: number;
-  remaining: number;
-  period: string;
-  resetsOn: string;
-  allowed: boolean;
-}
-
-export interface SessionSummary {
-  id: string;
-  title?: string | null;
-  workspacePath?: string | null;
-  updatedAt: number;
-  contextTokens: number;
-  inputTokens: number;
-  outputTokens: number;
-  cachedTokens: number;
-  reasoningTokens: number;
-  running?: boolean;
-}
-
-export type ToolIcon = "file" | "folder" | "terminal" | "search" | "globe" | "book" | "cpu" | "zapOff";
-
-export interface ToolDisplayInfo {
-  label: string;
-  activeLabel: string;
-  filename?: string | null;
-  fullPath?: string | null;
-  lineRange?: string | null;
-  addedLines?: number | null;
-  removedLines?: number | null;
-  targetText?: string | null;
-  icon: ToolIcon;
-  opensArtifact: boolean;
-  connector?: string | null;
-}
-
-export interface UserDisplay {
-  id: string;
-  email?: string | null;
-  displayName: string;
-  avatarUrl?: string | null;
-  initial: string;
-}
-
-export interface FileEntry {
-  path: string;
-  name: string;
-}
-
-export interface TreeEntry {
-  name: string;
-  path: string;
-  isDir: boolean;
-}
-
-export interface DirListing {
-  entries: TreeEntry[];
-  truncated: boolean;
-}
-
-export interface FileContent {
-  path: string;
-  content: string;
-  truncated: boolean;
-}
-
-export interface AttachmentRef {
-  path: string;
-  name: string;
-  isImage: boolean;
-}
-
-export interface TurnUsage {
-  contextTokens: number;
-  inputTokens: number;
-  outputTokens: number;
-  cachedTokens: number;
-  reasoningTokens: number;
-}
-
-export type UserEvent =
-  | {
-      type: "sessionChanged";
-      sessionId: string;
-      workspace: string;
-      running: boolean;
-      title?: string | null;
-      lastSeq: number;
-      updatedAt: number;
-    }
-  | { type: "sessionDeleted"; sessionId: string; workspace: string }
-  | { type: "projectsChanged" }
-  | { type: "githubChanged" }
-  | { type: "budgetChanged" };
-
-export interface GithubAccountDto {
-  id: string;
-  login: string;
-  name: string;
-  avatarUrl: string;
-  email: string;
-  updatedAt: number;
-}
-
-export interface CloudProjectDto {
-  id: string;
-  name: string;
-  workspace: string;
-  repoUrl: string;
-  repoDir: string;
-  accountLogin: string;
-  isPrivate: boolean;
-  accountConnected: boolean;
-  updatedAt: number;
-}
-
-export interface BootstrapResponse {
-  models: ModelInfo[];
-  limits: ClientLimits;
-  budget: Budget;
-  githubAccount: GithubAccountDto | null;
-  projects: CloudProjectDto[];
-}
-
-type DictationEvent = { type: "final"; text: string } | { type: "error"; message: string };
-type TerminalEvent = { type: "data"; data: string } | { type: "exit" };
 export type HistoryAction = "back" | "forward" | "reload" | "stop";
 
 export function getAuthUser(): Promise<UserDisplay | null> {
@@ -226,7 +100,11 @@ export function openCloudProject(repoUrl: string): Promise<CloudProjectDto> {
   return invoke("open_cloud_project", { repoUrl });
 }
 
-export function createCloudProject(name: string, description: string | null, privateRepo: boolean): Promise<CloudProjectDto> {
+export function createCloudProject(
+  name: string,
+  description: string | null,
+  privateRepo: boolean
+): Promise<CloudProjectDto> {
   return invoke("create_cloud_project", { name, description, private: privateRepo });
 }
 
@@ -238,8 +116,16 @@ export function deleteLocalWorkspace(workspacePath: string): Promise<void> {
   return invoke("delete_local_workspace", { workspacePath });
 }
 
-export function listSessionsForWorkspace(workspacePath: string): Promise<SessionSummary[]> {
-  return invoke("list_sessions_for_workspace", { workspacePath });
+export function listSessionsForWorkspace(
+  workspacePath: string,
+  limit = 50,
+  cursor?: string | null
+): Promise<SessionPageResponse> {
+  return invoke("list_sessions_for_workspace", {
+    workspacePath,
+    limit,
+    cursor: cursor ?? null,
+  });
 }
 
 export function getBootstrap(): Promise<BootstrapResponse> {
@@ -250,15 +136,15 @@ export function getBudget(): Promise<Budget> {
   return invoke("get_budget");
 }
 
-export function resetSession(): Promise<SessionStateView> {
+export function resetSession(): Promise<SessionPatch> {
   return invoke("reset_session");
 }
 
-export function loadSession(sessionId: string, limit = 50): Promise<SessionStateView> {
+export function loadSession(sessionId: string, limit = 50): Promise<SessionPatch> {
   return invoke("load_session", { sessionId, limit });
 }
 
-export function loadEarlierSession(sessionId: string, limit = 50): Promise<SessionStateView> {
+export function loadEarlierSession(sessionId: string, limit = 50): Promise<SessionPatch> {
   return invoke("load_earlier_session", { sessionId, limit });
 }
 
@@ -281,9 +167,9 @@ export function startChat(
   attachments: AttachmentRef[],
   activeConnectors: string[],
   thinkingEffort: string,
-  onEvent: (state: SessionStateView) => void
+  onEvent: (patch: SessionPatch) => void
 ): Promise<void> {
-  const channel = new Channel<SessionStateView>();
+  const channel = new Channel<SessionPatch>();
   channel.onmessage = onEvent;
   return invoke("start_chat", {
     sessionId,
@@ -298,9 +184,9 @@ export function startChat(
 
 export function streamCloudSession(
   sessionId: string,
-  onEvent: (state: SessionStateView) => void
+  onEvent: (patch: SessionPatch) => void
 ): Promise<void> {
-  const channel = new Channel<SessionStateView>();
+  const channel = new Channel<SessionPatch>();
   channel.onmessage = onEvent;
   return invoke("stream_cloud_session", { sessionId, onEvent: channel });
 }
@@ -321,10 +207,6 @@ export function readTextFile(path: string): Promise<FileContent> {
   return invoke("read_text_file", { path });
 }
 
-export function readImageDataUrl(path: string): Promise<string> {
-  return invoke("read_image_data_url", { path });
-}
-
 export function readBinaryFile(path: string): Promise<ArrayBuffer> {
   return invoke<ArrayBuffer>("read_binary_file", { path });
 }
@@ -339,7 +221,12 @@ export function stopDictation(): Promise<void> {
   return invoke("stop_dictation");
 }
 
-export function terminalOpen(id: string, cols: number, rows: number, onEvent: (evt: TerminalEvent) => void): Promise<void> {
+export function terminalOpen(
+  id: string,
+  cols: number,
+  rows: number,
+  onEvent: (evt: TerminalEvent) => void
+): Promise<void> {
   const channel = new Channel<TerminalEvent>();
   channel.onmessage = onEvent;
   return invoke("terminal_open", { id, cols, rows, onEvent: channel });
@@ -391,30 +278,8 @@ export function formatRelativeTime(ts?: number): string {
   return `${Math.round(sec / 31536000)}y`;
 }
 
-export interface ConnectorDto {
-  id: string;
-  name: string;
-  description: string;
-  category: string;
-  iconUrl?: string | null;
-  connected: boolean;
-  toolCount: number;
-}
-
 export function listConnectors(): Promise<ConnectorDto[]> {
   return invoke("list_connectors");
-}
-
-export interface GithubRepoDto {
-  id: string;
-  fullName: string;
-  owner: string;
-  name: string;
-  description: string;
-  private: boolean;
-  url: string;
-  updatedAt: string;
-  accountLogin: string;
 }
 
 export function getGithubAccount(): Promise<GithubAccountDto | null> {
@@ -429,8 +294,8 @@ export function disconnectGithubAccount(): Promise<void> {
   return invoke("disconnect_github_account");
 }
 
-export function listGithubRepos(query: string): Promise<GithubRepoDto[]> {
-  return invoke("list_github_repos", { query });
+export function listGithubRepos(query: string, cursor?: string | null): Promise<GithubReposPageResponse> {
+  return invoke("list_github_repos", { query, cursor: cursor ?? null });
 }
 
 export function getConnectorAuthUrl(connectorId: string): Promise<string> {
@@ -442,16 +307,6 @@ export function disconnectConnector(connectorId: string): Promise<void> {
 }
 
 export type DocumentArtifactKind = "pdf" | "docx" | "xlsx" | "pptx";
-
-export interface LatestReleaseInfo {
-  version: string;
-  notes?: string | null;
-  pubDate?: string | null;
-}
-
-export function checkLatestRelease(): Promise<LatestReleaseInfo> {
-  return invoke("check_latest_release");
-}
 
 export function reportError(message: string, kind?: string): Promise<void> {
   return invoke("report_error", { message, kind });

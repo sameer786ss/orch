@@ -28,21 +28,50 @@ export const useNewProjectDialog = create<{
 
 function useGithubReposSearch(enabled: boolean, query: string) {
   const [repos, setRepos] = useState<GithubRepoDto[] | null>(null);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const seqRef = useRef(0);
 
   const fetchRepos = async (q: string) => {
     const seq = ++seqRef.current;
     setRepos(null);
+    setNextCursor(null);
+    setLoadingMore(false);
     setError(null);
     try {
-      const list = await listGithubRepos(q.trim());
-      if (seq === seqRef.current) setRepos(list);
+      const page = await listGithubRepos(q.trim());
+      if (seq === seqRef.current) {
+        setRepos(page.repos);
+        setNextCursor(page.nextCursor ?? null);
+      }
     } catch (e) {
       if (seq === seqRef.current) {
         setError(errorMessage(e));
         setRepos([]);
+        setNextCursor(null);
       }
+    }
+  };
+
+  const loadMore = async () => {
+    if (!nextCursor || loadingMore) return;
+    const seq = seqRef.current;
+    setLoadingMore(true);
+    try {
+      const page = await listGithubRepos(query.trim(), nextCursor);
+      if (seq === seqRef.current) {
+        setRepos((prev) => {
+          const base = prev ?? [];
+          const seen = new Set(base.map((r) => r.fullName));
+          return [...base, ...page.repos.filter((r) => !seen.has(r.fullName))];
+        });
+        setNextCursor(page.nextCursor ?? null);
+      }
+    } catch (e) {
+      if (seq === seqRef.current) setError(errorMessage(e));
+    } finally {
+      if (seq === seqRef.current) setLoadingMore(false);
     }
   };
 
@@ -65,7 +94,7 @@ function useGithubReposSearch(enabled: boolean, query: string) {
     return () => debouncedFetch.cancel();
   }, [enabled, query, debouncedFetch]);
 
-  return { repos, error };
+  return { repos, nextCursor, loadingMore, loadMore, error };
 }
 
 function ModeChooser({ onSelect }: { onSelect: (mode: "local" | "cloud") => void }) {
@@ -256,10 +285,13 @@ function CloudView({ onDone }: { onDone: () => void }) {
   const [isPrivate, setIsPrivate] = useState(true);
   const searchRef = useRef<HTMLInputElement>(null);
 
-  const { repos, error: repoError } = useGithubReposSearch(
-    loaded && account !== null && tab === "existing",
-    query
-  );
+  const {
+    repos,
+    nextCursor,
+    loadingMore,
+    loadMore,
+    error: repoError,
+  } = useGithubReposSearch(loaded && account !== null && tab === "existing", query);
 
   useEffect(() => {
     if (account !== null && tab === "existing") {
@@ -376,6 +408,13 @@ function CloudView({ onDone }: { onDone: () => void }) {
                 </span>
               </button>
             ))}
+            {nextCursor && (
+              <div className="chat-more">
+                <Button variant="subtle" size="sm" disabled={loadingMore || busy} onClick={() => void loadMore()}>
+                  {loadingMore ? "Loading…" : "Load more repositories"}
+                </Button>
+              </div>
+            )}
           </div>
           <div className="foot">
             {busy ? (

@@ -1,8 +1,9 @@
+use std::sync::Arc;
+
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::{Extension, Json};
 use chrono::{Datelike, Utc};
-use orch_protocol::events::UserEvent;
 pub use orch_protocol::models::BudgetDto as BudgetStatus;
 
 use crate::shared::auth::VerifiedUser;
@@ -57,29 +58,24 @@ fn current_period() -> Period {
 }
 
 impl Database {
+    /// Read-only budget lookup (never mutates/upserts on reads).
     async fn budget_cost(&self, user_id: &str, period: &Period) -> Result<(f64, f64), String> {
-        let row: (f64, f64) = sqlx::query_as(
-            r#"
-            INSERT INTO budget (user_id, cost_usd, limit_usd, period)
-            VALUES ($1, 0.0, $2, $3)
-            ON CONFLICT (user_id) DO UPDATE
-            SET cost_usd = CASE WHEN budget.period = EXCLUDED.period THEN budget.cost_usd ELSE 0.0 END,
-                period = EXCLUDED.period
-            RETURNING cost_usd, limit_usd
-            "#,
+        let row: Option<(f64, f64, String)> = sqlx::query_as(
+            "SELECT cost_usd, limit_usd, period FROM budget WHERE user_id = $1",
         )
         .bind(user_id)
-        .bind(config::DEFAULT_BUDGET_LIMIT_USD)
-        .bind(&period.id)
-        .fetch_one(&self.pool)
+        .fetch_optional(&self.pool)
         .await
         .map_err(|e| format!("budget query failed: {e}"))?;
 
-        let (cost, limit) = row;
+        let Some((cost, limit, stored_period)) = row else {
+            return Ok((0.0, config::DEFAULT_BUDGET_LIMIT_USD));
+        };
         if !limit.is_finite() || limit < 0.0 {
             return Err("budget limit_usd must be a finite non-negative number".to_string());
         }
-        Ok((cost, limit))
+        let effective_cost = if stored_period == period.id { cost } else { 0.0 };
+        Ok((effective_cost, limit))
     }
 
     async fn add_budget_cost(
@@ -124,15 +120,40 @@ pub async fn handle(
 
 impl ServerState {
     pub async fn budget(&self, user_id: &str) -> ApiResult<BudgetStatus> {
-        if let Some(cached) = self.budget_cache.get(user_id).await {
-            return Ok(cached);
-        }
         let period = current_period();
-        let (cost, limit) = self.db.budget_cost(user_id, &period).await?;
-        let status = new_budget(cost, limit, &period);
-        self.budget_cache
-            .insert(user_id.to_string(), status.clone())
-            .await;
+        if let Some(cached) = self.budget_cache.get(user_id).await {
+            if cached.period == period.id {
+                return Ok(cached);
+            }
+            self.budget_cache.invalidate(user_id).await;
+        }
+
+        let epoch_before = self
+            .budget_epoch
+            .get(user_id)
+            .map(|e| *e)
+            .unwrap_or(0);
+        let db = self.db.clone();
+        let uid = user_id.to_string();
+        let status = self
+            .budget_cache
+            .try_get_with(uid.clone(), async move {
+                let p = current_period();
+                let (cost, limit) = db.budget_cost(&uid, &p).await?;
+                Ok::<_, String>(new_budget(cost, limit, &p))
+            })
+            .await
+            .map_err(|err: Arc<String>| ApiError::internal(err.as_str()))?;
+
+        // If a cost write raced with our read, evict the potentially stale cache entry.
+        let epoch_after = self
+            .budget_epoch
+            .get(user_id)
+            .map(|e| *e)
+            .unwrap_or(0);
+        if epoch_after != epoch_before {
+            self.budget_cache.invalidate(user_id).await;
+        }
         Ok(status)
     }
 
@@ -146,7 +167,7 @@ impl ServerState {
     }
 
     pub async fn record_cost(&self, user_id: &str, cost_usd: f64) -> Option<f64> {
-        if cost_usd <= 0.0 {
+        if !cost_usd.is_finite() || cost_usd <= 0.0 {
             return None;
         }
         let period = current_period();
@@ -157,8 +178,12 @@ impl ServerState {
                 None
             }
         };
+        self.budget_epoch
+            .entry(user_id.to_string())
+            .and_modify(|e| *e = e.wrapping_add(1))
+            .or_insert(1);
         self.budget_cache.invalidate(user_id).await;
-        self.user_events.emit(user_id, UserEvent::BudgetChanged);
+        self.user_events.emit_budget_changed(user_id);
         outcome
     }
 }

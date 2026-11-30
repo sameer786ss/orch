@@ -19,50 +19,40 @@ pub struct UserProfile {
     pub photo_url: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UserDisplay {
-    pub id: String,
-    pub email: Option<String>,
-    pub display_name: String,
-    pub avatar_url: Option<String>,
-    pub initial: String,
-}
+pub use orch_protocol::desktop::UserDisplay;
 
-impl UserDisplay {
-    pub fn from_profile(p: &UserProfile) -> Self {
-        let display_name = p
-            .display_name
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .or_else(|| {
-                p.email
-                    .as_deref()
-                    .and_then(|e| e.split('@').next())
-                    .filter(|s| !s.is_empty())
-            })
-            .unwrap_or("there")
-            .to_string();
+pub fn user_display_from_profile(p: &UserProfile) -> UserDisplay {
+    let display_name = p
+        .display_name
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            p.email
+                .as_deref()
+                .and_then(|e| e.split('@').next())
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or("there")
+        .to_string();
 
-        let avatar_url = p
-            .photo_url
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .map(str::to_string);
+    let avatar_url = p
+        .photo_url
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
 
-        let initial = display_name
-            .chars()
-            .next()
-            .map(|c| c.to_uppercase().to_string())
-            .unwrap_or_else(|| "?".to_string());
+    let initial = display_name
+        .chars()
+        .next()
+        .map(|c| c.to_uppercase().to_string())
+        .unwrap_or_else(|| "?".to_string());
 
-        Self {
-            id: p.id.clone(),
-            email: p.email.clone(),
-            display_name,
-            avatar_url,
-            initial,
-        }
+    UserDisplay {
+        id: p.id.clone(),
+        email: p.email.clone(),
+        display_name,
+        avatar_url,
+        initial,
     }
 }
 

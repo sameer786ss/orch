@@ -132,3 +132,26 @@ data class ConnectorDefinition(
     val iconUrl: String? = null,
     val toolCount: Int = 0
 )
+
+@Immutable
+data class BlobRef(
+    val blobId: String,
+    val sha256: String,
+    val mimeType: String,
+    val sizeBytes: Long,
+    val name: String,
+    val width: Int? = null,
+    val height: Int? = null
+)
+
+@Immutable
+data class SessionPage(
+    val items: List<SessionSummary>,
+    val nextCursor: String? = null
+)
+
+@Immutable
+data class GithubReposPage(
+    val repos: List<GithubRepo>,
+    val nextCursor: String? = null
+)

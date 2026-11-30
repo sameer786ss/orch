@@ -20,6 +20,8 @@ pub enum AppError {
     Io(#[from] std::io::Error),
     #[error("a run is already active for this session")]
     RunConflict,
+    #[error("concurrent modification conflict: {0}")]
+    Conflict(String),
     #[error("connector not found: {0}")]
     ConnectorNotFound(String),
     #[error("{0} is not connected. Connect it in Integrations and try again.")]
@@ -33,6 +35,10 @@ pub enum AppError {
 impl AppError {
     pub fn other(msg: impl Into<String>) -> Self {
         AppError::Other(msg.into())
+    }
+
+    pub fn conflict(msg: impl Into<String>) -> Self {
+        AppError::Conflict(msg.into())
     }
 
     pub fn is_fatal_auth(&self) -> bool {

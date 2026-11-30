@@ -5,8 +5,8 @@ use std::sync::Arc;
 use tokio::sync::mpsc::{self, Sender};
 
 use futures::{SinkExt, StreamExt};
+use orch_protocol::desktop::TerminalEvent;
 use orchharness::error::{AppError, AppResult};
-use crate::ipc_types::TerminalEvent;
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::json;
@@ -276,13 +276,13 @@ pub async fn open_cloud(
 
     tokio::spawn(async move {
         let mut on_exit = Some(on_exit);
+        let mut decoder = encoding_rs::UTF_8.new_decoder();
         loop {
             tokio::select! {
                 outbound = input_rx.recv() => {
                     match outbound {
                         Some(CloudTermCmd::Input(data)) => {
-                            let msg = json!({ "type": "input", "data": data }).to_string();
-                            if ws_sink.send(Message::Text(msg.into())).await.is_err() {
+                            if ws_sink.send(Message::Binary(data.into_bytes().into())).await.is_err() {
                                 let _ = ws_sink.close().await;
                                 break;
                             }
@@ -308,21 +308,30 @@ pub async fn open_cloud(
                 }
                 inbound = ws_stream_rx.next() => {
                     match inbound {
+                        Some(Ok(Message::Binary(bytes))) => {
+                            if !bytes.is_empty() {
+                                let mut text = String::new();
+                                if let Some(cap) = decoder.max_utf8_buffer_length(bytes.len()) {
+                                    text.reserve(cap);
+                                }
+                                let _ = decoder.decode_to_string(&bytes, &mut text, false);
+                                if !text.is_empty()
+                                    && channel.send(TerminalEvent::Data { data: text }).is_err()
+                                {
+                                    break;
+                                }
+                            }
+                        }
                         Some(Ok(Message::Text(text))) => {
                             if let Ok(val) = serde_json::from_str::<serde_json::Value>(text.as_str()) {
-                                match val.get("type").and_then(|t| t.as_str()) {
-                                    Some("data") => {
-                                        if let Some(data) = val.get("data").and_then(|d| d.as_str()) {
-                                            if !data.is_empty()
-                                                && channel.send(TerminalEvent::Data { data: data.to_string() }).is_err()
-                                            {
-                                                break;
-                                            }
-                                        }
-                                    }
-                                    Some("exit") => break,
-                                    _ => {}
+                                if val.get("type").and_then(|t| t.as_str()) == Some("exit") {
+                                    break;
                                 }
+                            }
+                        }
+                        Some(Ok(Message::Ping(payload))) => {
+                            if ws_sink.send(Message::Pong(payload)).await.is_err() {
+                                break;
                             }
                         }
                         Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
@@ -330,6 +339,11 @@ pub async fn open_cloud(
                     }
                 }
             }
+        }
+        let mut tail = String::new();
+        let _ = decoder.decode_to_string(&[], &mut tail, true);
+        if !tail.is_empty() {
+            let _ = channel.send(TerminalEvent::Data { data: tail });
         }
         let _ = channel.send(TerminalEvent::Exit);
         if let Some(cb) = on_exit.take() {

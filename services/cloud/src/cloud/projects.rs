@@ -1,10 +1,12 @@
 use axum::extract::State;
 use axum::{Extension, Json};
-use orch_protocol::events::UserEvent;
-pub use orch_protocol::models::{CloudProjectDto, CreateProjectRequest, OkResponse, OpenProjectRequest};
+use futures::future::join_all;
+pub use orch_protocol::models::{
+    CloudProjectDto, CreateProjectRequest, OkResponse, OpenProjectRequest,
+};
 
 use crate::cloud::github;
-use crate::cloud::sessions::purge_session;
+use crate::cloud::sessions::cancel_and_wait_run;
 use crate::cloud::store::{workspace_doc_id, CloudWorkspaceRecord, GithubAccountRecord};
 use crate::cloud::workspace;
 use crate::shared::auth::VerifiedUser;
@@ -24,6 +26,16 @@ fn to_dto(record: CloudWorkspaceRecord, account: Option<&GithubAccountRecord>) -
         account_connected: account.is_some(),
         updated_at: record.updated_at,
     }
+}
+
+pub fn map_workspaces(
+    workspaces: Vec<CloudWorkspaceRecord>,
+    account: Option<&GithubAccountRecord>,
+) -> Vec<CloudProjectDto> {
+    workspaces
+        .into_iter()
+        .map(|ws| to_dto(ws, account))
+        .collect()
 }
 
 async fn save_project(
@@ -55,10 +67,7 @@ pub async fn list_for_user(state: &ServerState, user_id: &str) -> ApiResult<Vec<
         state.db.list_workspaces(user_id),
         state.db.get_github_account(user_id),
     )?;
-    Ok(workspaces
-        .into_iter()
-        .map(|ws| to_dto(ws, account.as_ref()))
-        .collect())
+    Ok(map_workspaces(workspaces, account.as_ref()))
 }
 
 #[utoipa::path(
@@ -89,7 +98,7 @@ pub async fn open(
         github::verify_repo(&state, &user.id, &requested.owner, &requested.repo).await?;
     let canonical = workspace::normalize(&verified.full_name)?;
     let dto = save_project(&state, &user.id, &canonical, &account, verified.private).await?;
-    state.user_events.emit(&user.id, UserEvent::ProjectsChanged);
+    state.user_events.emit_projects_changed(&user.id);
     Ok(Json(dto))
 }
 
@@ -114,7 +123,7 @@ pub async fn create(
     .await?;
     let canonical = workspace::normalize(&verified.full_name)?;
     let dto = save_project(&state, &user.id, &canonical, &account, verified.private).await?;
-    state.user_events.emit(&user.id, UserEvent::ProjectsChanged);
+    state.user_events.emit_projects_changed(&user.id);
     Ok(Json(dto))
 }
 
@@ -145,15 +154,22 @@ pub async fn delete(
         .db
         .list_all_session_ids_for_workspace(&user.id, &record.workspace_uri)
         .await?;
-    for session_id in session_ids {
-        purge_session(&state, &session_id).await?;
-    }
+    join_all(
+        session_ids
+            .iter()
+            .map(|sid| cancel_and_wait_run(&state, sid)),
+    )
+    .await;
 
     state
         .sandbox_manager
         .destroy_workspace(&record.doc_id, &record.sandbox_id)
         .await?;
-    state.db.delete_workspace(&record.doc_id).await?;
-    state.user_events.emit(&user.id, UserEvent::ProjectsChanged);
+    state
+        .db
+        .delete_workspace_atomic(&record.doc_id, &user.id, &record.workspace_uri)
+        .await?;
+    state.file_index_cache.invalidate(&record.doc_id).await;
+    state.user_events.emit_projects_changed(&user.id);
     Ok(Json(OkResponse { ok: true }))
 }

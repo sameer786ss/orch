@@ -6,8 +6,6 @@ pub use orchharness::config::{
 };
 
 pub const CLOUD_FILE_LIST_LIMIT: usize = 2_000;
-pub const LATEST_RELEASE_URL: &str =
-    "https://github.com/sameer786ss/orch/releases/latest/download/latest.json";
 pub const AUTH_REDIRECT_URL: &str = "https://orch.live/auth-callback";
 pub const TOKEN_REFRESH_CHECK_INTERVAL_SECS: u64 = 60;
 pub const TOKEN_REFRESH_SKEW_SECS: i64 = 600;

@@ -26,6 +26,13 @@ export function useCloudEvents() {
         case "sessionDeleted":
           useChatStore.getState().handleCloudEvent(payload);
           break;
+        case "resyncRequired":
+          void useWorkspaceStore.getState().syncCloudProjects().catch(() => undefined);
+          void useGithubStore.getState().refresh();
+          void useChatStore.getState().handleResyncRequired();
+          break;
+        case "heartbeat":
+          break;
       }
     }).then((fn) => {
       if (active) unlisten = fn;

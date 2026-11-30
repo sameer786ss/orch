@@ -23,24 +23,60 @@ env:
 
 jobs:
   create-release:
-    name: Create GitHub Release
+    name: Create Draft GitHub Release
     runs-on: ubuntu-latest
     steps:
-      - name: Create release
+      - name: Create draft release
         run: |
+          set -euo pipefail
           version="${{ inputs.version }}"
           tag="code-v${version}"
           gh release delete "$tag" --yes --cleanup-tag || true
           gh release create "$tag" \
+            --draft \
             --target "$GITHUB_SHA" \
-            --latest \
             --title "Orch Desktop v${version}" \
             --notes ""
 
+  build-frontend:
+    name: Build Desktop Frontend Once
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - name: Stamp version
+        run: node ../../scripts/stamp-desktop-version.mjs "${{ inputs.version }}"
+
+      - uses: dtolnay/rust-toolchain@master
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+          shared-key: export-ts
+
+      - run: npm ci
+      - run: npm run gen:types
+      - run: npm run build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-frontend-dist
+          path: apps/desktop/dist
+          if-no-files-found: error
+
   build-mac:
-    name: Build & Publish macOS (${{ matrix.target }})
+    name: Build & Upload macOS (${{ matrix.target }})
     runs-on: macos-latest
-    needs: create-release
+    needs: [create-release, build-frontend]
     defaults:
       run:
         working-directory: apps/desktop
@@ -65,7 +101,12 @@ jobs:
         shell: bash
         run: node ../../scripts/stamp-desktop-version.mjs "${{ inputs.version }}"
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-frontend-dist
+          path: apps/desktop/dist
+
+      - uses: dtolnay/rust-toolchain@master
         with:
           targets: ${{ matrix.target }}
 
@@ -76,18 +117,22 @@ jobs:
       - run: npm ci
 
       - name: Build macOS (${{ matrix.target }})
-        run: npx tauri build --target ${{ matrix.target }} -- --profile dist
+        run: |
+          set -euo pipefail
+          printf '{"build":{"beforeBuildCommand":""}}\n' > src-tauri/tauri.ci.conf.json
+          trap 'rm -f src-tauri/tauri.ci.conf.json' EXIT
+          npx tauri build --target ${{ matrix.target }} --config src-tauri/tauri.ci.conf.json -- --profile dist --locked
 
       - name: Prepare macOS Asset
         run: cp ../../target/${{ matrix.target }}/dist/bundle/dmg/*.dmg ${{ matrix.artifact }}
 
-      - name: Publish macOS Asset
+      - name: Upload macOS Asset to Draft Release
         run: gh release upload "code-v${{ inputs.version }}" "${{ matrix.artifact }}" --clobber
 
   build-windows:
-    name: Build & Publish Windows
+    name: Build & Upload Windows
     runs-on: windows-latest
-    needs: create-release
+    needs: [create-release, build-frontend]
     defaults:
       run:
         working-directory: apps/desktop
@@ -104,11 +149,16 @@ jobs:
         shell: bash
         run: node ../../scripts/stamp-desktop-version.mjs "${{ inputs.version }}"
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-frontend-dist
+          path: apps/desktop/dist
+
       - name: Disable Windows Defender
         shell: powershell
         run: Set-MpPreference -DisableRealtimeMonitoring $true
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -117,7 +167,15 @@ jobs:
       - run: npm ci
 
       - name: Build Windows Setup Executable
-        run: npx tauri build -- --profile dist
+        shell: powershell
+        run: |
+          Set-Content -Path src-tauri/tauri.ci.conf.json -Value '{"build":{"beforeBuildCommand":""}}'
+          try {
+            npx tauri build --config src-tauri/tauri.ci.conf.json -- --profile dist --locked
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Remove-Item -Force -ErrorAction SilentlyContinue src-tauri/tauri.ci.conf.json
+          }
 
       - name: Prepare Windows Asset & Updater Manifest
         shell: powershell
@@ -144,5 +202,23 @@ jobs:
           $json = $manifest | ConvertTo-Json -Depth 6
           [System.IO.File]::WriteAllText("$PWD\latest.json", $json)
 
-      - name: Publish Windows Asset & Updater Manifest
+      - name: Upload Windows Asset & Updater Manifest to Draft Release
         run: gh release upload "code-v${{ inputs.version }}" Orch-Windows-Setup.exe latest.json --clobber
+
+  publish-release:
+    name: Verify Assets & Promote Release
+    runs-on: ubuntu-latest
+    needs: [build-mac, build-windows]
+    steps:
+      - name: Verify all release assets and promote atomically
+        run: |
+          set -euo pipefail
+          tag="code-v${{ inputs.version }}"
+          assets="$(gh release view "$tag" --json assets --jq '.assets[].name')"
+          for required in Orch-macOS-arm64.dmg Orch-macOS-x64.dmg Orch-Windows-Setup.exe latest.json; do
+            if ! printf '%s\n' "$assets" | grep -Fxq "$required"; then
+              echo "Missing required release asset: $required" >&2
+              exit 1
+            fi
+          done
+          gh release edit "$tag" --draft=false --latest

@@ -46,6 +46,7 @@ interface ArtifactsActions {
   openBrowser: (url?: string) => void;
   openTerminal: () => void;
   fileWritten: (path: string) => void;
+  bumpTreeVersion: () => void;
   dropWorkspaceTabs: () => void;
   closeTab: (id: string) => void;
   setActive: (id: string) => void;
@@ -158,6 +159,12 @@ export const useArtifactsStore = create(
           s.activeId = tab.id;
           s.panelOpen = true;
         }
+      });
+    },
+
+    bumpTreeVersion: () => {
+      set((s) => {
+        s.treeVersion += 1;
       });
     },
 

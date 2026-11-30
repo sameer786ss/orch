@@ -2,10 +2,9 @@ use std::time::Duration;
 
 use axum::extract::State;
 use axum::{Extension, Json};
-use orch_protocol::events::UserEvent;
+use orch_protocol::events::{SessionPageRequest, SessionPageResponse, SessionRecordPage};
 use orch_protocol::models::OkResponse;
 use orchharness::backend::SessionStore;
-use orchharness::persistence::{SessionRecordPage, SessionSummary};
 use serde::Deserialize;
 
 use crate::cloud::owned_session;
@@ -18,11 +17,6 @@ use crate::shared::extract::{ApiPath, ApiQuery};
 use crate::state::ServerState;
 
 #[derive(Deserialize)]
-pub struct ListQuery {
-    workspace: Option<String>,
-}
-
-#[derive(Deserialize)]
 pub struct HistoryQuery {
     limit: Option<usize>,
     before: Option<i64>,
@@ -31,14 +25,18 @@ pub struct HistoryQuery {
 #[utoipa::path(
     get,
     path = "/cloud/sessions",
-    params(("workspace" = Option<String>, Query, description = "Workspace URI filter")),
-    responses((status = 200, body = [SessionSummary]))
+    params(
+        ("workspace" = Option<String>, Query, description = "Workspace URI filter"),
+        ("limit" = Option<usize>, Query, description = "Max sessions per page"),
+        ("cursor" = Option<String>, Query, description = "Opaque keyset pagination cursor")
+    ),
+    responses((status = 200, body = SessionPageResponse))
 )]
 pub async fn list(
     State(state): State<ServerState>,
     Extension(user): Extension<VerifiedUser>,
-    ApiQuery(query): ApiQuery<ListQuery>,
-) -> ApiResult<Json<Vec<SessionSummary>>> {
+    ApiQuery(query): ApiQuery<SessionPageRequest>,
+) -> ApiResult<Json<SessionPageResponse>> {
     let canonical = match query.workspace.as_deref().filter(|value| !value.is_empty()) {
         Some(value) if value.starts_with(CLOUD_WORKSPACE_PREFIX) => {
             Some(workspace::normalize(value)?.uri)
@@ -46,11 +44,12 @@ pub async fn list(
         Some(value) => Some(value.to_string()),
         None => None,
     };
-    let sessions = state
+    let limit = query.limit.unwrap_or(config::DEFAULT_SESSIONS_LIMIT);
+    let page = state
         .db
-        .list_sessions(&user.id, canonical.as_deref())
+        .list_sessions_page(&user.id, canonical.as_deref(), limit, query.cursor.as_deref())
         .await?;
-    Ok(Json(sessions))
+    Ok(Json(page))
 }
 
 #[utoipa::path(
@@ -96,7 +95,7 @@ pub async fn history(
     Ok(Json(page))
 }
 
-pub async fn purge_session(state: &ServerState, session_id: &str) -> ApiResult<()> {
+pub async fn cancel_and_wait_run(state: &ServerState, session_id: &str) {
     if let Some((_, run)) = state.active_runs.remove(session_id) {
         run.cancel.cancel();
         let wait = Duration::from_secs(config::RUN_CANCEL_WAIT_SECS);
@@ -104,18 +103,6 @@ pub async fn purge_session(state: &ServerState, session_id: &str) -> ApiResult<(
             tracing::warn!(session = %session_id, "run did not stop before session deletion");
         }
     }
-
-    state
-        .storage
-        .for_session(session_id)
-        .delete_prefix()
-        .await
-        .map_err(ApiError::internal)?;
-    state
-        .db
-        .delete_session_and_entries(session_id)
-        .await?;
-    Ok(())
 }
 
 #[utoipa::path(
@@ -130,27 +117,12 @@ pub async fn delete(
     ApiPath(session_id): ApiPath<String>,
 ) -> ApiResult<Json<OkResponse>> {
     let record = owned_session(&state, &session_id, &user).await?;
-    if let Some((_, run)) = state.active_runs.remove(&session_id) {
-        run.cancel.cancel();
-    }
+    cancel_and_wait_run(&state, &session_id).await;
     if let Some(rec) = record {
+        state.db.delete_session_atomic(&session_id).await?;
         state
-            .db
-            .delete_session_and_entries(&session_id)
-            .await?;
-        state.user_events.emit(
-            &user.id,
-            UserEvent::SessionDeleted {
-                session_id: session_id.clone(),
-                workspace: rec.workspace_path,
-            },
-        );
-        let storage = state.storage.for_session(session_id.clone());
-        tokio::spawn(async move {
-            if let Err(error) = storage.delete_prefix().await {
-                tracing::warn!(session = %session_id, %error, "background R2 session cleanup failed");
-            }
-        });
+            .user_events
+            .emit_session_deleted(&user.id, session_id, rec.workspace_path);
     }
     Ok(Json(OkResponse { ok: true }))
 }

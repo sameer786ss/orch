@@ -78,6 +78,7 @@ import com.orch.app.ui.components.OrchEmptyMessage
 import com.orch.app.ui.components.OrchPrimaryButton
 import com.orch.app.ui.theme.OrchDimens
 import kotlinx.coroutines.launch
+import java.io.File
 
 private val BottomGap = 120.dp
 private val PromptToReplyGap = 24.dp
@@ -109,7 +110,8 @@ fun ChatScreen(
     onOpenFile: (String) -> Unit,
     onLoadEarlier: () -> Unit,
     onRetryLoad: () -> Unit,
-    transcribe: suspend (String, String) -> String?
+    loadBlob: suspend (String) -> File?,
+    transcribe: suspend (File, String) -> String?
 ) {
     val model = remember(models, selectedModelId) { models.firstOrNull { it.id == selectedModelId } }
     val contextRatio = remember(chat.contextTokens, model) {
@@ -147,6 +149,7 @@ fun ChatScreen(
                 chat = chat,
                 connectorIcons = connectorIcons,
                 snackbarVisible = snackbar.currentSnackbarData != null,
+                loadBlob = loadBlob,
                 onOpenFile = onOpenFile,
                 onLoadEarlier = onLoadEarlier,
                 onRetryLoad = onRetryLoad,
@@ -348,6 +351,7 @@ private fun MessageList(
     chat: ChatUi,
     connectorIcons: Map<String, String>,
     snackbarVisible: Boolean,
+    loadBlob: suspend (String) -> File?,
     onOpenFile: (String) -> Unit,
     onLoadEarlier: () -> Unit,
     onRetryLoad: () -> Unit,
@@ -446,7 +450,7 @@ private fun MessageList(
                     contentType = { _, row -> row::class }
                 ) { index, row ->
                     Box(modifier = Modifier.padding(top = gapAbove(rows.getOrNull(index - 1), row))) {
-                        ChatRowView(row, connectorIcons, onOpenFile, onLoadEarlier)
+                        ChatRowView(row, connectorIcons, loadBlob, onOpenFile, onLoadEarlier)
                     }
                 }
                 item(key = "end") { Spacer(Modifier.height(1.dp)) }

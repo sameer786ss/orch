@@ -2,6 +2,8 @@ use std::path::Path;
 use std::sync::LazyLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use sha2::{Digest, Sha256};
+
 pub fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -13,8 +15,13 @@ pub fn now_secs() -> i64 {
     now_ms() / 1000
 }
 
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    hex::encode(digest)
+}
+
 pub fn fast_hash_hex(input: &str) -> String {
-    format!("{:016x}", xxhash_rust::xxh3::xxh3_64(input.as_bytes()))
+    sha256_hex(input.as_bytes())
 }
 
 pub const USER_AGENT: &str = concat!("Orch/", env!("CARGO_PKG_VERSION"));

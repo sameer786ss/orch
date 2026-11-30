@@ -1,28 +1,38 @@
-use axum::Json;
+use std::sync::OnceLock;
+
+use axum::body::{Body, Bytes};
+use axum::http::{header, HeaderValue, StatusCode};
+use axum::response::Response;
 use orch_protocol::events::{
-    ActiveTurnSnapshot, ChatEvent, HistoryUserPart, LiveTurnItem, SessionRecord, SessionRecordPage,
-    SessionStreamEvent, SessionSummary, ToolDisplayInfo, ToolIcon, ToolStatus, TurnUsage,
-    UserEvent,
+    ActiveTurnSnapshot, BlobRef, ChatEvent, HistoryUserPart, LiveTurnItem, SessionPageResponse,
+    SessionRecord, SessionRecordPage, SessionStreamEvent, SessionSummary, ToolDisplayInfo,
+    ToolIcon, ToolStatus, TurnUsage, UserEvent,
 };
 use orch_protocol::models::{
-    BootstrapResponse, BudgetDto, ClientLimits, CloudAttachment, CloudCancelRequest,
-    CloudChatStreamRequest, CloudDirListing, CloudFileContent, CloudFileEntry, CloudImageResponse,
-    CloudProjectDto, CloudTreeEntry, ConnectorAccountDto, ConnectorAccountsResponse,
-    ConnectorCatalogEntry, ConnectorConnectRequest, ConnectorExecuteRequest,
-    ConnectorExecuteResponse, ConnectorToolDto, ConnectorToolsResponse, CreateProjectRequest,
-    GithubAccountDto, GithubConnectRequest, GithubRepoDto, ModelInfo, OkResponse,
-    OpenProjectRequest, RedirectUrlResponse, TranscribeRequest, TranscribeResponse,
+    BootstrapResponse, BudgetDto, ClientLimits, CloudCancelRequest, CloudChatStreamRequest,
+    CloudDirListing, CloudFileContent, CloudFileEntry, CloudFileListResponse, CloudProjectDto,
+    CloudTreeEntry, ConnectorAccountDto, ConnectorAccountsResponse, ConnectorCatalogEntry,
+    ConnectorConnectRequest, ConnectorExecuteRequest, ConnectorExecuteResponse, ConnectorToolDto,
+    ConnectorToolsResponse, CreateProjectRequest, GithubAccountDto, GithubConnectRequest,
+    GithubRepoDto, GithubReposPageResponse, ModelInfo, OkResponse, OpenProjectRequest,
+    RedirectUrlResponse, TranscribeResponse,
 };
 use utoipa::OpenApi;
 
+use crate::local::tavily::SearchRequest;
+use crate::local::v1internal::{SummarizeRequest, SummarizeResponse, TitleRequest, TitleResponse};
+
 #[derive(OpenApi)]
 #[openapi(
-    info(title = "Orch Cloud API", version = "2.0.0"),
+    info(title = "Orch Cloud API", version = "3.0.0"),
     paths(
         crate::shared::bootstrap::handle,
         crate::shared::budget::handle,
         crate::shared::events::stream_user_events,
         crate::local::v1internal::list_models,
+        crate::local::v1internal::handle_title,
+        crate::local::v1internal::handle_summarize,
+        crate::local::tavily::handle,
         crate::local::transcribe::handle,
         crate::local::composio::catalog,
         crate::local::composio::accounts,
@@ -30,6 +40,8 @@ use utoipa::OpenApi;
         crate::local::composio::disconnect,
         crate::local::composio::tools,
         crate::local::composio::execute,
+        crate::cloud::blobs::upload,
+        crate::cloud::blobs::download,
         crate::cloud::projects::list,
         crate::cloud::projects::open,
         crate::cloud::projects::create,
@@ -54,12 +66,13 @@ use utoipa::OpenApi;
         BudgetDto,
         GithubAccountDto,
         GithubRepoDto,
+        GithubReposPageResponse,
         GithubConnectRequest,
         RedirectUrlResponse,
         OkResponse,
         CloudProjectDto,
         BootstrapResponse,
-        CloudAttachment,
+        BlobRef,
         CloudChatStreamRequest,
         CloudCancelRequest,
         OpenProjectRequest,
@@ -72,13 +85,17 @@ use utoipa::OpenApi;
         ConnectorToolsResponse,
         ConnectorExecuteRequest,
         ConnectorExecuteResponse,
-        TranscribeRequest,
         TranscribeResponse,
+        TitleRequest,
+        TitleResponse,
+        SummarizeRequest,
+        SummarizeResponse,
+        SearchRequest,
         CloudFileEntry,
+        CloudFileListResponse,
         CloudTreeEntry,
         CloudDirListing,
         CloudFileContent,
-        CloudImageResponse,
         ToolIcon,
         ToolDisplayInfo,
         TurnUsage,
@@ -87,6 +104,7 @@ use utoipa::OpenApi;
         SessionRecord,
         SessionRecordPage,
         SessionSummary,
+        SessionPageResponse,
         ToolStatus,
         LiveTurnItem,
         ActiveTurnSnapshot,
@@ -96,6 +114,27 @@ use utoipa::OpenApi;
 )]
 pub struct ApiDoc;
 
-pub async fn spec() -> Json<utoipa::openapi::OpenApi> {
-    Json(ApiDoc::openapi())
+static CACHED_SPEC: OnceLock<Bytes> = OnceLock::new();
+
+pub async fn spec() -> Response {
+    let bytes = CACHED_SPEC
+        .get_or_init(|| {
+            let json = serde_json::to_vec(&ApiDoc::openapi())
+                .expect("OpenAPI spec serialization must succeed");
+            Bytes::from(json)
+        })
+        .clone();
+
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        )
+        .header(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("public, max-age=300"),
+        )
+        .body(Body::from(bytes))
+        .expect("valid OpenAPI response")
 }

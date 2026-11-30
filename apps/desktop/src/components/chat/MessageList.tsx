@@ -8,6 +8,8 @@ const NEAR_BOTTOM_PX = 100;
 
 export function MessageList() {
   const messages = useChatStore((s) => s.messages);
+  const optimisticUser = useChatStore((s) => s.optimisticUser);
+  const activeTurn = useChatStore((s) => s.activeTurn);
   const streaming = useChatStore((s) => s.streaming);
   const hasMore = useChatStore((s) => s.hasMoreMessages);
   const loadingEarlier = useChatStore((s) => s.loadingEarlierMessages);
@@ -16,8 +18,9 @@ export function MessageList() {
   const ref = useRef<HTMLDivElement>(null);
   const [showJump, setShowJump] = useState(false);
   const pinned = useRef(true);
-  const lastCount = useRef(0);
+  const lastCommittedCount = useRef(0);
   const prevHeight = useRef(0);
+  const lastOptimisticId = useRef<string | null>(null);
 
   const scrollToBottom = useCallback(() => {
     if (ref.current) ref.current.scrollTop = ref.current.scrollHeight;
@@ -33,20 +36,29 @@ export function MessageList() {
     setShowJump((prev) => (prev === !atBottom ? prev : !atBottom));
   }, []);
 
+  const activeRev = activeTurn?.rev ?? -1;
+
   useLayoutEffect(() => {
     const el = ref.current;
-    if (!el || messages.length === 0) return;
-    const delta = messages.length - lastCount.current;
-    lastCount.current = messages.length;
+    if (!el) return;
+    const delta = messages.length - lastCommittedCount.current;
+    lastCommittedCount.current = messages.length;
 
     if (delta > 0 && !pinned.current && prevHeight.current > 0) {
       el.scrollTop += el.scrollHeight - prevHeight.current;
       prevHeight.current = 0;
       return;
     }
+
+    const optId = optimisticUser?.id ?? null;
+    const newOptimistic = optId !== null && optId !== lastOptimisticId.current;
+    lastOptimisticId.current = optId;
+
     const userJustSent =
-      messages[messages.length - 1]?.role === "user" || messages[messages.length - 2]?.role === "user";
-    if (delta > 0 && userJustSent && streaming) {
+      newOptimistic ||
+      (delta > 0 &&
+        (messages[messages.length - 1]?.role === "user" || messages[messages.length - 2]?.role === "user"));
+    if (userJustSent && streaming) {
       el.scrollTop = el.scrollHeight;
       pinned.current = true;
       setShowJump(false);
@@ -54,7 +66,7 @@ export function MessageList() {
     }
     if (pinned.current) el.scrollTop = el.scrollHeight;
     else if (streaming) setShowJump(true);
-  }, [messages, streaming]);
+  }, [messages, optimisticUser, activeRev, streaming]);
 
   return (
     <div className="chat-body">
@@ -78,6 +90,8 @@ export function MessageList() {
           {messages.map((message) => (
             <Message key={message.id} message={message} />
           ))}
+          {optimisticUser && <Message key={optimisticUser.id} message={optimisticUser} />}
+          {activeTurn && <Message key={activeTurn.message.id} message={activeTurn.message} />}
         </div>
       </div>
       {showJump && (

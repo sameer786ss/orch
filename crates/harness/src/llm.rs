@@ -1,9 +1,10 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use base64::Engine as _;
 use futures::{future::join_all, StreamExt};
+use moka::future::Cache;
 use rig::agent::{
     Agent, AgentBuilder, AgentHook, CompletionCallAction, CompletionCallEvent, HookContext,
     ModelTurnAction, ModelTurnFinished, MultiTurnStreamItem, OutcomeAction, OutcomeEvent,
@@ -11,7 +12,7 @@ use rig::agent::{
 };
 use rig::catalog::ModelSpec;
 pub use rig::completion::Effort;
-use rig::completion::{Message, PromptError, Reasoning, Section, SystemPrompt};
+use rig::completion::{CompletionRequest, Message, PromptError, Reasoning, Section, SystemPrompt};
 use rig::conversation::{Conversation, Halt};
 use rig::error::{ErrorReport, ProviderError};
 use rig::message::{ImageDetail, UserContent};
@@ -19,24 +20,30 @@ use rig::providers::gemini::extension::GeminiOptions;
 use rig::providers::registry::ProviderId;
 use rig::rig_reqwest::ReqwestMiddlewareClient;
 use rig::tool::DynamicTool;
-use rig_memory::{apply_summary, estimate_tokens, summary_state, CompactReason, CompactionPolicy, TrackArgument};
-use serde_json::{json, Value};
+use rig_memory::{
+    apply_summary, estimate_tokens, merge_split_turn, no_history, prepare_compaction,
+    summary_request, turn_prefix_request, FileLists, SummaryState,
+};
+use serde_json::Value;
 use tokio::sync::Mutex;
 
 use crate::backend::{SessionStore, SummarizerBackend, WorkspaceOps};
 use crate::config;
 use crate::connectors::ConnectorCatalogEntry;
 use crate::error::AppResult;
-use crate::events::{ChatEvent, EventSink, TurnUsage, TurnUsageExt};
+use crate::events::{ChatEvent, EventSink, HistoryUserPart, TurnUsage, TurnUsageExt};
 use crate::models::ModelInfo;
-use crate::persistence::{AttachmentRef, SessionSnapshot};
+use crate::persistence::{AttachmentRef, CompactionCommit, SessionSnapshot, StepCommit};
 use crate::session;
 use crate::tools::{tool_display_info, window_lines, ToolContext};
-use crate::util::{clip_middle, truncate_chars};
-use crate::work::TurnRecorder;
+use crate::util::{clip_middle, sha256_hex, truncate_chars};
+use crate::work::{emit_all, TurnRecorder};
 
 pub type ChatClient = rig::providers::gemini::Gemini;
 pub type ChatAgent = Agent;
+
+const MAX_MENTION_COUNT: usize = 24;
+const MAX_TOTAL_ATTACHMENT_COUNT: usize = 32;
 
 pub fn build_client_with_middleware<M>(base_url: impl Into<String>, auth: M) -> ChatClient
 where
@@ -59,29 +66,6 @@ where
     rig::providers::gemini::GeminiConfig::new("")
         .with_base_url(base_url)
         .connect(http)
-}
-
-pub const FILE_PART_PREFIX: &str = "<file:";
-pub const MENTION_FILE_PART_PREFIX: &str = "<mention-file:";
-pub const NOTE_PART_PREFIX: &str = "<note>";
-
-pub fn is_payload_part(text: &str) -> bool {
-    text.starts_with(FILE_PART_PREFIX)
-        || text.starts_with(MENTION_FILE_PART_PREFIX)
-        || text.starts_with(NOTE_PART_PREFIX)
-}
-
-pub fn payload_part_label(text: &str) -> Option<String> {
-    let rest = text
-        .strip_prefix(FILE_PART_PREFIX)
-        .or_else(|| text.strip_prefix(MENTION_FILE_PART_PREFIX))?;
-    let end = rest.find('>')?;
-    let label = &rest[..end];
-    if label.is_empty() {
-        None
-    } else {
-        Some(label.to_string())
-    }
 }
 
 fn parse_line_range(lr: &str) -> (Option<usize>, Option<usize>) {
@@ -167,7 +151,9 @@ pub async fn build_agent(inputs: AgentInputs<'_>) -> ChatAgent {
         .tool(ctx.get_command_status())
         .tool(ctx.stop_command());
 
-    builder = builder.dynamic_tools(inputs.connector_tools).add_hook(OutputClip);
+    builder = builder
+        .dynamic_tools(inputs.connector_tools)
+        .add_hook(OutputClip);
 
     if inputs.model.max_tokens > 0 {
         builder = builder.max_tokens(inputs.model.max_tokens);
@@ -241,21 +227,51 @@ const ROLE: &str = r#"You are the user's autonomous software engineer inside an 
 const MAX_WORKSPACE_RULES_BYTES: u64 = 256 * 1024;
 const MAX_WORKSPACE_RULES_CHARS: usize = 24_000;
 
+static WORKSPACE_RULES_CACHE: LazyLock<Cache<(String, Option<i64>, u64), Option<Arc<str>>>> =
+    LazyLock::new(|| {
+        Cache::builder()
+            .max_capacity(256)
+            .time_to_live(Duration::from_secs(300))
+            .build()
+    });
+
 pub async fn load_workspace_rules(ops: &dyn WorkspaceOps) -> Option<String> {
     for candidate in ["AGENTS.md", ".orch/AGENTS.md"] {
         let Ok(resolved) = ops.resolve_in_workspace(candidate) else {
             continue;
         };
-        let Ok(bytes) = ops.read_bytes(&resolved, Some(MAX_WORKSPACE_RULES_BYTES)).await else {
+        let Ok(stat) = ops.stat(&resolved).await else {
+            continue;
+        };
+        if !stat.is_file {
+            continue;
+        }
+        let cache_key = (resolved.clone(), stat.mtime_ms, stat.size);
+        if let Some(cached) = WORKSPACE_RULES_CACHE.get(&cache_key).await {
+            if let Some(rules) = cached {
+                return Some(rules.to_string());
+            }
+            continue;
+        }
+        let Ok(bytes) = ops
+            .read_bytes(&resolved, Some(MAX_WORKSPACE_RULES_BYTES))
+            .await
+        else {
             continue;
         };
         let Ok(raw) = String::from_utf8(bytes) else {
+            WORKSPACE_RULES_CACHE.insert(cache_key, None).await;
             continue;
         };
         let rules = raw.trim();
         if !rules.is_empty() {
-            return Some(truncate_chars(rules, MAX_WORKSPACE_RULES_CHARS).to_string());
+            let truncated: Arc<str> = truncate_chars(rules, MAX_WORKSPACE_RULES_CHARS).into();
+            WORKSPACE_RULES_CACHE
+                .insert(cache_key, Some(truncated.clone()))
+                .await;
+            return Some(truncated.to_string());
         }
+        WORKSPACE_RULES_CACHE.insert(cache_key, None).await;
     }
     None
 }
@@ -360,44 +376,88 @@ struct Anchor {
     covered: usize,
 }
 
-pub struct RunSession {
-    conversation: Conversation,
-    context_tokens: u64,
-    input_len: usize,
-    synced: usize,
+/// Cursor separating Rig's monotonic canonical run message index (`canonical_synced`) from the
+/// compacted `model_history` view sent to the provider.
+pub struct RunCursor {
+    pub model_history: Conversation,
+    pub initial_len: usize,
+    pub canonical_synced: usize,
+    pub pending_messages: Vec<Message>,
+    pub context_tokens: u64,
+    pub rev: u64,
     anchor: Option<Anchor>,
-    compactions: u32,
+    pub compactions: u32,
     cooldown: Option<usize>,
-    prompt_mirrored: bool,
-    dirty: bool,
+    pub dirty: bool,
 }
 
-impl RunSession {
-    fn mirror(&mut self, history: &[Arc<Message>], prompt: &Message) {
-        let mut fresh: Vec<Arc<Message>> = history.iter().skip(self.synced).cloned().collect();
-        if !self.prompt_mirrored {
+impl RunCursor {
+    pub fn from_snapshot(snapshot: SessionSnapshot) -> Self {
+        let len = snapshot.conversation.messages().len();
+        let anchor = (snapshot.context_tokens > 0 && len > 0).then_some(Anchor {
+            tokens: snapshot.context_tokens,
+            covered: len,
+        });
+        Self {
+            model_history: snapshot.conversation,
+            initial_len: len,
+            canonical_synced: len,
+            pending_messages: Vec::new(),
+            context_tokens: snapshot.context_tokens,
+            rev: snapshot.rev,
+            anchor,
+            compactions: 0,
+            cooldown: None,
+            dirty: false,
+        }
+    }
+
+    /// Called on every `on_completion_call`: mirrors any new messages in Rig's linear `history`
+    /// past `canonical_synced` AND always mirrors `prompt` (never gated on a one-shot bool).
+    pub fn mirror_completion_call(&mut self, history: &[Arc<Message>], prompt: &Message) {
+        let mut fresh: Vec<Arc<Message>> = Vec::new();
+        if history.len() > self.canonical_synced {
+            for msg in &history[self.canonical_synced..] {
+                fresh.push(msg.clone());
+                self.pending_messages.push((**msg).clone());
+            }
+            self.canonical_synced = history.len();
+        }
+        // Always mirror the call's prompt when it sits beyond canonical_synced.
+        if self.canonical_synced <= history.len() {
             fresh.push(Arc::new(prompt.clone()));
-            self.prompt_mirrored = true;
+            self.pending_messages.push(prompt.clone());
+            self.canonical_synced = history.len() + 1;
         }
-        self.synced = self.synced.max(history.len() + 1);
         if !fresh.is_empty() {
-            self.conversation.extend(fresh);
+            self.model_history.extend(fresh);
             self.dirty = true;
         }
     }
 
-    fn adopt(&mut self, run_messages: impl Iterator<Item = Arc<Message>>, count: usize) {
-        let skip = self.synced.saturating_sub(self.input_len);
-        let fresh: Vec<Arc<Message>> = run_messages.skip(skip).collect();
+    /// Adopt trailing messages from `on_run_settled` or owned `FinalResponse::messages`.
+    /// Because `canonical_synced` tracks the canonical run sequence (never reset by compaction),
+    /// slicing from `canonical_synced.saturating_sub(initial_len)` cannot duplicate or drop messages.
+    pub fn adopt_run_messages(&mut self, run_messages: impl IntoIterator<Item = Message>) {
+        let skip = self.canonical_synced.saturating_sub(self.initial_len);
+        let mut adopted_count = 0usize;
+        let mut fresh: Vec<Arc<Message>> = Vec::new();
+        for (idx, msg) in run_messages.into_iter().enumerate() {
+            adopted_count = idx + 1;
+            if idx >= skip {
+                self.pending_messages.push(msg.clone());
+                fresh.push(Arc::new(msg));
+            }
+        }
         if !fresh.is_empty() {
-            self.conversation.extend(fresh);
+            self.model_history.extend(fresh);
             self.dirty = true;
         }
-        self.synced = self.synced.max(self.input_len + count);
+        self.canonical_synced = self.canonical_synced.max(self.initial_len + adopted_count);
     }
 
-    fn next_request_estimate(&self) -> u64 {
-        let messages = self.conversation.messages();
+    pub fn next_request_estimate(&self) -> u64 {
+        let messages = self.model_history.messages();
         match &self.anchor {
             Some(anchor) if anchor.covered <= messages.len() => anchor.tokens.saturating_add(
                 estimate_tokens(messages.get(anchor.covered..).unwrap_or_default()),
@@ -406,35 +466,30 @@ impl RunSession {
         }
     }
 
-    fn may_compact(&self) -> bool {
+    pub fn may_compact(&self) -> bool {
         self.cooldown
-            .is_none_or(|until| self.conversation.messages().len() > until)
+            .is_none_or(|until| self.model_history.messages().len() > until)
     }
 
-    fn back_off(&mut self, messages: usize) {
-        self.cooldown = Some(self.conversation.messages().len() + messages);
+    pub fn back_off(&mut self, messages: usize) {
+        self.cooldown = Some(self.model_history.messages().len() + messages);
     }
 
-    async fn save(&mut self, store: &dyn SessionStore, session_id: &str) -> AppResult<()> {
-        if !self.dirty {
-            return Ok(());
-        }
-        let snapshot = SessionSnapshot {
-            conversation: self.conversation.clone(),
+    pub fn snapshot(&self) -> SessionSnapshot {
+        SessionSnapshot {
+            conversation: self.model_history.clone(),
             context_tokens: self.context_tokens,
-        };
-        store.save_snapshot(session_id, &snapshot).await?;
-        self.dirty = false;
-        Ok(())
+            rev: self.rev,
+        }
     }
 }
 
 pub struct RunDeps {
     pub session_id: String,
+    pub run_id: String,
     pub store: Arc<dyn SessionStore>,
     pub summarizer: Arc<dyn SummarizerBackend>,
     pub event_sink: Arc<dyn EventSink>,
-    pub policy: CompactionPolicy,
     pub spec: Option<ModelSpec>,
     pub compaction_trigger: u64,
     pub cancel: tokio_util::sync::CancellationToken,
@@ -443,6 +498,7 @@ pub struct RunDeps {
 
 pub struct RunParams<'a> {
     pub session_id: &'a str,
+    pub run_id: &'a str,
     pub store: Arc<dyn SessionStore>,
     pub summarizer: Arc<dyn SummarizerBackend>,
     pub event_sink: Arc<dyn EventSink>,
@@ -463,17 +519,51 @@ fn model_spec(model: &ModelInfo) -> Option<ModelSpec> {
     Some(spec)
 }
 
-fn compaction_policy() -> CompactionPolicy {
-    let mut policy = CompactionPolicy::default();
-    policy.keep_recent = config::COMPACTION_KEEP_RECENT_TOKENS;
-    policy.summarizer.limits.summary_tokens = config::COMPACTION_SUMMARY_TOKENS;
-    policy.summarizer.limits.snippet_chars = config::COMPACTION_SNIPPET_CHARS;
-    policy.tracked = vec![
-        TrackArgument::new("view_file", "AbsolutePath", "read-files"),
-        TrackArgument::new("write_to_file", "TargetFile", "modified-files"),
-        TrackArgument::new("replace_file_content", "TargetFile", "modified-files"),
-    ];
-    policy
+fn merge_tracked_files(
+    base: FileLists,
+    previous: Option<&SummaryState>,
+    messages: &[Arc<Message>],
+) -> FileLists {
+    let mut read: BTreeSet<String> = base.read_files.into_iter().collect();
+    let mut modified: BTreeSet<String> = base.modified_files.into_iter().collect();
+    if let Some(prev) = previous {
+        read.extend(prev.read_files.iter().cloned());
+        modified.extend(prev.modified_files.iter().cloned());
+    }
+    for msg in messages {
+        let Message::Assistant(reply) = &**msg else {
+            continue;
+        };
+        for call in reply.tool_calls() {
+            let arg_key = match call.function.name.as_str() {
+                "view_file" => Some(("AbsolutePath", false)),
+                "write_to_file" | "replace_file_content" => Some(("TargetFile", true)),
+                _ => None,
+            };
+            let Some((key, is_write)) = arg_key else {
+                continue;
+            };
+            let Some(path) = call
+                .function
+                .arguments
+                .get(key)
+                .and_then(|v| v.as_str())
+                .filter(|p| !p.is_empty() && !p.contains('\n'))
+            else {
+                continue;
+            };
+            if is_write {
+                modified.insert(path.to_string());
+            } else {
+                read.insert(path.to_string());
+            }
+        }
+    }
+    read.retain(|p| !modified.contains(p));
+    FileLists {
+        read_files: read.into_iter().collect(),
+        modified_files: modified.into_iter().collect(),
+    }
 }
 
 fn request_text(history: &[Arc<Message>]) -> String {
@@ -497,71 +587,65 @@ fn request_text(history: &[Arc<Message>]) -> String {
 }
 
 pub struct ChatRun {
-    pub shared: Arc<Mutex<RunSession>>,
+    pub shared: Arc<Mutex<RunCursor>>,
     pub deps: Arc<RunDeps>,
-    user_persisted: std::sync::atomic::AtomicBool,
+    user_persisted: Mutex<bool>,
 }
 
 impl ChatRun {
     pub async fn begin(params: RunParams<'_>) -> AppResult<Self> {
         let snapshot = params.store.load_snapshot(params.session_id).await?;
-        let len = snapshot.conversation.messages().len();
-        let anchor = (snapshot.context_tokens > 0 && len > 0).then_some(Anchor {
-            tokens: snapshot.context_tokens,
-            covered: len,
-        });
-        let recorder = Arc::new(parking_lot::Mutex::new(TurnRecorder::new(
-            params.event_sink.clone(),
-        )));
+        let recorder = Arc::new(parking_lot::Mutex::new(TurnRecorder::new()));
         let deps = Arc::new(RunDeps {
             session_id: params.session_id.to_string(),
+            run_id: params.run_id.to_string(),
             store: params.store,
             summarizer: params.summarizer,
             event_sink: params.event_sink,
-            policy: compaction_policy(),
             spec: model_spec(params.model),
             compaction_trigger: config::compaction_trigger_tokens(params.model.context_window),
             cancel: params.cancel,
             recorder,
         });
-        let shared = Arc::new(Mutex::new(RunSession {
-            conversation: snapshot.conversation,
-            context_tokens: snapshot.context_tokens,
-            input_len: len,
-            synced: len,
-            anchor,
-            compactions: 0,
-            cooldown: None,
-            prompt_mirrored: false,
-            dirty: false,
-        }));
+        let shared = Arc::new(Mutex::new(RunCursor::from_snapshot(snapshot)));
         Ok(Self {
             shared,
             deps,
-            user_persisted: std::sync::atomic::AtomicBool::new(false),
+            user_persisted: Mutex::new(false),
         })
     }
 
-    pub async fn persist_user_message(&self, user_message: &Message) -> AppResult<()> {
-        if self
-            .user_persisted
-            .swap(true, std::sync::atomic::Ordering::AcqRel)
-        {
+    /// Persist the structured user history event idempotently. Only marks `user_persisted = true`
+    /// after `commit_step` acknowledges success so transient errors can be retried cleanly.
+    pub async fn persist_user_event(&self, event: &ChatEvent) -> AppResult<()> {
+        let mut persisted = self.user_persisted.lock().await;
+        if *persisted {
             return Ok(());
         }
-        if let Some(record) = session::user_history_record(user_message) {
-            self.deps
-                .store
-                .append_history(&self.deps.session_id, &[record])
-                .await?;
-        }
+        let ack = self
+            .deps
+            .store
+            .commit_step(
+                &self.deps.session_id,
+                StepCommit {
+                    idempotency_key: Some(format!("{}:user", self.deps.run_id)),
+                    events: vec![event.clone()],
+                    usage: None,
+                    context_tokens: None,
+                    appended_messages: Vec::new(),
+                    snapshot: None,
+                },
+            )
+            .await?;
+        self.shared.lock().await.rev = ack.rev;
+        *persisted = true;
         Ok(())
     }
 
     pub async fn history(&self) -> Vec<Message> {
-        let session = self.shared.lock().await;
-        session
-            .conversation
+        let cursor = self.shared.lock().await;
+        cursor
+            .model_history
             .messages()
             .iter()
             .map(|message| (**message).clone())
@@ -575,48 +659,38 @@ impl ChatRun {
         }
     }
 
-    pub async fn finish(&self, prompt: &Message, result: &RunResult) -> AppResult<()> {
-        let history_res = if result.records.is_empty() {
-            Ok(())
-        } else {
-            self.deps
-                .store
-                .append_history(&self.deps.session_id, &result.records)
-                .await
-        };
-        if let Err(ref error) = history_res {
-            tracing::error!(error = %error, "failed to persist turn history records");
-        }
-
-        let save_res = {
-            let mut session = self.shared.lock().await;
-            if let Some(messages) = &result.final_messages {
-                session.adopt(
-                    messages.iter().map(|message| Arc::new(message.clone())),
-                    messages.len(),
-                );
+    pub async fn finish(&self, prompt: &Message, mut result: RunResult) -> AppResult<()> {
+        let (commit, event_count) = {
+            let mut cursor = self.shared.lock().await;
+            if let Some(messages) = result.final_messages.take() {
+                cursor.adopt_run_messages(messages);
             }
-            if result.outcome != RunOutcome::Completed && session.synced == session.input_len {
-                session.conversation.extend([prompt.clone()]);
-                session.synced += 1;
-                session.dirty = true;
+            if result.outcome != RunOutcome::Completed
+                && cursor.canonical_synced == cursor.initial_len
+            {
+                cursor.model_history.extend([prompt.clone()]);
+                cursor.pending_messages.push(prompt.clone());
+                cursor.canonical_synced += 1;
+                cursor.dirty = true;
             }
             match &result.outcome {
                 RunOutcome::Completed => {}
                 RunOutcome::Cancelled => {
                     let partial = result.partial_text.trim();
                     if partial.is_empty() {
-                        session.conversation.halt(Halt::Stopped);
+                        cursor.model_history.halt(Halt::Stopped);
                     } else {
-                        session.conversation.extend([Message::assistant(format!(
+                        let msg = Message::assistant(format!(
                             "{partial}\n\n_Stopped before completion._"
-                        ))]);
+                        ));
+                        cursor.model_history.extend([msg.clone()]);
+                        cursor.pending_messages.push(msg);
                     }
-                    session.dirty = true;
+                    cursor.dirty = true;
                 }
                 RunOutcome::Failed(reason) => {
                     let ends_with_reply = matches!(
-                        session.conversation.messages().last().map(|m| &**m),
+                        cursor.model_history.messages().last().map(|m| &**m),
                         Some(Message::Assistant(_))
                     );
                     if !ends_with_reply {
@@ -626,147 +700,203 @@ impl ChatRun {
                         } else {
                             format!("{partial}\n\n_Run failed: {reason}_")
                         };
-                        session.conversation.extend([Message::assistant(note)]);
-                        session.dirty = true;
+                        let msg = Message::assistant(note);
+                        cursor.model_history.extend([msg.clone()]);
+                        cursor.pending_messages.push(msg);
+                        cursor.dirty = true;
                     }
                 }
             }
             if result.overflowed {
-                session.context_tokens = self.deps.compaction_trigger;
-                session.dirty = true;
+                cursor.context_tokens = self.deps.compaction_trigger;
+                cursor.dirty = true;
             }
-            session
-                .save(self.deps.store.as_ref(), &self.deps.session_id)
-                .await
+            let event_count = result.records.len();
+            let snapshot = cursor.dirty.then(|| cursor.snapshot());
+            let commit = StepCommit {
+                idempotency_key: Some(format!("{}:finish", self.deps.run_id)),
+                events: result.records,
+                usage: None,
+                context_tokens: result.overflowed.then_some(self.deps.compaction_trigger),
+                appended_messages: std::mem::take(&mut cursor.pending_messages),
+                snapshot,
+            };
+            (commit, event_count)
         };
 
-        if result.overflowed {
-            if let Err(error) = self
-                .deps
-                .store
-                .set_context_tokens(&self.deps.session_id, self.deps.compaction_trigger)
-                .await
-            {
-                tracing::error!(error = %error, "failed to update overflow context tokens");
-            }
+        if commit.events.is_empty() && commit.snapshot.is_none() && commit.context_tokens.is_none() {
+            return Ok(());
         }
 
-        history_res?;
-        save_res
+        let ack = self
+            .deps
+            .store
+            .commit_step(&self.deps.session_id, commit)
+            .await?;
+        self.deps.recorder.lock().ack_completed(event_count);
+        let mut cursor = self.shared.lock().await;
+        cursor.rev = ack.rev;
+        cursor.dirty = false;
+        Ok(())
     }
 }
 
 pub struct SessionHook {
-    shared: Arc<Mutex<RunSession>>,
+    shared: Arc<Mutex<RunCursor>>,
     deps: Arc<RunDeps>,
 }
 
 impl SessionHook {
-    async fn compact(&self, session: &mut RunSession) {
-        let deps = &self.deps;
-        let Some(spec) = deps.spec.as_ref() else {
-            session.back_off(8);
-            return;
-        };
-        let state = summary_state(&session.conversation);
-        let plan = match deps.policy.plan_summary(
-            &session.conversation,
-            &state,
-            &CompactReason::Threshold,
-            spec,
-        ) {
-            Ok(Some(plan)) => plan,
-            Ok(None) => {
-                session.back_off(6);
-                return;
-            }
-            Err(error) => {
-                tracing::warn!(error = %error, "conversation compaction could not be planned");
-                session.back_off(12);
-                return;
-            }
-        };
-
-        deps.event_sink.send(ChatEvent::notice("Compacting…"));
-        let system = plan
-            .request
+    async fn run_summary_request(&self, request: CompletionRequest) -> Option<Result<String, String>> {
+        let system = request
             .system_instructions()
             .unwrap_or_default()
             .to_string();
-        let prompt = request_text(&plan.request.chat_history);
-        let max_tokens = plan
-            .request
+        let prompt = request_text(&request.chat_history);
+        let max_tokens = request
             .max_tokens
-            .unwrap_or(config::COMPACTION_SUMMARY_TOKENS);
-        let written = tokio::select! {
+            .unwrap_or(config::COMPACTION_SUMMARY_TOKENS)
+            .min(config::COMPACTION_SUMMARY_TOKENS);
+        tokio::select! {
             biased;
-            _ = deps.cancel.cancelled() => None,
-            result = deps.summarizer.summarize(&system, &prompt, max_tokens) => Some(result),
+            _ = self.deps.cancel.cancelled() => None,
+            result = self.deps.summarizer.summarize(&system, &prompt, max_tokens) => {
+                Some(result.map_err(|e| e.to_string()))
+            }
+        }
+    }
+
+    async fn compact(&self, cursor: &mut RunCursor) {
+        let deps = &self.deps;
+        let Some(spec) = deps.spec.as_ref() else {
+            cursor.back_off(8);
+            return;
         };
+        let Some(plan) = prepare_compaction(
+            &cursor.model_history,
+            config::COMPACTION_KEEP_RECENT_TOKENS as u64,
+            false,
+        ) else {
+            cursor.back_off(6);
+            return;
+        };
+
+        deps.event_sink.send(ChatEvent::notice("Compacting…"));
+        let outcome: Option<Result<String, String>> = async {
+            let history_summary = if plan.to_summarize.is_empty() {
+                no_history(plan.previous.as_ref())
+            } else {
+                let req = match summary_request(
+                    &plan.to_summarize,
+                    (plan.previous.as_ref(), ""),
+                    spec,
+                    None,
+                ) {
+                    Ok(req) => req,
+                    Err(err) => return Some(Err(format!("compaction request invalid: {err}"))),
+                };
+                match self.run_summary_request(req).await? {
+                    Ok(text) if !text.trim().is_empty() => text.trim().to_string(),
+                    Ok(_) => return Some(Err("compaction produced an empty summary".to_string())),
+                    Err(err) => return Some(Err(err)),
+                }
+            };
+
+            if plan.turn_prefix.is_empty() {
+                return Some(Ok(history_summary));
+            }
+
+            let prefix_req = match turn_prefix_request(&plan.turn_prefix, "", spec, None) {
+                Ok(req) => req,
+                Err(err) => return Some(Err(format!("turn-prefix request invalid: {err}"))),
+            };
+            match self.run_summary_request(prefix_req).await? {
+                Ok(prefix) if !prefix.trim().is_empty() => {
+                    Some(Ok(merge_split_turn(&history_summary, prefix.trim())))
+                }
+                Ok(_) => Some(Err("turn-prefix compaction produced an empty summary".to_string())),
+                Err(err) => Some(Err(err)),
+            }
+        }
+        .await;
         deps.event_sink.send(ChatEvent::notice(String::new()));
 
-        let summary = match written {
+        let summary = match outcome {
             None => return,
-            Some(Ok(text)) if !text.trim().is_empty() => text.trim().to_string(),
-            Some(Ok(_)) => {
-                tracing::warn!("conversation compaction produced an empty summary");
-                session.back_off(6);
-                return;
-            }
+            Some(Ok(text)) => text,
             Some(Err(error)) => {
                 tracing::error!(error = %error, "conversation compaction summary failed");
-                session.back_off(6);
+                cursor.back_off(6);
                 return;
             }
         };
 
-        let mut next_state = plan.state.clone();
-        next_state.summary = summary;
-        let end = match plan.keep_from {
-            None => session.conversation.messages().len(),
-            Some(kept) => match session.conversation.index_of(kept) {
-                Some(at) => at,
-                None => {
-                    session.back_off(6);
-                    return;
-                }
-            },
+        let summarized_slice: Vec<Arc<Message>> = plan
+            .to_summarize
+            .iter()
+            .chain(plan.turn_prefix.iter())
+            .cloned()
+            .collect();
+        let files = merge_tracked_files(plan.files, plan.previous.as_ref(), &summarized_slice);
+        let next_state = SummaryState {
+            summary,
+            read_files: files.read_files,
+            modified_files: files.modified_files,
         };
-        let replaced = session::replaced_message_count(&session.conversation, end);
-        if apply_summary(&mut session.conversation, plan.keep_from, &next_state).is_none() {
-            session.back_off(6);
+        let end = plan.replaces.len();
+        let replaced = session::replaced_message_count(&cursor.model_history, end);
+        let mut next_conv = cursor.model_history.clone();
+        if apply_summary(&mut next_conv, &plan.replaces, &next_state).is_none() {
+            cursor.back_off(6);
             return;
         }
-        session.compactions += 1;
-        session.anchor = None;
-        session.cooldown = None;
-        session.synced = session.conversation.messages().len();
-        session.input_len = session.synced;
-        let tokens_after = config::PREAMBLE_TOKEN_RESERVE
-            .saturating_add(estimate_tokens(session.conversation.messages()));
-        session.context_tokens = tokens_after;
-        session.dirty = true;
-        if let Err(error) = session.save(deps.store.as_ref(), &deps.session_id).await {
-            tracing::error!(error = %error, "conversation save failed");
-        }
-        if let Err(error) = deps
-            .store
-            .set_context_tokens(&deps.session_id, tokens_after)
-            .await
-        {
-            tracing::error!(error = %error, "failed to persist context size");
-        }
 
+        let tokens_after = config::PREAMBLE_TOKEN_RESERVE
+            .saturating_add(estimate_tokens(next_conv.messages()));
+        let expected_rev = cursor.rev;
         let compaction_id = format!("c-{}", uuid::Uuid::new_v4().simple());
-        let records = deps.recorder.lock().close_for_compaction(
+        let (live, records) = deps.recorder.lock().close_for_compaction(
             compaction_id,
-            replaced,
+            replaced as u64,
             crate::util::now_ms(),
             tokens_after,
         );
-        if !records.is_empty() {
-            if let Err(error) = deps.store.append_history(&deps.session_id, &records).await {
-                tracing::error!(error = %error, "failed to persist compaction history");
+        emit_all(deps.event_sink.as_ref(), live);
+
+        let next_snapshot = SessionSnapshot {
+            conversation: next_conv.clone(),
+            context_tokens: tokens_after,
+            rev: expected_rev + 1,
+        };
+        let record_count = records.len();
+        match deps
+            .store
+            .commit_compaction(
+                &deps.session_id,
+                CompactionCommit {
+                    expected_rev,
+                    snapshot: next_snapshot,
+                    events: records,
+                    context_tokens: tokens_after,
+                },
+            )
+            .await
+        {
+            Ok(ack) => {
+                deps.recorder.lock().ack_completed(record_count);
+                cursor.model_history = next_conv;
+                cursor.compactions += 1;
+                cursor.anchor = None;
+                cursor.cooldown = None;
+                cursor.context_tokens = tokens_after;
+                cursor.rev = ack.rev;
+                cursor.dirty = false;
+                // NOTE: `cursor.canonical_synced` is intentionally NOT reset to the compacted
+                // length so Rig's linear run history never duplicates or drops subsequent turns.
+            }
+            Err(error) => {
+                tracing::error!(error = %error, "atomic compaction commit failed");
+                cursor.back_off(6);
             }
         }
     }
@@ -781,17 +911,17 @@ impl AgentHook for SessionHook {
         if self.deps.cancel.is_cancelled() {
             return CompletionCallAction::stop("cancelled");
         }
-        let mut session = self.shared.lock().await;
-        session.mirror(event.history, event.prompt);
+        let mut cursor = self.shared.lock().await;
+        cursor.mirror_completion_call(event.history, event.prompt);
 
-        let estimate = session.next_request_estimate();
-        if estimate >= self.deps.compaction_trigger && session.may_compact() {
-            self.compact(&mut session).await;
+        let estimate = cursor.next_request_estimate();
+        if estimate >= self.deps.compaction_trigger && cursor.may_compact() {
+            self.compact(&mut cursor).await;
         }
-        if session.compactions == 0 {
+        if cursor.compactions == 0 {
             return CompletionCallAction::continue_run();
         }
-        match session.conversation.messages().split_last() {
+        match cursor.model_history.messages().split_last() {
             Some((_, history)) => {
                 CompletionCallAction::patch(RequestPatch::new().history(history.iter().cloned()))
             }
@@ -805,11 +935,11 @@ impl AgentHook for SessionHook {
         event: ModelTurnFinished<'_>,
     ) -> ModelTurnAction {
         if let Some(tokens) = event.usage.context_tokens() {
-            let mut session = self.shared.lock().await;
-            let covered = session.conversation.messages().len().saturating_add(1);
-            session.anchor = Some(Anchor { tokens, covered });
-            session.context_tokens = tokens;
-            session.dirty = true;
+            let mut cursor = self.shared.lock().await;
+            let covered = cursor.model_history.messages().len().saturating_add(1);
+            cursor.anchor = Some(Anchor { tokens, covered });
+            cursor.context_tokens = tokens;
+            cursor.dirty = true;
         }
         ModelTurnAction::continue_run()
     }
@@ -818,30 +948,57 @@ impl AgentHook for SessionHook {
         let Some(messages) = event.messages else {
             return;
         };
-        let mut session = self.shared.lock().await;
-        session.adopt(messages.iter().cloned(), messages.len());
-        if let Err(error) = session
-            .save(self.deps.store.as_ref(), &self.deps.session_id)
+        let commit = {
+            let mut cursor = self.shared.lock().await;
+            cursor.adopt_run_messages(messages.iter().map(|m| (**m).clone()));
+            if !cursor.dirty {
+                return;
+            }
+            StepCommit {
+                idempotency_key: Some(format!("{}:settled:{}", self.deps.run_id, cursor.canonical_synced)),
+                events: Vec::new(),
+                usage: None,
+                context_tokens: Some(cursor.context_tokens),
+                appended_messages: std::mem::take(&mut cursor.pending_messages),
+                snapshot: Some(cursor.snapshot()),
+            }
+        };
+        match self
+            .deps
+            .store
+            .commit_step(&self.deps.session_id, commit)
             .await
         {
-            tracing::error!(error = %error, "conversation turn failed");
+            Ok(ack) => {
+                let mut cursor = self.shared.lock().await;
+                cursor.rev = ack.rev;
+                cursor.dirty = false;
+            }
+            Err(error) => {
+                tracing::error!(error = %error, "failed to persist settled conversation state");
+            }
         }
     }
 }
 
-pub async fn run_chat(agent: ChatAgent, run: &ChatRun, user_message: Message) -> RunResult {
+pub async fn run_chat(
+    agent: ChatAgent,
+    run: &ChatRun,
+    built: BuiltUserMessage,
+) -> RunResult {
     let cancel = run.deps.cancel.clone();
     let recorder = run.deps.recorder.clone();
+    let sink = run.deps.event_sink.clone();
     let store = &run.deps.store;
     let session_id = &run.deps.session_id;
 
-    if let Err(error) = run.persist_user_message(&user_message).await {
+    if let Err(error) = run.persist_user_event(&built.history_event).await {
         tracing::error!(error = %error, "failed to persist user history");
     }
 
     let history = run.history().await;
     let mut stream = agent
-        .prompt(user_message)
+        .prompt(built.message)
         .history(history)
         .add_hook(run.hook())
         .max_turns(config::DEFAULT_MAX_TURNS)
@@ -855,6 +1012,7 @@ pub async fn run_chat(agent: ChatAgent, run: &ChatRun, user_message: Message) ->
     let chunk_timeout = Duration::from_secs(config::STREAM_CHUNK_TIMEOUT_SECS);
     let tool_timeout = Duration::from_secs(config::TOOL_EXECUTION_TIMEOUT_SECS);
     let mut last_activity = tokio::time::Instant::now();
+    let mut step_index = 0u64;
 
     macro_rules! finish {
         ($outcome:expr) => {{
@@ -864,7 +1022,8 @@ pub async fn run_chat(agent: ChatAgent, run: &ChatRun, user_message: Message) ->
                 RunOutcome::Failed(reason) => Some(reason.as_str()),
                 _ => None,
             };
-            let (records, partial_text) = recorder.lock().finish(stopped, failure_message);
+            let (live, records, partial_text) = recorder.lock().finish(stopped, failure_message);
+            emit_all(sink.as_ref(), live);
             return RunResult {
                 records,
                 outcome,
@@ -910,15 +1069,16 @@ pub async fn run_chat(agent: ChatAgent, run: &ChatRun, user_message: Message) ->
         match item {
             Ok(MultiTurnStreamItem::StreamAssistantItem(item)) => {
                 if let rig::streaming::Item::Event(event) = item {
-                    match event {
+                    let live = match event {
                         rig::streaming::StreamEvent::Text { text, .. } => {
-                            recorder.lock().on_text_delta(text);
+                            recorder.lock().on_text_delta(text)
                         }
                         rig::streaming::StreamEvent::Reasoning { text, .. } => {
-                            recorder.lock().on_reasoning_delta(text);
+                            recorder.lock().on_reasoning_delta(text)
                         }
-                        _ => {}
-                    }
+                        _ => Vec::new(),
+                    };
+                    emit_all(sink.as_ref(), live);
                 }
             }
             Ok(MultiTurnStreamItem::ToolCall { tool_call }) => {
@@ -927,9 +1087,10 @@ pub async fn run_chat(agent: ChatAgent, run: &ChatRun, user_message: Message) ->
                 let call_name = tool_call.function.name.to_string();
                 pending_tools.insert(wire_id.clone());
                 let display = tool_display_info(&call_name, &arguments);
-                recorder
+                let live = recorder
                     .lock()
                     .on_tool_call(wire_id, call_name, arguments, display);
+                emit_all(sink.as_ref(), live);
             }
             Ok(MultiTurnStreamItem::ToolResult { tool_result }) => {
                 let wire_id = tool_result.call.to_string();
@@ -938,30 +1099,53 @@ pub async fn run_chat(agent: ChatAgent, run: &ChatRun, user_message: Message) ->
                     &session::render_tool_result(&tool_result.content),
                     config::MAX_VIEW_TOOL_OUTPUT_CHARS,
                 );
-                recorder
+                let live = recorder
                     .lock()
                     .on_tool_result(wire_id, tool_result.is_error, output);
+                emit_all(sink.as_ref(), live);
             }
             Ok(MultiTurnStreamItem::CompletionCall(call)) => {
-                let batch = {
+                step_index += 1;
+                let (batch, usage) = {
                     let mut rec = recorder.lock();
                     rec.reset_partial_text();
-                    rec.drain_completed()
+                    (rec.peek_completed(), TurnUsage::from_rig(&call.usage))
                 };
-                if !batch.is_empty() {
-                    if let Err(error) = store.append_history(&session_id, &batch).await {
-                        tracing::error!(error = %error, "failed to persist turn history");
-                    }
+                if let Some(turn) = usage {
+                    sink.send(TurnRecorder::usage_event(turn));
                 }
-                if let Some(turn) = TurnUsage::from_rig(&call.usage) {
-                    if let Err(error) = store.record_usage(&session_id, &turn).await {
-                        tracing::error!(error = %error, "failed to persist token usage");
+                let batch_len = batch.len();
+                let (snapshot, appended) = {
+                    let mut cursor = run.shared.lock().await;
+                    let appended = std::mem::take(&mut cursor.pending_messages);
+                    let snap = cursor.dirty.then(|| cursor.snapshot());
+                    (snap, appended)
+                };
+                if !batch.is_empty() || usage.is_some() || snapshot.is_some() {
+                    let commit = StepCommit {
+                        idempotency_key: Some(format!("{}:step:{step_index}", run.deps.run_id)),
+                        events: batch,
+                        usage,
+                        context_tokens: usage.map(|u| u.context_tokens),
+                        appended_messages: appended,
+                        snapshot,
+                    };
+                    match store.commit_step(session_id, commit).await {
+                        Ok(ack) => {
+                            recorder.lock().ack_completed(batch_len);
+                            let mut cursor = run.shared.lock().await;
+                            cursor.rev = ack.rev;
+                            cursor.dirty = false;
+                        }
+                        Err(error) => {
+                            // Keep unacknowledged completed records buffered for the next commit/finish.
+                            tracing::error!(error = %error, "atomic step commit failed; retaining batch for retry");
+                        }
                     }
-                    recorder.lock().on_usage(turn);
                 }
             }
             Ok(MultiTurnStreamItem::FinalResponse(response)) => {
-                final_messages = Some(response.messages.clone());
+                final_messages = Some(response.messages);
                 saw_final_response = true;
             }
             Ok(_) => {}
@@ -983,10 +1167,6 @@ pub async fn run_chat(agent: ChatAgent, run: &ChatRun, user_message: Message) ->
     finish!(RunOutcome::Completed)
 }
 
-pub fn is_mention_context_part(text: &str) -> bool {
-    text.starts_with(MENTION_FILE_PART_PREFIX)
-}
-
 fn mention_regex() -> &'static regex::Regex {
     static RE: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(r"(?:^|[\s(])(?:@\[(?P<bracket>[^\]]+)\](?:(?P<brange>#L\d+(?:-\d+)?))?|@(?P<plain>[^\s@,;:!?#)]+)(?:(?P<prange>#L\d+(?:-\d+)?))?)")
@@ -999,7 +1179,7 @@ pub async fn collect_mentioned_paths(
     ops: &dyn WorkspaceOps,
     prompt: &str,
 ) -> Vec<(String, Option<String>)> {
-    let candidates: Vec<(String, Option<String>)> = mention_regex()
+    let mut raw_candidates: Vec<(String, Option<String>)> = mention_regex()
         .captures_iter(prompt)
         .filter_map(|cap| {
             let (candidate, line_range) = if let Some(b) = cap.name("bracket") {
@@ -1017,38 +1197,61 @@ pub async fn collect_mentioned_paths(
         })
         .collect();
 
-    join_all(candidates.into_iter().map(|(candidate, line_range)| async move {
-        let resolved = ops.resolve_in_workspace(&candidate).ok()?;
-        let stat = ops.stat(&resolved).await.ok()?;
-        stat.is_file.then_some((resolved, line_range))
+    // Canonicalize and deduplicate BEFORE hitting stat/I/O.
+    let mut resolved_order: Vec<(String, Option<String>)> = Vec::new();
+    let mut seen_pairs: HashSet<(String, Option<String>)> = HashSet::new();
+    let mut unique_paths: Vec<String> = Vec::new();
+    let mut seen_paths: HashSet<String> = HashSet::new();
+
+    for (candidate, line_range) in raw_candidates.drain(..) {
+        if let Ok(resolved) = ops.resolve_in_workspace(&candidate) {
+            if seen_pairs.insert((resolved.clone(), line_range.clone())) {
+                resolved_order.push((resolved.clone(), line_range));
+                if seen_paths.insert(resolved.clone()) {
+                    unique_paths.push(resolved);
+                }
+            }
+        }
+        if resolved_order.len() >= MAX_MENTION_COUNT {
+            break;
+        }
+    }
+
+    let valid_paths: HashSet<String> = join_all(unique_paths.into_iter().map(|path| async move {
+        let stat = ops.stat(&path).await.ok()?;
+        stat.is_file.then_some(path)
     }))
     .await
     .into_iter()
     .flatten()
-    .collect()
+    .collect();
+
+    resolved_order
+        .into_iter()
+        .filter(|(path, _)| valid_paths.contains(path))
+        .collect()
 }
 
-enum AttachmentPart {
-    Text(String),
-    Image(String, rig::message::ImageMediaType),
-    Pdf {
-        b64: String,
-        name: String,
-        path: Option<String>,
-        is_mention: bool,
-    },
+pub struct BuiltUserMessage {
+    pub message: Message,
+    pub history_event: ChatEvent,
+    pub notes: Vec<String>,
 }
 
-fn decode_attachment_bytes(
-    bytes: Vec<u8>,
+enum DecodedAttachment {
+    ModelText(String),
+    ModelImage(String, rig::message::ImageMediaType),
+    ModelPdf(String),
+}
+
+fn decode_bytes_for_model(
+    bytes: &[u8],
     ext: &str,
     label: &str,
-    name: &str,
-    path: Option<String>,
     line_range: Option<&str>,
     is_mention: bool,
     supports_images: bool,
-) -> Result<AttachmentPart, String> {
+) -> Result<DecodedAttachment, String> {
     if bytes.len() as u64 > config::MAX_ATTACHMENT_SOURCE_BYTES {
         return Err(format!(
             "{label} is too large to attach ({} MB, limit {} MB)",
@@ -1063,66 +1266,38 @@ fn decode_attachment_bytes(
                 "{label} is an image but the selected model cannot read images"
             ));
         }
-        let (b64, media) = crate::media::encode_native_image_for_user(&bytes, ext)
+        let (b64, media) = crate::media::encode_native_image_for_user(bytes, ext)
             .map_err(|e| format!("cannot prepare image {label}: {e}"))?;
-        return Ok(AttachmentPart::Image(b64, media));
+        return Ok(DecodedAttachment::ModelImage(b64, media));
     }
 
     if crate::media::is_pdf_extension(ext) {
         if bytes.is_empty() {
             return Err(format!("{label} is empty"));
         }
-        return Ok(AttachmentPart::Pdf {
-            b64: base64::engine::general_purpose::STANDARD.encode(&bytes),
-            name: name.to_string(),
-            path,
-            is_mention,
-        });
+        return Ok(DecodedAttachment::ModelPdf(
+            base64::engine::general_purpose::STANDARD.encode(bytes),
+        ));
     }
 
-    if crate::util::looks_binary(&bytes) {
+    if crate::util::looks_binary(bytes) {
         return Err(format!(
             "{label} is a binary file and cannot be attached as text"
         ));
     }
-    let prefix = if is_mention {
-        MENTION_FILE_PART_PREFIX
-    } else {
-        FILE_PART_PREFIX
-    };
-    let raw_text = String::from_utf8_lossy(&bytes).into_owned();
 
+    let raw_text = String::from_utf8_lossy(bytes);
     let (content, label_with_range) = match line_range {
         Some(lr) => {
             let (start, end) = parse_line_range(lr);
             (window_lines(&raw_text, start, end), format!("{label}{lr}"))
         }
-        None => (raw_text, label.to_string()),
+        None => (window_lines(&raw_text, None, None), label.to_string()),
     };
-    Ok(AttachmentPart::Text(format!(
-        "{prefix}{label_with_range}>\n{content}"
+    let kind = if is_mention { "mention" } else { "file" };
+    Ok(DecodedAttachment::ModelText(format!(
+        "Attached {kind} `{label_with_range}`:\n{content}"
     )))
-}
-
-pub struct BuiltUserMessage {
-    pub message: Message,
-    pub notes: Vec<String>,
-}
-
-enum TargetSource {
-    InlineBytes(Vec<u8>),
-    WorkspacePath(String),
-}
-
-struct AttachmentTarget {
-    dedup_key: String,
-    source: TargetSource,
-    label: String,
-    name: String,
-    path: Option<String>,
-    ext: String,
-    line_range: Option<String>,
-    is_mention: bool,
 }
 
 pub async fn build_user_message(
@@ -1132,185 +1307,270 @@ pub async fn build_user_message(
     supports_images: bool,
 ) -> Result<BuiltUserMessage, String> {
     let mut notes: Vec<String> = Vec::new();
-    let mut targets: Vec<AttachmentTarget> = Vec::new();
+    let mut history_parts: Vec<HistoryUserPart> = Vec::new();
+    let mut model_text_parts: Vec<UserContent> = Vec::new();
+    let mut model_media_parts: Vec<UserContent> = Vec::new();
+    let mut successful_attachments = 0usize;
 
-    for (idx, attachment) in attachments.iter().enumerate() {
-        let inline_bytes = if let Some(ref raw) = attachment.raw_bytes {
-            Some(Ok(raw.clone()))
-        } else {
-            attachment
-                .data_base64
-                .as_deref()
-                .map(|b64| base64::engine::general_purpose::STANDARD.decode(b64))
+    let trimmed_prompt = prompt.trim();
+    if !trimmed_prompt.is_empty() {
+        model_text_parts.push(UserContent::text(prompt.to_string()));
+        history_parts.push(HistoryUserPart::Text {
+            text: prompt.to_string(),
+        });
+    }
+
+    let mut total_bytes = 0usize;
+    let mut total_count = 0usize;
+    let byte_budget = config::CLOUD_MAX_ATTACHMENT_TOTAL_BYTES;
+
+    // 1. Inline / blob-backed attachments (raw_bytes supplied by desktop or cloud blob fetch).
+    for attachment in attachments.iter().filter(|a| a.raw_bytes.is_some()) {
+        if total_count >= MAX_TOTAL_ATTACHMENT_COUNT {
+            notes.push(format!("{} skipped: attachment count limit reached", attachment.name));
+            continue;
+        }
+        let Some(bytes) = attachment.raw_bytes.as_deref() else {
+            continue;
         };
-        if let Some(result) = inline_bytes {
-            match result {
-                Ok(bytes) => {
-                    let ext = crate::util::lowercase_extension_str(&attachment.name);
-                    let opt_path = (!attachment.path.trim().is_empty())
-                        .then(|| attachment.path.clone());
-                    targets.push(AttachmentTarget {
-                        dedup_key: format!("inline:{idx}:{}", attachment.name),
-                        source: TargetSource::InlineBytes(bytes),
-                        label: attachment.name.clone(),
-                        name: attachment.name.clone(),
-                        path: opt_path,
-                        ext,
-                        line_range: None,
-                        is_mention: false,
-                    });
-                }
-                Err(e) => notes.push(format!("{} has invalid base64: {e}", attachment.name)),
+        if total_bytes.saturating_add(bytes.len()) > byte_budget {
+            notes.push(format!(
+                "{} skipped: aggregate attachment byte budget exceeded",
+                attachment.name
+            ));
+            continue;
+        }
+        total_bytes += bytes.len();
+        total_count += 1;
+
+        let ext = crate::util::lowercase_extension_str(&attachment.name);
+        let sha = attachment
+            .sha256
+            .clone()
+            .unwrap_or_else(|| sha256_hex(bytes));
+        let blob_id = attachment.blob_id.clone().unwrap_or_else(|| sha.clone());
+        let mime = attachment.mime_type.clone().unwrap_or_else(|| {
+            if crate::media::is_pdf_extension(&ext) {
+                "application/pdf".to_string()
+            } else if crate::media::is_raster_extension(&ext) {
+                format!("image/{ext}")
+            } else {
+                "application/octet-stream".to_string()
             }
+        });
+        let size_bytes = attachment.size_bytes.unwrap_or(bytes.len() as u64);
+
+        match decode_bytes_for_model(bytes, &ext, &attachment.name, None, false, supports_images) {
+            Ok(DecodedAttachment::ModelText(text)) => {
+                model_text_parts.push(UserContent::text(text));
+                history_parts.push(HistoryUserPart::Document {
+                    blob_id,
+                    sha256: sha,
+                    mime_type: mime,
+                    size_bytes,
+                    name: attachment.name.clone(),
+                    path: (!attachment.path.trim().is_empty()).then(|| attachment.path.clone()),
+                });
+                successful_attachments += 1;
+            }
+            Ok(DecodedAttachment::ModelImage(b64, media)) => {
+                model_media_parts.push(UserContent::image_base64(
+                    b64,
+                    Some(media),
+                    Some(ImageDetail::Auto),
+                ));
+                history_parts.push(HistoryUserPart::Image {
+                    blob_id,
+                    sha256: sha,
+                    mime_type: mime,
+                    size_bytes,
+                    width: attachment.width,
+                    height: attachment.height,
+                    name: attachment.name.clone(),
+                });
+                successful_attachments += 1;
+            }
+            Ok(DecodedAttachment::ModelPdf(b64)) => {
+                model_media_parts.push(UserContent::document_base64(
+                    b64,
+                    Some(rig::message::DocumentMediaType::PDF),
+                ));
+                history_parts.push(HistoryUserPart::Document {
+                    blob_id,
+                    sha256: sha,
+                    mime_type: "application/pdf".to_string(),
+                    size_bytes,
+                    name: attachment.name.clone(),
+                    path: (!attachment.path.trim().is_empty()).then(|| attachment.path.clone()),
+                });
+                successful_attachments += 1;
+            }
+            Err(err) => notes.push(err),
         }
     }
 
-    let workspace_targets = join_all(
-        attachments
-            .iter()
-            .filter(|attachment| attachment.raw_bytes.is_none() && attachment.data_base64.is_none())
-            .map(|attachment| async move {
-                let name = attachment.name.clone();
-                let resolved = match ops.resolve_in_workspace(&attachment.path) {
-                    Ok(path) => path,
-                    Err(error) => return Err(format!("{name} could not be attached: {error}")),
-                };
-                match ops.stat(&resolved).await {
-                    Ok(stat) if stat.is_file => {
-                        let label = ops.display_relative(&resolved);
-                        let ext = crate::util::lowercase_extension_str(&resolved);
-                        Ok(AttachmentTarget {
-                            dedup_key: resolved.clone(),
-                            source: TargetSource::WorkspacePath(resolved),
-                            label: label.clone(),
-                            name,
-                            path: Some(label),
-                            ext,
-                            line_range: None,
-                            is_mention: false,
-                        })
-                    }
-                    Ok(_) => Err(format!("{name} could not be attached: not a file")),
-                    Err(error) => Err(format!("{name} could not be attached: {error}")),
-                }
-            }),
-    )
-    .await;
-    for result in workspace_targets {
-        match result {
-            Ok(target) => targets.push(target),
-            Err(note) => notes.push(note),
+    // 2. Group workspace attachments + @mentions by canonical resolved path so each file is read ONCE.
+    struct WorkspaceRef {
+        name: String,
+        line_range: Option<String>,
+        is_mention: bool,
+        blob_id: Option<String>,
+    }
+
+    let mut grouped: BTreeMap<String, Vec<WorkspaceRef>> = BTreeMap::new();
+    for attachment in attachments.iter().filter(|a| a.raw_bytes.is_none()) {
+        match ops.resolve_in_workspace(&attachment.path) {
+            Ok(resolved) => {
+                grouped.entry(resolved).or_default().push(WorkspaceRef {
+                    name: attachment.name.clone(),
+                    line_range: None,
+                    is_mention: false,
+                    blob_id: attachment.blob_id.clone(),
+                });
+            }
+            Err(error) => notes.push(format!("{} could not be attached: {error}", attachment.name)),
         }
     }
 
     for (resolved, line_range) in collect_mentioned_paths(ops, prompt).await {
         let label = ops.display_relative(&resolved);
-        let ext = crate::util::lowercase_extension_str(&resolved);
-        targets.push(AttachmentTarget {
-            dedup_key: resolved.clone(),
-            source: TargetSource::WorkspacePath(resolved),
+        grouped.entry(resolved).or_default().push(WorkspaceRef {
             name: crate::util::basename(&label),
-            path: Some(label.clone()),
-            label,
-            ext,
             line_range,
             is_mention: true,
+            blob_id: None,
         });
     }
 
-    let mut seen: HashSet<(String, Option<String>)> = HashSet::new();
-    targets.retain(|target| seen.insert((target.dedup_key.clone(), target.line_range.clone())));
+    // Stat all unique workspace files first and enforce aggregate byte budget BEFORE reading.
+    let mut to_read: Vec<(String, Vec<WorkspaceRef>, u64)> = Vec::new();
+    for (resolved, refs) in grouped {
+        if total_count >= MAX_TOTAL_ATTACHMENT_COUNT {
+            notes.push(format!(
+                "{} skipped: attachment count limit reached",
+                ops.display_relative(&resolved)
+            ));
+            continue;
+        }
+        match ops.stat(&resolved).await {
+            Ok(stat) if stat.is_file => {
+                if stat.size > config::MAX_ATTACHMENT_SOURCE_BYTES {
+                    notes.push(format!(
+                        "{} is too large to attach ({} MB, limit {} MB)",
+                        ops.display_relative(&resolved),
+                        stat.size / (1024 * 1024),
+                        config::MAX_ATTACHMENT_SOURCE_BYTES / (1024 * 1024)
+                    ));
+                    continue;
+                }
+                if total_bytes.saturating_add(stat.size as usize) > byte_budget {
+                    notes.push(format!(
+                        "{} skipped: aggregate attachment byte budget exceeded",
+                        ops.display_relative(&resolved)
+                    ));
+                    continue;
+                }
+                total_bytes += stat.size as usize;
+                total_count += 1;
+                to_read.push((resolved, refs, stat.size));
+            }
+            Ok(_) => notes.push(format!(
+                "{} could not be attached: not a file",
+                ops.display_relative(&resolved)
+            )),
+            Err(error) => notes.push(format!(
+                "{} could not be attached: {error}",
+                ops.display_relative(&resolved)
+            )),
+        }
+    }
 
-    let prepared = join_all(targets.into_iter().map(|target| async move {
-        let label = target.label;
-        let error_label = label.clone();
-        let bytes_res = match target.source {
-            TargetSource::InlineBytes(bytes) => Ok(bytes),
-            TargetSource::WorkspacePath(path) => ops
-                .read_bytes(&path, Some(config::MAX_ATTACHMENT_SOURCE_BYTES))
-                .await
-                .map_err(|e| format!("cannot read attachment {error_label}: {e}")),
-        };
-        (
-            label,
-            target.name,
-            target.path,
-            target.ext,
-            target.line_range,
-            target.is_mention,
-            bytes_res,
-        )
+    // Read each unique workspace file once in parallel.
+    let read_results = join_all(to_read.into_iter().map(|(resolved, refs, _size)| async move {
+        let label = ops.display_relative(&resolved);
+        let bytes_res = ops
+            .read_bytes(&resolved, Some(config::MAX_ATTACHMENT_SOURCE_BYTES))
+            .await
+            .map_err(|e| format!("cannot read attachment {label}: {e}"));
+        (resolved, label, refs, bytes_res)
     }))
     .await;
 
-    let loaded = tokio::task::spawn_blocking(move || {
-        prepared
-            .into_iter()
-            .map(|(label, name, path, ext, range, is_mention, bytes_res)| {
-                let result = match bytes_res {
-                    Ok(bytes) => decode_attachment_bytes(
-                        bytes,
-                        &ext,
-                        &label,
-                        &name,
-                        path,
-                        range.as_deref(),
-                        is_mention,
-                        supports_images,
-                    ),
-                    Err(err) => Err(err),
-                };
-                (label, result)
-            })
-            .collect::<Vec<_>>()
-    })
-    .await
-    .map_err(|e| format!("failed to load attachments: {e}"))?;
+    for (_resolved, label, refs, bytes_res) in read_results {
+        let bytes = match bytes_res {
+            Ok(b) => b,
+            Err(err) => {
+                notes.push(err);
+                continue;
+            }
+        };
+        let ext = crate::util::lowercase_extension_str(&label);
+        let sha = sha256_hex(&bytes);
+        let size_bytes = bytes.len() as u64;
 
-    let mut parts: Vec<UserContent> = Vec::new();
-    if !prompt.trim().is_empty() {
-        parts.push(UserContent::text(prompt.to_string()));
-    }
-    let mut media_parts: Vec<UserContent> = Vec::new();
-    let mut successful_attachments = 0usize;
-    for (_, result) in loaded {
-        match result {
-            Ok(AttachmentPart::Text(text)) => {
-                parts.push(UserContent::text(text));
-                successful_attachments += 1;
-            }
-            Ok(AttachmentPart::Image(b64, media)) => {
-                media_parts.push(UserContent::image_base64(
-                    b64,
-                    Some(media),
-                    Some(ImageDetail::Auto),
-                ));
-                successful_attachments += 1;
-            }
-            Ok(AttachmentPart::Pdf {
-                b64,
-                name,
-                path,
-                is_mention,
-            }) => {
-                let mut part =
-                    UserContent::document_base64(b64, Some(rig::message::DocumentMediaType::PDF));
-                if let UserContent::Document(ref mut doc) = part {
-                    doc.additional_params = Some(json!({
-                        "name": name,
-                        "path": path,
-                        "isMention": is_mention,
-                    }));
+        for r in refs {
+            match decode_bytes_for_model(
+                &bytes,
+                &ext,
+                &label,
+                r.line_range.as_deref(),
+                r.is_mention,
+                supports_images,
+            ) {
+                Ok(DecodedAttachment::ModelText(text)) => {
+                    model_text_parts.push(UserContent::text(text));
+                    history_parts.push(HistoryUserPart::WorkspaceFile {
+                        path: label.clone(),
+                        name: r.name,
+                        line_range: r.line_range,
+                        is_mention: r.is_mention,
+                    });
+                    successful_attachments += 1;
                 }
-                media_parts.push(part);
-                successful_attachments += 1;
+                Ok(DecodedAttachment::ModelImage(b64, media)) => {
+                    model_media_parts.push(UserContent::image_base64(
+                        b64,
+                        Some(media),
+                        Some(ImageDetail::Auto),
+                    ));
+                    if !r.is_mention {
+                        history_parts.push(HistoryUserPart::Image {
+                            blob_id: r.blob_id.unwrap_or_else(|| sha.clone()),
+                            sha256: sha.clone(),
+                            mime_type: format!("image/{ext}"),
+                            size_bytes,
+                            width: None,
+                            height: None,
+                            name: r.name,
+                        });
+                    }
+                    successful_attachments += 1;
+                }
+                Ok(DecodedAttachment::ModelPdf(b64)) => {
+                    model_media_parts.push(UserContent::document_base64(
+                        b64,
+                        Some(rig::message::DocumentMediaType::PDF),
+                    ));
+                    if !r.is_mention {
+                        history_parts.push(HistoryUserPart::Document {
+                            blob_id: r.blob_id.unwrap_or_else(|| sha.clone()),
+                            sha256: sha.clone(),
+                            mime_type: "application/pdf".to_string(),
+                            size_bytes,
+                            name: r.name,
+                            path: Some(label.clone()),
+                        });
+                    }
+                    successful_attachments += 1;
+                }
+                Err(err) => notes.push(err),
             }
-            Err(error) => notes.push(error),
         }
     }
-    parts.extend(media_parts);
 
-    if prompt.trim().is_empty() && successful_attachments == 0 {
+    model_text_parts.extend(model_media_parts);
+
+    if trimmed_prompt.is_empty() && successful_attachments == 0 {
         let reason = if notes.is_empty() {
             "no prompt or attachments provided".to_string()
         } else {
@@ -1320,14 +1580,18 @@ pub async fn build_user_message(
     }
 
     if !notes.is_empty() {
-        parts.push(UserContent::text(format!(
-            "{NOTE_PART_PREFIX}Some attachments were not included: {}</note>",
-            notes.join("; ")
-        )));
+        let note_text = format!("Some attachments were not included: {}", notes.join("; "));
+        model_text_parts.push(UserContent::text(note_text.clone()));
+        history_parts.push(HistoryUserPart::Note { text: note_text });
     }
 
     Ok(BuiltUserMessage {
-        message: Message::User { content: parts },
+        message: Message::User {
+            content: model_text_parts,
+        },
+        history_event: ChatEvent::User {
+            content: history_parts,
+        },
         notes,
     })
 }

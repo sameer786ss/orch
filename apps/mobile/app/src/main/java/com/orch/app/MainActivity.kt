@@ -105,6 +105,7 @@ private fun AppRoot(
 
     UpdateDialog(
         state = update,
+        onDownload = updates::startDownload,
         onRestart = updates::install,
         onRetry = updates::retry,
         onLater = updates::later

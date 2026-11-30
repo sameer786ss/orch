@@ -22,17 +22,29 @@ function sameLayout(a: Layout, b: Layout): boolean {
 
 function useFileWrittenEvents() {
   const fileWritten = useArtifactsStore((s) => s.fileWritten);
+  const bumpTreeVersion = useArtifactsStore((s) => s.bumpTreeVersion);
   useEffect(() => {
     let disposed = false;
-    let unlisten: (() => void) | undefined;
-    void listen<{ path?: string }>("file-written", (event) => {
-      if (event.payload?.path) fileWritten(event.payload.path);
-    }).then((fn) => (disposed ? fn() : (unlisten = fn)));
+    const unlisteners: (() => void)[] = [];
+    void Promise.all([
+      listen<{ path?: string }>("file-written", (event) => {
+        if (event.payload?.path) fileWritten(event.payload.path);
+      }),
+      listen("workspace-files-changed", () => {
+        bumpTreeVersion();
+      }),
+    ]).then((fns) => {
+      if (disposed) {
+        for (const fn of fns) fn();
+      } else {
+        unlisteners.push(...fns);
+      }
+    });
     return () => {
       disposed = true;
-      unlisten?.();
+      for (const fn of unlisteners) fn();
     };
-  }, [fileWritten]);
+  }, [fileWritten, bumpTreeVersion]);
 }
 
 export function Workspace() {

@@ -13,47 +13,52 @@ const ACCOUNT_NOT_FOUND_CODE: &str = "ActionExecute_ConnectedAccountNotFound";
 
 #[derive(Debug, Clone)]
 pub struct ToolSpec {
-    pub slug: String,
-    pub description: String,
-    pub version: String,
-    pub parameters: Value,
+    pub slug: Arc<str>,
+    pub description: Arc<str>,
+    pub version: Arc<str>,
+    pub parameters: Arc<Value>,
     pub annotations: ToolAnnotations,
 }
 
 impl ToolSpec {
     pub fn from_wire(wire: ToolWire) -> Result<Self, String> {
         Ok(Self {
-            parameters: trim_parameters(wire.input_parameters)?,
+            parameters: Arc::new(trim_parameters(wire.input_parameters)?),
             annotations: annotations_from_tags(&wire.tags),
-            slug: wire.slug,
-            description: wire.description,
-            version: wire.version,
+            slug: wire.slug.into(),
+            description: wire.description.into(),
+            version: wire.version.into(),
         })
     }
 
-    pub fn into_tool(self, client: Arc<dyn ComposioTransport>) -> AppResult<DynamicTool> {
-        let name = ToolName::new(self.slug.clone())
+    pub fn to_tool(self: &Arc<Self>, client: Arc<dyn ComposioTransport>) -> AppResult<DynamicTool> {
+        let name = ToolName::new(self.slug.to_string())
             .map_err(|_| AppError::Connector("a connector tool has an empty name".to_string()))?;
-        let slug: Arc<str> = self.slug.into();
-        let version: Arc<str> = self.version.into();
-        let tool = DynamicTool::new(name, self.description, self.parameters, move |arguments| {
-            let client = client.clone();
-            let slug = slug.clone();
-            let version = version.clone();
-            Box::pin(async move {
-                let outcome = client
-                    .execute(&slug, &version, arguments)
-                    .await
-                    .map_err(execution_error)?;
-                if !outcome.successful {
-                    return Err(ToolExecutionError::provider(outcome.error.unwrap_or_else(|| {
-                        "the connector action failed without an error message".to_string()
-                    })));
-                }
-                Ok(ToolOutput::json(outcome.data))
-            })
-        });
-        Ok(tool.with_annotations(self.annotations))
+        let slug = self.slug.clone();
+        let version = self.version.clone();
+        let tool = DynamicTool::new(
+            name,
+            self.description.to_string(),
+            (*self.parameters).clone(),
+            move |arguments| {
+                let client = client.clone();
+                let slug = slug.clone();
+                let version = version.clone();
+                Box::pin(async move {
+                    let outcome = client
+                        .execute(&slug, &version, arguments)
+                        .await
+                        .map_err(execution_error)?;
+                    if !outcome.successful {
+                        return Err(ToolExecutionError::provider(outcome.error.unwrap_or_else(
+                            || "the connector action failed without an error message".to_string(),
+                        )));
+                    }
+                    Ok(ToolOutput::json(outcome.data))
+                })
+            },
+        );
+        Ok(tool.with_annotations(self.annotations.clone()))
     }
 }
 

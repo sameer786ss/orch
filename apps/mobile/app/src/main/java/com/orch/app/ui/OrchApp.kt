@@ -117,6 +117,9 @@ fun OrchApp(
                     activeProjectId = workspace.activeProjectId,
                     deletingProjectId = workspace.deletingProjectId,
                     sessions = workspace.sessions,
+                    hasMoreSessions = workspace.sessionsNextCursor != null,
+                    loadingMoreSessions = workspace.loadingMoreSessions,
+                    onLoadMoreSessions = vm::loadMoreSessions,
                     loadFailed = workspace.sessionsFailed,
                     onRetry = {
                         vm.refreshProjects()
@@ -195,6 +198,7 @@ fun OrchApp(
                     onOpenFile = vm::openFile,
                     onLoadEarlier = vm::loadEarlier,
                     onRetryLoad = { vm.openSession(chat.sessionId, force = true) },
+                    loadBlob = vm::loadBlobFile,
                     transcribe = vm::transcribe
                 )
             }
@@ -296,11 +300,14 @@ private fun NewProjectSheetHost(
         connectingGithub = github.connecting,
         repos = github.repos,
         reposLoading = github.reposLoading,
+        reposHasMore = github.reposNextCursor != null,
+        reposLoadingMore = github.reposLoadingMore,
         reposError = github.reposError,
         projectBusy = github.projectBusy,
         projectError = github.projectError,
         onConnectGithub = onConnectGithub,
         onLoadRepos = vm::loadGithubRepos,
+        onLoadMoreRepos = vm::loadMoreGithubRepos,
         onOpenRepo = { repoUrl ->
             vm.openGithubProject(repoUrl, onDismiss)
         },

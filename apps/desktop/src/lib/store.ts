@@ -8,6 +8,7 @@ import { useArtifactsStore } from "./artifacts";
 import { useConnectorsStore } from "./connectors";
 import { useGithubStore } from "./github";
 import type {
+  ActiveTurnView,
   AttachmentRef,
   AttachmentView,
   BootstrapResponse,
@@ -16,7 +17,7 @@ import type {
   ClientLimits,
   MessageItem,
   ModelInfo,
-  SessionStateView,
+  SessionPatch,
   SessionSummary,
   UserEvent,
 } from "./api";
@@ -27,7 +28,7 @@ export type ToolCallItem = Extract<MessageItem, { type: "toolCall" }>;
 export type WorkRunItem = Extract<MessageItem, { type: "work" }>;
 export type TextItem = Extract<MessageItem, { type: "text" }>;
 export type CompactedItem = Extract<MessageItem, { type: "compacted" }>;
-export type { MessageItem, ChatMessage };
+export type { MessageItem, ChatMessage, ActiveTurnView };
 
 interface TokenUsage {
   contextTokens: number;
@@ -38,6 +39,7 @@ interface TokenUsage {
 }
 
 const ZERO_USAGE: TokenUsage = { contextTokens: 0 };
+const SESSIONS_PAGE_SIZE = 50;
 
 function usageFrom(session: SessionSummary): TokenUsage {
   return {
@@ -52,6 +54,8 @@ function usageFrom(session: SessionSummary): TokenUsage {
 function showSession(s: ChatState, id: string, tokens: TokenUsage) {
   s.currentSessionId = id;
   s.messages = [];
+  s.optimisticUser = null;
+  s.activeTurn = null;
   s.hasMoreMessages = false;
   s.lastSeq = 0;
   s.loadingEarlierMessages = false;
@@ -59,20 +63,106 @@ function showSession(s: ChatState, id: string, tokens: TokenUsage) {
   s.error = null;
 }
 
-function applySessionView(s: ChatState, sessionId: string, snap: SessionStateView) {
+function applySessionPatch(s: ChatState, sessionId: string, patch: SessionPatch) {
+  if (patch.type === "fileInvalidated") {
+    return;
+  }
   if (s.currentSessionId !== sessionId) return;
-  s.messages = snap.messages;
-  s.hasMoreMessages = snap.hasMore;
-  s.lastSeq = snap.lastSeq;
-  s.streaming = snap.streaming;
-  if (snap.usage) s.sessionTokens = snap.usage;
+
+  switch (patch.type) {
+    case "sessionReset":
+      s.messages = patch.messages;
+      s.optimisticUser = null;
+      s.activeTurn = patch.activeTurn ?? null;
+      s.hasMoreMessages = patch.hasMore;
+      s.lastSeq = patch.lastSeq;
+      s.streaming = Boolean(patch.activeTurn);
+      if (patch.usage) s.sessionTokens = patch.usage;
+      break;
+    case "historyPrepended":
+      if (patch.messages.length > 0) {
+        s.messages = [...patch.messages, ...s.messages];
+      }
+      s.hasMoreMessages = patch.hasMore;
+      break;
+    case "optimisticUserSet":
+      s.optimisticUser = patch.message ?? null;
+      break;
+    case "activeTurnUpdated":
+      s.activeTurn = patch.turn;
+      s.streaming = true;
+      if (patch.turn.usage) s.sessionTokens = patch.turn.usage;
+      break;
+    case "activeTextAppended": {
+      const turn = s.activeTurn;
+      if (!turn || turn.runId !== patch.runId) break;
+      turn.rev = patch.rev;
+      const items = turn.message.items;
+      const target = items.find((item) => item.id === patch.itemId);
+      if (target && (target.type === "text" || target.type === "reasoning")) {
+        target.text += patch.delta;
+      } else if (patch.isReasoning) {
+        items.push({
+          type: "reasoning",
+          id: patch.itemId,
+          text: patch.delta,
+          active: true,
+          durationSeconds: null,
+        });
+      } else {
+        items.push({
+          type: "text",
+          id: patch.itemId,
+          text: patch.delta,
+          active: true,
+        });
+      }
+      break;
+    }
+    case "turnCommitted":
+      if (patch.messages.length > 0) {
+        s.messages.push(...patch.messages);
+      }
+      s.optimisticUser = null;
+      s.lastSeq = Math.max(s.lastSeq, patch.lastSeq);
+      if (patch.usage) s.sessionTokens = patch.usage;
+      if (!patch.stillStreaming) {
+        s.activeTurn = null;
+      }
+      s.streaming = patch.stillStreaming;
+      break;
+    case "sessionError":
+      s.error = patch.message;
+      if (s.activeTurn) {
+        s.activeTurn.message.error = patch.message;
+      }
+      break;
+  }
+}
+
+function dispatchSessionPatch(
+  set: (fn: (s: ChatState) => void) => void,
+  sessionId: string,
+  patch: SessionPatch
+) {
+  if (patch.type === "fileInvalidated") {
+    useArtifactsStore.getState().fileWritten(patch.path);
+    return;
+  }
+  set((s) => {
+    applySessionPatch(s, sessionId, patch);
+  });
 }
 
 interface ChatState {
   connectorSelections: Record<string, string[]>;
   sessions: SessionSummary[];
+  sessionsNextCursor: string | null;
+  loadingMoreSessions: boolean;
   currentSessionId: string;
   messages: ChatMessage[];
+  optimisticUser: ChatMessage | null;
+  activeTurn: ActiveTurnView | null;
   hasMoreMessages: boolean;
   lastSeq: number;
   loadingEarlierMessages: boolean;
@@ -96,10 +186,12 @@ interface ChatActions {
   newChat: () => void;
   selectSession: (id: string) => Promise<void>;
   loadEarlierMessages: () => Promise<void>;
+  loadMoreSessions: () => Promise<void>;
   deleteSession: (id: string) => Promise<void>;
   send: (prompt: string, attachments: AttachmentRef[]) => Promise<boolean>;
   followCloudSession: (id: string) => Promise<void>;
   handleCloudEvent: (event: Extract<UserEvent, { type: "sessionChanged" | "sessionDeleted" }>) => void;
+  handleResyncRequired: () => Promise<void>;
   cancel: () => void;
   toggleConnector: (id: string) => void;
   pruneConnectors: (connectedIds: string[]) => void;
@@ -121,8 +213,12 @@ export function selectActiveConnectors(state: ChatState): string[] {
 const INITIAL_STATE: ChatState = {
   connectorSelections: {},
   sessions: [],
+  sessionsNextCursor: null,
+  loadingMoreSessions: false,
   currentSessionId: newId(),
   messages: [],
+  optimisticUser: null,
+  activeTurn: null,
   hasMoreMessages: false,
   lastSeq: 0,
   loadingEarlierMessages: false,
@@ -210,8 +306,11 @@ export const useChatStore = create(
       try {
         const wsPath = useWorkspaceStore.getState().current?.path ?? null;
         const needBoot = get().models.length === 0 || get().limits === null;
-        const [sessions, boot, savedModel, savedEffort] = await Promise.all([
-          wsPath ? api.listSessionsForWorkspace(wsPath).catch(() => [] as SessionSummary[]) : Promise.resolve([] as SessionSummary[]),
+        const emptyPage: api.SessionPageResponse = { items: [], nextCursor: null };
+        const [sessionPage, boot, savedModel, savedEffort] = await Promise.all([
+          wsPath
+            ? api.listSessionsForWorkspace(wsPath, SESSIONS_PAGE_SIZE).catch(() => emptyPage)
+            : Promise.resolve(emptyPage),
           needBoot ? api.getBootstrap() : Promise.resolve(null),
           api.getUserPref("selectedModel").catch(() => null),
           api.getUserPref("thinkingEffort").catch(() => null),
@@ -220,7 +319,8 @@ export const useChatStore = create(
         set((s) => {
           const models = boot ? boot.models : s.models;
           const selectedModel = pickModel(models, savedModel ?? s.selectedModel?.id);
-          s.sessions = sessions;
+          s.sessions = sessionPage.items;
+          s.sessionsNextCursor = sessionPage.nextCursor ?? null;
           s.models = models;
           if (boot) {
             s.limits = boot.limits;
@@ -231,7 +331,9 @@ export const useChatStore = create(
         });
         await bindListeners();
         if (epoch !== initEpoch) return;
-        set((s) => { s.initialized = true; });
+        set((s) => {
+          s.initialized = true;
+        });
         if (!get().budget) void get().refreshBudget();
       } catch (e) {
         if (epoch === initEpoch) {
@@ -252,9 +354,14 @@ export const useChatStore = create(
       const wsPath = useWorkspaceStore.getState().current?.path ?? null;
       const freshId = newId();
       useArtifactsStore.getState().dropWorkspaceTabs();
-      const sessions = wsPath ? await api.listSessionsForWorkspace(wsPath).catch(() => [] as SessionSummary[]) : [];
+      const emptyPage: api.SessionPageResponse = { items: [], nextCursor: null };
+      const page = wsPath
+        ? await api.listSessionsForWorkspace(wsPath, SESSIONS_PAGE_SIZE).catch(() => emptyPage)
+        : emptyPage;
       set((s) => {
-        s.sessions = sessions;
+        s.sessions = page.items;
+        s.sessionsNextCursor = page.nextCursor ?? null;
+        s.loadingMoreSessions = false;
         showSession(s, freshId, ZERO_USAGE);
         s.streaming = false;
         s.streamingSessionId = null;
@@ -268,28 +375,36 @@ export const useChatStore = create(
       initEpoch += 1;
       isInitializing = false;
       unbindListeners();
-      set((s) => { Object.assign(s, INITIAL_STATE, { currentSessionId: newId() }); });
+      set((s) => {
+        Object.assign(s, INITIAL_STATE, { currentSessionId: newId() });
+      });
     },
 
     newChat: () => {
       if (get().streaming) return;
       const freshId = newId();
       void api.resetSession().catch(() => undefined);
-      set((s) => { showSession(s, freshId, ZERO_USAGE); });
+      set((s) => {
+        showSession(s, freshId, ZERO_USAGE);
+      });
     },
 
     selectSession: async (id) => {
       if (get().streaming || get().currentSessionId === id) return;
       const target = get().sessions.find((s) => s.id === id);
-      set((s) => { showSession(s, id, target ? usageFrom(target) : ZERO_USAGE); });
+      set((s) => {
+        showSession(s, id, target ? usageFrom(target) : ZERO_USAGE);
+      });
       try {
-        const snap = await api.loadSession(id, 50);
-        set((s) => { applySessionView(s, id, snap); });
+        const patch = await api.loadSession(id, 50);
+        dispatchSessionPatch(set, id, patch);
         if (get().sessions.find((sess) => sess.id === id)?.running) {
           void get().followCloudSession(id);
         }
       } catch (e) {
-        set((s) => { if (s.currentSessionId === id) s.error = api.errorMessage(e); });
+        set((s) => {
+          if (s.currentSessionId === id) s.error = api.errorMessage(e);
+        });
       }
     },
 
@@ -297,13 +412,15 @@ export const useChatStore = create(
       const state = get();
       if (!state.hasMoreMessages || state.loadingEarlierMessages) return;
       const id = state.currentSessionId;
-      set((s) => { s.loadingEarlierMessages = true; });
+      set((s) => {
+        s.loadingEarlierMessages = true;
+      });
       try {
-        const snap = await api.loadEarlierSession(id, 50);
+        const patch = await api.loadEarlierSession(id, 50);
         set((s) => {
           if (s.currentSessionId !== id) return;
           s.loadingEarlierMessages = false;
-          applySessionView(s, id, snap);
+          applySessionPatch(s, id, patch);
         });
       } catch (e) {
         set((s) => {
@@ -315,14 +432,43 @@ export const useChatStore = create(
       }
     },
 
+    loadMoreSessions: async () => {
+      const { sessionsNextCursor, loadingMoreSessions } = get();
+      const wsPath = useWorkspaceStore.getState().current?.path ?? null;
+      if (!wsPath || !sessionsNextCursor || loadingMoreSessions) return;
+      set((s) => {
+        s.loadingMoreSessions = true;
+      });
+      try {
+        const page = await api.listSessionsForWorkspace(wsPath, SESSIONS_PAGE_SIZE, sessionsNextCursor);
+        if (useWorkspaceStore.getState().current?.path !== wsPath) return;
+        set((s) => {
+          const seen = new Set(s.sessions.map((item) => item.id));
+          for (const item of page.items) {
+            if (!seen.has(item.id)) s.sessions.push(item);
+          }
+          s.sessionsNextCursor = page.nextCursor ?? null;
+          s.loadingMoreSessions = false;
+        });
+      } catch {
+        set((s) => {
+          s.loadingMoreSessions = false;
+        });
+      }
+    },
+
     deleteSession: async (id) => {
       if (get().streaming && (get().streamingSessionId === id || get().currentSessionId === id)) {
-        try { await api.cancelChat(id); } catch {}
+        try {
+          await api.cancelChat(id);
+        } catch {}
       }
       try {
         await api.clearSession(id);
       } catch (e) {
-        set((s) => { s.error = api.errorMessage(e); });
+        set((s) => {
+          s.error = api.errorMessage(e);
+        });
         return;
       }
       const isCurrent = get().currentSessionId === id;
@@ -344,7 +490,9 @@ export const useChatStore = create(
       if (streaming) return false;
       if (!text && attachments.length === 0) return false;
       if (!selectedModel) {
-        set((s) => { s.error = "Select a model before sending a message"; });
+        set((s) => {
+          s.error = "Select a model before sending a message";
+        });
         return false;
       }
       const sessionId = currentSessionId;
@@ -363,9 +511,9 @@ export const useChatStore = create(
           attachments,
           connectorSelections[sessionId] ?? [],
           get().thinkingEffort,
-          (snap) => {
+          (patch) => {
             received = true;
-            set((s) => { applySessionView(s, sessionId, snap); });
+            dispatchSessionPatch(set, sessionId, patch);
           }
         );
         void get().refreshBudget();
@@ -379,7 +527,10 @@ export const useChatStore = create(
       } finally {
         set((s) => {
           if (s.streamingSessionId === sessionId) s.streamingSessionId = null;
-          if (s.currentSessionId === sessionId) s.streaming = false;
+          if (s.currentSessionId === sessionId) {
+            s.streaming = false;
+            if (s.activeTurn) s.activeTurn.message.streaming = false;
+          }
         });
       }
     },
@@ -393,8 +544,8 @@ export const useChatStore = create(
         s.streamingSessionId = id;
       });
       try {
-        await api.streamCloudSession(id, (snap) => {
-          set((s) => { applySessionView(s, id, snap); });
+        await api.streamCloudSession(id, (patch) => {
+          dispatchSessionPatch(set, id, patch);
         });
         void get().refreshBudget();
       } catch (e) {
@@ -405,7 +556,10 @@ export const useChatStore = create(
       } finally {
         set((s) => {
           if (s.streamingSessionId === id) s.streamingSessionId = null;
-          if (s.currentSessionId === id) s.streaming = false;
+          if (s.currentSessionId === id) {
+            s.streaming = false;
+            if (s.activeTurn) s.activeTurn.message.streaming = false;
+          }
         });
       }
     },
@@ -431,6 +585,24 @@ export const useChatStore = create(
       if (event.sessionId !== state.currentSessionId || state.streaming) return;
       if (event.running || event.lastSeq > state.lastSeq) {
         void state.followCloudSession(event.sessionId);
+      }
+    },
+
+    handleResyncRequired: async () => {
+      await Promise.allSettled([get().refreshSessions(), get().refreshBudget()]);
+      const ws = useWorkspaceStore.getState().current;
+      const state = get();
+      if (!ws || ws.kind !== "cloud" || state.streaming) return;
+      const existing = state.sessions.find((s) => s.id === state.currentSessionId);
+      if (!existing) return;
+      try {
+        const patch = await api.loadSession(existing.id, 50);
+        dispatchSessionPatch(set, existing.id, patch);
+        if (existing.running) {
+          void get().followCloudSession(existing.id);
+        }
+      } catch {
+        return;
       }
     },
 
@@ -472,7 +644,9 @@ export const useChatStore = create(
     setThinkingEffort: (effort) => {
       const allowed = get().selectedModel?.thinkingEfforts ?? [];
       if (!allowed.includes(effort)) return;
-      set((s) => { s.thinkingEffort = effort; });
+      set((s) => {
+        s.thinkingEffort = effort;
+      });
       void api.setUserPref("thinkingEffort", effort).catch(() => undefined);
     },
 
@@ -480,12 +654,13 @@ export const useChatStore = create(
       try {
         const wsPath = useWorkspaceStore.getState().current?.path ?? null;
         if (!wsPath) return;
-        const sessions = await api.listSessionsForWorkspace(wsPath);
+        const page = await api.listSessionsForWorkspace(wsPath, SESSIONS_PAGE_SIZE);
         if (useWorkspaceStore.getState().current?.path !== wsPath) return;
         set((s) => {
-          s.sessions = sessions;
+          s.sessions = page.items;
+          s.sessionsNextCursor = page.nextCursor ?? null;
           if (!s.streaming) {
-            const current = sessions.find((sess) => sess.id === s.currentSessionId);
+            const current = page.items.find((sess) => sess.id === s.currentSessionId);
             if (current) s.sessionTokens = usageFrom(current);
           }
         });
@@ -497,14 +672,18 @@ export const useChatStore = create(
     refreshBudget: async () => {
       try {
         const budget = await api.getBudget();
-        set((s) => { s.budget = budget; });
+        set((s) => {
+          s.budget = budget;
+        });
       } catch {
         return;
       }
     },
 
     dismissError: () => {
-      set((s) => { s.error = null; });
+      set((s) => {
+        s.error = null;
+      });
     },
   }))
 );

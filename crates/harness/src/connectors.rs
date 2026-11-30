@@ -13,39 +13,74 @@ use crate::error::{AppError, AppResult};
 
 const ACTIVE_STATUS: &str = "ACTIVE";
 const DEFINITIONS_TTL: Duration = Duration::from_secs(300);
+const ACCOUNTS_TTL: Duration = Duration::from_secs(30);
 
 pub struct PreparedConnectors {
     pub tools: Vec<DynamicTool>,
     pub connectors: Vec<ConnectorCatalogEntry>,
 }
 
-pub type ConnectorSpecCache = Cache<String, Arc<Vec<ToolSpec>>>;
+pub type ConnectorSpecCache = Cache<String, Arc<Vec<Arc<ToolSpec>>>>;
+pub type ConnectorCatalogCache = Cache<(), Arc<Vec<ConnectorCatalogEntry>>>;
+pub type ConnectorAccountsCache = Cache<String, Arc<Vec<AccountWire>>>;
+
+pub fn new_spec_cache() -> ConnectorSpecCache {
+    Cache::builder().time_to_live(DEFINITIONS_TTL).build()
+}
+
+pub fn new_catalog_cache() -> ConnectorCatalogCache {
+    Cache::builder().time_to_live(DEFINITIONS_TTL).build()
+}
+
+pub fn new_accounts_cache() -> ConnectorAccountsCache {
+    Cache::builder()
+        .max_capacity(4_096)
+        .time_to_live(ACCOUNTS_TTL)
+        .build()
+}
 
 pub struct ConnectorManager {
     client: Arc<dyn ComposioTransport>,
+    account_cache_key: String,
     specs_cache: ConnectorSpecCache,
-    accounts_cache: Cache<(), Arc<Vec<AccountWire>>>,
-    catalog_cache: Cache<(), Arc<Vec<ConnectorCatalogEntry>>>,
+    accounts_cache: ConnectorAccountsCache,
+    catalog_cache: ConnectorCatalogCache,
 }
 
 impl ConnectorManager {
     pub fn new(client: Arc<dyn ComposioTransport>) -> Self {
-        let specs_cache = Cache::builder().time_to_live(DEFINITIONS_TTL).build();
-        Self::new_with_specs_cache(client, specs_cache)
+        Self::new_with_shared_caches(
+            client,
+            "default".to_string(),
+            new_spec_cache(),
+            new_catalog_cache(),
+            new_accounts_cache(),
+        )
     }
 
     pub fn new_with_specs_cache(
         client: Arc<dyn ComposioTransport>,
         specs_cache: ConnectorSpecCache,
     ) -> Self {
-        let accounts_cache = Cache::builder()
-            .time_to_live(Duration::from_secs(30))
-            .build();
-        let catalog_cache = Cache::builder()
-            .time_to_live(DEFINITIONS_TTL)
-            .build();
+        Self::new_with_shared_caches(
+            client,
+            "default".to_string(),
+            specs_cache,
+            new_catalog_cache(),
+            new_accounts_cache(),
+        )
+    }
+
+    pub fn new_with_shared_caches(
+        client: Arc<dyn ComposioTransport>,
+        account_cache_key: String,
+        specs_cache: ConnectorSpecCache,
+        catalog_cache: ConnectorCatalogCache,
+        accounts_cache: ConnectorAccountsCache,
+    ) -> Self {
         Self {
             client,
+            account_cache_key,
             specs_cache,
             accounts_cache,
             catalog_cache,
@@ -56,6 +91,10 @@ impl ConnectorManager {
         self.specs_cache.invalidate_all();
         self.accounts_cache.invalidate_all();
         self.catalog_cache.invalidate_all();
+    }
+
+    pub async fn invalidate_user_accounts(&self) {
+        self.accounts_cache.invalidate(&self.account_cache_key).await;
     }
 
     pub async fn catalog(&self) -> AppResult<Vec<ConnectorCatalogEntry>> {
@@ -73,7 +112,7 @@ impl ConnectorManager {
     async fn get_accounts(&self) -> AppResult<Arc<Vec<AccountWire>>> {
         let client = self.client.clone();
         self.accounts_cache
-            .try_get_with((), async move {
+            .try_get_with(self.account_cache_key.clone(), async move {
                 client.accounts().await.map(Arc::new).map_err(AppError::from)
             })
             .await
@@ -93,8 +132,8 @@ impl ConnectorManager {
 
     pub async fn begin_connect(&self, id: &str) -> AppResult<String> {
         let toolkit = id.trim().to_ascii_lowercase();
-        self.accounts_cache.invalidate_all();
-        self.specs_cache.invalidate_all();
+        self.invalidate_user_accounts().await;
+        self.specs_cache.invalidate(&toolkit).await;
         Ok(self.client.connect(&toolkit).await?)
     }
 
@@ -107,8 +146,8 @@ impl ConnectorManager {
                 account.toolkit.eq_ignore_ascii_case(&toolkit) && account.status == ACTIVE_STATUS
             })
             .ok_or_else(|| AppError::ConnectorNotConnected(toolkit.clone()))?;
-        self.accounts_cache.invalidate_all();
-        self.specs_cache.invalidate_all();
+        self.invalidate_user_accounts().await;
+        self.specs_cache.invalidate(&toolkit).await;
         Ok(self.client.disconnect(&account.id).await?)
     }
 
@@ -144,7 +183,7 @@ impl ConnectorManager {
         let mut tools = Vec::new();
         for set in sets {
             for spec in set.iter() {
-                tools.push(spec.clone().into_tool(self.client.clone())?);
+                tools.push(spec.to_tool(self.client.clone())?);
             }
         }
         Ok(PreparedConnectors {
@@ -153,7 +192,7 @@ impl ConnectorManager {
         })
     }
 
-    async fn specs(&self, entry: &ConnectorCatalogEntry) -> AppResult<Arc<Vec<ToolSpec>>> {
+    async fn specs(&self, entry: &ConnectorCatalogEntry) -> AppResult<Arc<Vec<Arc<ToolSpec>>>> {
         let client = self.client.clone();
         let toolkit = entry.id.clone();
         let name = entry.name.clone();
@@ -168,7 +207,7 @@ impl ConnectorManager {
                     let slug = wire.slug.clone();
                     let spec = ToolSpec::from_wire(wire)
                         .map_err(|reason| AppError::Connector(format!("{slug}: {reason}")))?;
-                    specs.push(spec);
+                    specs.push(Arc::new(spec));
                 }
                 if specs.is_empty() {
                     return Err(AppError::Connector(format!(

@@ -18,24 +18,26 @@ workspace = true
 
 [features]
 default = []
-uniffi = ["dep:uniffi"]
+uniffi = ["dep:uniffi", "orch-protocol/uniffi"]
 bindgen = ["uniffi", "uniffi/cli"]
 
 [dependencies]
 orch-protocol      = { workspace = true }
+bytes              = { workspace = true }
 eventsource-stream = { workspace = true }
 futures            = { workspace = true }
 parking_lot        = { workspace = true }
-reqwest            = { workspace = true, features = ["query"] }
+reqwest            = { workspace = true, features = ["query", "stream"] }
 serde              = { workspace = true }
 serde_json         = { workspace = true }
 thiserror          = { workspace = true }
-tokio              = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
-tokio-util         = { workspace = true }
+tokio              = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util"] }
+tokio-util         = { workspace = true, features = ["io"] }
 tracing            = { workspace = true }
 uniffi             = { version = "0.30", features = ["tokio"], optional = true }
+uuid               = { workspace = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni                     = { version = "0.22.4", default-features = false }
 rustls-platform-verifier = "0.7.1"
-tokio-util              = { workspace = true, features = ["rt"] }
+tokio-util              = { workspace = true, features = ["rt", "io"] }

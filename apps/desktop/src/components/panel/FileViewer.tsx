@@ -4,7 +4,7 @@ import { LuCheck, LuCode, LuCopy, LuEye, LuRotateCw } from "react-icons/lu";
 import * as api from "../../lib/api";
 import { getBasename, getExt, useCopy } from "../../lib/utils";
 import { useArtifactsStore } from "../../lib/artifacts";
-import { useImageDataUrl } from "../../lib/images";
+import { useWorkspaceImageUrl } from "../../lib/images";
 import { useWorkspaceStore, workspaceMode } from "../../lib/workspace";
 import { FileIcon } from "../common/FileIcon";
 import { IconButton } from "../ui/Button";
@@ -49,10 +49,22 @@ const LOADING = (
 );
 
 function ImagePreview({ path, version }: { path: string; version: number }) {
-  const { src, error, loading } = useImageDataUrl(path, version);
+  const src = useWorkspaceImageUrl(path, version);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
   return (
     <div className="media-view">
-      {src ? <img src={src} alt={getBasename(path)} draggable={false} /> : error ? <p className="empty">{error}</p> : loading && LOADING}
+      {failed ? (
+        <p className="empty">Failed to load image</p>
+      ) : src ? (
+        <img src={src} alt={getBasename(path)} draggable={false} onError={() => setFailed(true)} />
+      ) : (
+        LOADING
+      )}
     </div>
   );
 }

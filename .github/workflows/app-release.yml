@@ -22,9 +22,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
-          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+          targets: aarch64-linux-android
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -33,7 +33,7 @@ jobs:
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --locked
 
-      - name: Build Rust client-core & UniFFI Kotlin bindings
+      - name: Build Rust client-core (arm64-v8a) & UniFFI Kotlin bindings
         run: bash scripts/build-android-core.sh
 
       - uses: actions/setup-java@v6
@@ -45,7 +45,7 @@ jobs:
         with:
           gradle-version: 9.3.1
 
-      - name: Build signed release APK
+      - name: Build signed arm64-v8a release APK
         working-directory: apps/mobile
         env:
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
@@ -76,24 +76,48 @@ jobs:
           echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
           export KEYSTORE_PATH="$RUNNER_TEMP/release.jks"
           trap 'rm -f app/google-services.json "$RUNNER_TEMP/release.jks"' EXIT
+
           gradle :app:assembleRelease --no-watch-fs
-          apk="$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -print -quit)"
-          test -n "$apk"
-          cp "$apk" Orch.apk
-          sha256sum Orch.apk > Orch.apk.sha256
-          size_bytes=$(stat -c%s Orch.apk)
+
+          src="app/build/outputs/apk/release/app-release.apk"
+          test -s "$src"
+          cp "$src" Orch-arm64-v8a.apk
+
+          BUILD_TOOLS_DIR="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -maxdepth 1 -mindepth 1 | sort -V | tail -n1)"
+          "$BUILD_TOOLS_DIR/zipalign" -c -P 16 4 Orch-arm64-v8a.apk
+
+          NDK_OBJDUMP="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/ndk" -name llvm-objdump | sort -V | tail -n1)"
+          if [[ -n "$NDK_OBJDUMP" ]]; then
+            TMP_SO_DIR="$RUNNER_TEMP/apk_so_check"
+            rm -rf "$TMP_SO_DIR"
+            unzip -q Orch-arm64-v8a.apk 'lib/arm64-v8a/*.so' -d "$TMP_SO_DIR"
+            for so in "$TMP_SO_DIR"/lib/arm64-v8a/*.so; do
+              echo "Checking ELF LOAD alignment: $so"
+              loads="$("$NDK_OBJDUMP" -p "$so" | grep -E '^\s*LOAD')"
+              echo "$loads"
+              if echo "$loads" | grep -qvE 'align 2\*\*(14|1[5-9]|[2-9][0-9])'; then
+                echo "ELF LOAD alignment below 16 KB in $so" >&2
+                exit 1
+              fi
+            done
+          fi
+
+          sha256="$(sha256sum Orch-arm64-v8a.apk | awk '{print $1}')"
+          size_bytes="$(stat -c%s Orch-arm64-v8a.apk)"
+
           cat > app-latest.json <<EOF
           {
             "versionCode": ${VERSION_CODE},
             "versionName": "${VERSION_NAME}",
             "tag": "${tag}",
-            "apkUrl": "https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}/Orch.apk",
-            "checksumUrl": "https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}/Orch.apk.sha256",
+            "abi": "arm64-v8a",
+            "apkUrl": "https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}/Orch-arm64-v8a.apk",
+            "sha256": "${sha256}",
             "sizeBytes": ${size_bytes}
           }
           EOF
 
-      - name: Publish Orch.apk
+      - name: Publish arm64-v8a APK atomically
         working-directory: apps/mobile
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -102,8 +126,18 @@ jobs:
           version="${{ inputs.version }}"
           tag="app-v${version}"
           gh release delete "$tag" --yes --cleanup-tag || true
-          gh release create "$tag" Orch.apk Orch.apk.sha256 app-latest.json \
+          gh release create "$tag" \
+            Orch-arm64-v8a.apk \
+            app-latest.json \
+            --draft \
             --target "$GITHUB_SHA" \
-            --latest=false \
             --title "Orch Mobile v${version}" \
             --notes ""
+          assets="$(gh release view "$tag" --json assets --jq '.assets[].name')"
+          for required in Orch-arm64-v8a.apk app-latest.json; do
+            if ! printf '%s\n' "$assets" | grep -Fxq "$required"; then
+              echo "Missing required release asset: $required" >&2
+              exit 1
+            fi
+          done
+          gh release edit "$tag" --draft=false --latest=false

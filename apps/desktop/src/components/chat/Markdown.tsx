@@ -7,7 +7,7 @@ import "katex/dist/katex.min.css";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { LuArrowUpRight, LuCheck, LuCopy } from "react-icons/lu";
 import { createMentionRegex, looksLikePath, useCopy } from "../../lib/utils";
-import { useImageDataUrl } from "../../lib/images";
+import { useWorkspaceImageUrl } from "../../lib/images";
 import { FileChip } from "../common/FileChip";
 import { Button, IconButton } from "../ui/Button";
 import { useArtifactsStore } from "../../lib/artifacts";
@@ -97,12 +97,12 @@ const CodeBlock = memo(function CodeBlock({ lang, code }: { lang: string; code: 
 
 function WorkspaceImage({ src, alt }: { src: string; alt?: string }) {
   const isData = src.startsWith("data:");
-  const loaded = useImageDataUrl(isData ? null : parseWorkspaceHref(src).path);
-  const url = isData ? src : loaded.src;
+  const workspaceUrl = useWorkspaceImageUrl(isData ? null : parseWorkspaceHref(src).path);
+  const url = isData ? src : workspaceUrl;
   return (
     <span className="media">
       {url && <img src={url} alt={alt ?? ""} loading="lazy" />}
-      {(!url || alt) && <span>{url ? alt : loaded.loading ? "Loading image…" : alt || src}</span>}
+      {(!url || alt) && <span>{alt || src}</span>}
     </span>
   );
 }

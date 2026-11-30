@@ -2,12 +2,15 @@ package com.orch.app.data
 
 import android.webkit.MimeTypeMap
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 sealed interface ArtifactContent {
@@ -32,11 +35,15 @@ sealed interface ArtifactState {
 
 class ArtifactLoader(private val core: CoreBridge, cacheDir: File) {
     private val root = File(cacheDir, "artifacts")
+    private val blobRoot = File(cacheDir, "blobs")
     private val fsLock = Any()
     private val initialized = AtomicBoolean(false)
     private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val inflightBlobs = ConcurrentHashMap<String, Deferred<File?>>()
 
     fun clear() {
+        inflightBlobs.values.forEach { it.cancel() }
+        inflightBlobs.clear()
         cleanupScope.launch {
             synchronized(fsLock) {
                 root.deleteRecursively()
@@ -51,10 +58,64 @@ class ArtifactLoader(private val core: CoreBridge, cacheDir: File) {
             synchronized(fsLock) {
                 root.deleteRecursively()
                 root.mkdirs()
+                blobRoot.mkdirs()
             }
-        } else if (!root.exists()) {
-            synchronized(fsLock) { root.mkdirs() }
+        } else if (!root.exists() || !blobRoot.exists()) {
+            synchronized(fsLock) {
+                root.mkdirs()
+                blobRoot.mkdirs()
+            }
         }
+    }
+
+    fun cacheBlobFromFile(blobId: String, source: File) {
+        if (blobId.isBlank() || !source.isFile) return
+        ensureRoot()
+        val dest = blobFile(blobId)
+        if (dest.isFile && dest.length() > 0) return
+        val part = File(blobRoot, "${dest.name}.part")
+        runCatching {
+            source.copyTo(part, overwrite = true)
+            if (!part.renameTo(dest)) {
+                part.delete()
+            }
+        }
+    }
+
+    suspend fun loadBlobFile(blobId: String): File? = withContext(Dispatchers.IO) {
+        if (blobId.isBlank()) return@withContext null
+        ensureRoot()
+        val dest = blobFile(blobId)
+        if (dest.isFile && dest.length() > 0) return@withContext dest
+
+        val job = inflightBlobs.computeIfAbsent(blobId) {
+            cleanupScope.async(Dispatchers.IO) {
+                val partial = File(blobRoot, "${dest.name}.${UUID.randomUUID()}.part")
+                try {
+                    core.downloadBlobToFile(blobId, partial.absolutePath)
+                    if (dest.isFile && dest.length() > 0) {
+                        partial.delete()
+                        dest
+                    } else if (partial.renameTo(dest)) {
+                        dest
+                    } else {
+                        partial.delete()
+                        null
+                    }
+                } catch (_: Throwable) {
+                    partial.delete()
+                    null
+                } finally {
+                    inflightBlobs.remove(blobId)
+                }
+            }
+        }
+        job.await()
+    }
+
+    private fun blobFile(blobId: String): File {
+        val safe = blobId.replace(UNSAFE, "_").take(128).ifEmpty { "blob" }
+        return File(blobRoot, safe)
     }
 
     suspend fun load(workspace: String, path: String): ArtifactState.Ready = withContext(Dispatchers.IO) {
@@ -139,8 +200,7 @@ class ArtifactLoader(private val core: CoreBridge, cacheDir: File) {
         val file = target(workspace, path, name)
         val partial = File(file.parentFile, file.name + ".part")
         try {
-            val bytes = core.fileBinary(workspace, path)
-            partial.writeBytes(bytes)
+            core.fileBinaryToFile(workspace, path, partial.absolutePath)
         } catch (failure: Throwable) {
             partial.delete()
             throw failure

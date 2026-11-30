@@ -62,7 +62,7 @@ data class EarlierRow(val loading: Boolean, val failed: Boolean) : ChatRow {
 
 fun buildRows(messages: List<ChatMessage>): List<ChatRow> = messages.flatMap(::rowsOf)
 
-private fun rowsOf(message: ChatMessage): List<ChatRow> {
+fun rowsOf(message: ChatMessage): List<ChatRow> {
     if (message.role == Role.User) return listOf(UserRow(message.id, message.text, message.attachments))
 
     val rows = ArrayList<ChatRow>()

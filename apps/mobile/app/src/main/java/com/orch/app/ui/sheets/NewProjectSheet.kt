@@ -24,12 +24,14 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
 import com.orch.app.ui.icons.OrchIcons
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -70,11 +72,14 @@ fun NewProjectSheet(
     connectingGithub: Boolean,
     repos: List<GithubRepo>,
     reposLoading: Boolean,
+    reposHasMore: Boolean = false,
+    reposLoadingMore: Boolean = false,
     reposError: String?,
     projectBusy: Boolean,
     projectError: String?,
     onConnectGithub: () -> Unit,
     onLoadRepos: (query: String) -> Unit,
+    onLoadMoreRepos: (query: String) -> Unit = {},
     onOpenRepo: (repoUrl: String) -> Unit,
     onCreateRepo: (name: String, description: String?, private: Boolean) -> Unit,
     onClearError: () -> Unit,
@@ -249,6 +254,32 @@ fun NewProjectSheet(
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                 )
+                                            }
+                                        }
+                                    }
+                                }
+                                if (reposHasMore) {
+                                    item(key = "load-more-repos") {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 4.dp)
+                                        ) {
+                                            if (reposLoadingMore) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(18.dp),
+                                                    strokeWidth = 2.dp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            } else {
+                                                TextButton(onClick = { onLoadMoreRepos(query.trim()) }) {
+                                                    Text(
+                                                        text = "Load more repositories",
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
                                             }
                                         }
                                     }

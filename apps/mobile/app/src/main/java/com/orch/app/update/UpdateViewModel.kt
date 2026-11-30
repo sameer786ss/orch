@@ -21,6 +21,7 @@ import java.io.File
 
 sealed interface UpdateState {
     data object Idle : UpdateState
+    data class Available(val info: UpdateInfo, val isMetered: Boolean) : UpdateState
     data class Downloading(val info: UpdateInfo, val progress: Float?) : UpdateState
     data class Ready(val info: UpdateInfo, val file: File) : UpdateState
     data class Installing(val info: UpdateInfo, val file: File) : UpdateState
@@ -60,18 +61,24 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
         lastCheck = now
         job = viewModelScope.launch {
             val latest = runCatchingSuspend { updater.latest() }.getOrNull() ?: return@launch
-            if (latest.versionCode > updater.installedVersion) download(latest)
+            if (latest.versionCode > updater.installedVersion) {
+                hidden.value = false
+                state.value = UpdateState.Available(latest, isMetered = updater.isMeteredNetwork())
+            }
         }
     }
 
-    fun retry() {
+    fun startDownload() {
         val info = when (val current = state.value) {
+            is UpdateState.Available -> current.info
             is UpdateState.Failed -> current.info
             else -> return
         }
         job?.cancel()
         job = viewModelScope.launch { download(info) }
     }
+
+    fun retry() = startDownload()
 
     fun install() {
         val ready = state.value as? UpdateState.Ready ?: return

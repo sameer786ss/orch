@@ -27,6 +27,8 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.ByteString
+import okio.ByteString.Companion.encodeUtf8
 
 enum class TerminalStatus { Disconnected, Connecting, Connected, Exited }
 
@@ -34,7 +36,13 @@ enum class TerminalStatus { Disconnected, Connecting, Connected, Exited }
 data class TerminalUi(
     val workspace: String = "",
     val status: TerminalStatus = TerminalStatus.Disconnected,
-    val output: String = "",
+    val title: String = "",
+    val rows: List<TerminalRow> = emptyList(),
+    val cursorRowIndex: Int = 0,
+    val cursorCol: Int = 0,
+    val cursorVisible: Boolean = true,
+    val isAltScreen: Boolean = false,
+    val revision: Long = 0L,
     val error: String? = null
 )
 
@@ -46,20 +54,17 @@ class SandboxTerminal(private val client: OrchClient) {
     private val renderScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var renderJob: Job? = null
     private var renderPending = false
-    private val lines = ArrayDeque<StringBuilder>().apply { addLast(StringBuilder()) }
-    private var cursorCol = 0
-    private var cursorRow = 0
-    private val csiParams = StringBuilder()
-    private var escState = EscState.Normal
+    private val emulator = VtTerminalEmulator(DEFAULT_COLS, DEFAULT_ROWS)
     private var socket: WebSocket? = null
     private var connectionGen = 0L
     private var activeWorkspace = ""
     private var currentCols = DEFAULT_COLS
     private var currentRows = DEFAULT_ROWS
+    private var revisionCounter = 0L
 
     fun connect(workspace: String, cols: Int = currentCols, rows: Int = currentRows) {
-        val clampedCols = cols.coerceIn(MIN_COLS, MAX_COLS)
-        val clampedRows = rows.coerceIn(MIN_ROWS, MAX_ROWS)
+        val clampedCols = cols.coerceIn(VtTerminalEmulator.MIN_COLS, VtTerminalEmulator.MAX_COLS)
+        val clampedRows = rows.coerceIn(VtTerminalEmulator.MIN_ROWS, VtTerminalEmulator.MAX_ROWS)
         val gen: Long = synchronized(lock) {
             if (socket != null && activeWorkspace == workspace &&
                 (_state.value.status == TerminalStatus.Connecting || _state.value.status == TerminalStatus.Connected)
@@ -68,9 +73,13 @@ class SandboxTerminal(private val client: OrchClient) {
             }
             socket?.close(1000, "reconnect")
             socket = null
+            if (activeWorkspace != workspace) {
+                emulator.clear()
+            }
             activeWorkspace = workspace
             currentCols = clampedCols
             currentRows = clampedRows
+            emulator.resize(clampedCols, clampedRows)
             ++connectionGen
         }
 
@@ -103,21 +112,30 @@ class SandboxTerminal(private val client: OrchClient) {
                     _state.update { it.copy(status = TerminalStatus.Connected, error = null) }
                 }
 
+                override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                    synchronized(lock) {
+                        if (connectionGen != gen) return
+                        emulator.feedBytes(bytes.toByteArray())
+                        renderPending = true
+                    }
+                    scheduleRender()
+                }
+
                 override fun onMessage(webSocket: WebSocket, text: String) {
                     synchronized(lock) {
                         if (connectionGen != gen) return
                     }
                     val root = runCatching { OrchJson.parseToJsonElement(text).jsonObject }.getOrNull() ?: return
                     when (root.str("type")) {
-                        "data" -> {
-                            val chunk = (root["data"] as? JsonPrimitive)?.contentOrNull ?: return
-                            appendChunk(chunk)
-                        }
                         "exit" -> {
                             synchronized(lock) {
                                 if (connectionGen == gen) socket = null
                             }
                             _state.update { it.copy(status = TerminalStatus.Exited) }
+                        }
+                        "error" -> {
+                            val msg = root.str("message") ?: "Terminal error."
+                            _state.update { it.copy(error = msg) }
                         }
                     }
                 }
@@ -164,24 +182,23 @@ class SandboxTerminal(private val client: OrchClient) {
     fun sendInput(data: String) {
         if (data.isEmpty()) return
         val ws = synchronized(lock) { socket } ?: return
-        val payload = OrchJson.encodeToString(
-            buildJsonObject {
-                put("type", "input")
-                put("data", data)
-            }
-        )
-        ws.send(payload)
+        // Cloud /cloud/terminal uses raw binary WebSocket frames for PTY I/O.
+        ws.send(data.encodeUtf8())
     }
 
     fun resize(cols: Int, rows: Int) {
-        val c = cols.coerceIn(MIN_COLS, MAX_COLS)
-        val r = rows.coerceIn(MIN_ROWS, MAX_ROWS)
+        val c = cols.coerceIn(VtTerminalEmulator.MIN_COLS, VtTerminalEmulator.MAX_COLS)
+        val r = rows.coerceIn(VtTerminalEmulator.MIN_ROWS, VtTerminalEmulator.MAX_ROWS)
         val ws = synchronized(lock) {
             if (c == currentCols && r == currentRows) return
             currentCols = c
             currentRows = r
+            emulator.resize(c, r)
+            renderPending = true
             socket
-        } ?: return
+        }
+        scheduleRender()
+        if (ws == null) return
         val payload = OrchJson.encodeToString(
             buildJsonObject {
                 put("type", "resize")
@@ -193,18 +210,15 @@ class SandboxTerminal(private val client: OrchClient) {
     }
 
     fun clearOutput() {
-        synchronized(lock) {
+        val snap = synchronized(lock) {
             renderJob?.cancel()
             renderJob = null
             renderPending = false
-            lines.clear()
-            lines.addLast(StringBuilder())
-            cursorCol = 0
-            cursorRow = 0
-            csiParams.clear()
-            escState = EscState.Normal
+            emulator.clear()
+            revisionCounter++
+            emulator.snapshot()
         }
-        _state.update { it.copy(output = "") }
+        publishSnapshot(snap)
     }
 
     fun disconnect() {
@@ -219,67 +233,17 @@ class SandboxTerminal(private val client: OrchClient) {
         _state.update { it.copy(status = TerminalStatus.Disconnected) }
     }
 
-    private fun appendChunk(chunk: String) {
-        synchronized(lock) {
-            for (ch in chunk) {
-                when (escState) {
-                    EscState.Normal -> when (ch) {
-                        '\u001B' -> escState = EscState.Esc
-                        '\u0007' -> Unit
-                        '\r' -> cursorCol = 0
-                        '\n' -> {
-                            if (cursorRow == lines.lastIndex) {
-                                lines.addLast(StringBuilder())
-                                if (lines.size > MAX_SCROLLBACK_LINES) lines.removeFirst()
-                                cursorRow = lines.lastIndex
-                            } else {
-                                cursorRow++
-                            }
-                            cursorCol = 0
-                        }
-                        '\b' -> if (cursorCol > 0) cursorCol--
-                        '\t' -> writeChars("    ")
-                        else -> if (ch >= ' ') writeChar(ch)
-                    }
-                    EscState.Esc -> when (ch) {
-                        '[' -> {
-                            csiParams.clear()
-                            escState = EscState.Csi
-                        }
-                        ']' -> escState = EscState.Osc
-                        '(', ')', '*', '+' -> escState = EscState.Charset
-                        else -> escState = EscState.Normal
-                    }
-                    EscState.Charset -> escState = EscState.Normal
-                    EscState.Csi -> {
-                        if (ch in '@'..'~') {
-                            applyCsi(ch, csiParams.toString())
-                            csiParams.clear()
-                            escState = EscState.Normal
-                        } else if (csiParams.length < MAX_CSI_PARAMS) {
-                            csiParams.append(ch)
-                        }
-                    }
-                    EscState.Osc -> when (ch) {
-                        '\u0007' -> escState = EscState.Normal
-                        '\u001B' -> escState = EscState.OscEsc
-                    }
-                    EscState.OscEsc -> {
-                        escState = if (ch == '\\') EscState.Normal else EscState.Osc
-                    }
-                }
-            }
-            renderPending = true
-        }
-        scheduleRender()
-    }
-
     private fun scheduleRender() {
         synchronized(lock) {
             if (renderJob?.isActive == true) return
             renderJob = renderScope.launch {
                 delay(RENDER_INTERVAL_MS)
-                publishOutput()
+                val snap = synchronized(lock) {
+                    renderPending = false
+                    revisionCounter++
+                    emulator.snapshot()
+                }
+                publishSnapshot(snap)
                 synchronized(lock) {
                     renderJob = null
                     if (renderPending) scheduleRender()
@@ -288,89 +252,20 @@ class SandboxTerminal(private val client: OrchClient) {
         }
     }
 
-    private fun publishOutput() {
-        val rendered = synchronized(lock) {
-            renderPending = false
-            buildString {
-                lines.forEachIndexed { index, sb ->
-                    if (index > 0) append('\n')
-                    append(sb)
-                }
-            }
-        }
-        _state.update { it.copy(output = rendered) }
-    }
-
-    private fun applyCsi(command: Char, rawParams: String) {
-        val params = rawParams.trimStart('?', '>').split(';').map { it.toIntOrNull() ?: 0 }
-        fun amount(index: Int = 0): Int = (params.getOrNull(index) ?: 0).let { if (it <= 0) 1 else it }
-        fun position(index: Int, fallback: Int): Int = (params.getOrNull(index) ?: 0).let { if (it <= 0) fallback else it }
-
-        when (command) {
-            'A' -> cursorRow = (cursorRow - amount()).coerceAtLeast(0)
-            'B', 'e' -> cursorRow = (cursorRow + amount()).coerceAtMost(lines.lastIndex)
-            'C', 'a' -> cursorCol = (cursorCol + amount()).coerceAtMost(MAX_LINE_COLS)
-            'D' -> cursorCol = (cursorCol - amount()).coerceAtLeast(0)
-            'E' -> {
-                cursorRow = (cursorRow + amount()).coerceAtMost(lines.lastIndex)
-                cursorCol = 0
-            }
-            'F' -> {
-                cursorRow = (cursorRow - amount()).coerceAtLeast(0)
-                cursorCol = 0
-            }
-            'G', '`' -> cursorCol = (position(0, 1) - 1).coerceIn(0, MAX_LINE_COLS)
-            'd' -> cursorRow = (position(0, 1) - 1).coerceIn(0, lines.lastIndex)
-            'H', 'f' -> {
-                cursorRow = (position(0, 1) - 1).coerceIn(0, lines.lastIndex)
-                cursorCol = (position(1, 1) - 1).coerceIn(0, MAX_LINE_COLS)
-            }
-            'J' -> when (params.firstOrNull() ?: 0) {
-                2, 3 -> {
-                    lines.clear()
-                    lines.addLast(StringBuilder())
-                    cursorRow = 0
-                    cursorCol = 0
-                }
-                1 -> {
-                    for (index in 0..cursorRow) lines[index].clear()
-                }
-                else -> {
-                    lines[cursorRow].setLength(cursorCol.coerceAtMost(lines[cursorRow].length))
-                    while (lines.size > cursorRow + 1) lines.removeLast()
-                }
-            }
-            'K' -> when (params.firstOrNull() ?: 0) {
-                1 -> {
-                    val line = lines[cursorRow]
-                    val end = (cursorCol + 1).coerceAtMost(line.length)
-                    for (i in 0 until end) line.setCharAt(i, ' ')
-                }
-                2 -> lines[cursorRow].clear()
-                else -> lines[cursorRow].setLength(cursorCol.coerceAtMost(lines[cursorRow].length))
-            }
-            else -> Unit
+    private fun publishSnapshot(snap: TerminalSnapshot) {
+        val rev = synchronized(lock) { revisionCounter }
+        _state.update {
+            it.copy(
+                title = snap.title,
+                rows = snap.rows,
+                cursorRowIndex = snap.cursorRowIndex,
+                cursorCol = snap.cursorCol,
+                cursorVisible = snap.cursorVisible,
+                isAltScreen = snap.isAltScreen,
+                revision = rev
+            )
         }
     }
-
-    private fun writeChars(text: String) {
-        for (ch in text) writeChar(ch)
-    }
-
-    private fun writeChar(ch: Char) {
-        if (cursorCol >= MAX_LINE_COLS) return
-        cursorRow = cursorRow.coerceIn(0, lines.lastIndex)
-        val line = lines[cursorRow]
-        while (line.length < cursorCol) line.append(' ')
-        if (cursorCol == line.length) {
-            line.append(ch)
-        } else {
-            line.setCharAt(cursorCol, ch)
-        }
-        cursorCol++
-    }
-
-    private enum class EscState { Normal, Esc, Csi, Osc, OscEsc, Charset }
 
     fun shutdown() {
         disconnect()
@@ -380,14 +275,7 @@ class SandboxTerminal(private val client: OrchClient) {
     private companion object {
         const val DEFAULT_COLS = 80
         const val DEFAULT_ROWS = 24
-        const val MIN_COLS = 10
-        const val MAX_COLS = 500
-        const val MIN_ROWS = 4
-        const val MAX_ROWS = 200
-        const val MAX_LINE_COLS = 4096
-        const val MAX_SCROLLBACK_LINES = 1500
-        const val MAX_CSI_PARAMS = 64
-        const val RENDER_INTERVAL_MS = 50L
+        const val RENDER_INTERVAL_MS = 32L
     }
 }
 

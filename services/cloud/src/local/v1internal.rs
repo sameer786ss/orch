@@ -5,24 +5,29 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use dashmap::DashMap;
-use axum::extract::State;
 use axum::body::Bytes;
+use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
+use dashmap::DashMap;
+use eventsource_stream::Eventsource;
 use futures::StreamExt;
-use http::{header as http_header, HeaderMap, HeaderValue, Request, StatusCode as HttpStatusCode};
+use http::{
+    header as http_header, HeaderMap, HeaderValue, Request, StatusCode as HttpStatusCode,
+};
 use moka::future::Cache;
 use moka::Expiry;
 use orchharness::backend::SummarizerBackend;
 use orchharness::error::{AppError, AppResult};
-use orchharness::models::{resolve_static_model, vertex_models_dto, ModelInfo, ModelRates, StaticModelInfo};
+use orchharness::models::{
+    resolve_static_model, vertex_models_dto, ModelInfo, ModelRates, StaticModelInfo,
+};
 use reqwest::{header, StatusCode};
 use rig_http::http_client::{
     BoxedStream, Error as RigHttpError, HttpClientExt, LazyBody, MultipartForm,
     Result as RigHttpResult, StreamingResponse,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
@@ -31,7 +36,6 @@ use crate::shared::auth::VerifiedUser;
 use crate::shared::config::{self, AntigravityConfig};
 use crate::shared::error::{ApiError, ApiResult};
 use crate::shared::extract::{ApiJson, ApiPath, ApiQuery};
-use eventsource_stream::Eventsource;
 use crate::shared::sse;
 use crate::state::ServerState;
 
@@ -40,6 +44,11 @@ const TOKEN_REFRESH_TIMEOUT_SECS: u64 = 15;
 const TOKEN_EXPIRY_MARGIN_SECS: u64 = 300;
 const TOKEN_MIN_TTL_SECS: u64 = 60;
 const STREAM_CHANNEL_CAPACITY: usize = 128;
+
+const UTILITY_RATES: ModelRates = ModelRates {
+    input_per_mtok: config::UTILITY_INPUT_PER_MTOK_USD,
+    output_per_mtok: config::UTILITY_OUTPUT_PER_MTOK_USD,
+};
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -135,8 +144,10 @@ impl VertexTokenPool {
     }
 
     fn mark_unhealthy(&self, index: usize) {
-        self.unhealthy_until
-            .insert(index % self.refresh_tokens.len(), Instant::now() + Duration::from_secs(30));
+        self.unhealthy_until.insert(
+            index % self.refresh_tokens.len(),
+            Instant::now() + Duration::from_secs(30),
+        );
     }
 
     async fn refresh(&self, refresh_token: &str) -> Result<CachedToken, String> {
@@ -181,7 +192,8 @@ impl VertexTokenPool {
             .map(|cached| cached.access_token)
             .map_err(|error| {
                 tracing::error!(%error, "model provider authentication failed");
-                ApiError::bad_gateway("Model provider authentication failed").with_code("UPSTREAM_AUTH")
+                ApiError::bad_gateway("Model provider authentication failed")
+                    .with_code("UPSTREAM_AUTH")
             })
     }
 }
@@ -260,7 +272,9 @@ async fn send_attempt(
         request,
     )
     .await
-    .map_err(|_| ApiError::gateway_timeout("The model provider did not respond in time. Please retry."))?
+    .map_err(|_| {
+        ApiError::gateway_timeout("The model provider did not respond in time. Please retry.")
+    })?
     .map_err(|error| ApiError::unreachable(SERVICE, error))
 }
 
@@ -292,7 +306,13 @@ async fn send_v1internal(
                 tokio::time::sleep(Duration::from_millis(300 * u64::from(attempt))).await;
             }
             Ok(resp) => break resp,
-            Err(err) if attempt < 3 && matches!(err.status, StatusCode::BAD_GATEWAY | StatusCode::GATEWAY_TIMEOUT) => {
+            Err(err)
+                if attempt < 3
+                    && matches!(
+                        err.status,
+                        StatusCode::BAD_GATEWAY | StatusCode::GATEWAY_TIMEOUT
+                    ) =>
+            {
                 tokio::time::sleep(Duration::from_millis(300 * u64::from(attempt))).await;
             }
             Err(err) => return Err(err),
@@ -305,7 +325,12 @@ async fn send_v1internal(
         if status == StatusCode::BAD_REQUEST
             && let Some(msg) = extract_context_overflow_message(&detail)
         {
-            tracing::warn!(service = SERVICE, status = status.as_u16(), detail, "upstream context overflow");
+            tracing::warn!(
+                service = SERVICE,
+                status = status.as_u16(),
+                detail,
+                "upstream context overflow"
+            );
             return Err(ApiError::bad_request(msg).with_code("CONTEXT_OVERFLOW"));
         }
         return Err(ApiError::upstream_failure(SERVICE, status.as_u16(), &detail));
@@ -338,37 +363,53 @@ async fn relay_stream(
 ) {
     let mut stream = response.bytes_stream().eventsource();
     let mut usage: Option<GeminiUsage> = None;
-    let mut client_open = true;
+    let mut client_disconnected = false;
     let idle_limit = Duration::from_secs(config::STREAM_IDLE_TIMEOUT_SECS);
 
     let failure = 'stream: loop {
-        match tokio::time::timeout(idle_limit, stream.next()).await {
-            Err(_) => break 'stream Some("The model provider stopped responding."),
-            Ok(None) => break 'stream None,
-            Ok(Some(Err(error))) => {
-                tracing::warn!(%error, "model provider stream interrupted");
-                break 'stream Some("The connection to the model provider was interrupted.");
+        tokio::select! {
+            biased;
+            _ = tx.closed() => {
+                // Client disconnected: immediately abort upstream provider stream.
+                client_disconnected = true;
+                break 'stream None;
             }
-            Ok(Some(Ok(event))) => {
-                if event.data.len() > config::MAX_STREAM_BUFFER_BYTES {
-                    break 'stream Some("The model provider sent an oversized event.");
-                }
-                match transform_data(&event.data, &mut usage) {
-                    Ok(Some(output)) if client_open => {
-                        client_open = tx.send(output).await.is_ok();
+            next = tokio::time::timeout(idle_limit, stream.next()) => {
+                match next {
+                    Err(_) => break 'stream Some("The model provider stopped responding."),
+                    Ok(None) => break 'stream None,
+                    Ok(Some(Err(error))) => {
+                        tracing::warn!(%error, "model provider stream interrupted");
+                        break 'stream Some("The connection to the model provider was interrupted.");
                     }
-                    Ok(_) => {}
-                    Err(error) => {
-                        tracing::error!(%error, "invalid model provider stream event");
-                        break 'stream Some("The model provider sent an invalid event.");
+                    Ok(Some(Ok(event))) => {
+                        if event.data.len() > config::MAX_STREAM_BUFFER_BYTES {
+                            break 'stream Some("The model provider sent an oversized event.");
+                        }
+                        match transform_data(&event.data, &mut usage) {
+                            Ok(Some(output)) => {
+                                if tx.send(output).await.is_err() {
+                                    client_disconnected = true;
+                                    break 'stream None;
+                                }
+                            }
+                            Ok(None) => {}
+                            Err(error) => {
+                                tracing::error!(%error, "invalid model provider stream event");
+                                break 'stream Some("The model provider sent an invalid event.");
+                            }
+                        }
                     }
                 }
             }
         }
     };
 
+    // Explicitly drop upstream stream before recording usage so the TCP stream cancels immediately.
+    drop(stream);
+
     if let Some(message) = failure
-        && client_open
+        && !client_disconnected
     {
         let error = json!({ "error": { "code": 502, "message": message, "status": "UNAVAILABLE" } });
         let _ = tx.send(sse::data_only(&error)).await;
@@ -394,11 +435,13 @@ pub async fn dispatch_chat(
 ) -> ApiResult<VertexOutput> {
     let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
     let [.., "models", target] = segments.as_slice() else {
-        return Err(ApiError::bad_request("Expected models/{model}:{method}").with_code("BAD_REQUEST"));
+        return Err(
+            ApiError::bad_request("Expected models/{model}:{method}").with_code("BAD_REQUEST")
+        );
     };
-    let (model_id, verb) = target
-        .split_once(':')
-        .ok_or_else(|| ApiError::bad_request("Expected models/{model}:{method}").with_code("BAD_REQUEST"))?;
+    let (model_id, verb) = target.split_once(':').ok_or_else(|| {
+        ApiError::bad_request("Expected models/{model}:{method}").with_code("BAD_REQUEST")
+    })?;
     let model = resolve_static_model(model_id).ok_or_else(|| {
         ApiError::bad_request(format!("Unsupported model: {model_id}")).with_code("BAD_REQUEST")
     })?;
@@ -407,7 +450,8 @@ pub async fn dispatch_chat(
         "streamGenerateContent" => true,
         _ => {
             return Err(
-                ApiError::bad_request(format!("Unsupported method: {verb}")).with_code("BAD_REQUEST"),
+                ApiError::bad_request(format!("Unsupported method: {verb}"))
+                    .with_code("BAD_REQUEST"),
             );
         }
     };
@@ -489,7 +533,7 @@ fn parse_request_body(bytes: &[u8]) -> RigHttpResult<Value> {
     if bytes.is_empty() {
         Ok(Value::Null)
     } else {
-        serde_json::from_slice(bytes).map_err(RigHttpError::instance)
+        serde_json::from_slice(bytes).map_err(RigHttpError::permanent)
     }
 }
 
@@ -500,18 +544,13 @@ pub struct V1InternalHttp {
 }
 
 impl HttpClientExt for V1InternalHttp {
-    fn send<T, U>(
+    fn send(
         &self,
-        req: Request<T>,
-    ) -> impl Future<Output = RigHttpResult<http::Response<LazyBody<U>>>> + Send + 'static
-    where
-        T: Into<Bytes> + Send,
-        U: From<Bytes> + Send + 'static,
-    {
+        req: Request<Bytes>,
+    ) -> impl Future<Output = RigHttpResult<http::Response<LazyBody>>> + Send + 'static {
         let state = self.state.clone();
         let user_id = self.user_id.clone();
-        let (parts, body) = req.into_parts();
-        let body_bytes: Bytes = body.into();
+        let (parts, body_bytes) = req.into_parts();
 
         async move {
             let body = parse_request_body(&body_bytes)?;
@@ -519,7 +558,7 @@ impl HttpClientExt for V1InternalHttp {
             match dispatch_chat(&state, &user_id, parts.uri.path(), query, body).await {
                 Ok(VertexOutput::Json(reply)) => {
                     let bytes = Bytes::from(serde_json::to_vec(&reply).unwrap_or_default());
-                    let lazy: LazyBody<U> = Box::pin(async move { Ok(U::from(bytes)) });
+                    let lazy: LazyBody = Box::pin(async move { Ok(bytes) });
                     http::Response::builder()
                         .status(HttpStatusCode::OK)
                         .header(http_header::CONTENT_TYPE, "application/json")
@@ -532,7 +571,7 @@ impl HttpClientExt for V1InternalHttp {
                         buf.extend_from_slice(chunk.as_bytes());
                     }
                     let bytes = Bytes::from(buf);
-                    let lazy: LazyBody<U> = Box::pin(async move { Ok(U::from(bytes)) });
+                    let lazy: LazyBody = Box::pin(async move { Ok(bytes) });
                     http::Response::builder()
                         .status(HttpStatusCode::OK)
                         .header(http_header::CONTENT_TYPE, "text/event-stream")
@@ -544,31 +583,24 @@ impl HttpClientExt for V1InternalHttp {
         }
     }
 
-    fn send_multipart<U>(
+    fn send_multipart(
         &self,
         _req: Request<MultipartForm>,
-    ) -> impl Future<Output = RigHttpResult<http::Response<LazyBody<U>>>> + Send + 'static
-    where
-        U: From<Bytes> + Send + 'static,
-    {
+    ) -> impl Future<Output = RigHttpResult<http::Response<LazyBody>>> + Send + 'static {
         async move {
-            Err(RigHttpError::instance(std::io::Error::other(
+            Err(RigHttpError::permanent(std::io::Error::other(
                 "multipart requests are not supported",
             )))
         }
     }
 
-    fn send_streaming<T>(
+    fn send_streaming(
         &self,
-        req: Request<T>,
-    ) -> impl Future<Output = RigHttpResult<StreamingResponse>> + Send
-    where
-        T: Into<Bytes> + Send,
-    {
+        req: Request<Bytes>,
+    ) -> impl Future<Output = RigHttpResult<StreamingResponse>> + Send {
         let state = self.state.clone();
         let user_id = self.user_id.clone();
-        let (parts, body) = req.into_parts();
-        let body_bytes: Bytes = body.into();
+        let (parts, body_bytes) = req.into_parts();
 
         async move {
             let body = parse_request_body(&body_bytes)?;
@@ -585,7 +617,8 @@ impl HttpClientExt for V1InternalHttp {
                 }
                 Ok(VertexOutput::Json(reply)) => {
                     let bytes = Bytes::from(serde_json::to_vec(&reply).unwrap_or_default());
-                    let stream: BoxedStream = Box::pin(futures::stream::once(async move { Ok(bytes) }));
+                    let stream: BoxedStream =
+                        Box::pin(futures::stream::once(async move { Ok(bytes) }));
                     http::Response::builder()
                         .status(HttpStatusCode::OK)
                         .header(http_header::CONTENT_TYPE, "application/json")
@@ -600,11 +633,14 @@ impl HttpClientExt for V1InternalHttp {
 
 pub async fn generate_text(
     state: &ServerState,
+    user_id: &str,
     system: Option<&str>,
     prompt: &str,
     max_tokens: u64,
     temperature: f64,
 ) -> ApiResult<String> {
+    state.require_budget(user_id).await?;
+
     let mut body = json!({
         "contents": [{ "role": "user", "parts": [{ "text": prompt }] }],
         "generationConfig": { "maxOutputTokens": max_tokens, "temperature": temperature },
@@ -629,6 +665,15 @@ pub async fn generate_text(
         .map_err(|error| ApiError::unreachable(SERVICE, error))?;
     let parsed = unwrap_envelope(envelope).map_err(ApiError::bad_gateway)?;
 
+    let mut usage = None;
+    if read_usage(&parsed, &mut usage).is_ok()
+        && let Some(usage) = usage
+    {
+        state
+            .record_cost(user_id, usage.cost_usd(UTILITY_RATES))
+            .await;
+    }
+
     let text: String = parsed
         .pointer("/candidates/0/content/parts")
         .and_then(Value::as_array)
@@ -646,10 +691,18 @@ pub async fn generate_text(
     Ok(text)
 }
 
-pub async fn generate_title(state: &ServerState, prompt: &str) -> ApiResult<String> {
-    let excerpt: String = prompt.chars().take(config::TITLE_PROMPT_MAX_CHARS).collect();
+pub async fn generate_title(
+    state: &ServerState,
+    user_id: &str,
+    prompt: &str,
+) -> ApiResult<String> {
+    let excerpt: String = prompt
+        .chars()
+        .take(config::TITLE_PROMPT_MAX_CHARS)
+        .collect();
     let raw = generate_text(
         state,
+        user_id,
         None,
         &format!("{}{excerpt}", config::TITLE_PROMPT),
         config::TITLE_MAX_OUTPUT_TOKENS,
@@ -659,34 +712,58 @@ pub async fn generate_title(state: &ServerState, prompt: &str) -> ApiResult<Stri
     Ok(raw.trim().trim_matches(['"', '\'']).to_string())
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 pub struct TitleRequest {
-    prompt: String,
+    pub prompt: String,
 }
 
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct TitleResponse {
+    pub title: String,
+}
+
+#[utoipa::path(
+    post,
+    path = "/title",
+    request_body = TitleRequest,
+    responses((status = 200, body = TitleResponse))
+)]
 pub async fn handle_title(
     State(state): State<ServerState>,
+    Extension(user): Extension<VerifiedUser>,
     ApiJson(request): ApiJson<TitleRequest>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<TitleResponse>> {
     if request.prompt.trim().is_empty() {
         return Err(ApiError::bad_request("prompt is required"));
     }
-    let title = generate_title(&state, &request.prompt).await?;
-    Ok(Json(json!({ "title": title })))
+    let title = generate_title(&state, &user.id, &request.prompt).await?;
+    Ok(Json(TitleResponse { title }))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SummarizeRequest {
-    prompt: String,
-    system: Option<String>,
-    max_tokens: Option<u64>,
+    pub prompt: String,
+    pub system: Option<String>,
+    pub max_tokens: Option<u64>,
 }
 
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct SummarizeResponse {
+    pub text: String,
+}
+
+#[utoipa::path(
+    post,
+    path = "/summarize",
+    request_body = SummarizeRequest,
+    responses((status = 200, body = SummarizeResponse))
+)]
 pub async fn handle_summarize(
     State(state): State<ServerState>,
+    Extension(user): Extension<VerifiedUser>,
     ApiJson(request): ApiJson<SummarizeRequest>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<SummarizeResponse>> {
     if request.prompt.trim().is_empty() {
         return Err(ApiError::bad_request("prompt is required"));
     }
@@ -698,25 +775,35 @@ pub async fn handle_summarize(
         .max_tokens
         .unwrap_or(config::SUMMARIZE_DEFAULT_MAX_TOKENS)
         .clamp(512, 16_000);
-    let text = generate_text(&state, system, &request.prompt, max_tokens, 0.2).await?;
-    Ok(Json(json!({ "text": text.trim() })))
+    let text = generate_text(&state, &user.id, system, &request.prompt, max_tokens, 0.2).await?;
+    Ok(Json(SummarizeResponse {
+        text: text.trim().to_string(),
+    }))
 }
 
 #[derive(Clone)]
 pub struct InProcessSummarizerBackend {
     pub state: ServerState,
+    pub user_id: String,
 }
 
 #[async_trait]
 impl SummarizerBackend for InProcessSummarizerBackend {
     async fn summarize(&self, system: &str, prompt: &str, max_tokens: u64) -> AppResult<String> {
         let sys = (!system.trim().is_empty()).then_some(system);
-        generate_text(&self.state, sys, prompt, max_tokens.clamp(512, 16_000), 0.2)
-            .await
-            .map(|t| t.trim().to_string())
-            .map_err(|e| AppError::Gateway {
-                status: e.status.as_u16(),
-                body: e.message().to_string(),
-            })
+        generate_text(
+            &self.state,
+            &self.user_id,
+            sys,
+            prompt,
+            max_tokens.clamp(512, 16_000),
+            0.2,
+        )
+        .await
+        .map(|t| t.trim().to_string())
+        .map_err(|e| AppError::Gateway {
+            status: e.status.as_u16(),
+            body: e.message().to_string(),
+        })
     }
 }

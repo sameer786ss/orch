@@ -8,11 +8,14 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
+use crate::config;
 use crate::error::{AppError, AppResult};
-use crate::persistence::{ChatEvent, SessionRecordPage, SessionSnapshot, TurnUsage};
+use crate::persistence::{CommitAck, CompactionCommit, SessionRecordPage, SessionSnapshot, StepCommit};
 
 pub const OUTPUT_RING_BYTES: usize = 100 * 1024;
 const TASK_MAX_AGE: Duration = Duration::from_secs(3600);
+const MAX_RETAINED_COMPLETED_TASKS: usize = 32;
+const MAX_RETAINED_COMPLETED_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -42,6 +45,17 @@ pub struct PathStat {
     pub is_file: bool,
     pub is_dir: bool,
     pub size: u64,
+    pub mtime_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadRangeResult {
+    pub start_line: usize,
+    pub end_line: usize,
+    pub total_lines: Option<usize>,
+    pub content: String,
+    pub has_more: bool,
+    pub line_truncated: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -64,6 +78,8 @@ pub struct CommandTaskStatus {
     pub elapsed_secs: u64,
 }
 
+/// Lazily-allocated bounded ring buffer for command output.
+/// Allocates zero capacity until the first byte is pushed.
 pub struct RingBuffer {
     data: VecDeque<u8>,
 }
@@ -71,15 +87,27 @@ pub struct RingBuffer {
 impl RingBuffer {
     pub fn new() -> Self {
         Self {
-            data: VecDeque::with_capacity(OUTPUT_RING_BYTES),
+            data: VecDeque::new(),
         }
     }
 
+    pub fn byte_len(&self) -> usize {
+        self.data.len()
+    }
+
+    pub fn capacity(&self) -> usize {
+        self.data.capacity()
+    }
+
     pub fn push(&mut self, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
         if bytes.len() >= OUTPUT_RING_BYTES {
             self.data.clear();
-            self.data
-                .extend(bytes[bytes.len() - OUTPUT_RING_BYTES..].iter().copied());
+            let slice = &bytes[bytes.len() - OUTPUT_RING_BYTES..];
+            self.data.reserve_exact(slice.len().saturating_sub(self.data.capacity()));
+            self.data.extend(slice.iter().copied());
             return;
         }
         let excess = self
@@ -94,6 +122,9 @@ impl RingBuffer {
     }
 
     pub fn as_string(&self) -> String {
+        if self.data.is_empty() {
+            return String::new();
+        }
         let (first, second) = self.data.as_slices();
         let mut bytes = Vec::with_capacity(first.len() + second.len());
         bytes.extend_from_slice(first);
@@ -103,6 +134,50 @@ impl RingBuffer {
             start += 1;
         }
         String::from_utf8_lossy(&bytes[start..]).into_owned()
+    }
+
+    /// Extract at most `max_lines` trailing lines and `max_bytes` trailing bytes without cloning
+    /// the entire ring buffer.
+    pub fn tail(&self, max_lines: usize, max_bytes: usize) -> String {
+        let len = self.data.len();
+        if len == 0 || max_lines == 0 || max_bytes == 0 {
+            return String::new();
+        }
+        let byte_floor = len.saturating_sub(max_bytes);
+        let mut start = len;
+        let mut newlines = 0usize;
+        // Skip a single trailing '\n' so we count actual lines.
+        let mut idx = len;
+        if idx > byte_floor && self.data[idx - 1] == b'\n' {
+            idx -= 1;
+        }
+        while idx > byte_floor {
+            idx -= 1;
+            if self.data[idx] == b'\n' {
+                newlines += 1;
+                if newlines >= max_lines {
+                    start = idx + 1;
+                    break;
+                }
+            }
+            start = idx;
+        }
+        if start < byte_floor {
+            start = byte_floor;
+        }
+        while start < len && (self.data[start] & 0b1100_0000) == 0b1000_0000 {
+            start += 1;
+        }
+        let mut out = Vec::with_capacity(len - start);
+        let (first, second) = self.data.as_slices();
+        if start < first.len() {
+            out.extend_from_slice(&first[start..]);
+            out.extend_from_slice(second);
+        } else {
+            let offset = start - first.len();
+            out.extend_from_slice(&second[offset..]);
+        }
+        String::from_utf8_lossy(&out).into_owned()
     }
 }
 
@@ -122,6 +197,7 @@ struct ManagedTask {
     stdout: RingBuffer,
     stderr: RingBuffer,
     started_at: Instant,
+    finished_at: Option<Instant>,
     cancel_token: CancellationToken,
 }
 
@@ -132,6 +208,10 @@ impl ManagedTask {
         }
         self.cancel_token.cancel();
         true
+    }
+
+    fn retained_bytes(&self) -> usize {
+        self.stdout.byte_len() + self.stderr.byte_len()
     }
 }
 
@@ -161,6 +241,7 @@ impl CommandTaskHandle {
         } else {
             CommandStatus::Failed
         };
+        g.finished_at = Some(Instant::now());
     }
 
     pub fn set_finished_default(&self) {
@@ -168,23 +249,28 @@ impl CommandTaskHandle {
         if g.status == CommandStatus::Running {
             g.status = CommandStatus::Completed;
             g.exit_code.get_or_insert(0);
+            g.finished_at = Some(Instant::now());
         }
     }
 
     pub fn set_cancelled(&self) {
-        self.inner.lock().status = CommandStatus::Cancelled;
+        let mut g = self.inner.lock();
+        g.status = CommandStatus::Cancelled;
+        g.finished_at = Some(Instant::now());
     }
 
     pub fn set_timed_out(&self, message: &str) {
         let mut g = self.inner.lock();
         g.status = CommandStatus::TimedOut;
         g.stderr.push(message.as_bytes());
+        g.finished_at = Some(Instant::now());
     }
 
     pub fn set_failed(&self, message: &str) {
         let mut g = self.inner.lock();
         g.status = CommandStatus::Failed;
         g.stderr.push(message.as_bytes());
+        g.finished_at = Some(Instant::now());
     }
 
     pub fn set_failed_if_running(&self, message: &str) {
@@ -192,6 +278,7 @@ impl CommandTaskHandle {
         if g.status == CommandStatus::Running {
             g.status = CommandStatus::Failed;
             g.stderr.push(message.as_bytes());
+            g.finished_at = Some(Instant::now());
         }
     }
 }
@@ -226,6 +313,7 @@ impl CommandRegistry {
             stdout: RingBuffer::new(),
             stderr: RingBuffer::new(),
             started_at: Instant::now(),
+            finished_at: None,
             cancel_token: cancel_token.clone(),
         }));
         self.tasks.lock().insert(task_id.clone(), inner.clone());
@@ -249,6 +337,25 @@ impl CommandRegistry {
             exit_code: g.exit_code,
             stdout: g.stdout.as_string(),
             stderr: g.stderr.as_string(),
+            elapsed_secs: g.started_at.elapsed().as_secs(),
+        })
+    }
+
+    pub fn get_tail(
+        &self,
+        task_id: &str,
+        max_lines: usize,
+        max_bytes: usize,
+    ) -> Option<CommandTaskStatus> {
+        let task = self.tasks.lock().get(task_id).cloned()?;
+        let g = task.lock();
+        Some(CommandTaskStatus {
+            task_id: g.task_id.clone(),
+            command: g.command.clone(),
+            status: g.status,
+            exit_code: g.exit_code,
+            stdout: g.stdout.tail(max_lines, max_bytes),
+            stderr: g.stderr.tail(max_lines, max_bytes),
             elapsed_secs: g.started_at.elapsed().as_secs(),
         })
     }
@@ -283,12 +390,49 @@ impl CommandRegistry {
         }
     }
 
-    fn prune_old_tasks(&self) {
+    pub fn prune_old_tasks(&self) {
         let mut guard = self.tasks.lock();
+        let now = Instant::now();
+        // 1. Drop expired completed tasks based on completion timestamp.
         guard.retain(|_, task| {
             let g = task.lock();
-            g.status == CommandStatus::Running || g.started_at.elapsed() < TASK_MAX_AGE
+            if g.status == CommandStatus::Running {
+                return true;
+            }
+            let finished = g.finished_at.unwrap_or(g.started_at);
+            now.saturating_duration_since(finished) < TASK_MAX_AGE
         });
+
+        // 2. Enforce max completed task count and retained byte budget (oldest finished first).
+        let mut completed: Vec<(String, Instant, usize)> = guard
+            .iter()
+            .filter_map(|(id, task)| {
+                let g = task.lock();
+                if g.status == CommandStatus::Running {
+                    return None;
+                }
+                let ts = g.finished_at.unwrap_or(g.started_at);
+                Some((id.clone(), ts, g.retained_bytes()))
+            })
+            .collect();
+
+        let mut total_bytes: usize = completed.iter().map(|(_, _, b)| *b).sum();
+        if completed.len() > MAX_RETAINED_COMPLETED_TASKS
+            || total_bytes > MAX_RETAINED_COMPLETED_BYTES
+        {
+            completed.sort_by_key(|(_, ts, _)| *ts);
+            let mut remaining = completed.len();
+            for (id, _, bytes) in completed {
+                if remaining <= MAX_RETAINED_COMPLETED_TASKS
+                    && total_bytes <= MAX_RETAINED_COMPLETED_BYTES
+                {
+                    break;
+                }
+                guard.remove(&id);
+                remaining = remaining.saturating_sub(1);
+                total_bytes = total_bytes.saturating_sub(bytes);
+            }
+        }
     }
 }
 
@@ -345,7 +489,96 @@ pub trait WorkspaceOps: Send + Sync {
     fn display_relative(&self, path: &str) -> String;
     async fn stat(&self, abs_path: &str) -> AppResult<PathStat>;
     async fn read_bytes(&self, abs_path: &str, max_bytes: Option<u64>) -> AppResult<Vec<u8>>;
+    async fn read_range(
+        &self,
+        abs_path: &str,
+        start_line: Option<usize>,
+        end_line: Option<usize>,
+        max_lines: usize,
+        max_chars: usize,
+    ) -> AppResult<ReadRangeResult> {
+        let bytes = self
+            .read_bytes(abs_path, Some(config::FILE_SIZE_LIMIT))
+            .await?;
+        if crate::util::looks_binary(&bytes) {
+            return Err(AppError::other(format!(
+                "{} is a binary file ({} bytes) and cannot be read as text",
+                self.display_relative(abs_path),
+                bytes.len()
+            )));
+        }
+        let text = String::from_utf8_lossy(&bytes);
+        Ok(window_lines_structured(
+            &text,
+            start_line,
+            end_line,
+            max_lines,
+            max_chars,
+        ))
+    }
     async fn write_bytes(&self, abs_path: &str, bytes: &[u8]) -> AppResult<()>;
+    async fn create_file_if_absent(&self, abs_path: &str, bytes: &[u8]) -> AppResult<()> {
+        let st = self.stat(abs_path).await?;
+        if st.exists {
+            return Err(AppError::conflict(format!(
+                "file already exists: {}",
+                self.display_relative(abs_path)
+            )));
+        }
+        self.write_bytes(abs_path, bytes).await
+    }
+    async fn append_file(
+        &self,
+        abs_path: &str,
+        bytes: &[u8],
+        max_total_bytes: u64,
+    ) -> AppResult<bool> {
+        let st = self.stat(abs_path).await?;
+        if st.exists && st.is_dir {
+            return Err(AppError::other(format!(
+                "{} is a directory",
+                self.display_relative(abs_path)
+            )));
+        }
+        if st.exists {
+            let mut current = self.read_bytes(abs_path, Some(max_total_bytes)).await?;
+            current.extend_from_slice(bytes);
+            if current.len() as u64 > max_total_bytes {
+                return Err(AppError::other(format!(
+                    "resulting file too large ({} bytes)",
+                    current.len()
+                )));
+            }
+            self.write_bytes(abs_path, &current).await?;
+            Ok(true)
+        } else {
+            if bytes.len() as u64 > max_total_bytes {
+                return Err(AppError::other(format!(
+                    "content too large ({} bytes)",
+                    bytes.len()
+                )));
+            }
+            self.write_bytes(abs_path, bytes).await?;
+            Ok(false)
+        }
+    }
+    async fn compare_and_replace(
+        &self,
+        abs_path: &str,
+        expected_sha256: &str,
+        new_bytes: &[u8],
+    ) -> AppResult<()> {
+        let current = self
+            .read_bytes(abs_path, Some(config::FILE_SIZE_LIMIT))
+            .await?;
+        if crate::util::sha256_hex(&current) != expected_sha256 {
+            return Err(AppError::conflict(format!(
+                "file {} changed on disk since it was read; re-read before retrying",
+                self.display_relative(abs_path)
+            )));
+        }
+        self.write_bytes(abs_path, new_bytes).await
+    }
     async fn list_dir(&self, abs_dir: &str) -> AppResult<Vec<String>>;
     async fn search_workspace(
         &self,
@@ -362,6 +595,14 @@ pub trait WorkspaceOps: Send + Sync {
         run_id: &str,
     ) -> AppResult<CommandResult>;
     async fn get_command_status(&self, task_id: &str) -> AppResult<CommandTaskStatus>;
+    async fn get_command_tail(
+        &self,
+        task_id: &str,
+        _max_lines: usize,
+        _max_bytes: usize,
+    ) -> AppResult<CommandTaskStatus> {
+        self.get_command_status(task_id).await
+    }
     async fn stop_command(&self, task_id: &str) -> AppResult<bool>;
     async fn cancel_run_commands(&self, _run_id: &str) {}
     async fn cleanup_foreground_commands(&self, _run_id: &str) {}
@@ -370,20 +611,18 @@ pub trait WorkspaceOps: Send + Sync {
 #[async_trait]
 pub trait SessionStore: Send + Sync {
     async fn load_snapshot(&self, session_id: &str) -> AppResult<SessionSnapshot>;
-    async fn save_snapshot(&self, session_id: &str, snapshot: &SessionSnapshot) -> AppResult<()>;
-    async fn append_history(
+    async fn commit_step(&self, session_id: &str, commit: StepCommit) -> AppResult<CommitAck>;
+    async fn commit_compaction(
         &self,
         session_id: &str,
-        records: &[ChatEvent],
-    ) -> AppResult<()>;
+        commit: CompactionCommit,
+    ) -> AppResult<CommitAck>;
     async fn get_history(
         &self,
         session_id: &str,
         limit: usize,
         before_seq: Option<i64>,
     ) -> AppResult<SessionRecordPage>;
-    async fn set_context_tokens(&self, session_id: &str, tokens: u64) -> AppResult<()>;
-    async fn record_usage(&self, session_id: &str, usage: &TurnUsage) -> AppResult<()>;
 }
 
 #[async_trait]
@@ -423,32 +662,134 @@ pub fn display_relative_str(root: &str, path: &str) -> String {
     path.strip_prefix(&prefix).unwrap_or(path).to_string()
 }
 
+/// Pure streaming-friendly line windowing that never allocates a full `Vec<&str>` of all lines
+/// and safely handles single lines exceeding `max_chars` (returning a bounded prefix + continuation
+/// notice instead of empty `1-0` output).
+pub fn window_lines_structured(
+    content: &str,
+    start: Option<usize>,
+    end: Option<usize>,
+    max_lines: usize,
+    max_chars: usize,
+) -> ReadRangeResult {
+    if content.is_empty() {
+        return ReadRangeResult {
+            start_line: 1,
+            end_line: 0,
+            total_lines: Some(0),
+            content: String::new(),
+            has_more: false,
+            line_truncated: false,
+        };
+    }
+
+    let from = start.unwrap_or(1).max(1);
+    let max_end_by_cap = from.saturating_add(max_lines.max(1)).saturating_sub(1);
+    let requested_to = match end {
+        Some(e) => e.max(from).min(max_end_by_cap),
+        None => max_end_by_cap,
+    };
+
+    let mut out = String::new();
+    let mut char_count = 0usize;
+    let mut total = 0usize;
+    let mut first_emitted = 0usize;
+    let mut last_emitted = 0usize;
+    let mut line_truncated = false;
+    let mut stopped_by_char_cap = false;
+
+    for (idx, line) in content.lines().enumerate() {
+        let line_no = idx + 1;
+        total = line_no;
+        if line_no < from || stopped_by_char_cap || line_no > requested_to {
+            continue;
+        }
+        let prefix = format!("{line_no}: ");
+        let prefix_chars = prefix.chars().count();
+        let line_chars = line.chars().count();
+        let sep = usize::from(!out.is_empty());
+        let added = sep + prefix_chars + line_chars;
+
+        if char_count + added > max_chars {
+            if out.is_empty() {
+                // Single line exceeds max_chars: return bounded prefix instead of empty 1-0!
+                let budget = max_chars.saturating_sub(prefix_chars);
+                let shown = crate::util::truncate_chars(line, budget);
+                out.push_str(&prefix);
+                out.push_str(shown);
+                first_emitted = line_no;
+                last_emitted = line_no;
+                line_truncated = true;
+            }
+            stopped_by_char_cap = true;
+            continue;
+        }
+
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(&prefix);
+        out.push_str(line);
+        char_count += added;
+        if first_emitted == 0 {
+            first_emitted = line_no;
+        }
+        last_emitted = line_no;
+    }
+
+    if first_emitted == 0 {
+        // Start line was beyond EOF.
+        return ReadRangeResult {
+            start_line: from.min(total.max(1)),
+            end_line: total,
+            total_lines: Some(total),
+            content: String::new(),
+            has_more: false,
+            line_truncated: false,
+        };
+    }
+
+    let capped_end = requested_to.min(total);
+    let has_more =
+        line_truncated || stopped_by_char_cap || last_emitted < capped_end || last_emitted < total;
+
+    ReadRangeResult {
+        start_line: first_emitted,
+        end_line: last_emitted,
+        total_lines: Some(total),
+        content: out,
+        has_more,
+        line_truncated,
+    }
+}
+
 #[cfg(feature = "local-fs")]
 pub mod local_fs {
     use std::collections::HashMap;
+    use std::io::{BufRead, BufReader};
     use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, LazyLock};
-    use std::time::Duration;
+    use std::time::{Duration, UNIX_EPOCH};
 
     use async_trait::async_trait;
+    use ignore::{WalkBuilder, WalkState};
+    use parking_lot::Mutex;
+    use path_clean::PathClean;
     use process_wrap::tokio::CommandWrap;
+    use process_wrap::tokio::KillOnDrop;
     #[cfg(unix)]
     use process_wrap::tokio::ProcessGroup;
     #[cfg(windows)]
     use process_wrap::tokio::{CreationFlags, JobObject};
-    #[cfg(windows)]
-    use windows::Win32::System::Threading::PROCESS_CREATION_FLAGS;
-    use process_wrap::tokio::KillOnDrop;
-    use ignore::{WalkBuilder, WalkState};
-    use parking_lot::Mutex;
-    use path_clean::PathClean;
     use tokio::io::AsyncReadExt;
     use tokio::sync::Notify;
+    #[cfg(windows)]
+    use windows::Win32::System::Threading::PROCESS_CREATION_FLAGS;
 
     use super::{
         CommandRegistry, CommandResult, CommandStatus, CommandTaskHandle, CommandTaskStatus,
-        PathStat,
-        WorkspaceOps,
+        PathStat, ReadRangeResult, WorkspaceOps,
     };
     use crate::config;
     use crate::error::{AppError, AppResult};
@@ -485,7 +826,8 @@ pub mod local_fs {
             let raw = Path::new(stripped);
             let (root, candidate) = match root {
                 Some(root) => {
-                    let canonical_root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+                    let canonical_root =
+                        dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
                     let candidate = if raw.is_absolute() {
                         raw.to_path_buf()
                     } else {
@@ -542,53 +884,44 @@ pub mod local_fs {
                 .clone()
         }
 
+        pub fn atomic_write_sync(path: &Path, bytes: &[u8]) -> AppResult<()> {
+            use std::io::Write;
+            let target = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+            let existing = std::fs::metadata(&target).ok();
+
+            let parent = target
+                .parent()
+                .ok_or_else(|| AppError::other("target path has no parent directory"))?;
+            std::fs::create_dir_all(parent)?;
+
+            // Always stage and fsync in a sibling temp file first, even for hard-linked targets,
+            // so we never truncate an existing file on partial write or disk-full errors.
+            let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+            tmp.write_all(bytes)?;
+            tmp.as_file().sync_all()?;
+            match existing {
+                Some(ref meta) => tmp.as_file().set_permissions(meta.permissions())?,
+                None => {
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        tmp.as_file()
+                            .set_permissions(std::fs::Permissions::from_mode(0o644))?;
+                    }
+                }
+            }
+
+            // Atomic replace via rename (breaks hard-links safely instead of mutating linked inodes).
+            tmp.persist(&target).map_err(|e| AppError::Io(e.error))?;
+            Ok(())
+        }
+
         pub async fn atomic_write(path: &Path, content: &[u8]) -> AppResult<()> {
             let requested = path.to_path_buf();
             let bytes = content.to_vec();
-            tokio::task::spawn_blocking(move || -> AppResult<()> {
-                use std::io::Write;
-                let target = dunce::canonicalize(&requested).unwrap_or(requested);
-                let existing = std::fs::metadata(&target).ok();
-
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::MetadataExt;
-                    if let Some(meta) = existing.as_ref()
-                        && meta.nlink() > 1
-                    {
-                        let mut file = std::fs::OpenOptions::new()
-                            .write(true)
-                            .truncate(true)
-                            .open(&target)?;
-                        file.write_all(&bytes)?;
-                        file.sync_all()?;
-                        return Ok(());
-                    }
-                }
-
-                let parent = target
-                    .parent()
-                    .ok_or_else(|| AppError::other("target path has no parent directory"))?;
-                std::fs::create_dir_all(parent)?;
-                let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
-                tmp.write_all(&bytes)?;
-                tmp.as_file().sync_all()?;
-                match existing {
-                    Some(meta) => tmp.as_file().set_permissions(meta.permissions())?,
-                    None => {
-                        #[cfg(unix)]
-                        {
-                            use std::os::unix::fs::PermissionsExt;
-                            tmp.as_file()
-                                .set_permissions(std::fs::Permissions::from_mode(0o644))?;
-                        }
-                    }
-                }
-                tmp.persist(&target).map_err(|e| AppError::Io(e.error))?;
-                Ok(())
-            })
-            .await
-            .map_err(|e| AppError::other(format!("atomic write join failed: {e}")))?
+            tokio::task::spawn_blocking(move || atomic_write_sync(&requested, &bytes))
+                .await
+                .map_err(|e| AppError::other(format!("atomic write join failed: {e}")))?
         }
     }
 
@@ -689,7 +1022,15 @@ pub mod local_fs {
                         let deadline =
                             tokio::time::Instant::now() + Duration::from_secs(clamped_timeout);
 
-                        tokio::select! {
+                        enum TerminalOutcome {
+                            Cancelled,
+                            TimedOut,
+                            Completed(i32),
+                            DefaultDone,
+                            Failed(String),
+                        }
+
+                        let outcome = tokio::select! {
                             biased;
                             _ = cancel_token.cancelled() => {
                                 let _ = child.start_kill();
@@ -697,7 +1038,7 @@ pub mod local_fs {
                                     let _ = child.start_kill();
                                     let _ = tokio::time::timeout(PIPE_DRAIN_GRACE, child.wait()).await;
                                 }
-                                handle.set_cancelled();
+                                TerminalOutcome::Cancelled
                             }
                             _ = tokio::time::sleep_until(deadline) => {
                                 let _ = child.start_kill();
@@ -705,26 +1046,26 @@ pub mod local_fs {
                                     let _ = child.start_kill();
                                     let _ = tokio::time::timeout(PIPE_DRAIN_GRACE, child.wait()).await;
                                 }
-                                handle.set_timed_out(&format!("\ncommand timed out after {clamped_timeout}s\n"));
+                                TerminalOutcome::TimedOut
                             }
                             wait_result = child.wait() => {
                                 if cancel_token.is_cancelled() {
-                                    handle.set_cancelled();
+                                    TerminalOutcome::Cancelled
                                 } else {
                                     match wait_result {
                                         Ok(status) => match status.code() {
-                                            Some(code) => handle.set_completed(code),
-                                            None if status.success() => handle.set_finished_default(),
-                                            None => handle.set_failed("\nprocess terminated by signal\n"),
+                                            Some(code) => TerminalOutcome::Completed(code),
+                                            None if status.success() => TerminalOutcome::DefaultDone,
+                                            None => TerminalOutcome::Failed("\nprocess terminated by signal\n".to_string()),
                                         },
-                                        Err(e) => {
-                                            handle.set_failed(&format!("\nprocess wait error: {e}\n"));
-                                        }
+                                        Err(e) => TerminalOutcome::Failed(format!("\nprocess wait error: {e}\n")),
                                     }
                                 }
                             }
-                        }
+                        };
 
+                        // Always join stdout & stderr pumps BEFORE marking terminal status so no
+                        // trailing stderr bytes are lost after `done_signal` wakes the caller.
                         let stdout_abort = stdout_task.as_ref().map(|h| h.abort_handle());
                         let stderr_abort = stderr_task.as_ref().map(|h| h.abort_handle());
                         let drain = async {
@@ -743,6 +1084,16 @@ pub mod local_fs {
                                 a.abort();
                             }
                         }
+
+                        match outcome {
+                            TerminalOutcome::Cancelled => handle.set_cancelled(),
+                            TerminalOutcome::TimedOut => handle.set_timed_out(&format!(
+                                "\ncommand timed out after {clamped_timeout}s\n"
+                            )),
+                            TerminalOutcome::Completed(code) => handle.set_completed(code),
+                            TerminalOutcome::DefaultDone => handle.set_finished_default(),
+                            TerminalOutcome::Failed(msg) => handle.set_failed(&msg),
+                        }
                     }
                     Err(e) => {
                         handle.set_failed(&format!("spawn error: {e}"));
@@ -757,6 +1108,15 @@ pub mod local_fs {
 
         pub fn get_status(&self, task_id: &str) -> Option<CommandTaskStatus> {
             self.registry.get_status(task_id)
+        }
+
+        pub fn get_tail(
+            &self,
+            task_id: &str,
+            max_lines: usize,
+            max_bytes: usize,
+        ) -> Option<CommandTaskStatus> {
+            self.registry.get_tail(task_id, max_lines, max_bytes)
         }
 
         pub fn kill_task(&self, task_id: &str) -> bool {
@@ -839,11 +1199,17 @@ pub mod local_fs {
                 }
                 Err(e) => return Err(AppError::Io(e)),
             };
+            let mtime_ms = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as i64);
             Ok(PathStat {
                 exists: true,
                 is_file: meta.is_file(),
                 is_dir: meta.is_dir(),
                 size: meta.len(),
+                mtime_ms,
             })
         }
 
@@ -865,11 +1231,277 @@ pub mod local_fs {
             Ok(tokio::fs::read(&path).await?)
         }
 
+        async fn read_range(
+            &self,
+            abs_path: &str,
+            start_line: Option<usize>,
+            end_line: Option<usize>,
+            max_lines: usize,
+            max_chars: usize,
+        ) -> AppResult<ReadRangeResult> {
+            let path = fs_util::resolve_in_workspace(&self.require_root()?, abs_path)?;
+            let rel = self.display_relative(abs_path);
+            tokio::task::spawn_blocking(move || {
+                use std::io::Read;
+                let meta = std::fs::metadata(&path)?;
+                if !meta.is_file() {
+                    return Err(AppError::other(format!("not a file: {rel}")));
+                }
+                if meta.len() == 0 {
+                    return Ok(ReadRangeResult {
+                        start_line: 1,
+                        end_line: 0,
+                        total_lines: Some(0),
+                        content: String::new(),
+                        has_more: false,
+                        line_truncated: false,
+                    });
+                }
+
+                // Sniff binary on the first 8 KiB without reading the entire file into memory.
+                {
+                    let mut sniff_file = std::fs::File::open(&path)?;
+                    let mut head = vec![0u8; (meta.len() as usize).min(8192)];
+                    let n = sniff_file.read(&mut head)?;
+                    if crate::util::looks_binary(&head[..n]) {
+                        return Err(AppError::other(format!(
+                            "{rel} is a binary file ({} bytes) and cannot be read as text",
+                            meta.len()
+                        )));
+                    }
+                }
+
+                let file = std::fs::File::open(&path)?;
+                let mut reader = BufReader::with_capacity(64 * 1024, file);
+                let from = start_line.unwrap_or(1).max(1);
+                let max_end = from.saturating_add(max_lines.max(1)).saturating_sub(1);
+                let requested_to = match end_line {
+                    Some(e) => e.max(from).min(max_end),
+                    None => max_end,
+                };
+
+                let mut out = String::new();
+                let mut char_count = 0usize;
+                let mut line_no = 0usize;
+                let mut first_emitted = 0usize;
+                let mut last_emitted = 0usize;
+                let mut line_truncated = false;
+                let mut stopped_by_char_cap = false;
+                let mut has_more = false;
+                let mut raw = Vec::new();
+                // Cap per-line buffer read to avoid unbounded RAM on a single 100 MB line.
+                let single_line_byte_cap = (max_chars.saturating_mul(4)).max(64 * 1024);
+
+                loop {
+                    raw.clear();
+                    let n = read_until_capped(&mut reader, b'\n', single_line_byte_cap, &mut raw)?;
+                    if n == 0 {
+                        break;
+                    }
+                    let hit_line_byte_cap = !raw.ends_with(b"\n") && raw.len() >= single_line_byte_cap;
+                    if hit_line_byte_cap {
+                        // Drain remainder of this overlong line without buffering it in RAM.
+                        discard_until_newline(&mut reader)?;
+                    }
+                    line_no += 1;
+
+                    if line_no < from {
+                        continue;
+                    }
+                    if stopped_by_char_cap || line_no > requested_to {
+                        has_more = true;
+                        // Keep counting total lines cheaply only if file is <= 10 MiB.
+                        if meta.len() > config::FILE_SIZE_LIMIT {
+                            return Ok(ReadRangeResult {
+                                start_line: first_emitted.max(from),
+                                end_line: last_emitted,
+                                total_lines: None,
+                                content: out,
+                                has_more: true,
+                                line_truncated,
+                            });
+                        }
+                        continue;
+                    }
+
+                    // Strip trailing \n and optional \r
+                    if raw.last() == Some(&b'\n') {
+                        raw.pop();
+                    }
+                    if raw.last() == Some(&b'\r') {
+                        raw.pop();
+                    }
+                    let line_str = String::from_utf8_lossy(&raw);
+                    let prefix = format!("{line_no}: ");
+                    let prefix_chars = prefix.chars().count();
+                    let line_chars = line_str.chars().count();
+                    let sep = usize::from(!out.is_empty());
+                    let added = sep + prefix_chars + line_chars;
+
+                    if char_count + added > max_chars || hit_line_byte_cap {
+                        if out.is_empty() {
+                            let budget = max_chars.saturating_sub(prefix_chars);
+                            let shown = crate::util::truncate_chars(&line_str, budget);
+                            out.push_str(&prefix);
+                            out.push_str(shown);
+                            first_emitted = line_no;
+                            last_emitted = line_no;
+                            line_truncated = true;
+                            has_more = true;
+                            stopped_by_char_cap = true;
+                        } else if char_count + added > max_chars {
+                            stopped_by_char_cap = true;
+                            has_more = true;
+                        } else {
+                            // Line fit char cap after byte cap: still mark truncated.
+                            out.push('\n');
+                            out.push_str(&prefix);
+                            out.push_str(&line_str);
+                            last_emitted = line_no;
+                            line_truncated = true;
+                            has_more = true;
+                            stopped_by_char_cap = true;
+                        }
+                        continue;
+                    }
+
+                    if !out.is_empty() {
+                        out.push('\n');
+                    }
+                    out.push_str(&prefix);
+                    out.push_str(&line_str);
+                    char_count += added;
+                    if first_emitted == 0 {
+                        first_emitted = line_no;
+                    }
+                    last_emitted = line_no;
+                }
+
+                if first_emitted == 0 {
+                    return Ok(ReadRangeResult {
+                        start_line: from.min(line_no.max(1)),
+                        end_line: line_no,
+                        total_lines: Some(line_no),
+                        content: String::new(),
+                        has_more: false,
+                        line_truncated: false,
+                    });
+                }
+
+                let capped_end = requested_to.min(line_no);
+                has_more = has_more || last_emitted < capped_end || last_emitted < line_no;
+
+                Ok(ReadRangeResult {
+                    start_line: first_emitted,
+                    end_line: last_emitted,
+                    total_lines: Some(line_no),
+                    content: out,
+                    has_more,
+                    line_truncated,
+                })
+            })
+            .await
+            .map_err(|e| AppError::other(format!("read_range join failed: {e}")))?
+        }
+
         async fn write_bytes(&self, abs_path: &str, bytes: &[u8]) -> AppResult<()> {
             let path = fs_util::resolve_in_workspace(&self.require_root()?, abs_path)?;
             let lock = fs_util::file_lock(&path);
             let _guard = lock.lock().await;
             fs_util::atomic_write(&path, bytes).await
+        }
+
+        async fn create_file_if_absent(&self, abs_path: &str, bytes: &[u8]) -> AppResult<()> {
+            let path = fs_util::resolve_in_workspace(&self.require_root()?, abs_path)?;
+            let lock = fs_util::file_lock(&path);
+            let _guard = lock.lock().await;
+            let bytes = bytes.to_vec();
+            tokio::task::spawn_blocking(move || -> AppResult<()> {
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                if path.exists() {
+                    return Err(AppError::conflict(format!(
+                        "file already exists: {}",
+                        path.display()
+                    )));
+                }
+                fs_util::atomic_write_sync(&path, &bytes)
+            })
+            .await
+            .map_err(|e| AppError::other(format!("create_file_if_absent join failed: {e}")))?
+        }
+
+        async fn append_file(
+            &self,
+            abs_path: &str,
+            bytes: &[u8],
+            max_total_bytes: u64,
+        ) -> AppResult<bool> {
+            let path = fs_util::resolve_in_workspace(&self.require_root()?, abs_path)?;
+            let lock = fs_util::file_lock(&path);
+            let _guard = lock.lock().await;
+            let append_bytes = bytes.to_vec();
+            tokio::task::spawn_blocking(move || -> AppResult<bool> {
+                match std::fs::metadata(&path) {
+                    Ok(meta) => {
+                        if meta.is_dir() {
+                            return Err(AppError::other(format!(
+                                "{} is a directory",
+                                path.display()
+                            )));
+                        }
+                        if meta.len().saturating_add(append_bytes.len() as u64) > max_total_bytes {
+                            return Err(AppError::other(format!(
+                                "resulting file too large ({} bytes)",
+                                meta.len().saturating_add(append_bytes.len() as u64)
+                            )));
+                        }
+                        let mut current = std::fs::read(&path)?;
+                        current.extend_from_slice(&append_bytes);
+                        fs_util::atomic_write_sync(&path, &current)?;
+                        Ok(true)
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        if append_bytes.len() as u64 > max_total_bytes {
+                            return Err(AppError::other(format!(
+                                "content too large ({} bytes)",
+                                append_bytes.len()
+                            )));
+                        }
+                        fs_util::atomic_write_sync(&path, &append_bytes)?;
+                        Ok(false)
+                    }
+                    Err(e) => Err(AppError::Io(e)),
+                }
+            })
+            .await
+            .map_err(|e| AppError::other(format!("append_file join failed: {e}")))?
+        }
+
+        async fn compare_and_replace(
+            &self,
+            abs_path: &str,
+            expected_sha256: &str,
+            new_bytes: &[u8],
+        ) -> AppResult<()> {
+            let path = fs_util::resolve_in_workspace(&self.require_root()?, abs_path)?;
+            let lock = fs_util::file_lock(&path);
+            let _guard = lock.lock().await;
+            let expected = expected_sha256.to_string();
+            let replacement = new_bytes.to_vec();
+            let rel = self.display_relative(abs_path);
+            tokio::task::spawn_blocking(move || -> AppResult<()> {
+                let current = std::fs::read(&path)?;
+                if crate::util::sha256_hex(&current) != expected {
+                    return Err(AppError::conflict(format!(
+                        "file {rel} was modified concurrently; re-read before editing"
+                    )));
+                }
+                fs_util::atomic_write_sync(&path, &replacement)
+            })
+            .await
+            .map_err(|e| AppError::other(format!("compare_and_replace join failed: {e}")))?
         }
 
         async fn list_dir(&self, abs_dir: &str) -> AppResult<Vec<String>> {
@@ -889,18 +1521,19 @@ pub mod local_fs {
                 }
                 let entries = std::fs::read_dir(&resolved)
                     .map_err(|e| AppError::other(format!("Failed to read directory: {e}")))?;
-                let mut paths: Vec<_> = entries.filter_map(Result::ok).collect();
-                paths.sort_by_key(|e| e.file_name());
 
-                let mut lines: Vec<String> = Vec::new();
-                for entry in paths {
+                // Bound directory traversal directly during iteration to avoid unbounded memory
+                // on huge directories.
+                let mut lines: Vec<String> = Vec::with_capacity(256);
+                let mut truncated = false;
+                for entry in entries.filter_map(Result::ok) {
                     let name = entry.file_name().to_string_lossy().into_owned();
                     let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
                     if is_dir && config::SKIP_DIRS.contains(&name.as_str()) {
                         continue;
                     }
                     if lines.len() >= config::MAX_DIR_ENTRIES {
-                        lines.push("... (truncated, too many entries)".to_string());
+                        truncated = true;
                         break;
                     }
                     if is_dir {
@@ -908,6 +1541,10 @@ pub mod local_fs {
                     } else {
                         lines.push(name);
                     }
+                }
+                lines.sort();
+                if truncated {
+                    lines.push("... (truncated, too many entries)".to_string());
                 }
                 Ok(lines)
             })
@@ -987,6 +1624,17 @@ pub mod local_fs {
                 .ok_or_else(|| AppError::other(format!("task_id '{task_id}' not found")))
         }
 
+        async fn get_command_tail(
+            &self,
+            task_id: &str,
+            max_lines: usize,
+            max_bytes: usize,
+        ) -> AppResult<CommandTaskStatus> {
+            self.command_manager
+                .get_tail(task_id, max_lines, max_bytes)
+                .ok_or_else(|| AppError::other(format!("task_id '{task_id}' not found")))
+        }
+
         async fn stop_command(&self, task_id: &str) -> AppResult<bool> {
             Ok(self.command_manager.kill_task(task_id))
         }
@@ -1000,6 +1648,52 @@ pub mod local_fs {
         }
     }
 
+    fn read_until_capped<R: BufRead>(
+        reader: &mut R,
+        delim: u8,
+        cap: usize,
+        buf: &mut Vec<u8>,
+    ) -> std::io::Result<usize> {
+        let mut total = 0usize;
+        while total < cap {
+            let available = reader.fill_buf()?;
+            if available.is_empty() {
+                break;
+            }
+            let remaining = cap - total;
+            let search_len = available.len().min(remaining);
+            if let Some(pos) = available[..search_len].iter().position(|&b| b == delim) {
+                let take = pos + 1;
+                buf.extend_from_slice(&available[..take]);
+                reader.consume(take);
+                total += take;
+                break;
+            }
+            buf.extend_from_slice(&available[..search_len]);
+            reader.consume(search_len);
+            total += search_len;
+        }
+        Ok(total)
+    }
+
+    fn discard_until_newline<R: BufRead>(reader: &mut R) -> std::io::Result<()> {
+        loop {
+            let available = reader.fill_buf()?;
+            if available.is_empty() {
+                break;
+            }
+            if let Some(pos) = available.iter().position(|&b| b == b'\n') {
+                reader.consume(pos + 1);
+                break;
+            }
+            let n = available.len();
+            reader.consume(n);
+        }
+        Ok(())
+    }
+
+    /// Parallel workspace search with thread-local hit accumulation and deterministic post-merge
+    /// sorting (no lock contention per matching line).
     fn search_text(
         root: &Path,
         search_path: &Path,
@@ -1011,26 +1705,48 @@ pub mod local_fs {
             .build(query)
             .map_err(|e| AppError::other(format!("invalid search pattern: {e}")))?;
 
-        #[derive(Default)]
-        struct SearchAccumulator {
-            results: Vec<(String, u64, String)>,
-            total_chars: usize,
-            truncated: bool,
-        }
-
-        let state = Arc::new(Mutex::new(SearchAccumulator::default()));
+        let shared_batches: Arc<Mutex<Vec<Vec<(String, u64, String)>>>> =
+            Arc::new(Mutex::new(Vec::new()));
+        let hit_count = Arc::new(AtomicUsize::new(0));
+        let char_count = Arc::new(AtomicUsize::new(0));
+        let truncated = Arc::new(AtomicBool::new(false));
         let matcher = Arc::new(matcher);
+
+        struct WorkerFlush {
+            local: Vec<(String, u64, String)>,
+            shared: Arc<Mutex<Vec<Vec<(String, u64, String)>>>>,
+        }
+        impl Drop for WorkerFlush {
+            fn drop(&mut self) {
+                if !self.local.is_empty() {
+                    self.shared.lock().push(std::mem::take(&mut self.local));
+                }
+            }
+        }
 
         fs_util::workspace_walker(search_path)
             .build_parallel()
             .run(|| {
                 let matcher = matcher.clone();
-                let state = state.clone();
+                let hit_count = hit_count.clone();
+                let char_count = char_count.clone();
+                let truncated = truncated.clone();
+                let mut flush = WorkerFlush {
+                    local: Vec::new(),
+                    shared: shared_batches.clone(),
+                };
                 let mut searcher = grep_searcher::SearcherBuilder::new()
                     .binary_detection(grep_searcher::BinaryDetection::quit(b'\x00'))
                     .line_number(true)
                     .build();
+
                 Box::new(move |entry| {
+                    if hit_count.load(Ordering::Relaxed) >= max_hits
+                        || char_count.load(Ordering::Relaxed) >= config::MAX_SEARCH_OUTPUT_CHARS
+                    {
+                        truncated.store(true, Ordering::Relaxed);
+                        return WalkState::Quit;
+                    }
                     let Ok(entry) = entry else {
                         return WalkState::Continue;
                     };
@@ -1042,25 +1758,18 @@ pub mod local_fs {
                     {
                         return WalkState::Continue;
                     }
-                    {
-                        let mut guard = state.lock();
-                        if guard.results.len() >= max_hits
-                            || guard.total_chars >= config::MAX_SEARCH_OUTPUT_CHARS
-                        {
-                            guard.truncated = true;
-                            return WalkState::Quit;
-                        }
-                    }
 
                     let file_path = entry.path().to_path_buf();
                     let rel_path = fs_util::display_relative(root, &file_path);
-                    let state = state.clone();
-                    let sink = grep_searcher::sinks::UTF8(move |line_num, line| {
-                        let mut guard = state.lock();
-                        if guard.results.len() >= max_hits
-                            || guard.total_chars >= config::MAX_SEARCH_OUTPUT_CHARS
-                        {
-                            guard.truncated = true;
+                    let mut file_hits: Vec<(String, u64, String)> = Vec::new();
+                    let hit_ref = hit_count.clone();
+                    let char_ref = char_count.clone();
+                    let trunc_ref = truncated.clone();
+
+                    let sink = grep_searcher::sinks::UTF8(|line_num, line| {
+                        let prev_hits = hit_ref.fetch_add(1, Ordering::Relaxed);
+                        if prev_hits >= max_hits {
+                            trunc_ref.store(true, Ordering::Relaxed);
                             return Ok(false);
                         }
                         let trimmed = line.trim();
@@ -1072,25 +1781,38 @@ pub mod local_fs {
                             ""
                         };
                         let output = format!("{rel_path}:{line_num}: {shown}{suffix}");
-                        guard.total_chars += output.chars().count() + 1;
-                        guard.results.push((rel_path.clone(), line_num, output));
-                        let continue_search = guard.results.len() < max_hits
-                            && guard.total_chars < config::MAX_SEARCH_OUTPUT_CHARS;
-                        if !continue_search {
-                            guard.truncated = true;
+                        let added = output.chars().count() + 1;
+                        let prev_chars = char_ref.fetch_add(added, Ordering::Relaxed);
+                        if prev_chars + added > config::MAX_SEARCH_OUTPUT_CHARS {
+                            trunc_ref.store(true, Ordering::Relaxed);
+                            return Ok(false);
                         }
-                        Ok(continue_search)
+                        file_hits.push((rel_path.clone(), line_num, output));
+                        let keep_going = prev_hits + 1 < max_hits
+                            && prev_chars + added < config::MAX_SEARCH_OUTPUT_CHARS;
+                        if !keep_going {
+                            trunc_ref.store(true, Ordering::Relaxed);
+                        }
+                        Ok(keep_going)
                     });
                     let _ = searcher.search_path(matcher.as_ref(), &file_path, sink);
+                    if !file_hits.is_empty() {
+                        flush.local.extend(file_hits);
+                    }
                     WalkState::Continue
                 })
             });
 
-        let (mut results, truncated) = {
-            let mut guard = state.lock();
-            (std::mem::take(&mut guard.results), guard.truncated)
-        };
+        let mut results: Vec<(String, u64, String)> = shared_batches
+            .lock()
+            .drain(..)
+            .flatten()
+            .collect();
         results.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
+        if results.len() > max_hits {
+            results.truncate(max_hits);
+            truncated.store(true, Ordering::Relaxed);
+        }
         if results.is_empty() {
             Ok(format!("No matches found for pattern: '{query}'"))
         } else {
@@ -1100,7 +1822,7 @@ pub mod local_fs {
                 .map(|(_, _, line)| line)
                 .collect::<Vec<_>>()
                 .join("\n");
-            if truncated || result_count >= max_hits {
+            if truncated.load(Ordering::Relaxed) || result_count >= max_hits {
                 out.push_str("\n\n[results limited; narrow the pattern or pass path to search a subdirectory]");
             }
             Ok(out)

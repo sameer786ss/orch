@@ -1,15 +1,12 @@
 package com.orch.app.ui.chat
 
 import android.content.ClipData
-import android.graphics.BitmapFactory
-import android.util.LruCache
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -54,8 +51,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -86,22 +81,20 @@ import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchMonoBody
 import com.orch.app.ui.theme.OrchMonoLabel
 import com.orch.app.ui.theme.OrchRemoved
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.security.MessageDigest
-import kotlin.io.encoding.Base64
+import java.io.File
 
 @Composable
 fun ChatRowView(
     row: ChatRow,
     connectorIcons: Map<String, String> = emptyMap(),
+    loadBlob: suspend (String) -> File?,
     onOpenFile: (String) -> Unit,
     onLoadEarlier: () -> Unit
 ) {
     when (row) {
-        is UserRow -> UserBubble(row, onOpenFile)
+        is UserRow -> UserBubble(row, loadBlob, onOpenFile)
         is WorkRow -> WorkBlock(row, connectorIcons, onOpenFile)
         is TextRow -> ChatMarkdown(row.text, streaming = row.live)
         is PendingRow -> StatusLabel(row.label)
@@ -116,7 +109,11 @@ private val Whitespace = Regex("\\s+")
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun UserBubble(row: UserRow, onOpenFile: (String) -> Unit) {
+private fun UserBubble(
+    row: UserRow,
+    loadBlob: suspend (String) -> File?,
+    onOpenFile: (String) -> Unit
+) {
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val bubbleMaxWidth = (maxWidth * 0.85f).coerceAtMost(460.dp)
         Column(
@@ -130,7 +127,7 @@ private fun UserBubble(row: UserRow, onOpenFile: (String) -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(OrchDimens.ItemGap),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    row.attachments.forEach { AttachmentChip(it, onOpenFile) }
+                    row.attachments.forEach { AttachmentChip(it, loadBlob, onOpenFile) }
                 }
             }
             if (row.text.isNotBlank()) {
@@ -153,49 +150,22 @@ private fun UserBubble(row: UserRow, onOpenFile: (String) -> Unit) {
     }
 }
 
-private const val THUMBNAIL_PX = 144
-private val thumbnailCache = LruCache<String, ImageBitmap>(24)
-
-fun clearThumbnailCache() {
-    synchronized(thumbnailCache) {
-        thumbnailCache.evictAll()
-    }
-}
-
-private fun thumbnailKey(dataUrl: String): String =
-    MessageDigest.getInstance("SHA-256")
-        .digest(dataUrl.toByteArray())
-        .joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
-
-private fun decodeThumbnail(dataUrl: String): ImageBitmap? {
-    val cacheKey = thumbnailKey(dataUrl)
-    synchronized(thumbnailCache) {
-        thumbnailCache.get(cacheKey)?.let { return it }
-    }
-    if (!dataUrl.contains("base64,")) return null
-    val bytes = Base64.Mime.decode(dataUrl.substringAfter("base64,"))
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-    var sample = 1
-    while (bounds.outWidth / (sample * 2) >= THUMBNAIL_PX && bounds.outHeight / (sample * 2) >= THUMBNAIL_PX) sample *= 2
-    val options = BitmapFactory.Options().apply { inSampleSize = sample }
-    val image = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
-    if (image != null) {
-        synchronized(thumbnailCache) { thumbnailCache.put(cacheKey, image) }
-    }
-    return image
-}
-
 @Composable
-private fun AttachmentChip(attachment: UserAttachment, onOpenFile: (String) -> Unit) {
-    val thumbnail by produceState<ImageBitmap?>(null, attachment.dataUrl) {
-        value = attachment.dataUrl?.let { url ->
-            withContext(Dispatchers.Default) { runCatching { decodeThumbnail(url) }.getOrNull() }
-        }
-    }
+private fun AttachmentChip(
+    attachment: UserAttachment,
+    loadBlob: suspend (String) -> File?,
+    onOpenFile: (String) -> Unit
+) {
     val path = attachment.path
     val previewUri = attachment.previewUri
-    val bitmap = thumbnail
+    val blobId = attachment.blobId
+    val blobFile by produceState<File?>(null, blobId, attachment.isImage, previewUri) {
+        value = if (previewUri == null && attachment.isImage && !blobId.isNullOrBlank()) {
+            loadBlob(blobId)
+        } else {
+            null
+        }
+    }
     val openModifier = if (path != null) Modifier.clickable { onOpenFile(path) } else Modifier
     val imageTileModifier = Modifier
         .size(72.dp)
@@ -211,12 +181,18 @@ private fun AttachmentChip(attachment: UserAttachment, onOpenFile: (String) -> U
             contentScale = ContentScale.Crop,
             modifier = imageTileModifier
         )
-        bitmap != null -> Image(
-            bitmap = bitmap,
-            contentDescription = attachment.name,
-            contentScale = ContentScale.Crop,
-            modifier = imageTileModifier
-        )
+        attachment.isImage && !blobId.isNullOrBlank() -> {
+            if (blobFile != null) {
+                AsyncImage(
+                    model = blobFile,
+                    contentDescription = attachment.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = imageTileModifier
+                )
+            } else {
+                Box(modifier = imageTileModifier)
+            }
+        }
         else -> Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),

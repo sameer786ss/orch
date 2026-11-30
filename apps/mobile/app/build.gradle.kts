@@ -26,6 +26,10 @@ android {
     buildConfigField("String", "ORCH_PRIVACY_URL", "\"https://orch.live/privacy\"")
     val sentryDsn = providers.environmentVariable("SENTRY_DSN_MOB").orNull?.trim().orEmpty()
     buildConfigField("String", "SENTRY_DSN", "\"${sentryDsn.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
+
+    ndk {
+      abiFilters += "arm64-v8a"
+    }
   }
 
   signingConfigs {

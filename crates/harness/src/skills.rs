@@ -2,10 +2,7 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::sync::{Arc, LazyLock};
 
-use gray_matter::engine::YAML;
-use gray_matter::Matter;
 use include_dir::{include_dir, Dir};
-use serde::Deserialize;
 
 #[derive(Debug, Clone)]
 pub struct Skill {
@@ -52,14 +49,8 @@ pub fn read_embedded_skill(name: &str) -> Result<String, String> {
         .ok_or_else(|| format!("skill '{name}' is not valid UTF-8"))
 }
 
-#[derive(Deserialize, Default)]
-struct SkillFrontmatter {
-    name: Option<String>,
-    description: Option<String>,
-}
-
 pub fn parse_skill_markdown(raw: &str, file_path: &Path) -> Option<Skill> {
-    let fallback_name = if file_path.file_name().and_then(|s| s.to_str()) == Some("SKILL.md") {
+    let name = if file_path.file_name().and_then(|s| s.to_str()) == Some("SKILL.md") {
         file_path.parent().and_then(|p| p.file_name())
     } else {
         file_path.file_stem()
@@ -67,25 +58,40 @@ pub fn parse_skill_markdown(raw: &str, file_path: &Path) -> Option<Skill> {
     .map(|s| s.to_string_lossy().to_string())?;
     let normalized_path = file_path.to_string_lossy().replace('\\', "/");
 
-    let matter = Matter::<YAML>::new();
-    let parsed = matter.parse_with_struct::<SkillFrontmatter>(raw);
-
-    let (name, description) = if let Some(parsed_data) = parsed {
-        let fm = parsed_data.data;
-        let n = fm.name.unwrap_or_else(|| fallback_name.clone());
-        let d = fm.description.unwrap_or_default();
-        (n, d)
-    } else {
-        (fallback_name, String::new())
-    };
-
-    if description.trim().is_empty() {
-        return None;
-    }
+    let body = strip_leading_frontmatter_fence(raw);
+    let description = first_prose_line(body).unwrap_or_else(|| name.clone());
 
     Some(Skill {
         name,
-        description: description.trim().to_string(),
+        description,
         file_path: normalized_path,
     })
+}
+
+fn strip_leading_frontmatter_fence(raw: &str) -> &str {
+    let trimmed = raw.trim_start_matches('\u{feff}');
+    let Some(rest) = trimmed.strip_prefix("---") else {
+        return trimmed;
+    };
+    let rest = rest
+        .strip_prefix("\r\n")
+        .or_else(|| rest.strip_prefix('\n'))
+        .unwrap_or(rest);
+    if let Some(end) = rest.find("\n---") {
+        let after = &rest[end + 4..];
+        after.trim_start_matches(['\r', '\n'])
+    } else {
+        trimmed
+    }
+}
+
+fn first_prose_line(body: &str) -> Option<String> {
+    for line in body.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed == "---" {
+            continue;
+        }
+        return Some(trimmed.chars().take(240).collect());
+    }
+    None
 }

@@ -3,12 +3,12 @@ use std::sync::Arc;
 
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
+pub use orch_protocol::desktop::FileEntry;
 pub use orch_protocol::models::{
     CloudDirListing as DirListing, CloudFileContent as FileContent, CloudTreeEntry as TreeEntry,
 };
 use orchharness::backend::local_fs::fs_util;
 use orchharness::util::{display_path, looks_binary};
-use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::cloud::{absolute_cloud_path, relative_cloud_path, CloudWorkspace};
@@ -17,12 +17,11 @@ use crate::state::{map_core_err, AppState};
 
 const MAX_PREVIEW_BYTES: usize = 512 * 1024;
 
-#[derive(Serialize, Deserialize, Clone)]
-pub struct FileEntry {
-    pub path: String,
-    pub name: String,
-    #[serde(skip)]
-    depth: u16,
+fn path_depth(path: &str) -> u16 {
+    path.bytes()
+        .filter(|&b| b == b'/')
+        .count()
+        .min(u16::MAX as usize) as u16
 }
 
 fn compare_ascii_case_insensitive(left: &str, right: &str) -> std::cmp::Ordering {
@@ -32,7 +31,7 @@ fn compare_ascii_case_insensitive(left: &str, right: &str) -> std::cmp::Ordering
 }
 
 pub fn build_file_index(root: &Path) -> Vec<FileEntry> {
-    let mut entries = Vec::new();
+    let mut entries: Vec<(u16, FileEntry)> = Vec::new();
     for entry in fs_util::workspace_walker(root).build().flatten() {
         if entries.len() >= config::MAX_INDEXED_FILES {
             break;
@@ -42,30 +41,29 @@ pub fn build_file_index(root: &Path) -> Vec<FileEntry> {
         }
         let rel = fs_util::display_relative(root, entry.path());
         let name = entry.file_name().to_string_lossy().to_string();
-        let depth = rel.matches('/').count().min(u16::MAX as usize) as u16;
-        entries.push(FileEntry { path: rel, name, depth });
+        let depth = path_depth(&rel);
+        entries.push((depth, FileEntry { path: rel, name }));
     }
     entries.sort_by(|a, b| {
-        a.depth
-            .cmp(&b.depth)
-            .then_with(|| compare_ascii_case_insensitive(&a.path, &b.path))
+        a.0.cmp(&b.0)
+            .then_with(|| compare_ascii_case_insensitive(&a.1.path, &b.1.path))
     });
-    entries
+    entries.into_iter().map(|(_, entry)| entry).collect()
 }
 
 pub fn build_file_index_from_paths(paths: Vec<String>) -> Vec<FileEntry> {
-    let mut entries = Vec::with_capacity(paths.len().min(config::MAX_INDEXED_FILES));
+    let mut entries: Vec<(u16, FileEntry)> =
+        Vec::with_capacity(paths.len().min(config::MAX_INDEXED_FILES));
     for rel in paths.into_iter().take(config::MAX_INDEXED_FILES) {
         let name = rel.rsplit('/').next().unwrap_or(&rel).to_string();
-        let depth = rel.matches('/').count().min(u16::MAX as usize) as u16;
-        entries.push(FileEntry { path: rel, name, depth });
+        let depth = path_depth(&rel);
+        entries.push((depth, FileEntry { path: rel, name }));
     }
     entries.sort_by(|a, b| {
-        a.depth
-            .cmp(&b.depth)
-            .then_with(|| compare_ascii_case_insensitive(&a.path, &b.path))
+        a.0.cmp(&b.0)
+            .then_with(|| compare_ascii_case_insensitive(&a.1.path, &b.1.path))
     });
-    entries
+    entries.into_iter().map(|(_, entry)| entry).collect()
 }
 
 #[tauri::command]
@@ -89,7 +87,7 @@ pub async fn list_workspace_files(
             .filter_map(|entry| {
                 pattern
                     .score(Utf32Str::new(&entry.path, &mut buf), &mut matcher)
-                    .map(|score| (score, entry.depth, entry))
+                    .map(|score| (score, path_depth(&entry.path), entry))
             })
             .collect();
         let cmp = |a: &(u32, u16, &FileEntry), b: &(u32, u16, &FileEntry)| {
@@ -211,41 +209,11 @@ pub async fn read_text_file(state: State<'_, AppState>, path: String) -> Result<
     })
 }
 
-fn file_mime(path: &Path) -> String {
+pub(crate) fn file_mime(path: &Path) -> String {
     mime_guess::from_path(path)
         .first_or_octet_stream()
         .essence_str()
         .to_string()
-}
-
-#[tauri::command]
-pub async fn read_image_data_url(state: State<'_, AppState>, path: String) -> Result<String, String> {
-    if let Some((cloud, tok)) = cloud_context(&state).await? {
-        let absolute = absolute_cloud_path(&cloud.repo_dir, &path)?;
-        return state
-            .core
-            .cloud_file_image(&tok, &cloud.workspace_uri, &absolute)
-            .await
-            .map_err(|e| format!("cannot read {path}: {}", map_core_err(e)));
-    }
-    let workspace = state.require_workspace().map_err(|e| e.to_string())?;
-    let resolved = fs_util::resolve_existing_file(&workspace, &path).map_err(|e| e.to_string())?;
-    let meta = tokio::fs::metadata(&resolved)
-        .await
-        .map_err(|e| format!("cannot stat {path}: {e}"))?;
-    if meta.len() > config::MAX_PREVIEW_IMAGE_BYTES {
-        return Err(format!("image too large to preview: {path}"));
-    }
-    let mime = file_mime(&resolved);
-    if !mime.starts_with("image/") {
-        return Err(format!("not a supported image: {path}"));
-    }
-    let bytes = tokio::fs::read(&resolved)
-        .await
-        .map_err(|e| format!("cannot read {path}: {e}"))?;
-    use base64::Engine;
-    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
-    Ok(format!("data:{mime};base64,{b64}"))
 }
 
 #[tauri::command]

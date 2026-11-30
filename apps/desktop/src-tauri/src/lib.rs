@@ -7,7 +7,6 @@ pub mod credentials;
 pub mod dictation;
 pub mod fsapi;
 pub mod ipc;
-pub mod ipc_types;
 pub mod llm;
 pub mod persistence;
 pub mod platform;
@@ -15,8 +14,11 @@ pub mod state;
 pub mod terminal;
 pub mod workspace;
 
+use std::path::Path;
+
+use orchharness::backend::local_fs::fs_util;
 use orchharness::util::{strip_prefix_ignore_ascii_case, warm_login_shell_path};
-use state::AppState;
+use state::{map_core_err, AppState};
 use tauri::{Emitter, Manager};
 
 pub const MAIN_WINDOW_LABEL: &str = "main";
@@ -109,7 +111,7 @@ async fn handle_sign_in_callback(app: &tauri::AppHandle, raw_url: &str) {
             let _ = app.emit(
                 "auth-changed",
                 serde_json::json!({
-                    "user": auth::UserDisplay::from_profile(&completed.profile),
+                    "user": auth::user_display_from_profile(&completed.profile),
                     "error": null
                 }),
             );
@@ -141,8 +143,128 @@ fn is_sign_in_callback_url(raw_url: &str) -> bool {
         && (url.path().is_empty() || url.path() == "/")
 }
 
+fn media_error_response(status: u16, msg: &str) -> http::Response<Vec<u8>> {
+    http::Response::builder()
+        .status(status)
+        .header(http::header::CONTENT_TYPE, "text/plain; charset=utf-8")
+        .header(http::header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .body(msg.as_bytes().to_vec())
+        .unwrap_or_else(|_| http::Response::new(Vec::new()))
+}
+
+async fn serve_orch_media(app: tauri::AppHandle, uri_str: String) -> http::Response<Vec<u8>> {
+    let Ok(parsed) = reqwest::Url::parse(&uri_str) else {
+        return media_error_response(400, "invalid media url");
+    };
+    let state = app.state::<AppState>();
+
+    // Support both `orch-media://localhost/blob/<id>` (and Windows `http://orch-media.localhost/blob/<id>`)
+    // as well as `orch-media://blob/<id>`.
+    let host = parsed.host_str().unwrap_or("");
+    let path = parsed.path().trim_start_matches('/');
+
+    let blob_id = if host.eq_ignore_ascii_case("blob") {
+        Some(path.trim_end_matches('/').to_string())
+    } else if let Some(rest) = path.strip_prefix("blob/") {
+        Some(rest.trim_end_matches('/').to_string())
+    } else {
+        None
+    };
+
+    if let Some(id) = blob_id.filter(|s| !s.is_empty()) {
+        return match state.resolve_blob(&id).await {
+            Ok((bytes, mime)) => http::Response::builder()
+                .status(200)
+                .header(http::header::CONTENT_TYPE, mime)
+                .header(http::header::CACHE_CONTROL, "public, max-age=31536000, immutable")
+                .header(http::header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                .body(bytes)
+                .unwrap_or_else(|_| http::Response::new(Vec::new())),
+            Err(err) => media_error_response(404, &err),
+        };
+    }
+
+    let is_file = host.eq_ignore_ascii_case("file") || path == "file";
+    if is_file {
+        let target_path = parsed
+            .query_pairs()
+            .find(|(k, _)| k == "path")
+            .map(|(_, v)| v.into_owned())
+            .unwrap_or_default();
+        if target_path.is_empty() {
+            return media_error_response(400, "missing path parameter");
+        }
+        if let Some(cloud) = state.active_cloud_workspace() {
+            if let Err(err) = state.ensure_fresh_token().await {
+                return media_error_response(401, &err.to_string());
+            }
+            let Ok(tok) = state.require_token_str() else {
+                return media_error_response(401, "not authenticated");
+            };
+            let absolute = match cloud::absolute_cloud_path(&cloud.repo_dir, &target_path) {
+                Ok(abs) => abs,
+                Err(err) => return media_error_response(400, &err),
+            };
+            return match state
+                .core
+                .cloud_file_binary(&tok, &cloud.workspace_uri, &absolute)
+                .await
+            {
+                Ok(bytes) => {
+                    let mime = fsapi::file_mime(Path::new(&target_path));
+                    http::Response::builder()
+                        .status(200)
+                        .header(http::header::CONTENT_TYPE, mime)
+                        .header(http::header::CACHE_CONTROL, "no-store")
+                        .header(http::header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                        .body(bytes)
+                        .unwrap_or_else(|_| http::Response::new(Vec::new()))
+                }
+                Err(err) => media_error_response(404, &map_core_err(err).to_string()),
+            };
+        }
+
+        let Ok(workspace) = state.require_workspace() else {
+            return media_error_response(404, "no active workspace");
+        };
+        let resolved = match fs_util::resolve_existing_file(&workspace, &target_path) {
+            Ok(p) => p,
+            Err(err) => return media_error_response(404, &err.to_string()),
+        };
+        let Ok(meta) = tokio::fs::metadata(&resolved).await else {
+            return media_error_response(404, "file not found");
+        };
+        if meta.len() > config::MAX_PREVIEW_IMAGE_BYTES {
+            return media_error_response(413, "file too large to preview");
+        }
+        return match tokio::fs::read(&resolved).await {
+            Ok(bytes) => {
+                let mime = fsapi::file_mime(&resolved);
+                http::Response::builder()
+                    .status(200)
+                    .header(http::header::CONTENT_TYPE, mime)
+                    .header(http::header::CACHE_CONTROL, "no-store")
+                    .header(http::header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                    .body(bytes)
+                    .unwrap_or_else(|_| http::Response::new(Vec::new()))
+            }
+            Err(err) => media_error_response(500, &err.to_string()),
+        };
+    }
+
+    media_error_response(404, "unknown media route")
+}
+
 pub fn run() {
     let app = tauri::Builder::default()
+        .register_asynchronous_uri_scheme_protocol("orch-media", |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            let uri = request.uri().to_string();
+            tauri::async_runtime::spawn(async move {
+                let resp = serve_orch_media(app, uri).await;
+                responder.respond(resp);
+            });
+        })
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             let app_handle = app.clone();
             tauri::async_runtime::spawn(async move {
@@ -185,6 +307,7 @@ pub fn run() {
             std::fs::create_dir_all(&data_dir)?;
 
             let app_state = AppState::new(&data_dir)?;
+            app_state.set_app_handle(app.handle().clone());
             app.manage(app_state);
 
             AppState::spawn_background_loops(app.handle().clone());
@@ -230,7 +353,6 @@ pub fn run() {
             fsapi::list_workspace_files,
             fsapi::list_workspace_dir,
             fsapi::read_text_file,
-            fsapi::read_image_data_url,
             fsapi::read_binary_file,
             ipc::get_auth_user,
             ipc::get_oauth_url,
@@ -268,7 +390,6 @@ pub fn run() {
             ipc::list_github_repos,
             ipc::get_connector_auth_url,
             ipc::disconnect_connector,
-            ipc::check_latest_release,
             ipc::report_error,
         ])
         .build(tauri::generate_context!())

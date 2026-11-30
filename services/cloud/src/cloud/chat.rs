@@ -4,12 +4,10 @@ use std::time::Duration;
 use axum::extract::State;
 use axum::response::Response;
 use axum::{Extension, Json};
-use base64::engine::general_purpose::STANDARD;
-use base64::Engine as _;
 use dashmap::mapref::entry::Entry;
 use futures::future::join_all;
-use orch_protocol::events::UserEvent;
-use orch_protocol::models::{CloudAttachment, CloudCancelRequest, CloudChatStreamRequest, OkResponse};
+use orch_protocol::events::BlobRef;
+use orch_protocol::models::{CloudCancelRequest, CloudChatStreamRequest, OkResponse};
 use orchharness::backend::{SessionStore, SummarizerBackend, WebSearchBackend, WorkspaceOps};
 use orchharness::connectors::ConnectorManager;
 use orchharness::events::{ChatEvent, EventSink};
@@ -23,11 +21,14 @@ use orchharness::persistence::AttachmentRef;
 use orchharness::skills::load_embedded_skills;
 use orchharness::tools::ToolContext;
 use serde::Deserialize;
+use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
 
+use crate::cloud::blobs;
 use crate::cloud::e2b::{CloudWorkspaceOps, SandboxLease};
 use crate::cloud::owned_session;
 use crate::cloud::runs::{self, LiveRun};
-use crate::cloud::store::{Acquire, Beat, CloudSessionRecord, CloudSessionStore};
+use crate::cloud::store::{workspace_doc_id, Acquire, Beat, CloudSessionRecord, CloudSessionStore};
 use crate::cloud::workspace::{self, CloudWorkspace};
 use crate::local::composio::InProcessComposioTransport;
 use crate::local::tavily::InProcessWebSearchBackend;
@@ -36,11 +37,10 @@ use crate::shared::auth::VerifiedUser;
 use crate::shared::config::{self, CLOUD_WORKSPACE_PREFIX};
 use crate::shared::error::{ApiError, ApiResult};
 use crate::shared::extract::{ApiJson, ApiPath, ApiQuery};
-use crate::shared::sse::sse_response;
+use crate::shared::sse::sse_response_bytes;
 use crate::shared::util::{now_ms, safe_file_name};
 use crate::state::ServerState;
 
-const MEGABYTE: usize = 1024 * 1024;
 const FINISHED_RUN_TTL_SECS: u64 = 120;
 
 #[derive(Deserialize)]
@@ -51,16 +51,82 @@ pub struct StreamSessionQuery {
 
 struct CloudEventSink {
     run: Arc<LiveRun>,
+    file_index_cache: moka::future::Cache<String, Arc<Vec<orch_protocol::models::CloudFileEntry>>>,
+    workspace_doc_id: String,
 }
 
 impl EventSink for CloudEventSink {
     fn send(&self, event: ChatEvent) {
+        if matches!(event, ChatEvent::FileWritten { .. }) {
+            let cache = self.file_index_cache.clone();
+            let key = self.workspace_doc_id.clone();
+            tokio::spawn(async move {
+                cache.invalidate(&key).await;
+            });
+        }
         self.run.push_event(event);
     }
 }
 
 fn run_active() -> ApiError {
     ApiError::conflict("A run is already active for this session.").with_code("RUN_ACTIVE")
+}
+
+struct HeartbeatGuard {
+    stop: CancellationToken,
+    handle: Option<JoinHandle<()>>,
+}
+
+impl HeartbeatGuard {
+    fn spawn(state: ServerState, session_id: String, run: Arc<LiveRun>) -> Self {
+        let stop = CancellationToken::new();
+        let stop_child = stop.clone();
+        let handle = tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(Duration::from_secs(config::HEARTBEAT_SECS));
+            ticker.tick().await;
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = stop_child.cancelled() => return,
+                    _ = run.cancel.cancelled() => return,
+                    _ = ticker.tick() => {
+                        match state.db.heartbeat(&session_id, &run.run_id).await {
+                            Ok(Beat::Lost) => {
+                                run.cancel.cancel();
+                                return;
+                            }
+                            Ok(Beat::Alive { cancel_requested }) => {
+                                if cancel_requested {
+                                    run.cancel.cancel();
+                                    return;
+                                }
+                            }
+                            Err(error) => {
+                                tracing::warn!(session = %session_id, %error, "heartbeat failed");
+                            }
+                        }
+                    }
+                }
+            }
+        });
+        Self {
+            stop,
+            handle: Some(handle),
+        }
+    }
+
+    async fn shutdown(&mut self) {
+        self.stop.cancel();
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.await;
+        }
+    }
+}
+
+impl Drop for HeartbeatGuard {
+    fn drop(&mut self) {
+        self.stop.cancel();
+    }
 }
 
 #[utoipa::path(
@@ -105,11 +171,14 @@ pub async fn stream_session(
     ApiPath(session_id): ApiPath<String>,
     ApiQuery(query): ApiQuery<StreamSessionQuery>,
 ) -> ApiResult<Response> {
+    if state.is_draining() {
+        return Err(ApiError::unavailable("Server is restarting, please reconnect"));
+    }
     owned_session(&state, &session_id, &user)
         .await?
         .ok_or_else(|| ApiError::not_found("session not found"))?;
     let after_seq = query.after_seq.unwrap_or(0).max(0);
-    Ok(sse_response(runs::spawn_session_stream(
+    Ok(sse_response_bytes(runs::spawn_session_stream(
         state,
         session_id,
         after_seq,
@@ -139,66 +208,61 @@ fn resolve_workspace(
     }
 }
 
-async fn stage_attachments(
+async fn stage_blob_attachments(
+    state: &ServerState,
+    user_id: &str,
     lease: &SandboxLease,
     run_id: &str,
-    attachments: &[CloudAttachment],
+    attachments: &[BlobRef],
 ) -> ApiResult<(Vec<AttachmentRef>, Vec<String>)> {
-    let estimated_bytes: usize = attachments
-        .iter()
-        .map(|attachment| attachment.data_base64.len() / 4 * 3)
-        .sum();
-    if estimated_bytes > config::CLOUD_MAX_ATTACHMENT_TOTAL_BYTES {
-        return Err(ApiError::payload_too_large(format!(
-            "Attachments exceed the {} MB limit",
-            config::CLOUD_MAX_ATTACHMENT_TOTAL_BYTES / MEGABYTE
-        )));
+    if attachments.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
     }
-
+    let loaded = blobs::load_user_blobs(state, user_id, attachments).await?;
     let run_prefix = &run_id[..run_id.len().min(8)];
-    let mut pending = Vec::new();
-    let mut notes = Vec::new();
-    for (index, attachment) in attachments.iter().enumerate() {
-        let Ok(bytes) = STANDARD.decode(&attachment.data_base64) else {
-            notes.push(format!("{} could not be decoded", attachment.name));
-            continue;
-        };
-        let safe = safe_file_name(&attachment.name);
+
+    let mut pending = Vec::with_capacity(loaded.len());
+    for (index, (blob_ref, bytes)) in loaded.into_iter().enumerate() {
+        let safe = safe_file_name(&blob_ref.name);
         let remote_path = format!("{}/{}-{}-{}", config::UPLOAD_DIR, run_prefix, index, safe);
         let ext = orchharness::util::lowercase_extension_str(&safe);
         let is_image = is_raster_extension(&ext);
         let is_pdf = is_pdf_extension(&ext);
         let is_text = !is_image && !is_pdf && !orchharness::util::looks_binary(&bytes);
         let attachable = is_image || is_pdf || is_text;
-        pending.push((attachment.name.clone(), remote_path, bytes, is_image, attachable));
+        pending.push((blob_ref, remote_path, bytes, is_image, attachable));
     }
 
     let manager = lease.manager.clone();
     let conn = lease.conn.clone();
-    let uploaded = join_all(
-        pending
-            .into_iter()
-            .map(|(name, path, bytes, is_image, attachable)| {
-                let manager = manager.clone();
-                let conn = conn.clone();
-                async move {
-                    let result = manager.write_bytes(&conn, &path, &bytes).await;
-                    (name, path, bytes, is_image, attachable, result)
-                }
-            }),
-    )
+    let uploaded = join_all(pending.into_iter().map(
+        |(blob_ref, path, bytes, is_image, attachable)| {
+            let manager = manager.clone();
+            let conn = conn.clone();
+            async move {
+                let result = manager.write_bytes(&conn, &path, &bytes).await;
+                (blob_ref, path, bytes, is_image, attachable, result)
+            }
+        },
+    ))
     .await;
 
     let mut refs = Vec::new();
-    for (name, remote_path, bytes, is_image, attachable, result) in uploaded {
+    let mut notes = Vec::new();
+    for (blob_ref, remote_path, bytes, is_image, attachable, result) in uploaded {
         result?;
         if attachable {
             refs.push(AttachmentRef {
                 path: remote_path,
-                name,
+                name: blob_ref.name,
                 is_image,
-                data_base64: None,
-                raw_bytes: Some(bytes),
+                blob_id: Some(blob_ref.blob_id),
+                sha256: Some(blob_ref.sha256),
+                mime_type: Some(blob_ref.mime_type),
+                size_bytes: Some(blob_ref.size_bytes),
+                width: blob_ref.width,
+                height: blob_ref.height,
+                raw_bytes: Some(bytes.to_vec()),
             });
         } else {
             notes.push(format!("Attached binary file uploaded to {remote_path}"));
@@ -206,35 +270,6 @@ async fn stage_attachments(
     }
 
     Ok((refs, notes))
-}
-
-fn spawn_heartbeat(state: ServerState, session_id: String, run: Arc<LiveRun>) {
-    tokio::spawn(async move {
-        let mut ticker = tokio::time::interval(Duration::from_secs(config::HEARTBEAT_SECS));
-        ticker.tick().await;
-        loop {
-            tokio::select! {
-                _ = run.cancel.cancelled() => return,
-                _ = ticker.tick() => {
-                    match state.db.heartbeat(&session_id, &run.run_id).await {
-                        Ok(Beat::Gone) => {
-                            run.cancel.cancel();
-                            return;
-                        }
-                        Ok(Beat::Alive { owned, cancel_requested }) => {
-                            if !owned || cancel_requested {
-                                run.cancel.cancel();
-                                return;
-                            }
-                        }
-                        Err(error) => {
-                            tracing::warn!(session = %session_id, %error, "heartbeat failed");
-                        }
-                    }
-                }
-            }
-        }
-    });
 }
 
 fn spawn_title(
@@ -245,7 +280,7 @@ fn spawn_title(
     prompt: String,
 ) {
     tokio::spawn(async move {
-        let Ok(title) = v1internal::generate_title(&state, &prompt).await else {
+        let Ok(title) = v1internal::generate_title(&state, &user_id, &prompt).await else {
             return;
         };
         let trimmed = title.trim();
@@ -269,16 +304,14 @@ fn spawn_title(
             .active_runs
             .get(&session_id)
             .is_some_and(|r| !r.is_finished());
-        state.user_events.emit(
+        state.user_events.emit_session_changed(
             &user_id,
-            UserEvent::SessionChanged {
-                session_id,
-                workspace,
-                running,
-                title: Some(clipped),
-                last_seq,
-                updated_at: now_ms(),
-            },
+            session_id,
+            workspace,
+            running,
+            Some(clipped),
+            last_seq,
+            now_ms(),
         );
     });
 }
@@ -294,6 +327,9 @@ pub async fn stream(
     Extension(user): Extension<VerifiedUser>,
     ApiJson(request): ApiJson<CloudChatStreamRequest>,
 ) -> ApiResult<Response> {
+    if state.is_draining() {
+        return Err(ApiError::unavailable("Server is restarting, please retry"));
+    }
     if !orchharness::session::is_safe_session_id(&request.session_id) {
         return Err(ApiError::bad_request("Invalid sessionId"));
     }
@@ -315,21 +351,55 @@ pub async fn stream(
     let workspace = resolve_workspace(&request, existing.as_ref())?;
     let initial_seq = existing.as_ref().map(|r| r.last_seq()).unwrap_or(0);
 
-    let run = LiveRun::new(uuid::Uuid::new_v4().to_string(), initial_seq);
-    match state.active_runs.entry(request.session_id.clone()) {
+    let idempotency_key = request
+        .idempotency_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    let run = LiveRun::new(
+        uuid::Uuid::new_v4().to_string(),
+        initial_seq,
+        idempotency_key.clone(),
+    );
+
+    let attach_idempotent = match state.active_runs.entry(request.session_id.clone()) {
         Entry::Occupied(mut occupied) => {
-            if !occupied.get().is_finished() {
-                return Err(run_active());
+            let current = occupied.get().clone();
+            if let Some(ref key) = idempotency_key {
+                if current.idempotency_key.as_deref() == Some(key.as_str()) {
+                    true
+                } else {
+                    if !current.is_finished() {
+                        return Err(run_active());
+                    }
+                    occupied.insert(run.clone());
+                    false
+                }
+            } else {
+                if !current.is_finished() {
+                    return Err(run_active());
+                }
+                occupied.insert(run.clone());
+                false
             }
-            occupied.insert(run.clone());
         }
         Entry::Vacant(slot) => {
             slot.insert(run.clone());
+            false
         }
+    };
+    if attach_idempotent {
+        return Ok(sse_response_bytes(runs::spawn_session_stream(
+            state,
+            request.session_id,
+            initial_seq.saturating_sub(1).max(0),
+        )));
     }
 
     let session_id = request.session_id.clone();
-    let outcome = start_turn(
+    let outcome = supervise_turn(
         &state,
         request,
         &user,
@@ -348,7 +418,7 @@ pub async fn stream(
     outcome
 }
 
-async fn start_turn(
+async fn supervise_turn(
     state: &ServerState,
     request: CloudChatStreamRequest,
     user: &VerifiedUser,
@@ -368,8 +438,25 @@ async fn start_turn(
         )
         .await?;
 
+    // Acquire DB lease BEFORE acquiring sandbox or starting any agent work.
+    match state
+        .db
+        .acquire_run(&request.session_id, &run.run_id)
+        .await?
+    {
+        Acquire::Acquired => {}
+        Acquire::Busy => {
+            if created {
+                let _ = state.db.delete_session_atomic(&request.session_id).await;
+            }
+            return Err(run_active());
+        }
+    }
+
+    let heartbeat = HeartbeatGuard::spawn(state.clone(), request.session_id.clone(), run.clone());
     let session_id = request.session_id.clone();
-    let outcome = launch(
+
+    let launch_res = launch_supervised(
         state,
         request,
         user,
@@ -378,21 +465,29 @@ async fn start_turn(
         thinking_effort,
         run,
         &record,
+        heartbeat,
     )
     .await;
-    if outcome.is_err()
-        && created
-        && let Err(error) = state
-            .db
-            .delete_session_and_entries(&session_id)
-            .await
-    {
-        tracing::warn!(session = %session_id, %error, "failed to remove unstarted session");
+
+    match launch_res {
+        Ok(resp) => Ok(resp),
+        Err((err, mut hb)) => {
+            hb.shutdown().await;
+            if let Err(rel_err) = state.db.release_run(&session_id, &run.run_id).await {
+                tracing::warn!(session = %session_id, %rel_err, "failed to release run after startup failure");
+            }
+            if created {
+                if let Err(del_err) = state.db.delete_session_atomic(&session_id).await {
+                    tracing::warn!(session = %session_id, %del_err, "failed to remove unstarted session");
+                }
+            }
+            Err(err)
+        }
     }
-    outcome
 }
 
-async fn launch(
+#[allow(clippy::too_many_arguments)]
+async fn launch_supervised(
     state: &ServerState,
     mut request: CloudChatStreamRequest,
     user: &VerifiedUser,
@@ -401,16 +496,34 @@ async fn launch(
     thinking_effort: Effort,
     run: &Arc<LiveRun>,
     record: &CloudSessionRecord,
-) -> ApiResult<Response> {
-    let lease = Arc::new(state.sandbox_manager.acquire(&user.id, workspace).await?);
-    let (attachment_refs, extra_notes) =
-        stage_attachments(&lease, &run.run_id, &request.attachments).await?;
+    heartbeat: HeartbeatGuard,
+) -> Result<Response, (ApiError, HeartbeatGuard)> {
+    macro_rules! try_with_hb {
+        ($expr:expr, $hb:expr) => {
+            match $expr {
+                Ok(v) => v,
+                Err(e) => return Err((e.into(), $hb)),
+            }
+        };
+    }
+
+    let lease = Arc::new(try_with_hb!(
+        state.sandbox_manager.acquire(&user.id, workspace).await,
+        heartbeat
+    ));
+    let (attachment_refs, extra_notes) = try_with_hb!(
+        stage_blob_attachments(state, &user.id, &lease, &run.run_id, &request.attachments).await,
+        heartbeat
+    );
     request.attachments.clear();
 
+    let ws_doc_id = workspace_doc_id(&user.id, &workspace.uri);
     let ops: Arc<dyn WorkspaceOps> = Arc::new(CloudWorkspaceOps {
         lease: lease.clone(),
         repo_dir: workspace.repo_dir.clone(),
         cmd_mgr: state.sandbox_manager.cmd_mgr.clone(),
+        file_index_cache: state.file_index_cache.clone(),
+        workspace_doc_id: ws_doc_id.clone(),
     });
 
     let effective_prompt = if extra_notes.is_empty() {
@@ -433,14 +546,17 @@ async fn launch(
         )
     };
 
-    let built = build_user_message(
-        ops.as_ref(),
-        &effective_prompt,
-        &attachment_refs,
-        model.supports_images(),
-    )
-    .await
-    .map_err(ApiError::bad_request)?;
+    let built = try_with_hb!(
+        build_user_message(
+            ops.as_ref(),
+            &effective_prompt,
+            &attachment_refs,
+            model.supports_images(),
+        )
+        .await
+        .map_err(ApiError::bad_request),
+        heartbeat
+    );
 
     let prepared_connectors = if request.active_connectors.is_empty() {
         None
@@ -449,16 +565,20 @@ async fn launch(
             state: state.clone(),
             user_id: user.id.clone(),
         });
-        let manager = ConnectorManager::new_with_specs_cache(
+        let manager = ConnectorManager::new_with_shared_caches(
             transport,
+            user.id.clone(),
             state.connector_specs_cache.clone(),
+            state.connector_catalog_cache.clone(),
+            state.connector_accounts_cache.clone(),
         );
-        Some(
+        Some(try_with_hb!(
             manager
                 .prepare(&request.active_connectors)
                 .await
-                .map_err(|e| ApiError::bad_request(e.to_string()))?,
-        )
+                .map_err(|e| ApiError::bad_request(e.to_string())),
+            heartbeat
+        ))
     };
 
     let store: Arc<dyn SessionStore> = Arc::new(CloudSessionStore::new(
@@ -467,33 +587,32 @@ async fn launch(
     ));
     let summarizer: Arc<dyn SummarizerBackend> = Arc::new(InProcessSummarizerBackend {
         state: state.clone(),
+        user_id: user.id.clone(),
     });
     let web_search: Arc<dyn WebSearchBackend> = Arc::new(InProcessWebSearchBackend {
         state: state.clone(),
+        user_id: user.id.clone(),
     });
-    let event_sink: Arc<dyn EventSink> = Arc::new(CloudEventSink { run: run.clone() });
+    let event_sink: Arc<dyn EventSink> = Arc::new(CloudEventSink {
+        run: run.clone(),
+        file_index_cache: state.file_index_cache.clone(),
+        workspace_doc_id: ws_doc_id,
+    });
 
-    let chat = ChatRun::begin(RunParams {
-        session_id: &request.session_id,
-        store,
-        summarizer,
-        event_sink: event_sink.clone(),
-        model,
-        cancel: run.cancel.clone(),
-    })
-    .await
-    .map_err(|e| ApiError::internal(e.to_string()))?;
-
-    match state
-        .db
-        .acquire_run(&request.session_id, &run.run_id)
-        .await?
-    {
-        Acquire::Acquired => {}
-        Acquire::Busy => return Err(run_active()),
-    }
-
-    spawn_heartbeat(state.clone(), request.session_id.clone(), run.clone());
+    let chat = try_with_hb!(
+        ChatRun::begin(RunParams {
+            session_id: &request.session_id,
+            run_id: &run.run_id,
+            store,
+            summarizer,
+            event_sink: event_sink.clone(),
+            model,
+            cancel: run.cancel.clone(),
+        })
+        .await
+        .map_err(|e| ApiError::internal(e.to_string())),
+        heartbeat
+    );
 
     if record.title.is_empty() && !request.prompt.trim().is_empty() {
         spawn_title(
@@ -549,10 +668,12 @@ async fn launch(
         event_sink.send(ChatEvent::notice(built.notes.join("\n")));
     }
 
-    let prompt_msg = built.message;
-    chat.persist_user_message(&prompt_msg)
-        .await
-        .map_err(|e| ApiError::internal(e.to_string()))?;
+    try_with_hb!(
+        chat.persist_user_event(&built.history_event)
+            .await
+            .map_err(|e| ApiError::internal(e.to_string())),
+        heartbeat
+    );
 
     let base_seq = state
         .db
@@ -565,18 +686,17 @@ async fn launch(
     run.set_base_seq(base_seq);
 
     let title_opt = (!record.title.is_empty()).then(|| record.title.clone());
-    state.user_events.emit(
+    state.user_events.emit_session_changed(
         &user.id,
-        UserEvent::SessionChanged {
-            session_id: request.session_id.clone(),
-            workspace: workspace.uri.clone(),
-            running: true,
-            title: title_opt,
-            last_seq: base_seq,
-            updated_at: now_ms(),
-        },
+        request.session_id.clone(),
+        workspace.uri.clone(),
+        true,
+        title_opt,
+        base_seq,
+        now_ms(),
     );
 
+    let prompt_msg = built.message.clone();
     let state_bg = state.clone();
     let session_id_bg = request.session_id.clone();
     let user_id_bg = user.id.clone();
@@ -584,6 +704,7 @@ async fn launch(
     let run_bg = run.clone();
 
     tokio::spawn(async move {
+        let mut heartbeat = heartbeat;
         let _keep_lease = lease;
 
         let cancel_ops = ops.clone();
@@ -594,16 +715,17 @@ async fn launch(
             cancel_ops.cancel_run_commands(&cancel_run_id).await;
         });
 
-        let result = run_chat(agent, &chat, prompt_msg.clone()).await;
+        let result = run_chat(agent, &chat, built).await;
+        let outcome = result.outcome.clone();
 
         cancel_watcher.abort();
         ops.cleanup_foreground_commands(&run_bg.run_id).await;
 
-        if let Err(error) = chat.finish(&prompt_msg, &result).await {
+        if let Err(error) = chat.finish(&prompt_msg, result).await {
             tracing::error!(session = %session_id_bg, error = %error, "failed to save cloud conversation");
         }
 
-        match result.outcome {
+        match outcome {
             RunOutcome::Completed => {}
             RunOutcome::Cancelled => {
                 event_sink.send(ChatEvent::Cancelled);
@@ -622,6 +744,9 @@ async fn launch(
             tracing::warn!(session = %session_id_bg, %error, "failed to release cloud run");
         }
 
+        // Explicitly stop and join the heartbeat task on every completion path.
+        heartbeat.shutdown().await;
+
         let updated = state_bg
             .db
             .get_session(&session_id_bg)
@@ -635,16 +760,14 @@ async fn launch(
             .map(|r| r.title.clone());
         run_bg.mark_committed(final_seq);
 
-        state_bg.user_events.emit(
+        state_bg.user_events.emit_session_changed(
             &user_id_bg,
-            UserEvent::SessionChanged {
-                session_id: session_id_bg.clone(),
-                workspace: workspace_uri_bg,
-                running: false,
-                title: final_title,
-                last_seq: final_seq,
-                updated_at: now_ms(),
-            },
+            session_id_bg.clone(),
+            workspace_uri_bg,
+            false,
+            final_title,
+            final_seq,
+            now_ms(),
         );
 
         let runs_map = state_bg.active_runs.clone();
@@ -656,7 +779,7 @@ async fn launch(
         });
     });
 
-    Ok(sse_response(runs::spawn_session_stream(
+    Ok(sse_response_bytes(runs::spawn_session_stream(
         state.clone(),
         request.session_id,
         record.last_seq(),

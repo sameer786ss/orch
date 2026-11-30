@@ -5,7 +5,7 @@ import { Composer } from "../composer/Composer";
 import { MessageList } from "./MessageList";
 
 export function ChatView() {
-  const hasMessages = useChatStore((s) => s.messages.length > 0);
+  const hasMessages = useChatStore((s) => s.messages.length > 0 || s.optimisticUser !== null || s.activeTurn !== null);
   const sessionId = useChatStore((s) => s.currentSessionId);
   const error = useChatStore((s) => s.error);
   const dismissError = useChatStore((s) => s.dismissError);

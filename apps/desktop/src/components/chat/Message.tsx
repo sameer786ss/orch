@@ -45,7 +45,7 @@ type Segment =
   | { kind: "text"; id: string; text: string }
   | { kind: "compacted"; id: string; item: CompactedItem };
 
-const PENDING_RUN: WorkRunItem = { type: "work", id: "pending", active: true, stopped: false };
+const PENDING_RUN: WorkRunItem = { type: "work", id: "pending", active: true, durationSeconds: null, stopped: false };
 
 function buildSegments(items: MessageItem[]): Segment[] {
   const segments: Segment[] = [];
@@ -63,7 +63,13 @@ function buildSegments(items: MessageItem[]): Segment[] {
       last.items.push(item);
     } else {
       const active = item.type === "reasoning" ? item.active : item.status === "running";
-      const run: WorkRunItem = { type: "work", id: `orphan-${item.id}`, active, stopped: false };
+      const run: WorkRunItem = {
+        type: "work",
+        id: `orphan-${item.id}`,
+        active,
+        durationSeconds: null,
+        stopped: false,
+      };
       segments.push({ kind: "work", id: run.id, run, items: [item] });
     }
   }
@@ -284,11 +290,11 @@ function UserMessage({ message }: { message: ChatMessage }) {
         <div className="msg-files">
           {message.attachments.map((a, i) => (
             <Attachment
-              key={`${a.name}-${i}`}
+              key={`${a.blobId ?? a.name}-${i}`}
               name={a.name}
               isImage={Boolean(a.isImage)}
               path={a.path ?? undefined}
-              dataUrl={a.dataUrl ?? undefined}
+              blobId={a.blobId ?? undefined}
               onOpen={a.path ? () => useArtifactsStore.getState().openFile(a.path!) : undefined}
             />
           ))}

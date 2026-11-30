@@ -79,6 +79,7 @@ import com.orch.app.ui.theme.OrchMonoLabel
 import com.orch.app.voice.VoicePromptRecorder
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.File
 
 @Composable
 fun Composer(
@@ -93,7 +94,7 @@ fun Composer(
     onAttach: () -> Unit,
     onPickModel: () -> Unit,
     onRemoveAttachment: (Uri) -> Unit,
-    transcribe: suspend (String, String) -> String?,
+    transcribe: suspend (File, String) -> String?,
     modifier: Modifier = Modifier
 ) {
     val state = rememberTextFieldState()
@@ -363,7 +364,7 @@ private fun AttachmentStrip(attachments: List<PendingAttachment>, onRemove: (Uri
 
 @Composable
 private fun MicButton(
-    transcribe: suspend (String, String) -> String?,
+    transcribe: suspend (File, String) -> String?,
     onBusyChange: (Boolean) -> Unit,
     onText: (String) -> Unit
 ) {

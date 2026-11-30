@@ -7,6 +7,7 @@ on:
     paths:
       - Cargo.toml
       - Cargo.lock
+      - rust-toolchain.toml
       - .cargo/**
       - crates/protocol/**
       - crates/harness/**
@@ -35,7 +36,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends musl-tools clang mold
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
           targets: x86_64-unknown-linux-musl
 
@@ -44,7 +45,7 @@ jobs:
           shared-key: cloud-build
 
       - name: Build orch-cloud-harness
-        run: cargo build --release --package orch-cloud-harness --target x86_64-unknown-linux-musl
+        run: cargo build --locked --release --package orch-cloud-harness --target x86_64-unknown-linux-musl
 
       - name: Deploy to VM via SSH
         env:

@@ -56,7 +56,9 @@ data class CompactionItem(
 data class UserAttachment(
     val name: String,
     val path: String? = null,
-    val dataUrl: String? = null,
+    val blobId: String? = null,
+    val mimeType: String? = null,
+    val isImage: Boolean = false,
     val previewUri: String? = null
 )
 
@@ -72,3 +74,62 @@ data class ChatMessage(
     val error: String? = null,
     val cancelled: Boolean = false
 )
+
+@Immutable
+data class ActiveTurn(
+    val runId: String,
+    val rev: Long,
+    val baseSeq: Long,
+    val message: ChatMessage,
+    val contextTokens: Long? = null
+)
+
+sealed interface SessionPatch {
+    data class SessionReset(
+        val sessionId: String,
+        val messages: List<ChatMessage>,
+        val hasMore: Boolean,
+        val earliestSeq: Long?,
+        val lastSeq: Long,
+        val activeTurn: ActiveTurn?,
+        val contextTokens: Long?
+    ) : SessionPatch
+
+    data class HistoryPrepended(
+        val messages: List<ChatMessage>,
+        val hasMore: Boolean,
+        val earliestSeq: Long?
+    ) : SessionPatch
+
+    data class OptimisticUserSet(
+        val message: ChatMessage?
+    ) : SessionPatch
+
+    data class ActiveTurnUpdated(
+        val turn: ActiveTurn
+    ) : SessionPatch
+
+    data class ActiveTextAppended(
+        val runId: String,
+        val rev: Long,
+        val itemId: String,
+        val isReasoning: Boolean,
+        val delta: String
+    ) : SessionPatch
+
+    data class TurnCommitted(
+        val runId: String?,
+        val messages: List<ChatMessage>,
+        val lastSeq: Long,
+        val contextTokens: Long?,
+        val stillStreaming: Boolean
+    ) : SessionPatch
+
+    data class FileInvalidated(
+        val path: String
+    ) : SessionPatch
+
+    data class SessionError(
+        val message: String
+    ) : SessionPatch
+}

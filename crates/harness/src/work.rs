@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::time::Instant;
 
 use serde_json::Value;
@@ -16,46 +15,53 @@ struct ActiveWork {
     items: Vec<ChatEvent>,
 }
 
+/// Lock-free turn recorder: mutating methods return live events to emit AFTER dropping any lock,
+/// maintain chronological `WorkStart` -> items -> `WorkStop` ordering in `completed`, and keep
+/// completed records buffered until acknowledged via `ack_completed`.
 pub struct TurnRecorder {
-    sink: Arc<dyn EventSink>,
     work: Option<ActiveWork>,
     open: Option<OpenStep>,
     pending_tools: HashMap<String, usize>,
     completed: Vec<ChatEvent>,
-    partial_text: String,
+    committed_text_prefix: String,
+}
+
+impl Default for TurnRecorder {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl TurnRecorder {
-    pub fn new(sink: Arc<dyn EventSink>) -> Self {
+    pub fn new() -> Self {
         Self {
-            sink,
             work: None,
             open: None,
             pending_tools: HashMap::new(),
             completed: Vec::new(),
-            partial_text: String::new(),
+            committed_text_prefix: String::new(),
         }
     }
 
-    fn ensure_work(&mut self) {
+    fn ensure_work(&mut self, live: &mut Vec<ChatEvent>) {
         if self.work.is_some() {
             return;
         }
-        self.sink.send(ChatEvent::WorkStart);
+        live.push(ChatEvent::WorkStart);
         self.work = Some(ActiveWork {
             started: Instant::now(),
             items: Vec::new(),
         });
     }
 
-    fn close_open_step(&mut self) {
+    fn close_open_step(&mut self, live: &mut Vec<ChatEvent>) {
         let Some(open) = self.open.take() else {
             return;
         };
         match open {
             OpenStep::Reasoning { started, text } => {
                 let duration_seconds = started.elapsed().as_secs_f64().round().max(1.0) as u64;
-                self.sink.send(ChatEvent::ReasoningStop {
+                live.push(ChatEvent::ReasoningStop {
                     duration_seconds,
                     text: None,
                 });
@@ -67,15 +73,19 @@ impl TurnRecorder {
                 }
             }
             OpenStep::Text { text } => {
-                self.sink.send(ChatEvent::TextStop { text: None });
+                live.push(ChatEvent::TextStop { text: None });
                 if !text.is_empty() {
+                    if !self.committed_text_prefix.is_empty() {
+                        self.committed_text_prefix.push('\n');
+                    }
+                    self.committed_text_prefix.push_str(&text);
                     self.completed.push(ChatEvent::TextStop { text: Some(text) });
                 }
             }
         }
     }
 
-    fn close_work(&mut self, stopped: bool) {
+    fn close_work(&mut self, stopped: bool, live: &mut Vec<ChatEvent>) {
         let Some(mut active) = self.work.take() else {
             return;
         };
@@ -87,25 +97,28 @@ impl TurnRecorder {
             }
         }
         let duration_seconds = active.started.elapsed().as_secs_f64().round().max(1.0) as u64;
-        self.sink.send(ChatEvent::WorkStop {
+        live.push(ChatEvent::WorkStop {
             duration_seconds,
             stopped,
         });
+        // Chronological order: WorkStart -> child items -> WorkStop
+        self.completed.push(ChatEvent::WorkStart);
+        self.completed.extend(active.items);
         self.completed.push(ChatEvent::WorkStop {
             duration_seconds,
             stopped,
         });
-        self.completed.extend(active.items);
     }
 
-    pub fn on_reasoning_delta(&mut self, text: String) {
+    pub fn on_reasoning_delta(&mut self, text: String) -> Vec<ChatEvent> {
+        let mut live = Vec::new();
         if text.is_empty() {
-            return;
+            return live;
         }
         if !matches!(self.open, Some(OpenStep::Reasoning { .. })) {
-            self.close_open_step();
-            self.ensure_work();
-            self.sink.send(ChatEvent::ReasoningStart);
+            self.close_open_step(&mut live);
+            self.ensure_work(&mut live);
+            live.push(ChatEvent::ReasoningStart);
             self.open = Some(OpenStep::Reasoning {
                 started: Instant::now(),
                 text: String::new(),
@@ -114,16 +127,18 @@ impl TurnRecorder {
         if let Some(OpenStep::Reasoning { text: buf, .. }) = &mut self.open {
             buf.push_str(&text);
         }
-        self.sink.send(ChatEvent::ReasoningDelta { text });
+        live.push(ChatEvent::ReasoningDelta { text });
+        live
     }
 
-    pub fn on_text_delta(&mut self, text: String) {
+    pub fn on_text_delta(&mut self, text: String) -> Vec<ChatEvent> {
+        let mut live = Vec::new();
         if text.is_empty() {
-            return;
+            return live;
         }
         if !matches!(self.open, Some(OpenStep::Text { .. })) {
-            self.close_open_step();
-            self.close_work(false);
+            self.close_open_step(&mut live);
+            self.close_work(false, &mut live);
             self.open = Some(OpenStep::Text {
                 text: String::new(),
             });
@@ -131,8 +146,8 @@ impl TurnRecorder {
         if let Some(OpenStep::Text { text: buf }) = &mut self.open {
             buf.push_str(&text);
         }
-        self.partial_text.push_str(&text);
-        self.sink.send(ChatEvent::TextDelta { text });
+        live.push(ChatEvent::TextDelta { text });
+        live
     }
 
     pub fn on_tool_call(
@@ -141,10 +156,11 @@ impl TurnRecorder {
         name: String,
         arguments: Value,
         display: ToolDisplayInfo,
-    ) {
-        self.close_open_step();
-        self.ensure_work();
-        self.sink.send(ChatEvent::ToolStart {
+    ) -> Vec<ChatEvent> {
+        let mut live = Vec::new();
+        self.close_open_step(&mut live);
+        self.ensure_work(&mut live);
+        live.push(ChatEvent::ToolStart {
             id: id.clone(),
             name: name.clone(),
             arguments: arguments.clone(),
@@ -162,14 +178,15 @@ impl TurnRecorder {
                 is_error: false,
             });
         }
+        live
     }
 
-    pub fn on_tool_result(&mut self, call_id: String, is_error: bool, output: String) {
-        self.sink.send(ChatEvent::ToolResult {
+    pub fn on_tool_result(&mut self, call_id: String, is_error: bool, output: String) -> Vec<ChatEvent> {
+        let live = vec![ChatEvent::ToolResult {
             call_id: call_id.clone(),
             is_error,
             output: output.clone(),
-        });
+        }];
         if let Some(idx) = self.pending_tools.remove(&call_id) {
             if let Some(work) = &mut self.work {
                 if let Some(ChatEvent::ToolCall {
@@ -183,53 +200,67 @@ impl TurnRecorder {
                 }
             }
         }
+        live
     }
 
-    pub fn on_usage(&self, usage: TurnUsage) {
-        self.sink.send(ChatEvent::Usage(usage));
+    pub fn usage_event(usage: TurnUsage) -> ChatEvent {
+        ChatEvent::Usage(usage)
     }
 
     pub fn reset_partial_text(&mut self) {
-        self.partial_text.clear();
+        self.committed_text_prefix.clear();
     }
 
-    pub fn drain_completed(&mut self) -> Vec<ChatEvent> {
-        std::mem::take(&mut self.completed)
+    /// Peek unacknowledged completed events without dropping them; call `ack_completed(n)`
+    /// only after `SessionStore::commit_step` succeeds.
+    pub fn peek_completed(&self) -> Vec<ChatEvent> {
+        self.completed.clone()
+    }
+
+    pub fn ack_completed(&mut self, count: usize) {
+        let n = count.min(self.completed.len());
+        self.completed.drain(..n);
     }
 
     pub fn close_for_compaction(
         &mut self,
         id: String,
-        original_message_count: usize,
+        original_message_count: u64,
         ts: i64,
         context_tokens: u64,
-    ) -> Vec<ChatEvent> {
-        self.close_open_step();
-        self.close_work(false);
+    ) -> (Vec<ChatEvent>, Vec<ChatEvent>) {
+        let mut live = Vec::new();
+        self.close_open_step(&mut live);
+        self.close_work(false, &mut live);
         let event = ChatEvent::Compacted {
             id,
             original_message_count,
             ts,
             context_tokens,
         };
-        self.sink.send(event.clone());
+        live.push(event.clone());
         self.completed.push(event);
-        std::mem::take(&mut self.completed)
+        (live, self.completed.clone())
     }
 
     pub fn finish(
         &mut self,
         stopped: bool,
         failure_message: Option<&str>,
-    ) -> (Vec<ChatEvent>, String) {
-        self.close_open_step();
-        self.close_work(stopped);
+    ) -> (Vec<ChatEvent>, Vec<ChatEvent>, String) {
+        let mut live = Vec::new();
+        self.close_open_step(&mut live);
+        self.close_work(stopped, &mut live);
         if let Some(message) = failure_message {
             self.completed.push(ChatEvent::error(message));
         }
-        (
-            std::mem::take(&mut self.completed),
-            std::mem::take(&mut self.partial_text),
-        )
+        let partial_text = std::mem::take(&mut self.committed_text_prefix);
+        (live, self.completed.clone(), partial_text)
+    }
+}
+
+pub fn emit_all(sink: &dyn EventSink, events: Vec<ChatEvent>) {
+    for event in events {
+        sink.send(event);
     }
 }

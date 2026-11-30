@@ -2,12 +2,15 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use axum::extract::State;
-use axum::Json;
-use orchharness::backend::{SearchDepth, SearchTopic, TavilyRequest, TavilyResponse, WebSearchBackend};
+use axum::{Extension, Json};
+use orchharness::backend::{
+    SearchDepth, SearchTopic, TavilyRequest, TavilyResponse, WebSearchBackend,
+};
 use orchharness::error::{AppError, AppResult};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::shared::auth::VerifiedUser;
 use crate::shared::config;
 use crate::shared::error::{ApiError, ApiResult};
 use crate::shared::extract::ApiJson;
@@ -18,18 +21,20 @@ const DEFAULT_MAX_RESULTS: u64 = 5;
 const MAX_RESULTS_LIMIT: u64 = 20;
 const REQUEST_TIMEOUT_SECS: u64 = 30;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchRequest {
-    query: String,
+    pub query: String,
     #[serde(default)]
-    search_depth: SearchDepth,
+    #[schema(value_type = Option<String>)]
+    pub search_depth: SearchDepth,
     #[serde(default)]
-    topic: SearchTopic,
-    max_results: Option<u64>,
+    #[schema(value_type = Option<String>)]
+    pub topic: SearchTopic,
+    pub max_results: Option<u64>,
     #[serde(default)]
-    include_images: bool,
-    domain: Option<String>,
+    pub include_images: bool,
+    pub domain: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -43,11 +48,22 @@ struct SearchPayload<'a> {
     include_domains: Option<[&'a str; 1]>,
 }
 
-pub async fn execute_search(state: &ServerState, request: SearchRequest) -> ApiResult<Value> {
+pub async fn execute_search(
+    state: &ServerState,
+    user_id: &str,
+    request: SearchRequest,
+) -> ApiResult<Value> {
     let query = request.query.trim();
     if query.is_empty() {
         return Err(ApiError::bad_request("query is required"));
     }
+
+    state.require_budget(user_id).await?;
+
+    let cost_multiplier = match request.search_depth {
+        SearchDepth::Basic => 1.0,
+        SearchDepth::Advanced => 2.0,
+    };
 
     let payload = SearchPayload {
         query,
@@ -80,22 +96,36 @@ pub async fn execute_search(state: &ServerState, request: SearchRequest) -> ApiR
         let detail = response.text().await.unwrap_or_default();
         return Err(ApiError::upstream_failure(SERVICE, status.as_u16(), &detail));
     }
-    response
+    let body: Value = response
         .json()
         .await
-        .map_err(|error| ApiError::unreachable(SERVICE, error))
+        .map_err(|error| ApiError::unreachable(SERVICE, error))?;
+
+    state
+        .record_cost(user_id, config::TAVILY_SEARCH_COST_USD * cost_multiplier)
+        .await;
+
+    Ok(body)
 }
 
+#[utoipa::path(
+    post,
+    path = "/tavily",
+    request_body = SearchRequest,
+    responses((status = 200, description = "Tavily search results"))
+)]
 pub async fn handle(
     State(state): State<ServerState>,
+    Extension(user): Extension<VerifiedUser>,
     ApiJson(request): ApiJson<SearchRequest>,
 ) -> ApiResult<Json<Value>> {
-    Ok(Json(execute_search(&state, request).await?))
+    Ok(Json(execute_search(&state, &user.id, request).await?))
 }
 
 #[derive(Clone)]
 pub struct InProcessWebSearchBackend {
     pub state: ServerState,
+    pub user_id: String,
 }
 
 #[async_trait]
@@ -109,10 +139,15 @@ impl WebSearchBackend for InProcessWebSearchBackend {
             include_images: false,
             domain: req.domain.clone(),
         };
-        let result = execute_search(&self.state, parsed)
+        let result = execute_search(&self.state, &self.user_id, parsed)
             .await
-            .map_err(|e| AppError::Gateway { status: e.status.as_u16(), body: e.message().to_string() })?;
-        serde_json::from_value(result)
-            .map_err(|e| AppError::Gateway { status: 502, body: e.to_string() })
+            .map_err(|e| AppError::Gateway {
+                status: e.status.as_u16(),
+                body: e.message().to_string(),
+            })?;
+        serde_json::from_value(result).map_err(|e| AppError::Gateway {
+            status: 502,
+            body: e.to_string(),
+        })
     }
 }

@@ -85,7 +85,7 @@ struct ToolkitMeta {
     #[serde(default)]
     categories: Vec<ToolkitCategory>,
     #[serde(default)]
-    tools_count: usize,
+    tools_count: u32,
 }
 
 #[derive(Deserialize)]
@@ -393,6 +393,33 @@ async fn fetch_active_accounts(
         .collect())
 }
 
+async fn cached_active_accounts(
+    state: &ServerState,
+    user_id: &str,
+) -> ApiResult<Arc<Vec<AccountWire>>> {
+    let state_bg = state.clone();
+    let uid = user_id.to_string();
+    state
+        .connector_accounts_cache
+        .try_get_with(user_id.to_string(), async move {
+            let accounts: Vec<AccountWire> = fetch_active_accounts(&state_bg, &uid)
+                .await?
+                .into_iter()
+                .map(|account| AccountWire {
+                    id: account.id,
+                    toolkit: account.toolkit.slug,
+                    status: account.status,
+                })
+                .collect();
+            Ok::<_, ApiError>(Arc::new(accounts))
+        })
+        .await
+        .map_err(|err| {
+            Arc::try_unwrap(err)
+                .unwrap_or_else(|e| ApiError::upstream(e.status.as_u16(), e.message()))
+        })
+}
+
 #[utoipa::path(
     get,
     path = "/composio/accounts",
@@ -402,13 +429,13 @@ pub async fn accounts(
     State(state): State<ServerState>,
     Extension(user): Extension<VerifiedUser>,
 ) -> ApiResult<Json<ConnectorAccountsResponse>> {
-    let accounts: Vec<ConnectorAccountDto> = fetch_active_accounts(&state, &user.id)
-        .await?
-        .into_iter()
+    let cached = cached_active_accounts(&state, &user.id).await?;
+    let accounts: Vec<ConnectorAccountDto> = cached
+        .iter()
         .map(|account| ConnectorAccountDto {
-            id: account.id,
-            toolkit: account.toolkit.slug,
-            status: account.status,
+            id: account.id.clone(),
+            toolkit: account.toolkit.clone(),
+            status: account.status.clone(),
         })
         .collect();
     Ok(Json(ConnectorAccountsResponse { accounts }))
@@ -456,6 +483,7 @@ pub async fn connect(
         LIST_TIMEOUT_SECS,
     )
     .await?;
+    state.connector_accounts_cache.invalidate(&user.id).await;
     Ok(Json(RedirectUrlResponse {
         redirect_url: link.redirect_url,
     }))
@@ -503,6 +531,7 @@ pub async fn disconnect(
         LIST_TIMEOUT_SECS,
     )
     .await?;
+    state.connector_accounts_cache.invalidate(&user.id).await;
     Ok(Json(OkResponse { ok: true }))
 }
 
@@ -628,17 +657,10 @@ impl ComposioTransport for InProcessComposioTransport {
     }
 
     async fn accounts(&self) -> Result<Vec<AccountWire>, ComposioError> {
-        let items = fetch_active_accounts(&self.state, &self.user_id)
+        let cached = cached_active_accounts(&self.state, &self.user_id)
             .await
             .map_err(map_api_err)?;
-        Ok(items
-            .into_iter()
-            .map(|account| AccountWire {
-                id: account.id,
-                toolkit: account.toolkit.slug,
-                status: account.status,
-            })
-            .collect())
+        Ok((*cached).clone())
     }
 
     async fn connect(&self, _toolkit: &str) -> Result<String, ComposioError> {

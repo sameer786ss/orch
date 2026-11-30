@@ -7,7 +7,6 @@ import com.orch.app.data.runCatchingSuspend
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
-import kotlin.io.encoding.Base64
 
 class VoicePromptRecorder(private val context: Context) {
     private var recorder: MediaRecorder? = null
@@ -55,7 +54,7 @@ class VoicePromptRecorder(private val context: Context) {
         file
     }
 
-    suspend fun stop(): Result<Pair<String, String>> {
+    suspend fun stop(): Result<Pair<File, String>> {
         val media = recorder
         val file = output
         val reachedLimit = limitReached
@@ -78,13 +77,11 @@ class VoicePromptRecorder(private val context: Context) {
                 } finally {
                     media.release()
                 }
-                val bytes = try {
-                    file.readBytes()
-                } finally {
+                if (!file.isFile || file.length() <= 0L) {
                     file.delete()
+                    error("Recorded audio is empty")
                 }
-                check(bytes.isNotEmpty()) { "Recorded audio is empty" }
-                Base64.encode(bytes) to "m4a"
+                file to "audio/mp4"
             }
         }
     }

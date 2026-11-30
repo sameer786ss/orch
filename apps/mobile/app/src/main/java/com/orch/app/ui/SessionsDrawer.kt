@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -27,6 +28,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,6 +58,9 @@ fun SessionsDrawer(
     activeProjectId: String?,
     deletingProjectId: String?,
     sessions: List<SessionSummary>,
+    hasMoreSessions: Boolean = false,
+    loadingMoreSessions: Boolean = false,
+    onLoadMoreSessions: () -> Unit = {},
     loadFailed: Boolean,
     onRetry: () -> Unit,
     activeId: String,
@@ -202,6 +207,32 @@ fun SessionsDrawer(
                                 onClick = { onOpen(session.id) },
                                 onDelete = { pendingDeleteSession = session }
                             )
+                        }
+                    }
+                }
+                if (hasMoreSessions) {
+                    item(key = "load-more-sessions") {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp)
+                        ) {
+                            if (loadingMoreSessions) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                TextButton(onClick = onLoadMoreSessions) {
+                                    Text(
+                                        text = "Load more chats",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                         }
                     }
                 }

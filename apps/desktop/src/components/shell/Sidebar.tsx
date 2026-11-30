@@ -144,6 +144,9 @@ function ProjectRow({
 
 function Projects() {
   const sessions = useChatStore((s) => s.sessions);
+  const sessionsNextCursor = useChatStore((s) => s.sessionsNextCursor);
+  const loadingMoreSessions = useChatStore((s) => s.loadingMoreSessions);
+  const loadMoreSessions = useChatStore((s) => s.loadMoreSessions);
   const currentSessionId = useChatStore((s) => s.currentSessionId);
   const streaming = useChatStore((s) => s.streaming);
   const deleteSession = useChatStore((s) => s.deleteSession);
@@ -228,6 +231,18 @@ function Projects() {
                     onRequestDelete={setPendingSession}
                   />
                 ))}
+              {isCurrent && sessionsNextCursor && (
+                <div className="chat-more">
+                  <Button
+                    variant="subtle"
+                    size="sm"
+                    disabled={loadingMoreSessions}
+                    onClick={() => void loadMoreSessions()}
+                  >
+                    {loadingMoreSessions ? "Loading…" : "Load more"}
+                  </Button>
+                </div>
+              )}
             </div>
           );
         })}

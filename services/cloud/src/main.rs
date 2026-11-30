@@ -6,35 +6,51 @@ mod state;
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use axum::extract::DefaultBodyLimit;
-use axum::http::{header, Method, Uri};
+use axum::extract::{DefaultBodyLimit, State};
+use axum::http::{header, Method, StatusCode, Uri};
 use axum::middleware;
+use axum::response::IntoResponse;
 use axum::routing::get;
-use axum::Router;
-use dashmap::DashMap;
+use axum::{Json, Router};
 use tokio::signal::unix::{signal, SignalKind};
 use tower_http::cors::CorsLayer;
 use tower_http::trace::{DefaultMakeSpan, DefaultOnResponse, TraceLayer};
 use tracing::Level;
 
-use crate::cloud::e2b::SandboxManager;
-use crate::cloud::runs::LiveRun;
 use crate::shared::config::{self, Config};
 use crate::shared::error::ApiError;
 use crate::shared::{auth, bootstrap, budget, openapi};
 use crate::state::ServerState;
 
-async fn healthz() -> axum::Json<serde_json::Value> {
-    axum::Json(serde_json::json!({ "ok": true }))
+async fn healthz() -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "ok": true }))
+}
+
+async fn readyz(State(state): State<ServerState>) -> impl IntoResponse {
+    if state.is_draining() {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({ "ok": false, "reason": "draining" })),
+        );
+    }
+    match state.db.health_check().await {
+        Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "ok": true }))),
+        Err(error) => {
+            tracing::warn!(%error, "readiness database check failed");
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(serde_json::json!({ "ok": false, "reason": "database_unavailable" })),
+            )
+        }
+    }
 }
 
 fn api_routes(state: &ServerState) -> Router<ServerState> {
     let public = Router::new()
         .route("/healthz", get(healthz))
-        .route("/readyz", get(healthz))
+        .route("/readyz", get(readyz))
         .route("/openapi.json", get(openapi::spec))
         .merge(local::public_routes())
         .merge(cloud::public_routes());
@@ -53,23 +69,38 @@ async fn not_found(uri: Uri) -> ApiError {
     ApiError::not_found(format!("Not Found: {}", uri.path()))
 }
 
-async fn shutdown_signal(runs: Arc<DashMap<String, Arc<LiveRun>>>, sandboxes: SandboxManager) {
-    let mut terminate = signal(SignalKind::terminate()).expect("failed to install SIGTERM handler");
+async fn shutdown_signal(state: ServerState) {
+    let mut terminate =
+        signal(SignalKind::terminate()).expect("failed to install SIGTERM handler");
     tokio::select! {
         _ = terminate.recv() => {}
         result = tokio::signal::ctrl_c() => {
             result.expect("failed to listen for ctrl-c");
         }
     }
-    tracing::info!("shutdown requested, stopping active runs");
-    for entry in runs.iter() {
+    tracing::info!("shutdown requested, draining connections and stopping active runs");
+    state.begin_drain();
+
+    for entry in state.active_runs.iter() {
         entry.value().cancel.cancel();
     }
+
+    // Share one monotonic grace deadline across run draining and sandbox pausing.
     let deadline = Instant::now() + Duration::from_secs(config::SHUTDOWN_GRACE_SECS);
-    while runs.iter().any(|entry| !entry.value().is_finished()) && Instant::now() < deadline {
+    let runs_deadline = Instant::now() + Duration::from_secs(config::SHUTDOWN_GRACE_SECS / 2);
+    while state
+        .active_runs
+        .iter()
+        .any(|entry| !entry.value().is_finished())
+        && Instant::now() < runs_deadline
+    {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    sandboxes.pause_all_active().await;
+
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if !remaining.is_zero() {
+        let _ = tokio::time::timeout(remaining, state.sandbox_manager.pause_all_active()).await;
+    }
 }
 
 #[tokio::main]
@@ -104,10 +135,7 @@ async fn main() {
         .expect("failed to bind TCP listener");
     tracing::info!("OrchCloud listening on port {port}");
     axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal(
-            state.active_runs.clone(),
-            state.sandbox_manager.clone(),
-        ))
+        .with_graceful_shutdown(shutdown_signal(state))
         .await
         .expect("server exited with error");
 }

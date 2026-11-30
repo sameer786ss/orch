@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
-import pdfWorker from "pdfjs-dist/legacy/build/pdf.worker.mjs?url";
+import * as pdfjs from "pdfjs-dist";
+import pdfWorker from "pdfjs-dist/build/pdf.worker.mjs?url";
 import { errorMessage, readBinaryFile } from "../../../lib/api";
 import { ViewerState, ViewerToolbar, useArrowKeys, useZoom } from "./ViewerToolbar";
 

@@ -2,7 +2,6 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use base64::Engine;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use parking_lot::Mutex;
 use ringbuf::traits::{Consumer, Observer, Producer, Split};
@@ -11,8 +10,8 @@ use rubato::{Resampler, SincFixedIn, SincInterpolationParameters, SincInterpolat
 use tauri::ipc::Channel;
 
 use orch_client_core::http::OrchHttpClient;
+use orch_protocol::desktop::DictationEvent;
 use orchharness::error::{AppError, AppResult};
-use crate::ipc_types::DictationEvent;
 use crate::state::{map_core_err, require_token_str, TokenHandle};
 
 const MAX_SECONDS: u32 = 300;
@@ -377,19 +376,20 @@ async fn transcribe(
 ) -> AppResult<String> {
     let target = crate::config::DICTATION_TARGET_SAMPLE_RATE;
     let input = samples.to_vec();
-    let (b64, format) = tokio::task::spawn_blocking(move || -> AppResult<(String, &'static str)> {
+    let wav = tokio::task::spawn_blocking(move || -> AppResult<Vec<u8>> {
         let (samples, sample_rate) = if sample_rate > target {
             (resample(&input, sample_rate, target)?, target)
         } else {
             (input, sample_rate)
         };
-        let wav = encode_wav(&samples, sample_rate)?;
-        Ok((base64::engine::general_purpose::STANDARD.encode(&wav), "wav"))
+        encode_wav(&samples, sample_rate)
     })
     .await
     .map_err(|error| AppError::other(format!("audio encoding task failed: {error}")))??;
     let tok = require_token_str(token)?;
-    core.transcribe(&tok, &b64, format).await.map_err(map_core_err)
+    core.transcribe_audio_bytes(&tok, wav, "audio/wav")
+        .await
+        .map_err(map_core_err)
 }
 
 fn encode_wav(samples: &[i16], sample_rate: u32) -> AppResult<Vec<u8>> {

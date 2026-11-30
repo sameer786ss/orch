@@ -1,14 +1,14 @@
 import { memo } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { LuX } from "react-icons/lu";
-import { useImageDataUrl } from "../../lib/images";
+import { orchMediaBlobUrl, useWorkspaceImageUrl } from "../../lib/images";
 import { FileIcon } from "./FileIcon";
 
 interface AttachmentProps {
   name: string;
   isImage: boolean;
   path?: string;
-  dataUrl?: string;
+  blobId?: string;
   onOpen?: () => void;
   onRemove?: () => void;
 }
@@ -17,10 +17,18 @@ function isLocalAbsolutePath(path?: string): path is string {
   return Boolean(path && !path.startsWith("cloud://") && /^([a-zA-Z]:[\\/]|\/)/.test(path));
 }
 
-export const Attachment = memo(function Attachment({ name, isImage, path, dataUrl, onOpen, onRemove }: AttachmentProps) {
-  const localAssetSrc = isImage && !dataUrl && isLocalAbsolutePath(path) ? convertFileSrc(path) : null;
-  const fetched = useImageDataUrl(isImage && !dataUrl && !localAssetSrc ? path : null);
-  const src = dataUrl ?? localAssetSrc ?? fetched.src;
+export const Attachment = memo(function Attachment({
+  name,
+  isImage,
+  path,
+  blobId,
+  onOpen,
+  onRemove,
+}: AttachmentProps) {
+  const blobSrc = isImage && blobId ? orchMediaBlobUrl(blobId) : null;
+  const localAssetSrc = isImage && !blobSrc && isLocalAbsolutePath(path) ? convertFileSrc(path) : null;
+  const workspaceSrc = useWorkspaceImageUrl(isImage && !blobSrc && !localAssetSrc ? path : null);
+  const src = blobSrc ?? localAssetSrc ?? workspaceSrc;
 
   return (
     <div

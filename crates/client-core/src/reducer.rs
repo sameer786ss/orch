@@ -1,90 +1,13 @@
 use std::sync::atomic::{AtomicU64, Ordering};
+
 use orch_protocol::events::{
-    ActiveTurnSnapshot, ChatEvent, HistoryUserPart, LiveTurnItem, SessionRecord,
-    SessionStreamEvent, ToolDisplayInfo, ToolStatus, TurnUsage,
+    ActiveTurnSnapshot, ChatEvent, LiveTurnItem, SessionRecord, SessionStreamEvent, TurnUsage,
 };
-use orch_protocol::reducer::apply_event_to_snapshot;
-use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum MessageRole {
-    User,
-    Assistant,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AttachmentView {
-    pub name: String,
-    pub path: Option<String>,
-    pub data_url: Option<String>,
-    pub is_image: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
-pub enum MessageItemView {
-    Work {
-        id: String,
-        active: bool,
-        #[serde(rename = "durationSeconds")]
-        duration_seconds: Option<u64>,
-        stopped: bool,
-    },
-    Reasoning {
-        id: String,
-        text: String,
-        active: bool,
-        #[serde(rename = "durationSeconds")]
-        duration_seconds: Option<u64>,
-    },
-    ToolCall {
-        id: String,
-        name: String,
-        #[serde(rename = "argumentsJson")]
-        arguments_json: String,
-        display: ToolDisplayInfo,
-        output: Option<String>,
-        status: ToolStatus,
-    },
-    Text {
-        id: String,
-        text: String,
-        active: bool,
-    },
-    Compacted {
-        id: String,
-        #[serde(rename = "originalMessageCount")]
-        original_message_count: usize,
-        ts: i64,
-    },
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChatMessageView {
-    pub id: String,
-    pub role: MessageRole,
-    pub text: Option<String>,
-    pub items: Vec<MessageItemView>,
-    pub attachments: Vec<AttachmentView>,
-    pub streaming: bool,
-    pub error: Option<String>,
-    pub notice: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SessionStateView {
-    pub messages: Vec<ChatMessageView>,
-    pub last_seq: i64,
-    pub earliest_seq: Option<i64>,
-    pub has_more: bool,
-    pub streaming: bool,
-    pub usage: Option<TurnUsage>,
-    pub last_file_written: Option<String>,
-}
+pub use orch_protocol::reducer::{
+    apply_event_to_snapshot, finalize_snapshot_items, live_item_to_view, reduce_records,
+    snapshot_to_active_turn, ActiveTurnView, AttachmentView, ChatMessageView, MessageItemView,
+    MessageRole, SessionPatch,
+};
 
 #[derive(Default)]
 pub struct SessionEpoch {
@@ -95,17 +18,30 @@ impl SessionEpoch {
     pub fn next(&self) -> u64 {
         self.counter.fetch_add(1, Ordering::SeqCst) + 1
     }
+
     pub fn current(&self) -> u64 {
         self.counter.load(Ordering::SeqCst)
     }
+
     pub fn is_current(&self, token: u64) -> bool {
         self.current() == token
     }
 }
 
+#[derive(Debug, Default)]
+pub struct ApplyOutcome {
+    pub patches: Vec<SessionPatch>,
+    pub needs_resync: bool,
+}
+
+/// Incremental session log state that stores immutable committed `ChatMessageView` pages
+/// separately from the single live active turn, emitting O(1) `SessionPatch` increments
+/// without ever re-reducing historical messages during streaming.
 #[derive(Debug, Clone, Default)]
 pub struct SessionLogState {
-    pub committed: Vec<SessionRecord>,
+    pub session_id: String,
+    pub committed_messages: Vec<ChatMessageView>,
+    pub pending_assistant_records: Vec<SessionRecord>,
     pub optimistic_user: Option<ChatMessageView>,
     pub live: Option<ActiveTurnSnapshot>,
     pub tail_error: Option<String>,
@@ -116,8 +52,10 @@ pub struct SessionLogState {
 }
 
 impl SessionLogState {
-    pub fn reset(&mut self) {
-        self.committed.clear();
+    pub fn reset(&mut self) -> SessionPatch {
+        self.session_id.clear();
+        self.committed_messages.clear();
+        self.pending_assistant_records.clear();
         self.optimistic_user = None;
         self.live = None;
         self.tail_error = None;
@@ -125,33 +63,80 @@ impl SessionLogState {
         self.earliest_seq = None;
         self.has_more = false;
         self.usage = None;
+        self.reset_patch()
     }
 
-    pub fn load_page(&mut self, records: Vec<SessionRecord>, has_more: bool, earliest_seq: Option<i64>) {
-        self.committed = records;
-        self.committed.sort_by_key(|r| r.seq);
-        self.committed.dedup_by_key(|r| r.seq);
+    pub fn reset_patch(&self) -> SessionPatch {
+        SessionPatch::SessionReset {
+            session_id: self.session_id.clone(),
+            messages: self.committed_messages.clone(),
+            has_more: self.has_more,
+            earliest_seq: self.earliest_seq,
+            last_seq: self.last_seq,
+            active_turn: self.live.as_ref().map(snapshot_to_active_turn),
+            usage: self.usage,
+        }
+    }
+
+    pub fn load_page(
+        &mut self,
+        session_id: impl Into<String>,
+        mut records: Vec<SessionRecord>,
+        has_more: bool,
+        earliest_seq: Option<i64>,
+    ) -> SessionPatch {
+        records.sort_by_key(|r| r.seq);
+        records.dedup_by_key(|r| r.seq);
+        self.session_id = session_id.into();
+        self.last_seq = records.last().map(|r| r.seq).unwrap_or(0);
+        self.earliest_seq = earliest_seq.or_else(|| records.first().map(|r| r.seq));
+        self.has_more = has_more;
+        self.committed_messages = reduce_records(&records);
+        self.pending_assistant_records.clear();
         self.optimistic_user = None;
         self.live = None;
         self.tail_error = None;
-        self.last_seq = self.committed.last().map(|r| r.seq).unwrap_or(0);
-        self.earliest_seq = earliest_seq.or_else(|| self.committed.first().map(|r| r.seq));
-        self.has_more = has_more;
+        self.reset_patch()
     }
 
-    pub fn prepend_page(&mut self, mut older: Vec<SessionRecord>, has_more: bool, earliest_seq: Option<i64>) {
-        older.append(&mut self.committed);
+    pub fn prepend_page(
+        &mut self,
+        mut older: Vec<SessionRecord>,
+        has_more: bool,
+        earliest_seq: Option<i64>,
+    ) -> SessionPatch {
         older.sort_by_key(|r| r.seq);
         older.dedup_by_key(|r| r.seq);
-        self.committed = older;
-        self.earliest_seq = earliest_seq.or_else(|| self.committed.first().map(|r| r.seq));
+        if let Some(current_earliest) = self.earliest_seq {
+            older.retain(|r| r.seq < current_earliest);
+        }
+        let prepended = reduce_records(&older);
+        if !prepended.is_empty() {
+            let mut merged = Vec::with_capacity(prepended.len() + self.committed_messages.len());
+            merged.extend(prepended.iter().cloned());
+            merged.append(&mut self.committed_messages);
+            self.committed_messages = merged;
+        }
+        self.earliest_seq = earliest_seq
+            .or_else(|| older.first().map(|r| r.seq))
+            .or(self.earliest_seq);
         self.has_more = has_more;
+        SessionPatch::HistoryPrepended {
+            messages: prepended,
+            has_more: self.has_more,
+            earliest_seq: self.earliest_seq,
+        }
     }
 
-    pub fn begin_optimistic_turn(&mut self, run_id: String, text: &str, attachments: Vec<AttachmentView>) {
+    pub fn begin_optimistic_turn(
+        &mut self,
+        run_id: String,
+        text: &str,
+        attachments: Vec<AttachmentView>,
+    ) -> Vec<SessionPatch> {
         self.tail_error = None;
         let trimmed = text.trim();
-        self.optimistic_user = if !trimmed.is_empty() || !attachments.is_empty() {
+        let opt = if !trimmed.is_empty() || !attachments.is_empty() {
             Some(ChatMessageView {
                 id: format!("opt-{run_id}"),
                 role: MessageRole::User,
@@ -165,296 +150,241 @@ impl SessionLogState {
         } else {
             None
         };
-        self.live = Some(ActiveTurnSnapshot {
+        self.optimistic_user = opt.clone();
+        let snap = ActiveTurnSnapshot {
             run_id,
+            rev: 0,
             base_seq: self.last_seq,
             items: Vec::new(),
             notice: None,
             error: None,
             usage: None,
-        });
+        };
+        let active_view = snapshot_to_active_turn(&snap);
+        self.live = Some(snap);
+
+        vec![
+            SessionPatch::OptimisticUserSet { message: opt },
+            SessionPatch::ActiveTurnUpdated { turn: active_view },
+        ]
     }
 
-    pub fn abort_optimistic_turn(&mut self) {
+    pub fn abort_optimistic_turn(&mut self) -> Vec<SessionPatch> {
         self.optimistic_user = None;
         self.live = None;
+        vec![
+            SessionPatch::OptimisticUserSet { message: None },
+            SessionPatch::TurnCommitted {
+                run_id: None,
+                messages: Vec::new(),
+                last_seq: self.last_seq,
+                usage: self.usage,
+                still_streaming: false,
+            },
+        ]
     }
 
-    pub fn set_tail_error(&mut self, message: String) {
+    pub fn set_tail_error(&mut self, message: String) -> SessionPatch {
         if let Some(live) = &mut self.live {
-            live.error = Some(message);
+            live.error = Some(message.clone());
         } else {
-            self.tail_error = Some(message);
+            self.tail_error = Some(message.clone());
         }
+        SessionPatch::SessionError { message }
     }
 
-    pub fn apply_stream_event(&mut self, event: &SessionStreamEvent) {
+    fn flush_pending_assistant(&mut self) -> Vec<ChatMessageView> {
+        if self.pending_assistant_records.is_empty() {
+            return Vec::new();
+        }
+        let batch = std::mem::take(&mut self.pending_assistant_records);
+        let views = reduce_records(&batch);
+        self.committed_messages.extend(views.iter().cloned());
+        views
+    }
+
+    pub fn apply_stream_event(&mut self, event: &SessionStreamEvent) -> ApplyOutcome {
+        let mut outcome = ApplyOutcome::default();
         match event {
+            SessionStreamEvent::Heartbeat => {}
             SessionStreamEvent::Entry { record } => {
-                if matches!(record.event, ChatEvent::User { .. }) {
-                    self.optimistic_user = None;
+                if record.seq <= self.last_seq {
+                    return outcome;
                 }
-                if self.committed.last().is_none_or(|last| record.seq > last.seq) {
-                    self.committed.push(record.clone());
-                } else if !self.committed.iter().any(|r| r.seq == record.seq) {
-                    self.committed.push(record.clone());
-                    self.committed.sort_by_key(|r| r.seq);
-                }
-                self.last_seq = self.last_seq.max(record.seq);
+                self.last_seq = record.seq;
                 if self.earliest_seq.is_none() {
                     self.earliest_seq = Some(record.seq);
+                }
+                if matches!(record.event, ChatEvent::User { .. }) {
+                    let mut committed = self.flush_pending_assistant();
+                    let user_views = reduce_records(std::slice::from_ref(record));
+                    self.committed_messages.extend(user_views.iter().cloned());
+                    committed.extend(user_views);
+                    let cleared_opt = self.optimistic_user.take().is_some();
+                    if cleared_opt {
+                        outcome
+                            .patches
+                            .push(SessionPatch::OptimisticUserSet { message: None });
+                    }
+                    outcome.patches.push(SessionPatch::TurnCommitted {
+                        run_id: None,
+                        messages: committed,
+                        last_seq: self.last_seq,
+                        usage: self.usage,
+                        still_streaming: self.live.is_some(),
+                    });
+                } else {
+                    self.pending_assistant_records.push(record.clone());
                 }
             }
             SessionStreamEvent::LiveSnapshot { snapshot } => {
                 self.tail_error = None;
+                let flushed = self.flush_pending_assistant();
+                if !flushed.is_empty() {
+                    outcome.patches.push(SessionPatch::TurnCommitted {
+                        run_id: None,
+                        messages: flushed,
+                        last_seq: self.last_seq,
+                        usage: self.usage,
+                        still_streaming: true,
+                    });
+                }
                 self.last_seq = self.last_seq.max(snapshot.base_seq);
                 if let Some(u) = snapshot.usage {
                     self.usage = Some(u);
                 }
                 self.live = Some(snapshot.clone());
+                outcome.patches.push(SessionPatch::ActiveTurnUpdated {
+                    turn: snapshot_to_active_turn(snapshot),
+                });
             }
-            SessionStreamEvent::Delta { run_id, event } => {
+            SessionStreamEvent::Delta {
+                run_id,
+                rev,
+                base_seq,
+                event,
+            } => {
+                if let ChatEvent::FileWritten { path } = event {
+                    outcome
+                        .patches
+                        .push(SessionPatch::FileInvalidated { path: path.clone() });
+                }
                 if let ChatEvent::Usage(u) = event {
                     self.usage = Some(*u);
                 }
-                let snap = self.live.get_or_insert_with(|| ActiveTurnSnapshot {
-                    run_id: run_id.clone(),
-                    base_seq: self.last_seq,
-                    items: Vec::new(),
-                    notice: None,
-                    error: None,
-                    usage: None,
-                });
+                self.last_seq = self.last_seq.max(*base_seq);
+
+                // Monotonic revision enforcement per run_id.
+                if let Some(existing) = &self.live {
+                    if existing.run_id == *run_id {
+                        if *rev > 0 && *rev <= existing.rev {
+                            return outcome;
+                        }
+                        if existing.rev > 0 && *rev > existing.rev + 1 {
+                            outcome.needs_resync = true;
+                        }
+                    }
+                }
+
+                let is_same_run = self
+                    .live
+                    .as_ref()
+                    .is_some_and(|existing| existing.run_id == *run_id);
+                if !is_same_run {
+                    self.live = Some(ActiveTurnSnapshot {
+                        run_id: run_id.clone(),
+                        rev: 0,
+                        base_seq: *base_seq,
+                        items: Vec::new(),
+                        notice: None,
+                        error: None,
+                        usage: self.usage,
+                    });
+                }
+
+                let snap = self.live.as_mut().expect("live snapshot initialized");
+                // Fast O(1) text/reasoning append path when extending an already-open item.
+                let fast_append = match event {
+                    ChatEvent::TextDelta { text } if !text.is_empty() => {
+                        match snap.items.last() {
+                            Some(LiveTurnItem::Text { active: true, .. }) => {
+                                Some((false, snap.items.len() - 1, text.clone()))
+                            }
+                            _ => None,
+                        }
+                    }
+                    ChatEvent::ReasoningDelta { text } if !text.is_empty() => {
+                        match snap.items.last() {
+                            Some(LiveTurnItem::Reasoning { active: true, .. }) => {
+                                Some((true, snap.items.len() - 1, text.clone()))
+                            }
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                };
+
                 apply_event_to_snapshot(snap, event);
+                snap.rev = snap.rev.max(*rev);
+                snap.base_seq = snap.base_seq.max(*base_seq);
+
+                if let Some((is_reasoning, idx, delta)) = fast_append {
+                    outcome.patches.push(SessionPatch::ActiveTextAppended {
+                        run_id: snap.run_id.clone(),
+                        rev: snap.rev,
+                        item_id: format!("{}-{idx}", snap.run_id),
+                        is_reasoning,
+                        delta,
+                    });
+                } else {
+                    outcome.patches.push(SessionPatch::ActiveTurnUpdated {
+                        turn: snapshot_to_active_turn(snap),
+                    });
+                }
             }
-            SessionStreamEvent::TurnCommitted { last_seq, .. } => {
+            SessionStreamEvent::TurnCommitted { run_id, last_seq } => {
                 self.last_seq = self.last_seq.max(*last_seq);
-                self.optimistic_user = None;
+                let committed = self.flush_pending_assistant();
+                let cleared_opt = self.optimistic_user.take().is_some();
                 self.live = None;
+                if cleared_opt {
+                    outcome
+                        .patches
+                        .push(SessionPatch::OptimisticUserSet { message: None });
+                }
+                outcome.patches.push(SessionPatch::TurnCommitted {
+                    run_id: Some(run_id.clone()),
+                    messages: committed,
+                    last_seq: self.last_seq,
+                    usage: self.usage,
+                    still_streaming: false,
+                });
             }
             SessionStreamEvent::Done { last_seq, running } => {
                 self.last_seq = self.last_seq.max(*last_seq);
-                if !running {
-                    if let Some(err) = self.live.as_ref().and_then(|l| l.error.clone()) {
-                        self.tail_error = Some(err);
-                    }
+                let committed = self.flush_pending_assistant();
+                let err = if !*running {
+                    let e = self.live.as_ref().and_then(|l| l.error.clone());
                     self.live = None;
+                    e
+                } else {
+                    None
+                };
+                if !committed.is_empty() || !*running {
+                    outcome.patches.push(SessionPatch::TurnCommitted {
+                        run_id: None,
+                        messages: committed,
+                        last_seq: self.last_seq,
+                        usage: self.usage,
+                        still_streaming: *running,
+                    });
+                }
+                if let Some(message) = err {
+                    self.tail_error = Some(message.clone());
+                    outcome.patches.push(SessionPatch::SessionError { message });
                 }
             }
         }
+        outcome
     }
-
-    pub fn render_messages(&self) -> Vec<ChatMessageView> {
-        let mut messages = reduce_records(&self.committed);
-        if let Some(user) = &self.optimistic_user {
-            messages.push(user.clone());
-        }
-        if let Some(live) = &self.live {
-            messages.push(snapshot_to_message(live));
-        } else if let Some(err) = &self.tail_error {
-            if let Some(last) = messages.last_mut().filter(|m| m.role == MessageRole::Assistant) {
-                if last.error.is_none() {
-                    last.error = Some(err.clone());
-                }
-            } else {
-                messages.push(ChatMessageView {
-                    id: format!("err-{}", self.last_seq),
-                    role: MessageRole::Assistant,
-                    text: None,
-                    items: Vec::new(),
-                    attachments: Vec::new(),
-                    streaming: false,
-                    error: Some(err.clone()),
-                    notice: None,
-                });
-            }
-        }
-        messages
-    }
-
-    pub fn snapshot(&self, last_file_written: Option<String>) -> SessionStateView {
-        SessionStateView {
-            messages: self.render_messages(),
-            last_seq: self.last_seq,
-            earliest_seq: self.earliest_seq,
-            has_more: self.has_more,
-            streaming: self.live.is_some(),
-            usage: self.usage,
-            last_file_written,
-        }
-    }
-}
-
-fn live_item_to_view(id_prefix: &str, idx: usize, item: &LiveTurnItem) -> MessageItemView {
-    let id = format!("{id_prefix}-{idx}");
-    match item {
-        LiveTurnItem::Work { active, duration_seconds, stopped } => MessageItemView::Work {
-            id,
-            active: *active,
-            duration_seconds: *duration_seconds,
-            stopped: *stopped,
-        },
-        LiveTurnItem::Reasoning { text, active, duration_seconds } => MessageItemView::Reasoning {
-            id,
-            text: text.clone(),
-            active: *active,
-            duration_seconds: *duration_seconds,
-        },
-        LiveTurnItem::ToolCall { id: call_id, name, arguments, display, output, status } => {
-            MessageItemView::ToolCall {
-                id: call_id.clone(),
-                name: name.clone(),
-                arguments_json: arguments.to_string(),
-                display: display.clone(),
-                output: output.clone(),
-                status: *status,
-            }
-        }
-        LiveTurnItem::Text { text, active } => MessageItemView::Text { id, text: text.clone(), active: *active },
-        LiveTurnItem::Compacted { id: cid, original_message_count, ts } => MessageItemView::Compacted {
-            id: cid.clone(),
-            original_message_count: *original_message_count,
-            ts: *ts,
-        },
-    }
-}
-
-fn snapshot_to_message(snap: &ActiveTurnSnapshot) -> ChatMessageView {
-    let items = snap
-        .items
-        .iter()
-        .enumerate()
-        .map(|(idx, item)| live_item_to_view(&snap.run_id, idx, item))
-        .collect();
-    ChatMessageView {
-        id: format!("live-{}", snap.run_id),
-        role: MessageRole::Assistant,
-        text: None,
-        items,
-        attachments: Vec::new(),
-        streaming: true,
-        error: snap.error.clone(),
-        notice: snap.notice.clone(),
-    }
-}
-
-pub fn reduce_records(records: &[SessionRecord]) -> Vec<ChatMessageView> {
-    let mut messages: Vec<ChatMessageView> = Vec::new();
-    let mut current_assistant: Option<ChatMessageView> = None;
-    let flush = |cur: &mut Option<ChatMessageView>, out: &mut Vec<ChatMessageView>| {
-        if let Some(msg) = cur.take() {
-            out.push(msg);
-        }
-    };
-    for rec in records {
-        match &rec.event {
-            ChatEvent::User { content } => {
-                flush(&mut current_assistant, &mut messages);
-                let mut text_parts = Vec::new();
-                let mut attachments = Vec::new();
-                for (i, part) in content.iter().enumerate() {
-                    match part {
-                        HistoryUserPart::Text { text } => {
-                            if !text.is_empty() {
-                                text_parts.push(text.as_str());
-                            }
-                        }
-                        HistoryUserPart::Image { mime_type, data, uri } => {
-                            let data_url = data
-                                .as_ref()
-                                .map(|b64| format!("data:{mime_type};base64,{b64}"))
-                                .or_else(|| uri.clone());
-                            attachments.push(AttachmentView {
-                                name: format!("image-{}", i + 1),
-                                path: None,
-                                data_url,
-                                is_image: true,
-                            });
-                        }
-                        HistoryUserPart::Document { name, path } => {
-                            attachments.push(AttachmentView {
-                                name: name.clone(),
-                                path: path.clone(),
-                                data_url: None,
-                                is_image: false,
-                            });
-                        }
-                    }
-                }
-                messages.push(ChatMessageView {
-                    id: format!("seq-{}", rec.seq),
-                    role: MessageRole::User,
-                    text: Some(text_parts.join("\n")),
-                    items: Vec::new(),
-                    attachments,
-                    streaming: false,
-                    error: None,
-                    notice: None,
-                });
-            }
-            other => {
-                let assistant = current_assistant.get_or_insert_with(|| ChatMessageView {
-                    id: format!("seq-{}", rec.seq),
-                    role: MessageRole::Assistant,
-                    text: None,
-                    items: Vec::new(),
-                    attachments: Vec::new(),
-                    streaming: false,
-                    error: None,
-                    notice: None,
-                });
-                match other {
-                    ChatEvent::WorkStop { duration_seconds, stopped } => {
-                        assistant.items.push(MessageItemView::Work {
-                            id: format!("seq-{}-work", rec.seq),
-                            active: false,
-                            duration_seconds: Some(*duration_seconds),
-                            stopped: *stopped,
-                        });
-                    }
-                    ChatEvent::ReasoningStop { duration_seconds, text } => {
-                        if let Some(t) = text.as_ref().filter(|s| !s.trim().is_empty()) {
-                            assistant.items.push(MessageItemView::Reasoning {
-                                id: format!("seq-{}-reason", rec.seq),
-                                text: t.clone(),
-                                active: false,
-                                duration_seconds: Some(*duration_seconds),
-                            });
-                        }
-                    }
-                    ChatEvent::TextStop { text } => {
-                        if let Some(t) = text.as_ref().filter(|s| !s.is_empty()) {
-                            assistant.items.push(MessageItemView::Text {
-                                id: format!("seq-{}-text", rec.seq),
-                                text: t.clone(),
-                                active: false,
-                            });
-                        }
-                    }
-                    ChatEvent::ToolCall { id, name, arguments, display, output, is_error } => {
-                        assistant.items.push(MessageItemView::ToolCall {
-                            id: id.clone(),
-                            name: name.clone(),
-                            arguments_json: arguments.to_string(),
-                            display: display.clone(),
-                            output: output.clone(),
-                            status: if *is_error { ToolStatus::Error } else { ToolStatus::Done },
-                        });
-                    }
-                    ChatEvent::Compacted { id, original_message_count, ts, .. } => {
-                        assistant.items.push(MessageItemView::Compacted {
-                            id: id.clone(),
-                            original_message_count: *original_message_count,
-                            ts: *ts,
-                        });
-                    }
-                    ChatEvent::Notice { message } => assistant.notice = Some(message.clone()),
-                    ChatEvent::Error { message, .. } => assistant.error = Some(message.clone()),
-                    _ => {}
-                }
-            }
-        }
-    }
-    flush(&mut current_assistant, &mut messages);
-    messages
 }

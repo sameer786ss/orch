@@ -14,24 +14,31 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 dotenvy = "0.15"
 
+[features]
+default = []
+
 [dependencies]
 orch-protocol      = { workspace = true }
 orch-client-core   = { workspace = true }
 orchharness        = { workspace = true, features = ["local-fs"] }
 async-trait        = { workspace = true }
 base64             = { workspace = true }
+bytes              = { workspace = true }
 dashmap            = { workspace = true }
 dunce              = { workspace = true }
-eventsource-stream = { workspace = true }
 futures            = { workspace = true }
+hex                = { workspace = true }
 http               = { workspace = true }
 mime_guess         = { workspace = true }
 moka               = { workspace = true, features = ["future"] }
+notify             = "8"
+notify-debouncer-mini = "0.6"
 parking_lot        = { workspace = true }
 reqwest            = { workspace = true, features = ["form"] }
 reqwest-middleware = { version = "0.5.2", features = ["json"] }
 serde              = { workspace = true }
 serde_json         = { workspace = true }
+sha2               = { workspace = true }
 tempfile           = { workspace = true }
 tokio              = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util"] }
 tokio-util         = { workspace = true }

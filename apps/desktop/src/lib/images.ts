@@ -1,115 +1,47 @@
-import { useEffect, useState } from "react";
-import { errorMessage, readImageDataUrl } from "./api";
+import { useSyncExternalStore } from "react";
 
-const CACHE_LIMIT = 200;
+let cacheEpoch = 0;
+const listeners = new Set<() => void>();
 
-class LruImageCache {
-  private readonly max: number;
-  private readonly map = new Map<string, string>();
-
-  constructor(max: number = CACHE_LIMIT) {
-    this.max = max;
-  }
-
-  get(key: string): string | undefined {
-    const val = this.map.get(key);
-    if (val !== undefined) {
-      this.map.delete(key);
-      this.map.set(key, val);
-    }
-    return val;
-  }
-
-  set(key: string, value: string): void {
-    if (this.map.has(key)) {
-      this.map.delete(key);
-    } else if (this.map.size >= this.max) {
-      const oldestKey = this.map.keys().next().value;
-      if (oldestKey !== undefined) {
-        this.map.delete(oldestKey);
-      }
-    }
-    this.map.set(key, value);
-  }
-
-  clear(): void {
-    this.map.clear();
-  }
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
 }
 
-const cache = new LruImageCache(CACHE_LIMIT);
-const inflight = new Map<string, Promise<string>>();
-let cacheEpoch = 0;
+function getEpoch(): number {
+  return cacheEpoch;
+}
 
 export function clearImageCache(): void {
   cacheEpoch += 1;
-  cache.clear();
-  inflight.clear();
+  for (const fn of listeners) fn();
 }
 
-function loadImageDataUrl(path: string, version = 0): Promise<string> {
-  const cacheKey = `${path}@${version}`;
-  const cached = cache.get(cacheKey);
-  if (cached) return Promise.resolve(cached);
-
-  const pending = inflight.get(cacheKey);
-  if (pending) return pending;
-
-  const currentEpoch = cacheEpoch;
-  const request = readImageDataUrl(path)
-    .then((url) => {
-      if (currentEpoch === cacheEpoch) {
-        cache.set(cacheKey, url);
-      }
-      return url;
-    })
-    .finally(() => {
-      if (inflight.get(cacheKey) === request) {
-        inflight.delete(cacheKey);
-      }
-    });
-
-  inflight.set(cacheKey, request);
-  return request;
+function orchMediaOrigin(): string {
+  if (typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent)) {
+    return "http://orch-media.localhost";
+  }
+  return "orch-media://localhost";
 }
 
-interface ImageDataUrlState {
-  src: string | null;
-  error: string | null;
-  loading: boolean;
+export function orchMediaBlobUrl(blobId: string): string {
+  return `${orchMediaOrigin()}/blob/${encodeURIComponent(blobId)}`;
 }
 
-export function useImageDataUrl(path: string | null | undefined, version = 0): ImageDataUrlState {
-  const cacheKey = path ? `${path}@${version}` : null;
-  const [state, setState] = useState<ImageDataUrlState>(() => {
-    const cached = cacheKey ? cache.get(cacheKey) : undefined;
-    return { src: cached ?? null, error: null, loading: Boolean(path && !cached) };
-  });
+export function orchMediaFileUrl(path: string, version = 0): string {
+  const params = new URLSearchParams({ path });
+  if (version > 0 || cacheEpoch > 0) {
+    params.set("v", `${cacheEpoch}-${version}`);
+  }
+  return `${orchMediaOrigin()}/file?${params.toString()}`;
+}
 
-  useEffect(() => {
-    if (!path || !cacheKey) {
-      setState({ src: null, error: null, loading: false });
-      return;
-    }
-    const cached = cache.get(cacheKey);
-    if (cached) {
-      setState({ src: cached, error: null, loading: false });
-      return;
-    }
-    let active = true;
-    setState({ src: null, error: null, loading: true });
-    loadImageDataUrl(path, version).then(
-      (src) => {
-        if (active) setState({ src, error: null, loading: false });
-      },
-      (e) => {
-        if (active) setState({ src: null, error: errorMessage(e), loading: false });
-      }
-    );
-    return () => {
-      active = false;
-    };
-  }, [path, version, cacheKey]);
-
-  return state;
+export function useWorkspaceImageUrl(path: string | null | undefined, version = 0): string | null {
+  const epoch = useSyncExternalStore(subscribe, getEpoch, getEpoch);
+  if (!path) return null;
+  const params = new URLSearchParams({ path });
+  if (version > 0 || epoch > 0) {
+    params.set("v", `${epoch}-${version}`);
+  }
+  return `${orchMediaOrigin()}/file?${params.toString()}`;
 }

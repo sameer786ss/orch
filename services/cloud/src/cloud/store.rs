@@ -1,33 +1,32 @@
-use std::sync::Arc;
-
 use async_trait::async_trait;
-use base64::engine::general_purpose::STANDARD;
-use base64::Engine as _;
-use futures::stream::{self, StreamExt, TryStreamExt};
+use orch_protocol::events::{SessionPageResponse, SessionRecord, SessionRecordPage, SessionSummary};
 use orchharness::backend::SessionStore;
 use orchharness::error::{AppError, AppResult};
-use orchharness::persistence::{
-    ChatEvent, HistoryUserPart, SessionRecord, SessionRecordPage, SessionSnapshot, SessionSummary,
-    TurnUsage,
-};
+use orchharness::persistence::{ChatEvent, CommitAck, CompactionCommit, SessionSnapshot, StepCommit};
 
 use crate::shared::config;
 use crate::shared::db::{Database, SessionStorage};
-use crate::shared::util::{fast_hash_hex, non_empty, now_ms};
-
-const MAX_HYDRATED_MEDIA_BYTES: usize = 24 * 1024 * 1024;
+use crate::shared::util::{non_empty, now_ms, sha256_hex};
 
 pub fn workspace_doc_id(user_id: &str, workspace_uri: &str) -> String {
-    fast_hash_hex(&format!("{user_id}\0{workspace_uri}"))
+    sha256_hex(format!("{user_id}\0{workspace_uri}").as_bytes())
 }
 
-fn image_ext_for_mime(mime: &str) -> &'static str {
-    match mime.trim().to_ascii_lowercase().as_str() {
-        "image/jpeg" | "image/jpg" => "jpg",
-        "image/webp" => "webp",
-        "image/gif" => "gif",
-        _ => "png",
+fn checkpoint_key(rev: u64) -> String {
+    format!("checkpoints/{rev}.json")
+}
+
+fn encode_session_cursor(updated_at: i64, id: &str) -> String {
+    format!("{updated_at}:{id}")
+}
+
+fn decode_session_cursor(cursor: &str) -> Option<(i64, &str)> {
+    let (ts, id) = cursor.split_once(':')?;
+    let parsed_ts = ts.parse::<i64>().ok()?;
+    if id.is_empty() {
+        return None;
     }
+    Some((parsed_ts, id))
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -111,8 +110,8 @@ impl CloudSessionRecord {
 }
 
 pub enum Beat {
-    Gone,
-    Alive { owned: bool, cancel_requested: bool },
+    Lost,
+    Alive { cancel_requested: bool },
 }
 
 pub enum Acquire {
@@ -231,15 +230,6 @@ impl Database {
         .fetch_all(&self.pool)
         .await
         .map_err(|e| format!("list workspaces failed: {e}"))
-    }
-
-    pub async fn delete_workspace(&self, doc_id: &str) -> Result<(), String> {
-        sqlx::query("DELETE FROM orch_cloud_workspaces WHERE doc_id = $1")
-            .bind(doc_id)
-            .execute(&self.pool)
-            .await
-            .map_err(|e| format!("delete workspace failed: {e}"))?;
-        Ok(())
     }
 
     pub async fn get_github_account(
@@ -421,6 +411,7 @@ impl Database {
             r#"
             UPDATE orch_cloud_sessions
             SET run_status = 'idle',
+                run_id = '',
                 cancel_requested = FALSE,
                 updated_at = $3
             WHERE id = $1 AND run_id = $2
@@ -445,26 +436,24 @@ impl Database {
     }
 
     pub async fn heartbeat(&self, id: &str, run_id: &str) -> Result<Beat, String> {
-        let row: Option<(String, bool)> = sqlx::query_as(
+        let row: Option<(bool,)> = sqlx::query_as(
             r#"
             UPDATE orch_cloud_sessions
-            SET run_heartbeat = $2
-            WHERE id = $1
-            RETURNING run_id, cancel_requested
+            SET run_heartbeat = $3
+            WHERE id = $1 AND run_id = $2 AND run_status = 'running'
+            RETURNING cancel_requested
             "#,
         )
         .bind(id)
+        .bind(run_id)
         .bind(now_ms())
         .fetch_optional(&self.pool)
         .await
         .map_err(|e| format!("heartbeat failed: {e}"))?;
 
         match row {
-            None => Ok(Beat::Gone),
-            Some((current_run_id, cancel_requested)) => Ok(Beat::Alive {
-                owned: current_run_id == run_id,
-                cancel_requested,
-            }),
+            None => Ok(Beat::Lost),
+            Some((cancel_requested,)) => Ok(Beat::Alive { cancel_requested }),
         }
     }
 
@@ -498,40 +487,162 @@ impl Database {
         }
     }
 
-    pub async fn list_sessions(
+    pub async fn list_sessions_page(
         &self,
         user_id: &str,
         workspace_path: Option<&str>,
-    ) -> Result<Vec<SessionSummary>, String> {
-        let rows = sqlx::query_as::<_, CloudSessionRecord>(
-            r#"
-            SELECT * FROM orch_cloud_sessions
-            WHERE user_id = $1
-              AND ($2::TEXT IS NULL OR workspace_path = $2)
-            ORDER BY updated_at DESC, id DESC
-            LIMIT $3
-            "#,
-        )
-        .bind(user_id)
-        .bind(workspace_path)
-        .bind(config::SESSION_PAGE_SIZE as i64)
-        .fetch_all(&self.pool)
-        .await
+        limit: usize,
+        cursor: Option<&str>,
+    ) -> Result<SessionPageResponse, String> {
+        let clamped_limit = limit.clamp(1, config::MAX_SESSIONS_LIMIT);
+        let fetch_limit = (clamped_limit + 1) as i64;
+        let parsed_cursor = cursor.and_then(decode_session_cursor);
+
+        let mut rows = match (workspace_path, parsed_cursor) {
+            (Some(ws), Some((c_ts, c_id))) => {
+                sqlx::query_as::<_, CloudSessionRecord>(
+                    r#"
+                    SELECT * FROM orch_cloud_sessions
+                    WHERE user_id = $1
+                      AND workspace_path = $2
+                      AND (updated_at, id) < ($3, $4)
+                    ORDER BY updated_at DESC, id DESC
+                    LIMIT $5
+                    "#,
+                )
+                .bind(user_id)
+                .bind(ws)
+                .bind(c_ts)
+                .bind(c_id)
+                .bind(fetch_limit)
+                .fetch_all(&self.pool)
+                .await
+            }
+            (Some(ws), None) => {
+                sqlx::query_as::<_, CloudSessionRecord>(
+                    r#"
+                    SELECT * FROM orch_cloud_sessions
+                    WHERE user_id = $1
+                      AND workspace_path = $2
+                    ORDER BY updated_at DESC, id DESC
+                    LIMIT $3
+                    "#,
+                )
+                .bind(user_id)
+                .bind(ws)
+                .bind(fetch_limit)
+                .fetch_all(&self.pool)
+                .await
+            }
+            (None, Some((c_ts, c_id))) => {
+                sqlx::query_as::<_, CloudSessionRecord>(
+                    r#"
+                    SELECT * FROM orch_cloud_sessions
+                    WHERE user_id = $1
+                      AND (updated_at, id) < ($2, $3)
+                    ORDER BY updated_at DESC, id DESC
+                    LIMIT $4
+                    "#,
+                )
+                .bind(user_id)
+                .bind(c_ts)
+                .bind(c_id)
+                .bind(fetch_limit)
+                .fetch_all(&self.pool)
+                .await
+            }
+            (None, None) => {
+                sqlx::query_as::<_, CloudSessionRecord>(
+                    r#"
+                    SELECT * FROM orch_cloud_sessions
+                    WHERE user_id = $1
+                    ORDER BY updated_at DESC, id DESC
+                    LIMIT $2
+                    "#,
+                )
+                .bind(user_id)
+                .bind(fetch_limit)
+                .fetch_all(&self.pool)
+                .await
+            }
+        }
         .map_err(|e| format!("list sessions failed: {e}"))?;
 
-        Ok(rows
-            .into_iter()
-            .map(CloudSessionRecord::into_summary)
-            .collect())
+        let has_more = rows.len() > clamped_limit;
+        rows.truncate(clamped_limit);
+        let next_cursor = has_more
+            .then(|| rows.last().map(|r| encode_session_cursor(r.updated_at, &r.id)))
+            .flatten();
+
+        Ok(SessionPageResponse {
+            items: rows
+                .into_iter()
+                .map(CloudSessionRecord::into_summary)
+                .collect(),
+            next_cursor,
+        })
     }
 
-    pub async fn delete_session_and_entries(&self, id: &str) -> Result<(), String> {
-        sqlx::query("DELETE FROM orch_cloud_sessions WHERE id = $1")
+    pub async fn delete_session_atomic(&self, id: &str) -> Result<(), String> {
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|e| format!("begin delete session tx failed: {e}"))?;
+        let res = sqlx::query("DELETE FROM orch_cloud_sessions WHERE id = $1")
             .bind(id)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await
             .map_err(|e| format!("delete session failed: {e}"))?;
+        if res.rows_affected() > 0 {
+            Database::enqueue_pending_deletion_tx(&mut tx, &SessionStorage::prefix_for_session(id))
+                .await?;
+        }
+        tx.commit()
+            .await
+            .map_err(|e| format!("commit delete session tx failed: {e}"))?;
         Ok(())
+    }
+
+    pub async fn delete_workspace_atomic(
+        &self,
+        doc_id: &str,
+        user_id: &str,
+        workspace_uri: &str,
+    ) -> Result<Vec<String>, String> {
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|e| format!("begin delete workspace tx failed: {e}"))?;
+
+        let deleted_sessions: Vec<(String,)> = sqlx::query_as(
+            "DELETE FROM orch_cloud_sessions WHERE user_id = $1 AND workspace_path = $2 RETURNING id",
+        )
+        .bind(user_id)
+        .bind(workspace_uri)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(|e| format!("delete workspace sessions failed: {e}"))?;
+
+        let session_ids: Vec<String> = deleted_sessions.into_iter().map(|(id,)| id).collect();
+        let prefixes: Vec<String> = session_ids
+            .iter()
+            .map(|id| SessionStorage::prefix_for_session(id))
+            .collect();
+        Database::enqueue_pending_deletions_tx(&mut tx, &prefixes).await?;
+
+        sqlx::query("DELETE FROM orch_cloud_workspaces WHERE doc_id = $1 AND user_id = $2")
+            .bind(doc_id)
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| format!("delete workspace failed: {e}"))?;
+
+        tx.commit()
+            .await
+            .map_err(|e| format!("commit delete workspace tx failed: {e}"))?;
+        Ok(session_ids)
     }
 }
 
@@ -546,10 +657,11 @@ impl CloudSessionStore {
         Self { db, storage }
     }
 
-    pub async fn get_entries_after(
+    pub async fn get_entries_after_batch(
         &self,
         session_id: &str,
         after_seq: i64,
+        limit: usize,
     ) -> AppResult<Vec<SessionRecord>> {
         let rows: Vec<(i64, String)> = sqlx::query_as(
             r#"
@@ -557,179 +669,57 @@ impl CloudSessionStore {
             FROM orch_cloud_session_entries
             WHERE session_id = $1 AND seq > $2
             ORDER BY seq ASC
+            LIMIT $3
             "#,
         )
         .bind(session_id)
         .bind(after_seq)
+        .bind(limit.max(1) as i64)
         .fetch_all(&self.db.pool)
         .await
         .map_err(|e| AppError::other(format!("get entries after failed: {e}")))?;
 
-        let parsed = rows
-            .into_iter()
+        rows.into_iter()
             .map(|(seq, raw)| {
                 serde_json::from_str::<ChatEvent>(&raw)
-                    .map(|event| (seq, event))
+                    .map(|event| SessionRecord { seq, event })
                     .map_err(|e| {
                         AppError::other(format!("corrupt session entry {session_id}/{seq}: {e}"))
                     })
             })
-            .collect::<AppResult<Vec<_>>>()?;
-
-        let media_budget = Arc::new(std::sync::atomic::AtomicUsize::new(MAX_HYDRATED_MEDIA_BYTES));
-        stream::iter(parsed)
-            .map(|(seq, mut event)| {
-                let budget = media_budget.clone();
-                async move {
-                    self.hydrate_media(&mut event, &budget).await?;
-                    Ok::<_, AppError>(SessionRecord { seq, event })
-                }
-            })
-            .buffered(8)
-            .try_collect::<Vec<_>>()
-            .await
-    }
-
-    async fn externalize_media(&self, records: &[ChatEvent]) -> AppResult<Vec<ChatEvent>> {
-        let storage = self.storage.clone();
-        stream::iter(records.iter().cloned())
-            .map(|record| {
-                let storage = storage.clone();
-                async move {
-                    match record {
-                        ChatEvent::User { content } => {
-                            let next_content = stream::iter(content)
-                                .map(|part| {
-                                    let storage = storage.clone();
-                                    async move {
-                                        match part {
-                                            HistoryUserPart::Image {
-                                                mime_type,
-                                                data: Some(b64),
-                                                uri: None,
-                                            } => match STANDARD.decode(&b64) {
-                                                Ok(bytes) => {
-                                                    let ext = image_ext_for_mime(&mime_type);
-                                                    let hash = fast_hash_hex(&b64);
-                                                    let key = format!("blobs/{hash}.{ext}");
-                                                    storage.write_bytes(&key, &bytes).await?;
-                                                    Ok::<HistoryUserPart, AppError>(HistoryUserPart::Image {
-                                                        mime_type,
-                                                        data: None,
-                                                        uri: Some(format!("r2://{key}")),
-                                                    })
-                                                }
-                                                Err(_) => Ok(HistoryUserPart::Image {
-                                                    mime_type,
-                                                    data: Some(b64),
-                                                    uri: None,
-                                                }),
-                                            },
-                                            other => Ok(other),
-                                        }
-                                    }
-                                })
-                                .buffered(8)
-                                .try_collect::<Vec<_>>()
-                                .await?;
-                            Ok(ChatEvent::User { content: next_content })
-                        }
-                        other => Ok(other),
-                    }
-                }
-            })
-            .buffered(8)
-            .try_collect()
-            .await
-    }
-
-    async fn hydrate_media(
-        &self,
-        record: &mut ChatEvent,
-        budget_remaining: &std::sync::atomic::AtomicUsize,
-    ) -> AppResult<()> {
-        let ChatEvent::User { content } = record else {
-            return Ok(());
-        };
-        let keys: Vec<(usize, String)> = content
-            .iter()
-            .enumerate()
-            .filter_map(|(index, part)| match part {
-                HistoryUserPart::Image {
-                    data: None,
-                    uri: Some(uri),
-                    ..
-                } => uri
-                    .strip_prefix("r2://")
-                    .map(|key| (index, key.to_string())),
-                _ => None,
-            })
-            .collect();
-        if keys.is_empty()
-            || budget_remaining.load(std::sync::atomic::Ordering::Relaxed) == 0
-        {
-            return Ok(());
-        }
-        let results = stream::iter(keys)
-            .map(|(index, key)| {
-                let storage = self.storage.clone();
-                async move { Ok::<_, AppError>((index, storage.read_bytes(&key).await?)) }
-            })
-            .buffered(8)
-            .try_collect::<Vec<_>>()
-            .await?;
-        for (index, bytes) in results {
-            let Some(bytes) = bytes else {
-                continue;
-            };
-            let size = bytes.len();
-            let mut cur = budget_remaining.load(std::sync::atomic::Ordering::Relaxed);
-            let allowed = loop {
-                if size > cur {
-                    break false;
-                }
-                match budget_remaining.compare_exchange_weak(
-                    cur,
-                    cur - size,
-                    std::sync::atomic::Ordering::AcqRel,
-                    std::sync::atomic::Ordering::Relaxed,
-                ) {
-                    Ok(_) => break true,
-                    Err(actual) => cur = actual,
-                }
-            };
-            if !allowed {
-                continue;
-            }
-            if let HistoryUserPart::Image { data, uri, .. } = &mut content[index] {
-                *data = Some(STANDARD.encode(&bytes));
-                *uri = None;
-            }
-        }
-        Ok(())
+            .collect()
     }
 }
 
 #[async_trait]
 impl SessionStore for CloudSessionStore {
-    async fn load_snapshot(&self, _session_id: &str) -> AppResult<SessionSnapshot> {
-        Ok(self
-            .storage
-            .read_json::<SessionSnapshot>("conversation.json")
-            .await?
-            .unwrap_or_default())
-    }
+    async fn load_snapshot(&self, session_id: &str) -> AppResult<SessionSnapshot> {
+        let rev: Option<(i64,)> = sqlx::query_as(
+            "SELECT checkpoint_rev FROM orch_cloud_sessions WHERE id = $1",
+        )
+        .bind(session_id)
+        .fetch_optional(&self.db.pool)
+        .await
+        .map_err(|e| AppError::other(format!("load snapshot rev failed: {e}")))?;
 
-    async fn save_snapshot(&self, _session_id: &str, snapshot: &SessionSnapshot) -> AppResult<()> {
-        self.storage.write_json("conversation.json", snapshot).await
-    }
-
-    async fn append_history(&self, session_id: &str, records: &[ChatEvent]) -> AppResult<()> {
-        if records.is_empty() {
-            return Ok(());
+        let Some((rev,)) = rev else {
+            return Ok(SessionSnapshot::default());
+        };
+        if rev <= 0 {
+            return Ok(SessionSnapshot::default());
         }
-        let prepared = self.externalize_media(records).await?;
-        let payloads: Vec<String> = prepared
+        let mut snap = self
+            .storage
+            .read_json::<SessionSnapshot>(&checkpoint_key(rev as u64))
+            .await?
+            .unwrap_or_default();
+        snap.rev = rev as u64;
+        Ok(snap)
+    }
+
+    async fn commit_step(&self, session_id: &str, commit: StepCommit) -> AppResult<CommitAck> {
+        let payloads: Vec<String> = commit
+            .events
             .iter()
             .map(|record| {
                 serde_json::to_string(record)
@@ -737,30 +727,228 @@ impl SessionStore for CloudSessionStore {
             })
             .collect::<AppResult<Vec<_>>>()?;
 
-        sqlx::query(
-            r#"
-            WITH seq_range AS (
-                UPDATE orch_cloud_sessions
-                SET next_seq = next_seq + $2,
-                    updated_at = $3
-                WHERE id = $1
-                RETURNING next_seq - $2 AS start_seq
+        // Write versioned checkpoint to R2 BEFORE opening the SQL transaction so DB locks are never held over R2 I/O.
+        let target_checkpoint_rev = if let Some(mut snap) = commit.snapshot {
+            let next_rev = snap.rev.saturating_add(1);
+            snap.rev = next_rev;
+            self.storage
+                .write_json(&checkpoint_key(next_rev), &snap)
+                .await?;
+            Some(next_rev as i64)
+        } else {
+            None
+        };
+
+        let mut tx = self
+            .db
+            .pool
+            .begin()
+            .await
+            .map_err(|e| AppError::other(format!("begin commit_step tx failed: {e}")))?;
+
+        if let Some(ref key) = commit.idempotency_key {
+            let existing: Option<(i64, i64)> = sqlx::query_as(
+                r#"
+                SELECT rev, last_seq
+                FROM orch_cloud_step_commits
+                WHERE session_id = $1 AND idempotency_key = $2
+                "#,
             )
-            INSERT INTO orch_cloud_session_entries (session_id, seq, record)
-            SELECT $1, seq_range.start_seq + idx - 1, elem
-            FROM seq_range, UNNEST($4::TEXT[]) WITH ORDINALITY AS t(elem, idx)
-            ON CONFLICT (session_id, seq) DO UPDATE SET record = EXCLUDED.record
+            .bind(session_id)
+            .bind(key)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|e| AppError::other(format!("idempotency lookup failed: {e}")))?;
+
+            if let Some((rev, last_seq)) = existing {
+                tx.commit()
+                    .await
+                    .map_err(|e| AppError::other(format!("commit idempotent lookup failed: {e}")))?;
+                return Ok(CommitAck {
+                    rev: rev.max(0) as u64,
+                    last_seq,
+                });
+            }
+        }
+
+        let event_count = payloads.len() as i64;
+        let usage = commit.usage;
+        let context_tokens = commit
+            .context_tokens
+            .or_else(|| usage.map(|u| u.context_tokens))
+            .map(|v| i64::try_from(v).unwrap_or(i64::MAX));
+        let input_delta = usage
+            .map(|u| i64::try_from(u.input_tokens).unwrap_or(i64::MAX))
+            .unwrap_or(0);
+        let output_delta = usage
+            .map(|u| i64::try_from(u.output_tokens).unwrap_or(i64::MAX))
+            .unwrap_or(0);
+        let cached_delta = usage
+            .map(|u| i64::try_from(u.cached_tokens).unwrap_or(i64::MAX))
+            .unwrap_or(0);
+        let reasoning_delta = usage
+            .map(|u| i64::try_from(u.reasoning_tokens).unwrap_or(i64::MAX))
+            .unwrap_or(0);
+
+        let (start_seq, new_next_seq, new_rev): (i64, i64, i64) = sqlx::query_as(
+            r#"
+            UPDATE orch_cloud_sessions
+            SET next_seq = next_seq + $2,
+                context_tokens = COALESCE($3, context_tokens),
+                input_tokens = input_tokens + $4,
+                output_tokens = output_tokens + $5,
+                cached_tokens = cached_tokens + $6,
+                reasoning_tokens = reasoning_tokens + $7,
+                checkpoint_rev = CASE
+                    WHEN $8::BIGINT IS NOT NULL AND $8 > checkpoint_rev THEN $8
+                    ELSE checkpoint_rev
+                END,
+                updated_at = $9
+            WHERE id = $1
+            RETURNING next_seq - $2 AS start_seq, next_seq, checkpoint_rev
             "#,
         )
         .bind(session_id)
-        .bind(payloads.len() as i64)
+        .bind(event_count)
+        .bind(context_tokens)
+        .bind(input_delta)
+        .bind(output_delta)
+        .bind(cached_delta)
+        .bind(reasoning_delta)
+        .bind(target_checkpoint_rev)
         .bind(now_ms())
-        .bind(&payloads)
-        .execute(&self.db.pool)
+        .fetch_one(&mut *tx)
         .await
-        .map_err(|e| AppError::other(format!("append history failed: {e}")))?;
+        .map_err(|e| AppError::other(format!("commit_step session update failed: {e}")))?;
 
-        Ok(())
+        if !payloads.is_empty() {
+            sqlx::query(
+                r#"
+                INSERT INTO orch_cloud_session_entries (session_id, seq, record)
+                SELECT $1, $2 + idx - 1, elem
+                FROM UNNEST($3::TEXT[]) WITH ORDINALITY AS t(elem, idx)
+                ON CONFLICT (session_id, seq) DO UPDATE SET record = EXCLUDED.record
+                "#,
+            )
+            .bind(session_id)
+            .bind(start_seq)
+            .bind(&payloads)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| AppError::other(format!("commit_step entries insert failed: {e}")))?;
+        }
+
+        let last_seq = new_next_seq.saturating_sub(1).max(0);
+        if let Some(ref key) = commit.idempotency_key {
+            sqlx::query(
+                r#"
+                INSERT INTO orch_cloud_step_commits (session_id, idempotency_key, rev, last_seq, created_at)
+                VALUES ($1, $2, $3, $4, $5)
+                ON CONFLICT (session_id, idempotency_key) DO NOTHING
+                "#,
+            )
+            .bind(session_id)
+            .bind(key)
+            .bind(new_rev)
+            .bind(last_seq)
+            .bind(now_ms())
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| AppError::other(format!("commit_step idempotency insert failed: {e}")))?;
+        }
+
+        tx.commit()
+            .await
+            .map_err(|e| AppError::other(format!("commit_step tx commit failed: {e}")))?;
+
+        Ok(CommitAck {
+            rev: new_rev.max(0) as u64,
+            last_seq,
+        })
+    }
+
+    async fn commit_compaction(
+        &self,
+        session_id: &str,
+        commit: CompactionCommit,
+    ) -> AppResult<CommitAck> {
+        let next_rev = commit.expected_rev.saturating_add(1);
+        let mut snap = commit.snapshot;
+        snap.rev = next_rev;
+        self.storage
+            .write_json(&checkpoint_key(next_rev), &snap)
+            .await?;
+
+        let payloads: Vec<String> = commit
+            .events
+            .iter()
+            .map(|record| {
+                serde_json::to_string(record)
+                    .map_err(|e| AppError::other(format!("serialize compaction record failed: {e}")))
+            })
+            .collect::<AppResult<Vec<_>>>()?;
+
+        let mut tx = self
+            .db
+            .pool
+            .begin()
+            .await
+            .map_err(|e| AppError::other(format!("begin commit_compaction tx failed: {e}")))?;
+
+        let event_count = payloads.len() as i64;
+        let updated: Option<(i64, i64)> = sqlx::query_as(
+            r#"
+            UPDATE orch_cloud_sessions
+            SET checkpoint_rev = $2,
+                context_tokens = $3,
+                next_seq = next_seq + $4,
+                updated_at = $5
+            WHERE id = $1 AND checkpoint_rev = $6
+            RETURNING next_seq - $4 AS start_seq, next_seq
+            "#,
+        )
+        .bind(session_id)
+        .bind(next_rev as i64)
+        .bind(i64::try_from(commit.context_tokens).unwrap_or(i64::MAX))
+        .bind(event_count)
+        .bind(now_ms())
+        .bind(commit.expected_rev as i64)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| AppError::other(format!("commit_compaction update failed: {e}")))?;
+
+        let Some((start_seq, new_next_seq)) = updated else {
+            return Err(AppError::conflict(format!(
+                "compaction revision conflict on session {session_id} (expected rev {})",
+                commit.expected_rev
+            )));
+        };
+
+        if !payloads.is_empty() {
+            sqlx::query(
+                r#"
+                INSERT INTO orch_cloud_session_entries (session_id, seq, record)
+                SELECT $1, $2 + idx - 1, elem
+                FROM UNNEST($3::TEXT[]) WITH ORDINALITY AS t(elem, idx)
+                ON CONFLICT (session_id, seq) DO UPDATE SET record = EXCLUDED.record
+                "#,
+            )
+            .bind(session_id)
+            .bind(start_seq)
+            .bind(&payloads)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| AppError::other(format!("commit_compaction entries insert failed: {e}")))?;
+        }
+
+        tx.commit()
+            .await
+            .map_err(|e| AppError::other(format!("commit_compaction tx commit failed: {e}")))?;
+
+        Ok(CommitAck {
+            rev: next_rev,
+            last_seq: new_next_seq.saturating_sub(1).max(0),
+        })
     }
 
     async fn get_history(
@@ -769,50 +957,56 @@ impl SessionStore for CloudSessionStore {
         limit: usize,
         before_seq: Option<i64>,
     ) -> AppResult<SessionRecordPage> {
-        let mut rows: Vec<(i64, String)> = sqlx::query_as(
-            r#"
-            SELECT seq, record
-            FROM orch_cloud_session_entries
-            WHERE session_id = $1
-              AND ($2::BIGINT IS NULL OR seq < $2)
-            ORDER BY seq DESC
-            LIMIT $3
-            "#,
-        )
-        .bind(session_id)
-        .bind(before_seq)
-        .bind((limit + 1) as i64)
-        .fetch_all(&self.db.pool)
-        .await
+        let fetch_limit = (limit + 1) as i64;
+        let mut rows: Vec<(i64, String)> = match before_seq {
+            Some(before) => {
+                sqlx::query_as(
+                    r#"
+                    SELECT seq, record
+                    FROM orch_cloud_session_entries
+                    WHERE session_id = $1 AND seq < $2
+                    ORDER BY seq DESC
+                    LIMIT $3
+                    "#,
+                )
+                .bind(session_id)
+                .bind(before)
+                .bind(fetch_limit)
+                .fetch_all(&self.db.pool)
+                .await
+            }
+            None => {
+                sqlx::query_as(
+                    r#"
+                    SELECT seq, record
+                    FROM orch_cloud_session_entries
+                    WHERE session_id = $1
+                    ORDER BY seq DESC
+                    LIMIT $2
+                    "#,
+                )
+                .bind(session_id)
+                .bind(fetch_limit)
+                .fetch_all(&self.db.pool)
+                .await
+            }
+        }
         .map_err(|e| AppError::other(format!("get history failed: {e}")))?;
 
         let has_more = rows.len() > limit;
         rows.truncate(limit);
         rows.reverse();
 
-        let parsed = rows
+        let records = rows
             .into_iter()
             .map(|(seq, raw)| {
                 serde_json::from_str::<ChatEvent>(&raw)
-                    .map(|record| (seq, record))
+                    .map(|event| SessionRecord { seq, event })
                     .map_err(|e| {
                         AppError::other(format!("corrupt session entry {session_id}/{seq}: {e}"))
                     })
             })
             .collect::<AppResult<Vec<_>>>()?;
-
-        let media_budget = Arc::new(std::sync::atomic::AtomicUsize::new(MAX_HYDRATED_MEDIA_BYTES));
-        let records = stream::iter(parsed)
-            .map(|(seq, mut record)| {
-                let budget = media_budget.clone();
-                async move {
-                    self.hydrate_media(&mut record, &budget).await?;
-                    Ok::<_, AppError>(SessionRecord { seq, event: record })
-                }
-            })
-            .buffered(8)
-            .try_collect::<Vec<_>>()
-            .await?;
 
         let earliest_seq = records.first().map(|r| r.seq);
         Ok(SessionRecordPage {
@@ -820,44 +1014,5 @@ impl SessionStore for CloudSessionStore {
             has_more,
             earliest_seq,
         })
-    }
-
-    async fn set_context_tokens(&self, session_id: &str, tokens: u64) -> AppResult<()> {
-        sqlx::query(
-            "UPDATE orch_cloud_sessions SET context_tokens = $2, updated_at = $3 WHERE id = $1",
-        )
-        .bind(session_id)
-        .bind(i64::try_from(tokens).unwrap_or(i64::MAX))
-        .bind(now_ms())
-        .execute(&self.db.pool)
-        .await
-        .map_err(|e| AppError::other(format!("set context tokens failed: {e}")))?;
-        Ok(())
-    }
-
-    async fn record_usage(&self, session_id: &str, usage: &TurnUsage) -> AppResult<()> {
-        sqlx::query(
-            r#"
-            UPDATE orch_cloud_sessions
-            SET context_tokens = $2,
-                input_tokens = input_tokens + $3,
-                output_tokens = output_tokens + $4,
-                cached_tokens = cached_tokens + $5,
-                reasoning_tokens = reasoning_tokens + $6,
-                updated_at = $7
-            WHERE id = $1
-            "#,
-        )
-        .bind(session_id)
-        .bind(i64::try_from(usage.context_tokens).unwrap_or(i64::MAX))
-        .bind(i64::try_from(usage.input_tokens).unwrap_or(i64::MAX))
-        .bind(i64::try_from(usage.output_tokens).unwrap_or(i64::MAX))
-        .bind(i64::try_from(usage.cached_tokens).unwrap_or(i64::MAX))
-        .bind(i64::try_from(usage.reasoning_tokens).unwrap_or(i64::MAX))
-        .bind(now_ms())
-        .execute(&self.db.pool)
-        .await
-        .map_err(|e| AppError::other(format!("record usage failed: {e}")))?;
-        Ok(())
     }
 }

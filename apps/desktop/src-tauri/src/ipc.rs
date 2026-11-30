@@ -1,14 +1,19 @@
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use base64::Engine as _;
 use orch_client_core::error::ClientError;
-use orch_client_core::reducer::{AttachmentView, SessionStateView};
-use orch_protocol::events::SessionStreamEvent;
+use orch_client_core::reducer::{AttachmentView, SessionPatch};
+use orch_protocol::desktop::{
+    ConnectorDto, DesktopAttachmentInput, DictationEvent, TerminalEvent, UserDisplay,
+};
+use orch_protocol::events::{
+    BlobRef, SessionPageRequest, SessionPageResponse, SessionStreamEvent,
+};
 use orch_protocol::models::{
-    BootstrapResponse, BudgetDto as Budget, CloudAttachment, CloudChatStreamRequest,
-    CloudProjectDto, GithubAccountDto, GithubRepoDto, ModelInfo,
+    BootstrapResponse, BudgetDto as Budget, CloudChatStreamRequest, CloudProjectDto,
+    GithubAccountDto, GithubReposPageResponse, ModelInfo,
 };
 use orchharness::backend::local_fs::LocalWorkspaceOps;
 use orchharness::backend::{SessionStore, SummarizerBackend, WebSearchBackend, WorkspaceOps};
@@ -19,14 +24,13 @@ use orchharness::skills::load_embedded_skills;
 use orchharness::tools::ToolContext;
 use orchharness::util::truncate_chars;
 use secrecy::ExposeSecret;
-use serde::Serialize;
 use tauri::ipc::Channel;
 use tauri::{Emitter, Manager, State};
 
-use crate::auth::{self, UserDisplay};
+use crate::auth::{self, user_display_from_profile};
 use crate::config;
 use crate::dictation;
-use crate::ipc_types::{DictationEvent, TerminalEvent};
+use crate::fsapi::file_mime;
 use crate::llm::{
     build_agent, build_user_message, parse_thinking_effort, run_chat, AgentInputs, AttachmentRef,
     ChatRun, CoreSummarizer, CoreWebSearch, RunOutcome, RunParams,
@@ -35,50 +39,58 @@ use crate::state::{map_core_err, AppState, TokenHandle};
 use crate::terminal;
 use crate::workspace::Workspace;
 
+fn send_patches(channel: &Channel<SessionPatch>, patches: Vec<SessionPatch>) {
+    for patch in patches {
+        let _ = channel.send(patch);
+    }
+}
+
 fn apply_and_emit(
     app: &tauri::AppHandle,
-    channel: &Channel<SessionStateView>,
+    channel: &Channel<SessionPatch>,
     epoch: u64,
     event: SessionStreamEvent,
-) {
+) -> bool {
     let state = app.state::<AppState>();
     if !state.session_epoch.is_current(epoch) {
-        return;
+        return false;
     }
-    let file_written = match &event {
-        SessionStreamEvent::Delta {
-            event: ChatEvent::FileWritten { path },
-            ..
-        } => {
-            state.invalidate_file_index();
-            let _ = app.emit("file-written", serde_json::json!({ "path": path }));
-            Some(path.clone())
-        }
-        _ => None,
-    };
-    let snapshot = {
+    if let SessionStreamEvent::Delta {
+        event: ChatEvent::FileWritten { path },
+        ..
+    } = &event
+    {
+        state.invalidate_file_index();
+        let _ = app.emit("file-written", serde_json::json!({ "path": path }));
+    }
+    let outcome = {
         let mut s = state.session_state.lock();
-        s.apply_stream_event(&event);
-        s.snapshot(file_written)
+        s.apply_stream_event(&event)
     };
-    let _ = channel.send(snapshot);
+    send_patches(channel, outcome.patches);
+    outcome.needs_resync
 }
 
 struct TauriEventSink {
     run_id: String,
+    rev: AtomicU64,
+    base_seq: i64,
     epoch: u64,
-    channel: Channel<SessionStateView>,
+    channel: Channel<SessionPatch>,
     app: tauri::AppHandle,
 }
 
 impl EventSink for TauriEventSink {
     fn send(&self, event: ChatEvent) {
-        apply_and_emit(
+        let rev = self.rev.fetch_add(1, Ordering::SeqCst) + 1;
+        let _ = apply_and_emit(
             &self.app,
             &self.channel,
             self.epoch,
             SessionStreamEvent::Delta {
                 run_id: self.run_id.clone(),
+                rev,
+                base_seq: self.base_seq,
                 event,
             },
         );
@@ -100,45 +112,41 @@ fn token_closure(
     }
 }
 
-fn to_attachment_views(attachments: &[AttachmentRef]) -> Vec<AttachmentView> {
+fn attachment_views_from_refs(attachments: &[AttachmentRef]) -> Vec<AttachmentView> {
     attachments
         .iter()
-        .map(|att| {
-            let ext = Path::new(&att.name)
-                .extension()
-                .and_then(|e| e.to_str())
-                .unwrap_or("");
-            let is_image = is_raster_extension(ext);
-            let data_url = if is_image {
-                let mime = mime_guess::from_path(&att.name)
-                    .first_or_octet_stream()
-                    .essence_str()
-                    .to_string();
-                att.data_base64
-                    .as_ref()
-                    .map(|b64| format!("data:{mime};base64,{b64}"))
-                    .or_else(|| {
-                        att.raw_bytes.as_ref().map(|raw| {
-                            format!(
-                                "data:{mime};base64,{}",
-                                base64::engine::general_purpose::STANDARD.encode(raw)
-                            )
-                        })
-                    })
-            } else {
-                None
-            };
-            AttachmentView {
-                name: att.name.clone(),
-                path: (!att.path.is_empty()).then(|| att.path.clone()),
-                data_url,
-                is_image,
-            }
+        .map(|att| AttachmentView {
+            name: att.name.clone(),
+            path: (!att.path.is_empty()).then(|| att.path.clone()),
+            blob_id: att.blob_id.clone(),
+            mime_type: att.mime_type.clone(),
+            size_bytes: att.size_bytes,
+            width: att.width,
+            height: att.height,
+            line_range: None,
+            is_image: att.is_image,
         })
         .collect()
 }
 
-fn ensure_cloud_attachment_budget(total_bytes: usize, max_total_bytes: usize) -> Result<(), String> {
+fn attachment_views_from_blobs(blobs: &[BlobRef]) -> Vec<AttachmentView> {
+    blobs
+        .iter()
+        .map(|blob| AttachmentView {
+            name: blob.name.clone(),
+            path: None,
+            blob_id: Some(blob.blob_id.clone()),
+            mime_type: Some(blob.mime_type.clone()),
+            size_bytes: Some(blob.size_bytes),
+            width: blob.width,
+            height: blob.height,
+            line_range: None,
+            is_image: blob.mime_type.starts_with("image/"),
+        })
+        .collect()
+}
+
+fn ensure_attachment_budget(total_bytes: u64, max_total_bytes: u64) -> Result<(), String> {
     if total_bytes > max_total_bytes {
         return Err(format!(
             "Attachments exceed the {} MB limit",
@@ -169,7 +177,7 @@ fn ensure_owner(owner: Option<&str>, user_id: &str) -> Result<(), String> {
 async fn cached_display(state: &AppState) -> Option<UserDisplay> {
     let profile = auth::load_cached_user_async(state.data_dir.clone()).await?;
     state.set_authenticated_user(&profile.id);
-    Some(UserDisplay::from_profile(&profile))
+    Some(user_display_from_profile(&profile))
 }
 
 #[tauri::command]
@@ -180,7 +188,7 @@ pub async fn get_auth_user(state: State<'_, AppState>) -> Result<Option<UserDisp
             Ok(profile) => {
                 state.set_authenticated_user(&profile.id);
                 auth::save_cached_user_async(state.data_dir.clone(), profile.clone()).await;
-                return Ok(Some(UserDisplay::from_profile(&profile)));
+                return Ok(Some(user_display_from_profile(&profile)));
             }
             Err(error) if error.is_transient() => {
                 if let Some(display) = cached_display(&state).await {
@@ -201,7 +209,7 @@ pub async fn get_auth_user(state: State<'_, AppState>) -> Result<Option<UserDisp
                 Ok(profile) => {
                     state.set_authenticated_user(&profile.id);
                     auth::save_cached_user_async(state.data_dir.clone(), profile.clone()).await;
-                    Ok(Some(UserDisplay::from_profile(&profile)))
+                    Ok(Some(user_display_from_profile(&profile)))
                 }
                 Err(error) if error.is_transient() => Ok(cached_display(&state).await),
                 Err(error) => Err(error.to_string()),
@@ -417,23 +425,36 @@ pub async fn delete_local_workspace(
 pub async fn list_sessions_for_workspace(
     state: State<'_, AppState>,
     workspace_path: String,
-) -> Result<Vec<crate::persistence::SessionSummary>, String> {
+    limit: Option<usize>,
+    cursor: Option<String>,
+) -> Result<SessionPageResponse, String> {
     let Some(user_id) = state.current_user_id() else {
-        return Ok(Vec::new());
+        return Ok(SessionPageResponse {
+            items: Vec::new(),
+            next_cursor: None,
+        });
     };
     let canonical = canonical_string(&workspace_path);
+    let capped_limit = limit.unwrap_or(50).clamp(1, 100);
     if crate::cloud::is_cloud_workspace(&canonical) {
         state.ensure_fresh_token().await.map_err(|e| e.to_string())?;
         let tok = state.require_token_str().map_err(|e| e.to_string())?;
         return state
             .core
-            .cloud_sessions(&tok, Some(&canonical))
+            .cloud_sessions(
+                &tok,
+                &SessionPageRequest {
+                    workspace: Some(canonical),
+                    limit: Some(capped_limit),
+                    cursor,
+                },
+            )
             .await
             .map_err(|e| map_core_err(e).to_string());
     }
     state
         .memory
-        .list_sessions_for_workspace(&canonical, &user_id)
+        .list_sessions_page(&canonical, &user_id, capped_limit, cursor.as_deref())
         .await
         .map_err(|e| e.to_string())
 }
@@ -463,11 +484,9 @@ pub async fn get_budget(state: State<'_, AppState>) -> Result<Budget, String> {
 }
 
 #[tauri::command]
-pub fn reset_session(state: State<'_, AppState>) -> SessionStateView {
+pub fn reset_session(state: State<'_, AppState>) -> SessionPatch {
     state.session_epoch.next();
-    let mut s = state.session_state.lock();
-    s.reset();
-    s.snapshot(None)
+    state.session_state.lock().reset()
 }
 
 #[tauri::command]
@@ -475,7 +494,7 @@ pub async fn load_session(
     state: State<'_, AppState>,
     session_id: String,
     limit: Option<usize>,
-) -> Result<SessionStateView, String> {
+) -> Result<SessionPatch, String> {
     let user_id = state
         .current_user_id()
         .ok_or_else(|| "authentication required".to_string())?;
@@ -505,10 +524,10 @@ pub async fn load_session(
     };
     let mut s = state.session_state.lock();
     if state.session_epoch.is_current(epoch) {
-        s.reset();
-        s.load_page(page.records, page.has_more, page.earliest_seq);
+        Ok(s.load_page(&session_id, page.records, page.has_more, page.earliest_seq))
+    } else {
+        Ok(s.reset_patch())
     }
-    Ok(s.snapshot(None))
 }
 
 #[tauri::command]
@@ -516,7 +535,7 @@ pub async fn load_earlier_session(
     state: State<'_, AppState>,
     session_id: String,
     limit: Option<usize>,
-) -> Result<SessionStateView, String> {
+) -> Result<SessionPatch, String> {
     let user_id = state
         .current_user_id()
         .ok_or_else(|| "authentication required".to_string())?;
@@ -524,7 +543,11 @@ pub async fn load_earlier_session(
     let epoch = state.session_epoch.current();
     let before = state.session_state.lock().earliest_seq;
     let Some(before_seq) = before else {
-        return Ok(state.session_state.lock().snapshot(None));
+        return Ok(SessionPatch::HistoryPrepended {
+            messages: Vec::new(),
+            has_more: false,
+            earliest_seq: None,
+        });
     };
     let page = if state.active_cloud_workspace().is_some() {
         state.ensure_fresh_token().await.map_err(|e| e.to_string())?;
@@ -550,9 +573,14 @@ pub async fn load_earlier_session(
     };
     let mut s = state.session_state.lock();
     if state.session_epoch.is_current(epoch) {
-        s.prepend_page(page.records, page.has_more, page.earliest_seq);
+        Ok(s.prepend_page(page.records, page.has_more, page.earliest_seq))
+    } else {
+        Ok(SessionPatch::HistoryPrepended {
+            messages: Vec::new(),
+            has_more: s.has_more,
+            earliest_seq: s.earliest_seq,
+        })
     }
-    Ok(s.snapshot(None))
 }
 
 struct Preflight {
@@ -582,16 +610,12 @@ async fn preflight(state: &AppState, model: &str) -> Result<Preflight, String> {
     })
 }
 
-fn abort_optimistic(state: &AppState, epoch: u64, on_event: &Channel<SessionStateView>) {
+fn abort_optimistic(state: &AppState, epoch: u64, on_event: &Channel<SessionPatch>) {
     if !state.session_epoch.is_current(epoch) {
         return;
     }
-    let snap = {
-        let mut s = state.session_state.lock();
-        s.abort_optimistic_turn();
-        s.snapshot(None)
-    };
-    let _ = on_event.send(snap);
+    let patches = state.session_state.lock().abort_optimistic_turn();
+    send_patches(on_event, patches);
 }
 
 #[tauri::command]
@@ -601,10 +625,10 @@ pub async fn start_chat(
     session_id: String,
     model: String,
     prompt: String,
-    attachments: Vec<AttachmentRef>,
+    attachments: Vec<DesktopAttachmentInput>,
     active_connectors: Vec<String>,
     thinking_effort: String,
-    on_event: Channel<SessionStateView>,
+    on_event: Channel<SessionPatch>,
 ) -> Result<(), String> {
     if session_id.trim().is_empty() {
         return Err("session id must not be empty".to_string());
@@ -620,26 +644,28 @@ pub async fn start_chat(
     }
     let limits = state.limits().await.map_err(|e| e.to_string())?;
     let max_attachment_bytes = limits.max_attachment_file_bytes;
-    let max_total_bytes = limits.max_attachment_total_bytes as usize;
-    let mut attachments = attachments;
-    for att in &mut attachments {
-        if att.raw_bytes.is_none() && att.data_base64.is_none() {
-            if let Ok(meta) = tokio::fs::metadata(&att.path).await {
-                if meta.is_file() {
-                    if meta.len() > max_attachment_bytes {
-                        return Err(format!(
-                            "{} exceeds the {} MB limit",
-                            att.name,
-                            max_attachment_bytes / (1024 * 1024)
-                        ));
-                    }
-                    if let Ok(bytes) = tokio::fs::read(&att.path).await {
-                        att.raw_bytes = Some(bytes);
-                    }
-                }
-            }
+    let max_total_bytes = limits.max_attachment_total_bytes;
+
+    // Validate all local attachment file sizes up-front without buffering base64 across IPC.
+    let mut total_bytes = 0u64;
+    for att in &attachments {
+        let meta = tokio::fs::metadata(&att.path)
+            .await
+            .map_err(|e| format!("cannot read {}: {e}", att.name))?;
+        if !meta.is_file() {
+            return Err(format!("{} is not a file", att.name));
         }
+        if meta.len() > max_attachment_bytes {
+            return Err(format!(
+                "{} exceeds the {} MB limit",
+                att.name,
+                max_attachment_bytes / (1024 * 1024)
+            ));
+        }
+        total_bytes = total_bytes.saturating_add(meta.len());
+        ensure_attachment_budget(total_bytes, max_total_bytes)?;
     }
+
     let current = state
         .current_workspace()
         .ok_or_else(|| "Open a workspace folder before starting a chat".to_string())?;
@@ -652,72 +678,52 @@ pub async fn start_chat(
         .map_err(|error| error.to_string())?;
     let run_id = run_guard.run_id().to_string();
     let epoch = state.session_epoch.current();
-    let optimistic_attachments = to_attachment_views(&attachments);
-    let (after_seq, initial_snap) = {
-        let mut s = state.session_state.lock();
-        s.begin_optimistic_turn(run_id.clone(), &prompt, optimistic_attachments);
-        (s.last_seq, s.snapshot(None))
-    };
-    let _ = on_event.send(initial_snap);
 
     let workspace = match current.as_ref() {
         Workspace::Local(path) => path.clone(),
         Workspace::Cloud(_) => {
             if let Err(e) = state.ensure_fresh_token().await {
-                abort_optimistic(&state, epoch, &on_event);
                 return Err(e.to_string());
             }
-            let mut cloud_attachments = Vec::with_capacity(attachments.len());
-            let mut total_bytes = 0usize;
+            let tok = state.require_token_str().map_err(|e| e.to_string())?;
+            let mut uploaded_blobs: Vec<BlobRef> = Vec::with_capacity(attachments.len());
             for att in &attachments {
-                let encoded = if let Some(raw) = &att.raw_bytes {
-                    total_bytes += raw.len();
-                    if let Err(err) = ensure_cloud_attachment_budget(total_bytes, max_total_bytes) {
-                        abort_optimistic(&state, epoch, &on_event);
-                        return Err(err);
-                    }
-                    Some(base64::engine::general_purpose::STANDARD.encode(raw))
-                } else if let Some(data_base64) = &att.data_base64 {
-                    total_bytes += data_base64.len() / 4 * 3;
-                    if let Err(err) = ensure_cloud_attachment_budget(total_bytes, max_total_bytes) {
-                        abort_optimistic(&state, epoch, &on_event);
-                        return Err(err);
-                    }
-                    Some(data_base64.clone())
-                } else {
-                    None
-                };
-                match encoded {
-                    Some(data_base64) => {
-                        cloud_attachments.push(CloudAttachment {
-                            name: att.name.clone(),
-                            data_base64,
-                        });
-                    }
-                    None => {
-                        apply_and_emit(
-                            &app,
-                            &on_event,
-                            epoch,
-                            SessionStreamEvent::Delta {
-                                run_id: run_id.clone(),
-                                event: ChatEvent::notice(format!(
-                                    "{} could not be read and was not attached",
-                                    att.name
-                                )),
-                            },
-                        );
+                let path = Path::new(&att.path);
+                let mime = file_mime(path);
+                let blob = state
+                    .core
+                    .upload_blob_file(&tok, path, &mime, &att.name)
+                    .await
+                    .map_err(|e| format!("failed to upload {}: {}", att.name, map_core_err(e)))?;
+                // Also cache uploaded image blobs locally so orch-media://blob/{id} renders instantly.
+                if let Some(local_cache_path) = state.blob_path(&blob.blob_id) {
+                    if !local_cache_path.exists() {
+                        let _ = tokio::fs::copy(path, &local_cache_path).await;
+                        if let Some(mp) = state.blob_mime_path(&blob.blob_id) {
+                            let _ = tokio::fs::write(mp, blob.mime_type.as_bytes()).await;
+                        }
                     }
                 }
+                uploaded_blobs.push(blob);
             }
+
+            let optimistic_views = attachment_views_from_blobs(&uploaded_blobs);
+            let (after_seq, initial_patches) = {
+                let mut s = state.session_state.lock();
+                let patches = s.begin_optimistic_turn(run_id.clone(), &prompt, optimistic_views);
+                (s.last_seq, patches)
+            };
+            send_patches(&on_event, initial_patches);
+
             let req = CloudChatStreamRequest {
                 session_id: session_id.clone(),
                 prompt: prompt.clone(),
                 model: model.clone(),
                 workspace: workspace_string.clone(),
-                attachments: cloud_attachments,
+                attachments: uploaded_blobs,
                 active_connectors,
                 thinking_effort,
+                idempotency_key: Some(run_id.clone()),
             };
             let _ = app.emit("sessions-updated", ());
             let stream_res = state
@@ -737,19 +743,63 @@ pub async fn start_chat(
                 let message = error.to_string();
                 sentry::capture_message(&format!("cloud chat run failed: {message}"), sentry::Level::Error);
                 if state.session_epoch.is_current(epoch) {
-                    let snap = {
+                    let mut patches = Vec::new();
+                    {
                         let mut s = state.session_state.lock();
-                        s.set_tail_error(message);
+                        patches.push(s.set_tail_error(message));
                         let last = s.last_seq;
-                        s.apply_stream_event(&SessionStreamEvent::Done { last_seq: last, running: false });
-                        s.snapshot(None)
-                    };
-                    let _ = on_event.send(snap);
+                        let out = s.apply_stream_event(&SessionStreamEvent::Done {
+                            last_seq: last,
+                            running: false,
+                        });
+                        patches.extend(out.patches);
+                    }
+                    send_patches(&on_event, patches);
                 }
             }
             return Ok(());
         }
     };
+
+    // Prepare local attachments: hash & store in local content-addressed blob cache.
+    let mut local_attachments: Vec<AttachmentRef> = Vec::with_capacity(attachments.len());
+    for att in &attachments {
+        let path = Path::new(&att.path);
+        let bytes = tokio::fs::read(path)
+            .await
+            .map_err(|e| format!("cannot read {}: {e}", att.name))?;
+        let mime = file_mime(path);
+        let ext = Path::new(&att.name)
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("");
+        let is_image = att.is_image || is_raster_extension(ext) || mime.starts_with("image/");
+        let (blob_id, sha256) = state
+            .store_local_blob_bytes(&bytes, &mime)
+            .await
+            .map_err(|e| e.to_string())?;
+        let size_bytes = bytes.len() as u64;
+        local_attachments.push(AttachmentRef {
+            path: att.path.clone(),
+            name: att.name.clone(),
+            is_image,
+            blob_id: Some(blob_id),
+            sha256: Some(sha256),
+            mime_type: Some(mime),
+            size_bytes: Some(size_bytes),
+            width: None,
+            height: None,
+            raw_bytes: Some(bytes),
+        });
+    }
+
+    let optimistic_attachments = attachment_views_from_refs(&local_attachments);
+    let (base_seq, initial_patches) = {
+        let mut s = state.session_state.lock();
+        let patches = s.begin_optimistic_turn(run_id.clone(), &prompt, optimistic_attachments);
+        (s.last_seq, patches)
+    };
+    send_patches(&on_event, initial_patches);
 
     let ready = tokio::select! {
         biased;
@@ -782,7 +832,10 @@ pub async fn start_chat(
             return Err(e.to_string());
         }
     };
-    if let Err(error) = ensure_owner(Some(stored_owner.as_deref().unwrap_or(run_owner.as_str())), &user_id) {
+    if let Err(error) = ensure_owner(
+        Some(stored_owner.as_deref().unwrap_or(run_owner.as_str())),
+        &user_id,
+    ) {
         abort_optimistic(&state, epoch, &on_event);
         return Err(error);
     }
@@ -803,7 +856,14 @@ pub async fn start_chat(
         workspace: Some(workspace.clone()),
         command_manager: (*state.command_manager).clone(),
     });
-    let built = match build_user_message(&*ops, &prompt, &attachments, model_info.supports_images()).await {
+    let built = match build_user_message(
+        &*ops,
+        &prompt,
+        &local_attachments,
+        model_info.supports_images(),
+    )
+    .await
+    {
         Ok(built) => built,
         Err(error) => {
             abort_optimistic(&state, epoch, &on_event);
@@ -811,18 +871,22 @@ pub async fn start_chat(
             return Err(error);
         }
     };
+    let sink = Arc::new(TauriEventSink {
+        run_id: run_id.clone(),
+        rev: AtomicU64::new(0),
+        base_seq,
+        epoch,
+        channel: on_event.clone(),
+        app: app.clone(),
+    });
     if !built.notes.is_empty() {
-        apply_and_emit(
-            &app,
-            &on_event,
-            epoch,
-            SessionStreamEvent::Delta {
-                run_id: run_id.clone(),
-                event: ChatEvent::notice(built.notes.join("\n")),
-            },
-        );
+        sink.send(ChatEvent::notice(built.notes.join("\n")));
     }
-    if let Err(error) = state.memory.touch_session(&session_id, &workspace_string, &user_id).await {
+    if let Err(error) = state
+        .memory
+        .touch_session(&session_id, &workspace_string, &user_id)
+        .await
+    {
         abort_optimistic(&state, epoch, &on_event);
         sentry::capture_error(&error);
         return Err(format!("failed to save the chat request: {error}"));
@@ -831,12 +895,7 @@ pub async fn start_chat(
     if !state.memory.session_has_title(&session_id).await.unwrap_or(false) {
         spawn_title_generation(&app, &state, &session_id, &prompt);
     }
-    let event_sink: Arc<dyn EventSink> = Arc::new(TauriEventSink {
-        run_id: run_id.clone(),
-        epoch,
-        channel: on_event.clone(),
-        app: app.clone(),
-    });
+    let event_sink: Arc<dyn EventSink> = sink;
     let summarizer: Arc<dyn SummarizerBackend> = Arc::new(CoreSummarizer {
         core: state.core.clone(),
         token: state.token.clone(),
@@ -844,6 +903,7 @@ pub async fn start_chat(
     let store: Arc<dyn SessionStore> = Arc::new(state.memory.clone());
     let chat = match ChatRun::begin(RunParams {
         session_id: &session_id,
+        run_id: &run_id,
         store,
         summarizer,
         event_sink: event_sink.clone(),
@@ -883,33 +943,53 @@ pub async fn start_chat(
         skills,
     })
     .await;
-    let result = run_chat(agent, &chat, built.message.clone()).await;
+    let prompt_msg = built.message.clone();
+    let result = run_chat(agent, &chat, built).await;
+    let failed_message = match &result.outcome {
+        RunOutcome::Failed(message) => Some(message.clone()),
+        _ => None,
+    };
     ops.cleanup_foreground_commands(&run_id).await;
-    if let Err(error) = chat.finish(&built.message, &result).await {
+    if let Err(error) = chat.finish(&prompt_msg, result).await {
         tracing::error!(error = %error, "failed to save conversation");
         sentry::capture_error(&error);
     }
     drop(run_guard);
     let _ = app.emit("sessions-updated", ());
-    let reload_limit = state.session_state.lock().committed.len().max(50) + 20;
+
+    let reload_limit = state.session_state.lock().committed_messages.len().max(50) + 20;
     let reloaded = state.memory.get_history(&session_id, reload_limit, None).await;
     if state.session_epoch.is_current(epoch) {
-        let snap = {
+        let mut patches = Vec::new();
+        {
             let mut s = state.session_state.lock();
             match reloaded {
-                Ok(page) => s.load_page(page.records, page.has_more, page.earliest_seq),
-                Err(_) => {
+                Ok(page) => {
+                    patches.push(s.load_page(
+                        &session_id,
+                        page.records,
+                        page.has_more,
+                        page.earliest_seq,
+                    ));
+                }
+                Err(error) => {
+                    tracing::error!(error = %error, "failed to reload session history");
+                    sentry::capture_error(&error);
                     let last = s.last_seq;
-                    s.apply_stream_event(&SessionStreamEvent::Done { last_seq: last, running: false });
+                    let out = s.apply_stream_event(&SessionStreamEvent::Done {
+                        last_seq: last,
+                        running: false,
+                    });
+                    patches.extend(out.patches);
+                    patches.push(s.set_tail_error(format!("Failed to reload session history: {error}")));
                 }
             }
-            if let RunOutcome::Failed(message) = result.outcome {
+            if let Some(message) = failed_message {
                 sentry::capture_message(&format!("chat run failed: {message}"), sentry::Level::Error);
-                s.set_tail_error(message);
+                patches.push(s.set_tail_error(message));
             }
-            s.snapshot(None)
-        };
-        let _ = on_event.send(snap);
+        }
+        send_patches(&on_event, patches);
     }
     Ok(())
 }
@@ -919,7 +999,7 @@ pub async fn stream_cloud_session(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     session_id: String,
-    on_event: Channel<SessionStateView>,
+    on_event: Channel<SessionPatch>,
 ) -> Result<(), String> {
     if !orchharness::session::is_safe_session_id(&session_id) {
         return Err("invalid session id".to_string());
@@ -936,7 +1016,10 @@ pub async fn stream_cloud_session(
     let (run_guard, cancel) = state
         .start_run(&session_id, Some(current.as_ref().clone()), run_owner)
         .map_err(|error| error.to_string())?;
-    state.ensure_fresh_token().await.map_err(|error| error.to_string())?;
+    state
+        .ensure_fresh_token()
+        .await
+        .map_err(|error| error.to_string())?;
     let epoch = state.session_epoch.current();
     let after_seq = state.session_state.lock().last_seq;
     let result = state
@@ -954,14 +1037,18 @@ pub async fn stream_cloud_session(
     let _ = app.emit("sessions-updated", ());
     if let Err(error) = result {
         if state.session_epoch.is_current(epoch) {
-            let snap = {
+            let mut patches = Vec::new();
+            {
                 let mut s = state.session_state.lock();
-                s.set_tail_error(error.to_string());
+                patches.push(s.set_tail_error(error.to_string()));
                 let last = s.last_seq;
-                s.apply_stream_event(&SessionStreamEvent::Done { last_seq: last, running: false });
-                s.snapshot(None)
-            };
-            let _ = on_event.send(snap);
+                let out = s.apply_stream_event(&SessionStreamEvent::Done {
+                    last_seq: last,
+                    running: false,
+                });
+                patches.extend(out.patches);
+            }
+            send_patches(&on_event, patches);
         }
     }
     Ok(())
@@ -1182,12 +1269,9 @@ pub async fn terminal_open(
             e.to_string()
         })?
     } else {
-        let workspace = state.workspace().unwrap_or_else(|| {
-            std::env::var_os("HOME")
-                .or_else(|| std::env::var_os("USERPROFILE"))
-                .map(PathBuf::from)
-                .unwrap_or_else(|| state.data_dir.clone())
-        });
+        let workspace = state
+            .workspace()
+            .ok_or_else(|| "Open a workspace folder before opening a terminal".to_string())?;
         tokio::task::spawn_blocking(move || {
             terminal::open(
                 Path::new(&workspace),
@@ -1265,18 +1349,6 @@ pub async fn terminal_close(state: State<'_, AppState>, id: String) -> Result<()
     Ok(())
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ConnectorDto {
-    pub id: String,
-    pub name: String,
-    pub description: String,
-    pub category: String,
-    pub icon_url: Option<String>,
-    pub connected: bool,
-    pub tool_count: usize,
-}
-
 #[tauri::command]
 pub async fn list_connectors(state: State<'_, AppState>) -> Result<Vec<ConnectorDto>, String> {
     state.ensure_fresh_token().await.map_err(|e| {
@@ -1345,14 +1417,19 @@ pub async fn disconnect_github_account(state: State<'_, AppState>) -> Result<(),
 pub async fn list_github_repos(
     state: State<'_, AppState>,
     query: String,
-) -> Result<Vec<GithubRepoDto>, String> {
+    cursor: Option<String>,
+) -> Result<GithubReposPageResponse, String> {
     state.ensure_fresh_token().await.map_err(|e| e.to_string())?;
     let tok = state.require_token_str().map_err(|e| e.to_string())?;
-    state.core.github_repos(&tok, &query).await.map_err(|e| {
-        let err = map_core_err(e);
-        sentry::capture_error(&err);
-        err.to_string()
-    })
+    state
+        .core
+        .github_repos(&tok, &query, cursor.as_deref())
+        .await
+        .map_err(|e| {
+            let err = map_core_err(e);
+            sentry::capture_error(&err);
+            err.to_string()
+        })
 }
 
 #[tauri::command]
@@ -1385,35 +1462,6 @@ pub async fn disconnect_connector(state: State<'_, AppState>, connector_id: Stri
             sentry::capture_error(&e);
             e.to_string()
         })
-}
-
-#[derive(Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LatestReleaseInfo {
-    pub version: String,
-    #[serde(default)]
-    pub notes: Option<String>,
-    #[serde(default, alias = "pub_date")]
-    pub pub_date: Option<String>,
-}
-
-#[tauri::command]
-pub async fn check_latest_release() -> Result<LatestReleaseInfo, String> {
-    let resp = orchharness::util::http_client()
-        .get(config::LATEST_RELEASE_URL)
-        .timeout(Duration::from_secs(15))
-        .send()
-        .await
-        .map_err(|e| format!("failed to check latest release: {e}"))?;
-    if !resp.status().is_success() {
-        return Err(format!(
-            "release check failed with HTTP {}",
-            resp.status().as_u16()
-        ));
-    }
-    resp.json::<LatestReleaseInfo>()
-        .await
-        .map_err(|e| format!("invalid release manifest: {e}"))
 }
 
 #[tauri::command]

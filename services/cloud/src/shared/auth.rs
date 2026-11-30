@@ -98,7 +98,27 @@ async fn key_for(state: &ServerState, kid: &str) -> ApiResult<Arc<DecodingKey>> 
             tracing::error!(%error, "firebase signing key refresh failed");
             auth_unavailable()
         })?;
-    keys.get(kid).cloned().ok_or_else(ApiError::unauthorized)
+    if let Some(key) = keys.get(kid) {
+        return Ok(key.clone());
+    }
+
+    // Single-flight forced refresh on unknown `kid` to handle Google key rotation immediately.
+    let _refresh_guard = state.auth_key_refresh_lock.lock().await;
+    if let Some(current) = state.auth_key_cache.get(&()).await {
+        if let Some(key) = current.get(kid) {
+            return Ok(key.clone());
+        }
+    }
+    state.auth_key_cache.invalidate(&()).await;
+    let refreshed = state
+        .auth_key_cache
+        .try_get_with((), fetch_key_map(state))
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "firebase signing key forced refresh failed");
+            auth_unavailable()
+        })?;
+    refreshed.get(kid).cloned().ok_or_else(ApiError::unauthorized)
 }
 
 async fn verify(state: &ServerState, token: &str) -> ApiResult<VerifiedUser> {

@@ -56,6 +56,7 @@ pub struct EnvdStat {
     pub is_file: bool,
     pub is_dir: bool,
     pub size: u64,
+    pub mtime_ms: Option<i64>,
 }
 
 fn parse_u64(v: &Value) -> u64 {
@@ -74,11 +75,17 @@ fn parse_entry(entry: &Value) -> EnvdStat {
         .unwrap_or_default()
         .to_string();
     let size = entry.get("size").map(parse_u64).unwrap_or(0);
+    let mtime_ms = entry
+        .get("modifiedTime")
+        .and_then(Value::as_str)
+        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+        .map(|dt| dt.timestamp_millis());
     EnvdStat {
         name,
         is_file,
         is_dir,
         size,
+        mtime_ms,
     }
 }
 
@@ -189,6 +196,15 @@ impl CloudCommandManager {
         self.registry.get_status(task_id)
     }
 
+    pub fn get_tail(
+        &self,
+        task_id: &str,
+        max_lines: usize,
+        max_bytes: usize,
+    ) -> Option<CommandTaskStatus> {
+        self.registry.get_tail(task_id, max_lines, max_bytes)
+    }
+
     pub fn kill_task(&self, task_id: &str) -> bool {
         self.registry.kill_task(task_id)
     }
@@ -266,7 +282,9 @@ impl CloudCommandManager {
                             next = stream.next() => {
                                 match next {
                                     None => {
-                                        handle.set_finished_default();
+                                        handle.set_failed_if_running(
+                                            "\nsandbox process stream ended without exit status\n",
+                                        );
                                         break;
                                     }
                                     Some(Err(err)) => {
@@ -374,6 +392,7 @@ pub struct SandboxManager {
     http: reqwest::Client,
     streaming_http: reqwest::Client,
     db: Database,
+    file_index_cache: moka::future::Cache<String, Arc<Vec<orch_protocol::models::CloudFileEntry>>>,
     slots: Arc<DashMap<String, Arc<Mutex<ManagedSandbox>>>>,
     user_leases: Arc<DashMap<String, Arc<Semaphore>>>,
     global_leases: Arc<Semaphore>,
@@ -386,12 +405,17 @@ impl SandboxManager {
         http: reqwest::Client,
         streaming_http: reqwest::Client,
         db: Database,
+        file_index_cache: moka::future::Cache<
+            String,
+            Arc<Vec<orch_protocol::models::CloudFileEntry>>,
+        >,
     ) -> Self {
         Self {
             config,
             http,
             streaming_http,
             db,
+            file_index_cache,
             slots: Arc::new(DashMap::new()),
             user_leases: Arc::new(DashMap::new()),
             global_leases: Arc::new(Semaphore::new(config::MAX_SANDBOX_LEASES_TOTAL)),
@@ -519,6 +543,7 @@ impl SandboxManager {
         if !guard.repo_ready {
             self.ensure_repo_cloned(&conn, workspace).await?;
             guard.repo_ready = true;
+            self.file_index_cache.invalidate(&doc_id).await;
         }
 
         guard.conn = Some(conn.clone());
@@ -578,6 +603,7 @@ impl SandboxManager {
             guard.repo_ready = false;
             guard.git_auth_token.clear();
         }
+        self.file_index_cache.invalidate(doc_id).await;
         if !active_sandbox_id.is_empty() {
             self.delete_sandbox(&active_sandbox_id).await?;
         }
@@ -1027,9 +1053,13 @@ impl SandboxManager {
         ))
     }
 
-    pub async fn read_bytes(&self, conn: &SandboxConn, path: &str) -> ApiResult<Vec<u8>> {
+    pub async fn read_bytes_stream(
+        &self,
+        conn: &SandboxConn,
+        path: &str,
+    ) -> ApiResult<reqwest::Response> {
         let resp = self
-            .envd_request(&self.http, Method::GET, conn, "/files")
+            .envd_request(&self.streaming_http, Method::GET, conn, "/files")
             .query(&[("path", path), ("username", ENVD_USER)])
             .timeout(Duration::from_secs(120))
             .send()
@@ -1047,6 +1077,11 @@ impl SandboxManager {
                 &detail,
             ));
         }
+        Ok(resp)
+    }
+
+    pub async fn read_bytes(&self, conn: &SandboxConn, path: &str) -> ApiResult<Vec<u8>> {
+        let resp = self.read_bytes_stream(conn, path).await?;
         resp.bytes()
             .await
             .map(|b| b.to_vec())
@@ -1299,8 +1334,12 @@ impl SandboxManager {
             }
         }
 
+        let code = exit_code.ok_or_else(|| {
+            ApiError::bad_gateway("sandbox process stream ended without exit status")
+        })?;
+
         Ok((
-            exit_code.unwrap_or(0),
+            code,
             String::from_utf8_lossy(&stdout).into_owned(),
             String::from_utf8_lossy(&stderr).into_owned(),
         ))
@@ -1311,6 +1350,9 @@ pub struct CloudWorkspaceOps {
     pub lease: Arc<SandboxLease>,
     pub repo_dir: String,
     pub cmd_mgr: Arc<CloudCommandManager>,
+    pub file_index_cache:
+        moka::future::Cache<String, Arc<Vec<orch_protocol::models::CloudFileEntry>>>,
+    pub workspace_doc_id: String,
 }
 
 fn map_api_err(e: ApiError) -> AppError {
@@ -1346,6 +1388,7 @@ impl WorkspaceOps for CloudWorkspaceOps {
             is_file: entry.is_file,
             is_dir: entry.is_dir,
             size: entry.size,
+            mtime_ms: entry.mtime_ms,
         })
     }
 
@@ -1377,7 +1420,11 @@ impl WorkspaceOps for CloudWorkspaceOps {
             .manager
             .write_bytes(&self.lease.conn, abs_path, bytes)
             .await
-            .map_err(map_api_err)
+            .map_err(map_api_err)?;
+        self.file_index_cache
+            .invalidate(&self.workspace_doc_id)
+            .await;
+        Ok(())
     }
 
     async fn list_dir(&self, abs_dir: &str) -> AppResult<Vec<String>> {
@@ -1556,6 +1603,17 @@ impl WorkspaceOps for CloudWorkspaceOps {
     async fn get_command_status(&self, task_id: &str) -> AppResult<CommandTaskStatus> {
         self.cmd_mgr
             .get_status(task_id)
+            .ok_or_else(|| AppError::other(format!("task_id '{task_id}' not found")))
+    }
+
+    async fn get_command_tail(
+        &self,
+        task_id: &str,
+        max_lines: usize,
+        max_bytes: usize,
+    ) -> AppResult<CommandTaskStatus> {
+        self.cmd_mgr
+            .get_tail(task_id, max_lines, max_bytes)
             .ok_or_else(|| AppError::other(format!("task_id '{task_id}' not found")))
     }
 

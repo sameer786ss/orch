@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -12,19 +13,34 @@ use tokio_stream::wrappers::BroadcastStream;
 
 use crate::shared::auth::VerifiedUser;
 use crate::shared::config;
-use crate::shared::sse::{sse_response, KEEP_ALIVE_BLOCK};
+use crate::shared::error::{ApiError, ApiResult};
+use crate::shared::sse::sse_response;
 use crate::state::ServerState;
 
 const USER_EVENT_CAPACITY: usize = 128;
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct UserEventHub {
     channels: Arc<DashMap<String, broadcast::Sender<UserEvent>>>,
+    seq: Arc<AtomicU64>,
+}
+
+impl Default for UserEventHub {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl UserEventHub {
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            channels: Arc::new(DashMap::new()),
+            seq: Arc::new(AtomicU64::new(1)),
+        }
+    }
+
+    pub fn next_seq(&self) -> u64 {
+        self.seq.fetch_add(1, Ordering::Relaxed)
     }
 
     pub fn subscribe(&self, user_id: &str) -> broadcast::Receiver<UserEvent> {
@@ -44,6 +60,68 @@ impl UserEventHub {
             }
         }
     }
+
+    pub fn emit_session_changed(
+        &self,
+        user_id: &str,
+        session_id: String,
+        workspace: String,
+        running: bool,
+        title: Option<String>,
+        last_seq: i64,
+        updated_at: i64,
+    ) {
+        self.emit(
+            user_id,
+            UserEvent::SessionChanged {
+                seq: self.next_seq(),
+                session_id,
+                workspace,
+                running,
+                title,
+                last_seq,
+                updated_at,
+            },
+        );
+    }
+
+    pub fn emit_session_deleted(&self, user_id: &str, session_id: String, workspace: String) {
+        self.emit(
+            user_id,
+            UserEvent::SessionDeleted {
+                seq: self.next_seq(),
+                session_id,
+                workspace,
+            },
+        );
+    }
+
+    pub fn emit_projects_changed(&self, user_id: &str) {
+        self.emit(
+            user_id,
+            UserEvent::ProjectsChanged {
+                seq: self.next_seq(),
+            },
+        );
+    }
+
+    pub fn emit_github_changed(&self, user_id: &str) {
+        self.emit(
+            user_id,
+            UserEvent::GithubChanged {
+                seq: self.next_seq(),
+            },
+        );
+    }
+
+    pub fn emit_budget_changed(&self, user_id: &str) {
+        self.emit(
+            user_id,
+            UserEvent::BudgetChanged {
+                seq: self.next_seq(),
+            },
+        );
+    }
 }
 
 #[utoipa::path(
@@ -54,20 +132,26 @@ impl UserEventHub {
 pub async fn stream_user_events(
     State(state): State<ServerState>,
     Extension(user): Extension<VerifiedUser>,
-) -> Response {
+) -> ApiResult<Response> {
+    if state.is_draining() {
+        return Err(ApiError::unavailable("Server is restarting, please reconnect"));
+    }
     let rx = state.user_events.subscribe(&user.id);
     let (tx, out_rx) = mpsc::channel(config::SUBSCRIBER_CHANNEL_CAPACITY);
     let hub = state.user_events.clone();
+    let shutdown = state.shutdown.clone();
     let uid = user.id;
     tokio::spawn(async move {
         let mut events = BroadcastStream::new(rx);
         let mut ticker = tokio::time::interval(Duration::from_secs(config::KEEPALIVE_SECS));
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        if tx.send(KEEP_ALIVE_BLOCK.to_string()).await.is_err() {
+        let heartbeat_block = UserEvent::Heartbeat.to_sse_block();
+        if tx.send(heartbeat_block.clone()).await.is_err() {
             return;
         }
         loop {
             tokio::select! {
+                _ = shutdown.cancelled() => break,
                 item = events.next() => {
                     match item {
                         Some(Ok(event)) => {
@@ -76,13 +160,19 @@ pub async fn stream_user_events(
                             }
                         }
                         Some(Err(_)) => {
-                            let _ = tx.send(UserEvent::ProjectsChanged.to_sse_block()).await;
+                            let resync = UserEvent::ResyncRequired {
+                                seq: hub.next_seq(),
+                                reason: "lagged".to_string(),
+                            };
+                            if tx.send(resync.to_sse_block()).await.is_err() {
+                                break;
+                            }
                         }
                         None => break,
                     }
                 }
                 _ = ticker.tick() => {
-                    if tx.send(KEEP_ALIVE_BLOCK.to_string()).await.is_err() {
+                    if tx.send(heartbeat_block.clone()).await.is_err() {
                         break;
                     }
                 }
@@ -91,5 +181,5 @@ pub async fn stream_user_events(
         drop(events);
         hub.channels.remove_if(&uid, |_, s| s.receiver_count() == 0);
     });
-    sse_response(out_rx)
+    Ok(sse_response(out_rx))
 }

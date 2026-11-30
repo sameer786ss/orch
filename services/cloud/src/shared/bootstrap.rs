@@ -28,11 +28,13 @@ pub async fn handle(
     State(state): State<ServerState>,
     Extension(user): Extension<VerifiedUser>,
 ) -> ApiResult<Json<BootstrapResponse>> {
-    let (budget, github_account, projects) = tokio::try_join!(
+    let (budget, github_record, workspaces) = tokio::try_join!(
         state.budget(&user.id),
-        github::account_for_user(&state, &user.id),
-        projects::list_for_user(&state, &user.id),
+        async { state.db.get_github_account(&user.id).await.map_err(Into::into) },
+        async { state.db.list_workspaces(&user.id).await.map_err(Into::into) },
     )?;
+    let projects = projects::map_workspaces(workspaces, github_record.as_ref());
+    let github_account = github_record.as_ref().map(github::account_to_dto);
     Ok(Json(BootstrapResponse {
         models: vertex_models_dto(),
         limits: client_limits(),
