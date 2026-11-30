@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Editor } from "@tiptap/react";
 import { useDebouncedCallback } from "use-debounce";
 import * as api from "../../../lib/api";
+import type { FileEntry } from "../../../lib/generated";
 import { COMMANDS, type ActiveToken, type CommandItem, type Trigger } from "../types";
 
 export function useSuggestions({
@@ -13,7 +14,7 @@ export function useSuggestions({
 }) {
   const [trigger, setTrigger] = useState<Trigger>(null);
   const [query, setQuery] = useState("");
-  const [fileHits, setFileHits] = useState<api.FileEntry[]>([]);
+  const [fileHits, setFileHits] = useState<FileEntry[]>([]);
   const [loadingFiles, setLoadingFiles] = useState(false);
   const [highlighted, setHighlighted] = useState(0);
 
@@ -149,7 +150,7 @@ export function useSuggestions({
         event.preventDefault();
         const hit = current.hits[Math.min(current.activeIndex, current.hits.length - 1)];
         if (current.trigger === "@") {
-          current.onInsertMention((hit as api.FileEntry).path);
+          current.onInsertMention((hit as FileEntry).path);
         } else {
           current.onRunCommand(hit as CommandItem);
         }

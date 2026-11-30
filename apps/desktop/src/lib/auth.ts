@@ -3,7 +3,7 @@ import { immer } from "zustand/middleware/immer";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import * as api from "./api";
-import type { UserDisplay } from "./api";
+import type { UserDisplay } from "./generated";
 import { useArtifactsStore } from "./artifacts";
 import { useChatStore } from "./store";
 import { useConnectorsStore } from "./connectors";

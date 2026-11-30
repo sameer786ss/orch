@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import * as api from "../../../lib/api";
+import type { DesktopAttachmentInput } from "../../../lib/generated";
 import { useChatStore } from "../../../lib/store";
 import * as utils from "../../../lib/utils";
 
@@ -18,7 +18,7 @@ export function useComposerAttachments({
   const imageExts = useMemo(() => new Set(limits?.imageExtensions ?? []), [limits]);
   const docExts = useMemo(() => new Set(limits?.documentExtensions ?? []), [limits]);
   const supportedExts = useMemo(() => new Set([...imageExts, ...docExts]), [imageExts, docExts]);
-  const [attachments, setAttachments] = useState<api.AttachmentRef[]>([]);
+  const [attachments, setAttachments] = useState<DesktopAttachmentInput[]>([]);
 
   const addAttachments = useCallback(
     (paths: string[]) => {

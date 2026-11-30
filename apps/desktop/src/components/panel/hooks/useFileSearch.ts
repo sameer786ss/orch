@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { useDebouncedCallback } from "use-debounce";
 import * as api from "../../../lib/api";
+import type { FileEntry } from "../../../lib/generated";
 
 const SEARCH_LIMIT = 200;
 
 export function useFileSearch(query: string) {
   const text = query.trim();
-  const [hits, setHits] = useState<api.FileEntry[]>([]);
+  const [hits, setHits] = useState<FileEntry[]>([]);
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const requestRef = useRef(0);

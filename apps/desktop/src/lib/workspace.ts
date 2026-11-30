@@ -16,8 +16,8 @@ import {
   createCloudProject,
   deleteCloudProject,
   deleteLocalWorkspace,
-  type CloudProjectDto,
 } from "./api";
+import type { CloudProjectDto } from "./generated";
 
 export type WorkspaceMode = "computer" | "cloud";
 

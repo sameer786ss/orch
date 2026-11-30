@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { LuX } from "react-icons/lu";
-import { disconnectConnector, errorMessage, getConnectorAuthUrl, type ConnectorDto } from "../../lib/api";
+import { disconnectConnector, errorMessage, getConnectorAuthUrl } from "../../lib/api";
 import { useConnectorsStore } from "../../lib/connectors";
+import type { ConnectorDto } from "../../lib/generated";
 import { ConnectorIcon } from "../common/ConnectorIcon";
 import { Button, IconButton } from "../ui/Button";
 

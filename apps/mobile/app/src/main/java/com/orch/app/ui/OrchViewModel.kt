@@ -9,36 +9,15 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.orch.app.chat.ActiveTurn
-import com.orch.app.chat.ChatItem
-import com.orch.app.chat.ChatMessage
 import com.orch.app.chat.ChatRow
 import com.orch.app.chat.EarlierRow
-import com.orch.app.chat.ReasoningItem
-import com.orch.app.chat.Role
-import com.orch.app.chat.SessionPatch
-import com.orch.app.chat.TextItem
-import com.orch.app.chat.UserAttachment
-import com.orch.app.chat.WorkGroupItem
 import com.orch.app.chat.rowsOf
 import com.orch.app.data.ApiError
 import com.orch.app.data.ArtifactLoader
 import com.orch.app.data.ArtifactState
-import com.orch.app.data.BlobRef
-import com.orch.app.data.Budget
-import com.orch.app.data.ClientLimits
-import com.orch.app.data.CloudProject
-import com.orch.app.data.ConnectorAccount
-import com.orch.app.data.ConnectorDefinition
 import com.orch.app.data.CoreBridge
-import com.orch.app.data.FileEntry
-import com.orch.app.data.GithubAccount
-import com.orch.app.data.GithubRepo
-import com.orch.app.data.ModelInfo
 import com.orch.app.data.OrchClient
 import com.orch.app.data.OrchPreferences
-import com.orch.app.data.SessionSummary
-import com.orch.app.data.TreeEntry
 import com.orch.app.data.runCatchingSuspend
 import com.orch.app.data.toApiError
 import com.orch.app.terminal.SandboxTerminal
@@ -61,13 +40,34 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import uniffi.orch_protocol.ActiveTurnView
+import uniffi.orch_protocol.AttachmentView
+import uniffi.orch_protocol.BlobRef
+import uniffi.orch_protocol.BudgetDto
+import uniffi.orch_protocol.ChatMessageView
+import uniffi.orch_protocol.ClientLimits
+import uniffi.orch_protocol.CloudFileEntry
+import uniffi.orch_protocol.CloudProjectDto
+import uniffi.orch_protocol.CloudTreeEntry
+import uniffi.orch_protocol.ConnectorAccountDto
+import uniffi.orch_protocol.ConnectorCatalogEntry
+import uniffi.orch_protocol.GithubAccountDto
+import uniffi.orch_protocol.GithubRepoDto
+import uniffi.orch_protocol.MessageItemView
+import uniffi.orch_protocol.MessageRole
+import uniffi.orch_protocol.ModelInfo
+import uniffi.orch_protocol.SessionPatch
+import uniffi.orch_protocol.SessionSummary
 import uniffi.orch_protocol.UserEvent
 import java.io.File
 import java.util.UUID
 
+private val ModelInfo.defaultThinkingEffort: String
+    get() = thinkingEfforts.firstOrNull() ?: "low"
+
 @Immutable
 data class WorkspaceUi(
-    val projects: List<CloudProject> = emptyList(),
+    val projects: List<CloudProjectDto> = emptyList(),
     val projectsFailed: Boolean = false,
     val activeProjectId: String? = null,
     val deletingProjectId: String? = null,
@@ -79,12 +79,12 @@ data class WorkspaceUi(
 
 @Immutable
 data class GithubUi(
-    val account: GithubAccount? = null,
+    val account: GithubAccountDto? = null,
     val accountLoading: Boolean = false,
     val connecting: Boolean = false,
     val disconnecting: Boolean = false,
     val error: String? = null,
-    val repos: List<GithubRepo> = emptyList(),
+    val repos: List<GithubRepoDto> = emptyList(),
     val reposLoading: Boolean = false,
     val reposLoadingMore: Boolean = false,
     val reposNextCursor: String? = null,
@@ -113,7 +113,7 @@ data class ChatUi(
     val streaming: Boolean = false,
     val loading: Boolean = false,
     val loadFailed: Boolean = false,
-    val project: CloudProject? = null,
+    val project: CloudProjectDto? = null,
     val projectLocked: Boolean = false,
     val contextTokens: Long = 0
 ) {
@@ -132,16 +132,16 @@ data class PendingAttachment(
 data class FilesUi(
     val currentPath: String = "",
     val query: String = "",
-    val treeEntries: List<TreeEntry> = emptyList(),
+    val treeEntries: List<CloudTreeEntry> = emptyList(),
     val treeTruncated: Boolean = false,
-    val searchEntries: List<FileEntry> = emptyList(),
+    val searchEntries: List<CloudFileEntry> = emptyList(),
     val loading: Boolean = true,
     val error: String? = null
 )
 
 @Immutable
 data class ConnectorItemUi(
-    val definition: ConnectorDefinition,
+    val definition: ConnectorCatalogEntry,
     val accountId: String? = null,
     val connected: Boolean = false,
     val busy: Boolean = false
@@ -172,8 +172,8 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
     private val _modelUi = MutableStateFlow(ModelUi())
     val modelUi: StateFlow<ModelUi> = _modelUi.asStateFlow()
 
-    private val _budget = MutableStateFlow<Budget?>(null)
-    val budget: StateFlow<Budget?> = _budget.asStateFlow()
+    private val _budget = MutableStateFlow<BudgetDto?>(null)
+    val budget: StateFlow<BudgetDto?> = _budget.asStateFlow()
 
     private val _chat = MutableStateFlow(ChatUi(sessionId = newSessionId()))
     val chat: StateFlow<ChatUi> = _chat.asStateFlow()
@@ -200,11 +200,12 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
 
     private var limits: ClientLimits? = null
 
-    // Incremental transcript state: committed rows are cached and never rebuilt during streaming.
-    private val committedMessages = ArrayList<ChatMessage>()
+    private val committedMessages = ArrayList<ChatMessageView>()
     private var committedRows: List<ChatRow> = emptyList()
-    private var optimisticUser: ChatMessage? = null
-    private var activeTurn: ActiveTurn? = null
+    private var optimisticUser: ChatMessageView? = null
+    private var optimisticPreviewUris: List<String?> = emptyList()
+    private var activeTurn: ActiveTurnView? = null
+    private var activeTurnCancelled = false
     private var pendingUploadRunId: String? = null
     private var lastSeq: Long = 0L
     private var earliestSeq: Long? = null
@@ -224,8 +225,8 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
     private var projectsJob: Job? = null
     private var githubReposJob: Job? = null
     private var publishJob: Job? = null
-    private var lastLoadedAccounts: List<ConnectorAccount> = emptyList()
-    private var connectorDefinitions: List<ConnectorDefinition> = emptyList()
+    private var lastLoadedAccounts: List<ConnectorAccountDto> = emptyList()
+    private var connectorDefinitions: List<ConnectorCatalogEntry> = emptyList()
     private val deleting = HashSet<String>()
 
     init {
@@ -321,7 +322,7 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun applyProjects(remote: List<CloudProject>) {
+    private suspend fun applyProjects(remote: List<CloudProjectDto>) {
         val savedPreferred = _workspace.value.activeProjectId ?: preferences.activeProjectId.first()
         val active = resolveActiveProject(remote, savedPreferred)
         _workspace.update {
@@ -378,7 +379,7 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun rebuildConnectors(
-        accounts: List<ConnectorAccount>,
+        accounts: List<ConnectorAccountDto>,
         loading: Boolean,
         error: String?
     ) {
@@ -436,12 +437,12 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun findProjectForWorkspace(workspacePath: String?, list: List<CloudProject> = _workspace.value.projects): CloudProject? {
+    private fun findProjectForWorkspace(workspacePath: String?, list: List<CloudProjectDto> = _workspace.value.projects): CloudProjectDto? {
         val path = workspacePath?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         return list.firstOrNull { it.workspace == path }
     }
 
-    private fun resolveActiveProject(list: List<CloudProject>, preferredId: String?): CloudProject? =
+    private fun resolveActiveProject(list: List<CloudProjectDto>, preferredId: String?): CloudProjectDto? =
         preferredId?.let { id -> list.firstOrNull { it.id == id } } ?: list.firstOrNull()
 
     fun refreshProjects() {
@@ -449,7 +450,7 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
         projectsJob = viewModelScope.launch { loadProjects() }
     }
 
-    private suspend fun loadProjects(): List<CloudProject>? {
+    private suspend fun loadProjects(): List<CloudProjectDto>? {
         val remote = runCatchingSuspend { core.projects() }.getOrNull()
         if (remote == null) {
             _workspace.update { it.copy(projectsFailed = true) }
@@ -563,7 +564,7 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
         _github.update { it.copy(projectError = null) }
     }
 
-    private fun activateProject(project: CloudProject) {
+    private fun activateProject(project: CloudProjectDto) {
         _workspace.update { state ->
             state.copy(
                 projects = listOf(project) + state.projects.filterNot { it.id == project.id },
@@ -868,8 +869,8 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
             }
             val current = _attachments.value
             val added = described.filterNotNull().filter { item -> current.none { it.uri == item.uri } }
-            val maxMb = (activeLimits.maxAttachmentTotalBytes / (1024L * 1024L)).coerceAtLeast(1L)
-            if (current.sumOf { it.size } + added.sumOf { it.size } > activeLimits.maxAttachmentTotalBytes) {
+            val maxMb = (activeLimits.maxAttachmentTotalBytes.toLong() / (1024L * 1024L)).coerceAtLeast(1L)
+            if ((current.sumOf { it.size } + added.sumOf { it.size }).toULong() > activeLimits.maxAttachmentTotalBytes) {
                 notice("Attachments cannot exceed $maxMb MB.")
                 return@launch
             }
@@ -896,7 +897,7 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
         if (size < 0) resolver.openInputStream(uri)?.use { } ?: return null
         val mime = resolver.getType(uri)?.lowercase() ?: ""
         val ext = name.substringAfterLast('.', "").lowercase()
-        val isImage = ext in activeLimits.imageExtensions || mime.startsWith("image/")
+        val isImage = activeLimits.imageExtensions.any { it.equals(ext, ignoreCase = true) } || mime.startsWith("image/")
         PendingAttachment(uri, name, size.coerceAtLeast(0), isImage)
     }.getOrNull()
 
@@ -917,16 +918,22 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
         val runId = UUID.randomUUID().toString()
         val effort = resolveThinkingEffort(model, modelState.thinkingEffort)
         val optimisticAttachments = pending.map {
-            UserAttachment(
+            AttachmentView(
                 name = it.name,
-                isImage = it.isImage,
-                previewUri = if (it.isImage) it.uri.toString() else null
+                path = null,
+                blobId = null,
+                mimeType = null,
+                sizeBytes = null,
+                width = null,
+                height = null,
+                lineRange = null,
+                isImage = it.isImage
             )
         }
+        val previewUris = pending.map { if (it.isImage) it.uri.toString() else null }
         val optimisticPatches = core.beginOptimisticTurn(runId, prompt, optimisticAttachments)
+        optimisticPreviewUris = previewUris
         for (patch in optimisticPatches) applyPatchInternal(patch)
-        // Preserve local content:// previewUri on the optimistic user bubble until server echoes blobId.
-        optimisticUser = optimisticUser?.copy(attachments = optimisticAttachments)
         pendingUploadRunId = runId
         _attachments.value = emptyList()
         publishNow()
@@ -990,11 +997,11 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
                                 val read = src.read(buffer)
                                 if (read <= 0) break
                                 fileBytes += read
-                                if (fileBytes > activeLimits.maxAttachmentFileBytes) {
+                                if (fileBytes.toULong() > activeLimits.maxAttachmentFileBytes) {
                                     throw ApiError(413, "${item.name} exceeds the file size limit.")
                                 }
                                 totalBytes += read
-                                if (totalBytes > activeLimits.maxAttachmentTotalBytes) {
+                                if (totalBytes.toULong() > activeLimits.maxAttachmentTotalBytes) {
                                     throw ApiError(413, "Attachments exceed the total size limit.")
                                 }
                                 dst.write(buffer, 0, read)
@@ -1053,13 +1060,15 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
             is SessionPatch.SessionReset -> {
                 committedMessages.clear()
                 committedMessages.addAll(patch.messages)
-                committedRows = committedMessages.flatMap(::rowsOf)
+                committedRows = committedMessages.flatMap { rowsOf(it) }
                 optimisticUser = null
+                optimisticPreviewUris = emptyList()
                 activeTurn = patch.activeTurn
+                activeTurnCancelled = false
                 lastSeq = patch.lastSeq
                 earliestSeq = patch.earliestSeq
                 hasMore = patch.hasMore
-                usageContextTokens = patch.contextTokens
+                usageContextTokens = patch.usage?.contextTokens?.toLong()
             }
             is SessionPatch.HistoryPrepended -> {
                 if (patch.messages.isNotEmpty()) {
@@ -1067,7 +1076,7 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
                     val fresh = patch.messages.filter { existingIds.add(it.id) }
                     if (fresh.isNotEmpty()) {
                         committedMessages.addAll(0, fresh)
-                        committedRows = fresh.flatMap(::rowsOf) + committedRows
+                        committedRows = fresh.flatMap { rowsOf(it) } + committedRows
                     }
                 }
                 hasMore = patch.hasMore
@@ -1075,11 +1084,13 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
             }
             is SessionPatch.OptimisticUserSet -> {
                 optimisticUser = patch.message
+                if (patch.message == null) optimisticPreviewUris = emptyList()
             }
             is SessionPatch.ActiveTurnUpdated -> {
                 pendingUploadRunId = null
+                activeTurnCancelled = false
                 activeTurn = patch.turn
-                patch.turn.contextTokens?.let { usageContextTokens = it }
+                patch.turn.usage?.contextTokens?.toLong()?.let { usageContextTokens = it }
             }
             is SessionPatch.ActiveTextAppended -> {
                 val current = activeTurn ?: return
@@ -1102,14 +1113,16 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
                     val fresh = patch.messages.filter { existingIds.add(it.id) }
                     if (fresh.isNotEmpty()) {
                         committedMessages.addAll(fresh)
-                        committedRows = committedRows + fresh.flatMap(::rowsOf)
+                        committedRows = committedRows + fresh.flatMap { rowsOf(it) }
                     }
                 }
                 lastSeq = maxOf(lastSeq, patch.lastSeq)
-                patch.contextTokens?.let { usageContextTokens = it }
+                patch.usage?.contextTokens?.toLong()?.let { usageContextTokens = it }
                 optimisticUser = null
+                optimisticPreviewUris = emptyList()
                 if (!patch.stillStreaming) {
                     activeTurn = null
+                    activeTurnCancelled = false
                 }
             }
             is SessionPatch.FileInvalidated -> {
@@ -1127,45 +1140,36 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun appendDeltaToItems(
-        items: List<ChatItem>,
+        items: List<MessageItemView>,
         itemId: String,
         isReasoning: Boolean,
         delta: String
-    ): List<ChatItem> {
+    ): List<MessageItemView> {
         if (delta.isEmpty()) return items
-        if (!isReasoning) {
-            val idx = items.indexOfLast { it is TextItem && it.id == itemId }
+        if (isReasoning) {
+            val idx = items.indexOfLast { it is MessageItemView.Reasoning && it.id == itemId }
             return if (idx >= 0) {
-                val prev = items[idx] as TextItem
+                val prev = items[idx] as MessageItemView.Reasoning
                 items.toMutableList().apply {
                     this[idx] = prev.copy(text = prev.text + delta, active = true)
                 }
             } else {
-                items + TextItem(id = itemId, text = delta, active = true)
+                items + MessageItemView.Reasoning(
+                    id = itemId,
+                    text = delta,
+                    active = true,
+                    durationSeconds = null
+                )
             }
         }
-        // Reasoning lives inside a WorkGroupItem.
-        for (i in items.lastIndex downTo 0) {
-            val group = items[i] as? WorkGroupItem ?: continue
-            val rIdx = group.items.indexOfLast { it is ReasoningItem && it.id == itemId }
-            if (rIdx >= 0) {
-                val prev = group.items[rIdx] as ReasoningItem
-                val nextGroupItems = group.items.toMutableList().apply {
-                    this[rIdx] = prev.copy(text = prev.text + delta, active = true)
-                }
-                return items.toMutableList().apply {
-                    this[i] = group.copy(items = nextGroupItems, active = true)
-                }
-            }
-        }
-        val newReasoning = ReasoningItem(id = itemId, text = delta, active = true)
-        val last = items.lastOrNull()
-        return if (last is WorkGroupItem && last.active) {
+        val idx = items.indexOfLast { it is MessageItemView.Text && it.id == itemId }
+        return if (idx >= 0) {
+            val prev = items[idx] as MessageItemView.Text
             items.toMutableList().apply {
-                this[lastIndex] = last.copy(items = last.items + newReasoning)
+                this[idx] = prev.copy(text = prev.text + delta, active = true)
             }
         } else {
-            items + WorkGroupItem(id = "w-$itemId", items = listOf(newReasoning), active = true)
+            items + MessageItemView.Text(id = itemId, text = delta, active = true)
         }
     }
 
@@ -1185,8 +1189,9 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
                 core.stopSessionStream()
                 streamJob?.cancel()
                 pendingUploadRunId = null
+                activeTurnCancelled = true
                 activeTurn = activeTurn?.let { turn ->
-                    turn.copy(message = turn.message.copy(streaming = false, cancelled = true))
+                    turn.copy(message = turn.message.copy(streaming = false))
                 }
                 publishNow()
                 markIdle(id)
@@ -1219,8 +1224,14 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
         if (_workspace.value.sessions.none { it.id == sessionId }) {
             val placeholder = SessionSummary(
                 id = sessionId,
+                title = null,
                 workspacePath = ui.project?.workspace,
                 updatedAt = System.currentTimeMillis(),
+                contextTokens = 0L,
+                inputTokens = 0L,
+                outputTokens = 0L,
+                cachedTokens = 0L,
+                reasoningTokens = 0L,
                 running = true
             )
             _workspace.update { state -> state.copy(sessions = listOf(placeholder) + state.sessions) }
@@ -1264,17 +1275,28 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
         val rows = buildList(committedRows.size + 8) {
             if (hasMore) add(EarlierRow(loadingEarlier, earlierFailed))
             addAll(committedRows)
-            optimisticUser?.let { addAll(rowsOf(it)) }
+            optimisticUser?.let { addAll(rowsOf(it, previewUris = optimisticPreviewUris)) }
             when {
-                currentTurn != null -> addAll(rowsOf(currentTurn.message))
+                currentTurn != null -> addAll(rowsOf(currentTurn.message, cancelled = activeTurnCancelled))
                 pendingUploadRunId != null -> addAll(
-                    rowsOf(ChatMessage(id = "pending-assistant", role = Role.Assistant, streaming = true))
+                    rowsOf(
+                        ChatMessageView(
+                            id = "pending-assistant",
+                            role = MessageRole.ASSISTANT,
+                            text = null,
+                            items = emptyList(),
+                            attachments = emptyList(),
+                            streaming = true,
+                            error = null,
+                            notice = null
+                        )
+                    )
                 )
             }
         }
         val isStreaming = (currentTurn?.message?.streaming == true) || pendingUploadRunId != null
-        val hasUser = optimisticUser != null || committedMessages.any { it.role == Role.User }
-        val tokens = currentTurn?.contextTokens ?: usageContextTokens ?: 0L
+        val hasUser = optimisticUser != null || committedMessages.any { it.role == MessageRole.USER }
+        val tokens = currentTurn?.usage?.contextTokens?.toLong() ?: usageContextTokens ?: 0L
         _chat.update {
             it.copy(
                 rows = rows,

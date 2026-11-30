@@ -9,26 +9,17 @@ import { useConnectorsStore } from "./connectors";
 import { useGithubStore } from "./github";
 import type {
   ActiveTurnView,
-  AttachmentRef,
-  AttachmentView,
   BootstrapResponse,
-  Budget,
-  ChatMessage,
+  BudgetDto,
+  ChatMessageView,
   ClientLimits,
-  MessageItem,
+  DesktopAttachmentInput,
   ModelInfo,
+  SessionPageResponse,
   SessionPatch,
   SessionSummary,
   UserEvent,
-} from "./api";
-
-export type MessageAttachment = AttachmentView;
-export type ReasoningItem = Extract<MessageItem, { type: "reasoning" }>;
-export type ToolCallItem = Extract<MessageItem, { type: "toolCall" }>;
-export type WorkRunItem = Extract<MessageItem, { type: "work" }>;
-export type TextItem = Extract<MessageItem, { type: "text" }>;
-export type CompactedItem = Extract<MessageItem, { type: "compacted" }>;
-export type { MessageItem, ChatMessage, ActiveTurnView };
+} from "./generated";
 
 interface TokenUsage {
   contextTokens: number;
@@ -159,8 +150,8 @@ interface ChatState {
   sessionsNextCursor: string | null;
   loadingMoreSessions: boolean;
   currentSessionId: string;
-  messages: ChatMessage[];
-  optimisticUser: ChatMessage | null;
+  messages: ChatMessageView[];
+  optimisticUser: ChatMessageView | null;
   activeTurn: ActiveTurnView | null;
   hasMoreMessages: boolean;
   lastSeq: number;
@@ -171,7 +162,7 @@ interface ChatState {
   models: ModelInfo[];
   selectedModel: ModelInfo | null;
   thinkingEffort: string;
-  budget: Budget | null;
+  budget: BudgetDto | null;
   limits: ClientLimits | null;
   error: string | null;
   initialized: boolean;
@@ -187,7 +178,7 @@ interface ChatActions {
   loadEarlierMessages: () => Promise<void>;
   loadMoreSessions: () => Promise<void>;
   deleteSession: (id: string) => Promise<void>;
-  send: (prompt: string, attachments: AttachmentRef[]) => Promise<boolean>;
+  send: (prompt: string, attachments: DesktopAttachmentInput[]) => Promise<boolean>;
   followCloudSession: (id: string) => Promise<void>;
   handleCloudEvent: (event: Extract<UserEvent, { type: "sessionChanged" | "sessionDeleted" }>) => void;
   handleResyncRequired: () => Promise<void>;
@@ -296,7 +287,7 @@ export const useChatStore = create(
       try {
         const wsPath = useWorkspaceStore.getState().current?.path ?? null;
         const needBoot = get().models.length === 0 || get().limits === null;
-        const emptyPage: api.SessionPageResponse = { items: [], nextCursor: null };
+        const emptyPage: SessionPageResponse = { items: [], nextCursor: null };
         const [sessionPage, boot, savedModel, savedEffort] = await Promise.all([
           wsPath
             ? api.listSessionsForWorkspace(wsPath, SESSIONS_PAGE_SIZE).catch(() => emptyPage)
@@ -344,7 +335,7 @@ export const useChatStore = create(
       const wsPath = useWorkspaceStore.getState().current?.path ?? null;
       const freshId = newId();
       useArtifactsStore.getState().dropWorkspaceTabs();
-      const emptyPage: api.SessionPageResponse = { items: [], nextCursor: null };
+      const emptyPage: SessionPageResponse = { items: [], nextCursor: null };
       const page = wsPath
         ? await api.listSessionsForWorkspace(wsPath, SESSIONS_PAGE_SIZE).catch(() => emptyPage)
         : emptyPage;

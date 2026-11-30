@@ -48,25 +48,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.orch.app.R
-import com.orch.app.ui.icons.OrchIcons
-import com.orch.app.data.Budget
-import com.orch.app.data.GithubAccount
-import com.orch.app.data.ModelInfo
-import com.orch.app.ui.FilesUi
-import com.orch.app.ui.components.OrchActionChip
-import com.orch.app.ui.components.OrchAlertDialog
-import com.orch.app.ui.components.OrchBanner
-import com.orch.app.ui.components.OrchBottomSheet
-import com.orch.app.ui.components.OrchCard
-import com.orch.app.ui.components.OrchCenteredSpinner
-import com.orch.app.ui.components.OrchEmptyMessage
-import com.orch.app.ui.components.OrchIconBadge
-import com.orch.app.ui.components.OrchSecondaryButton
-import com.orch.app.ui.components.OrchSheetHeader
-import com.orch.app.ui.components.OrchTextField
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchMonoLabel
 import kotlinx.coroutines.delay
+import uniffi.orch_protocol.BudgetDto
+import uniffi.orch_protocol.GithubAccountDto
+import uniffi.orch_protocol.ModelInfo
 
 @Composable
 fun FilesSheet(
@@ -322,9 +309,9 @@ fun ModelSheet(
                                     }
                                 }
                             }
-                            if (model.contextWindow > 0) {
+                            if (model.contextWindow > 0uL) {
                                 Text(
-                                    text = "${formatContext(model.contextWindow)} context",
+                                    text = "${formatContext(model.contextWindow.toLong())} context",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -377,8 +364,8 @@ fun ModelSheet(
 fun AccountSheet(
     name: String?,
     email: String?,
-    budget: Budget?,
-    githubAccount: GithubAccount?,
+    budget: BudgetDto?,
+    githubAccount: GithubAccountDto?,
     githubConnecting: Boolean,
     githubDisconnecting: Boolean,
     githubError: String?,

@@ -1,70 +1,21 @@
 import { invoke, Channel } from "@tauri-apps/api/core";
 import type {
-  ActiveTurnView,
-  AttachmentView,
   BootstrapResponse,
   BudgetDto,
-  ChatMessageView,
-  ClientLimits,
   CloudDirListing,
   CloudFileContent,
   CloudProjectDto,
-  CloudTreeEntry,
   ConnectorDto,
   DesktopAttachmentInput,
   DictationEvent,
   FileEntry,
   GithubAccountDto,
-  GithubRepoDto,
   GithubReposPageResponse,
-  MessageItemView,
-  MessageRole,
-  ModelInfo,
   SessionPageResponse,
   SessionPatch,
-  SessionSummary,
   TerminalEvent,
-  ToolDisplayInfo,
-  ToolIcon,
-  ToolStatus,
-  TurnUsage,
   UserDisplay,
-  UserEvent,
 } from "./generated";
-
-export type Role = MessageRole;
-export type MessageItem = MessageItemView;
-export type ChatMessage = ChatMessageView;
-export type Budget = BudgetDto;
-export type TreeEntry = CloudTreeEntry;
-export type DirListing = CloudDirListing;
-export type FileContent = CloudFileContent;
-export type AttachmentRef = DesktopAttachmentInput;
-
-export type {
-  ActiveTurnView,
-  AttachmentView,
-  BootstrapResponse,
-  ClientLimits,
-  CloudProjectDto,
-  ConnectorDto,
-  DictationEvent,
-  FileEntry,
-  GithubAccountDto,
-  GithubRepoDto,
-  GithubReposPageResponse,
-  ModelInfo,
-  SessionPageResponse,
-  SessionPatch,
-  SessionSummary,
-  TerminalEvent,
-  ToolDisplayInfo,
-  ToolIcon,
-  ToolStatus,
-  TurnUsage,
-  UserDisplay,
-  UserEvent,
-};
 
 export type HistoryAction = "back" | "forward" | "reload" | "stop";
 
@@ -132,7 +83,7 @@ export function getBootstrap(): Promise<BootstrapResponse> {
   return invoke("get_bootstrap");
 }
 
-export function getBudget(): Promise<Budget> {
+export function getBudget(): Promise<BudgetDto> {
   return invoke("get_budget");
 }
 
@@ -164,7 +115,7 @@ export function startChat(
   sessionId: string,
   model: string,
   prompt: string,
-  attachments: AttachmentRef[],
+  attachments: DesktopAttachmentInput[],
   thinkingEffort: string,
   onEvent: (patch: SessionPatch) => void
 ): Promise<void> {
@@ -197,11 +148,11 @@ export function listWorkspaceFiles(query: string, limit = 100): Promise<FileEntr
   return invoke("list_workspace_files", { query, limit });
 }
 
-export function listWorkspaceDir(path = ""): Promise<DirListing> {
+export function listWorkspaceDir(path = ""): Promise<CloudDirListing> {
   return invoke("list_workspace_dir", { path });
 }
 
-export function readTextFile(path: string): Promise<FileContent> {
+export function readTextFile(path: string): Promise<CloudFileContent> {
   return invoke("read_text_file", { path });
 }
 

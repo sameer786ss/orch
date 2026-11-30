@@ -68,8 +68,6 @@ import com.orch.app.chat.ChatRow
 import com.orch.app.chat.CopyRow
 import com.orch.app.chat.EarlierRow
 import com.orch.app.chat.UserRow
-import com.orch.app.data.CloudProject
-import com.orch.app.data.ModelInfo
 import com.orch.app.ui.ChatUi
 import com.orch.app.ui.PendingAttachment
 import com.orch.app.ui.components.OrchBanner
@@ -78,6 +76,8 @@ import com.orch.app.ui.components.OrchEmptyMessage
 import com.orch.app.ui.components.OrchPrimaryButton
 import com.orch.app.ui.theme.OrchDimens
 import kotlinx.coroutines.launch
+import uniffi.orch_protocol.CloudProjectDto
+import uniffi.orch_protocol.ModelInfo
 import java.io.File
 
 private val BottomGap = 120.dp
@@ -115,8 +115,8 @@ fun ChatScreen(
 ) {
     val model = remember(models, selectedModelId) { models.firstOrNull { it.id == selectedModelId } }
     val contextRatio = remember(chat.contextTokens, model) {
-        if (model != null && model.contextWindow > 0) {
-            (chat.contextTokens.toFloat() / model.contextWindow).coerceIn(0f, 1f)
+        if (model != null && model.contextWindow > 0uL) {
+            (chat.contextTokens.toFloat() / model.contextWindow.toFloat()).coerceIn(0f, 1f)
         } else {
             0f
         }
@@ -207,7 +207,7 @@ fun ChatScreen(
 @Composable
 private fun TopBar(
     title: String,
-    project: CloudProject?,
+    project: CloudProjectDto?,
     onMenu: () -> Unit,
     onPickProject: () -> Unit,
     onOpenExplorer: () -> Unit,
@@ -374,7 +374,6 @@ private fun MessageList(
             }
         }
 
-        // Re-enable autoFollow only when user manually scrolls all the way back to the bottom.
         LaunchedEffect(listState) {
             snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
                 if (!scrolling && !listState.canScrollForward) {
@@ -383,7 +382,6 @@ private fun MessageList(
             }
         }
 
-        // Animate to the bottom only when a newly sent prompt arrives after initial load.
         val newestPromptKey = rows.lastOrNull { it is UserRow }?.key
         var lastSeenPromptKey by remember { mutableStateOf<String?>(null) }
         var initializedPrompt by remember { mutableStateOf(false) }
@@ -403,7 +401,6 @@ private fun MessageList(
             }
         }
 
-        // Keep viewport pinned to the exact bottom edge whenever content grows during streaming or initial load.
         LaunchedEffect(autoFollow, listState) {
             if (!autoFollow) return@LaunchedEffect
             snapshotFlow {

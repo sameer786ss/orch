@@ -48,29 +48,18 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.orch.app.R
-import com.orch.app.data.GithubAccount
-import com.orch.app.data.GithubRepo
-import com.orch.app.ui.components.OrchActionChip
-import com.orch.app.ui.components.OrchBanner
-import com.orch.app.ui.components.OrchBottomSheet
-import com.orch.app.ui.components.OrchCard
-import com.orch.app.ui.components.OrchCenteredSpinner
-import com.orch.app.ui.components.OrchEmptyMessage
-import com.orch.app.ui.components.OrchIconBadge
-import com.orch.app.ui.components.OrchPrimaryButton
-import com.orch.app.ui.components.OrchSheetHeader
-import com.orch.app.ui.components.OrchTextField
-import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchMonoBody
 import com.orch.app.ui.theme.OrchMonoLabel
 import kotlinx.coroutines.delay
+import uniffi.orch_protocol.GithubAccountDto
+import uniffi.orch_protocol.GithubRepoDto
 
 @Composable
 fun NewProjectSheet(
-    account: GithubAccount?,
+    account: GithubAccountDto?,
     accountLoading: Boolean,
     connectingGithub: Boolean,
-    repos: List<GithubRepo>,
+    repos: List<GithubRepoDto>,
     reposLoading: Boolean,
     reposHasMore: Boolean = false,
     reposLoadingMore: Boolean = false,
@@ -220,7 +209,7 @@ fun NewProjectSheet(
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
                                             Icon(
-                                                imageVector = if (repo.private) Icons.Outlined.Lock else OrchIcons.Public,
+                                                imageVector = if (repo.`private`) Icons.Outlined.Lock else OrchIcons.Public,
                                                 contentDescription = null,
                                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.size(18.dp)
@@ -249,7 +238,7 @@ fun NewProjectSheet(
                                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                                             ) {
                                                 Text(
-                                                    text = if (repo.private) "Private" else "Public",
+                                                    text = if (repo.`private`) "Private" else "Public",
                                                     style = OrchMonoLabel,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)

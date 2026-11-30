@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import type { FileEntry } from "../../lib/api";
+import type { FileEntry } from "../../lib/generated";
 import { getBasename, getDirname } from "../../lib/utils";
 import { FileIcon } from "../common/FileIcon";
 import type { CommandItem, Trigger } from "./types";

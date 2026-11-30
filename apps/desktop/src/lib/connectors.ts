@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import * as api from "./api";
-import type { ConnectorDto } from "./api";
+import type { ConnectorDto } from "./generated";
 
 interface ConnectorsState {
   connectors: ConnectorDto[];

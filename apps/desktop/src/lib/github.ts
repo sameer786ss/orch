@@ -1,7 +1,7 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { create } from "zustand";
 import * as api from "./api";
-import type { GithubAccountDto } from "./api";
+import type { GithubAccountDto } from "./generated";
 import { useWorkspaceStore } from "./workspace";
 
 interface GithubState {

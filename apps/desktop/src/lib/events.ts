@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { listen } from "@tauri-apps/api/event";
-import type { UserEvent } from "./api";
+import type { UserEvent } from "./generated";
 import { useConnectorsStore } from "./connectors";
 import { useGithubStore } from "./github";
 import { useChatStore } from "./store";

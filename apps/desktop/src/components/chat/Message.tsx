@@ -11,15 +11,7 @@ import {
   LuTerminal,
   LuTriangleAlert,
 } from "react-icons/lu";
-import type { ToolIcon } from "../../lib/api";
-import type {
-  ChatMessage,
-  CompactedItem,
-  MessageItem,
-  ReasoningItem,
-  ToolCallItem,
-  WorkRunItem,
-} from "../../lib/store";
+import type { ChatMessageView, MessageItemView, ToolIcon } from "../../lib/generated";
 import { useCopy } from "../../lib/utils";
 import { Attachment } from "../common/Attachment";
 import { ConnectorIcon } from "../common/ConnectorIcon";
@@ -39,6 +31,10 @@ const TOOL_ICONS: Record<Exclude<ToolIcon, "file" | "folder">, ComponentType> = 
   zapOff: LuFlame,
 };
 
+type ReasoningItem = Extract<MessageItemView, { type: "reasoning" }>;
+type ToolCallItem = Extract<MessageItemView, { type: "toolCall" }>;
+type WorkRunItem = Extract<MessageItemView, { type: "work" }>;
+type CompactedItem = Extract<MessageItemView, { type: "compacted" }>;
 type StepItem = ReasoningItem | ToolCallItem;
 type Segment =
   | { kind: "work"; id: string; run: WorkRunItem; items: StepItem[] }
@@ -47,7 +43,7 @@ type Segment =
 
 const PENDING_RUN: WorkRunItem = { type: "work", id: "pending", active: true, durationSeconds: null, stopped: false };
 
-function buildSegments(items: MessageItem[]): Segment[] {
+function buildSegments(items: MessageItemView[]): Segment[] {
   const segments: Segment[] = [];
   for (const item of items) {
     const last = segments[segments.length - 1];
@@ -282,7 +278,7 @@ function CopyAction({ text }: { text: string }) {
   );
 }
 
-function UserMessage({ message }: { message: ChatMessage }) {
+function UserMessage({ message }: { message: ChatMessageView }) {
   const text = message.text?.trim() ?? "";
   return (
     <div className="msg-user">
@@ -305,7 +301,7 @@ function UserMessage({ message }: { message: ChatMessage }) {
   );
 }
 
-function AssistantMessage({ message }: { message: ChatMessage }) {
+function AssistantMessage({ message }: { message: ChatMessageView }) {
   const segments = useMemo(() => buildSegments(message.items), [message.items]);
   const fullText = useMemo(
     () =>
@@ -347,7 +343,7 @@ function AssistantMessage({ message }: { message: ChatMessage }) {
   );
 }
 
-export const Message = memo(function Message({ message }: { message: ChatMessage }) {
+export const Message = memo(function Message({ message }: { message: ChatMessageView }) {
   if (message.role === "user") return <UserMessage message={message} />;
   return <AssistantMessage message={message} />;
 });

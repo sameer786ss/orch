@@ -41,8 +41,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.orch.app.data.CloudProject
-import com.orch.app.data.SessionSummary
 import com.orch.app.ui.components.OrchAlertDialog
 import com.orch.app.ui.components.OrchBanner
 import com.orch.app.ui.components.OrchEmptyMessage
@@ -50,10 +48,12 @@ import com.orch.app.ui.components.OrchIconBadge
 import com.orch.app.ui.components.OrchSecondaryButton
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchSuccess
+import uniffi.orch_protocol.CloudProjectDto
+import uniffi.orch_protocol.SessionSummary
 
 @Composable
 fun SessionsDrawer(
-    projects: List<CloudProject>,
+    projects: List<CloudProjectDto>,
     projectsFailed: Boolean,
     activeProjectId: String?,
     deletingProjectId: String?,
@@ -77,7 +77,7 @@ fun SessionsDrawer(
     onAccount: () -> Unit
 ) {
     var pendingDeleteSession by remember { mutableStateOf<SessionSummary?>(null) }
-    var pendingDeleteProject by remember { mutableStateOf<CloudProject?>(null) }
+    var pendingDeleteProject by remember { mutableStateOf<CloudProjectDto?>(null) }
     val sessionsByWorkspace = remember(sessions) { sessions.groupBy { it.workspacePath } }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -308,7 +308,7 @@ fun SessionsDrawer(
 
 @Composable
 private fun ProjectHeader(
-    project: CloudProject,
+    project: CloudProjectDto,
     selected: Boolean,
     deleting: Boolean,
     onSelect: () -> Unit,

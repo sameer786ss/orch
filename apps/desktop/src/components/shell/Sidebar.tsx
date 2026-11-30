@@ -1,8 +1,9 @@
 import { memo, useEffect, useState } from "react";
 import { LuBlocks, LuEllipsis, LuPlus, LuTrash2, LuTriangleAlert, LuX } from "react-icons/lu";
-import { formatRelativeTime, type SessionSummary } from "../../lib/api";
+import { formatRelativeTime } from "../../lib/api";
 import { useAuthStore } from "../../lib/auth";
 import { useConnectorsStore } from "../../lib/connectors";
+import type { SessionSummary } from "../../lib/generated";
 import { useGithubStore } from "../../lib/github";
 import { useChatStore } from "../../lib/store";
 import { formatUsd } from "../../lib/utils";

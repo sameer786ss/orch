@@ -66,15 +66,9 @@ import com.orch.app.chat.CopyRow
 import com.orch.app.chat.EarlierRow
 import com.orch.app.chat.NoticeRow
 import com.orch.app.chat.PendingRow
-import com.orch.app.chat.ReasoningItem
 import com.orch.app.chat.TextRow
-import com.orch.app.chat.ToolItem
-import com.orch.app.chat.ToolStatus
-import com.orch.app.chat.UserAttachment
 import com.orch.app.chat.UserRow
 import com.orch.app.chat.WorkRow
-import com.orch.app.data.ToolDisplay
-import com.orch.app.data.ToolIcon
 import com.orch.app.ui.components.OrchBanner
 import com.orch.app.ui.theme.OrchAdded
 import com.orch.app.ui.theme.OrchDimens
@@ -83,6 +77,11 @@ import com.orch.app.ui.theme.OrchMonoLabel
 import com.orch.app.ui.theme.OrchRemoved
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import uniffi.orch_protocol.AttachmentView
+import uniffi.orch_protocol.MessageItemView
+import uniffi.orch_protocol.ToolDisplayInfo
+import uniffi.orch_protocol.ToolIcon
+import uniffi.orch_protocol.ToolStatus
 import java.io.File
 
 @Composable
@@ -127,7 +126,9 @@ private fun UserBubble(
                     verticalArrangement = Arrangement.spacedBy(OrchDimens.ItemGap),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    row.attachments.forEach { AttachmentChip(it, loadBlob, onOpenFile) }
+                    row.attachments.forEachIndexed { index, attachment ->
+                        AttachmentChip(attachment, row.previewUris.getOrNull(index), loadBlob, onOpenFile)
+                    }
                 }
             }
             if (row.text.isNotBlank()) {
@@ -152,12 +153,12 @@ private fun UserBubble(
 
 @Composable
 private fun AttachmentChip(
-    attachment: UserAttachment,
+    attachment: AttachmentView,
+    previewUri: String?,
     loadBlob: suspend (String) -> File?,
     onOpenFile: (String) -> Unit
 ) {
     val path = attachment.path
-    val previewUri = attachment.previewUri
     val blobId = attachment.blobId
     val blobFile by produceState<File?>(null, blobId, attachment.isImage, previewUri) {
         value = if (previewUri == null && attachment.isImage && !blobId.isNullOrBlank()) {
@@ -275,8 +276,8 @@ private fun WorkBlock(row: WorkRow, connectorIcons: Map<String, String>, onOpenF
             ) {
                 row.items.forEach { item ->
                     when (item) {
-                        is ReasoningItem -> ThinkingBlock(item)
-                        is ToolItem -> ToolRow(item, connectorIcons, onOpenFile)
+                        is MessageItemView.Reasoning -> ThinkingBlock(item)
+                        is MessageItemView.ToolCall -> ToolRow(item, connectorIcons, onOpenFile)
                         else -> Unit
                     }
                 }
@@ -326,12 +327,13 @@ private fun StatusLabel(text: String) {
 }
 
 @Composable
-private fun ThinkingBlock(item: ReasoningItem) {
+private fun ThinkingBlock(item: MessageItemView.Reasoning) {
     var toggled by rememberSaveable(item.id, item.active) { mutableStateOf<Boolean?>(null) }
     val open = toggled ?: item.active
+    val durationSec = item.durationSeconds?.toLong()
     val label = when {
         item.active -> "Thinking"
-        item.durationSeconds != null && item.durationSeconds > 0 -> "Thought for ${formatDuration(item.durationSeconds)}"
+        durationSec != null && durationSec > 0 -> "Thought for ${formatDuration(durationSec)}"
         else -> "Thought"
     }
 
@@ -382,7 +384,7 @@ private fun ThinkingBlock(item: ReasoningItem) {
 }
 
 @Composable
-private fun ToolRow(item: ToolItem, connectorIcons: Map<String, String>, onOpenFile: (String) -> Unit) {
+private fun ToolRow(item: MessageItemView.ToolCall, connectorIcons: Map<String, String>, onOpenFile: (String) -> Unit) {
     var expanded by rememberSaveable(item.id) { mutableStateOf(false) }
     val output = item.output?.trim().orEmpty()
     val expandable = output.isNotEmpty()
@@ -398,18 +400,18 @@ private fun ToolRow(item: ToolItem, connectorIcons: Map<String, String>, onOpenF
                 .padding(vertical = 6.dp, horizontal = 2.dp)
         ) {
             Text(
-                text = if (item.status == ToolStatus.Running) item.display.activeLabel else item.display.label,
+                text = if (item.status == ToolStatus.RUNNING) item.display.activeLabel else item.display.label,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             ToolTarget(item.display, connectorIcons, onOpenFile, Modifier.weight(1f, fill = false))
             when {
-                item.status == ToolStatus.Running -> CircularProgressIndicator(
+                item.status == ToolStatus.RUNNING -> CircularProgressIndicator(
                     modifier = Modifier.size(14.dp),
                     strokeWidth = 1.5.dp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                item.status == ToolStatus.Error -> Icon(
+                item.status == ToolStatus.ERROR -> Icon(
                     imageVector = OrchIcons.WarningAmber,
                     contentDescription = "Tool call failed",
                     tint = MaterialTheme.colorScheme.error,
@@ -445,19 +447,19 @@ private fun ToolRow(item: ToolItem, connectorIcons: Map<String, String>, onOpenF
 }
 
 private fun ToolIcon.vector(): ImageVector = when (this) {
-    ToolIcon.Terminal -> OrchIcons.Terminal
-    ToolIcon.Search -> Icons.Outlined.Search
-    ToolIcon.Globe -> OrchIcons.Language
-    ToolIcon.Book -> OrchIcons.MenuBook
-    ToolIcon.Cpu -> OrchIcons.Memory
-    ToolIcon.ZapOff -> OrchIcons.StopCircle
-    ToolIcon.Folder -> OrchIcons.Folder
-    ToolIcon.File -> OrchIcons.InsertDriveFile
+    ToolIcon.TERMINAL -> OrchIcons.Terminal
+    ToolIcon.SEARCH -> Icons.Outlined.Search
+    ToolIcon.GLOBE -> OrchIcons.Language
+    ToolIcon.BOOK -> OrchIcons.MenuBook
+    ToolIcon.CPU -> OrchIcons.Memory
+    ToolIcon.ZAP_OFF -> OrchIcons.StopCircle
+    ToolIcon.FOLDER -> OrchIcons.Folder
+    ToolIcon.FILE -> OrchIcons.InsertDriveFile
 }
 
 @Composable
 private fun ToolTarget(
-    display: ToolDisplay,
+    display: ToolDisplayInfo,
     connectorIcons: Map<String, String>,
     onOpenFile: (String) -> Unit,
     modifier: Modifier
@@ -504,7 +506,7 @@ private fun ToolTarget(
 }
 
 @Composable
-private fun FileTag(display: ToolDisplay, filename: String, onOpenFile: (String) -> Unit, modifier: Modifier) {
+private fun FileTag(display: ToolDisplayInfo, filename: String, onOpenFile: (String) -> Unit, modifier: Modifier) {
     val path = display.fullPath
     val canOpen = display.opensArtifact && path != null
     Row(
@@ -527,10 +529,10 @@ private fun FileTag(display: ToolDisplay, filename: String, onOpenFile: (String)
         display.lineRange?.let {
             Text(it, style = OrchMonoLabel, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        display.addedLines?.takeIf { it > 0 }?.let {
+        display.addedLines?.takeIf { it > 0u }?.let {
             Text("+$it", style = OrchMonoLabel, color = OrchAdded)
         }
-        display.removedLines?.takeIf { it > 0 }?.let {
+        display.removedLines?.takeIf { it > 0u }?.let {
             Text("-$it", style = OrchMonoLabel, color = OrchRemoved)
         }
     }
