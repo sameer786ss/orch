@@ -625,7 +625,6 @@ pub async fn start_chat(
     model: String,
     prompt: String,
     attachments: Vec<DesktopAttachmentInput>,
-    active_connectors: Vec<String>,
     thinking_effort: String,
     on_event: Channel<SessionPatch>,
 ) -> Result<(), String> {
@@ -720,9 +719,9 @@ pub async fn start_chat(
                 model: model.clone(),
                 workspace: workspace_string.clone(),
                 attachments: uploaded_blobs,
-                active_connectors,
                 thinking_effort,
                 idempotency_key: Some(run_id.clone()),
+                platform: Some("desktop".to_string()),
             };
             let _ = app.emit("sessions-updated", ());
             let stream_res = state
@@ -841,10 +840,10 @@ pub async fn start_chat(
     let prepared = tokio::select! {
         biased;
         _ = cancel.cancelled() => Err("cancelled".to_string()),
-        result = state.connector_manager.prepare(&active_connectors) => result.map_err(|error| error.to_string()),
+        result = state.connector_manager.prepare_session(Some("desktop")) => result.map_err(|error| error.to_string()),
     };
-    let (connectors, connector_tools) = match prepared {
-        Ok(c) => (c.connectors, c.tools),
+    let connector_tools = match prepared {
+        Ok(tools) => tools,
         Err(error) => {
             abort_optimistic(&state, epoch, &on_event);
             sentry::capture_message(&format!("connectors prepare failed: {error}"), sentry::Level::Error);
@@ -936,7 +935,6 @@ pub async fn start_chat(
         tools: &tool_context,
         workspace: Some(workspace_string.as_str()),
         environment_note: None,
-        connectors,
         connector_tools,
         thinking_effort: parsed_effort,
         skills,

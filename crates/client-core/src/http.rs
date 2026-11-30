@@ -12,9 +12,10 @@ use orch_protocol::models::{
     BootstrapResponse, BudgetDto, CloudCancelRequest, CloudChatStreamRequest, CloudDirListing,
     CloudFileContent, CloudFileListResponse, CloudProjectDto, ConnectorAccountDto,
     ConnectorAccountsResponse, ConnectorCatalogEntry, ConnectorConnectRequest,
-    ConnectorExecuteResponse, ConnectorToolDto, ConnectorToolsResponse, CreateProjectRequest,
-    GithubAccountDto, GithubConnectRequest, GithubReposPageResponse, ModelInfo, OpenProjectRequest,
-    RedirectUrlResponse, TranscribeResponse,
+    CreateProjectRequest, GithubAccountDto, GithubConnectRequest, GithubReposPageResponse,
+    ModelInfo, OpenProjectRequest, RedirectUrlResponse, ToolRouterExecuteRequest,
+    ToolRouterExecuteResponse, ToolRouterSessionRequest, ToolRouterSessionResponse,
+    TranscribeResponse,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -378,32 +379,40 @@ impl OrchHttpClient {
         self.delete_ok(token, url.to_string()).await
     }
 
-    pub async fn composio_tools(
+    pub async fn composio_session(
         &self,
         token: &str,
-        toolkit: &str,
-    ) -> ClientResult<Vec<ConnectorToolDto>> {
-        let resp: ConnectorToolsResponse = self
-            .get_json(
-                token,
-                self.url("/composio/tools"),
-                &[("toolkit", toolkit.to_string())],
-            )
-            .await?;
-        Ok(resp.tools)
+        platform: Option<&str>,
+    ) -> ClientResult<ToolRouterSessionResponse> {
+        self.post_json(
+            token,
+            self.url("/composio/session"),
+            &ToolRouterSessionRequest {
+                platform: platform.map(str::to_string),
+            },
+        )
+        .await
     }
 
-    pub async fn composio_execute(
+    pub async fn composio_execute_session_tool(
         &self,
         token: &str,
-        slug: &str,
-        version: &str,
+        session_id: &str,
+        tool_slug: &str,
         arguments: Value,
-    ) -> ClientResult<ConnectorExecuteResponse> {
+    ) -> ClientResult<ToolRouterExecuteResponse> {
+        let url = self.segment_url("/composio/session", session_id, "execute")?;
+        let args = match arguments {
+            Value::Object(map) => map,
+            _ => serde_json::Map::new(),
+        };
         self.post_json_timeout(
             token,
-            self.url("/composio/execute"),
-            &serde_json::json!({ "slug": slug, "version": version, "arguments": arguments }),
+            url.to_string(),
+            &ToolRouterExecuteRequest {
+                tool_slug: tool_slug.to_string(),
+                arguments: args,
+            },
             Some(Duration::from_secs(EXECUTE_TIMEOUT_SECS)),
         )
         .await

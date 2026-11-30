@@ -27,8 +27,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -54,7 +52,6 @@ fun ConnectorsScreen(
     connectors: ConnectorsUi,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
-    onToggle: (String) -> Unit,
     onConnect: (String) -> Unit,
     onDisconnect: (id: String, accountId: String) -> Unit
 ) {
@@ -128,20 +125,15 @@ fun ConnectorsScreen(
             modifier = Modifier.fillMaxSize()
         ) {
             item(key = "header") {
-                val activeCount = connectors.activeIds.size
                 val connectedCount = connectors.items.count { it.connected }
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = when {
-                            activeCount > 0 -> "$activeCount enabled for chat"
-                            connectedCount > 0 -> "$connectedCount connected"
-                            else -> "Connect external apps"
-                        },
+                        text = if (connectedCount > 0) "$connectedCount connected" else "Connect external apps",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Connect your tools once, then toggle which ones Orch can use during conversations.",
+                        text = "Connected accounts are available automatically in every conversation, and the agent can prompt you to connect new apps anytime.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -157,7 +149,6 @@ fun ConnectorsScreen(
             items(connectors.items, key = { it.definition.id }) { item ->
                 ConnectorCard(
                     item = item,
-                    onToggle = { onToggle(item.definition.id) },
                     onConnect = { onConnect(item.definition.id) },
                     onDisconnect = {
                         val accountId = item.accountId ?: return@ConnectorCard
@@ -172,7 +163,6 @@ fun ConnectorsScreen(
 @Composable
 private fun ConnectorCard(
     item: ConnectorItemUi,
-    onToggle: () -> Unit,
     onConnect: () -> Unit,
     onDisconnect: () -> Unit
 ) {
@@ -215,24 +205,24 @@ private fun ConnectorCard(
                     }
                 }
             }
-            when {
-                item.busy -> CircularProgressIndicator(
+            if (item.busy) {
+                CircularProgressIndicator(
                     modifier = Modifier.size(22.dp),
                     strokeWidth = 2.dp,
                     color = MaterialTheme.colorScheme.primary
                 )
-                item.connected -> Switch(
-                    checked = item.active,
-                    onCheckedChange = { onToggle() },
-                    modifier = Modifier.testTag("connector_switch_${def.id}"),
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = MaterialTheme.colorScheme.background,
-                        checkedTrackColor = OrchSuccess,
-                        uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        uncheckedBorderColor = MaterialTheme.colorScheme.outline
+            } else if (item.connected) {
+                Surface(
+                    color = OrchSuccess.copy(alpha = 0.16f),
+                    shape = MaterialTheme.shapes.extraSmall
+                ) {
+                    Text(
+                        text = "Connected",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = OrchSuccess,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                     )
-                )
+                }
             }
         }
 
@@ -249,14 +239,9 @@ private fun ConnectorCard(
         if (item.connected) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.End,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(
-                    text = if (item.active) "Enabled in chat" else "Connected · Disabled",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (item.active) OrchSuccess else MaterialTheme.colorScheme.onSurfaceVariant
-                )
                 TextButton(
                     onClick = onDisconnect,
                     enabled = !item.busy,

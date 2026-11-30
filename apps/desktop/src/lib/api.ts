@@ -165,7 +165,6 @@ export function startChat(
   model: string,
   prompt: string,
   attachments: AttachmentRef[],
-  activeConnectors: string[],
   thinkingEffort: string,
   onEvent: (patch: SessionPatch) => void
 ): Promise<void> {
@@ -176,7 +175,6 @@ export function startChat(
     model,
     prompt,
     attachments,
-    activeConnectors,
     thinkingEffort,
     onEvent: channel,
   });

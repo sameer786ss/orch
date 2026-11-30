@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use orch_client_core::error::ClientError;
 use orch_client_core::http::OrchHttpClient;
 use orchharness::connector_tools::client::{
-    AccountWire, ComposioError, ComposioTransport, ConnectorCatalogEntry, ExecuteWire, ToolWire,
+    AccountWire, ComposioError, ComposioTransport, ConnectorCatalogEntry, ExecuteWire, SessionWire,
 };
 pub use orchharness::connectors::ConnectorManager;
 use secrecy::ExposeSecret;
@@ -74,21 +74,21 @@ impl ComposioTransport for CoreComposioTransport {
             .map_err(Self::map_err)
     }
 
-    async fn toolkit_tools(&self, toolkit: &str) -> Result<Vec<ToolWire>, ComposioError> {
+    async fn create_session(&self, platform: Option<&str>) -> Result<SessionWire, ComposioError> {
         self.core
-            .composio_tools(&self.bearer()?, toolkit)
+            .composio_session(&self.bearer()?, platform)
             .await
             .map_err(Self::map_err)
     }
 
-    async fn execute(
+    async fn execute_session_tool(
         &self,
-        slug: &str,
-        version: &str,
+        session_id: &str,
+        tool_slug: &str,
         arguments: Value,
     ) -> Result<ExecuteWire, ComposioError> {
         self.core
-            .composio_execute(&self.bearer()?, slug, version, arguments)
+            .composio_execute_session_tool(&self.bearer()?, session_id, tool_slug, arguments)
             .await
             .map_err(Self::map_err)
     }

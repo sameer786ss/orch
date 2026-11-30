@@ -135,7 +135,7 @@ function ToolTarget({ tool }: { tool: ToolCallItem }) {
   return (
     <span className="step-target">
       {info.connector ? (
-        <ConnectorIcon id={info.connector} />
+        <ConnectorIcon id={info.connector} fallback={Icon ? <Icon /> : null} />
       ) : Icon ? (
         <Icon />
       ) : (

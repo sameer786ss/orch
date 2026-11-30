@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { listen } from "@tauri-apps/api/event";
 import type { UserEvent } from "./api";
+import { useConnectorsStore } from "./connectors";
 import { useGithubStore } from "./github";
 import { useChatStore } from "./store";
 import { useWorkspaceStore } from "./workspace";
@@ -29,6 +30,7 @@ export function useCloudEvents() {
         case "resyncRequired":
           void useWorkspaceStore.getState().syncCloudProjects().catch(() => undefined);
           void useGithubStore.getState().refresh();
+          void useConnectorsStore.getState().refresh();
           void useChatStore.getState().handleResyncRequired();
           break;
         case "heartbeat":

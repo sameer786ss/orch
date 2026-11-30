@@ -13,8 +13,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -38,7 +36,6 @@ fun AttachmentSheet(
     connectors: ConnectorsUi,
     onPickImages: () -> Unit,
     onPickFiles: () -> Unit,
-    onToggleConnector: (String) -> Unit,
     onManageConnectors: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -134,17 +131,17 @@ fun AttachmentSheet(
                                         )
                                     }
                                 }
-                                Switch(
-                                    checked = item.active,
-                                    onCheckedChange = { onToggleConnector(item.definition.id) },
-                                    colors = SwitchDefaults.colors(
-                                        checkedThumbColor = MaterialTheme.colorScheme.background,
-                                        checkedTrackColor = OrchSuccess,
-                                        uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                        uncheckedBorderColor = MaterialTheme.colorScheme.outline
+                                Surface(
+                                    color = OrchSuccess.copy(alpha = 0.16f),
+                                    shape = MaterialTheme.shapes.extraSmall
+                                ) {
+                                    Text(
+                                        text = "Connected",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = OrchSuccess,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                     )
-                                )
+                                }
                             }
                         }
                     }

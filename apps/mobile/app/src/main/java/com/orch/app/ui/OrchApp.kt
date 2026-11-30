@@ -128,7 +128,7 @@ fun OrchApp(
                     activeId = chat.sessionId,
                     userName = userName,
                     onConnectorsScreen = screen == AppScreen.Connectors,
-                    activeConnectorCount = connectors.activeIds.size,
+                    connectedConnectorCount = connectors.items.count { it.connected },
                     onNewProject = {
                         screen = AppScreen.Chat
                         vm.clearProjectError()
@@ -206,7 +206,6 @@ fun OrchApp(
                 connectors = connectors,
                 onBack = { screen = AppScreen.Chat },
                 onRefresh = vm::loadConnectors,
-                onToggle = vm::toggleConnector,
                 onConnect = { id -> vm.connectConnector(id, launchOAuth) },
                 onDisconnect = vm::disconnectConnector
             )
@@ -230,7 +229,6 @@ fun OrchApp(
                 sheet = Sheet.None
                 filePicker.launch(arrayOf("*/*"))
             },
-            onToggleConnector = vm::toggleConnector,
             onManageConnectors = {
                 sheet = Sheet.None
                 screen = AppScreen.Connectors

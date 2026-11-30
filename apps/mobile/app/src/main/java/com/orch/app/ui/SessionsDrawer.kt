@@ -66,7 +66,7 @@ fun SessionsDrawer(
     activeId: String,
     userName: String?,
     onConnectorsScreen: Boolean,
-    activeConnectorCount: Int,
+    connectedConnectorCount: Int,
     onNewProject: () -> Unit,
     onSelectProject: (String) -> Unit,
     onNewChatInProject: (String) -> Unit,
@@ -127,13 +127,13 @@ fun SessionsDrawer(
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f)
                     )
-                    if (activeConnectorCount > 0) {
+                    if (connectedConnectorCount > 0) {
                         Surface(
                             color = OrchSuccess.copy(alpha = 0.16f),
                             shape = MaterialTheme.shapes.extraSmall
                         ) {
                             Text(
-                                text = "$activeConnectorCount active",
+                                text = "$connectedConnectorCount connected",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = OrchSuccess,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)

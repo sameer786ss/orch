@@ -151,7 +151,6 @@ class CoreBridge(baseUrl: String = BuildConfig.ORCH_API_BASE_URL) {
         model: String,
         workspace: String,
         attachments: List<BlobRef>,
-        activeConnectors: List<String>,
         thinkingEffort: String,
         idempotencyKey: String,
         onPatch: (SessionPatch) -> Unit,
@@ -163,9 +162,9 @@ class CoreBridge(baseUrl: String = BuildConfig.ORCH_API_BASE_URL) {
             model = model,
             workspace = workspace,
             attachments = attachments.map { it.toProtocol() },
-            activeConnectors = activeConnectors,
             thinkingEffort = thinkingEffort,
-            idempotencyKey = idempotencyKey
+            idempotencyKey = idempotencyKey,
+            platform = "mobile"
         ),
         sessionObserver(onPatch, onError)
     )

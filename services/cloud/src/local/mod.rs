@@ -31,6 +31,9 @@ pub fn protected_routes() -> Router<ServerState> {
         .route("/composio/accounts", get(composio::accounts))
         .route("/composio/accounts/{id}", delete(composio::disconnect))
         .route("/composio/connect", post(composio::connect))
-        .route("/composio/tools", get(composio::tools))
-        .route("/composio/execute", post(composio::execute))
+        .route("/composio/session", post(composio::create_session))
+        .route(
+            "/composio/session/{id}/execute",
+            post(composio::execute_session_tool),
+        )
 }

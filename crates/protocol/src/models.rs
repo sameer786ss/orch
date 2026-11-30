@@ -168,11 +168,11 @@ pub struct CloudChatStreamRequest {
     #[serde(default)]
     pub attachments: Vec<BlobRef>,
     #[serde(default)]
-    pub active_connectors: Vec<String>,
-    #[serde(default)]
     pub thinking_effort: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idempotency_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -247,17 +247,25 @@ pub struct ConnectorConnectRequest {
     pub platform: Option<String>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ToolRouterSessionRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
-pub struct ConnectorToolDto {
+pub struct ToolRouterToolDto {
     pub slug: String,
     #[serde(default)]
-    pub description: String,
-    pub version: String,
+    pub name: String,
     #[serde(default)]
-    pub is_deprecated: bool,
+    pub description: String,
     #[serde(default)]
     pub tags: Vec<String>,
     pub input_parameters: Value,
@@ -266,26 +274,34 @@ pub struct ConnectorToolDto {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-pub struct ConnectorToolsResponse {
+#[serde(rename_all = "camelCase")]
+pub struct ToolRouterSessionResponse {
+    pub session_id: String,
     #[serde(default)]
-    pub tools: Vec<ConnectorToolDto>,
+    pub tools: Vec<ToolRouterToolDto>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-pub struct ConnectorExecuteRequest {
-    pub slug: String,
-    pub version: String,
+#[serde(rename_all = "camelCase")]
+pub struct ToolRouterExecuteRequest {
+    pub tool_slug: String,
+    #[serde(default)]
     pub arguments: Map<String, Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-pub struct ConnectorExecuteResponse {
+#[serde(rename_all = "camelCase")]
+pub struct ToolRouterExecuteResponse {
     pub data: Value,
     pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_id: Option<String>,
     pub successful: bool,
 }
 

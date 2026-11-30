@@ -6,7 +6,6 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -26,10 +25,6 @@ class OrchPreferences(context: Context) {
         .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
         .map { it[THINKING_EFFORT] }
 
-    val activeConnectors: Flow<Set<String>> = store.data
-        .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
-        .map { it[ACTIVE_CONNECTORS] ?: emptySet() }
-
     val activeProjectId: Flow<String?> = store.data
         .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
         .map { it[ACTIVE_PROJECT_ID]?.takeIf { value -> value.isNotBlank() } }
@@ -42,10 +37,6 @@ class OrchPreferences(context: Context) {
         store.edit { it[THINKING_EFFORT] = effort }
     }
 
-    suspend fun setActiveConnectors(connectors: Set<String>) {
-        store.edit { it[ACTIVE_CONNECTORS] = connectors }
-    }
-
     suspend fun setActiveProjectId(projectId: String?) {
         store.edit { prefs ->
             if (projectId.isNullOrBlank()) prefs.remove(ACTIVE_PROJECT_ID)
@@ -56,7 +47,6 @@ class OrchPreferences(context: Context) {
     private companion object {
         val MODEL = stringPreferencesKey("default_model")
         val THINKING_EFFORT = stringPreferencesKey("thinking_effort")
-        val ACTIVE_CONNECTORS = stringSetPreferencesKey("active_connectors")
         val ACTIVE_PROJECT_ID = stringPreferencesKey("active_project_id")
     }
 }

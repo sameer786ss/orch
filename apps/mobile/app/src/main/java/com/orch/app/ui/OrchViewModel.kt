@@ -144,7 +144,6 @@ data class ConnectorItemUi(
     val definition: ConnectorDefinition,
     val accountId: String? = null,
     val connected: Boolean = false,
-    val active: Boolean = false,
     val busy: Boolean = false
 )
 
@@ -153,10 +152,7 @@ data class ConnectorsUi(
     val items: List<ConnectorItemUi> = emptyList(),
     val loading: Boolean = false,
     val error: String? = null
-) {
-    val activeIds: List<String>
-        get() = items.filter { it.connected && it.active }.map { it.definition.id }
-}
+)
 
 class OrchViewModel(application: Application) : AndroidViewModel(application) {
     private val client = OrchClient()
@@ -228,7 +224,6 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
     private var projectsJob: Job? = null
     private var githubReposJob: Job? = null
     private var publishJob: Job? = null
-    private var pendingConnectToolkit: String? = null
     private var lastLoadedAccounts: List<ConnectorAccount> = emptyList()
     private var connectorDefinitions: List<ConnectorDefinition> = emptyList()
     private val deleting = HashSet<String>()
@@ -366,7 +361,6 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
         if (connectorsJob?.isActive == true) return
         connectorsJob = viewModelScope.launch {
             _connectors.update { it.copy(loading = true, error = null) }
-            val savedActive = preferences.activeConnectors.first().toMutableSet()
             val definitions = runCatchingSuspend { core.connectorCatalog() }.getOrElse { error ->
                 _connectors.update { state -> state.copy(loading = false, error = error.toApiError().message) }
                 return@launch
@@ -375,13 +369,7 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
             runCatchingSuspend { core.connectorAccounts() }
                 .onSuccess { accounts ->
                     lastLoadedAccounts = accounts
-                    val pending = pendingConnectToolkit
-                    if (pending != null && accounts.any { it.toolkit.equals(pending, ignoreCase = true) }) {
-                        savedActive += pending
-                        pendingConnectToolkit = null
-                        preferences.setActiveConnectors(savedActive)
-                    }
-                    rebuildConnectors(accounts, savedActive, loading = false, error = null)
+                    rebuildConnectors(accounts, loading = false, error = null)
                 }
                 .onFailure { error ->
                     _connectors.update { it.copy(loading = false, error = error.toApiError().message) }
@@ -391,7 +379,6 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun rebuildConnectors(
         accounts: List<ConnectorAccount>,
-        activeSet: Set<String>,
         loading: Boolean,
         error: String?
     ) {
@@ -404,7 +391,6 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
                     definition = def,
                     accountId = account?.id,
                     connected = account != null,
-                    active = account != null && def.id in activeSet,
                     busy = busyMap[def.id] == true
                 )
             },
@@ -413,22 +399,11 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    fun toggleConnector(id: String) {
-        val item = _connectors.value.items.firstOrNull { it.definition.id == id } ?: return
-        if (!item.connected) return
-        val nextActive = _connectors.value.items
-            .filter { it.connected && if (it.definition.id == id) !it.active else it.active }
-            .mapTo(HashSet()) { it.definition.id }
-        rebuildConnectors(lastLoadedAccounts, nextActive, loading = _connectors.value.loading, error = _connectors.value.error)
-        viewModelScope.launch { preferences.setActiveConnectors(nextActive) }
-    }
-
     fun connectConnector(id: String, onOpenUrl: (String) -> Unit) {
         setConnectorBusy(id, true)
         viewModelScope.launch {
             runCatchingSuspend { core.connectConnector(id) }
                 .onSuccess { redirectUrl ->
-                    pendingConnectToolkit = id
                     setConnectorBusy(id, false)
                     onOpenUrl(redirectUrl)
                 }
@@ -445,10 +420,8 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
             runCatchingSuspend { core.disconnectConnector(accountId) }
                 .onSuccess {
                     lastLoadedAccounts = lastLoadedAccounts.filterNot { it.id == accountId || it.toolkit.equals(id, ignoreCase = true) }
-                    val nextActive = preferences.activeConnectors.first().toMutableSet().apply { remove(id) }
-                    preferences.setActiveConnectors(nextActive)
                     setConnectorBusy(id, false)
-                    rebuildConnectors(lastLoadedAccounts, nextActive, loading = false, error = null)
+                    rebuildConnectors(lastLoadedAccounts, loading = false, error = null)
                 }
                 .onFailure { error ->
                     setConnectorBusy(id, false)
@@ -705,9 +678,10 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             "composio" -> {
-                if (status == "success") loadConnectors()
-                else {
-                    pendingConnectToolkit = null
+                if (status == "success") {
+                    notice("Connector connected")
+                    loadConnectors()
+                } else {
                     notice("The connector sign-in was not completed.")
                 }
             }
@@ -941,7 +915,6 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
         }
         val id = ui.sessionId
         val runId = UUID.randomUUID().toString()
-        val activeConnectors = _connectors.value.activeIds
         val effort = resolveThinkingEffort(model, modelState.thinkingEffort)
         val optimisticAttachments = pending.map {
             UserAttachment(
@@ -977,7 +950,6 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
                     model = model.id,
                     workspace = project.workspace,
                     attachments = uploadedRefs,
-                    activeConnectors = activeConnectors,
                     thinkingEffort = effort,
                     idempotencyKey = runId,
                     onPatch = { patch -> onCorePatch(id, patch) },

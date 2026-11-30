@@ -6,12 +6,12 @@ use async_trait::async_trait;
 use axum::extract::State;
 use axum::{Extension, Json};
 use orch_protocol::models::{
-    ConnectorAccountDto, ConnectorAccountsResponse, ConnectorConnectRequest,
-    ConnectorExecuteRequest, ConnectorExecuteResponse, ConnectorToolDto, ConnectorToolsResponse,
-    OkResponse, RedirectUrlResponse,
+    ConnectorAccountDto, ConnectorAccountsResponse, ConnectorConnectRequest, OkResponse,
+    RedirectUrlResponse, ToolRouterExecuteRequest, ToolRouterExecuteResponse,
+    ToolRouterSessionRequest, ToolRouterSessionResponse, ToolRouterToolDto,
 };
 use orchharness::connector_tools::client::{
-    AccountWire, ComposioError, ComposioTransport, ConnectorCatalogEntry, ExecuteWire, ToolWire,
+    AccountWire, ComposioError, ComposioTransport, ConnectorCatalogEntry, ExecuteWire, SessionWire,
 };
 use reqwest::Method;
 use serde::de::DeserializeOwned;
@@ -21,19 +21,22 @@ use serde_json::{json, Value};
 use crate::shared::auth::VerifiedUser;
 use crate::shared::config;
 use crate::shared::error::{ApiError, ApiResult};
-use crate::shared::extract::{ApiJson, ApiPath, ApiQuery};
+use crate::shared::extract::{ApiJson, ApiPath};
 use crate::state::ServerState;
 
 const SERVICE: &str = "The connector service";
 const LIST_TIMEOUT_SECS: u64 = 20;
-const TOOLS_TIMEOUT_SECS: u64 = 30;
+const SESSION_TIMEOUT_SECS: u64 = 30;
 const EXECUTE_TIMEOUT_SECS: u64 = 120;
 const PAGE_LIMIT: &str = "100";
 const CATALOG_LIMIT: &str = "1000";
+const MAX_SESSION_TOOL_PAGES: usize = 10;
 
 #[derive(Deserialize)]
 struct Page<T> {
     items: Vec<T>,
+    #[serde(default)]
+    next_cursor: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -103,24 +106,29 @@ struct ToolkitWire {
 }
 
 #[derive(Deserialize)]
-struct RawTool {
+struct RawSessionCreate {
+    session_id: String,
+}
+
+#[derive(Deserialize)]
+struct RawSessionTool {
     slug: String,
-    description: Option<String>,
-    version: String,
     #[serde(default)]
-    is_deprecated: bool,
+    name: Option<String>,
+    #[serde(default)]
+    description: Option<String>,
     #[serde(default)]
     tags: Vec<String>,
+    #[serde(alias = "input_schema")]
     input_parameters: Value,
 }
 
-impl From<RawTool> for ConnectorToolDto {
-    fn from(raw: RawTool) -> Self {
+impl From<RawSessionTool> for ToolRouterToolDto {
+    fn from(raw: RawSessionTool) -> Self {
         Self {
             slug: raw.slug,
+            name: raw.name.unwrap_or_default(),
             description: raw.description.unwrap_or_default(),
-            version: raw.version,
-            is_deprecated: raw.is_deprecated,
             tags: raw.tags,
             input_parameters: raw.input_parameters,
         }
@@ -128,27 +136,36 @@ impl From<RawTool> for ConnectorToolDto {
 }
 
 #[derive(Deserialize)]
-struct RawExecuteResult {
+struct RawSessionExecuteResult {
     #[serde(default)]
     data: Value,
     #[serde(default)]
     error: Value,
     #[serde(default)]
-    successful: bool,
+    result_type: Option<String>,
+    #[serde(default)]
+    log_id: Option<String>,
+    #[serde(default)]
+    successful: Option<bool>,
 }
 
-impl From<RawExecuteResult> for ConnectorExecuteResponse {
-    fn from(raw: RawExecuteResult) -> Self {
+impl From<RawSessionExecuteResult> for ToolRouterExecuteResponse {
+    fn from(raw: RawSessionExecuteResult) -> Self {
         let error = match raw.error {
             Value::Null => None,
             Value::String(message) if message.trim().is_empty() => None,
             Value::String(message) => Some(message),
             other => Some(other.to_string()),
         };
+        let successful = raw
+            .successful
+            .unwrap_or_else(|| raw.result_type.as_deref() == Some("completed"));
         Self {
             data: raw.data,
             error,
-            successful: raw.successful,
+            result_type: raw.result_type,
+            log_id: raw.log_id,
+            successful,
         }
     }
 }
@@ -181,8 +198,9 @@ fn failure(status: u16, detail: &str) -> ApiError {
     ApiError::upstream(status, message).with_code(code)
 }
 
-async fn call<T: DeserializeOwned>(
+async fn call_base<T: DeserializeOwned>(
     state: &ServerState,
+    base: &str,
     method: Method,
     path: &str,
     query: &[(&str, String)],
@@ -191,7 +209,7 @@ async fn call<T: DeserializeOwned>(
 ) -> ApiResult<T> {
     let mut request = state
         .http
-        .request(method, format!("{}{path}", config::COMPOSIO_API_BASE))
+        .request(method, format!("{base}{path}"))
         .header("x-api-key", &state.config.composio.api_key)
         .query(query)
         .timeout(Duration::from_secs(timeout_secs));
@@ -211,6 +229,26 @@ async fn call<T: DeserializeOwned>(
         .json()
         .await
         .map_err(|error| ApiError::unreachable(SERVICE, error))
+}
+
+async fn call<T: DeserializeOwned>(
+    state: &ServerState,
+    method: Method,
+    path: &str,
+    query: &[(&str, String)],
+    body: Option<Value>,
+    timeout_secs: u64,
+) -> ApiResult<T> {
+    call_base(
+        state,
+        config::COMPOSIO_API_BASE,
+        method,
+        path,
+        query,
+        body,
+        timeout_secs,
+    )
+    .await
 }
 
 async fn auth_config_map(state: &ServerState) -> ApiResult<Arc<HashMap<String, String>>> {
@@ -270,15 +308,11 @@ async fn ensure_auth_config_id(state: &ServerState, toolkit: &str) -> ApiResult<
     Ok(created.auth_config.id)
 }
 
-fn is_supported_slug(catalog: &[ConnectorCatalogEntry], slug: &str) -> bool {
-    slug.chars()
-        .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
-        && slug.split_once('_').is_some_and(|(prefix, rest)| {
-            !rest.is_empty()
-                && catalog
-                    .iter()
-                    .any(|entry| entry.id.eq_ignore_ascii_case(prefix))
-        })
+fn is_safe_identifier(value: &str) -> bool {
+    !value.is_empty()
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
 }
 
 fn extract_category(wire: &ToolkitWire) -> String {
@@ -535,99 +569,139 @@ pub async fn disconnect(
     Ok(Json(OkResponse { ok: true }))
 }
 
-#[derive(Deserialize)]
-pub struct ToolsQuery {
-    #[serde(default)]
-    toolkit: Option<String>,
-}
-
-async fn fetch_toolkit_tools(state: &ServerState, toolkit: &str) -> ApiResult<Vec<ConnectorToolDto>> {
-    let catalog = catalog_entries(state).await?;
-    let key = toolkit.trim().to_ascii_lowercase();
-    if !catalog.iter().any(|entry| entry.id == key) {
-        return Err(ApiError::bad_request("Unknown connector").with_code("UNKNOWN_CONNECTOR"));
-    }
-    let page: Page<RawTool> = call(
-        state,
-        Method::GET,
-        "/tools",
-        &[
-            ("toolkit_slug", key),
-            ("important", "true".to_string()),
-            ("toolkit_versions", "latest".to_string()),
-            ("limit", PAGE_LIMIT.to_string()),
-        ],
-        None,
-        TOOLS_TIMEOUT_SECS,
-    )
-    .await?;
-    Ok(page.items.into_iter().map(Into::into).collect())
-}
-
-#[utoipa::path(
-    get,
-    path = "/composio/tools",
-    params(("toolkit" = String, Query, description = "Connector toolkit slug")),
-    responses((status = 200, body = ConnectorToolsResponse))
-)]
-pub async fn tools(
-    State(state): State<ServerState>,
-    ApiQuery(query): ApiQuery<ToolsQuery>,
-) -> ApiResult<Json<ConnectorToolsResponse>> {
-    let toolkit = query
-        .toolkit
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| {
-            ApiError::bad_request("toolkit query parameter is required").with_code("BAD_QUERY")
-        })?;
-    let items = fetch_toolkit_tools(&state, toolkit).await?;
-    Ok(Json(ConnectorToolsResponse { tools: items }))
-}
-
-async fn execute_tool(
+async fn create_tool_router_session(
     state: &ServerState,
     user_id: &str,
-    slug: &str,
-    version: &str,
-    arguments: Value,
-) -> ApiResult<ConnectorExecuteResponse> {
-    let catalog = catalog_entries(state).await?;
-    if !is_supported_slug(&catalog, slug) {
-        return Err(ApiError::bad_request("Unsupported tool").with_code("BAD_SLUG"));
-    }
-    if version.is_empty() {
-        return Err(ApiError::bad_request("version is required").with_code("BAD_VERSION"));
-    }
-    let result: RawExecuteResult = call(
+    platform: Option<&str>,
+) -> ApiResult<ToolRouterSessionResponse> {
+    let callback_url =
+        callback_url_for_platform(&state.config.composio.callback_url, platform);
+    let created: RawSessionCreate = call_base(
         state,
+        config::COMPOSIO_V31_API_BASE,
         Method::POST,
-        &format!("/tools/execute/{slug}"),
+        "/tool_router/session",
         &[],
         Some(json!({
             "user_id": user_id,
-            "version": version,
+            "manage_connections": {
+                "enabled": true,
+                "callback_url": callback_url,
+                "enable_connection_removal": true,
+            },
+            "sandbox": {
+                "enable": false,
+            },
+            "proxy_execute": {
+                "enable": false,
+            },
+        })),
+        SESSION_TIMEOUT_SECS,
+    )
+    .await?;
+    if !is_safe_identifier(&created.session_id) {
+        return Err(ApiError::bad_gateway(
+            "The connector service returned an invalid session identifier.",
+        ));
+    }
+    let mut tools = Vec::new();
+    let mut cursor: Option<String> = None;
+    for _ in 0..MAX_SESSION_TOOL_PAGES {
+        let mut query = vec![("limit", PAGE_LIMIT.to_string())];
+        if let Some(next) = cursor.take() {
+            query.push(("cursor", next));
+        }
+        let page: Page<RawSessionTool> = call_base(
+            state,
+            config::COMPOSIO_V31_API_BASE,
+            Method::GET,
+            &format!("/tool_router/session/{}/tools", created.session_id),
+            &query,
+            None,
+            SESSION_TIMEOUT_SECS,
+        )
+        .await?;
+        tools.extend(page.items.into_iter().map(Into::into));
+        match page.next_cursor.filter(|c| !c.trim().is_empty()) {
+            Some(next) => cursor = Some(next),
+            None => break,
+        }
+    }
+    Ok(ToolRouterSessionResponse {
+        session_id: created.session_id,
+        tools,
+    })
+}
+
+#[utoipa::path(
+    post,
+    path = "/composio/session",
+    request_body = ToolRouterSessionRequest,
+    responses((status = 200, body = ToolRouterSessionResponse))
+)]
+pub async fn create_session(
+    State(state): State<ServerState>,
+    Extension(user): Extension<VerifiedUser>,
+    ApiJson(request): ApiJson<ToolRouterSessionRequest>,
+) -> ApiResult<Json<ToolRouterSessionResponse>> {
+    let session =
+        create_tool_router_session(&state, &user.id, request.platform.as_deref()).await?;
+    Ok(Json(session))
+}
+
+async fn execute_tool_router_tool(
+    state: &ServerState,
+    user_id: &str,
+    session_id: &str,
+    tool_slug: &str,
+    arguments: Value,
+) -> ApiResult<ToolRouterExecuteResponse> {
+    if !is_safe_identifier(session_id) {
+        return Err(ApiError::bad_request("Invalid session id").with_code("BAD_SESSION"));
+    }
+    if !is_safe_identifier(tool_slug) {
+        return Err(ApiError::bad_request("Invalid tool slug").with_code("BAD_SLUG"));
+    }
+    let result: RawSessionExecuteResult = call_base(
+        state,
+        config::COMPOSIO_V31_API_BASE,
+        Method::POST,
+        &format!("/tool_router/session/{session_id}/execute"),
+        &[],
+        Some(json!({
+            "tool_slug": tool_slug,
             "arguments": arguments,
         })),
         EXECUTE_TIMEOUT_SECS,
     )
     .await?;
+    if tool_slug == "COMPOSIO_MANAGE_CONNECTIONS" {
+        state.connector_accounts_cache.invalidate(user_id).await;
+    }
     Ok(result.into())
 }
 
 #[utoipa::path(
     post,
-    path = "/composio/execute",
-    request_body = ConnectorExecuteRequest,
-    responses((status = 200, body = ConnectorExecuteResponse))
+    path = "/composio/session/{id}/execute",
+    params(("id" = String, Path, description = "Tool Router session ID")),
+    request_body = ToolRouterExecuteRequest,
+    responses((status = 200, body = ToolRouterExecuteResponse))
 )]
-pub async fn execute(
+pub async fn execute_session_tool(
     State(state): State<ServerState>,
     Extension(user): Extension<VerifiedUser>,
-    ApiJson(request): ApiJson<ConnectorExecuteRequest>,
-) -> ApiResult<Json<ConnectorExecuteResponse>> {
-    let res = execute_tool(&state, &user.id, &request.slug, &request.version, Value::Object(request.arguments)).await?;
+    ApiPath(session_id): ApiPath<String>,
+    ApiJson(request): ApiJson<ToolRouterExecuteRequest>,
+) -> ApiResult<Json<ToolRouterExecuteResponse>> {
+    let res = execute_tool_router_tool(
+        &state,
+        &user.id,
+        &session_id,
+        &request.tool_slug,
+        Value::Object(request.arguments),
+    )
+    .await?;
     Ok(Json(res))
 }
 
@@ -679,19 +753,19 @@ impl ComposioTransport for InProcessComposioTransport {
         })
     }
 
-    async fn toolkit_tools(&self, toolkit: &str) -> Result<Vec<ToolWire>, ComposioError> {
-        fetch_toolkit_tools(&self.state, toolkit)
+    async fn create_session(&self, platform: Option<&str>) -> Result<SessionWire, ComposioError> {
+        create_tool_router_session(&self.state, &self.user_id, platform)
             .await
             .map_err(map_api_err)
     }
 
-    async fn execute(
+    async fn execute_session_tool(
         &self,
-        slug: &str,
-        version: &str,
+        session_id: &str,
+        tool_slug: &str,
         arguments: Value,
     ) -> Result<ExecuteWire, ComposioError> {
-        execute_tool(&self.state, &self.user_id, slug, version, arguments)
+        execute_tool_router_tool(&self.state, &self.user_id, session_id, tool_slug, arguments)
             .await
             .map_err(map_api_err)
     }

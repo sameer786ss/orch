@@ -1,7 +1,8 @@
 use async_trait::async_trait;
 pub use orch_protocol::models::{
     ConnectorAccountDto as AccountWire, ConnectorCatalogEntry,
-    ConnectorExecuteResponse as ExecuteWire, ConnectorToolDto as ToolWire,
+    ToolRouterExecuteResponse as ExecuteWire, ToolRouterSessionResponse as SessionWire,
+    ToolRouterToolDto as ToolWire,
 };
 use serde_json::Value;
 use crate::error::AppError;
@@ -37,6 +38,11 @@ pub trait ComposioTransport: Send + Sync {
     async fn accounts(&self) -> Result<Vec<AccountWire>, ComposioError>;
     async fn connect(&self, toolkit: &str) -> Result<String, ComposioError>;
     async fn disconnect(&self, account_id: &str) -> Result<(), ComposioError>;
-    async fn toolkit_tools(&self, toolkit: &str) -> Result<Vec<ToolWire>, ComposioError>;
-    async fn execute(&self, slug: &str, version: &str, arguments: Value) -> Result<ExecuteWire, ComposioError>;
+    async fn create_session(&self, platform: Option<&str>) -> Result<SessionWire, ComposioError>;
+    async fn execute_session_tool(
+        &self,
+        session_id: &str,
+        tool_slug: &str,
+        arguments: Value,
+    ) -> Result<ExecuteWire, ComposioError>;
 }

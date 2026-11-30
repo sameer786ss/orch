@@ -476,15 +476,13 @@ private fun ToolTarget(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         modifier = modifier
     ) {
-        if (display.connector != null) {
-            if (connectorIconUrl != null) {
-                AsyncImage(
-                    model = connectorIconUrl,
-                    contentDescription = null,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
+        if (connectorIconUrl != null) {
+            AsyncImage(
+                model = connectorIconUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.size(16.dp)
+            )
         } else {
             Icon(
                 imageVector = display.icon.vector(),

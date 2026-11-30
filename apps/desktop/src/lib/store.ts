@@ -155,7 +155,6 @@ function dispatchSessionPatch(
 }
 
 interface ChatState {
-  connectorSelections: Record<string, string[]>;
   sessions: SessionSummary[];
   sessionsNextCursor: string | null;
   loadingMoreSessions: boolean;
@@ -193,8 +192,6 @@ interface ChatActions {
   handleCloudEvent: (event: Extract<UserEvent, { type: "sessionChanged" | "sessionDeleted" }>) => void;
   handleResyncRequired: () => Promise<void>;
   cancel: () => void;
-  toggleConnector: (id: string) => void;
-  pruneConnectors: (connectedIds: string[]) => void;
   setSelectedModel: (id: string) => void;
   setThinkingEffort: (effort: string) => void;
   refreshSessions: () => Promise<void>;
@@ -204,14 +201,7 @@ interface ChatActions {
 
 type ChatStore = ChatState & ChatActions;
 
-const NO_CONNECTORS: string[] = [];
-
-export function selectActiveConnectors(state: ChatState): string[] {
-  return state.connectorSelections[state.currentSessionId] ?? NO_CONNECTORS;
-}
-
 const INITIAL_STATE: ChatState = {
-  connectorSelections: {},
   sessions: [],
   sessionsNextCursor: null,
   loadingMoreSessions: false,
@@ -475,7 +465,6 @@ export const useChatStore = create(
       if (isCurrent) void api.resetSession().catch(() => undefined);
       set((s) => {
         s.sessions = s.sessions.filter((sess) => sess.id !== id);
-        delete s.connectorSelections[id];
         if (s.currentSessionId === id) {
           showSession(s, newId(), ZERO_USAGE);
           s.streaming = false;
@@ -485,7 +474,7 @@ export const useChatStore = create(
     },
 
     send: async (prompt, attachments) => {
-      const { streaming, currentSessionId, selectedModel, connectorSelections } = get();
+      const { streaming, currentSessionId, selectedModel } = get();
       const text = prompt.trim();
       if (streaming) return false;
       if (!text && attachments.length === 0) return false;
@@ -509,7 +498,6 @@ export const useChatStore = create(
           selectedModel.id,
           text,
           attachments,
-          connectorSelections[sessionId] ?? [],
           get().thinkingEffort,
           (patch) => {
             received = true;
@@ -571,7 +559,6 @@ export const useChatStore = create(
         if (get().currentSessionId === event.sessionId) void api.resetSession().catch(() => undefined);
         set((s) => {
           s.sessions = s.sessions.filter((sess) => sess.id !== event.sessionId);
-          delete s.connectorSelections[event.sessionId];
           if (s.currentSessionId === event.sessionId) {
             showSession(s, newId(), ZERO_USAGE);
             s.streaming = false;
@@ -604,25 +591,6 @@ export const useChatStore = create(
       } catch {
         return;
       }
-    },
-
-    toggleConnector: (id) => {
-      set((s) => {
-        const current = s.connectorSelections[s.currentSessionId] ?? [];
-        const next = current.includes(id) ? current.filter((entry) => entry !== id) : [...current, id];
-        if (next.length === 0) delete s.connectorSelections[s.currentSessionId];
-        else s.connectorSelections[s.currentSessionId] = next;
-      });
-    },
-
-    pruneConnectors: (connectedIds) => {
-      set((s) => {
-        for (const [sessionId, selected] of Object.entries(s.connectorSelections)) {
-          const kept = selected.filter((id) => connectedIds.includes(id));
-          if (kept.length === 0) delete s.connectorSelections[sessionId];
-          else if (kept.length !== selected.length) s.connectorSelections[sessionId] = kept;
-        }
-      });
     },
 
     cancel: () => {

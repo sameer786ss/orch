@@ -5,16 +5,14 @@ import StarterKit from "@tiptap/starter-kit";
 import Placeholder from "@tiptap/extension-placeholder";
 import { getBasename } from "../../lib/utils";
 import { useChatStore } from "../../lib/store";
-import { useConnectorsStore } from "../../lib/connectors";
 import { useGithubStore } from "../../lib/github";
 import { useWorkspaceStore } from "../../lib/workspace";
 import { Attachment } from "../common/Attachment";
 import { Button, IconButton } from "../ui/Button";
-import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "../ui/Menu";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/Menu";
 import { Tooltip } from "../ui/Tooltip";
 import { useArtifactsStore } from "../../lib/artifacts";
 import { ProjectMenu } from "../projects/ProjectMenu";
-import { ConnectorsMenu } from "./ConnectorsMenu";
 import { ContextRing } from "./ContextRing";
 import { FileMention, extractPromptFromDoc } from "./MentionNode";
 import { ModelMenu } from "./ModelMenu";
@@ -34,7 +32,6 @@ export function Composer({ home }: { home: boolean }) {
   const selectedModel = useChatStore((s) => s.selectedModel);
   const newChat = useChatStore((s) => s.newChat);
   const usage = useChatStore((s) => s.sessionTokens);
-  const refreshConnectors = useConnectorsStore((s) => s.refresh);
   const connectGithub = useGithubStore((s) => s.connect);
   const githubConnecting = useGithubStore((s) => s.connecting);
   const current = useWorkspaceStore((s) => s.current);
@@ -218,8 +215,8 @@ export function Composer({ home }: { home: boolean }) {
         <EditorContent editor={editor} />
 
         <div className="composer-row">
-          <Menu onOpenChange={(open) => open && void refreshConnectors()}>
-            <Tooltip content="Add files, images, or connectors">
+          <Menu>
+            <Tooltip content="Add files or images">
               <MenuTrigger asChild>
                 <Button icon aria-label="Add attachment">
                   <LuPlus />
@@ -235,8 +232,6 @@ export function Composer({ home }: { home: boolean }) {
                 <LuFileText />
                 <span className="row-label">File</span>
               </MenuItem>
-              <MenuSeparator />
-              <ConnectorsMenu />
             </MenuContent>
           </Menu>
 

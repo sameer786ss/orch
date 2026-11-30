@@ -186,7 +186,7 @@ export function Integrations() {
         {visible.length === 0 && <p className="empty">No integrations in this category</p>}
       </div>
       <div className="foot integrations-foot">
-        Connect your accounts, then pick which apps the agent can use in each conversation from the + menu.
+        Connected accounts are available automatically in every conversation, and the agent can prompt you to connect new apps anytime.
       </div>
     </>
   );

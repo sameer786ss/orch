@@ -8,8 +8,7 @@ use jsonwebtoken::DecodingKey;
 use moka::future::Cache;
 use orch_protocol::models::{CloudFileEntry, GithubRepoDto};
 use orchharness::connectors::{
-    new_accounts_cache, new_catalog_cache, new_spec_cache, ConnectorAccountsCache,
-    ConnectorCatalogCache, ConnectorSpecCache,
+    new_accounts_cache, new_catalog_cache, ConnectorAccountsCache, ConnectorCatalogCache,
 };
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
@@ -37,7 +36,6 @@ pub struct ServerState {
     pub auth_key_refresh_lock: Arc<Mutex<()>>,
     pub budget_cache: Cache<String, BudgetStatus>,
     pub budget_epoch: Arc<DashMap<String, u64>>,
-    pub connector_specs_cache: ConnectorSpecCache,
     pub connector_catalog_cache: ConnectorCatalogCache,
     pub connector_accounts_cache: ConnectorAccountsCache,
     pub connector_auth_configs_cache: Cache<(), Arc<HashMap<String, String>>>,
@@ -73,7 +71,6 @@ impl ServerState {
         spawn_deletion_sweeper(db.clone(), storage.clone(), shutdown.clone());
 
         let vertex_pool = VertexTokenPool::new(&config.antigravity, http.clone());
-        let connector_specs_cache = new_spec_cache();
         let connector_catalog_cache = new_catalog_cache();
         let connector_accounts_cache = new_accounts_cache();
         let connector_auth_configs_cache = Cache::builder()
@@ -116,7 +113,6 @@ impl ServerState {
                 .max_capacity(config::AUTH_CACHE_CAPACITY)
                 .build(),
             budget_epoch: Arc::new(DashMap::new()),
-            connector_specs_cache,
             connector_catalog_cache,
             connector_accounts_cache,
             connector_auth_configs_cache,

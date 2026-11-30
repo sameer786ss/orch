@@ -558,28 +558,23 @@ async fn launch_supervised(
         heartbeat
     );
 
-    let prepared_connectors = if request.active_connectors.is_empty() {
-        None
-    } else {
-        let transport = Arc::new(InProcessComposioTransport {
-            state: state.clone(),
-            user_id: user.id.clone(),
-        });
-        let manager = ConnectorManager::new_with_shared_caches(
-            transport,
-            user.id.clone(),
-            state.connector_specs_cache.clone(),
-            state.connector_catalog_cache.clone(),
-            state.connector_accounts_cache.clone(),
-        );
-        Some(try_with_hb!(
-            manager
-                .prepare(&request.active_connectors)
-                .await
-                .map_err(|e| ApiError::bad_request(e.to_string())),
-            heartbeat
-        ))
-    };
+    let transport = Arc::new(InProcessComposioTransport {
+        state: state.clone(),
+        user_id: user.id.clone(),
+    });
+    let manager = ConnectorManager::new_with_shared_caches(
+        transport,
+        user.id.clone(),
+        state.connector_catalog_cache.clone(),
+        state.connector_accounts_cache.clone(),
+    );
+    let connector_tools = try_with_hb!(
+        manager
+            .prepare_session(request.platform.as_deref())
+            .await
+            .map_err(|e| ApiError::bad_gateway(e.to_string())),
+        heartbeat
+    );
 
     let store: Arc<dyn SessionStore> = Arc::new(CloudSessionStore::new(
         state.db.clone(),
@@ -629,11 +624,6 @@ async fn launch_supervised(
         .inspect_environment(&lease.conn, &workspace.repo_dir)
         .await;
 
-    let (connectors, connector_tools) = match prepared_connectors {
-        Some(c) => (c.connectors, c.tools),
-        None => (Vec::new(), Vec::new()),
-    };
-
     let client = build_client_with_http(
         "https://v1internal.local",
         V1InternalHttp {
@@ -657,7 +647,6 @@ async fn launch_supervised(
         tools: &tools_ctx,
         workspace: Some(&workspace.repo_dir),
         environment_note: Some(&env_note),
-        connectors,
         connector_tools,
         thinking_effort,
         skills,
