@@ -131,14 +131,6 @@ async fn list_tree(
         .filter(|s| !s.is_empty())
         .unwrap_or(".");
     let target = resolve_cloud_path(cloud_ws, requested)?;
-    let stat = lease
-        .manager
-        .stat(&lease.conn, &target)
-        .await?
-        .ok_or_else(|| ApiError::not_found(format!("not found: {requested}")))?;
-    if !stat.is_dir {
-        return Err(ApiError::bad_request(format!("not a folder: {requested}")));
-    }
     let raw_entries = lease.manager.list_dir(&lease.conn, &target, 1).await?;
     let mut entries: Vec<CloudTreeEntry> = Vec::new();
     let mut truncated = false;
@@ -195,7 +187,8 @@ async fn read_text(
     cloud_ws: &CloudWorkspace,
     path: &str,
 ) -> ApiResult<CloudFileContent> {
-    let (abs, rel, _stat) = require_file_stat(lease, cloud_ws, path).await?;
+    let abs = resolve_cloud_path(cloud_ws, path)?;
+    let rel = display_relative_str(&cloud_ws.repo_dir, &abs);
     let (mut bytes, truncated) = lease
         .manager
         .read_bytes_prefix(&lease.conn, &abs, config::MAX_TEXT_PREVIEW_BYTES)

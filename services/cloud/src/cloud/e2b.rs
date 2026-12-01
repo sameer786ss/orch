@@ -353,6 +353,7 @@ struct ManagedSandbox {
     conn: Option<SandboxConn>,
     user_id: String,
     repo_ready: bool,
+    env_note: String,
     git_auth_token: String,
     active_leases: usize,
     idle_pause_task: Option<JoinHandle<()>>,
@@ -383,6 +384,7 @@ impl Drop for LeaseInner {
 pub struct SandboxLease {
     pub manager: SandboxManager,
     pub conn: SandboxConn,
+    pub env_note: String,
     _inner: Arc<LeaseInner>,
 }
 
@@ -443,18 +445,16 @@ impl SandboxManager {
         workspace: &CloudWorkspace,
     ) -> ApiResult<SandboxLease> {
         let doc_id = workspace_doc_id(user_id, &workspace.uri);
-        let mut record = self
-            .db
-            .get_workspace(&doc_id)
-            .await?
+        let (workspace_opt, account_opt) = tokio::try_join!(
+            self.db.get_workspace(&doc_id),
+            self.db.get_github_account(user_id),
+        )?;
+        let mut record = workspace_opt
             .filter(|rec| rec.user_id == user_id)
             .ok_or_else(|| {
                 ApiError::not_found("Project not found. Open or create a GitHub project first.")
             })?;
-        let account = self
-            .db
-            .get_github_account(user_id)
-            .await?
+        let account = account_opt
             .filter(|acc| acc.user_id == user_id)
             .ok_or_else(|| {
                 ApiError::forbidden(
@@ -493,16 +493,7 @@ impl SandboxManager {
             handle.abort();
         }
 
-        let mut conn = None;
-        if let Some(existing) = &guard.conn {
-            if self.health(existing).await {
-                conn = Some(existing.clone());
-            } else {
-                guard.conn = None;
-                guard.repo_ready = false;
-                guard.git_auth_token.clear();
-            }
-        }
+        let mut conn = guard.conn.clone();
 
         if conn.is_none() && !record.sandbox_id.is_empty() {
             if let Some(resumed) = self.connect_sandbox(&record.sandbox_id).await? {
@@ -525,6 +516,7 @@ impl SandboxManager {
                 .await
                 .map_err(ApiError::internal)?;
             guard.repo_ready = false;
+            guard.env_note.clear();
             guard.git_auth_token.clear();
             conn = Some(created);
         }
@@ -540,8 +532,8 @@ impl SandboxManager {
                 .await?;
             guard.git_auth_token = token;
         }
-        if !guard.repo_ready {
-            self.ensure_repo_cloned(&conn, workspace).await?;
+        if !guard.repo_ready || guard.env_note.is_empty() {
+            guard.env_note = self.ensure_repo_cloned(&conn, workspace).await?;
             guard.repo_ready = true;
             self.file_index_cache.invalidate(&doc_id).await;
         }
@@ -549,10 +541,12 @@ impl SandboxManager {
         guard.conn = Some(conn.clone());
         guard.user_id = user_id.to_string();
         guard.active_leases += 1;
+        let env_note = guard.env_note.clone();
 
         Ok(SandboxLease {
             manager: self.clone(),
             conn,
+            env_note,
             _inner: Arc::new(LeaseInner {
                 manager: self.clone(),
                 doc_id,
@@ -601,6 +595,7 @@ impl SandboxManager {
                 active_sandbox_id = conn.sandbox_id;
             }
             guard.repo_ready = false;
+            guard.env_note.clear();
             guard.git_auth_token.clear();
         }
         self.file_index_cache.invalidate(doc_id).await;
@@ -647,6 +642,7 @@ impl SandboxManager {
                     }
                     guard.conn = None;
                     guard.repo_ready = false;
+                    guard.env_note.clear();
                     guard.git_auth_token.clear();
                     guard.idle_pause_task = None;
                     remove_slot = Arc::strong_count(&slot) == 2;
@@ -671,6 +667,7 @@ impl SandboxManager {
             }
             if let Some(conn) = guard.conn.take() {
                 guard.repo_ready = false;
+                guard.env_note.clear();
                 guard.git_auth_token.clear();
                 conns.push(conn);
             }
@@ -696,15 +693,11 @@ impl SandboxManager {
         git_name: &str,
         git_email: &str,
     ) -> ApiResult<()> {
-        let helper_script = "#!/bin/sh\necho username=x-access-token\nprintf 'password='\ncat /home/user/.orch-git-token\nprintf '\\n'\n";
-        self.write_bytes(conn, "/home/user/.orch-git-token", token.as_bytes())
-            .await?;
-        self.write_bytes(conn, "/home/user/.orch-git-cred", helper_script.as_bytes())
-            .await?;
         let mut envs = HashMap::new();
+        envs.insert("GIT_TOKEN".to_string(), token.to_string());
         envs.insert("GIT_AUTHOR_NAME".to_string(), git_name.to_string());
         envs.insert("GIT_AUTHOR_EMAIL".to_string(), git_email.to_string());
-        let script = r#"chmod 600 /home/user/.orch-git-token && chmod 700 /home/user/.orch-git-cred && git config --global credential.https://github.com.helper /home/user/.orch-git-cred && git config --global user.name "$GIT_AUTHOR_NAME" && ([ -z "$GIT_AUTHOR_EMAIL" ] || git config --global user.email "$GIT_AUTHOR_EMAIL")"#;
+        let script = r#"umask 077 && printf '%s' "$GIT_TOKEN" > /home/user/.orch-git-token && printf '#!/bin/sh\necho username=x-access-token\nprintf '\''password='\''\ncat /home/user/.orch-git-token\nprintf '\''\n'\''\n' > /home/user/.orch-git-cred && chmod 600 /home/user/.orch-git-token && chmod 700 /home/user/.orch-git-cred && git config --global credential.https://github.com.helper /home/user/.orch-git-cred && git config --global user.name "$GIT_AUTHOR_NAME" && ([ -z "$GIT_AUTHOR_EMAIL" ] || git config --global user.email "$GIT_AUTHOR_EMAIL")"#;
         let (code, _out, err) = self
             .run_oneshot(conn, "/bin/bash", &["-c", script], None, Some(envs), 30)
             .await?;
@@ -721,20 +714,15 @@ impl SandboxManager {
         &self,
         conn: &SandboxConn,
         workspace: &CloudWorkspace,
-    ) -> ApiResult<()> {
-        let git_dir = format!("{}/.git", workspace.repo_dir);
-        if self.stat(conn, &git_dir).await?.is_some() {
-            let _ = self.make_dir(conn, config::UPLOAD_DIR).await;
-            return Ok(());
-        }
+    ) -> ApiResult<String> {
         let mut envs = HashMap::new();
         envs.insert("REPO_URL".to_string(), workspace.repo_url.clone());
         envs.insert("REPO_DIR".to_string(), workspace.repo_dir.clone());
         envs.insert("WS_ROOT".to_string(), config::WORKSPACE_ROOT.to_string());
         envs.insert("UPLOAD_DIR".to_string(), config::UPLOAD_DIR.to_string());
         envs.insert("GIT_TERMINAL_PROMPT".to_string(), "0".to_string());
-        let script = r#"mkdir -p "$WS_ROOT" "$UPLOAD_DIR" && git clone --depth 1 "$REPO_URL" "$REPO_DIR""#;
-        let (code, _out, err) = self
+        let script = r#"mkdir -p "$WS_ROOT" "$UPLOAD_DIR" && if [ ! -d "$REPO_DIR/.git" ]; then git clone --depth 1 "$REPO_URL" "$REPO_DIR"; fi && cd "$REPO_DIR" && echo "Branch: $(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)" && ls -1A --group-directories-first | head -n 40"#;
+        let (code, out, err) = self
             .run_oneshot(conn, "/bin/bash", &["-c", script], None, Some(envs), 120)
             .await?;
         if code != 0 {
@@ -745,27 +733,18 @@ impl SandboxManager {
                 format!("Failed to clone repository {}: {detail}", workspace.repo_url)
             }));
         }
-        Ok(())
-    }
-
-    pub async fn inspect_environment(&self, conn: &SandboxConn, repo_dir: &str) -> String {
-        let mut envs = HashMap::new();
-        envs.insert("REPO_DIR".to_string(), repo_dir.to_string());
-        let script = r#"cd "$REPO_DIR" 2>/dev/null || exit 0; echo "Branch: $(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)"; ls -1A --group-directories-first | head -n 40"#;
-        match self
-            .run_oneshot(conn, "/bin/bash", &["-c", script], Some(repo_dir), Some(envs), 10)
-            .await
-        {
-            Ok((0, out, _)) if !out.trim().is_empty() => format!(
-                "Sandbox Environment (Linux / E2B)\nUploads directory: {}\n{}",
-                config::UPLOAD_DIR,
-                out.trim()
-            ),
-            _ => format!(
+        let trimmed = out.trim();
+        Ok(if trimmed.is_empty() {
+            format!(
                 "Sandbox Environment (Linux / E2B)\nUploads directory: {}",
                 config::UPLOAD_DIR
-            ),
-        }
+            )
+        } else {
+            format!(
+                "Sandbox Environment (Linux / E2B)\nUploads directory: {}\n{trimmed}",
+                config::UPLOAD_DIR
+            )
+        })
     }
 
     async fn create_sandbox(&self, user_id: &str, workspace_uri: &str) -> ApiResult<SandboxConn> {
@@ -934,16 +913,6 @@ impl SandboxManager {
         req
     }
 
-    pub async fn health(&self, conn: &SandboxConn) -> bool {
-        matches!(
-            self.envd_request(&self.http, Method::GET, conn, "/health")
-                .timeout(Duration::from_secs(5))
-                .send()
-                .await,
-            Ok(resp) if resp.status().is_success()
-        )
-    }
-
     async fn rpc_unary(&self, conn: &SandboxConn, procedure: &str, body: Value) -> ApiResult<Value> {
         let resp = self
             .envd_request(&self.http, Method::POST, conn, procedure)
@@ -1022,37 +991,6 @@ impl SandboxManager {
             .unwrap_or_default())
     }
 
-    pub async fn make_dir(&self, conn: &SandboxConn, path: &str) -> ApiResult<()> {
-        let resp = self
-            .envd_request(
-                &self.http,
-                Method::POST,
-                conn,
-                "/filesystem.Filesystem/MakeDir",
-            )
-            .header("Connect-Protocol-Version", "1")
-            .json(&json!({ "path": path }))
-            .timeout(Duration::from_secs(config::E2B_REQUEST_TIMEOUT_SECS))
-            .send()
-            .await
-            .map_err(|e| ApiError::unreachable(E2B_SERVICE, e))?;
-        let status = resp.status();
-        if status.is_success() {
-            return Ok(());
-        }
-        let text = resp.text().await.unwrap_or_default();
-        if let Ok(val) = serde_json::from_str::<Value>(&text) {
-            if val.get("code").and_then(Value::as_str) == Some("already_exists") {
-                return Ok(());
-            }
-        }
-        Err(ApiError::upstream_failure(
-            E2B_SERVICE,
-            status.as_u16(),
-            &text,
-        ))
-    }
-
     pub async fn read_bytes_stream(
         &self,
         conn: &SandboxConn,
@@ -1128,11 +1066,6 @@ impl SandboxManager {
     }
 
     pub async fn write_bytes(&self, conn: &SandboxConn, path: &str, bytes: &[u8]) -> ApiResult<()> {
-        if let Some((parent, _)) = path.rsplit_once('/') {
-            if !parent.is_empty() {
-                self.make_dir(conn, parent).await?;
-            }
-        }
         let filename = path.rsplit('/').next().unwrap_or("file").to_string();
         let form = Form::new().part("file", Part::bytes(bytes.to_vec()).file_name(filename));
         let resp = self
@@ -1428,18 +1361,6 @@ impl WorkspaceOps for CloudWorkspaceOps {
     }
 
     async fn list_dir(&self, abs_dir: &str) -> AppResult<Vec<String>> {
-        let Some(st) = self
-            .lease
-            .manager
-            .stat(&self.lease.conn, abs_dir)
-            .await
-            .map_err(map_api_err)?
-        else {
-            return Err(AppError::other(format!("path file://{abs_dir} does not exist")));
-        };
-        if !st.is_dir {
-            return Err(AppError::other(format!("path file://{abs_dir} is not a directory")));
-        }
         let mut entries = self
             .lease
             .manager
@@ -1560,10 +1481,6 @@ impl WorkspaceOps for CloudWorkspaceOps {
         timeout_secs: u64,
         run_id: &str,
     ) -> AppResult<CommandResult> {
-        let st = self.stat(cwd).await?;
-        if !st.is_dir {
-            return Err(AppError::other(format!("cwd is not a directory: {cwd}")));
-        }
         let (task_id, done) = self.cmd_mgr.spawn_task(
             self.lease.clone(),
             command,

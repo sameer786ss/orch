@@ -36,7 +36,6 @@ impl Database {
             .acquire_timeout(Duration::from_secs(config::DB_ACQUIRE_TIMEOUT_SECS))
             .idle_timeout(Some(Duration::from_secs(300)))
             .max_lifetime(Some(Duration::from_secs(1800)))
-            .test_before_acquire(true)
             .connect_with(connect_opts)
             .await
             .expect("failed to connect to PostgreSQL database");

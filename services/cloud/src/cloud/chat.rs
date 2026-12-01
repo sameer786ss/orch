@@ -507,75 +507,12 @@ async fn launch_supervised(
         };
     }
 
-    let lease = Arc::new(try_with_hb!(
-        state.sandbox_manager.acquire(&user.id, workspace).await,
-        heartbeat
-    ));
-    let (attachment_refs, extra_notes) = try_with_hb!(
-        stage_blob_attachments(state, &user.id, &lease, &run.run_id, &request.attachments).await,
-        heartbeat
-    );
-    request.attachments.clear();
-
     let ws_doc_id = workspace_doc_id(&user.id, &workspace.uri);
-    let ops: Arc<dyn WorkspaceOps> = Arc::new(CloudWorkspaceOps {
-        lease: lease.clone(),
-        repo_dir: workspace.repo_dir.clone(),
-        cmd_mgr: state.sandbox_manager.cmd_mgr.clone(),
+    let event_sink: Arc<dyn EventSink> = Arc::new(CloudEventSink {
+        run: run.clone(),
         file_index_cache: state.file_index_cache.clone(),
         workspace_doc_id: ws_doc_id.clone(),
     });
-
-    let effective_prompt = if extra_notes.is_empty() {
-        request.prompt.clone()
-    } else if request.prompt.trim().is_empty() {
-        extra_notes
-            .iter()
-            .map(|n| format!("[{n}]"))
-            .collect::<Vec<_>>()
-            .join("\n")
-    } else {
-        format!(
-            "{}\n\n{}",
-            request.prompt,
-            extra_notes
-                .iter()
-                .map(|n| format!("[{n}]"))
-                .collect::<Vec<_>>()
-                .join("\n")
-        )
-    };
-
-    let built = try_with_hb!(
-        build_user_message(
-            ops.as_ref(),
-            &effective_prompt,
-            &attachment_refs,
-            model.supports_images(),
-        )
-        .await
-        .map_err(ApiError::bad_request),
-        heartbeat
-    );
-
-    let transport = Arc::new(InProcessComposioTransport {
-        state: state.clone(),
-        user_id: user.id.clone(),
-    });
-    let manager = ConnectorManager::new_with_shared_caches(
-        transport,
-        user.id.clone(),
-        state.connector_catalog_cache.clone(),
-        state.connector_accounts_cache.clone(),
-    );
-    let connector_tools = try_with_hb!(
-        manager
-            .prepare_session(request.platform.as_deref())
-            .await
-            .map_err(|e| ApiError::bad_gateway(e.to_string())),
-        heartbeat
-    );
-
     let store: Arc<dyn SessionStore> = Arc::new(CloudSessionStore::new(
         state.db.clone(),
         state.storage.for_session(&request.session_id),
@@ -588,13 +525,70 @@ async fn launch_supervised(
         state: state.clone(),
         user_id: user.id.clone(),
     });
-    let event_sink: Arc<dyn EventSink> = Arc::new(CloudEventSink {
-        run: run.clone(),
-        file_index_cache: state.file_index_cache.clone(),
-        workspace_doc_id: ws_doc_id,
+    let transport = Arc::new(InProcessComposioTransport {
+        state: state.clone(),
+        user_id: user.id.clone(),
     });
+    let manager = ConnectorManager::new_with_shared_caches(
+        transport,
+        user.id.clone(),
+        state.connector_catalog_cache.clone(),
+        state.connector_accounts_cache.clone(),
+    );
 
-    let chat = try_with_hb!(
+    let attachments = std::mem::take(&mut request.attachments);
+    let prompt_str = request.prompt.clone();
+    let supports_images = model.supports_images();
+    let ws_doc_id_for_ops = ws_doc_id.clone();
+
+    let sandbox_fut = async {
+        let lease = Arc::new(state.sandbox_manager.acquire(&user.id, workspace).await?);
+        let (attachment_refs, extra_notes) =
+            stage_blob_attachments(state, &user.id, &lease, &run.run_id, &attachments).await?;
+        let ops: Arc<dyn WorkspaceOps> = Arc::new(CloudWorkspaceOps {
+            lease: lease.clone(),
+            repo_dir: workspace.repo_dir.clone(),
+            cmd_mgr: state.sandbox_manager.cmd_mgr.clone(),
+            file_index_cache: state.file_index_cache.clone(),
+            workspace_doc_id: ws_doc_id_for_ops,
+        });
+        let effective_prompt = if extra_notes.is_empty() {
+            prompt_str
+        } else if prompt_str.trim().is_empty() {
+            extra_notes
+                .iter()
+                .map(|n| format!("[{n}]"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        } else {
+            format!(
+                "{prompt_str}\n\n{}",
+                extra_notes
+                    .iter()
+                    .map(|n| format!("[{n}]"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            )
+        };
+        let built = build_user_message(
+            ops.as_ref(),
+            &effective_prompt,
+            &attachment_refs,
+            supports_images,
+        )
+        .await
+        .map_err(ApiError::bad_request)?;
+        Ok::<_, ApiError>((lease, ops, built))
+    };
+
+    let connectors_fut = async {
+        manager
+            .prepare_session(request.platform.as_deref())
+            .await
+            .map_err(|e| ApiError::bad_gateway(e.to_string()))
+    };
+
+    let chat_fut = async {
         ChatRun::begin(RunParams {
             session_id: &request.session_id,
             run_id: &run.run_id,
@@ -605,7 +599,11 @@ async fn launch_supervised(
             cancel: run.cancel.clone(),
         })
         .await
-        .map_err(|e| ApiError::internal(e.to_string())),
+        .map_err(|e| ApiError::internal(e.to_string()))
+    };
+
+    let ((lease, ops, built), connector_tools, chat) = try_with_hb!(
+        tokio::try_join!(sandbox_fut, connectors_fut, chat_fut),
         heartbeat
     );
 
@@ -618,11 +616,6 @@ async fn launch_supervised(
             request.prompt.clone(),
         );
     }
-
-    let env_note = lease
-        .manager
-        .inspect_environment(&lease.conn, &workspace.repo_dir)
-        .await;
 
     let client = build_client_with_http(
         "https://v1internal.local",
@@ -646,7 +639,7 @@ async fn launch_supervised(
         model,
         tools: &tools_ctx,
         workspace: Some(&workspace.repo_dir),
-        environment_note: Some(&env_note),
+        environment_note: Some(&lease.env_note),
         connector_tools,
         thinking_effort,
         skills,
@@ -657,21 +650,12 @@ async fn launch_supervised(
         event_sink.send(ChatEvent::notice(built.notes.join("\n")));
     }
 
-    try_with_hb!(
+    let base_seq = try_with_hb!(
         chat.persist_user_event(&built.history_event)
             .await
             .map_err(|e| ApiError::internal(e.to_string())),
         heartbeat
     );
-
-    let base_seq = state
-        .db
-        .get_session(&request.session_id)
-        .await
-        .ok()
-        .flatten()
-        .map(|r| r.last_seq())
-        .unwrap_or(record.last_seq());
     run.set_base_seq(base_seq);
 
     let title_opt = (!record.title.is_empty()).then(|| record.title.clone());

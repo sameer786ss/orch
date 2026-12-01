@@ -799,20 +799,66 @@ pub async fn start_chat(
     };
     send_patches(&on_event, initial_patches);
 
-    let ready = tokio::select! {
+    let setup_res = tokio::select! {
         biased;
         _ = cancel.cancelled() => Err("cancelled".to_string()),
-        result = preflight(&state, &model) => result,
+        res = async {
+            tokio::try_join!(
+                async {
+                    preflight(&state, &model).await.map_err(|error| {
+                        sentry::capture_message(
+                            &format!("chat preflight failed: {error}"),
+                            sentry::Level::Error,
+                        );
+                        error
+                    })
+                },
+                async {
+                    state
+                        .memory
+                        .session_owner(&session_id)
+                        .await
+                        .map_err(|e| e.to_string())
+                },
+                async {
+                    state
+                        .connector_manager
+                        .prepare_session(Some("desktop"))
+                        .await
+                        .map_err(|error| {
+                            let msg = error.to_string();
+                            sentry::capture_message(
+                                &format!("connectors prepare failed: {msg}"),
+                                sentry::Level::Error,
+                            );
+                            msg
+                        })
+                },
+                async {
+                    Ok::<bool, String>(
+                        state
+                            .memory
+                            .session_has_title(&session_id)
+                            .await
+                            .unwrap_or(false),
+                    )
+                },
+            )
+        } => res,
     };
-    let Preflight {
-        model_info,
-        client,
-        user_id,
-    } = match ready {
-        Ok(ready) => ready,
+    let (
+        Preflight {
+            model_info,
+            client,
+            user_id,
+        },
+        stored_owner,
+        connector_tools,
+        has_title,
+    ) = match setup_res {
+        Ok(tuple) => tuple,
         Err(error) => {
             abort_optimistic(&state, epoch, &on_event);
-            sentry::capture_message(&format!("chat preflight failed: {error}"), sentry::Level::Error);
             return Err(error);
         }
     };
@@ -823,13 +869,6 @@ pub async fn start_chat(
             return Err(error);
         }
     };
-    let stored_owner = match state.memory.session_owner(&session_id).await {
-        Ok(owner) => owner,
-        Err(e) => {
-            abort_optimistic(&state, epoch, &on_event);
-            return Err(e.to_string());
-        }
-    };
     if let Err(error) = ensure_owner(
         Some(stored_owner.as_deref().unwrap_or(run_owner.as_str())),
         &user_id,
@@ -837,19 +876,6 @@ pub async fn start_chat(
         abort_optimistic(&state, epoch, &on_event);
         return Err(error);
     }
-    let prepared = tokio::select! {
-        biased;
-        _ = cancel.cancelled() => Err("cancelled".to_string()),
-        result = state.connector_manager.prepare_session(Some("desktop")) => result.map_err(|error| error.to_string()),
-    };
-    let connector_tools = match prepared {
-        Ok(tools) => tools,
-        Err(error) => {
-            abort_optimistic(&state, epoch, &on_event);
-            sentry::capture_message(&format!("connectors prepare failed: {error}"), sentry::Level::Error);
-            return Err(error);
-        }
-    };
     let ops: Arc<dyn WorkspaceOps> = Arc::new(LocalWorkspaceOps {
         workspace: Some(workspace.clone()),
         command_manager: (*state.command_manager).clone(),
@@ -890,7 +916,7 @@ pub async fn start_chat(
         return Err(format!("failed to save the chat request: {error}"));
     }
     let _ = app.emit("sessions-updated", ());
-    if !state.memory.session_has_title(&session_id).await.unwrap_or(false) {
+    if !has_title {
         spawn_title_generation(&app, &state, &session_id, &prompt);
     }
     let event_sink: Arc<dyn EventSink> = sink;

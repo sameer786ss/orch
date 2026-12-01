@@ -583,7 +583,7 @@ fn request_text(history: &[Arc<Message>]) -> String {
 pub struct ChatRun {
     pub shared: Arc<Mutex<RunCursor>>,
     pub deps: Arc<RunDeps>,
-    user_persisted: Mutex<bool>,
+    user_persisted: Mutex<Option<i64>>,
 }
 
 impl ChatRun {
@@ -605,16 +605,15 @@ impl ChatRun {
         Ok(Self {
             shared,
             deps,
-            user_persisted: Mutex::new(false),
+            user_persisted: Mutex::new(None),
         })
     }
 
-    /// Persist the structured user history event idempotently. Only marks `user_persisted = true`
-    /// after `commit_step` acknowledges success so transient errors can be retried cleanly.
-    pub async fn persist_user_event(&self, event: &ChatEvent) -> AppResult<()> {
+    /// Persist the structured user history event idempotently and return the committed `last_seq`.
+    pub async fn persist_user_event(&self, event: &ChatEvent) -> AppResult<i64> {
         let mut persisted = self.user_persisted.lock().await;
-        if *persisted {
-            return Ok(());
+        if let Some(seq) = *persisted {
+            return Ok(seq);
         }
         let ack = self
             .deps
@@ -632,8 +631,8 @@ impl ChatRun {
             )
             .await?;
         self.shared.lock().await.rev = ack.rev;
-        *persisted = true;
-        Ok(())
+        *persisted = Some(ack.last_seq);
+        Ok(ack.last_seq)
     }
 
     pub async fn history(&self) -> Vec<Message> {
@@ -942,36 +941,8 @@ impl AgentHook for SessionHook {
         let Some(messages) = event.messages else {
             return;
         };
-        let commit = {
-            let mut cursor = self.shared.lock().await;
-            cursor.adopt_run_messages(messages.iter().map(|m| (**m).clone()));
-            if !cursor.dirty {
-                return;
-            }
-            StepCommit {
-                idempotency_key: Some(format!("{}:settled:{}", self.deps.run_id, cursor.canonical_synced)),
-                events: Vec::new(),
-                usage: None,
-                context_tokens: Some(cursor.context_tokens),
-                appended_messages: std::mem::take(&mut cursor.pending_messages),
-                snapshot: Some(cursor.snapshot()),
-            }
-        };
-        match self
-            .deps
-            .store
-            .commit_step(&self.deps.session_id, commit)
-            .await
-        {
-            Ok(ack) => {
-                let mut cursor = self.shared.lock().await;
-                cursor.rev = ack.rev;
-                cursor.dirty = false;
-            }
-            Err(error) => {
-                tracing::error!(error = %error, "failed to persist settled conversation state");
-            }
-        }
+        let mut cursor = self.shared.lock().await;
+        cursor.adopt_run_messages(messages.iter().map(|m| (**m).clone()));
     }
 }
 
@@ -1109,27 +1080,24 @@ pub async fn run_chat(
                     sink.send(TurnRecorder::usage_event(turn));
                 }
                 let batch_len = batch.len();
-                let (snapshot, appended) = {
+                let appended = {
                     let mut cursor = run.shared.lock().await;
-                    let appended = std::mem::take(&mut cursor.pending_messages);
-                    let snap = cursor.dirty.then(|| cursor.snapshot());
-                    (snap, appended)
+                    std::mem::take(&mut cursor.pending_messages)
                 };
-                if !batch.is_empty() || usage.is_some() || snapshot.is_some() {
+                if !batch.is_empty() || usage.is_some() || !appended.is_empty() {
                     let commit = StepCommit {
                         idempotency_key: Some(format!("{}:step:{step_index}", run.deps.run_id)),
                         events: batch,
                         usage,
                         context_tokens: usage.map(|u| u.context_tokens),
                         appended_messages: appended,
-                        snapshot,
+                        snapshot: None,
                     };
                     match store.commit_step(session_id, commit).await {
                         Ok(ack) => {
                             recorder.lock().ack_completed(batch_len);
                             let mut cursor = run.shared.lock().await;
                             cursor.rev = ack.rev;
-                            cursor.dirty = false;
                         }
                         Err(error) => {
                             // Keep unacknowledged completed records buffered for the next commit/finish.

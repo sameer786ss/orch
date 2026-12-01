@@ -442,10 +442,6 @@ impl Tool for WriteToFile {
                 format!("Created file {uri}")
             }
         } else if overwrite {
-            let stat = self.ops.stat(&path).await?;
-            if stat.exists && stat.is_dir {
-                return Err(ToolError::msg(format!("{uri} is a directory")));
-            }
             self.ops
                 .write_bytes(&path, args.code_content.as_bytes())
                 .await?;
@@ -596,7 +592,6 @@ impl Tool for ReplaceFileContent {
             .read_bytes(&path, Some(config::FILE_SIZE_LIMIT))
             .await
             .map_err(|e| ToolError::msg(format!("cannot read {uri} as UTF-8 text: {e}")))?;
-        let original_sha256 = crate::util::sha256_hex(&raw_bytes);
         let content = String::from_utf8(raw_bytes)
             .map_err(|e| ToolError::msg(format!("cannot read {uri} as UTF-8 text: {e}")))?;
 
@@ -686,9 +681,7 @@ impl Tool for ReplaceFileContent {
         updated.push_str(&replaced);
         updated.push_str(&content[range_end..]);
 
-        self.ops
-            .compare_and_replace(&path, &original_sha256, updated.as_bytes())
-            .await?;
+        self.ops.write_bytes(&path, updated.as_bytes()).await?;
         let rel = self.ops.display_relative(&path);
         self.event_sink.send(ChatEvent::FileWritten { path: rel });
 

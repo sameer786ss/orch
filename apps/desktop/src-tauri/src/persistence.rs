@@ -368,19 +368,21 @@ impl SessionStore for SqliteMemory {
         .map_err(sql_err)?;
 
         let mut last_seq = current_seq;
-        for record in &commit.events {
-            last_seq += 1;
-            let raw = serde_json::to_string(record)
-                .map_err(|e| AppError::other(format!("serialize history record: {e}")))?;
-            sqlx::query(
-                "INSERT INTO session_entries (session_id, seq, record) VALUES (?1, ?2, ?3)",
-            )
-            .bind(session_id)
-            .bind(last_seq)
-            .bind(raw)
-            .execute(&mut *tx)
-            .await
-            .map_err(sql_err)?;
+        if !commit.events.is_empty() {
+            let mut qb: sqlx::QueryBuilder<sqlx::Sqlite> = sqlx::QueryBuilder::new(
+                "INSERT INTO session_entries (session_id, seq, record) ",
+            );
+            let mut rows = Vec::with_capacity(commit.events.len());
+            for record in &commit.events {
+                last_seq += 1;
+                let raw = serde_json::to_string(record)
+                    .map_err(|e| AppError::other(format!("serialize history record: {e}")))?;
+                rows.push((last_seq, raw));
+            }
+            qb.push_values(rows, |mut b, (seq, raw)| {
+                b.push_bind(session_id).push_bind(seq).push_bind(raw);
+            });
+            qb.build().execute(&mut *tx).await.map_err(sql_err)?;
         }
 
         let existing_rev: i64 = sqlx::query_scalar(
@@ -507,19 +509,21 @@ impl SessionStore for SqliteMemory {
         .map_err(sql_err)?;
 
         let mut last_seq = current_seq;
-        for record in &commit.events {
-            last_seq += 1;
-            let raw = serde_json::to_string(record)
-                .map_err(|e| AppError::other(format!("serialize compaction record: {e}")))?;
-            sqlx::query(
-                "INSERT INTO session_entries (session_id, seq, record) VALUES (?1, ?2, ?3)",
-            )
-            .bind(session_id)
-            .bind(last_seq)
-            .bind(raw)
-            .execute(&mut *tx)
-            .await
-            .map_err(sql_err)?;
+        if !commit.events.is_empty() {
+            let mut qb: sqlx::QueryBuilder<sqlx::Sqlite> = sqlx::QueryBuilder::new(
+                "INSERT INTO session_entries (session_id, seq, record) ",
+            );
+            let mut rows = Vec::with_capacity(commit.events.len());
+            for record in &commit.events {
+                last_seq += 1;
+                let raw = serde_json::to_string(record)
+                    .map_err(|e| AppError::other(format!("serialize compaction record: {e}")))?;
+                rows.push((last_seq, raw));
+            }
+            qb.push_values(rows, |mut b, (seq, raw)| {
+                b.push_bind(session_id).push_bind(seq).push_bind(raw);
+            });
+            qb.build().execute(&mut *tx).await.map_err(sql_err)?;
         }
 
         let next_rev = commit.expected_rev.saturating_add(1);

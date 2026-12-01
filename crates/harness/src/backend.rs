@@ -558,23 +558,6 @@ pub trait WorkspaceOps: Send + Sync {
             Ok(false)
         }
     }
-    async fn compare_and_replace(
-        &self,
-        abs_path: &str,
-        expected_sha256: &str,
-        new_bytes: &[u8],
-    ) -> AppResult<()> {
-        let current = self
-            .read_bytes(abs_path, Some(config::FILE_SIZE_LIMIT))
-            .await?;
-        if crate::util::sha256_hex(&current) != expected_sha256 {
-            return Err(AppError::conflict(format!(
-                "file {} changed on disk since it was read; re-read before retrying",
-                self.display_relative(abs_path)
-            )));
-        }
-        self.write_bytes(abs_path, new_bytes).await
-    }
     async fn list_dir(&self, abs_dir: &str) -> AppResult<Vec<String>>;
     async fn search_workspace(
         &self,
@@ -1473,31 +1456,6 @@ pub mod local_fs {
             })
             .await
             .map_err(|e| AppError::other(format!("append_file join failed: {e}")))?
-        }
-
-        async fn compare_and_replace(
-            &self,
-            abs_path: &str,
-            expected_sha256: &str,
-            new_bytes: &[u8],
-        ) -> AppResult<()> {
-            let path = fs_util::resolve_in_workspace(&self.require_root()?, abs_path)?;
-            let lock = fs_util::file_lock(&path);
-            let _guard = lock.lock().await;
-            let expected = expected_sha256.to_string();
-            let replacement = new_bytes.to_vec();
-            let rel = self.display_relative(abs_path);
-            tokio::task::spawn_blocking(move || -> AppResult<()> {
-                let current = std::fs::read(&path)?;
-                if crate::util::sha256_hex(&current) != expected {
-                    return Err(AppError::conflict(format!(
-                        "file {rel} was modified concurrently; re-read before editing"
-                    )));
-                }
-                fs_util::atomic_write_sync(&path, &replacement)
-            })
-            .await
-            .map_err(|e| AppError::other(format!("compare_and_replace join failed: {e}")))?
         }
 
         async fn list_dir(&self, abs_dir: &str) -> AppResult<Vec<String>> {
