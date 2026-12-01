@@ -39,7 +39,7 @@ jsonwebtoken       = "9"
 chrono             = { version = "0.4", features = ["std"] }
 mimalloc           = { version = "0.1", default-features = false }
 rig-http           = "0.47.1"
-sqlx               = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "derive", "migrate", "macros"] }
+sqlx               = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "postgres", "derive", "migrate", "macros"] }
 tokio-tungstenite  = { version = "0.29", features = ["rustls-tls-webpki-roots"] }
 tower-http         = { version = "0.6", features = ["cors", "trace"] }
 utoipa             = { version = "6.0", features = ["axum_extras"] }

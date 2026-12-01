@@ -4,7 +4,7 @@ class Pcm16DownsamplerProcessor extends AudioWorkletProcessor {
     super();
     this.ratio = sampleRate / 16000;
     this.pos = 0;
-    this.buf = new Int16Array(800);
+    this.buf = new Int16Array(1600);
     this.offset = 0;
   }
   process(inputs) {
@@ -20,7 +20,7 @@ class Pcm16DownsamplerProcessor extends AudioWorkletProcessor {
       if (this.offset >= this.buf.length) {
         const out = this.buf.buffer;
         this.port.postMessage(out, [out]);
-        this.buf = new Int16Array(800);
+        this.buf = new Int16Array(1600);
         this.offset = 0;
       }
       this.pos += this.ratio;

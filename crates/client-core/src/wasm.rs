@@ -5,7 +5,7 @@ use std::rc::Rc;
 use futures::channel::mpsc;
 use futures::{SinkExt, StreamExt};
 use gloo_net::websocket::futures::WebSocket;
-use gloo_net::websocket::Message as WsMessage;
+use gloo_net::websocket::{Message as WsMessage, WebSocketError};
 use orch_protocol::events::{
     DictationEvent, SessionPageRequest, SessionStreamEvent, UserEvent,
 };
@@ -656,6 +656,11 @@ impl WasmOrchClient {
                                 &JsValue::from_str(&text),
                             );
                         }
+                        Err(WebSocketError::ConnectionClose(close))
+                            if close.code == 1000 || close.code == 1005 || close.was_clean =>
+                        {
+                            break;
+                        }
                         Err(err) => {
                             let _ = on_event.call2(
                                 &JsValue::NULL,
@@ -776,6 +781,11 @@ impl WasmOrchClient {
                             }
                         }
                         Ok(WsMessage::Bytes(_)) => {}
+                        Err(WebSocketError::ConnectionClose(close))
+                            if close.code == 1000 || close.code == 1005 || close.was_clean =>
+                        {
+                            break;
+                        }
                         Err(err) => {
                             *ended_r.borrow_mut() = true;
                             if let Ok(val) = to_js(&DictationEvent::Error {

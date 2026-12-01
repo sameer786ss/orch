@@ -16,7 +16,8 @@ use crate::state::{map_core_err, require_token_str, TokenHandle};
 use crate::types::DictationEvent;
 
 const MAX_SECONDS: u32 = 60;
-const CHUNK_SAMPLES_16K: usize = 800;
+const CHUNK_SAMPLES_16K: usize = 1600;
+const MIN_CHUNK_SAMPLES_16K: usize = 800;
 const RESAMPLER_INPUT_CHUNK: usize = 1024;
 
 pub struct DictationHandle {
@@ -110,6 +111,9 @@ fn push_pcm_chunks(out_pcm: &mut Vec<i16>, manager: &DictationManager, flush_all
         manager.push_pcm(bytes);
     }
     if flush_all && !out_pcm.is_empty() {
+        if out_pcm.len() < MIN_CHUNK_SAMPLES_16K {
+            out_pcm.resize(MIN_CHUNK_SAMPLES_16K, 0);
+        }
         let mut bytes = Vec::with_capacity(out_pcm.len() * 2);
         for s in out_pcm.drain(..) {
             bytes.extend_from_slice(&s.to_le_bytes());

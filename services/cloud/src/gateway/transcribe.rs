@@ -27,6 +27,8 @@ const ASSEMBLYAI_TERMINATION_WAIT_MS: u64 = 2_000;
 const ASSEMBLYAI_PRICE_PER_HOUR_USD: f64 = 0.15;
 const PCM_BYTES_PER_SEC: f64 = 32_000.0;
 const MAX_STREAM_AUDIO_BYTES: usize = 4 * 1024 * 1024;
+const AAI_CHUNK_BYTES: usize = 3_200;
+const AAI_MIN_CHUNK_BYTES: usize = 1_600;
 
 #[derive(Deserialize)]
 pub struct StreamQuery {
@@ -114,6 +116,39 @@ async fn send_event(
     }
 }
 
+async fn close_client(tx: &mut futures::stream::SplitSink<WebSocket, Message>) {
+    let _ = tx.send(Message::Close(None)).await;
+    let _ = tx.close().await;
+}
+
+async fn flush_pcm_buf<S>(pcm_buf: &mut Vec<u8>, aai_tx: &mut S) -> bool
+where
+    S: futures::Sink<WsMsg> + Unpin,
+{
+    if pcm_buf.is_empty() {
+        return true;
+    }
+    if pcm_buf.len() % 2 != 0 {
+        pcm_buf.push(0);
+    }
+    if pcm_buf.len() < AAI_MIN_CHUNK_BYTES {
+        pcm_buf.resize(AAI_MIN_CHUNK_BYTES, 0);
+    }
+    let mut ok = true;
+    for chunk in pcm_buf.chunks(AAI_CHUNK_BYTES) {
+        let mut out = chunk.to_vec();
+        if out.len() < AAI_MIN_CHUNK_BYTES {
+            out.resize(AAI_MIN_CHUNK_BYTES, 0);
+        }
+        if aai_tx.send(WsMsg::Binary(out.into())).await.is_err() {
+            ok = false;
+            break;
+        }
+    }
+    pcm_buf.clear();
+    ok
+}
+
 async fn run_session(state: ServerState, user_id: String, socket: WebSocket) {
     let (mut ws_tx, mut ws_rx) = socket.split();
 
@@ -128,6 +163,7 @@ async fn run_session(state: ServerState, user_id: String, socket: WebSocket) {
                 },
             )
             .await;
+            close_client(&mut ws_tx).await;
             return;
         }
     };
@@ -142,6 +178,7 @@ async fn run_session(state: ServerState, user_id: String, socket: WebSocket) {
                 },
             )
             .await;
+            close_client(&mut ws_tx).await;
             return;
         }
     };
@@ -163,6 +200,7 @@ async fn run_session(state: ServerState, user_id: String, socket: WebSocket) {
                 },
             )
             .await;
+            close_client(&mut ws_tx).await;
             return;
         }
         Err(_) => {
@@ -173,6 +211,7 @@ async fn run_session(state: ServerState, user_id: String, socket: WebSocket) {
                 },
             )
             .await;
+            close_client(&mut ws_tx).await;
             return;
         }
     };
@@ -183,6 +222,7 @@ async fn run_session(state: ServerState, user_id: String, socket: WebSocket) {
     let mut terminating = false;
     let mut total_bytes: usize = 0;
     let mut reported_secs: Option<f64> = None;
+    let mut pcm_buf: Vec<u8> = Vec::with_capacity(AAI_CHUNK_BYTES * 2);
 
     let hard_timer = tokio::time::sleep(Duration::from_millis(ASSEMBLYAI_HARD_TIMEOUT_MS));
     tokio::pin!(hard_timer);
@@ -193,6 +233,7 @@ async fn run_session(state: ServerState, user_id: String, socket: WebSocket) {
         () => {
             if !terminating {
                 terminating = true;
+                let _ = flush_pcm_buf(&mut pcm_buf, &mut aai_tx).await;
                 let _ = aai_tx
                     .send(WsMsg::Text(r#"{"type":"Terminate"}"#.into()))
                     .await;
@@ -216,7 +257,16 @@ async fn run_session(state: ServerState, user_id: String, socket: WebSocket) {
                         begin_terminate!();
                         continue;
                     }
-                    if aai_tx.send(WsMsg::Binary(pcm.to_vec().into())).await.is_err() {
+                    pcm_buf.extend_from_slice(&pcm);
+                    let mut send_failed = false;
+                    while pcm_buf.len() >= AAI_CHUNK_BYTES {
+                        let chunk: Vec<u8> = pcm_buf.drain(..AAI_CHUNK_BYTES).collect();
+                        if aai_tx.send(WsMsg::Binary(chunk.into())).await.is_err() {
+                            send_failed = true;
+                            break;
+                        }
+                    }
+                    if send_failed {
                         break;
                     }
                 }
@@ -227,10 +277,11 @@ async fn run_session(state: ServerState, user_id: String, socket: WebSocket) {
                                 begin_terminate!();
                             }
                             "force_endpoint" | "ForceEndpoint" => {
-                                if aai_tx
-                                    .send(WsMsg::Text(r#"{"type":"ForceEndpoint"}"#.into()))
-                                    .await
-                                    .is_err()
+                                if !flush_pcm_buf(&mut pcm_buf, &mut aai_tx).await
+                                    || aai_tx
+                                        .send(WsMsg::Text(r#"{"type":"ForceEndpoint"}"#.into()))
+                                        .await
+                                        .is_err()
                                 {
                                     break;
                                 }
@@ -315,7 +366,28 @@ async fn run_session(state: ServerState, user_id: String, socket: WebSocket) {
                 Some(Ok(WsMsg::Ping(p))) => {
                     let _ = aai_tx.send(WsMsg::Pong(p)).await;
                 }
-                Some(Ok(WsMsg::Close(_))) | None => {
+                Some(Ok(WsMsg::Close(frame))) => {
+                    if !terminating {
+                        if let Some(cf) = frame.filter(|f| {
+                            f.code
+                                != tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode::Normal
+                                && !f.reason.trim().is_empty()
+                        }) {
+                            tracing::warn!(code = ?cf.code, reason = %cf.reason, "dictation upstream closed with reason");
+                            let _ = send_event(
+                                &mut ws_tx,
+                                &DictationEvent::Error {
+                                    message: cf.reason.to_string(),
+                                },
+                            )
+                            .await;
+                            break;
+                        }
+                    }
+                    let _ = send_event(&mut ws_tx, &DictationEvent::Stopped).await;
+                    break;
+                }
+                None => {
                     let _ = send_event(&mut ws_tx, &DictationEvent::Stopped).await;
                     break;
                 }
@@ -340,7 +412,7 @@ async fn run_session(state: ServerState, user_id: String, socket: WebSocket) {
     }
 
     let _ = aai_tx.close().await;
-    let _ = ws_tx.close().await;
+    close_client(&mut ws_tx).await;
 
     let secs = reported_secs
         .filter(|s| *s > 0.0)

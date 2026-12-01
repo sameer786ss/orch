@@ -426,21 +426,32 @@ export function createWebShell(): PlatformShell {
 
     async startDictation(onEvent: (evt: DictationEvent) => void, bridge: DictationStreamBridge) {
       if (activeDictation) return;
+      let ready = false;
+      const capture = await startPcm16Capture((pcm16) => {
+        if (ready) bridge.pushPcm(pcm16);
+      });
+      activeDictation = { capture, bridge };
       const forward = (evt: DictationEvent) => {
         if (evt.type === "stopped" || evt.type === "error") {
           const current = activeDictation;
           if (current?.bridge === bridge) {
             activeDictation = null;
+            ready = false;
             void current.capture.stop().catch(() => {});
           }
         }
         onEvent(evt);
       };
-      await bridge.start(forward);
       try {
-        const capture = await startPcm16Capture((pcm16) => bridge.pushPcm(pcm16));
-        activeDictation = { capture, bridge };
+        await bridge.start(forward);
+        if (activeDictation?.bridge === bridge) {
+          ready = true;
+        }
       } catch (err) {
+        if (activeDictation?.bridge === bridge) {
+          activeDictation = null;
+        }
+        await capture.stop().catch(() => {});
         bridge.cancel();
         throw err;
       }
