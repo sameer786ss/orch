@@ -71,18 +71,43 @@ jobs:
       - name: Compile orch-client-core to WASM
         run: npm run build:wasm
 
-      - name: Pull Vercel project settings
+      - name: Typecheck & build Web App
         run: |
           set -euo pipefail
           : "${VITE_GCP_FUNCTIONS_URL:?Missing GCP_FUNCTIONS_URL}"
           : "${VITE_FIREBASE_API_KEY:?Missing FIREBASE_API_KEY}"
+          npm run build:web
+
+      - name: Package Vercel Build Output
+        run: |
+          set -euo pipefail
           : "${VERCEL_TOKEN:?Missing VERCEL_TOKEN}"
           : "${VERCEL_ORG_ID:?Missing VERCEL_ORG_ID}"
           : "${VERCEL_PROJECT_ID:?Missing VERCEL_PROJECT_ID}"
-          npx --yes vercel@latest pull --yes --environment=production --token="$VERCEL_TOKEN"
-
-      - name: Build Web App for Vercel
-        run: npx --yes vercel@latest build --prod --token="$VERCEL_TOKEN"
+          rm -rf .vercel
+          mkdir -p .vercel/output
+          cp -r dist .vercel/output/static
+          printf '{"projectId":"%s","orgId":"%s"}\n' "$VERCEL_PROJECT_ID" "$VERCEL_ORG_ID" > .vercel/project.json
+          node -e '
+            const fs = require("fs");
+            const cfg = JSON.parse(fs.readFileSync("vercel.json", "utf8"));
+            const headerRoutes = (cfg.headers || []).map((h) => ({
+              src: h.source,
+              headers: Object.fromEntries(h.headers.map((x) => [x.key, x.value])),
+              continue: true,
+            }));
+            const rewriteRoutes = (cfg.rewrites || []).map((r) => ({
+              src: r.source,
+              dest: r.destination,
+            }));
+            fs.writeFileSync(
+              ".vercel/output/config.json",
+              JSON.stringify({
+                version: 3,
+                routes: [...headerRoutes, { handle: "filesystem" }, ...rewriteRoutes],
+              }, null, 2),
+            );
+          '
 
       - name: Deploy prebuilt Web App to Vercel
-        run: npx --yes vercel@latest deploy --prebuilt --prod --token="$VERCEL_TOKEN"
+        run: npx --yes vercel@latest deploy --prebuilt --prod --yes --token="$VERCEL_TOKEN"
