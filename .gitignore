@@ -16,7 +16,6 @@
 # Secrets and local environment: never commit
 .env
 .env.*
-!.env.example
 .env.yaml
 *.jks
 *.keystore
@@ -46,4 +45,5 @@ captures/
 .cxx/
 apps/mobile/app/src/main/jniLibs/
 apps/mobile/app/src/main/java/uniffi/
+apps/ui/src/lib/wasm/
 

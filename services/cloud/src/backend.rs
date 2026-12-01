@@ -24,7 +24,6 @@ use orch_protocol::models::{
 };
 use orch_runtime_cloud::{
     config as cloud_cfg, workspace, CloudSessionStore, CloudWorkspaceRuntime, E2bPtySession,
-    SessionStorage,
 };
 use tokio::sync::mpsc;
 use tokio_util::io::ReaderStream;
@@ -170,7 +169,7 @@ impl CloudOrchBackend {
     fn session_store(&self, session_id: &str) -> Arc<dyn SessionStore> {
         Arc::new(CloudSessionStore::new(
             self.state.db.clone(),
-            SessionStorage::new(self.state.storage.clone(), session_id),
+            self.state.storage.for_session(session_id),
         ))
     }
 

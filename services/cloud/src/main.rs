@@ -49,7 +49,7 @@ async fn readyz(State(state): State<ServerState>) -> impl IntoResponse {
     }
 }
 
-fn api_routes(state: &ServerState) -> Router<ServerState> {
+fn api_routes(state: &ServerState) -> Router {
     let cloud_backend: Arc<dyn orchd::OrchBackend> = Arc::new(CloudOrchBackend::new(state.clone()));
 
     let public = Router::new()
@@ -57,6 +57,7 @@ fn api_routes(state: &ServerState) -> Router<ServerState> {
         .route("/readyz", get(readyz))
         .route("/openapi.json", get(openapi::spec))
         .merge(gateway::public_routes())
+        .with_state(state.clone())
         .nest("/cloud", orchd::public_routes(cloud_backend.clone()));
 
     let protected = gateway::protected_routes()
@@ -67,6 +68,7 @@ fn api_routes(state: &ServerState) -> Router<ServerState> {
             post(gateway::transcribe::handle)
                 .layer(DefaultBodyLimit::max(config::LARGE_BODY_LIMIT_BYTES)),
         )
+        .with_state(state.clone())
         .nest("/cloud", orchd::protected_routes(cloud_backend))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
@@ -132,8 +134,7 @@ async fn main() {
                     header::HeaderValue::from_static("http://localhost:1420"),
                     header::HeaderValue::from_static("http://localhost:1421"),
                 ]),
-        )
-        .with_state(state.clone());
+        );
 
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port))
         .await

@@ -59,6 +59,24 @@ impl AppError {
     pub fn bad_request(msg: impl Into<String>) -> Self {
         Self::BadRequest(msg.into())
     }
+    pub fn unauthorized() -> Self {
+        Self::Unauthorized
+    }
+    pub fn forbidden(msg: impl Into<String>) -> Self {
+        Self::Forbidden(msg.into())
+    }
+    pub fn payload_too_large(msg: impl Into<String>) -> Self {
+        Self::PayloadTooLarge(msg.into())
+    }
+    pub fn unavailable(msg: impl Into<String>) -> Self {
+        Self::Unavailable(msg.into())
+    }
+    pub fn bad_gateway(msg: impl Into<String>) -> Self {
+        Self::BadGateway(msg.into())
+    }
+    pub fn gateway_timeout(msg: impl Into<String>) -> Self {
+        Self::GatewayTimeout(msg.into())
+    }
     pub fn is_fatal_auth(&self) -> bool {
         matches!(self, Self::NoToken | Self::AuthExpired)
             || matches!(self, Self::Gateway { status, .. } if matches!(status, 401 | 403))

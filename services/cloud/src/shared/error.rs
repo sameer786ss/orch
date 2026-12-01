@@ -44,10 +44,6 @@ impl ApiError {
         Self::new(StatusCode::CONFLICT, message)
     }
 
-    pub fn payload_too_large(message: impl Into<String>) -> Self {
-        Self::new(StatusCode::PAYLOAD_TOO_LARGE, message)
-    }
-
     pub fn unauthorized() -> Self {
         Self::new(StatusCode::UNAUTHORIZED, "Unauthorized").with_code("INVALID_TOKEN")
     }
@@ -111,11 +107,27 @@ impl From<String> for ApiError {
 
 impl From<orch_engine::error::AppError> for ApiError {
     fn from(err: orch_engine::error::AppError) -> Self {
-        let status = StatusCode::from_u16(err.http_status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-        if status.is_server_error() {
-            Self::internal(err)
-        } else {
-            Self::new(status, err.to_string()).with_code(err.error_code())
+        use orch_engine::error::AppError;
+        match err {
+            AppError::Unauthorized | AppError::NoToken | AppError::AuthExpired => {
+                Self::unauthorized()
+            }
+            AppError::Forbidden(msg) => Self::forbidden(msg),
+            AppError::BadRequest(msg) | AppError::PathEscapesWorkspace(msg) => {
+                Self::bad_request(msg)
+            }
+            AppError::NotFound(msg) => Self::not_found(msg),
+            AppError::RunConflict => Self::conflict(err.to_string()).with_code("RUN_CONFLICT"),
+            AppError::Conflict(msg) => Self::conflict(msg),
+            AppError::PayloadTooLarge(msg) => Self::new(StatusCode::PAYLOAD_TOO_LARGE, msg),
+            AppError::Unavailable(msg) => Self::new(StatusCode::SERVICE_UNAVAILABLE, msg),
+            AppError::BadGateway(msg) => Self::new(StatusCode::BAD_GATEWAY, msg),
+            AppError::GatewayTimeout(msg) => Self::new(StatusCode::GATEWAY_TIMEOUT, msg),
+            AppError::Gateway { status, body } => {
+                let code = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY);
+                Self::new(code, body)
+            }
+            other => Self::internal(other),
         }
     }
 }
