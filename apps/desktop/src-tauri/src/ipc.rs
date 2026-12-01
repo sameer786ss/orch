@@ -23,9 +23,8 @@ pub fn get_local_orchd(state: State<'_, AppState>) -> LocalOrchdInfo {
 
 #[tauri::command]
 pub async fn get_auth_user(state: State<'_, AppState>) -> Result<Option<UserDisplay>, String> {
-    let client = auth::FirebaseAuthClient::new();
     if let Some(token) = state.access_token() {
-        match client.get_user(token.expose_secret()).await {
+        match auth::get_user(token.expose_secret()).await {
             Ok(profile) => {
                 state.set_authenticated_user(&profile.id);
                 auth::save_cached_user_async(state.data_dir.clone(), profile.clone()).await;
@@ -44,7 +43,7 @@ pub async fn get_auth_user(state: State<'_, AppState>) -> Result<Option<UserDisp
             let Some(token) = state.access_token() else {
                 return Ok(None);
             };
-            match client.get_user(token.expose_secret()).await {
+            match auth::get_user(token.expose_secret()).await {
                 Ok(profile) => {
                     state.set_authenticated_user(&profile.id);
                     auth::save_cached_user_async(state.data_dir.clone(), profile.clone()).await;
@@ -79,17 +78,10 @@ pub async fn get_auth_token(
 }
 
 #[tauri::command]
-pub async fn get_oauth_url(
-    state: State<'_, AppState>,
-    redirect_to: Option<String>,
-) -> Result<String, String> {
-    let target = redirect_to.unwrap_or_else(|| crate::config::AUTH_REDIRECT_URL.to_string());
-    let start = auth::FirebaseAuthClient::new()
-        .get_google_oauth_url(&target)
-        .await
-        .map_err(|e| e.to_string())?;
-    state.mark_sign_in_started(start.session_id);
-    Ok(start.auth_uri)
+pub async fn get_oauth_url(state: State<'_, AppState>) -> Result<String, String> {
+    let (auth_uri, pkce) = auth::start_pkce_signin().map_err(|e| e.to_string())?;
+    state.mark_sign_in_started(pkce);
+    Ok(auth_uri)
 }
 
 #[tauri::command]
@@ -192,6 +184,7 @@ pub async fn start_dictation(
 ) -> Result<(), String> {
     state.ensure_fresh_token().await.map_err(|e| e.to_string())?;
     let handle = dictation::start(state.core.clone(), state.token.clone(), on_event)
+        .await
         .map_err(|e| e.to_string())?;
     if let Some(prev) = state.dictation.lock().replace(handle) {
         prev.cancel();

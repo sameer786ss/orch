@@ -3,15 +3,16 @@ use std::fs;
 use std::path::PathBuf;
 
 use orch_protocol::events::{
-    ActiveTurnSnapshot, BlobRef, ChatEvent, HistoryUserPart, LiveTurnItem, SessionPageResponse,
-    SessionRecord, SessionRecordPage, SessionStreamEvent, SessionSummary, TerminalEvent,
-    ToolDisplayInfo, ToolIcon, ToolStatus, TurnUsage, UserEvent,
+    ActiveTurnSnapshot, BlobRef, ChatEvent, DictationEvent, HistoryUserPart, LiveTurnItem,
+    SessionPageResponse, SessionRecord, SessionRecordPage, SessionStreamEvent, SessionSummary,
+    TerminalEvent, ToolDisplayInfo, ToolIcon, ToolStatus, TurnUsage, UserEvent,
 };
 use orch_protocol::models::{
-    BootstrapResponse, BudgetDto, ClientLimits, CloudDirListing, CloudFileContent,
+    AuthExchangeRequest, AuthExchangeResponse, AuthHandoffRequest, AuthHandoffResponse,
+    AuthUserDto, BootstrapResponse, BudgetDto, ClientLimits, CloudDirListing, CloudFileContent,
     CloudFileEntry, CloudFileListResponse, CloudProjectDto, CloudTreeEntry, ConnectorAccountDto,
     ConnectorCatalogEntry, ConnectorDto, FileEntry, LocalOrchdInfo, ModelInfo,
-    TerminalTicketResponse, UserDisplay,
+    TerminalTicketResponse, TranscribeTicketResponse, UserDisplay,
 };
 use orch_protocol::views::{
     ActiveTurnView, AttachmentView, ChatMessageView, MessageItemView, MessageRole, SessionPatch,
@@ -52,6 +53,7 @@ fn main() {
         SessionPageResponse,
         UserEvent,
         TerminalEvent,
+        DictationEvent,
         MessageRole,
         AttachmentView,
         MessageItemView,
@@ -75,7 +77,13 @@ fn main() {
         UserDisplay,
         FileEntry,
         TerminalTicketResponse,
+        TranscribeTicketResponse,
         LocalOrchdInfo,
+        AuthUserDto,
+        AuthHandoffRequest,
+        AuthHandoffResponse,
+        AuthExchangeRequest,
+        AuthExchangeResponse,
     );
 
     let names: BTreeSet<String> = fs::read_dir(&out_dir)

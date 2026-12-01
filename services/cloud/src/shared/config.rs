@@ -6,7 +6,7 @@ pub struct Config {
     pub project_id: String,
     pub database_url: String,
     pub tavily_api_key: String,
-    pub groq_api_key: String,
+    pub assemblyai_api_key: String,
     pub e2b: E2bConfig,
     pub r2: R2Config,
     pub antigravity: AntigravityConfig,
@@ -57,7 +57,7 @@ impl Config {
             project_id: var("VERTEX_PROJECT_ID"),
             database_url: var("DATABASE_URL"),
             tavily_api_key: var("TAVILY_API_KEY"),
-            groq_api_key: var("GROQ_API_KEY"),
+            assemblyai_api_key: var("ASSEMBLYAI_API_KEY"),
             e2b: E2bConfig {
                 api_key: var("E2B_API_KEY"),
                 template_id: var("E2B_TEMPLATE_ID"),
@@ -88,17 +88,14 @@ pub const GOOGLE_CERTS_URL: &str =
     "https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com";
 pub const GOOGLE_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 pub const TAVILY_SEARCH_URL: &str = "https://api.tavily.com/search";
-pub const GROQ_TRANSCRIBE_URL: &str = "https://api.groq.com/openai/v1/audio/transcriptions";
 pub const COMPOSIO_API_BASE: &str = "https://backend.composio.dev/api/v3.1";
 
 pub const UTILITY_MODEL: &str = "gemini-3.5-flash-lite";
 pub const UTILITY_INPUT_PER_MTOK_USD: f64 = 0.25;
 pub const UTILITY_OUTPUT_PER_MTOK_USD: f64 = 1.50;
 pub const TAVILY_SEARCH_COST_USD: f64 = 0.005;
-pub const TRANSCRIBE_MIN_COST_USD: f64 = 0.002;
-pub const TRANSCRIBE_COST_PER_MB_USD: f64 = 0.004;
+pub const TRANSCRIBE_MIN_COST_USD: f64 = 0.0001;
 
-pub const GROQ_TRANSCRIBE_MODEL: &str = "whisper-large-v3";
 pub const VERTEX_USER_AGENT: &str = "antigravity/2.28.2 darwin/arm64";
 
 pub const DEFAULT_BUDGET_LIMIT_USD: f64 = 20.0;

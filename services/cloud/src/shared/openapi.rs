@@ -4,17 +4,19 @@ use axum::body::{Body, Bytes};
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::Response;
 use orch_protocol::events::{
-    ActiveTurnSnapshot, BlobRef, ChatEvent, HistoryUserPart, LiveTurnItem, SessionPageResponse,
-    SessionRecord, SessionRecordPage, SessionStreamEvent, SessionSummary, ToolDisplayInfo,
-    ToolIcon, ToolStatus, TurnUsage, UserEvent,
+    ActiveTurnSnapshot, BlobRef, ChatEvent, DictationEvent, HistoryUserPart, LiveTurnItem,
+    SessionPageResponse, SessionRecord, SessionRecordPage, SessionStreamEvent, SessionSummary,
+    ToolDisplayInfo, ToolIcon, ToolStatus, TurnUsage, UserEvent,
 };
 use orch_protocol::models::{
-    BootstrapResponse, BudgetDto, ClientLimits, CloudCancelRequest, CloudChatStreamRequest,
-    CloudDirListing, CloudFileContent, CloudFileEntry, CloudFileListResponse, CloudProjectDto,
-    CloudTreeEntry, ConnectorAccountDto, ConnectorAccountsResponse, ConnectorCatalogEntry,
-    ConnectorConnectRequest, CreateProjectRequest, ModelInfo, OkResponse, RedirectUrlResponse,
-    ToolRouterExecuteRequest, ToolRouterExecuteResponse, ToolRouterSessionRequest,
-    ToolRouterSessionResponse, ToolRouterToolDto, TranscribeResponse,
+    AuthExchangeRequest, AuthExchangeResponse, AuthHandoffRequest, AuthHandoffResponse,
+    AuthUserDto, BootstrapResponse, BudgetDto, ClientLimits, CloudCancelRequest,
+    CloudChatStreamRequest, CloudDirListing, CloudFileContent, CloudFileEntry,
+    CloudFileListResponse, CloudProjectDto, CloudTreeEntry, ConnectorAccountDto,
+    ConnectorAccountsResponse, ConnectorCatalogEntry, ConnectorConnectRequest,
+    CreateProjectRequest, ModelInfo, OkResponse, RedirectUrlResponse, ToolRouterExecuteRequest,
+    ToolRouterExecuteResponse, ToolRouterSessionRequest, ToolRouterSessionResponse,
+    ToolRouterToolDto, TranscribeTicketResponse,
 };
 use utoipa::OpenApi;
 
@@ -27,11 +29,13 @@ use crate::gateway::v1internal::{SummarizeRequest, SummarizeResponse, TitleReque
     paths(
         crate::shared::bootstrap::handle,
         crate::shared::budget::handle,
+        crate::gateway::auth_handoff::create_handoff,
+        crate::gateway::auth_handoff::exchange_handoff,
         crate::gateway::v1internal::list_models,
         crate::gateway::v1internal::handle_title,
         crate::gateway::v1internal::handle_summarize,
         crate::gateway::tavily::handle,
-        crate::gateway::transcribe::handle,
+        crate::gateway::transcribe::issue_ticket,
         crate::gateway::composio::catalog,
         crate::gateway::composio::accounts,
         crate::gateway::composio::connect,
@@ -40,6 +44,13 @@ use crate::gateway::v1internal::{SummarizeRequest, SummarizeResponse, TitleReque
         crate::gateway::composio::execute_session_tool,
     ),
     components(schemas(
+        AuthUserDto,
+        AuthHandoffRequest,
+        AuthHandoffResponse,
+        AuthExchangeRequest,
+        AuthExchangeResponse,
+        TranscribeTicketResponse,
+        DictationEvent,
         ModelInfo,
         ClientLimits,
         BudgetDto,
@@ -60,7 +71,6 @@ use crate::gateway::v1internal::{SummarizeRequest, SummarizeResponse, TitleReque
         ToolRouterSessionResponse,
         ToolRouterExecuteRequest,
         ToolRouterExecuteResponse,
-        TranscribeResponse,
         TitleRequest,
         TitleResponse,
         SummarizeRequest,

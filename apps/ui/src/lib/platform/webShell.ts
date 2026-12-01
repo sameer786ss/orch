@@ -1,31 +1,31 @@
 import * as Sentry from "@sentry/react";
-import { initializeApp, getApps, type FirebaseApp } from "firebase/app";
-import {
-  getAuth,
-  getRedirectResult,
-  GoogleAuthProvider,
-  onIdTokenChanged,
-  signInWithPopup,
-  signInWithRedirect,
-  signOut,
-  type Auth,
-  type User,
-} from "firebase/auth";
+import type { AuthUserDto } from "../generated";
 import { getBasename } from "../utils";
-import { getFirebaseWebConfig, WEB_API_BASE_URL, WEB_SENTRY_DSN } from "./env";
+import {
+  clearStoredAuth,
+  consumePendingPkce,
+  loadStoredAuth,
+  savePendingPkce,
+  saveStoredAuth,
+} from "./authStore";
+import { FIREBASE_API_KEY, WEB_API_BASE_URL, WEB_SENTRY_DSN, WEB_SIGNIN_BASE_URL } from "./env";
+import { startPcm16Capture, type PcmCaptureHandle } from "./pcmAudioWorklet";
 import type {
   DictationEvent,
+  DictationStreamBridge,
   PlatformAttachmentInput,
   PlatformEventName,
   PlatformEvents,
   PlatformShell,
   UserDisplay,
 } from "./types";
+import { getOrchWorker } from "./workerClient";
 
 const OAUTH_CHANNEL = "orch-oauth";
 const OAUTH_STORAGE_KEY = "orch:oauth:last";
 const OAUTH_PENDING_SESSION_KEY = "orch:oauth:pending";
 const OAUTH_MAX_AGE_MS = 30_000;
+const TOKEN_REFRESH_SKEW_SECS = 120;
 
 interface OAuthOutcomePayload {
   kind: "connector";
@@ -34,13 +34,14 @@ interface OAuthOutcomePayload {
   nonce?: string;
 }
 
-function userDisplayFromFirebase(user: User): UserDisplay {
-  const displayName = user.displayName?.trim() || user.email?.split("@")[0]?.trim() || "there";
+function userDisplayFromDto(user: AuthUserDto): UserDisplay {
+  const displayName =
+    user.displayName?.trim() || user.email?.split("@")[0]?.trim() || "there";
   return {
-    id: user.uid,
+    id: user.id,
     email: user.email ?? null,
     displayName,
-    avatarUrl: user.photoURL?.trim() || null,
+    avatarUrl: user.photoUrl?.trim() || null,
     initial: displayName.charAt(0).toUpperCase() || "?",
   };
 }
@@ -73,10 +74,12 @@ function renderPopupCloseFallback(title: string, message: string) {
 }
 
 export function createWebShell(): PlatformShell {
-  let firebaseApp: FirebaseApp | null = null;
-  let firebaseAuth: Auth | null = null;
-  let currentUid: string | null = null;
-  let authInitialized = false;
+  let currentUser: UserDisplay | null = null;
+  let cachedIdToken: string | null = null;
+  let cachedTokenExp = 0;
+  let refreshToken: string | null = null;
+  let refreshInFlight: Promise<string> | null = null;
+  let authReadyPromise: Promise<UserDisplay | null> | null = null;
   let oauthListenersInitialized = false;
   let popupWatchTimer: number | null = null;
   let lastOAuthDispatchedAt = 0;
@@ -85,26 +88,18 @@ export function createWebShell(): PlatformShell {
   const pendingOAuthOutcomes = new Map<"connector", OAuthOutcomePayload>();
 
   let activeDictation: {
-    recorder: MediaRecorder;
-    stream: MediaStream;
-    chunks: Blob[];
-    mimeType: string;
-    onEvent: (evt: DictationEvent) => void;
-    cancelled: boolean;
+    capture: PcmCaptureHandle;
+    bridge: DictationStreamBridge;
   } | null = null;
 
-  function ensureAuth(): Auth {
-    if (firebaseAuth) return firebaseAuth;
-    const cfg = getFirebaseWebConfig();
-    if (!cfg.apiKey || !cfg.projectId) {
-      throw new Error(
-        "Missing Firebase Web configuration (VITE_FIREBASE_API_KEY / VITE_FIREBASE_PROJECT_ID)."
-      );
+  function requireGatewayBaseUrl(): string {
+    if (!WEB_API_BASE_URL) {
+      throw new Error("Missing VITE_GCP_FUNCTIONS_URL configuration.");
     }
-    firebaseApp = getApps()[0] ?? initializeApp(cfg);
-    firebaseAuth = getAuth(firebaseApp);
-    return firebaseAuth;
+    return WEB_API_BASE_URL;
   }
+
+  const worker = () => getOrchWorker(requireGatewayBaseUrl());
 
   function dispatchOAuthOutcome(payload: OAuthOutcomePayload, queueIfUnbound = false) {
     if (payload.ts && Date.now() - payload.ts > OAUTH_MAX_AGE_MS) return;
@@ -166,7 +161,7 @@ export function createWebShell(): PlatformShell {
         error ? "Authorization not completed" : "Integration connected",
         error
           ? `${error} You can close this window.`
-          : "Orch Web has been updated. You can close this window."
+          : "Orch Web has been updated. You can close this window.",
       );
       window.close();
       return true;
@@ -196,22 +191,78 @@ export function createWebShell(): PlatformShell {
     });
   }
 
-  function syncAuthState(user: User | null, emitEvent: boolean) {
-    const nextUid = user?.uid ?? null;
-    if (nextUid === currentUid) return;
-    currentUid = nextUid;
-    if (emitEvent) {
-      emitFn("auth-changed", {
-        user: user ? userDisplayFromFirebase(user) : null,
-        error: null,
-      });
+  async function refreshIdTokenLocked(): Promise<string> {
+    if (!refreshToken) {
+      throw new Error("You are signed out. Sign in again to continue.");
     }
+    if (!FIREBASE_API_KEY) {
+      throw new Error("Missing VITE_FIREBASE_API_KEY configuration.");
+    }
+    const refreshed = await worker().refreshAuthToken(FIREBASE_API_KEY, refreshToken);
+    cachedIdToken = refreshed.idToken;
+    cachedTokenExp = (await worker().jwtExpiry(refreshed.idToken)) ?? 0;
+    if (refreshed.refreshToken && refreshed.refreshToken !== refreshToken) {
+      refreshToken = refreshed.refreshToken;
+      if (currentUser) {
+        await saveStoredAuth({
+          refreshToken,
+          user: {
+            id: currentUser.id,
+            email: currentUser.email,
+            displayName: currentUser.displayName,
+            photoUrl: currentUser.avatarUrl,
+          },
+        });
+      }
+    }
+    return refreshed.idToken;
   }
 
-  function ensureAuthSubscription() {
-    if (authInitialized) return;
-    authInitialized = true;
-    onIdTokenChanged(ensureAuth(), (user) => syncAuthState(user, true));
+  async function hydrateAuth(): Promise<UserDisplay | null> {
+    const url = new URL(window.location.href);
+    const code = url.searchParams.get("code")?.trim();
+    const state = url.searchParams.get("state")?.trim();
+    if (url.pathname === "/auth-callback" || (code && state)) {
+      window.history.replaceState(null, "", "/");
+      const pending = consumePendingPkce();
+      if (!code || !state || !pending || pending.state !== state) {
+        queueMicrotask(() =>
+          emitFn("auth-error", { error: "Sign-in state mismatch. Please try again." }),
+        );
+      } else {
+        try {
+          const exchanged = await worker().exchangeAuthCode(code, pending.codeVerifier);
+          cachedIdToken = exchanged.idToken;
+          cachedTokenExp = (await worker().jwtExpiry(exchanged.idToken)) ?? 0;
+          refreshToken = exchanged.refreshToken;
+          currentUser = userDisplayFromDto(exchanged.user);
+          await saveStoredAuth({ refreshToken: exchanged.refreshToken, user: exchanged.user });
+          queueMicrotask(() => emitFn("auth-changed", { user: currentUser, error: null }));
+          return currentUser;
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          queueMicrotask(() => emitFn("auth-error", { error: message }));
+        }
+      }
+    }
+
+    const stored = await loadStoredAuth();
+    if (!stored?.refreshToken || !stored.user?.id) {
+      currentUser = null;
+      return null;
+    }
+    refreshToken = stored.refreshToken;
+    currentUser = userDisplayFromDto(stored.user);
+    try {
+      await refreshIdTokenLocked();
+      return currentUser;
+    } catch {
+      refreshToken = null;
+      cachedIdToken = null;
+      currentUser = null;
+      await clearStoredAuth();
+      return null;
+    }
   }
 
   return {
@@ -220,13 +271,6 @@ export function createWebShell(): PlatformShell {
 
     initApp(emit) {
       emitFn = emit;
-      if (window.location.pathname.startsWith("/__/auth")) {
-        renderPopupCloseFallback(
-          "Firebase Auth Domain Misconfigured",
-          "VITE_FIREBASE_AUTH_DOMAIN points to this app origin without a /__/auth proxy. Set VITE_FIREBASE_AUTH_DOMAIN to <project>.firebaseapp.com."
-        );
-        return false;
-      }
       if (consumeOAuthReturn()) return false;
       if (WEB_SENTRY_DSN) {
         Sentry.init({ dsn: WEB_SENTRY_DSN, environment: import.meta.env.MODE });
@@ -250,63 +294,56 @@ export function createWebShell(): PlatformShell {
     },
 
     getLocalOrchd: async () => null,
-    getGatewayBaseUrl: async () => WEB_API_BASE_URL,
+    getGatewayBaseUrl: async () => requireGatewayBaseUrl(),
 
     async getGatewayToken(forceRefresh = false) {
-      const auth = ensureAuth();
-      await auth.authStateReady();
-      const user = auth.currentUser;
-      if (!user) throw new Error("You are signed out. Sign in again to continue.");
-      return user.getIdToken(forceRefresh);
+      if (!authReadyPromise) {
+        authReadyPromise = hydrateAuth();
+      }
+      await authReadyPromise;
+      const now = Math.floor(Date.now() / 1000);
+      if (!forceRefresh && cachedIdToken && cachedTokenExp > now + TOKEN_REFRESH_SKEW_SECS) {
+        return cachedIdToken;
+      }
+      if (!refreshInFlight) {
+        refreshInFlight = refreshIdTokenLocked().finally(() => {
+          refreshInFlight = null;
+        });
+      }
+      return refreshInFlight;
     },
 
-    getCurrentUserId: () => currentUid,
+    getCurrentUserId: () => currentUser?.id ?? null,
 
     async getAuthUser() {
-      const auth = ensureAuth();
-      let redirectError: string | null = null;
-      try {
-        await getRedirectResult(auth);
-      } catch (err) {
-        const code = (err as { code?: string })?.code;
-        if (code && code !== "auth/no-auth-event") {
-          redirectError = err instanceof Error ? err.message : String(err);
-        }
+      if (!authReadyPromise) {
+        authReadyPromise = hydrateAuth();
       }
-      await auth.authStateReady();
-      const user = auth.currentUser;
-      syncAuthState(user, false);
-      ensureAuthSubscription();
-      if (redirectError) {
-        queueMicrotask(() => emitFn("auth-error", { error: redirectError! }));
-      }
-      return user ? userDisplayFromFirebase(user) : null;
+      return authReadyPromise;
     },
 
     async signInWithGoogle() {
-      const auth = ensureAuth();
-      ensureAuthSubscription();
-      const provider = new GoogleAuthProvider();
-      provider.setCustomParameters({ prompt: "select_account" });
-      try {
-        const result = await signInWithPopup(auth, provider);
-        if (result.user) syncAuthState(result.user, true);
-      } catch (err) {
-        const code = (err as { code?: string })?.code;
-        if (code === "auth/popup-blocked") {
-          await signInWithRedirect(auth, provider);
-          return;
-        }
-        if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
-          throw new Error("Sign-in cancelled.");
-        }
-        throw err;
-      }
+      const pkce = await worker().generatePkce();
+      savePendingPkce({ codeVerifier: pkce.codeVerifier, state: pkce.state });
+      const redirectUri = `${window.location.origin}/auth-callback`;
+      const signinUrl = await worker().buildSigninUrl(
+        WEB_SIGNIN_BASE_URL,
+        "web",
+        redirectUri,
+        pkce.codeChallenge,
+        pkce.state,
+      );
+      window.location.assign(signinUrl);
     },
 
     async signOutAuth() {
-      currentUid = null;
-      await signOut(ensureAuth());
+      currentUser = null;
+      cachedIdToken = null;
+      cachedTokenExp = 0;
+      refreshToken = null;
+      authReadyPromise = Promise.resolve(null);
+      await clearStoredAuth();
+      emitFn("auth-changed", { user: null, error: null });
     },
 
     async resolveLocalDir() {
@@ -351,7 +388,7 @@ export function createWebShell(): PlatformShell {
                 file,
                 previewUrl: isImage ? URL.createObjectURL(file) : undefined,
               };
-            })
+            }),
           );
         };
         input.addEventListener("cancel", () => done([]));
@@ -377,7 +414,7 @@ export function createWebShell(): PlatformShell {
               file,
               previewUrl: isImage ? URL.createObjectURL(file) : undefined,
             };
-          })
+          }),
         );
       };
       window.addEventListener("dragover", onDragOver);
@@ -390,54 +427,34 @@ export function createWebShell(): PlatformShell {
 
     localFileUrl: () => null,
 
-    async startDictation(onEvent, transcribeBlob) {
+    async startDictation(onEvent: (evt: DictationEvent) => void, bridge: DictationStreamBridge) {
       if (activeDictation) return;
-      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-        throw new Error("Voice dictation is not supported in this browser.");
+      const forward = (evt: DictationEvent) => {
+        if (evt.type === "stopped" || evt.type === "error") {
+          const current = activeDictation;
+          if (current?.bridge === bridge) {
+            activeDictation = null;
+            void current.capture.stop().catch(() => {});
+          }
+        }
+        onEvent(evt);
+      };
+      await bridge.start(forward);
+      try {
+        const capture = await startPcm16Capture((pcm16) => bridge.pushPcm(pcm16));
+        activeDictation = { capture, bridge };
+      } catch (err) {
+        bridge.cancel();
+        throw err;
       }
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const preferred = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"];
-      const mimeType = preferred.find((t) => MediaRecorder.isTypeSupported(t)) || "";
-      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
-      const session = {
-        recorder,
-        stream,
-        chunks: [] as Blob[],
-        mimeType: recorder.mimeType || mimeType || "audio/webm",
-        onEvent,
-        cancelled: false,
-      };
-      activeDictation = session;
-      recorder.ondataavailable = (ev) => {
-        if (ev.data.size > 0) session.chunks.push(ev.data);
-      };
-      recorder.onerror = () => {
-        for (const track of session.stream.getTracks()) track.stop();
-        if (activeDictation === session) activeDictation = null;
-        if (!session.cancelled) session.onEvent({ type: "error", message: "Microphone recording failed." });
-      };
-      recorder.onstop = async () => {
-        for (const track of session.stream.getTracks()) track.stop();
-        if (activeDictation === session) activeDictation = null;
-        if (session.cancelled) return;
-        const blob = new Blob(session.chunks, { type: session.mimeType });
-        if (blob.size === 0) {
-          session.onEvent({ type: "final", text: "" });
-          return;
-        }
-        try {
-          session.onEvent({ type: "final", text: await transcribeBlob(blob) });
-        } catch (err) {
-          session.onEvent({ type: "error", message: err instanceof Error ? err.message : String(err) });
-        }
-      };
-      recorder.start();
     },
 
     async stopDictation() {
-      if (activeDictation && activeDictation.recorder.state !== "inactive") {
-        activeDictation.recorder.stop();
-      }
+      const current = activeDictation;
+      if (!current) return;
+      activeDictation = null;
+      await current.capture.stop();
+      current.bridge.stop();
     },
 
     async openConnectorOAuth(redirectUrl) {
@@ -453,7 +470,7 @@ export function createWebShell(): PlatformShell {
       const popup = window.open(
         redirectUrl,
         "orch-oauth",
-        `popup=yes,width=${w},height=${h},left=${left},top=${top}`
+        `popup=yes,width=${w},height=${h},left=${left},top=${top}`,
       );
       if (!popup) {
         window.location.assign(redirectUrl);

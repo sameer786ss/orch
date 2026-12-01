@@ -3,16 +3,21 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use orch_protocol::events::{
-    BlobRef, SessionPageRequest, SessionPageResponse, SessionStreamEvent, UserEvent,
+    BlobRef, DictationEvent, SessionPageRequest, SessionPageResponse, SessionStreamEvent, UserEvent,
 };
 use orch_protocol::models::{
-    BootstrapResponse, BudgetDto, CloudChatStreamRequest, CloudDirListing, CloudFileContent,
-    CloudFileListResponse, CloudProjectDto, ConnectorAccountDto, ConnectorCatalogEntry,
+    AuthExchangeResponse, BootstrapResponse, BudgetDto, CloudChatStreamRequest, CloudDirListing,
+    CloudFileContent, CloudFileListResponse, CloudProjectDto, ConnectorAccountDto,
+    ConnectorCatalogEntry,
 };
 use orch_protocol::views::{AttachmentView, SessionPatch, SessionViewState};
 use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
 
+use crate::auth::{
+    self, FirebaseRefreshResponse, PkceChallenge,
+};
+use crate::dictation::DictationManager;
 use crate::error::ClientError;
 use crate::http::OrchHttpClient;
 use crate::reducer::{SessionEpoch, SessionLogState};
@@ -38,6 +43,52 @@ impl From<ClientError> for OrchCoreError {
             detail: err.message,
         }
     }
+}
+
+#[uniffi::export]
+pub fn auth_generate_pkce() -> Result<PkceChallenge, OrchCoreError> {
+    Ok(auth::generate_pkce()?)
+}
+
+#[uniffi::export]
+pub fn auth_build_signin_url(
+    web_base: String,
+    platform: String,
+    redirect_uri: String,
+    code_challenge: String,
+    state: String,
+) -> Result<String, OrchCoreError> {
+    Ok(auth::build_signin_url(
+        &web_base,
+        &platform,
+        &redirect_uri,
+        &code_challenge,
+        &state,
+    )?)
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn auth_exchange_code(
+    gateway_base: String,
+    code: String,
+    code_verifier: String,
+) -> Result<AuthExchangeResponse, OrchCoreError> {
+    let http = reqwest::Client::new();
+    Ok(auth::exchange_handoff_code(&http, &gateway_base, &code, &code_verifier).await?)
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn auth_refresh_token(
+    firebase_api_key: String,
+    refresh_token: String,
+) -> Result<FirebaseRefreshResponse, OrchCoreError> {
+    let http = reqwest::Client::new();
+    Ok(auth::refresh_firebase_id_token(&http, &firebase_api_key, &refresh_token).await?)
+}
+
+#[uniffi::export]
+pub fn auth_jwt_expiry(token: String) -> Option<i64> {
+    auth::jwt_expiry_secs(&token)
 }
 
 #[uniffi::export(with_foreign)]
@@ -68,6 +119,11 @@ pub trait TerminalObserver: Send + Sync {
     fn on_data(&self, bytes: Vec<u8>);
     fn on_exit(&self);
     fn on_error(&self, message: String);
+}
+
+#[uniffi::export(with_foreign)]
+pub trait DictationObserver: Send + Sync {
+    fn on_event(&self, event: DictationEvent);
 }
 
 struct PendingTextDelta {
@@ -149,6 +205,7 @@ pub struct OrchCore {
     stream_cancel: Mutex<Option<CancellationToken>>,
     events_cancel: Mutex<Option<CancellationToken>>,
     terminals: TerminalManager,
+    dictation: DictationManager,
 }
 
 #[uniffi::export(async_runtime = "tokio")]
@@ -166,6 +223,7 @@ impl OrchCore {
             stream_cancel: Mutex::new(None),
             events_cancel: Mutex::new(None),
             terminals: TerminalManager::new(),
+            dictation: DictationManager::new(),
         })
     }
 
@@ -183,6 +241,7 @@ impl OrchCore {
             stream_cancel: Mutex::new(None),
             events_cancel: Mutex::new(None),
             terminals: TerminalManager::new(),
+            dictation: DictationManager::new(),
         })
     }
 
@@ -196,14 +255,28 @@ impl OrchCore {
         Ok(self.http.budget(&token).await?)
     }
 
-    pub async fn transcribe_audio_file(
+    pub async fn dictation_start(
         &self,
-        file_path: String,
-        content_type: String,
-    ) -> Result<String, OrchCoreError> {
+        lang: String,
+        observer: Arc<dyn DictationObserver>,
+    ) -> Result<(), OrchCoreError> {
         let token = fetch_token(self.token_provider.clone()).await?;
-        let path = PathBuf::from(file_path);
-        Ok(self.http.transcribe_audio_file(&token, &path, &content_type).await?)
+        self.dictation
+            .start(&self.http, &token, &lang, move |ev| observer.on_event(ev))
+            .await?;
+        Ok(())
+    }
+
+    pub fn dictation_push_pcm(&self, pcm16: Vec<u8>) {
+        self.dictation.push_pcm(pcm16);
+    }
+
+    pub fn dictation_stop(&self) {
+        self.dictation.stop();
+    }
+
+    pub fn dictation_cancel(&self) {
+        self.dictation.cancel();
     }
 
     pub async fn upload_blob_file(

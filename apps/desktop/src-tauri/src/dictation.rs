@@ -1,28 +1,29 @@
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use parking_lot::Mutex;
+use orch_client_core::dictation::DictationManager;
+use orch_client_core::http::OrchHttpClient;
+use orch_engine::error::{AppError, AppResult};
 use ringbuf::traits::{Consumer, Observer, Producer, Split};
 use ringbuf::HeapRb;
 use rubato::{Resampler, SincFixedIn, SincInterpolationParameters, SincInterpolationType, WindowFunction};
 use tauri::ipc::Channel;
 
-use orch_client_core::http::OrchHttpClient;
-use orch_engine::error::{AppError, AppResult};
+use crate::config::DICTATION_TARGET_SAMPLE_RATE;
 use crate::state::{map_core_err, require_token_str, TokenHandle};
 use crate::types::DictationEvent;
 
-const MAX_SECONDS: u32 = 300;
-
-type Samples = Arc<Mutex<Vec<i16>>>;
+const MAX_SECONDS: u32 = 60;
+const CHUNK_SAMPLES_16K: usize = 800;
+const RESAMPLER_INPUT_CHUNK: usize = 1024;
 
 pub struct DictationHandle {
     recording: Arc<AtomicBool>,
-    finished: Arc<AtomicBool>,
-    stop_notify: Arc<tokio::sync::Notify>,
+    cancelled: Arc<AtomicBool>,
     stop_signal: Arc<(parking_lot::Mutex<bool>, parking_lot::Condvar)>,
+    manager: Arc<DictationManager>,
 }
 
 impl DictationHandle {
@@ -30,95 +31,120 @@ impl DictationHandle {
         self.recording.store(false, Ordering::SeqCst);
         *self.stop_signal.0.lock() = true;
         self.stop_signal.1.notify_all();
-        self.stop_notify.notify_one();
     }
 
     pub fn cancel(&self) {
-        self.finished.store(true, Ordering::SeqCst);
+        self.cancelled.store(true, Ordering::SeqCst);
         self.recording.store(false, Ordering::SeqCst);
         *self.stop_signal.0.lock() = true;
         self.stop_signal.1.notify_all();
-        self.stop_notify.notify_one();
+        self.manager.cancel();
     }
 }
 
-pub fn start(
+pub async fn start(
     core: OrchHttpClient,
     token: TokenHandle,
     channel: Channel<DictationEvent>,
 ) -> AppResult<DictationHandle> {
+    let tok = require_token_str(&token)?;
+    let manager = Arc::new(DictationManager::new());
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let cb_cancelled = cancelled.clone();
+    let cb_channel = channel.clone();
+
     let recording = Arc::new(AtomicBool::new(true));
-    let finished = Arc::new(AtomicBool::new(false));
-    let capture_finished = Arc::new(AtomicBool::new(false));
-    let stop_notify = Arc::new(tokio::sync::Notify::new());
-    let capture_notify = Arc::new(tokio::sync::Notify::new());
     let stop_signal = Arc::new((parking_lot::Mutex::new(false), parking_lot::Condvar::new()));
-    let samples: Samples = Arc::new(Mutex::new(Vec::with_capacity(65536)));
-    let sample_rate = Arc::new(AtomicU32::new(0));
+    let cb_recording = recording.clone();
+    let cb_stop_signal = stop_signal.clone();
+
+    manager
+        .start(&core, &tok, "en-US", move |ev| {
+            if matches!(ev, DictationEvent::Stopped | DictationEvent::Error { .. }) {
+                cb_recording.store(false, Ordering::SeqCst);
+                *cb_stop_signal.0.lock() = true;
+                cb_stop_signal.1.notify_all();
+            }
+            if !cb_cancelled.load(Ordering::SeqCst) {
+                let _ = cb_channel.send(ev);
+            }
+        })
+        .await
+        .map_err(map_core_err)?;
 
     {
         let recording = recording.clone();
-        let samples = samples.clone();
-        let sample_rate = sample_rate.clone();
-        let channel = channel.clone();
-        let finished = finished.clone();
-        let capture_finished = capture_finished.clone();
-        let capture_notify = capture_notify.clone();
-        let stop_notify = stop_notify.clone();
+        let cancelled = cancelled.clone();
         let stop_signal = stop_signal.clone();
+        let manager = manager.clone();
         std::thread::spawn(move || {
-            if let Err(e) = capture_loop(&recording, &samples, &sample_rate, &stop_signal) {
+            if let Err(e) = capture_and_stream(&recording, &cancelled, &stop_signal, &manager) {
                 sentry::capture_error(&e);
                 recording.store(false, Ordering::SeqCst);
-                finished.store(true, Ordering::SeqCst);
-                let _ = channel.send(DictationEvent::Error {
-                    message: e.to_string(),
-                });
+                manager.cancel();
+                if !cancelled.swap(true, Ordering::SeqCst) {
+                    let _ = channel.send(DictationEvent::Error {
+                        message: e.to_string(),
+                    });
+                }
+            } else if !cancelled.load(Ordering::SeqCst) {
+                manager.stop();
             }
-            capture_finished.store(true, Ordering::SeqCst);
-            stop_notify.notify_one();
-            capture_notify.notify_waiters();
-        });
-    }
-
-    {
-        let recording = recording.clone();
-        let finished = finished.clone();
-        let capture_finished = capture_finished.clone();
-        let stop_notify = stop_notify.clone();
-        let capture_notify = capture_notify.clone();
-        let samples = samples.clone();
-        let sample_rate = sample_rate.clone();
-        tauri::async_runtime::spawn(async move {
-            transcribe_when_stopped(
-                core,
-                token,
-                channel,
-                recording,
-                finished,
-                capture_finished,
-                stop_notify,
-                capture_notify,
-                samples,
-                sample_rate,
-            )
-            .await;
         });
     }
 
     Ok(DictationHandle {
         recording,
-        finished,
-        stop_notify,
+        cancelled,
         stop_signal,
+        manager,
     })
 }
 
-fn capture_loop(
+fn push_pcm_chunks(out_pcm: &mut Vec<i16>, manager: &DictationManager, flush_all: bool) {
+    while out_pcm.len() >= CHUNK_SAMPLES_16K {
+        let mut bytes = Vec::with_capacity(CHUNK_SAMPLES_16K * 2);
+        for s in out_pcm.drain(..CHUNK_SAMPLES_16K) {
+            bytes.extend_from_slice(&s.to_le_bytes());
+        }
+        manager.push_pcm(bytes);
+    }
+    if flush_all && !out_pcm.is_empty() {
+        let mut bytes = Vec::with_capacity(out_pcm.len() * 2);
+        for s in out_pcm.drain(..) {
+            bytes.extend_from_slice(&s.to_le_bytes());
+        }
+        manager.push_pcm(bytes);
+    }
+}
+
+fn build_resampler(from_rate: u32, to_rate: u32) -> AppResult<Option<SincFixedIn<f32>>> {
+    if from_rate == to_rate {
+        return Ok(None);
+    }
+    let params = SincInterpolationParameters {
+        sinc_len: 64,
+        f_cutoff: 0.95,
+        interpolation: SincInterpolationType::Linear,
+        oversampling_factor: 128,
+        window: WindowFunction::Hann,
+    };
+    SincFixedIn::<f32>::new(
+        to_rate as f64 / from_rate as f64,
+        2.0,
+        params,
+        RESAMPLER_INPUT_CHUNK,
+        1,
+    )
+    .map(Some)
+    .map_err(|e| AppError::Other(format!("audio resampler init failed: {e}")))
+}
+
+fn capture_and_stream(
     recording: &Arc<AtomicBool>,
-    samples: &Samples,
-    sample_rate: &Arc<AtomicU32>,
+    cancelled: &Arc<AtomicBool>,
     stop_signal: &Arc<(parking_lot::Mutex<bool>, parking_lot::Condvar)>,
+    manager: &Arc<DictationManager>,
 ) -> AppResult<()> {
     let host = cpal::default_host();
     let device = host
@@ -133,39 +159,86 @@ fn capture_loop(
         return Err(AppError::Other("input device reported a zero sample rate".to_string()));
     }
     let channels = supported.channels().max(1) as usize;
-    sample_rate.store(sr, Ordering::SeqCst);
     let max_samples = (sr as usize).saturating_mul(MAX_SECONDS as usize);
+    let mut resampler = build_resampler(sr, DICTATION_TARGET_SAMPLE_RATE)?;
 
     let config: cpal::StreamConfig = supported.config();
     let err_fn = |err| {
         tracing::error!(error = %err, "dictation input stream error");
-        sentry::capture_message(&format!("dictation input stream error: {err}"), sentry::Level::Error);
+        sentry::capture_message(
+            &format!("dictation input stream error: {err}"),
+            sentry::Level::Error,
+        );
     };
 
     let rb = HeapRb::<i16>::new(65536);
     let (mut prod, mut cons) = rb.split();
-    let samples_clone = samples.clone();
-    let rec_collector = recording.clone();
-    let stop_signal_collector = stop_signal.clone();
-    let collector_thread = std::thread::spawn(move || {
-        let mut collector = Vec::with_capacity(65536);
-        'collect: while rec_collector.load(Ordering::SeqCst) || !cons.is_empty() {
-            let mut had_samples = false;
-            while let Some(sample) = cons.try_pop() {
-                had_samples = true;
-                if collector.len() >= max_samples {
-                    rec_collector.store(false, Ordering::SeqCst);
-                    *stop_signal_collector.0.lock() = true;
-                    stop_signal_collector.1.notify_all();
-                    break 'collect;
-                }
-                collector.push(sample);
+    let rec_worker = recording.clone();
+    let cancel_worker = cancelled.clone();
+    let stop_worker = stop_signal.clone();
+    let mgr_worker = manager.clone();
+
+    let worker = std::thread::spawn(move || {
+        let mut total_in = 0usize;
+        let mut in_f32: Vec<f32> = Vec::with_capacity(RESAMPLER_INPUT_CHUNK * 2);
+        let mut out_pcm: Vec<i16> = Vec::with_capacity(CHUNK_SAMPLES_16K * 2);
+
+        'pump: while rec_worker.load(Ordering::SeqCst) || !cons.is_empty() {
+            if cancel_worker.load(Ordering::SeqCst) {
+                return;
             }
-            if !had_samples && rec_collector.load(Ordering::SeqCst) {
-                std::thread::sleep(Duration::from_millis(5));
+            let mut had = false;
+            while let Some(sample) = cons.try_pop() {
+                had = true;
+                total_in += 1;
+                if total_in >= max_samples {
+                    rec_worker.store(false, Ordering::SeqCst);
+                    *stop_worker.0.lock() = true;
+                    stop_worker.1.notify_all();
+                    break 'pump;
+                }
+                if resampler.is_some() {
+                    in_f32.push(sample as f32 / 32768.0);
+                } else {
+                    out_pcm.push(sample);
+                }
+            }
+            if let Some(ref mut r) = resampler {
+                while in_f32.len() >= r.input_frames_next() {
+                    let needed = r.input_frames_next();
+                    let chunk: Vec<f32> = in_f32.drain(..needed).collect();
+                    if let Ok(res) = r.process(&[&chunk], None) {
+                        if let Some(ch) = res.first() {
+                            for &s in ch {
+                                out_pcm.push((s.clamp(-1.0, 1.0) * 32767.0).round() as i16);
+                            }
+                        }
+                    }
+                }
+            }
+            push_pcm_chunks(&mut out_pcm, &mgr_worker, false);
+            if !had && rec_worker.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(10));
             }
         }
-        *samples_clone.lock() = collector;
+
+        if cancel_worker.load(Ordering::SeqCst) {
+            return;
+        }
+        if let Some(ref mut r) = resampler {
+            if !in_f32.is_empty() {
+                let needed = r.input_frames_next();
+                in_f32.resize(needed, 0.0);
+                if let Ok(res) = r.process(&[&in_f32], None) {
+                    if let Some(ch) = res.first() {
+                        for &s in ch {
+                            out_pcm.push((s.clamp(-1.0, 1.0) * 32767.0).round() as i16);
+                        }
+                    }
+                }
+            }
+        }
+        push_pcm_chunks(&mut out_pcm, &mgr_worker, true);
     });
 
     let stream = match supported.sample_format() {
@@ -178,12 +251,11 @@ fn capture_loop(
                         return;
                     }
                     for frame in data.chunks(channels) {
-                        let mut acc: i32 = 0;
-                        for &s in frame {
-                            acc += (s.clamp(-1.0, 1.0) * 32767.0) as i32;
-                        }
-                        let sample = (acc / channels as i32) as i16;
-                        let _ = prod.try_push(sample);
+                        let acc: i32 = frame
+                            .iter()
+                            .map(|&s| (s.clamp(-1.0, 1.0) * 32767.0) as i32)
+                            .sum();
+                        let _ = prod.try_push((acc / channels as i32) as i16);
                     }
                 },
                 err_fn,
@@ -199,12 +271,8 @@ fn capture_loop(
                         return;
                     }
                     for frame in data.chunks(channels) {
-                        let mut acc: i32 = 0;
-                        for &s in frame {
-                            acc += s as i32;
-                        }
-                        let sample = (acc / channels as i32) as i16;
-                        let _ = prod.try_push(sample);
+                        let acc: i32 = frame.iter().map(|&s| s as i32).sum();
+                        let _ = prod.try_push((acc / channels as i32) as i16);
                     }
                 },
                 err_fn,
@@ -220,12 +288,8 @@ fn capture_loop(
                         return;
                     }
                     for frame in data.chunks(channels) {
-                        let mut acc: i32 = 0;
-                        for &s in frame {
-                            acc += s as i32 - 32768;
-                        }
-                        let sample = (acc / channels as i32) as i16;
-                        let _ = prod.try_push(sample);
+                        let acc: i32 = frame.iter().map(|&s| s as i32 - 32768).sum();
+                        let _ = prod.try_push((acc / channels as i32) as i16);
                     }
                 },
                 err_fn,
@@ -235,7 +299,7 @@ fn capture_loop(
         other => {
             return Err(AppError::Other(format!(
                 "unsupported sample format: {other:?}"
-            )))
+            )));
         }
     }
     .map_err(|e| AppError::Other(format!("failed to build input stream: {e}")))?;
@@ -251,166 +315,6 @@ fn capture_loop(
     }
     let _ = stream.pause();
     drop(stream);
-    let _ = collector_thread.join();
+    let _ = worker.join();
     Ok(())
-}
-
-async fn transcribe_when_stopped(
-    core: OrchHttpClient,
-    token: TokenHandle,
-    channel: Channel<DictationEvent>,
-    recording: Arc<AtomicBool>,
-    finished: Arc<AtomicBool>,
-    capture_finished: Arc<AtomicBool>,
-    stop_notify: Arc<tokio::sync::Notify>,
-    capture_notify: Arc<tokio::sync::Notify>,
-    samples: Samples,
-    sample_rate: Arc<AtomicU32>,
-) {
-    loop {
-        let notified = stop_notify.notified();
-        tokio::pin!(notified);
-        notified.as_mut().enable();
-        if !recording.load(Ordering::SeqCst) || finished.load(Ordering::SeqCst) {
-            break;
-        }
-        notified.await;
-    }
-
-    loop {
-        let notified = capture_notify.notified();
-        tokio::pin!(notified);
-        notified.as_mut().enable();
-        if capture_finished.load(Ordering::SeqCst) || finished.load(Ordering::SeqCst) {
-            break;
-        }
-        notified.await;
-    }
-
-    if finished.load(Ordering::SeqCst) {
-        return;
-    }
-
-    let sr = sample_rate.load(Ordering::SeqCst);
-    let snapshot: Vec<i16> = std::mem::take(&mut *samples.lock());
-
-    let event = if sr == 0 || snapshot.is_empty() {
-        DictationEvent::Final {
-            text: String::new(),
-        }
-    } else {
-        match transcribe(&core, &token, &snapshot, sr).await {
-            Ok(text) => DictationEvent::Final { text },
-            Err(e) => {
-                sentry::capture_error(&e);
-                DictationEvent::Error {
-                    message: e.to_string(),
-                }
-            }
-        }
-    };
-
-    if finished.swap(true, Ordering::SeqCst) {
-        return;
-    }
-    let _ = channel.send(event);
-}
-
-fn resample(samples: &[i16], from_rate: u32, to_rate: u32) -> AppResult<Vec<i16>> {
-    if from_rate == to_rate || samples.is_empty() {
-        return Ok(samples.to_vec());
-    }
-
-    let f32_samples: Vec<f32> = samples.iter().map(|&s| s as f32 / 32768.0).collect();
-    let chunk_size = 1024;
-    let params = SincInterpolationParameters {
-        sinc_len: 64,
-        f_cutoff: 0.95,
-        interpolation: SincInterpolationType::Linear,
-        oversampling_factor: 128,
-        window: WindowFunction::Hann,
-    };
-
-    let mut resampler = SincFixedIn::<f32>::new(
-        to_rate as f64 / from_rate as f64,
-        2.0,
-        params,
-        chunk_size,
-        1,
-    )
-    .map_err(|e| AppError::Other(format!("audio resampler init failed: {e}")))?;
-
-    let estimated_out = (samples.len() as f64 * to_rate as f64 / from_rate as f64) as usize;
-    let mut output: Vec<i16> = Vec::with_capacity(estimated_out);
-    let mut pos = 0;
-
-    while pos < f32_samples.len() {
-        let needed = resampler.input_frames_next();
-        let chunk: Vec<f32> = if pos + needed <= f32_samples.len() {
-            f32_samples[pos..pos + needed].to_vec()
-        } else {
-            let mut padded = f32_samples[pos..].to_vec();
-            padded.resize(needed, 0.0);
-            padded
-        };
-        pos += needed;
-
-        let resampled = resampler
-            .process(&[&chunk], None)
-            .map_err(|e| AppError::Other(format!("audio resample failed: {e}")))?;
-        if let Some(ch) = resampled.first() {
-            for &s in ch {
-                output.push((s.clamp(-1.0, 1.0) * 32767.0).round() as i16);
-            }
-        }
-    }
-
-    Ok(output)
-}
-
-async fn transcribe(
-    core: &OrchHttpClient,
-    token: &TokenHandle,
-    samples: &[i16],
-    sample_rate: u32,
-) -> AppResult<String> {
-    let target = crate::config::DICTATION_TARGET_SAMPLE_RATE;
-    let input = samples.to_vec();
-    let wav = tokio::task::spawn_blocking(move || -> AppResult<Vec<u8>> {
-        let (samples, sample_rate) = if sample_rate > target {
-            (resample(&input, sample_rate, target)?, target)
-        } else {
-            (input, sample_rate)
-        };
-        encode_wav(&samples, sample_rate)
-    })
-    .await
-    .map_err(|error| AppError::other(format!("audio encoding task failed: {error}")))??;
-    let tok = require_token_str(token)?;
-    core.transcribe_audio_bytes(&tok, wav, "audio/wav")
-        .await
-        .map_err(map_core_err)
-}
-
-fn encode_wav(samples: &[i16], sample_rate: u32) -> AppResult<Vec<u8>> {
-    let spec = hound::WavSpec {
-        channels: 1,
-        sample_rate,
-        bits_per_sample: 16,
-        sample_format: hound::SampleFormat::Int,
-    };
-    let mut cursor = std::io::Cursor::new(Vec::<u8>::new());
-    {
-        let mut writer = hound::WavWriter::new(&mut cursor, spec)
-            .map_err(|e| AppError::Other(format!("wav init failed: {e}")))?;
-        for &s in samples {
-            writer
-                .write_sample(s)
-                .map_err(|e| AppError::Other(format!("wav write failed: {e}")))?;
-        }
-        writer
-            .finalize()
-            .map_err(|e| AppError::Other(format!("wav finalize failed: {e}")))?;
-    }
-    Ok(cursor.into_inner())
 }

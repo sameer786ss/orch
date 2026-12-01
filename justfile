@@ -7,6 +7,3 @@ build-wasm:
 
 build-android-core:
 	bash scripts/build-android-core.sh
-
-check-contracts:
-	bash scripts/check-contracts.sh

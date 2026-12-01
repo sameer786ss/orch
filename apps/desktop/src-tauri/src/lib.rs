@@ -66,7 +66,7 @@ async fn handle_sign_in_callback(app: &tauri::AppHandle, raw_url: &str) {
     }
     state.mark_recent_auth_callback(raw_url);
 
-    let Some(session_id) = state.consume_sign_in_window() else {
+    let Some(pkce) = state.consume_sign_in_window() else {
         if state.current_user_id().is_none() {
             sentry::capture_message("sign-in link expired or consumed", sentry::Level::Warning);
             let _ = app.emit(
@@ -79,7 +79,7 @@ async fn handle_sign_in_callback(app: &tauri::AppHandle, raw_url: &str) {
         return;
     };
 
-    match auth::handle_auth_callback(raw_url, session_id.as_deref()).await {
+    match auth::handle_auth_callback(raw_url, &pkce).await {
         Ok(completed) => {
             state
                 .complete_sign_in(completed.id_token, &completed.profile)

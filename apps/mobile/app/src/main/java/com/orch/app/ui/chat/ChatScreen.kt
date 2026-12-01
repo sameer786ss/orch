@@ -77,6 +77,7 @@ import com.orch.app.ui.components.OrchPrimaryButton
 import com.orch.app.ui.theme.OrchDimens
 import kotlinx.coroutines.launch
 import uniffi.orch_protocol.CloudProjectDto
+import uniffi.orch_protocol.DictationEvent
 import uniffi.orch_protocol.ModelInfo
 import java.io.File
 
@@ -110,7 +111,10 @@ fun ChatScreen(
     onLoadEarlier: () -> Unit,
     onRetryLoad: () -> Unit,
     loadBlob: suspend (String) -> File?,
-    transcribe: suspend (File, String) -> String?
+    onStartDictation: suspend ((DictationEvent) -> Unit) -> Result<Unit>,
+    onPushDictationPcm: (ByteArray) -> Unit,
+    onStopDictation: () -> Unit,
+    onCancelDictation: () -> Unit
 ) {
     val model = remember(models, selectedModelId) { models.firstOrNull { it.id == selectedModelId } }
     val contextRatio = remember(chat.contextTokens, model) {
@@ -177,7 +181,10 @@ fun ChatScreen(
                 onAttach = onAttach,
                 onPickModel = onPickModel,
                 onRemoveAttachment = onRemoveAttachment,
-                transcribe = transcribe,
+                onStartDictation = onStartDictation,
+                onPushDictationPcm = onPushDictationPcm,
+                onStopDictation = onStopDictation,
+                onCancelDictation = onCancelDictation,
                 modifier = Modifier
                     .navigationBarsPadding()
                     .imePadding()

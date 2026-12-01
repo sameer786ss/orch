@@ -1,9 +1,11 @@
 #[cfg(target_os = "android")]
 mod android;
+pub mod auth;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod dictation;
 pub mod error;
 #[cfg(all(feature = "uniffi", not(target_arch = "wasm32")))]
 pub mod ffi;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod http;
 pub mod reducer;
 #[cfg(not(target_arch = "wasm32"))]

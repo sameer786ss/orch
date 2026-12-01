@@ -34,6 +34,9 @@
                 <data
                     android:scheme="orch"
                     android:host="oauth" />
+                <data
+                    android:scheme="orch"
+                    android:host="auth-callback" />
             </intent-filter>
         </activity>
 

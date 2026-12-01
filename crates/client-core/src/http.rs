@@ -1,9 +1,10 @@
 use std::future::Future;
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
 use std::time::Duration;
 
 use eventsource_stream::Eventsource;
-use futures::StreamExt;
+use futures::{FutureExt, StreamExt};
 use orch_protocol::events::{
     BlobRef, SessionPageRequest, SessionPageResponse, SessionRecordPage, SessionStreamEvent,
     UserEvent,
@@ -14,23 +15,120 @@ use orch_protocol::models::{
     ConnectorAccountsResponse, ConnectorCatalogEntry, ConnectorConnectRequest,
     CreateProjectRequest, RedirectUrlResponse, TerminalTicketResponse, ToolRouterExecuteRequest,
     ToolRouterExecuteResponse, ToolRouterSessionRequest, ToolRouterSessionResponse,
-    TranscribeResponse,
+    TranscribeTicketResponse,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+#[cfg(not(target_arch = "wasm32"))]
 use tokio::io::AsyncWriteExt;
+#[cfg(not(target_arch = "wasm32"))]
 use tokio_util::io::ReaderStream;
-use tokio_util::sync::CancellationToken;
+use url::Url;
 
 use crate::error::{ClientError, ClientResult};
 
 const STREAM_IDLE_SECS: u64 = 65;
 const MAX_FOLLOW_RECONNECTS: usize = 6;
 const USER_EVENTS_IDLE_SECS: u64 = 75;
-const TRANSCRIBE_TIMEOUT_SECS: u64 = 300;
+#[cfg(not(target_arch = "wasm32"))]
 const BLOB_TRANSFER_TIMEOUT_SECS: u64 = 300;
 const EXECUTE_TIMEOUT_SECS: u64 = 130;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use tokio_util::sync::CancellationToken as StreamCancel;
+
+#[cfg(target_arch = "wasm32")]
+#[derive(Clone, Default)]
+pub struct StreamCancel {
+    inner: std::rc::Rc<std::cell::RefCell<CancelState>>,
+}
+
+#[cfg(target_arch = "wasm32")]
+#[derive(Default)]
+struct CancelState {
+    cancelled: bool,
+    waiters: Vec<futures::channel::oneshot::Sender<()>>,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl StreamCancel {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.inner.borrow().cancelled
+    }
+
+    pub fn cancel(&self) {
+        let waiters = {
+            let mut st = self.inner.borrow_mut();
+            st.cancelled = true;
+            std::mem::take(&mut st.waiters)
+        };
+        for tx in waiters {
+            let _ = tx.send(());
+        }
+    }
+
+    pub async fn cancelled(&self) {
+        let rx = {
+            let mut st = self.inner.borrow_mut();
+            if st.cancelled {
+                return;
+            }
+            let (tx, rx) = futures::channel::oneshot::channel();
+            st.waiters.push(tx);
+            rx
+        };
+        let _ = rx.await;
+    }
+}
+
+async fn sleep_duration(dur: Duration) {
+    #[cfg(not(target_arch = "wasm32"))]
+    tokio::time::sleep(dur).await;
+    #[cfg(target_arch = "wasm32")]
+    gloo_timers::future::TimeoutFuture::new(dur.as_millis().min(u32::MAX as u128) as u32).await;
+}
+
+async fn wait_or_cancel(cancel: &StreamCancel, dur: Duration) -> bool {
+    let mut cancelled = std::pin::pin!(cancel.cancelled().fuse());
+    let mut timer = std::pin::pin!(sleep_duration(dur).fuse());
+    futures::select! {
+        _ = cancelled => true,
+        _ = timer => false,
+    }
+}
+
+enum NextResult<T> {
+    Cancelled,
+    TimedOut,
+    Item(Option<T>),
+}
+
+async fn next_with_idle<S, T>(stream: &mut S, cancel: &StreamCancel, idle: Duration) -> NextResult<T>
+where
+    S: futures::Stream<Item = T> + Unpin,
+{
+    let mut cancelled = std::pin::pin!(cancel.cancelled().fuse());
+    let mut timer = std::pin::pin!(sleep_duration(idle).fuse());
+    let mut next_item = std::pin::pin!(stream.next().fuse());
+    futures::select! {
+        _ = cancelled => NextResult::Cancelled,
+        _ = timer => NextResult::TimedOut,
+        item = next_item => NextResult::Item(item),
+    }
+}
+
+fn apply_timeout(req: reqwest::RequestBuilder, _timeout: Option<Duration>) -> reqwest::RequestBuilder {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(t) = _timeout {
+        return req.timeout(t);
+    }
+    req
+}
 
 #[derive(Clone)]
 pub struct OrchHttpClient {
@@ -58,22 +156,33 @@ impl OrchHttpClient {
         gateway_base_url: impl Into<String>,
         orchd_base_url: impl Into<String>,
     ) -> ClientResult<Self> {
-        let http = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(15))
-            .timeout(Duration::from_secs(60))
-            .build()
-            .map_err(ClientError::network)?;
-        let streaming_http = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(15))
-            .tcp_nodelay(true)
-            .build()
-            .map_err(ClientError::network)?;
+        #[cfg(not(target_arch = "wasm32"))]
+        let (http, streaming_http) = {
+            let http = reqwest::Client::builder()
+                .connect_timeout(Duration::from_secs(15))
+                .timeout(Duration::from_secs(60))
+                .build()
+                .map_err(ClientError::network)?;
+            let streaming_http = reqwest::Client::builder()
+                .connect_timeout(Duration::from_secs(15))
+                .tcp_nodelay(true)
+                .build()
+                .map_err(ClientError::network)?;
+            (http, streaming_http)
+        };
+        #[cfg(target_arch = "wasm32")]
+        let (http, streaming_http) = (reqwest::Client::new(), reqwest::Client::new());
+
         Ok(Self {
             gateway_base_url: gateway_base_url.into().trim_end_matches('/').to_string(),
             orchd_base_url: orchd_base_url.into().trim_end_matches('/').to_string(),
             http,
             streaming_http,
         })
+    }
+
+    pub fn raw_client(&self) -> &reqwest::Client {
+        &self.http
     }
 
     pub fn gateway_base_url(&self) -> &str {
@@ -92,8 +201,18 @@ impl OrchHttpClient {
         format!("{}{path}", self.orchd_base_url)
     }
 
-    fn segment_url(base: &str, prefix: &str, segment: &str, suffix: &str) -> ClientResult<reqwest::Url> {
-        let mut url = reqwest::Url::parse(&format!("{base}{prefix}")).map_err(ClientError::network)?;
+    fn to_ws_base(http_base: &str) -> String {
+        if let Some(rest) = http_base.strip_prefix("https://") {
+            format!("wss://{rest}")
+        } else if let Some(rest) = http_base.strip_prefix("http://") {
+            format!("ws://{rest}")
+        } else {
+            http_base.to_string()
+        }
+    }
+
+    fn segment_url(base: &str, prefix: &str, segment: &str, suffix: &str) -> ClientResult<Url> {
+        let mut url = Url::parse(&format!("{base}{prefix}")).map_err(ClientError::network)?;
         {
             let mut segs = url
                 .path_segments_mut()
@@ -167,10 +286,7 @@ impl OrchHttpClient {
         timeout: Option<Duration>,
     ) -> ClientResult<T> {
         let client = if timeout.is_some() { &self.streaming_http } else { &self.http };
-        let mut req = client.post(url).bearer_auth(token).json(body);
-        if let Some(t) = timeout {
-            req = req.timeout(t);
-        }
+        let req = apply_timeout(client.post(url).bearer_auth(token).json(body), timeout);
         let resp = Self::check(Self::send(req).await?).await?;
         resp.json().await.map_err(ClientError::network)
     }
@@ -181,6 +297,7 @@ impl OrchHttpClient {
         Ok(())
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     async fn stream_response_to_file(resp: reqwest::Response, dest_path: &Path) -> ClientResult<u64> {
         if let Some(parent) = dest_path.parent() {
             tokio::fs::create_dir_all(parent).await.map_err(ClientError::network)?;
@@ -217,46 +334,54 @@ impl OrchHttpClient {
         self.get_json(token, self.gateway_url("/budget"), &[]).await
     }
 
-    pub async fn transcribe_audio_bytes(
-        &self,
-        token: &str,
-        audio_bytes: Vec<u8>,
-        content_type: &str,
-    ) -> ClientResult<String> {
-        let req = self
-            .streaming_http
-            .post(self.gateway_url("/transcribe"))
-            .bearer_auth(token)
-            .header(reqwest::header::CONTENT_TYPE, content_type)
-            .timeout(Duration::from_secs(TRANSCRIBE_TIMEOUT_SECS))
-            .body(audio_bytes);
+    pub async fn issue_transcribe_ticket(&self, token: &str) -> ClientResult<String> {
+        let req = self.http.post(self.gateway_url("/transcribe/ticket")).bearer_auth(token);
         let resp = Self::check(Self::send(req).await?).await?;
-        let parsed: TranscribeResponse = resp.json().await.map_err(ClientError::network)?;
-        Ok(parsed.text)
+        let parsed: TranscribeTicketResponse = resp.json().await.map_err(ClientError::network)?;
+        Ok(parsed.ticket)
     }
 
-    pub async fn transcribe_audio_file(
-        &self,
-        token: &str,
-        file_path: &Path,
-        content_type: &str,
-    ) -> ClientResult<String> {
-        let file = tokio::fs::File::open(file_path).await.map_err(ClientError::network)?;
-        let len = file.metadata().await.map_err(ClientError::network)?.len();
-        let stream = ReaderStream::new(file);
-        let req = self
-            .streaming_http
-            .post(self.gateway_url("/transcribe"))
-            .bearer_auth(token)
-            .header(reqwest::header::CONTENT_TYPE, content_type)
-            .header(reqwest::header::CONTENT_LENGTH, len)
-            .timeout(Duration::from_secs(TRANSCRIBE_TIMEOUT_SECS))
-            .body(reqwest::Body::wrap_stream(stream));
-        let resp = Self::check(Self::send(req).await?).await?;
-        let parsed: TranscribeResponse = resp.json().await.map_err(ClientError::network)?;
-        Ok(parsed.text)
+    pub fn transcribe_ws_url(&self, ticket: Option<&str>, lang: &str) -> ClientResult<String> {
+        let ws_base = Self::to_ws_base(&self.gateway_base_url);
+        let mut url = Url::parse(&format!("{ws_base}/transcribe/stream")).map_err(ClientError::network)?;
+        {
+            let mut qp = url.query_pairs_mut();
+            if !lang.is_empty() {
+                qp.append_pair("lang", lang);
+            }
+            if let Some(t) = ticket.filter(|t| !t.is_empty()) {
+                qp.append_pair("ticket", t);
+            }
+        }
+        Ok(url.to_string())
     }
 
+    pub async fn upload_blob_bytes(
+        &self,
+        token: &str,
+        bytes: Vec<u8>,
+        mime_type: &str,
+        name: &str,
+    ) -> ClientResult<BlobRef> {
+        let req = self
+            .streaming_http
+            .post(self.orchd_url("/blobs"))
+            .bearer_auth(token)
+            .header(reqwest::header::CONTENT_TYPE, mime_type)
+            .query(&[("name", name)])
+            .body(bytes);
+        let resp = Self::check(Self::send(req).await?).await?;
+        resp.json().await.map_err(ClientError::network)
+    }
+
+    pub async fn download_blob_bytes(&self, token: &str, blob_id: &str) -> ClientResult<Vec<u8>> {
+        let url = Self::segment_url(&self.orchd_base_url, "/blobs", blob_id, "")?;
+        let req = self.streaming_http.get(url.as_str()).bearer_auth(token);
+        let resp = Self::check(Self::send(req).await?).await?;
+        Ok(resp.bytes().await.map_err(ClientError::network)?.to_vec())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub async fn upload_blob_file(
         &self,
         token: &str,
@@ -280,6 +405,7 @@ impl OrchHttpClient {
         resp.json().await.map_err(ClientError::network)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub async fn download_blob_to_file(
         &self,
         token: &str,
@@ -289,7 +415,7 @@ impl OrchHttpClient {
         let url = Self::segment_url(&self.orchd_base_url, "/blobs", blob_id, "")?;
         let req = self
             .streaming_http
-            .get(url)
+            .get(url.as_str())
             .bearer_auth(token)
             .timeout(Duration::from_secs(BLOB_TRANSFER_TIMEOUT_SECS));
         let resp = Self::check(Self::send(req).await?).await?;
@@ -498,6 +624,7 @@ impl OrchHttpClient {
         Ok(resp.bytes().await.map_err(ClientError::network)?.to_vec())
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub async fn cloud_file_binary_to_file(
         &self,
         token: &str,
@@ -529,14 +656,8 @@ impl OrchHttpClient {
         rows: u16,
         ticket: &str,
     ) -> ClientResult<String> {
-        let ws_base = if let Some(rest) = self.orchd_base_url.strip_prefix("https://") {
-            format!("wss://{rest}")
-        } else if let Some(rest) = self.orchd_base_url.strip_prefix("http://") {
-            format!("ws://{rest}")
-        } else {
-            self.orchd_base_url.clone()
-        };
-        let mut url = reqwest::Url::parse(&format!("{ws_base}/terminal")).map_err(ClientError::network)?;
+        let ws_base = Self::to_ws_base(&self.orchd_base_url);
+        let mut url = Url::parse(&format!("{ws_base}/terminal")).map_err(ClientError::network)?;
         url.query_pairs_mut()
             .append_pair("workspace", workspace)
             .append_pair("cols", &cols.to_string())
@@ -565,7 +686,7 @@ impl OrchHttpClient {
         let url = Self::segment_url(&self.orchd_base_url, "/sessions", session_id, "stream")?;
         let request = self
             .streaming_http
-            .get(url)
+            .get(url.as_str())
             .bearer_auth(token)
             .header(reqwest::header::ACCEPT, "text/event-stream")
             .query(&[("afterSeq", after_seq.max(0).to_string())]);
@@ -574,7 +695,7 @@ impl OrchHttpClient {
 
     async fn drain_session_response<F>(
         resp: reqwest::Response,
-        cancel: &CancellationToken,
+        cancel: &StreamCancel,
         cursor: &mut i64,
         on_event: &mut F,
     ) -> Result<bool, String>
@@ -584,15 +705,12 @@ impl OrchHttpClient {
         let mut stream = resp.bytes_stream().eventsource();
         let idle = Duration::from_secs(STREAM_IDLE_SECS);
         loop {
-            let next = tokio::select! {
-                _ = cancel.cancelled() => return Ok(true),
-                item = tokio::time::timeout(idle, stream.next()) => item,
-            };
-            match next {
-                Err(_) => return Err("stream timed out".to_string()),
-                Ok(None) => return Ok(false),
-                Ok(Some(Err(err))) => return Err(err.to_string()),
-                Ok(Some(Ok(ev))) => {
+            match next_with_idle(&mut stream, cancel, idle).await {
+                NextResult::Cancelled => return Ok(true),
+                NextResult::TimedOut => return Err("stream timed out".to_string()),
+                NextResult::Item(None) => return Ok(false),
+                NextResult::Item(Some(Err(err))) => return Err(err.to_string()),
+                NextResult::Item(Some(Ok(ev))) => {
                     let trimmed = ev.data.trim();
                     if trimmed.is_empty() {
                         continue;
@@ -629,7 +747,7 @@ impl OrchHttpClient {
         get_token: T,
         request: &CloudChatStreamRequest,
         initial_after_seq: i64,
-        cancel: CancellationToken,
+        cancel: StreamCancel,
         mut on_event: F,
     ) -> ClientResult<()>
     where
@@ -663,7 +781,7 @@ impl OrchHttpClient {
         get_token: T,
         session_id: &str,
         after_seq: i64,
-        cancel: CancellationToken,
+        cancel: StreamCancel,
         mut on_event: F,
     ) -> ClientResult<()>
     where
@@ -683,14 +801,7 @@ impl OrchHttpClient {
                     attempt = 0;
                     match Self::drain_session_response(resp, &cancel, &mut cursor, &mut on_event).await {
                         Ok(true) => return Ok(()),
-                        Ok(false) => {}
-                        Err(err) => {
-                            tracing::warn!(
-                                session = session_id,
-                                error = %err,
-                                "session stream interrupted, reconnecting"
-                            );
-                        }
+                        Ok(false) | Err(_) => {}
                     }
                 }
                 Err(err) if err.is_auth() || err.status == Some(404) => return Err(err),
@@ -702,9 +813,8 @@ impl OrchHttpClient {
                 }
             }
             let backoff = Duration::from_millis((500u64 << attempt.min(4)).min(8_000));
-            tokio::select! {
-                _ = cancel.cancelled() => return Ok(()),
-                _ = tokio::time::sleep(backoff) => {}
+            if wait_or_cancel(&cancel, backoff).await {
+                return Ok(());
             }
         }
     }
@@ -712,7 +822,7 @@ impl OrchHttpClient {
     pub async fn run_user_events_loop<T, Fut, F>(
         &self,
         get_token: T,
-        cancel: CancellationToken,
+        cancel: StreamCancel,
         mut on_event: F,
     ) where
         T: Fn() -> Fut,
@@ -730,10 +840,10 @@ impl OrchHttpClient {
             let token = match get_token().await {
                 Ok(t) if !t.is_empty() => t,
                 _ => {
-                    tokio::select! {
-                        _ = cancel.cancelled() => return,
-                        _ = tokio::time::sleep(Duration::from_secs(3)) => continue,
+                    if wait_or_cancel(&cancel, Duration::from_secs(3)).await {
+                        return;
                     }
+                    continue;
                 }
             };
             let request = self
@@ -742,22 +852,18 @@ impl OrchHttpClient {
                 .bearer_auth(&token)
                 .header(reqwest::header::ACCEPT, "text/event-stream");
             let Ok(resp) = Self::send(request).await else {
-                tokio::select! {
-                    _ = cancel.cancelled() => return,
-                    _ = tokio::time::sleep(Duration::from_millis(backoff_ms)) => {
-                        backoff_ms = (backoff_ms * 2).min(30_000);
-                        continue;
-                    }
+                if wait_or_cancel(&cancel, Duration::from_millis(backoff_ms)).await {
+                    return;
                 }
+                backoff_ms = (backoff_ms * 2).min(30_000);
+                continue;
             };
             if !resp.status().is_success() {
-                tokio::select! {
-                    _ = cancel.cancelled() => return,
-                    _ = tokio::time::sleep(Duration::from_millis(backoff_ms)) => {
-                        backoff_ms = (backoff_ms * 2).min(30_000);
-                        continue;
-                    }
+                if wait_or_cancel(&cancel, Duration::from_millis(backoff_ms)).await {
+                    return;
                 }
+                backoff_ms = (backoff_ms * 2).min(30_000);
+                continue;
             }
             backoff_ms = 1_000;
             if connected_once {
@@ -771,12 +877,9 @@ impl OrchHttpClient {
             let mut stream = resp.bytes_stream().eventsource();
             let idle = Duration::from_secs(USER_EVENTS_IDLE_SECS);
             loop {
-                let next = tokio::select! {
-                    _ = cancel.cancelled() => return,
-                    item = tokio::time::timeout(idle, stream.next()) => item,
-                };
-                match next {
-                    Ok(Some(Ok(ev))) => {
+                match next_with_idle(&mut stream, &cancel, idle).await {
+                    NextResult::Cancelled => return,
+                    NextResult::Item(Some(Ok(ev))) => {
                         let trimmed = ev.data.trim();
                         if trimmed.is_empty() {
                             continue;
@@ -795,15 +898,15 @@ impl OrchHttpClient {
                             on_event(parsed);
                         }
                     }
-                    Ok(None) | Ok(Some(Err(_))) | Err(_) => break,
+                    NextResult::Item(None) | NextResult::Item(Some(Err(_))) | NextResult::TimedOut => {
+                        break;
+                    }
                 }
             }
-            tokio::select! {
-                _ = cancel.cancelled() => return,
-                _ = tokio::time::sleep(Duration::from_millis(backoff_ms)) => {
-                    backoff_ms = (backoff_ms * 2).min(30_000);
-                }
+            if wait_or_cancel(&cancel, Duration::from_millis(backoff_ms)).await {
+                return;
             }
+            backoff_ms = (backoff_ms * 2).min(30_000);
         }
     }
 }

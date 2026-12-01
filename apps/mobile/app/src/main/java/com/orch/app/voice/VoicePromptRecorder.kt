@@ -1,103 +1,82 @@
 package com.orch.app.voice
 
-import android.content.Context
+import android.annotation.SuppressLint
+import android.media.AudioFormat
+import android.media.AudioRecord
 import android.media.MediaRecorder
-import android.os.Build
-import com.orch.app.data.runCatchingSuspend
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
-class VoicePromptRecorder(private val context: Context) {
-    private var recorder: MediaRecorder? = null
-    private var output: File? = null
-    @Volatile
-    private var limitReached: Boolean = false
+class VoicePromptRecorder {
+    private val recording = AtomicBoolean(false)
+    private var audioRecord: AudioRecord? = null
+    private var worker: Thread? = null
 
-    fun start(onLimit: () -> Unit): Result<File> = runCatching {
-        cancel()
-        limitReached = false
-        val dir = File(context.cacheDir, "voice")
-        if (!dir.exists()) dir.mkdirs()
-        val file = File(dir, "prompt_${System.currentTimeMillis()}.m4a")
-        val media = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            MediaRecorder(context)
-        } else {
-            @Suppress("DEPRECATION")
-            MediaRecorder()
+    @SuppressLint("MissingPermission")
+    fun start(onChunk: (ByteArray) -> Unit, onLimit: () -> Unit): Result<Unit> = runCatching {
+        stop()
+        val minBuf = AudioRecord.getMinBufferSize(
+            SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        )
+        require(minBuf > 0) { "Microphone audio format unsupported." }
+        val bufBytes = maxOf(minBuf * 2, CHUNK_BYTES * 4)
+        val record = AudioRecord(
+            MediaRecorder.AudioSource.MIC,
+            SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT,
+            bufBytes
+        )
+        if (record.state != AudioRecord.STATE_INITIALIZED) {
+            record.release()
+            error("Unable to initialize microphone.")
         }
-        try {
-            media.apply {
-                setAudioSource(MediaRecorder.AudioSource.MIC)
-                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-                setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                setAudioSamplingRate(16000)
-                setAudioEncodingBitRate(64000)
-                setMaxDuration(MAX_DURATION_MS)
-                setOnInfoListener { _, what, _ ->
-                    if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED) {
-                        limitReached = true
+        audioRecord = record
+        recording.set(true)
+        record.startRecording()
+
+        val t = Thread({
+            val buf = ByteArray(CHUNK_BYTES)
+            var totalBytes = 0L
+            while (recording.get()) {
+                val n = record.read(buf, 0, buf.size)
+                if (n > 0) {
+                    totalBytes += n
+                    onChunk(if (n == buf.size) buf.copyOf() else buf.copyOfRange(0, n))
+                    if (totalBytes >= MAX_BYTES) {
+                        recording.set(false)
                         onLimit()
+                        break
                     }
+                } else if (n < 0) {
+                    break
                 }
-                setOutputFile(file.absolutePath)
-                prepare()
-                start()
             }
-        } catch (error: Exception) {
-            media.release()
-            file.delete()
-            throw error
-        }
-        recorder = media
-        output = file
-        file
+        }, "orch-pcm-capture")
+        worker = t
+        t.start()
     }
 
-    suspend fun stop(): Result<Pair<File, String>> {
-        val media = recorder
-        val file = output
-        val reachedLimit = limitReached
-        recorder = null
-        output = null
-        limitReached = false
-        return runCatchingSuspend {
-            withContext(Dispatchers.IO) {
-                checkNotNull(media) { "No active recording" }
-                checkNotNull(file) { "Recording file missing" }
-                try {
-                    if (reachedLimit) {
-                        runCatching { media.stop() }
-                    } else {
-                        media.stop()
-                    }
-                } catch (error: RuntimeException) {
-                    file.delete()
-                    throw IllegalStateException("Recording was too short", error)
-                } finally {
-                    media.release()
-                }
-                if (!file.isFile || file.length() <= 0L) {
-                    file.delete()
-                    error("Recorded audio is empty")
-                }
-                file to "audio/mp4"
+    fun stop() {
+        recording.set(false)
+        audioRecord?.let { rec ->
+            runCatching { rec.stop() }
+            runCatching { rec.release() }
+        }
+        audioRecord = null
+        worker?.let { t ->
+            if (t !== Thread.currentThread()) {
+                runCatching { t.join(300) }
             }
         }
-    }
-
-    fun cancel() {
-        recorder?.let { media ->
-            runCatching { media.stop() }
-            runCatching { media.release() }
-        }
-        recorder = null
-        limitReached = false
-        output?.delete()
-        output = null
+        worker = null
     }
 
     companion object {
-        const val MAX_DURATION_MS = 60_000
+        const val SAMPLE_RATE = 16_000
+        const val CHUNK_BYTES = 1_600
+        const val MAX_SECONDS = 60L
+        const val MAX_BYTES = SAMPLE_RATE * 2L * MAX_SECONDS
     }
 }

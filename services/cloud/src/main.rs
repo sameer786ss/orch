@@ -13,7 +13,7 @@ use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{header, Method, StatusCode, Uri};
 use axum::middleware;
 use axum::response::IntoResponse;
-use axum::routing::{get, post};
+use axum::routing::get;
 use axum::{Json, Router};
 use tokio::signal::unix::{signal, SignalKind};
 use tower_http::cors::CorsLayer;
@@ -63,11 +63,6 @@ fn api_routes(state: &ServerState) -> Router {
     let protected = gateway::protected_routes()
         .route("/bootstrap", get(bootstrap::handle))
         .route("/budget", get(budget::handle))
-        .route(
-            "/cloud/transcribe",
-            post(gateway::transcribe::handle)
-                .layer(DefaultBodyLimit::max(config::LARGE_BODY_LIMIT_BYTES)),
-        )
         .with_state(state.clone())
         .nest("/cloud", orchd::protected_routes(cloud_backend))
         .route_layer(middleware::from_fn_with_state(
@@ -131,6 +126,7 @@ async fn main() {
                 .allow_origin([
                     header::HeaderValue::from_static("https://orch.live"),
                     header::HeaderValue::from_static("https://code.orch.live"),
+                    header::HeaderValue::from_static("http://localhost:3000"),
                     header::HeaderValue::from_static("http://localhost:1420"),
                     header::HeaderValue::from_static("http://localhost:1421"),
                 ]),

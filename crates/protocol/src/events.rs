@@ -502,3 +502,15 @@ pub enum TerminalEvent {
     Data { data: String },
     Exit,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum DictationEvent {
+    Partial { text: String },
+    Final { text: String },
+    Stopped,
+    Error { message: String },
+}

@@ -17,6 +17,7 @@ use orchd::UserEventHub;
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
+use crate::gateway::auth_handoff::PendingAuthHandoff;
 use crate::gateway::v1internal::VertexTokenPool;
 use crate::shared::auth::CachedUser;
 use crate::shared::budget::BudgetStatus;
@@ -35,6 +36,7 @@ pub struct ServerState {
     pub auth_cache: Cache<[u8; 32], CachedUser>,
     pub auth_key_cache: Cache<(), Arc<HashMap<String, Arc<DecodingKey>>>>,
     pub auth_key_refresh_lock: Arc<Mutex<()>>,
+    pub auth_handoffs: Cache<String, PendingAuthHandoff>,
     pub budget_cache: Cache<String, BudgetStatus>,
     pub budget_epoch: Arc<DashMap<String, u64>>,
     pub connector_catalog_cache: ConnectorCatalogCache,
@@ -43,6 +45,7 @@ pub struct ServerState {
     pub sandbox_manager: SandboxManager,
     pub supervisor: TurnSupervisor,
     pub terminal_tickets: Cache<String, String>,
+    pub transcribe_tickets: Cache<String, String>,
     pub user_events: UserEventHub,
     pub draining: Arc<AtomicBool>,
     pub shutdown: CancellationToken,
@@ -97,6 +100,10 @@ impl ServerState {
                 .max_capacity(1)
                 .build(),
             auth_key_refresh_lock: Arc::new(Mutex::new(())),
+            auth_handoffs: Cache::builder()
+                .time_to_live(Duration::from_secs(120))
+                .max_capacity(2048)
+                .build(),
             budget_cache: Cache::builder()
                 .time_to_live(Duration::from_secs(config::BUDGET_CACHE_TTL_SECS))
                 .max_capacity(config::AUTH_CACHE_CAPACITY)
@@ -108,6 +115,10 @@ impl ServerState {
             sandbox_manager,
             supervisor,
             terminal_tickets: Cache::builder()
+                .time_to_live(Duration::from_secs(30))
+                .max_capacity(4096)
+                .build(),
+            transcribe_tickets: Cache::builder()
                 .time_to_live(Duration::from_secs(30))
                 .max_capacity(4096)
                 .build(),

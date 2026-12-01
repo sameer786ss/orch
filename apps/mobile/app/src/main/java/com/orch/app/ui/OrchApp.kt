@@ -24,10 +24,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.orch.app.ui.auth.signOutUser
+import com.orch.app.data.AuthManager
 import com.orch.app.ui.chat.ChatScreen
 import com.orch.app.ui.components.ArtifactModalBottomSheet
 import com.orch.app.ui.components.openOAuthBrowser
@@ -48,6 +47,7 @@ private enum class AppScreen { Chat, Connectors }
 
 @Composable
 fun OrchApp(
+    authManager: AuthManager,
     userScope: UserScope,
     userId: String,
     userName: String?,
@@ -59,7 +59,7 @@ fun OrchApp(
     val vm: OrchViewModel = viewModel(
         viewModelStoreOwner = userScope,
         key = userId,
-        factory = remember(application) { OrchViewModel.factory(application) }
+        factory = remember(application, authManager) { OrchViewModel.factory(application, authManager) }
     )
     val scope = rememberCoroutineScope()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
@@ -198,7 +198,10 @@ fun OrchApp(
                     onLoadEarlier = vm::loadEarlier,
                     onRetryLoad = { vm.openSession(chat.sessionId, force = true) },
                     loadBlob = vm::loadBlobFile,
-                    transcribe = vm::transcribe
+                    onStartDictation = vm::startDictation,
+                    onPushDictationPcm = vm::pushDictationPcm,
+                    onStopDictation = vm::stopDictation,
+                    onCancelDictation = vm::cancelDictation
                 )
             }
             AppScreen.Connectors -> ConnectorsScreen(
@@ -258,8 +261,7 @@ fun OrchApp(
             vm = vm,
             onSignOut = {
                 sheet = Sheet.None
-                userScope.autoSignIn = false
-                signOutUser(CredentialManager.create(context), scope)
+                authManager.signOut()
             },
             onDismiss = { sheet = Sheet.None }
         )

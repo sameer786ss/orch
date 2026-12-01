@@ -15,6 +15,7 @@ import com.orch.app.chat.rowsOf
 import com.orch.app.data.ApiError
 import com.orch.app.data.ArtifactLoader
 import com.orch.app.data.ArtifactState
+import com.orch.app.data.AuthManager
 import com.orch.app.data.CoreBridge
 import com.orch.app.data.OrchPreferences
 import com.orch.app.data.runCatchingSuspend
@@ -50,6 +51,7 @@ import uniffi.orch_protocol.CloudProjectDto
 import uniffi.orch_protocol.CloudTreeEntry
 import uniffi.orch_protocol.ConnectorAccountDto
 import uniffi.orch_protocol.ConnectorCatalogEntry
+import uniffi.orch_protocol.DictationEvent
 import uniffi.orch_protocol.MessageItemView
 import uniffi.orch_protocol.MessageRole
 import uniffi.orch_protocol.ModelInfo
@@ -146,8 +148,11 @@ data class ConnectorsUi(
     val error: String? = null
 )
 
-class OrchViewModel(application: Application) : AndroidViewModel(application) {
-    private val core = CoreBridge()
+class OrchViewModel(
+    application: Application,
+    authManager: AuthManager
+) : AndroidViewModel(application) {
+    private val core = CoreBridge(authManager)
     private val preferences = OrchPreferences(application)
     private val artifactLoader = ArtifactLoader(core, application.cacheDir)
     private val uploadDir = File(application.cacheDir, "uploads")
@@ -1276,17 +1281,16 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
     fun clearTerminal() = terminal.clearOutput()
     fun disconnectTerminal() = terminal.disconnect()
 
-    suspend fun transcribe(audioFile: File, contentType: String): String? =
-        try {
-            runCatchingSuspend { core.transcribeAudioFile(audioFile.absolutePath, contentType).trim() }
-                .onFailure(::report)
-                .getOrNull()
-                ?.takeIf { it.isNotEmpty() }
-        } finally {
-            runCatching { audioFile.delete() }
-        }
+    suspend fun startDictation(onEvent: (DictationEvent) -> Unit): Result<Unit> =
+        runCatchingSuspend { core.dictationStart("en-US", onEvent) }
+            .onFailure(::report)
+
+    fun pushDictationPcm(pcm16: ByteArray) = core.dictationPushPcm(pcm16)
+    fun stopDictation() = core.dictationStop()
+    fun cancelDictation() = core.dictationCancel()
 
     override fun onCleared() {
+        core.dictationCancel()
         core.stopUserEvents()
         core.stopSessionStream()
         terminal.disconnect()
@@ -1294,9 +1298,6 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
         artifactLoader.clear()
         CoroutineScope(Dispatchers.IO).launch {
             runCatching { uploadDir.deleteRecursively() }
-            client.http.dispatcher.cancelAll()
-            client.http.connectionPool.evictAll()
-            client.http.dispatcher.executorService.shutdown()
         }
     }
 
@@ -1308,8 +1309,8 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
         private const val FILE_REFRESH_DEBOUNCE_MS = 400L
         private const val FILE_LIST_LIMIT = 500
 
-        fun factory(application: Application) = viewModelFactory {
-            initializer { OrchViewModel(application) }
+        fun factory(application: Application, authManager: AuthManager) = viewModelFactory {
+            initializer { OrchViewModel(application, authManager) }
         }
     }
 }

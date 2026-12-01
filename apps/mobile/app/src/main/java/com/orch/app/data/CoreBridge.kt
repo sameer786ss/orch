@@ -1,6 +1,8 @@
 package com.orch.app.data
 
 import com.orch.app.BuildConfig
+import kotlinx.coroutines.runBlocking
+import uniffi.orch_client_core.DictationObserver
 import uniffi.orch_client_core.OrchCore
 import uniffi.orch_client_core.OrchCoreException
 import uniffi.orch_client_core.SessionObserver
@@ -18,29 +20,37 @@ import uniffi.orch_protocol.CloudFileEntry
 import uniffi.orch_protocol.CloudProjectDto
 import uniffi.orch_protocol.ConnectorAccountDto
 import uniffi.orch_protocol.ConnectorCatalogEntry
+import uniffi.orch_protocol.DictationEvent
 import uniffi.orch_protocol.SessionPageResponse
 import uniffi.orch_protocol.SessionPatch
 import uniffi.orch_protocol.UserEvent
 
-class CoreBridge(baseUrl: String = BuildConfig.ORCH_API_BASE_URL) {
+class CoreBridge(
+    private val authManager: AuthManager,
+    baseUrl: String = BuildConfig.ORCH_API_BASE_URL
+) {
     private val core = OrchCore(
         baseUrl = baseUrl,
         tokenProvider = object : TokenProvider {
-            override fun getToken(): String {
-                val tok = runCatching { fetchFirebaseIdToken(false) }.getOrNull()
-                    ?: runCatching { fetchFirebaseIdToken(true) }.getOrNull()
-                if (tok.isNullOrBlank()) {
-                    throw OrchCoreException.Api(401u.toUShort(), "unauthenticated", "Authentication required.")
-                }
-                return tok
+            override fun getToken(): String = runBlocking {
+                runCatching { authManager.getValidToken(false) }.getOrNull()
+                    ?: runCatching { authManager.getValidToken(true) }.getOrNull()
+                    ?: throw OrchCoreException.Api(401u.toUShort(), "unauthenticated", "Authentication required.")
             }
         }
     )
 
     suspend fun bootstrap(): BootstrapResponse = core.bootstrap()
     suspend fun budget(): BudgetDto = core.budget()
-    suspend fun transcribeAudioFile(filePath: String, contentType: String): String =
-        core.transcribeAudioFile(filePath, contentType)
+
+    suspend fun dictationStart(lang: String = "en-US", onEvent: (DictationEvent) -> Unit) =
+        core.dictationStart(lang, object : DictationObserver {
+            override fun onEvent(event: DictationEvent) = onEvent(event)
+        })
+
+    fun dictationPushPcm(pcm16: ByteArray) = core.dictationPushPcm(pcm16)
+    fun dictationStop() = core.dictationStop()
+    fun dictationCancel() = core.dictationCancel()
 
     suspend fun uploadBlobFile(filePath: String, mimeType: String, name: String): BlobRef =
         core.uploadBlobFile(filePath, mimeType, name)

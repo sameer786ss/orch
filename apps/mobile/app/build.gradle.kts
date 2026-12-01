@@ -2,7 +2,6 @@ plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.kotlin.serialization)
-  alias(libs.plugins.google.services)
 }
 
 kotlin {
@@ -21,9 +20,12 @@ android {
     versionName = providers.environmentVariable("VERSION_NAME").orNull ?: "1.0.0"
 
     buildConfigField("String", "ORCH_API_BASE_URL", "\"https://orchapi.duckdns.org\"")
+    buildConfigField("String", "ORCH_WEB_BASE_URL", "\"https://orch.live\"")
     buildConfigField("String", "ORCH_UPDATE_REPO", "\"sameer786ss/orch\"")
     buildConfigField("String", "ORCH_TERMS_URL", "\"https://orch.live/terms\"")
     buildConfigField("String", "ORCH_PRIVACY_URL", "\"https://orch.live/privacy\"")
+    val firebaseApiKey = providers.environmentVariable("FIREBASE_API_KEY").orNull?.trim().orEmpty()
+    buildConfigField("String", "FIREBASE_API_KEY", "\"${firebaseApiKey.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
     val sentryDsn = providers.environmentVariable("SENTRY_DSN_MOB").orNull?.trim().orEmpty()
     buildConfigField("String", "SENTRY_DSN", "\"${sentryDsn.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
 
@@ -75,7 +77,6 @@ val rustlsVerifierVersion = providers.fileContents(layout.projectDirectory.file(
 
 dependencies {
   implementation(platform(libs.androidx.compose.bom))
-  implementation(platform(libs.firebase.bom))
   implementation(platform(libs.sentry.bom))
   implementation(libs.sentry.android)
   implementation(libs.sentry.okhttp)
@@ -89,7 +90,6 @@ dependencies {
   implementation(libs.androidx.lifecycle.runtime.compose)
   implementation(libs.androidx.lifecycle.viewmodel.compose)
   implementation(libs.kotlinx.coroutines.android)
-  implementation(libs.kotlinx.coroutines.play.services)
   implementation(libs.kotlinx.serialization.json)
   implementation(libs.okhttp)
   implementation(libs.jna) { artifact { type = "aar" } }
@@ -98,9 +98,5 @@ dependencies {
   implementation(libs.coil.svg)
   implementation(libs.coil.network.okhttp)
   implementation(libs.markdown.renderer.m3)
-  implementation(libs.firebase.auth)
-  implementation(libs.androidx.credentials)
-  implementation(libs.androidx.credentials.play.services)
-  implementation(libs.googleid)
   debugImplementation(libs.androidx.compose.ui.tooling)
 }

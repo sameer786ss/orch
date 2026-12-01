@@ -3,8 +3,6 @@ import type { Editor } from "@tiptap/react";
 import * as api from "../../../lib/api";
 import { extractPromptFromDoc } from "../MentionNode";
 
-const STOP_WAIT_TIMEOUT_MS = 15_000;
-
 export function useDictation({
   editorRef,
   setNotice,
@@ -15,42 +13,68 @@ export function useDictation({
   const [recording, setRecording] = useState(false);
   const recordingRef = useRef(recording);
   recordingRef.current = recording;
+  const interimRangeRef = useRef<{ from: number; to: number } | null>(null);
 
-  const pendingStopRef = useRef<{ resolve: () => void; timer: ReturnType<typeof setTimeout> } | null>(null);
+  const applyTranscript = useCallback((text: string, isFinal: boolean) => {
+    const editor = editorRef.current;
+    const clean = text.trim();
+    if (!editor) return;
 
-  const resolvePendingStop = useCallback(() => {
-    const pending = pendingStopRef.current;
-    if (!pending) return;
-    pendingStopRef.current = null;
-    clearTimeout(pending.timer);
-    pending.resolve();
+    const range = interimRangeRef.current;
+    if (range) {
+      const docSize = editor.state.doc.content.size;
+      const from = Math.max(0, Math.min(range.from, docSize));
+      const to = Math.max(from, Math.min(range.to, docSize));
+      if (!clean) {
+        editor.chain().focus().deleteRange({ from, to }).run();
+        interimRangeRef.current = null;
+        return;
+      }
+      const prefix = from > 1 ? editor.state.doc.textBetween(from - 1, from) : "";
+      const insert = prefix && !/\s$/.test(prefix) ? ` ${clean}` : clean;
+      editor.chain().focus().insertContentAt({ from, to }, insert).run();
+      interimRangeRef.current = isFinal ? null : { from, to: from + insert.length };
+      return;
+    }
+
+    if (!clean) return;
+    const currentText = extractPromptFromDoc(editor.state.doc);
+    const needsSpace = currentText.length > 0 && !/\s$/.test(currentText);
+    const insert = needsSpace ? ` ${clean}` : clean;
+    const startPos = editor.state.selection.from;
+    editor.chain().focus().insertContent(insert).run();
+    interimRangeRef.current = isFinal ? null : { from: startPos, to: startPos + insert.length };
+  }, [editorRef]);
+
+  const timerRef = useRef<number | null>(null);
+
+  const clearTimer = useCallback(() => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
   }, []);
 
-  useEffect(() => resolvePendingStop, [resolvePendingStop]);
-
   const stopDictation = useCallback(async () => {
+    clearTimer();
     if (!recordingRef.current) return;
-    const waitForTranscript = new Promise<void>((resolve) => {
-      resolvePendingStop();
-      const timer = setTimeout(() => {
-        if (pendingStopRef.current?.resolve === resolve) {
-          pendingStopRef.current = null;
-          setRecording(false);
-          resolve();
-        }
-      }, STOP_WAIT_TIMEOUT_MS);
-      pendingStopRef.current = { resolve, timer };
-    });
-
+    setRecording(false);
     try {
       await api.stopDictation();
-      await waitForTranscript;
     } catch (e) {
-      resolvePendingStop();
-      setRecording(false);
+      interimRangeRef.current = null;
       setNotice(api.errorMessage(e));
     }
-  }, [resolvePendingStop, setNotice]);
+  }, [clearTimer, setNotice]);
+
+  useEffect(() => {
+    return () => {
+      clearTimer();
+      if (recordingRef.current) {
+        void api.stopDictation().catch(() => {});
+      }
+    };
+  }, [clearTimer]);
 
   const toggleDictation = useCallback(async () => {
     if (recordingRef.current) {
@@ -59,31 +83,35 @@ export function useDictation({
     }
     setRecording(true);
     setNotice(null);
+    interimRangeRef.current = null;
+    clearTimer();
+    timerRef.current = window.setTimeout(() => {
+      void stopDictation();
+    }, 60_000);
     try {
       await api.startDictation((event) => {
-        setRecording(false);
-        if (event.type === "final") {
-          const editor = editorRef.current;
-          if (event.text && editor) {
-            const currentText = extractPromptFromDoc(editor.state.doc);
-            const needsSpace = currentText.length > 0 && !/\s$/.test(currentText);
-            editor
-              .chain()
-              .focus()
-              .insertContent(needsSpace ? ` ${event.text}` : event.text)
-              .run();
-          }
+        if (event.type === "partial") {
+          applyTranscript(event.text, false);
+        } else if (event.type === "final") {
+          applyTranscript(event.text, true);
+        } else if (event.type === "stopped") {
+          clearTimer();
+          setRecording(false);
+          interimRangeRef.current = null;
         } else {
+          clearTimer();
+          setRecording(false);
+          interimRangeRef.current = null;
           setNotice(event.message);
         }
-        resolvePendingStop();
       });
     } catch (e) {
+      clearTimer();
       setRecording(false);
-      resolvePendingStop();
+      interimRangeRef.current = null;
       setNotice(api.errorMessage(e));
     }
-  }, [editorRef, resolvePendingStop, setNotice, stopDictation]);
+  }, [applyTranscript, clearTimer, setNotice, stopDictation]);
 
   return { recording, toggleDictation, stopDictation };
 }

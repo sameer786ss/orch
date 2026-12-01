@@ -4,10 +4,12 @@ import type {
   CloudDirListing,
   CloudFileContent,
   CloudProjectDto,
+  DictationEvent,
   SessionPageResponse,
   SessionPatch,
   UserEvent,
 } from "../generated";
+export type { DictationEvent };
 
 export interface UserDisplay {
   id: string;
@@ -38,9 +40,12 @@ export interface DesktopAttachmentInput {
   isImage: boolean;
 }
 
-export type DictationEvent =
-  | { type: "final"; text: string }
-  | { type: "error"; message: string };
+export interface DictationStreamBridge {
+  start(onEvent: (evt: DictationEvent) => void): Promise<void>;
+  pushPcm(pcm16: ArrayBuffer): void;
+  stop(): void;
+  cancel(): void;
+}
 
 export type TerminalEvent =
   | { type: "data"; data: string }
@@ -106,10 +111,7 @@ export interface PlatformShell {
   }): Promise<PlatformAttachmentInput[]>;
   onAttachmentDrop(handler: (items: PlatformAttachmentInput[]) => void): Promise<() => void>;
   localFileUrl(path: string): string | null;
-  startDictation(
-    onEvent: (evt: DictationEvent) => void,
-    transcribeBlob: (blob: Blob) => Promise<string>
-  ): Promise<void>;
+  startDictation(onEvent: (evt: DictationEvent) => void, bridge: DictationStreamBridge): Promise<void>;
   stopDictation(): Promise<void>;
   openConnectorOAuth(redirectUrl: string): Promise<void>;
   openExternal(url: string): Promise<void>;

@@ -1,0 +1,242 @@
+package com.orch.app.data
+
+import android.content.Context
+import android.net.Uri
+import android.os.SystemClock
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.orch.app.BuildConfig
+import com.orch.app.ui.components.openOAuthBrowser
+import io.sentry.Sentry
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import uniffi.orch_client_core.OrchCoreException
+import uniffi.orch_client_core.PkceChallenge
+import uniffi.orch_client_core.authBuildSigninUrl
+import uniffi.orch_client_core.authExchangeCode
+import uniffi.orch_client_core.authGeneratePkce
+import uniffi.orch_client_core.authJwtExpiry
+import uniffi.orch_client_core.authRefreshToken
+import java.io.IOException
+
+private val Context.authDataStore: DataStore<Preferences> by preferencesDataStore("orch_auth")
+
+data class AuthUser(
+    val id: String,
+    val email: String?,
+    val displayName: String?,
+    val avatarUrl: String?
+)
+
+class AuthManager private constructor(context: Context) {
+    private val appContext = context.applicationContext
+    private val store = appContext.authDataStore
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val tokenMutex = Mutex()
+
+    private val _user = MutableStateFlow<AuthUser?>(null)
+    val user: StateFlow<AuthUser?> = _user.asStateFlow()
+
+    private val _initialized = MutableStateFlow(false)
+    val initialized: StateFlow<Boolean> = _initialized.asStateFlow()
+
+    private val _signingIn = MutableStateFlow(false)
+    val signingIn: StateFlow<Boolean> = _signingIn.asStateFlow()
+
+    private val _error = MutableStateFlow<String?>(null)
+    val error: StateFlow<String?> = _error.asStateFlow()
+
+    @Volatile
+    private var cachedIdToken: String? = null
+    @Volatile
+    private var pendingPkce: Pair<PkceChallenge, Long>? = null
+
+    init {
+        scope.launch {
+            val prefs = store.data.catch {
+                if (it is IOException) emit(emptyPreferences()) else throw it
+            }.first()
+            val uid = prefs[KEY_UID]
+            val refresh = prefs[KEY_REFRESH_TOKEN]
+            if (!uid.isNullOrBlank() && !refresh.isNullOrBlank()) {
+                _user.value = AuthUser(
+                    id = uid,
+                    email = prefs[KEY_EMAIL],
+                    displayName = prefs[KEY_NAME],
+                    avatarUrl = prefs[KEY_AVATAR]
+                )
+            }
+            _initialized.value = true
+        }
+    }
+
+    fun startSignIn(context: Context) {
+        _error.value = null
+        runCatching {
+            val pkce = authGeneratePkce()
+            val url = authBuildSigninUrl(
+                webBase = BuildConfig.ORCH_WEB_BASE_URL,
+                platform = "android",
+                redirectUri = CALLBACK_URI,
+                codeChallenge = pkce.codeChallenge,
+                state = pkce.state
+            )
+            pendingPkce = pkce to SystemClock.elapsedRealtime()
+            openOAuthBrowser(context, url)
+        }.onFailure { err ->
+            Sentry.captureException(err)
+            _error.value = err.localizedMessage ?: "Unable to start sign-in."
+        }
+    }
+
+    fun handleAuthCallback(uri: Uri): Boolean {
+        if (!uri.scheme.equals("orch", ignoreCase = true) ||
+            !uri.host.equals("auth-callback", ignoreCase = true)
+        ) {
+            return false
+        }
+        val err = uri.getQueryParameter("error_description") ?: uri.getQueryParameter("error")
+        if (!err.isNullOrBlank()) {
+            pendingPkce = null
+            _signingIn.value = false
+            _error.value = err
+            return true
+        }
+        val code = uri.getQueryParameter("code")
+        val state = uri.getQueryParameter("state")
+        val attempt = pendingPkce
+        pendingPkce = null
+        if (attempt == null || SystemClock.elapsedRealtime() - attempt.second > PKCE_WINDOW_MS) {
+            _error.value = "This sign-in link has expired. Please try again."
+            return true
+        }
+        if (state.isNullOrBlank() || state != attempt.first.state || code.isNullOrBlank()) {
+            _error.value = "Sign-in verification failed. Please try again."
+            return true
+        }
+        _error.value = null
+        _signingIn.value = true
+        scope.launch {
+            runCatching {
+                authExchangeCode(
+                    gatewayBase = BuildConfig.ORCH_API_BASE_URL,
+                    code = code,
+                    codeVerifier = attempt.first.codeVerifier
+                )
+            }.onSuccess { res ->
+                cachedIdToken = res.idToken
+                val nextUser = AuthUser(
+                    id = res.user.id,
+                    email = res.user.email,
+                    displayName = res.user.displayName,
+                    avatarUrl = res.user.avatarUrl
+                )
+                persistSession(res.refreshToken, nextUser)
+                _user.value = nextUser
+                _signingIn.value = false
+            }.onFailure { failure ->
+                Sentry.captureException(failure)
+                _signingIn.value = false
+                _error.value = failure.toApiError().message
+            }
+        }
+        return true
+    }
+
+    suspend fun getValidToken(forceRefresh: Boolean = false): String = tokenMutex.withLock {
+        val current = cachedIdToken
+        if (!forceRefresh && !current.isNullOrBlank() && isTokenFresh(current)) {
+            return current
+        }
+        val prefs = store.data.catch {
+            if (it is IOException) emit(emptyPreferences()) else throw it
+        }.first()
+        val refreshToken = prefs[KEY_REFRESH_TOKEN]
+            ?.takeIf { it.isNotBlank() }
+            ?: throw OrchCoreException.Api(401u.toUShort(), "unauthenticated", "Authentication required.")
+        val apiKey = BuildConfig.FIREBASE_API_KEY
+        if (apiKey.isBlank()) {
+            throw OrchCoreException.Api(500u.toUShort(), "misconfigured", "Firebase API key is not configured.")
+        }
+        val refreshed = try {
+            withContext(Dispatchers.IO) { authRefreshToken(apiKey, refreshToken) }
+        } catch (err: OrchCoreException.Api) {
+            if (err.status == 400u.toUShort() && FATAL_REFRESH_CODES.any { err.detail.contains(it) }) {
+                clearSession()
+            }
+            throw err
+        }
+        cachedIdToken = refreshed.idToken
+        if (refreshed.refreshToken.isNotBlank() && refreshed.refreshToken != refreshToken) {
+            store.edit { it[KEY_REFRESH_TOKEN] = refreshed.refreshToken }
+        }
+        refreshed.idToken
+    }
+
+    fun signOut() {
+        scope.launch { clearSession() }
+    }
+
+    private suspend fun persistSession(refreshToken: String, user: AuthUser) {
+        store.edit { prefs ->
+            prefs[KEY_REFRESH_TOKEN] = refreshToken
+            prefs[KEY_UID] = user.id
+            if (user.email != null) prefs[KEY_EMAIL] = user.email else prefs.remove(KEY_EMAIL)
+            if (user.displayName != null) prefs[KEY_NAME] = user.displayName else prefs.remove(KEY_NAME)
+            if (user.avatarUrl != null) prefs[KEY_AVATAR] = user.avatarUrl else prefs.remove(KEY_AVATAR)
+        }
+    }
+
+    private suspend fun clearSession() {
+        cachedIdToken = null
+        pendingPkce = null
+        store.edit { it.clear() }
+        _user.value = null
+        _signingIn.value = false
+    }
+
+    private fun isTokenFresh(token: String): Boolean {
+        val exp = authJwtExpiry(token) ?: return false
+        val now = System.currentTimeMillis() / 1000L
+        return exp - now > REFRESH_SKEW_SECS
+    }
+
+    companion object {
+        private const val CALLBACK_URI = "orch://auth-callback"
+        private const val PKCE_WINDOW_MS = 600_000L
+        private const val REFRESH_SKEW_SECS = 300L
+        private val FATAL_REFRESH_CODES = listOf(
+            "INVALID_REFRESH_TOKEN",
+            "TOKEN_EXPIRED",
+            "USER_DISABLED",
+            "USER_NOT_FOUND"
+        )
+        private val KEY_REFRESH_TOKEN = stringPreferencesKey("refresh_token")
+        private val KEY_UID = stringPreferencesKey("uid")
+        private val KEY_EMAIL = stringPreferencesKey("email")
+        private val KEY_NAME = stringPreferencesKey("name")
+        private val KEY_AVATAR = stringPreferencesKey("avatar")
+
+        @Volatile
+        private var instance: AuthManager? = null
+
+        fun get(context: Context): AuthManager =
+            instance ?: synchronized(this) {
+                instance ?: AuthManager(context.applicationContext).also { instance = it }
+            }
+    }
+}

@@ -2,11 +2,16 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use base64::Engine;
+use orch_client_core::auth::{
+    build_signin_url, exchange_handoff_code, generate_pkce, jwt_expiry_secs,
+    refresh_firebase_id_token, PkceChallenge,
+};
+use orch_engine::error::{AppError, AppResult};
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 
 use crate::config;
-use orch_engine::error::{AppError, AppResult};
+pub use crate::types::UserDisplay;
 
 const KEYRING_REFRESH_ACCOUNT: &str = "refresh_token";
 const CACHED_USER_FILE: &str = "user.json";
@@ -18,8 +23,6 @@ pub struct UserProfile {
     pub display_name: Option<String>,
     pub photo_url: Option<String>,
 }
-
-pub use crate::types::UserDisplay;
 
 pub fn user_display_from_profile(p: &UserProfile) -> UserDisplay {
     let display_name = p
@@ -63,248 +66,111 @@ pub struct AuthSession {
     pub user: Option<UserProfile>,
 }
 
-pub struct OAuthStart {
-    pub auth_uri: String,
-    pub session_id: Option<String>,
+pub struct CompletedSignIn {
+    pub id_token: SecretString,
+    pub profile: UserProfile,
 }
 
-pub struct FirebaseAuthClient {
-    client: reqwest::Client,
+pub fn start_pkce_signin() -> AppResult<(String, PkceChallenge)> {
+    let pkce = generate_pkce().map_err(|e| AppError::other(e.to_string()))?;
+    let url = build_signin_url(
+        config::WEB_BASE_URL,
+        "desktop",
+        config::AUTH_CALLBACK_URI,
+        &pkce.code_challenge,
+        &pkce.state,
+    )
+    .map_err(|e| AppError::other(e.to_string()))?;
+    Ok((url, pkce))
 }
 
-impl Default for FirebaseAuthClient {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-fn request_timeout() -> Duration {
-    Duration::from_secs(config::AUTH_REQUEST_TIMEOUT_SECS)
-}
-
-fn network_error(context: &str, error: reqwest::Error) -> AppError {
-    AppError::Network(format!("{context}: {error}"))
-}
-
-impl FirebaseAuthClient {
-    pub fn new() -> Self {
-        Self {
-            client: orch_engine::util::http_client(),
-        }
-    }
-
-    pub async fn get_google_oauth_url(&self, redirect_to: &str) -> AppResult<OAuthStart> {
-        let url = format!(
-            "https://identitytoolkit.googleapis.com/v1/accounts:createAuthUri?key={}",
-            config::firebase_api_key()
-        );
-        let resp = self
-            .client
-            .post(&url)
-            .timeout(request_timeout())
-            .json(&serde_json::json!({
-                "providerId": "google.com",
-                "continueUri": redirect_to,
-                "authFlowType": "CODE_FLOW"
-            }))
-            .send()
-            .await
-            .map_err(|e| network_error("auth uri request failed", e))?;
-
-        let body = check_status_text(resp, "auth uri").await?;
-
-        #[derive(Deserialize)]
-        struct Resp {
-            #[serde(rename = "authUri")]
-            auth_uri: Option<String>,
-            #[serde(rename = "sessionId")]
-            session_id: Option<String>,
-        }
-        let res: Resp = serde_json::from_str(&body)
-            .map_err(|e| AppError::other(format!("auth uri parse error: {e}")))?;
-        let auth_uri = res
-            .auth_uri
-            .ok_or_else(|| AppError::other("no authUri returned from Firebase"))?;
-        Ok(OAuthStart {
-            auth_uri,
-            session_id: res.session_id.filter(|s| !s.is_empty()),
-        })
-    }
-
-    pub async fn get_user(&self, id_token: &str) -> AppResult<UserProfile> {
-        let url = format!(
-            "https://identitytoolkit.googleapis.com/v1/accounts:lookup?key={}",
-            config::firebase_api_key()
-        );
-        let resp = self
-            .client
-            .post(&url)
-            .timeout(request_timeout())
-            .json(&serde_json::json!({ "idToken": id_token }))
-            .send()
-            .await
-            .map_err(|e| network_error("user lookup failed", e))?;
-        let body = check_status_text(resp, "user lookup").await?;
-
-        #[derive(Deserialize)]
-        struct FirebaseAccount {
-            #[serde(rename = "localId")]
-            local_id: String,
-            email: Option<String>,
-            #[serde(rename = "displayName")]
-            display_name: Option<String>,
-            #[serde(rename = "photoUrl")]
-            photo_url: Option<String>,
-        }
-        #[derive(Deserialize)]
-        struct LookupResponse {
-            users: Option<Vec<FirebaseAccount>>,
-        }
-
-        let lookup: LookupResponse = serde_json::from_str(&body)
-            .map_err(|e| AppError::other(format!("user JSON parse error: {e}")))?;
-        let user = lookup
-            .users
-            .and_then(|u| u.into_iter().next())
-            .ok_or_else(|| AppError::Gateway {
-                status: 401,
-                body: "user not found in Firebase response".to_string(),
-            })?;
-
-        Ok(UserProfile {
-            id: user.local_id,
-            email: user.email,
-            display_name: user.display_name,
-            photo_url: user.photo_url,
-        })
-    }
-
-    pub async fn sign_in_with_idp(
-        &self,
-        request_uri: &str,
-        session_id: Option<&str>,
-    ) -> AppResult<(AuthSession, UserProfile)> {
-        let url = format!(
-            "https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key={}",
-            config::firebase_api_key()
-        );
-        let mut payload = serde_json::json!({
-            "requestUri": request_uri,
-            "returnIdpCredential": true,
-            "returnSecureToken": true
-        });
-        if let Some(session) = session_id {
-            payload["sessionId"] = serde_json::Value::String(session.to_string());
-        }
-        let resp = self
-            .client
-            .post(&url)
-            .timeout(request_timeout())
-            .json(&payload)
-            .send()
-            .await
-            .map_err(|e| network_error("signInWithIdp failed", e))?;
-        let body = check_status_text(resp, "signInWithIdp").await?;
-
-        #[derive(Deserialize)]
-        struct FirebaseIdpResponse {
-            #[serde(rename = "idToken")]
-            id_token: String,
-            #[serde(rename = "refreshToken")]
-            refresh_token: String,
-            #[serde(rename = "localId")]
-            local_id: String,
-            email: Option<String>,
-            #[serde(rename = "displayName")]
-            display_name: Option<String>,
-            #[serde(rename = "photoUrl")]
-            photo_url: Option<String>,
-        }
-
-        let res: FirebaseIdpResponse = serde_json::from_str(&body)
-            .map_err(|e| AppError::other(format!("signInWithIdp parse error: {e}")))?;
-        let profile = UserProfile {
-            id: res.local_id,
-            email: res.email,
-            display_name: res.display_name,
-            photo_url: res.photo_url,
-        };
-        let session = AuthSession {
-            access_token: SecretString::from(res.id_token),
-            refresh_token: Some(SecretString::from(res.refresh_token)),
-            user: Some(profile.clone()),
-        };
-        Ok((session, profile))
-    }
-
-    pub async fn refresh_session(&self, refresh_token: &str) -> AppResult<AuthSession> {
-        let url = format!(
-            "https://securetoken.googleapis.com/v1/token?key={}",
-            config::firebase_api_key()
-        );
-
-        let resp = self
-            .client
-            .post(&url)
-            .timeout(request_timeout())
-            .form(&[
-                ("grant_type", "refresh_token"),
-                ("refresh_token", refresh_token),
-            ])
-            .send()
-            .await
-            .map_err(|e| AppError::Network(format!("token refresh network error: {e}")))?;
-
-        let body = check_status_text(resp, "token refresh").await?;
-
-        #[derive(Deserialize)]
-        struct TokenResp {
-            id_token: Option<String>,
-            access_token: Option<String>,
-            refresh_token: Option<String>,
-        }
-        let parsed: TokenResp = serde_json::from_str(&body)
-            .map_err(|e| AppError::other(format!("token refresh parse error: {e}")))?;
-
-        let access_token = parsed
-            .id_token
-            .or(parsed.access_token)
-            .ok_or_else(|| AppError::other("token refresh: no id_token in response"))?;
-        let new_refresh = parsed
-            .refresh_token
-            .filter(|r| !r.is_empty())
-            .map(SecretString::from)
-            .or_else(|| Some(SecretString::from(refresh_token.to_string())));
-
-        Ok(AuthSession {
-            access_token: SecretString::from(access_token),
-            refresh_token: new_refresh,
-            user: None,
-        })
-    }
-}
-
-async fn check_status_text(resp: reqwest::Response, context: &str) -> AppResult<String> {
+pub async fn get_user(id_token: &str) -> AppResult<UserProfile> {
+    let url = format!(
+        "https://identitytoolkit.googleapis.com/v1/accounts:lookup?key={}",
+        config::firebase_api_key()
+    );
+    let resp = orch_engine::util::http_client()
+        .post(&url)
+        .timeout(Duration::from_secs(config::AUTH_REQUEST_TIMEOUT_SECS))
+        .json(&serde_json::json!({ "idToken": id_token }))
+        .send()
+        .await
+        .map_err(|e| AppError::Network(format!("user lookup failed: {e}")))?;
     let status = resp.status();
     let body = resp
         .text()
         .await
-        .map_err(|e| network_error(&format!("{context} response"), e))?;
-    if status == reqwest::StatusCode::BAD_REQUEST
-        && ["INVALID_REFRESH_TOKEN", "TOKEN_EXPIRED", "USER_DISABLED", "USER_NOT_FOUND"]
-            .iter()
-            .any(|code| body.contains(code))
-    {
-        return Err(AppError::AuthExpired);
-    }
-    if status.is_success() {
-        Ok(body)
-    } else {
-        Err(AppError::Gateway {
+        .map_err(|e| AppError::Network(format!("user lookup response: {e}")))?;
+    if !status.is_success() {
+        return Err(AppError::Gateway {
             status: status.as_u16(),
-            body: format!("{context}: {body}"),
-        })
+            body: format!("user lookup: {body}"),
+        });
     }
+
+    #[derive(Deserialize)]
+    struct FirebaseAccount {
+        #[serde(rename = "localId")]
+        local_id: String,
+        email: Option<String>,
+        #[serde(rename = "displayName")]
+        display_name: Option<String>,
+        #[serde(rename = "photoUrl")]
+        photo_url: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct LookupResponse {
+        users: Option<Vec<FirebaseAccount>>,
+    }
+
+    let lookup: LookupResponse = serde_json::from_str(&body)
+        .map_err(|e| AppError::other(format!("user JSON parse error: {e}")))?;
+    let user = lookup
+        .users
+        .and_then(|u| u.into_iter().next())
+        .ok_or_else(|| AppError::Gateway {
+            status: 401,
+            body: "user not found in Firebase response".to_string(),
+        })?;
+
+    Ok(UserProfile {
+        id: user.local_id,
+        email: user.email,
+        display_name: user.display_name,
+        photo_url: user.photo_url,
+    })
+}
+
+pub async fn refresh_session(refresh_token: &str) -> AppResult<AuthSession> {
+    let http = orch_engine::util::http_client();
+    let res = refresh_firebase_id_token(&http, config::firebase_api_key(), refresh_token)
+        .await
+        .map_err(|err| {
+            if err.status == Some(400)
+                && ["INVALID_REFRESH_TOKEN", "TOKEN_EXPIRED", "USER_DISABLED", "USER_NOT_FOUND"]
+                    .iter()
+                    .any(|code| err.message.contains(code))
+            {
+                return AppError::AuthExpired;
+            }
+            match err.status {
+                Some(status) => AppError::Gateway {
+                    status,
+                    body: err.message,
+                },
+                None => AppError::Network(err.message),
+            }
+        })?;
+
+    let new_refresh = (!res.refresh_token.is_empty())
+        .then(|| SecretString::from(res.refresh_token))
+        .or_else(|| Some(SecretString::from(refresh_token.to_string())));
+
+    Ok(AuthSession {
+        access_token: SecretString::from(res.id_token),
+        refresh_token: new_refresh,
+        user: None,
+    })
 }
 
 pub async fn save_refresh_token_async(token: &str) -> AppResult<()> {
@@ -364,20 +230,16 @@ pub async fn clear_cached_user_async(data_dir: PathBuf) {
     let _ = tokio::task::spawn_blocking(move || clear_cached_user(&data_dir)).await;
 }
 
-fn decode_jwt_payload(token: &str) -> Option<serde_json::Value> {
+pub fn jwt_expiry(token: &str) -> Option<i64> {
+    jwt_expiry_secs(token)
+}
+
+pub fn jwt_user_id(token: &str) -> Option<String> {
     let payload = token.split('.').nth(1)?;
     let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(payload.trim_end_matches('='))
         .ok()?;
-    serde_json::from_slice(&bytes).ok()
-}
-
-pub fn jwt_expiry(token: &str) -> Option<i64> {
-    decode_jwt_payload(token)?.get("exp")?.as_i64()
-}
-
-pub fn jwt_user_id(token: &str) -> Option<String> {
-    let value = decode_jwt_payload(token)?;
+    let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
     value
         .get("user_id")
         .or_else(|| value.get("sub"))
@@ -388,22 +250,8 @@ pub fn jwt_user_id(token: &str) -> Option<String> {
 #[derive(Default)]
 struct AuthCallbackParams {
     code: Option<String>,
+    state: Option<String>,
     error: Option<String>,
-}
-
-fn assign_param(params: &mut AuthCallbackParams, key: &str, value: &str) {
-    if value.is_empty() {
-        return;
-    }
-    match key {
-        "code" if params.code.is_none() => {
-            params.code = Some(value.to_string());
-        }
-        "error_description" | "error" if params.error.is_none() => {
-            params.error = Some(value.to_string());
-        }
-        _ => {}
-    }
 }
 
 fn parse_auth_callback(raw: &str) -> AuthCallbackParams {
@@ -412,57 +260,61 @@ fn parse_auth_callback(raw: &str) -> AuthCallbackParams {
         None => raw.to_string(),
     };
     let mut params = AuthCallbackParams::default();
-
     if let Ok(url) = reqwest::Url::parse(&normalized) {
         for (k, v) in url.query_pairs() {
-            assign_param(&mut params, k.as_ref(), v.as_ref());
+            if v.is_empty() {
+                continue;
+            }
+            match k.as_ref() {
+                "code" if params.code.is_none() => params.code = Some(v.into_owned()),
+                "state" if params.state.is_none() => params.state = Some(v.into_owned()),
+                "error_description" | "error" if params.error.is_none() => {
+                    params.error = Some(v.into_owned());
+                }
+                _ => {}
+            }
         }
     }
-
     params
-}
-
-fn auth_callback_request_uri(raw: &str) -> Result<String, String> {
-    let callback = reqwest::Url::parse(raw)
-        .map_err(|e| format!("Invalid sign-in callback URL: {e}"))?;
-    let mut request_uri = reqwest::Url::parse(config::AUTH_REDIRECT_URL)
-        .map_err(|e| format!("Invalid configured sign-in redirect URL: {e}"))?;
-    request_uri.set_query(callback.query());
-    Ok(request_uri.to_string())
-}
-
-pub struct CompletedSignIn {
-    pub id_token: SecretString,
-    pub profile: UserProfile,
 }
 
 pub async fn handle_auth_callback(
     raw_url: &str,
-    session_id: Option<&str>,
+    pkce: &PkceChallenge,
 ) -> Result<CompletedSignIn, String> {
     let params = parse_auth_callback(raw_url);
-
     if let Some(err) = params.error {
         return Err(err);
     }
-
-    let session_id = session_id.ok_or_else(|| "Missing sign-in session".to_string())?;
-    if params.code.is_none() {
-        return Err("No authorization code found in sign-in callback".to_string());
+    let state = params
+        .state
+        .ok_or_else(|| "Missing state in sign-in callback".to_string())?;
+    if state != pkce.state {
+        return Err("Sign-in state mismatch. Please try signing in again.".to_string());
     }
-    let request_uri = auth_callback_request_uri(raw_url)?;
-    let client = FirebaseAuthClient::new();
-    let (session, profile) = client
-        .sign_in_with_idp(&request_uri, Some(session_id))
+    let code = params
+        .code
+        .ok_or_else(|| "No authorization code found in sign-in callback".to_string())?;
+
+    let http = orch_engine::util::http_client();
+    let res = exchange_handoff_code(&http, config::gcp_functions_url(), &code, &pkce.code_verifier)
         .await
         .map_err(|e| e.to_string())?;
 
-    if let Some(rt) = session.refresh_token.as_ref() {
-        save_refresh_token_async(rt.expose_secret()).await.map_err(|e| e.to_string())?;
-    }
+    let refresh = SecretString::from(res.refresh_token);
+    save_refresh_token_async(refresh.expose_secret())
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let profile = UserProfile {
+        id: res.user.id,
+        email: res.user.email,
+        display_name: res.user.display_name,
+        photo_url: res.user.avatar_url,
+    };
 
     Ok(CompletedSignIn {
-        id_token: session.access_token,
+        id_token: SecretString::from(res.id_token),
         profile,
     })
 }

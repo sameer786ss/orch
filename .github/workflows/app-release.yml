@@ -50,7 +50,7 @@ jobs:
       - name: Build signed arm64-v8a release APK
         working-directory: apps/mobile
         env:
-          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+          FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
@@ -63,7 +63,7 @@ jobs:
             echo "Invalid version '$version' (expected X.Y.Z)" >&2
             exit 1
           fi
-          : "${GOOGLE_SERVICES_JSON_BASE64:?Missing GOOGLE_SERVICES_JSON_BASE64}"
+          : "${FIREBASE_API_KEY:?Missing FIREBASE_API_KEY}"
           : "${RELEASE_KEYSTORE_BASE64:?Missing RELEASE_KEYSTORE_BASE64}"
           : "${STORE_PASSWORD:?Missing RELEASE_KEYSTORE_PASSWORD}"
           : "${KEY_ALIAS:?Missing RELEASE_KEY_ALIAS}"
@@ -74,10 +74,9 @@ jobs:
           patch="${BASH_REMATCH[3]}"
           export VERSION_NAME="$version"
           export VERSION_CODE=$(( major * 1000000 + minor * 1000 + patch ))
-          echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
           echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
           export KEYSTORE_PATH="$RUNNER_TEMP/release.jks"
-          trap 'rm -f app/google-services.json "$RUNNER_TEMP/release.jks"' EXIT
+          trap 'rm -f "$RUNNER_TEMP/release.jks"' EXIT
 
           gradle :app:assembleRelease --no-watch-fs
 

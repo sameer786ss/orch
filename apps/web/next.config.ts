@@ -1,6 +1,9 @@
 import type { NextConfig } from 'next'
 
 const isDev = process.env.NODE_ENV !== 'production'
+const cloudApiOrigin = process.env.NEXT_PUBLIC_CLOUD_API_URL?.trim()
+  ? new URL(process.env.NEXT_PUBLIC_CLOUD_API_URL.trim()).origin
+  : ''
 
 const cspHeader = [
   "default-src 'self'",
@@ -10,6 +13,23 @@ const cspHeader = [
   "font-src 'self' data:",
   isDev ? "connect-src 'self' ws: wss:" : "connect-src 'self'",
   "frame-ancestors 'self'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "object-src 'none'",
+  ...(isDev ? [] : ['upgrade-insecure-requests']),
+].join('; ')
+
+const signinCspHeader = [
+  "default-src 'self'",
+  isDev
+    ? "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://apis.google.com https://accounts.google.com https://www.gstatic.com"
+    : "script-src 'self' 'unsafe-inline' https://apis.google.com https://accounts.google.com https://www.gstatic.com",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: https:",
+  "font-src 'self' data:",
+  `connect-src 'self'${cloudApiOrigin ? ` ${cloudApiOrigin}` : ''} https://*.firebaseapp.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://oauth2.googleapis.com https://www.googleapis.com${isDev ? ' http://localhost:* ws: wss:' : ''}`,
+  "frame-src https://accounts.google.com https://*.firebaseapp.com",
+  "frame-ancestors 'none'",
   "base-uri 'self'",
   "form-action 'self'",
   "object-src 'none'",
@@ -52,6 +72,14 @@ const config: NextConfig = {
           { key: 'Cross-Origin-Resource-Policy', value: 'same-origin' },
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
           { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=(), browsing-topics=()' },
+        ],
+      },
+      {
+        source: '/signin',
+        headers: [
+          { key: 'Content-Security-Policy', value: signinCspHeader },
+          { key: 'Cross-Origin-Opener-Policy', value: 'same-origin-allow-popups' },
+          { key: 'X-Frame-Options', value: 'DENY' },
         ],
       },
       {

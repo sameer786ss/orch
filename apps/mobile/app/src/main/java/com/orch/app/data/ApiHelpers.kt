@@ -1,15 +1,11 @@
 package com.orch.app.data
 
-import com.google.android.gms.tasks.Tasks
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
 import io.sentry.Sentry
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import uniffi.orch_client_core.OrchCoreException
 import java.io.IOException
 import java.net.UnknownHostException
-import java.util.concurrent.TimeUnit
 
 val OrchJson = Json {
     ignoreUnknownKeys = true
@@ -42,10 +38,3 @@ fun Throwable.toApiError(): ApiError = when (this) {
     is IOException -> ApiError(0, message ?: "Connection lost.")
     else -> ApiError(-1, message ?: "Something went wrong.")
 }
-
-private const val TOKEN_TIMEOUT_SECONDS = 10L
-
-fun fetchFirebaseIdToken(forceRefresh: Boolean): String? =
-    Firebase.auth.currentUser?.let {
-        Tasks.await(it.getIdToken(forceRefresh), TOKEN_TIMEOUT_SECONDS, TimeUnit.SECONDS).token
-    }

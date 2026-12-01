@@ -1,0 +1,88 @@
+name: Web App Deploy
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - crates/protocol/**
+      - crates/client-core/**
+      - apps/ui/**
+      - .github/workflows/web-deploy.yml
+  workflow_dispatch:
+
+concurrency:
+  group: web-deploy
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Build WASM & Deploy Web App
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: apps/ui
+    env:
+      NODE_OPTIONS: "--max-old-space-size=8192"
+      VITE_GCP_FUNCTIONS_URL: ${{ secrets.GCP_FUNCTIONS_URL }}
+      VITE_FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
+      VITE_SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.97.1"
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+          shared-key: ui-wasm
+          cache-all-crates: true
+
+      - name: Install wasm-bindgen-cli
+        run: |
+          set -euo pipefail
+          ver="$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/"/, "", $3); print $3; exit}' ../../Cargo.lock)"
+          curl -fsSL "https://github.com/rustwasm/wasm-bindgen/releases/download/${ver}/wasm-bindgen-${ver}-x86_64-unknown-linux-musl.tar.gz" \
+            | tar -xz --strip-components=1 -C "$HOME/.cargo/bin" "wasm-bindgen-${ver}-x86_64-unknown-linux-musl/wasm-bindgen"
+
+      - name: Install UI dependencies
+        run: npm install
+
+      - name: Generate TypeScript protocol types
+        run: npm run gen:types
+
+      - name: Compile orch-client-core to WASM
+        run: npm run build:wasm
+
+      - name: Pull Vercel project settings
+        run: |
+          set -euo pipefail
+          : "${VITE_GCP_FUNCTIONS_URL:?Missing GCP_FUNCTIONS_URL}"
+          : "${VITE_FIREBASE_API_KEY:?Missing FIREBASE_API_KEY}"
+          : "${VERCEL_TOKEN:?Missing VERCEL_TOKEN}"
+          : "${VERCEL_ORG_ID:?Missing VERCEL_ORG_ID}"
+          : "${VERCEL_PROJECT_ID:?Missing VERCEL_PROJECT_ID}"
+          npx --yes vercel@latest pull --yes --environment=production --token="$VERCEL_TOKEN"
+
+      - name: Build Web App for Vercel
+        run: npx --yes vercel@latest build --prod --token="$VERCEL_TOKEN"
+
+      - name: Deploy prebuilt Web App to Vercel
+        run: npx --yes vercel@latest deploy --prebuilt --prod --token="$VERCEL_TOKEN"

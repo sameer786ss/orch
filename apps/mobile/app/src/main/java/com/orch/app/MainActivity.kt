@@ -17,43 +17,38 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.auth
+import com.orch.app.data.AuthManager
 import com.orch.app.ui.OrchApp
 import com.orch.app.ui.UserScope
 import com.orch.app.ui.auth.AuthScreen
+import com.orch.app.ui.components.OrchCenteredSpinner
 import com.orch.app.ui.theme.OrchTheme
 import com.orch.app.update.UpdateDialog
 import com.orch.app.update.UpdateViewModel
 import io.sentry.Sentry
 import io.sentry.protocol.User
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.receiveAsFlow
-
-private fun FirebaseAuth.authState(): Flow<FirebaseUser?> = callbackFlow {
-    val listener = FirebaseAuth.AuthStateListener { trySend(it.currentUser) }
-    addAuthStateListener(listener)
-    awaitClose { removeAuthStateListener(listener) }
-}
 
 class MainActivity : ComponentActivity() {
     private val deepLinks = Channel<Uri>(Channel.BUFFERED)
+    private lateinit var authManager: AuthManager
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        dispatchOAuthUri(intent)
+        authManager = AuthManager.get(applicationContext)
+        dispatchDeepLink(intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
         setContent {
             OrchTheme {
-                AppRoot(deepLinks = remember { deepLinks.receiveAsFlow() })
+                AppRoot(
+                    authManager = authManager,
+                    deepLinks = remember { deepLinks.receiveAsFlow() }
+                )
             }
         }
     }
@@ -61,45 +56,57 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        dispatchOAuthUri(intent)
+        dispatchDeepLink(intent)
     }
 
-    private fun dispatchOAuthUri(intent: Intent?) {
+    private fun dispatchDeepLink(intent: Intent?) {
         val uri = intent?.data ?: return
-        if (uri.scheme.equals("orch", ignoreCase = true)) {
-            deepLinks.trySend(uri)
-        }
+        if (!uri.scheme.equals("orch", ignoreCase = true)) return
+        if (authManager.handleAuthCallback(uri)) return
+        deepLinks.trySend(uri)
     }
 }
 
 @Composable
 private fun AppRoot(
-    deepLinks: Flow<Uri>,
-    auth: FirebaseAuth = Firebase.auth
+    authManager: AuthManager,
+    deepLinks: Flow<Uri>
 ) {
     val userScope: UserScope = viewModel()
     val updates: UpdateViewModel = viewModel()
     val update by updates.dialog.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_START) { updates.check() }
-    val authState = remember(auth) { auth.authState() }
-    val user by authState.collectAsStateWithLifecycle(initialValue = auth.currentUser)
-    val current = user
-    LaunchedEffect(current?.uid) { Sentry.setUser(current?.let { User().apply { id = it.uid } }) }
-    if (current == null) {
-        LaunchedEffect(Unit) { userScope.reset() }
-        AuthScreen(
-            autoPrompt = userScope.autoSignIn,
-            onAuthSuccess = { userScope.autoSignIn = true }
-        )
-    } else {
-        key(current.uid) {
-            OrchApp(
-                userScope = userScope,
-                userId = current.uid,
-                userName = current.displayName,
-                userEmail = current.email,
-                deepLinks = deepLinks
+    val initialized by authManager.initialized.collectAsStateWithLifecycle()
+    val user by authManager.user.collectAsStateWithLifecycle()
+    val signingIn by authManager.signingIn.collectAsStateWithLifecycle()
+    val authError by authManager.error.collectAsStateWithLifecycle()
+
+    LaunchedEffect(user?.id) {
+        Sentry.setUser(user?.let { User().apply { id = it.id } })
+    }
+
+    when {
+        !initialized -> OrchCenteredSpinner()
+        user == null -> {
+            LaunchedEffect(Unit) { userScope.reset() }
+            AuthScreen(
+                isLoading = signingIn,
+                errorMessage = authError,
+                onSignIn = { ctx -> authManager.startSignIn(ctx) }
             )
+        }
+        else -> {
+            val current = user!!
+            key(current.id) {
+                OrchApp(
+                    authManager = authManager,
+                    userScope = userScope,
+                    userId = current.id,
+                    userName = current.displayName,
+                    userEmail = current.email,
+                    deepLinks = deepLinks
+                )
+            }
         }
     }
 

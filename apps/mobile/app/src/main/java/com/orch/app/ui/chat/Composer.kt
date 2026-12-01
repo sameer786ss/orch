@@ -77,9 +77,10 @@ import com.orch.app.ui.icons.OrchIcons
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchMonoLabel
 import com.orch.app.voice.VoicePromptRecorder
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.io.File
+import uniffi.orch_protocol.DictationEvent
 
 @Composable
 fun Composer(
@@ -94,7 +95,10 @@ fun Composer(
     onAttach: () -> Unit,
     onPickModel: () -> Unit,
     onRemoveAttachment: (Uri) -> Unit,
-    transcribe: suspend (File, String) -> String?,
+    onStartDictation: suspend ((DictationEvent) -> Unit) -> Result<Unit>,
+    onPushDictationPcm: (ByteArray) -> Unit,
+    onStopDictation: () -> Unit,
+    onCancelDictation: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val state = rememberTextFieldState()
@@ -102,6 +106,32 @@ fun Composer(
     val hasContent = hasText || attachments.isNotEmpty()
     val sendEnabled = canSend && hasContent
     var micActive by remember { mutableStateOf(false) }
+    var partialRange by remember { mutableStateOf<IntRange?>(null) }
+
+    fun applyDictationText(text: String, isFinal: Boolean) {
+        val clean = text.trim()
+        val prev = partialRange
+        if (clean.isEmpty()) {
+            if (isFinal) partialRange = null
+            return
+        }
+        state.edit {
+            val start = if (prev != null && prev.first >= 0 && prev.last <= length) {
+                prev.first
+            } else {
+                length
+            }
+            val end = if (prev != null && prev.first >= 0 && prev.last <= length) {
+                prev.last
+            } else {
+                length
+            }
+            val prefix = if (start > 0 && !asCharSequence()[start - 1].isWhitespace()) " " else ""
+            val inserted = prefix + clean
+            replace(start, end, inserted)
+            partialRange = if (isFinal) null else IntRange(start, start + inserted.length)
+        }
+    }
 
     Column(
         modifier = modifier
@@ -226,13 +256,14 @@ fun Composer(
                     ) { target ->
                         when (target) {
                             ComposerAction.Mic -> MicButton(
-                                transcribe = transcribe,
+                                onStartDictation = onStartDictation,
+                                onPushDictationPcm = onPushDictationPcm,
+                                onStopDictation = onStopDictation,
+                                onCancelDictation = onCancelDictation,
                                 onBusyChange = { micActive = it },
-                                onText = { text ->
-                                    val current = state.text
-                                    val separator = if (current.isNotEmpty() && !current.last().isWhitespace()) " " else ""
-                                    state.edit { append(separator + text) }
-                                }
+                                onPartial = { text -> applyDictationText(text, isFinal = false) },
+                                onFinal = { text -> applyDictationText(text, isFinal = true) },
+                                onResetPartial = { partialRange = null }
                             )
                             ComposerAction.Stop, ComposerAction.Send -> {
                                 val isStop = target == ComposerAction.Stop
@@ -364,34 +395,49 @@ private fun AttachmentStrip(attachments: List<PendingAttachment>, onRemove: (Uri
 
 @Composable
 private fun MicButton(
-    transcribe: suspend (File, String) -> String?,
+    onStartDictation: suspend ((DictationEvent) -> Unit) -> Result<Unit>,
+    onPushDictationPcm: (ByteArray) -> Unit,
+    onStopDictation: () -> Unit,
+    onCancelDictation: () -> Unit,
     onBusyChange: (Boolean) -> Unit,
-    onText: (String) -> Unit
+    onPartial: (String) -> Unit,
+    onFinal: (String) -> Unit,
+    onResetPartial: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val recorder = remember(context) { VoicePromptRecorder(context) }
+    val recorder = remember { VoicePromptRecorder() }
     var recording by remember { mutableStateOf(false) }
-    var transcribing by remember { mutableStateOf(false) }
+    var connecting by remember { mutableStateOf(false) }
     var elapsedSeconds by remember { mutableIntStateOf(0) }
-    val latestTranscribe by rememberUpdatedState(transcribe)
-    val latestOnText by rememberUpdatedState(onText)
+    val latestStart by rememberUpdatedState(onStartDictation)
+    val latestPush by rememberUpdatedState(onPushDictationPcm)
+    val latestStop by rememberUpdatedState(onStopDictation)
+    val latestCancel by rememberUpdatedState(onCancelDictation)
+    val latestPartial by rememberUpdatedState(onPartial)
+    val latestFinal by rememberUpdatedState(onFinal)
+    val latestReset by rememberUpdatedState(onResetPartial)
 
-    LaunchedEffect(recording, transcribing) {
-        onBusyChange(recording || transcribing)
+    LaunchedEffect(recording, connecting) {
+        onBusyChange(recording || connecting)
     }
 
     DisposableEffect(recorder) {
         onDispose {
-            recorder.cancel()
+            recorder.stop()
+            latestCancel()
+            latestReset()
             onBusyChange(false)
         }
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
-        if (recording) {
-            recorder.cancel()
+        if (recording || connecting) {
+            recorder.stop()
+            latestCancel()
+            latestReset()
             recording = false
+            connecting = false
         }
     }
 
@@ -406,22 +452,51 @@ private fun MicButton(
     fun finish() {
         if (!recording) return
         recording = false
-        scope.launch {
-            transcribing = true
-            try {
-                recorder.stop()
-                    .onSuccess { (audio, format) -> latestTranscribe(audio, format)?.let(latestOnText) }
-                    .onFailure { Toast.makeText(context, it.message ?: "Recording failed", Toast.LENGTH_SHORT).show() }
-            } finally {
-                transcribing = false
-            }
-        }
+        recorder.stop()
+        latestStop()
     }
 
     fun begin() {
-        recorder.start(onLimit = ::finish)
-            .onSuccess { recording = true }
-            .onFailure { Toast.makeText(context, it.message ?: "Microphone unavailable", Toast.LENGTH_SHORT).show() }
+        if (recording || connecting) return
+        connecting = true
+        latestReset()
+        scope.launch {
+            val started = latestStart { ev ->
+                scope.launch(Dispatchers.Main.immediate) {
+                    when (ev) {
+                        is DictationEvent.Partial -> latestPartial(ev.text)
+                        is DictationEvent.Final -> latestFinal(ev.text)
+                        is DictationEvent.Stopped -> {
+                            recorder.stop()
+                            recording = false
+                            connecting = false
+                            latestReset()
+                        }
+                        is DictationEvent.Error -> {
+                            recorder.stop()
+                            recording = false
+                            connecting = false
+                            latestReset()
+                            Toast.makeText(context, ev.message, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+            if (started.isFailure) {
+                connecting = false
+                return@launch
+            }
+            val rec = recorder.start(
+                onChunk = { bytes -> latestPush(bytes) },
+                onLimit = { scope.launch(Dispatchers.Main.immediate) { finish() } }
+            )
+            connecting = false
+            rec.onSuccess { recording = true }
+                .onFailure {
+                    latestCancel()
+                    Toast.makeText(context, it.message ?: "Microphone unavailable", Toast.LENGTH_SHORT).show()
+                }
+        }
     }
 
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -445,8 +520,8 @@ private fun MicButton(
                     else -> permission.launch(Manifest.permission.RECORD_AUDIO)
                 }
             },
-            enabled = !transcribing,
-            loading = transcribing,
+            enabled = !connecting,
+            loading = connecting,
             icon = if (recording) OrchIcons.Stop else OrchIcons.Mic,
             contentDescription = if (recording) "Stop recording" else "Dictate",
             containerColor = if (recording) {

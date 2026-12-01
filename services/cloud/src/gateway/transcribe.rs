@@ -1,106 +1,349 @@
+use std::collections::HashSet;
 use std::time::Duration;
 
-use axum::body::Bytes;
-use axum::extract::State;
-use axum::http::{header, HeaderMap};
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{Query, State};
+use axum::http::HeaderMap;
+use axum::response::IntoResponse;
 use axum::{Extension, Json};
-use orch_protocol::models::TranscribeResponse;
-use reqwest::multipart::{Form, Part};
+use futures::{SinkExt, StreamExt};
+use orch_protocol::events::DictationEvent;
+use orch_protocol::models::TranscribeTicketResponse;
 use serde::Deserialize;
+use tokio::time::Instant;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::Message as WsMsg;
+use uuid::Uuid;
 
-use crate::shared::auth::VerifiedUser;
+use crate::shared::auth::{self, VerifiedUser};
 use crate::shared::config;
 use crate::shared::error::{ApiError, ApiResult};
 use crate::state::ServerState;
 
-const SERVICE: &str = "Transcription service";
-const REQUEST_TIMEOUT_SECS: u64 = 60;
+const ASSEMBLYAI_SPEECH_MODEL: &str = "universal-streaming-english";
+const ASSEMBLYAI_SAMPLE_RATE: u32 = 16_000;
+const ASSEMBLYAI_HARD_TIMEOUT_MS: u64 = 60_000;
+const ASSEMBLYAI_TERMINATION_WAIT_MS: u64 = 2_000;
+const ASSEMBLYAI_PRICE_PER_HOUR_USD: f64 = 0.15;
+const PCM_BYTES_PER_SEC: f64 = 32_000.0;
+const MAX_STREAM_AUDIO_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Deserialize)]
-struct Transcription {
-    text: String,
+pub struct StreamQuery {
+    #[serde(default)]
+    pub ticket: Option<String>,
+    #[serde(default)]
+    pub lang: Option<String>,
 }
 
-fn audio_format_from_headers(headers: &HeaderMap) -> ApiResult<(&'static str, &'static str)> {
-    let raw = headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .ok_or_else(|| {
-            ApiError::bad_request(
-                "Content-Type header is required. Use audio/wav, audio/mp4, audio/mpeg, audio/ogg, audio/opus, audio/webm, or audio/flac.",
-            )
-        })?;
-    let mime = raw
-        .split(';')
-        .next()
-        .unwrap_or(raw)
-        .trim()
-        .to_ascii_lowercase();
-    match mime.as_str() {
-        "audio/wav" | "audio/x-wav" | "audio/wave" => Ok(("wav", "audio/wav")),
-        "audio/mpeg" | "audio/mp3" => Ok(("mp3", "audio/mpeg")),
-        "audio/mp4" | "audio/m4a" | "audio/x-m4a" => Ok(("m4a", "audio/mp4")),
-        "audio/ogg" | "application/ogg" => Ok(("ogg", "audio/ogg")),
-        "audio/opus" => Ok(("opus", "audio/opus")),
-        "audio/webm" | "video/webm" => Ok(("webm", "audio/webm")),
-        "audio/flac" | "audio/x-flac" => Ok(("flac", "audio/flac")),
-        _ => Err(ApiError::bad_request(format!(
-            "Unsupported audio Content-Type '{mime}'. Use audio/wav, audio/mp4, audio/mpeg, audio/ogg, audio/opus, audio/webm, or audio/flac."
-        ))),
-    }
+#[derive(Deserialize)]
+struct ControlMessage {
+    #[serde(rename = "type")]
+    kind: String,
+}
+
+#[derive(Deserialize)]
+struct AssemblyAiMsg {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    turn_order: Option<u64>,
+    #[serde(default)]
+    turn_is_formatted: bool,
+    #[serde(default)]
+    end_of_turn: bool,
+    transcript: Option<String>,
+    audio_duration_seconds: Option<f64>,
+    session_duration_seconds: Option<f64>,
+    error: Option<String>,
+}
+
+fn assemblyai_ws_url() -> String {
+    format!(
+        "wss://streaming.assemblyai.com/v3/ws?speech_model={ASSEMBLYAI_SPEECH_MODEL}&sample_rate={ASSEMBLYAI_SAMPLE_RATE}&encoding=pcm_s16le&format_turns=true&inactivity_timeout=20&end_of_turn_confidence_threshold=0.6&min_end_of_turn_silence_when_confident=400&max_turn_silence=1200"
+    )
 }
 
 #[utoipa::path(
     post,
-    path = "/cloud/transcribe",
-    request_body(content = Vec<u8>, content_type = "audio/wav"),
-    responses((status = 200, body = TranscribeResponse))
+    path = "/transcribe/ticket",
+    responses((status = 200, body = TranscribeTicketResponse))
 )]
-pub async fn handle(
+pub async fn issue_ticket(
     State(state): State<ServerState>,
     Extension(user): Extension<VerifiedUser>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> ApiResult<Json<TranscribeResponse>> {
-    if body.is_empty() {
-        return Err(ApiError::bad_request("audio body is required"));
-    }
-    let (ext, mime) = audio_format_from_headers(&headers)?;
+) -> ApiResult<Json<TranscribeTicketResponse>> {
     state.require_budget(&user.id).await?;
+    let ticket = Uuid::new_v4().simple().to_string();
+    state
+        .transcribe_tickets
+        .insert(ticket.clone(), user.id)
+        .await;
+    Ok(Json(TranscribeTicketResponse { ticket }))
+}
 
-    let byte_len = body.len();
-    let part = Part::bytes(body.to_vec())
-        .file_name(format!("audio.{ext}"))
-        .mime_str(mime)
-        .map_err(ApiError::internal)?;
-    let form = Form::new()
-        .part("file", part)
-        .text("model", config::GROQ_TRANSCRIBE_MODEL);
+pub async fn stream_ws(
+    State(state): State<ServerState>,
+    Query(query): Query<StreamQuery>,
+    headers: HeaderMap,
+    ws: WebSocketUpgrade,
+) -> ApiResult<impl IntoResponse> {
+    let user_id = if let Some(ticket) = query.ticket.as_deref().filter(|t| !t.trim().is_empty()) {
+        state
+            .transcribe_tickets
+            .remove(ticket)
+            .await
+            .ok_or_else(ApiError::unauthorized)?
+    } else {
+        auth::verify_headers(&state, &headers).await?.id
+    };
+    state.require_budget(&user_id).await?;
+    let _ = query.lang;
 
-    let response = state
-        .http
-        .post(config::GROQ_TRANSCRIBE_URL)
-        .bearer_auth(&state.config.groq_api_key)
-        .multipart(form)
-        .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
-        .send()
-        .await
-        .map_err(|error| ApiError::unreachable(SERVICE, error))?;
-    let status = response.status();
-    if !status.is_success() {
-        let detail = response.text().await.unwrap_or_default();
-        return Err(ApiError::upstream_failure(SERVICE, status.as_u16(), &detail));
+    Ok(ws
+        .max_message_size(512 * 1024)
+        .on_upgrade(move |socket| run_session(state, user_id, socket)))
+}
+
+async fn send_event(
+    tx: &mut futures::stream::SplitSink<WebSocket, Message>,
+    event: &DictationEvent,
+) -> bool {
+    match serde_json::to_string(event) {
+        Ok(json) => tx.send(Message::Text(json.into())).await.is_ok(),
+        Err(_) => false,
     }
-    let transcription: Transcription = response
-        .json()
-        .await
-        .map_err(|error| ApiError::unreachable(SERVICE, error))?;
+}
 
-    let cost = ((byte_len as f64) / (1024.0 * 1024.0) * config::TRANSCRIBE_COST_PER_MB_USD)
-        .max(config::TRANSCRIBE_MIN_COST_USD);
-    state.record_cost(&user.id, cost).await;
+async fn run_session(state: ServerState, user_id: String, socket: WebSocket) {
+    let (mut ws_tx, mut ws_rx) = socket.split();
 
-    Ok(Json(TranscribeResponse {
-        text: transcription.text,
-    }))
+    let mut req = match assemblyai_ws_url().into_client_request() {
+        Ok(r) => r,
+        Err(err) => {
+            let _ = send_event(
+                &mut ws_tx,
+                &DictationEvent::Error {
+                    message: format!("Invalid AssemblyAI request: {err}"),
+                },
+            )
+            .await;
+            return;
+        }
+    };
+    let auth_header = match http::HeaderValue::from_str(&state.config.assemblyai_api_key) {
+        Ok(v) => v,
+        Err(_) => {
+            let _ = send_event(
+                &mut ws_tx,
+                &DictationEvent::Error {
+                    message: "Invalid ASSEMBLYAI_API_KEY configuration".into(),
+                },
+            )
+            .await;
+            return;
+        }
+    };
+    req.headers_mut().insert(http::header::AUTHORIZATION, auth_header);
+
+    let (aai_stream, _) = match tokio::time::timeout(
+        Duration::from_secs(config::HTTP_CONNECT_TIMEOUT_SECS),
+        tokio_tungstenite::connect_async(req),
+    )
+    .await
+    {
+        Ok(Ok(conn)) => conn,
+        Ok(Err(err)) => {
+            let _ = send_event(
+                &mut ws_tx,
+                &DictationEvent::Error {
+                    message: format!("ASR connection failed: {err}"),
+                },
+            )
+            .await;
+            return;
+        }
+        Err(_) => {
+            let _ = send_event(
+                &mut ws_tx,
+                &DictationEvent::Error {
+                    message: "ASR connection timed out".into(),
+                },
+            )
+            .await;
+            return;
+        }
+    };
+
+    let (mut aai_tx, mut aai_rx) = aai_stream.split();
+    let mut committed_turns = HashSet::<u64>::new();
+    let mut began = false;
+    let mut terminating = false;
+    let mut total_bytes: usize = 0;
+    let mut reported_secs: Option<f64> = None;
+
+    let hard_timer = tokio::time::sleep(Duration::from_millis(ASSEMBLYAI_HARD_TIMEOUT_MS));
+    tokio::pin!(hard_timer);
+    let flush_timer = tokio::time::sleep(Duration::from_millis(ASSEMBLYAI_TERMINATION_WAIT_MS));
+    tokio::pin!(flush_timer);
+
+    macro_rules! begin_terminate {
+        () => {
+            if !terminating {
+                terminating = true;
+                let _ = aai_tx
+                    .send(WsMsg::Text(r#"{"type":"Terminate"}"#.into()))
+                    .await;
+                flush_timer
+                    .as_mut()
+                    .reset(Instant::now() + Duration::from_millis(ASSEMBLYAI_TERMINATION_WAIT_MS));
+            }
+        };
+    }
+
+    loop {
+        tokio::select! {
+            biased;
+            frame = ws_rx.next(), if !terminating => match frame {
+                Some(Ok(Message::Binary(pcm))) => {
+                    if pcm.is_empty() {
+                        continue;
+                    }
+                    total_bytes = total_bytes.saturating_add(pcm.len());
+                    if total_bytes > MAX_STREAM_AUDIO_BYTES {
+                        begin_terminate!();
+                        continue;
+                    }
+                    if aai_tx.send(WsMsg::Binary(pcm.to_vec().into())).await.is_err() {
+                        break;
+                    }
+                }
+                Some(Ok(Message::Text(text))) => {
+                    if let Ok(ctrl) = serde_json::from_str::<ControlMessage>(&text) {
+                        match ctrl.kind.as_str() {
+                            "stop" | "Terminate" => {
+                                begin_terminate!();
+                            }
+                            "force_endpoint" | "ForceEndpoint" => {
+                                if aai_tx
+                                    .send(WsMsg::Text(r#"{"type":"ForceEndpoint"}"#.into()))
+                                    .await
+                                    .is_err()
+                                {
+                                    break;
+                                }
+                            }
+                            "keep_alive" | "KeepAlive" => {
+                                let _ = aai_tx
+                                    .send(WsMsg::Text(r#"{"type":"KeepAlive"}"#.into()))
+                                    .await;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                Some(Ok(Message::Close(_))) | Some(Err(_)) | None => {
+                    begin_terminate!();
+                }
+                Some(Ok(Message::Ping(_))) | Some(Ok(Message::Pong(_))) => {}
+            },
+            _ = &mut hard_timer, if began && !terminating => {
+                begin_terminate!();
+            },
+            _ = &mut flush_timer, if terminating => {
+                let _ = send_event(&mut ws_tx, &DictationEvent::Stopped).await;
+                break;
+            },
+            msg = aai_rx.next() => match msg {
+                Some(Ok(WsMsg::Text(raw))) => {
+                    let Ok(parsed) = serde_json::from_str::<AssemblyAiMsg>(&raw) else {
+                        continue;
+                    };
+                    if let Some(err) = parsed.error {
+                        let _ = send_event(&mut ws_tx, &DictationEvent::Error { message: err }).await;
+                        break;
+                    }
+                    match parsed.kind.as_deref() {
+                        Some("Begin") => {
+                            began = true;
+                            hard_timer.as_mut().reset(
+                                Instant::now() + Duration::from_millis(ASSEMBLYAI_HARD_TIMEOUT_MS),
+                            );
+                        }
+                        Some("Turn") => {
+                            let text = parsed.transcript.unwrap_or_default();
+                            let trimmed = text.trim();
+                            if trimmed.is_empty() {
+                                continue;
+                            }
+                            let turn_order = parsed.turn_order.unwrap_or(0);
+                            if !parsed.end_of_turn || !parsed.turn_is_formatted {
+                                if !send_event(
+                                    &mut ws_tx,
+                                    &DictationEvent::Partial {
+                                        text: trimmed.to_string(),
+                                    },
+                                )
+                                .await
+                                {
+                                    begin_terminate!();
+                                }
+                            } else if committed_turns.insert(turn_order)
+                                && !send_event(
+                                    &mut ws_tx,
+                                    &DictationEvent::Final {
+                                        text: trimmed.to_string(),
+                                    },
+                                )
+                                .await
+                            {
+                                begin_terminate!();
+                            }
+                        }
+                        Some("Termination") => {
+                            reported_secs = parsed
+                                .session_duration_seconds
+                                .or(parsed.audio_duration_seconds);
+                            let _ = send_event(&mut ws_tx, &DictationEvent::Stopped).await;
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                Some(Ok(WsMsg::Ping(p))) => {
+                    let _ = aai_tx.send(WsMsg::Pong(p)).await;
+                }
+                Some(Ok(WsMsg::Close(_))) | None => {
+                    let _ = send_event(&mut ws_tx, &DictationEvent::Stopped).await;
+                    break;
+                }
+                Some(Err(err)) => {
+                    if !terminating {
+                        let _ = send_event(
+                            &mut ws_tx,
+                            &DictationEvent::Error {
+                                message: format!("ASR stream error: {err}"),
+                            },
+                        )
+                        .await;
+                    } else {
+                        let _ = send_event(&mut ws_tx, &DictationEvent::Stopped).await;
+                    }
+                    break;
+                }
+                Some(Ok(_)) => {}
+            }
+        }
+    }
+
+    let _ = aai_tx.close().await;
+    let _ = ws_tx.close().await;
+
+    let secs = reported_secs
+        .filter(|s| *s > 0.0)
+        .unwrap_or_else(|| (total_bytes as f64) / PCM_BYTES_PER_SEC);
+    if secs > 0.0 {
+        let cost = (secs * (ASSEMBLYAI_PRICE_PER_HOUR_USD / 3600.0))
+            .max(config::TRANSCRIBE_MIN_COST_USD);
+        state.record_cost(&user_id, cost).await;
+    }
 }

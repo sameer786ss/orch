@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use arc_swap::ArcSwapOption;
 use notify::RecursiveMode;
 use notify_debouncer_mini::{new_debouncer, DebounceEventResult, Debouncer};
+use orch_client_core::auth::PkceChallenge;
 use orch_client_core::error::ClientError;
 use orch_client_core::http::OrchHttpClient;
 use orch_engine::error::{AppError, AppResult};
@@ -52,7 +53,7 @@ pub fn require_token_str(token: &TokenHandle) -> AppResult<String> {
 
 struct SignInAttempt {
     started: Instant,
-    session_id: Option<String>,
+    pkce: PkceChallenge,
 }
 
 pub struct AppState {
@@ -229,18 +230,18 @@ impl AppState {
         auth::clear_cached_user_async(self.data_dir.clone()).await;
     }
 
-    pub fn mark_sign_in_started(&self, session_id: Option<String>) {
+    pub fn mark_sign_in_started(&self, pkce: PkceChallenge) {
         *self.sign_in.lock() = Some(SignInAttempt {
             started: Instant::now(),
-            session_id,
+            pkce,
         });
     }
 
-    pub fn consume_sign_in_window(&self) -> Option<Option<String>> {
+    pub fn consume_sign_in_window(&self) -> Option<PkceChallenge> {
         let mut slot = self.sign_in.lock();
         let attempt = slot.take()?;
         (attempt.started.elapsed() <= Duration::from_secs(config::SIGN_IN_WINDOW_SECS))
-            .then_some(attempt.session_id)
+            .then_some(attempt.pkce)
     }
 
     pub fn is_recent_auth_callback(&self, raw_url: &str) -> bool {
@@ -272,9 +273,7 @@ impl AppState {
             return Ok(());
         }
         let refresh_token = auth::load_refresh_token_async().await?.ok_or(AppError::NoToken)?;
-        let session = auth::FirebaseAuthClient::new()
-            .refresh_session(refresh_token.expose_secret())
-            .await?;
+        let session = auth::refresh_session(refresh_token.expose_secret()).await?;
         if let Some(rt) = session.refresh_token.as_ref() {
             if rt.expose_secret() != refresh_token.expose_secret() {
                 auth::save_refresh_token_async(rt.expose_secret()).await?;

@@ -1,3 +1,4 @@
+pub use orch_protocol::events::DictationEvent;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -8,13 +9,6 @@ pub struct UserDisplay {
     pub display_name: String,
     pub avatar_url: Option<String>,
     pub initial: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
-pub enum DictationEvent {
-    Final { text: String },
-    Error { message: String },
 }
 
 #[derive(Debug, Clone, Serialize)]

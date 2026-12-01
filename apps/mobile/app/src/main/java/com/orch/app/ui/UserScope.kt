@@ -7,8 +7,6 @@ import androidx.lifecycle.ViewModelStoreOwner
 class UserScope : ViewModel(), ViewModelStoreOwner {
     override val viewModelStore = ViewModelStore()
 
-    var autoSignIn = true
-
     fun reset() {
         viewModelStore.clear()
     }

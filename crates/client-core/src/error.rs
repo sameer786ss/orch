@@ -1,4 +1,3 @@
-#[cfg(not(target_arch = "wasm32"))]
 use std::error::Error as _;
 
 use thiserror::Error;
@@ -16,7 +15,6 @@ impl ClientError {
         Self { status: None, code: None, message: err.to_string() }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn request(err: reqwest::Error) -> Self {
         let err = err.without_url();
         let mut message = err.to_string();

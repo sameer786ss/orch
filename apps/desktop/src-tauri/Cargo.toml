@@ -19,6 +19,7 @@ default = []
 
 [dependencies]
 orch-engine        = { workspace = true }
+orch-protocol      = { workspace = true }
 orch-runtime-local = { workspace = true }
 orchd              = { workspace = true, features = ["local"] }
 orch-client-core   = { workspace = true }
@@ -26,7 +27,6 @@ arc-swap           = "1.9.3"
 base64             = { workspace = true }
 cpal               = "0.15"
 dunce              = { workspace = true }
-hound              = "3"
 keyring            = { version = "3", features = ["windows-native", "apple-native", "sync-secret-service", "crypto-rust"] }
 mime_guess         = { workspace = true }
 notify             = "8"
