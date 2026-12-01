@@ -183,7 +183,7 @@ export function buildSiteGraphJsonLd() {
           'Native desktop app for macOS (Apple Silicon & Intel) and Windows',
           'Native Android mobile app for cloud workspace sessions on the go',
           'Configurable Low, Medium, and High thinking modes',
-          'System-browser OAuth connectors for GitHub, Google Drive, Gmail, Jira, and Slack',
+          'Workspace connectors for GitHub, Google Drive, Gmail, Jira, and Slack',
         ],
       },
     ],

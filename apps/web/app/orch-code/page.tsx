@@ -1,18 +1,20 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
+import { ArrowRight, CheckCircle2 } from 'lucide-react'
 import {
-  AndroidIcon,
-  AppleIcon,
   ConnectorGrid,
   DispatchBanner,
   DownloadButtons,
   JsonLd,
+  PageHero,
+  PageSection,
+  PageShell,
   PlatformDownloadGrid,
   ThinkingTable,
-  WindowsIcon,
-} from '../../components/ui'
-import { DOWNLOAD_LINKS } from '../../lib/content'
-import { buildBreadcrumbJsonLd, buildPageMetadata } from '../../lib/seo'
+} from '@/components/marketing'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
+import { buildBreadcrumbJsonLd, buildPageMetadata } from '@/lib/seo'
 
 export const metadata: Metadata = buildPageMetadata({
   title: 'Orch Desktop — Download for macOS (Apple Silicon & Intel) & Windows',
@@ -37,153 +39,148 @@ const breadcrumbJsonLd = buildBreadcrumbJsonLd([
 
 export default function OrchDesktopPage() {
   return (
-    <main>
+    <PageShell>
       <JsonLd data={breadcrumbJsonLd} />
-      <div data-split="hero">
-        <article>
-          <span data-pill="ok">macOS (Apple Silicon &amp; Intel) · Windows x64 · $20/mo Free Compute</span>
-          <h1>Orch Desktop: Native agentic engineering for local and cloud repositories.</h1>
-          <p>
-            Built for engineers who work across real multi-file repositories. <b>Orch Desktop</b> runs natively on{' '}
-            <b>macOS</b> and <b>Windows</b>, combining local filesystem execution and remote cloud workspaces with{' '}
-            <b>Low, Medium, and High</b> thinking modes and user-authorized connectors for <b>GitHub</b>,{' '}
-            <b>Google Drive</b>, <b>Gmail</b>, <b>Jira</b>, and <b>Slack</b>.
-          </p>
-          <dl data-metrics="">
-            <div>
-              <dt>$20 / mo</dt>
-              <dd>complimentary compute credit</dd>
-            </div>
-            <div>
-              <dt>3 Desktop Builds</dt>
-              <dd>macOS ARM64, macOS x64 &amp; Windows</dd>
-            </div>
-            <div>
-              <dt>Keychain</dt>
-              <dd>native OS credential protection</dd>
-            </div>
-          </dl>
-          <DownloadButtons includeMobile={false} />
-          <small>
-            Looking for Android? <Link href="/mobile">Download Orch Mobile for Android (arm64-v8a) →</Link>
-          </small>
-        </article>
 
-        <figure>
-          <img
-            src="/images/orch-code-workspace.jpg"
-            alt="Orch Desktop running a multi-file refactor with diff review and connector context"
-            width={1376}
-            height={768}
-            fetchPriority="high"
-          />
-          <figcaption>
-            <span>Orch Desktop · Local &amp; Cloud Workspaces</span>
-            <span>macOS &amp; Windows</span>
-          </figcaption>
-        </figure>
-      </div>
-
-      <section data-band="">
-        <header>
-          <div>
-            <small>Direct Installers</small>
-            <h2>Choose your desktop or mobile build</h2>
-          </div>
-          <p>
-            Download the signed installer for your machine. Once installed, sign in via your system browser to seal
-            your session token in your operating system keychain and activate your $20/month compute balance.
-          </p>
-        </header>
-        <PlatformDownloadGrid />
-      </section>
-
-      <div data-split="showcase">
-        <article>
-          <span data-pill="">Local &amp; Cloud Execution</span>
-          <h2>Work on local directories or cloud GitHub branches without switching tools.</h2>
-          <p>
-            Open any local repository on your macOS or Windows filesystem for immediate indexing, terminal command
-            execution, and multi-file editing—or launch a cloud workspace connected to your GitHub repositories that
-            stays accessible from both Orch Desktop and Orch Mobile.
-          </p>
-          <ul>
-            <li>
-              <b>Interactive Multi-File Diffs:</b> Review every proposed insertion, deletion, and file rename before
-              applying or committing changes.
-            </li>
-            <li>
-              <b>Integrated Terminal &amp; Build Loops:</b> Let Orch run compilers, test suites, and linters to verify
-              its own changes before presenting the final patch.
-            </li>
-            <li>
-              <b>Document &amp; Media Inspection:</b> Preview PDFs, Word docs, spreadsheets, slide decks, and images
-              directly inside your workspace panes.
-            </li>
-          </ul>
-        </article>
-
-        <article>
-          <span data-pill="ok">System-Browser OAuth Handoff</span>
-          <h2>Hardware-2FA friendly authentication and OS keychain isolation.</h2>
-          <p>
-            Orch Desktop never embeds insecure login webviews or asks for raw passwords. Account sign-in, GitHub
-            authorization, and workspace connector flows always run in your default system browser.
-          </p>
-          <ul>
-            <li>
-              <b>Account Sign-In:</b> Completes OAuth 2.0 in your browser and seals your refresh token inside macOS
-              Keychain or Windows Credential Locker.
-            </li>
-            <li>
-              <b>GitHub OAuth:</b> Links your GitHub account for repository cloning, branch creation, and pull request
-              workflows.
-            </li>
-            <li>
-              <b>Workspace Connectors:</b> Grants scoped access to Google Drive, Gmail, Jira, and Slack over the
-              registered <code>orch://</code> protocol with one-click revocation at any time.
-            </li>
-          </ul>
-          <menu>
-            <Link href="/security" data-btn="">
-              Read Security &amp; OAuth Architecture →
+      <PageHero
+        kicker="macOS (Apple Silicon & Intel) · Windows x64 · $20/mo Free Compute"
+        title="Orch Desktop: Native agentic engineering for local and cloud repositories."
+        description={
+          <>
+            Built for engineers who work across real multi-file repositories.{' '}
+            <strong className="font-medium text-foreground">Orch Desktop</strong> runs natively on{' '}
+            <strong className="font-medium text-foreground">macOS</strong> and{' '}
+            <strong className="font-medium text-foreground">Windows</strong>, combining local filesystem execution and
+            remote cloud workspaces with <strong className="font-medium text-foreground">Low, Medium, and High</strong>{' '}
+            thinking modes and user-authorized connectors for{' '}
+            <strong className="font-medium text-foreground">GitHub</strong>,{' '}
+            <strong className="font-medium text-foreground">Google Drive</strong>,{' '}
+            <strong className="font-medium text-foreground">Gmail</strong>,{' '}
+            <strong className="font-medium text-foreground">Jira</strong>, and{' '}
+            <strong className="font-medium text-foreground">Slack</strong>.
+          </>
+        }
+        metrics={[
+          ['$20 / mo', 'complimentary compute'],
+          ['3 Builds', 'macOS & Windows'],
+          ['Protected', 'encrypted credential storage'],
+        ]}
+        actions={<DownloadButtons includeMobile={false} />}
+        footnote={
+          <>
+            Looking for Android?{' '}
+            <Link href="/mobile" className="font-medium text-foreground underline underline-offset-4">
+              Download Orch Mobile for Android (arm64-v8a) →
             </Link>
-          </menu>
-        </article>
-      </div>
+          </>
+        }
+      />
 
-      <section data-band="">
-        <header>
-          <div>
-            <small>Connected Engineering Context</small>
-            <h2>Five native connectors built into your desktop workflow</h2>
-          </div>
-          <p>
-            Pull specifications from Google Drive, customer bug reports from Gmail, acceptance criteria from Jira, and
-            team context from Slack directly into your coding session.
-          </p>
-        </header>
+      <PageSection
+        kicker="Direct Installers"
+        title="Choose your desktop or mobile build"
+        description="Download the signed installer for your machine. Sign in through your default browser to protect your session and activate your $20/month compute balance."
+      >
+        <PlatformDownloadGrid />
+      </PageSection>
+
+      <section className="grid gap-6 border-t pt-10 lg:grid-cols-2">
+        <Card>
+          <CardHeader className="space-y-2">
+            <p className="text-sm font-medium text-primary">Local &amp; Cloud Execution</p>
+            <CardTitle>Work on local directories or cloud GitHub branches without switching tools.</CardTitle>
+            <CardDescription>
+              Open any local repository on your macOS or Windows filesystem for immediate indexing, terminal command
+              execution, and multi-file editing—or launch a cloud workspace connected to your GitHub repositories that
+              stays accessible from both Orch Desktop and Orch Mobile.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3 text-sm text-muted-foreground">
+            <div className="flex items-start gap-2.5">
+              <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-primary" />
+              <p>
+                <strong className="font-medium text-foreground">Interactive Multi-File Diffs:</strong> Review every
+                proposed insertion, deletion, and file rename before applying or committing changes.
+              </p>
+            </div>
+            <div className="flex items-start gap-2.5">
+              <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-primary" />
+              <p>
+                <strong className="font-medium text-foreground">Integrated Terminal &amp; Build Loops:</strong> Let Orch
+                run compilers, test suites, and linters to verify its own changes before presenting the final patch.
+              </p>
+            </div>
+            <div className="flex items-start gap-2.5">
+              <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-primary" />
+              <p>
+                <strong className="font-medium text-foreground">Document &amp; Media Inspection:</strong> Preview PDFs,
+                Word docs, spreadsheets, slide decks, and images directly inside your workspace panes.
+              </p>
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card className="flex flex-col justify-between">
+          <CardHeader className="space-y-2">
+            <p className="text-sm font-medium text-primary">Browser-Based Sign-In</p>
+            <CardTitle>Hardware-2FA friendly authentication and encrypted credentials.</CardTitle>
+            <CardDescription>
+              Orch Desktop never asks for raw third-party passwords. Account sign-in, GitHub authorization, and
+              workspace connector flows always run securely in your default browser.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3 text-sm text-muted-foreground">
+            <div className="flex items-start gap-2.5">
+              <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-primary" />
+              <p>
+                <strong className="font-medium text-foreground">Account Sign-In:</strong> Completes OAuth 2.0 in your
+                browser and stores your session securely using platform-level protection.
+              </p>
+            </div>
+            <div className="flex items-start gap-2.5">
+              <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-primary" />
+              <p>
+                <strong className="font-medium text-foreground">GitHub OAuth:</strong> Links your GitHub account for
+                repository cloning, branch creation, and pull request workflows.
+              </p>
+            </div>
+            <div className="flex items-start gap-2.5">
+              <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-primary" />
+              <p>
+                <strong className="font-medium text-foreground">Workspace Connectors:</strong> Grants scoped access to
+                Google Drive, Gmail, Jira, and Slack with one-click revocation at any time.
+              </p>
+            </div>
+          </CardContent>
+          <CardFooter className="bg-transparent pt-2 pb-5">
+            <Button variant="outline" nativeButton={false} render={<Link href="/security" />}>
+              <span>Read Security &amp; OAuth Architecture</span>
+              <ArrowRight className="size-4" />
+            </Button>
+          </CardFooter>
+        </Card>
+      </section>
+
+      <PageSection
+        kicker="Connected Engineering Context"
+        title="Five native connectors built into your desktop workflow"
+        description="Pull specifications from Google Drive, customer bug reports from Gmail, acceptance criteria from Jira, and team context from Slack directly into your coding session."
+      >
         <ConnectorGrid />
-      </section>
+      </PageSection>
 
-      <section data-band="">
-        <header>
-          <div>
-            <small>Reasoning Control</small>
-            <h2>Switch between Low, Medium, and High thinking on any turn</h2>
-          </div>
-          <p>
-            Match reasoning depth to task complexity so your complimentary $20/month compute balance powers hundreds of
-            engineering turns every month.
-          </p>
-        </header>
+      <PageSection
+        kicker="Reasoning Control"
+        title="Switch between Low, Medium, and High thinking on any turn"
+        description="Match reasoning depth to task complexity so your complimentary $20/month compute balance powers hundreds of engineering turns every month."
+      >
         <ThinkingTable />
-      </section>
+      </PageSection>
 
       <DispatchBanner
         heading="Ready to install Orch Desktop?"
         description="Download Orch for macOS or Windows, or pair it with Orch Mobile on Android."
       />
-    </main>
+    </PageShell>
   )
 }

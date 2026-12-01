@@ -1,17 +1,22 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
+import { ArrowRight, CheckCircle2 } from 'lucide-react'
+import { AndroidIcon, AppleIcon, WindowsIcon } from '@/components/icons'
 import {
-  AndroidIcon,
-  AppleIcon,
   ConnectorGrid,
   DispatchBanner,
   DownloadButtons,
+  FaqSection,
+  PageHero,
+  PageSection,
+  PageShell,
   PlatformDownloadGrid,
   ThinkingTable,
-  WindowsIcon,
-} from '../components/ui'
-import { DOWNLOAD_LINKS } from '../lib/content'
-import { buildPageMetadata } from '../lib/seo'
+} from '@/components/marketing'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
+import { DOWNLOAD_LINKS } from '@/lib/content'
+import { buildPageMetadata } from '@/lib/seo'
 
 export const metadata: Metadata = buildPageMetadata({
   title: 'Orch — Native Agentic Engineering Workspace for Desktop & Mobile',
@@ -20,175 +25,160 @@ export const metadata: Metadata = buildPageMetadata({
   path: '/',
 })
 
+const DESKTOP_HIGHLIGHTS = [
+  ['Apple Silicon, Intel & Windows x64', 'Native desktop performance with minimal memory overhead and encrypted credential protection.'],
+  ['Local & Cloud Workspaces', 'Seamlessly toggle between local directories and cloud-hosted GitHub branches inside the same interface.'],
+  ['Rich File & Diff Inspection', 'Inspect unified diffs, terminal test output, PDFs, spreadsheets, and diagrams in place.'],
+] as const
+
+const MOBILE_HIGHLIGHTS = [
+  ['Native Android ARM64 Build', 'Signed Android build with verified in-app updates and native system authentication.'],
+  ['Persistent Cloud Workspaces', 'Sessions continue running in the cloud even when your phone is locked or switching networks.'],
+  ['Voice & Touch Steering', 'Dictate architectural instructions, attach workspace context, and review diffs on a touch-optimized layout.'],
+] as const
+
 export default function HomePage() {
   return (
-    <main>
-      <div data-split="hero">
-        <article>
-          <span data-pill="ok">$20 / Month Free Compute Included · Desktop &amp; Mobile</span>
-          <h1>One agentic engineering workspace across Desktop and Mobile.</h1>
-          <p>
-            <b>Orch</b> pairs a fast native desktop application for <b>macOS</b> and <b>Windows</b> with a native{' '}
-            <b>Android</b> app for cloud workspaces on the move. Link your <b>GitHub</b> repositories,{' '}
-            <b>Google Drive</b> specs, <b>Gmail</b> threads, <b>Jira</b> issues, and <b>Slack</b> channels with
-            calibrated <b>Low, Medium, and High</b> thinking modes.
-          </p>
-          <dl data-metrics="">
-            <div>
-              <dt>$20 / mo</dt>
-              <dd>free compute for every user</dd>
-            </div>
-            <div>
-              <dt>4 Platforms</dt>
-              <dd>macOS ARM64/x64, Windows &amp; Android</dd>
-            </div>
-            <div>
-              <dt>5 Connectors</dt>
-              <dd>GitHub, Drive, Gmail, Jira &amp; Slack</dd>
-            </div>
-          </dl>
-          <DownloadButtons />
-          <small>
+    <PageShell>
+      <PageHero
+        kicker="$20 / Month Free Compute Included · Desktop & Mobile"
+        title="One agentic engineering workspace across Desktop and Mobile."
+        description={
+          <>
+            <strong className="font-medium text-foreground">Orch</strong> pairs a fast native desktop application for{' '}
+            <strong className="font-medium text-foreground">macOS</strong> and{' '}
+            <strong className="font-medium text-foreground">Windows</strong> with a native{' '}
+            <strong className="font-medium text-foreground">Android</strong> app for cloud workspaces on the move. Link{' '}
+            <strong className="font-medium text-foreground">GitHub</strong>,{' '}
+            <strong className="font-medium text-foreground">Google Drive</strong>,{' '}
+            <strong className="font-medium text-foreground">Gmail</strong>,{' '}
+            <strong className="font-medium text-foreground">Jira</strong>, and{' '}
+            <strong className="font-medium text-foreground">Slack</strong> with calibrated{' '}
+            <strong className="font-medium text-foreground">Low, Medium, and High</strong> thinking modes.
+          </>
+        }
+        metrics={[
+          ['$20 / mo', 'free compute included'],
+          ['4 Platforms', 'macOS, Windows & Android'],
+          ['5 Connectors', 'GitHub, Drive, Gmail, Jira, Slack'],
+        ]}
+        actions={<DownloadButtons />}
+        footnote={
+          <>
             Zero model training on private repositories · System-browser OAuth 2.0 ·{' '}
-            <Link href="/security">Inspect Security &amp; OAuth Architecture →</Link>
-          </small>
-        </article>
+            <Link href="/security" className="font-medium text-foreground underline underline-offset-4">
+              Inspect Security &amp; OAuth Architecture →
+            </Link>
+          </>
+        }
+      />
 
-        <figure>
-          <img
-            src="/images/orch-code-workspace.jpg"
-            alt="Orch Desktop workspace inspecting multi-file code diffs with connected workspace context"
-            width={1376}
-            height={768}
-            fetchPriority="high"
-          />
-          <figcaption>
-            <span>Orch Desktop &amp; Cloud Workspaces · Local + Remote GitHub Repositories</span>
-            <span>Low / Medium / High Thinking</span>
-          </figcaption>
-        </figure>
-      </div>
-
-      <section id="downloads" data-band="">
-        <header>
-          <div>
-            <small>Official Platform Releases</small>
-            <h2>Download Orch for your operating system</h2>
-          </div>
-          <p>
-            Every installer is built and signed directly from our automated release pipeline with native auto-update
-            verification and instant activation of your $20/month compute balance.
-          </p>
-        </header>
+      <PageSection
+        id="downloads"
+        kicker="Official Platform Releases"
+        title="Download Orch for your operating system"
+        description="Official signed installers with automatic update verification and instant activation of your $20/month compute balance."
+      >
         <PlatformDownloadGrid />
-      </section>
+      </PageSection>
 
-      <section id="connectors" data-band="">
-        <header>
-          <div>
-            <small>Workspace Connector System</small>
-            <h2>Ground every coding session in your real engineering tools</h2>
-          </div>
-          <p>
-            Stop copying and pasting ticket descriptions, stack traces, and RFCs into chat boxes. Orch links directly
-            to your source control and workspace tools through system-browser OAuth 2.0 and human-in-the-loop approval
-            gates.
-          </p>
-        </header>
+      <PageSection
+        id="connectors"
+        kicker="Workspace Connector System"
+        title="Ground every coding session in your real engineering tools"
+        description="Stop copying and pasting ticket descriptions, stack traces, and RFCs into chat boxes. Orch links directly to your source control and workspace tools through system-browser OAuth 2.0 and human-in-the-loop approval gates."
+      >
         <ConnectorGrid />
-      </section>
+      </PageSection>
 
-      <div data-split="showcase">
-        <article>
-          <span data-pill="">Orch Desktop · macOS &amp; Windows</span>
-          <h2>Full-repository engineering on your local machine or cloud workspaces.</h2>
-          <p>
-            Work directly on local repositories on your disk or switch to isolated cloud workspaces backed by your
-            GitHub account. Orch indexes your project structure, runs terminal builds and tests, and presents clean
-            multi-file diffs before any change is committed.
-          </p>
-          <ul>
-            <li>
-              <b>Apple Silicon, Intel &amp; Windows x64:</b> Native desktop performance with minimal memory overhead
-              and OS keychain token storage.
-            </li>
-            <li>
-              <b>Local &amp; Cloud Workspaces:</b> Seamlessly toggle between local directories and cloud-hosted GitHub
-              branches inside the same interface.
-            </li>
-            <li>
-              <b>Rich File &amp; Diff Inspection:</b> Inspect unified diffs, terminal test output, PDFs, spreadsheets,
-              and architecture diagrams in place.
-            </li>
-          </ul>
-          <menu>
-            <a href={DOWNLOAD_LINKS.macArm64} data-btn="hot">
+      <section className="grid gap-6 border-t pt-10 lg:grid-cols-2">
+        <Card className="flex flex-col justify-between">
+          <CardHeader className="space-y-2">
+            <p className="text-sm font-medium text-primary">Orch Desktop · macOS &amp; Windows</p>
+            <CardTitle>Full-repository engineering on your local machine or cloud workspaces.</CardTitle>
+            <CardDescription>
+              Work directly on local repositories on your disk or switch to isolated cloud workspaces backed by your
+              GitHub account. Orch indexes your project structure, runs terminal builds and tests, and presents clean
+              multi-file diffs before any change is committed.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3 text-sm">
+            {DESKTOP_HIGHLIGHTS.map(([title, desc]) => (
+              <div key={title} className="flex items-start gap-2.5">
+                <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-primary" />
+                <p className="text-muted-foreground">
+                  <strong className="font-medium text-foreground">{title}:</strong> {desc}
+                </p>
+              </div>
+            ))}
+          </CardContent>
+          <CardFooter className="flex flex-wrap gap-2.5 bg-transparent pt-2 pb-5">
+            <Button nativeButton={false} render={<a href={DOWNLOAD_LINKS.macArm64} />}>
               <AppleIcon />
               <span>macOS (Apple Silicon)</span>
-            </a>
-            <a href={DOWNLOAD_LINKS.macX64} data-btn="">
+            </Button>
+            <Button variant="outline" nativeButton={false} render={<a href={DOWNLOAD_LINKS.macX64} />}>
               <AppleIcon />
               <span>macOS (Intel)</span>
-            </a>
-            <a href={DOWNLOAD_LINKS.windowsExe} data-btn="">
+            </Button>
+            <Button variant="outline" nativeButton={false} render={<a href={DOWNLOAD_LINKS.windowsExe} />}>
               <WindowsIcon />
               <span>Windows (x64)</span>
-            </a>
-            <Link href="/orch-code" data-btn="">
-              Explore Desktop →
-            </Link>
-          </menu>
-        </article>
+            </Button>
+            <Button variant="ghost" nativeButton={false} render={<Link href="/orch-code" />}>
+              <span>Explore Desktop</span>
+              <ArrowRight className="size-4" />
+            </Button>
+          </CardFooter>
+        </Card>
 
-        <article>
-          <span data-pill="ok">Orch Mobile · Android ARM64</span>
-          <h2>Steer cloud sessions, review diffs, and ship pull requests from your phone.</h2>
-          <p>
-            Orch Mobile connects to the same cloud workspaces, GitHub repositories, and OAuth connectors as Orch
-            Desktop. Start a refactor at your desk, monitor test execution on your commute, and approve pull requests
-            from anywhere.
-          </p>
-          <ul>
-            <li>
-              <b>Native Android ARM64 Build:</b> Signed 64-bit ARM APK with 16 KB page-size alignment and SHA-256
-              verified in-app updates.
-            </li>
-            <li>
-              <b>Persistent Cloud Workspaces:</b> Sessions continue running in the cloud even when your phone is locked
-              or switching networks.
-            </li>
-            <li>
-              <b>Voice &amp; Touch Steering:</b> Dictate architectural instructions, attach workspace context, and
-              review file-by-file diffs on a touch-optimized layout.
-            </li>
-          </ul>
-          <menu>
-            <a href={DOWNLOAD_LINKS.androidApk} data-btn="ok">
+        <Card className="flex flex-col justify-between">
+          <CardHeader className="space-y-2">
+            <p className="text-sm font-medium text-primary">Orch Mobile · Android ARM64</p>
+            <CardTitle>Steer cloud sessions, review diffs, and ship pull requests from your phone.</CardTitle>
+            <CardDescription>
+              Orch Mobile connects to the same cloud workspaces, GitHub repositories, and OAuth connectors as Orch
+              Desktop. Start a refactor at your desk, monitor test execution on your commute, and approve pull requests
+              from anywhere.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3 text-sm">
+            {MOBILE_HIGHLIGHTS.map(([title, desc]) => (
+              <div key={title} className="flex items-start gap-2.5">
+                <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-primary" />
+                <p className="text-muted-foreground">
+                  <strong className="font-medium text-foreground">{title}:</strong> {desc}
+                </p>
+              </div>
+            ))}
+          </CardContent>
+          <CardFooter className="flex flex-wrap gap-2.5 bg-transparent pt-2 pb-5">
+            <Button variant="secondary" nativeButton={false} render={<a href={DOWNLOAD_LINKS.androidApk} />}>
               <AndroidIcon />
               <span>Download Android APK</span>
-            </a>
-            <Link href="/mobile" data-btn="">
-              Explore Mobile →
-            </Link>
-          </menu>
-        </article>
-      </div>
+            </Button>
+            <Button variant="ghost" nativeButton={false} render={<Link href="/mobile" />}>
+              <span>Explore Mobile</span>
+              <ArrowRight className="size-4" />
+            </Button>
+          </CardFooter>
+        </Card>
+      </section>
 
-      <section id="thinking" data-band="">
-        <header>
-          <div>
-            <small>Calibrated Reasoning Depth · $20/Month Free Compute</small>
-            <h2>Low, Medium, and High thinking modes built for real repository economics</h2>
-          </div>
-          <p>
-            Every Orch user receives $20.00 USD in complimentary compute credit every month. Switch thinking depth on
-            any turn so routine edits stay instant and deep architectural reasoning is deployed where it counts.
-          </p>
-        </header>
+      <PageSection
+        id="thinking"
+        kicker="Calibrated Reasoning Depth · $20/Month Free Compute"
+        title="Low, Medium, and High thinking modes built for real repository economics"
+        description="Every Orch user receives $20.00 USD in complimentary compute credit every month. Switch thinking depth on any turn so routine edits stay instant and deep architectural reasoning is deployed where it counts."
+      >
         <ThinkingTable />
+      </PageSection>
+
+      <section className="border-t pt-10">
+        <FaqSection />
       </section>
 
       <DispatchBanner />
-    </main>
+    </PageShell>
   )
 }
