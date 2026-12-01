@@ -7441,7 +7441,6 @@ dependencies = [
  "arc-swap",
  "async-trait",
  "base64 0.22.1",
- "bytes",
  "cpal",
  "dashmap",
  "dotenvy",
@@ -7497,7 +7496,6 @@ dependencies = [
 name = "orch-client-core"
 version = "0.1.0"
 dependencies = [
- "bytes",
  "eventsource-stream",
  "futures",
  "jni 0.22.4",
