@@ -143,7 +143,7 @@ class AuthManager private constructor(context: Context) {
                     id = res.user.id,
                     email = res.user.email,
                     displayName = res.user.displayName,
-                    avatarUrl = res.user.avatarUrl
+                    avatarUrl = res.user.photoUrl
                 )
                 persistSession(res.refreshToken, nextUser)
                 _user.value = nextUser
