@@ -293,9 +293,6 @@ export function createWebShell(): PlatformShell {
       return () => {};
     },
 
-    getLocalOrchd: async () => null,
-    getGatewayBaseUrl: async () => requireGatewayBaseUrl(),
-
     async getGatewayToken(forceRefresh = false) {
       if (!authReadyPromise) {
         authReadyPromise = hydrateAuth();
@@ -497,6 +494,8 @@ export function createWebShell(): PlatformShell {
     async openExternal(url) {
       window.open(url, "_blank", "noopener,noreferrer");
     },
+
+    createClient: () => worker(),
 
     async reportError(message, kind) {
       if (WEB_SENTRY_DSN) {

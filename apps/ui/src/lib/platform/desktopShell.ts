@@ -24,7 +24,6 @@ import type {
 } from "../generated";
 import type {
   DictationEvent,
-  LocalOrchdInfo,
   OrchClient,
   OrchTarget,
   PlatformAttachmentInput,
@@ -176,15 +175,7 @@ function pathsToAttachments(paths: string[], imageExts: Set<string>): PlatformAt
 }
 
 export function createDesktopShell(): PlatformShell {
-  let localInfoPromise: Promise<LocalOrchdInfo> | null = null;
   let currentUid: string | null = null;
-
-  function loadLocalOrchd(): Promise<LocalOrchdInfo> {
-    if (!localInfoPromise) {
-      localInfoPromise = invoke<LocalOrchdInfo>("get_local_orchd");
-    }
-    return localInfoPromise;
-  }
 
   return {
     isWeb: false,
@@ -239,13 +230,6 @@ export function createDesktopShell(): PlatformShell {
         }
         handler(ev.payload);
       });
-    },
-
-    getLocalOrchd: () => loadLocalOrchd(),
-
-    async getGatewayBaseUrl() {
-      const info = await loadLocalOrchd();
-      return info.gatewayBaseUrl.replace(/\/+$/, "");
     },
 
     getGatewayToken: (forceRefresh = false) =>
@@ -325,8 +309,6 @@ export function createDesktopShell(): PlatformShell {
     createClient(): OrchClient {
       return {
         setCloudToken: async () => undefined,
-        setLocalOrchd: async () => undefined,
-        clearLocalOrchd: async () => undefined,
         bootstrap: () => invoke<BootstrapResponse>("orch_bootstrap"),
         budget: () => invoke<BudgetDto>("orch_budget"),
         connectorsList: () => invoke<ConnectorDto[]>("orch_connectors_list"),

@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use futures::channel::mpsc;
@@ -48,33 +48,15 @@ enum DictCmd {
 struct InnerClient {
     cloud_http: OrchHttpClient,
     cloud_token: Rc<RefCell<String>>,
-    local_http: Rc<RefCell<Option<OrchHttpClient>>>,
-    local_token: Rc<RefCell<String>>,
     epoch: Rc<SessionEpoch>,
     session: Rc<RefCell<SessionLogState>>,
     stream_cancel: Rc<RefCell<Option<StreamCancel>>>,
-    cloud_events_cancel: Rc<RefCell<Option<StreamCancel>>>,
-    local_events_cancel: Rc<RefCell<Option<StreamCancel>>>,
+    events_cancel: Rc<RefCell<Option<StreamCancel>>>,
     terminals: Rc<RefCell<HashMap<String, mpsc::UnboundedSender<TermCmd>>>>,
     dictation: Rc<RefCell<Option<mpsc::UnboundedSender<DictCmd>>>>,
 }
 
 impl InnerClient {
-    fn target(&self, target: &str) -> Result<(OrchHttpClient, String), ClientError> {
-        if target == "local" {
-            let http = self
-                .local_http
-                .borrow()
-                .clone()
-                .ok_or_else(|| ClientError::other("Local workspace runtime is not connected"))?;
-            let token = self.local_token.borrow().clone();
-            Ok((http, token))
-        } else {
-            let token = self.cloud_token.borrow().clone();
-            Ok((self.cloud_http.clone(), token))
-        }
-    }
-
     fn cloud_token_string(&self) -> Result<String, ClientError> {
         let t = self.cloud_token.borrow().clone();
         if t.is_empty() {
@@ -99,13 +81,10 @@ impl WasmOrchClient {
             inner: InnerClient {
                 cloud_http,
                 cloud_token: Rc::new(RefCell::new(String::new())),
-                local_http: Rc::new(RefCell::new(None)),
-                local_token: Rc::new(RefCell::new(String::new())),
                 epoch: Rc::new(SessionEpoch::default()),
                 session: Rc::new(RefCell::new(SessionLogState::default())),
                 stream_cancel: Rc::new(RefCell::new(None)),
-                cloud_events_cancel: Rc::new(RefCell::new(None)),
-                local_events_cancel: Rc::new(RefCell::new(None)),
+                events_cancel: Rc::new(RefCell::new(None)),
                 terminals: Rc::new(RefCell::new(HashMap::new())),
                 dictation: Rc::new(RefCell::new(None)),
             },
@@ -115,21 +94,6 @@ impl WasmOrchClient {
     #[wasm_bindgen(js_name = setCloudToken)]
     pub fn set_cloud_token(&self, token: String) {
         *self.inner.cloud_token.borrow_mut() = token;
-    }
-
-    #[wasm_bindgen(js_name = setLocalOrchd)]
-    pub fn set_local_orchd(&self, base_url: String, token: String) -> Result<(), JsValue> {
-        let gw = self.inner.cloud_http.gateway_base_url().to_string();
-        let local = OrchHttpClient::with_orchd(gw, base_url).map_err(err_js)?;
-        *self.inner.local_http.borrow_mut() = Some(local);
-        *self.inner.local_token.borrow_mut() = token;
-        Ok(())
-    }
-
-    #[wasm_bindgen(js_name = clearLocalOrchd)]
-    pub fn clear_local_orchd(&self) {
-        *self.inner.local_http.borrow_mut() = None;
-        self.inner.local_token.borrow_mut().clear();
     }
 
     #[wasm_bindgen(js_name = generatePkce)]
@@ -208,24 +172,21 @@ impl WasmOrchClient {
             self.inner.cloud_http.composio_accounts(&token),
         )
         .map_err(err_js)?;
-        let active: std::collections::HashSet<String> = accounts
+        let active: HashSet<String> = accounts
             .into_iter()
             .filter(|a| a.status.is_empty() || a.status.eq_ignore_ascii_case("ACTIVE"))
             .map(|a| a.toolkit.to_ascii_lowercase())
             .collect();
         let list: Vec<ConnectorDto> = catalog
             .into_iter()
-            .map(|c| {
-                let connected = active.contains(&c.id.to_ascii_lowercase());
-                ConnectorDto {
-                    id: c.id,
-                    name: c.name,
-                    description: c.description,
-                    category: c.category,
-                    icon_url: c.icon_url,
-                    connected,
-                    tool_count: c.tool_count,
-                }
+            .map(|c| ConnectorDto {
+                connected: active.contains(&c.id.to_ascii_lowercase()),
+                id: c.id,
+                name: c.name,
+                description: c.description,
+                category: c.category,
+                icon_url: c.icon_url,
+                tool_count: c.tool_count,
             })
             .collect();
         to_js(&list)
@@ -264,21 +225,22 @@ impl WasmOrchClient {
     }
 
     #[wasm_bindgen(js_name = projectsList)]
-    pub async fn projects_list(&self, target: String) -> Result<JsValue, JsValue> {
-        let (http, token) = self.inner.target(&target).map_err(err_js)?;
-        to_js(&http.cloud_projects(&token).await.map_err(err_js)?)
+    pub async fn projects_list(&self) -> Result<JsValue, JsValue> {
+        let token = self.inner.cloud_token_string().map_err(err_js)?;
+        to_js(&self.inner.cloud_http.cloud_projects(&token).await.map_err(err_js)?)
     }
 
     #[wasm_bindgen(js_name = projectCreate)]
     pub async fn project_create(
         &self,
-        target: String,
         name: String,
         path: Option<String>,
         repo_url: Option<String>,
     ) -> Result<JsValue, JsValue> {
-        let (http, token) = self.inner.target(&target).map_err(err_js)?;
-        let created = http
+        let token = self.inner.cloud_token_string().map_err(err_js)?;
+        let created = self
+            .inner
+            .cloud_http
             .create_cloud_project(&token, &name, path, repo_url)
             .await
             .map_err(err_js)?;
@@ -286,32 +248,39 @@ impl WasmOrchClient {
     }
 
     #[wasm_bindgen(js_name = projectDelete)]
-    pub async fn project_delete(&self, target: String, project_id: String) -> Result<(), JsValue> {
-        let (http, token) = self.inner.target(&target).map_err(err_js)?;
-        http.delete_cloud_project(&token, &project_id).await.map_err(err_js)
+    pub async fn project_delete(&self, project_id: String) -> Result<(), JsValue> {
+        let token = self.inner.cloud_token_string().map_err(err_js)?;
+        self.inner
+            .cloud_http
+            .delete_cloud_project(&token, &project_id)
+            .await
+            .map_err(err_js)
     }
 
     #[wasm_bindgen(js_name = sessionsList)]
     pub async fn sessions_list(
         &self,
-        target: String,
         workspace: Option<String>,
         limit: Option<u32>,
         cursor: Option<String>,
     ) -> Result<JsValue, JsValue> {
-        let (http, token) = self.inner.target(&target).map_err(err_js)?;
+        let token = self.inner.cloud_token_string().map_err(err_js)?;
         let req = SessionPageRequest {
             workspace,
             limit: limit.map(|v| v as usize),
             cursor,
         };
-        to_js(&http.cloud_sessions(&token, &req).await.map_err(err_js)?)
+        to_js(&self.inner.cloud_http.cloud_sessions(&token, &req).await.map_err(err_js)?)
     }
 
     #[wasm_bindgen(js_name = sessionDelete)]
-    pub async fn session_delete(&self, target: String, session_id: String) -> Result<(), JsValue> {
-        let (http, token) = self.inner.target(&target).map_err(err_js)?;
-        http.delete_cloud_session(&token, &session_id).await.map_err(err_js)
+    pub async fn session_delete(&self, session_id: String) -> Result<(), JsValue> {
+        let token = self.inner.cloud_token_string().map_err(err_js)?;
+        self.inner
+            .cloud_http
+            .delete_cloud_session(&token, &session_id)
+            .await
+            .map_err(err_js)
     }
 
     #[wasm_bindgen(js_name = sessionReset)]
@@ -329,18 +298,15 @@ impl WasmOrchClient {
     }
 
     #[wasm_bindgen(js_name = sessionLoad)]
-    pub async fn session_load(
-        &self,
-        target: String,
-        session_id: String,
-        limit: u32,
-    ) -> Result<JsValue, JsValue> {
+    pub async fn session_load(&self, session_id: String, limit: u32) -> Result<JsValue, JsValue> {
         let epoch = self.inner.epoch.next();
         if let Some(c) = self.inner.stream_cancel.borrow_mut().take() {
             c.cancel();
         }
-        let (http, token) = self.inner.target(&target).map_err(err_js)?;
-        let page = http
+        let token = self.inner.cloud_token_string().map_err(err_js)?;
+        let page = self
+            .inner
+            .cloud_http
             .cloud_session_history(&token, &session_id, limit as usize, None)
             .await
             .map_err(err_js)?;
@@ -354,21 +320,21 @@ impl WasmOrchClient {
     #[wasm_bindgen(js_name = sessionLoadEarlier)]
     pub async fn session_load_earlier(
         &self,
-        target: String,
         session_id: String,
         limit: u32,
     ) -> Result<JsValue, JsValue> {
         let epoch = self.inner.epoch.current();
-        let before = self.inner.session.borrow().earliest_seq;
-        let Some(before_seq) = before else {
+        let Some(before_seq) = self.inner.session.borrow().earliest_seq else {
             return to_js(&orch_protocol::views::SessionPatch::HistoryPrepended {
                 messages: Vec::new(),
                 has_more: false,
                 earliest_seq: None,
             });
         };
-        let (http, token) = self.inner.target(&target).map_err(err_js)?;
-        let page = http
+        let token = self.inner.cloud_token_string().map_err(err_js)?;
+        let page = self
+            .inner
+            .cloud_http
             .cloud_session_history(&token, &session_id, limit as usize, Some(before_seq))
             .await
             .map_err(err_js)?;
@@ -419,15 +385,18 @@ impl WasmOrchClient {
     }
 
     #[wasm_bindgen(js_name = chatCancel)]
-    pub async fn chat_cancel(&self, target: String, session_id: String) -> Result<(), JsValue> {
-        let (http, token) = self.inner.target(&target).map_err(err_js)?;
-        http.cancel_cloud_chat(&token, &session_id).await.map_err(err_js)
+    pub async fn chat_cancel(&self, session_id: String) -> Result<(), JsValue> {
+        let token = self.inner.cloud_token_string().map_err(err_js)?;
+        self.inner
+            .cloud_http
+            .cancel_cloud_chat(&token, &session_id)
+            .await
+            .map_err(err_js)
     }
 
     #[wasm_bindgen(js_name = chatSend)]
     pub async fn chat_send(
         &self,
-        target: String,
         request: JsValue,
         on_patch: js_sys::Function,
         on_error: js_sys::Function,
@@ -440,15 +409,13 @@ impl WasmOrchClient {
             prev.cancel();
         }
         let after_seq = self.inner.session.borrow().last_seq;
-        let (http, _) = self.inner.target(&target).map_err(err_js)?;
+        let http = self.inner.cloud_http.clone();
         let inner = self.inner.clone();
-        let tgt = target.clone();
         let outcome = http
             .start_cloud_chat(
                 || {
                     let i = inner.clone();
-                    let t = tgt.clone();
-                    async move { i.target(&t).map(|(_, tok)| tok) }
+                    async move { i.cloud_token_string() }
                 },
                 &req,
                 after_seq,
@@ -468,7 +435,6 @@ impl WasmOrchClient {
     #[wasm_bindgen(js_name = chatFollow)]
     pub async fn chat_follow(
         &self,
-        target: String,
         session_id: String,
         on_patch: js_sys::Function,
         on_error: js_sys::Function,
@@ -479,15 +445,13 @@ impl WasmOrchClient {
             prev.cancel();
         }
         let after_seq = self.inner.session.borrow().last_seq;
-        let (http, _) = self.inner.target(&target).map_err(err_js)?;
+        let http = self.inner.cloud_http.clone();
         let inner = self.inner.clone();
-        let tgt = target.clone();
         let outcome = http
             .follow_cloud_session(
                 || {
                     let i = inner.clone();
-                    let t = tgt.clone();
-                    async move { i.target(&t).map(|(_, tok)| tok) }
+                    async move { i.cloud_token_string() }
                 },
                 &session_id,
                 after_seq,
@@ -505,22 +469,17 @@ impl WasmOrchClient {
     }
 
     #[wasm_bindgen(js_name = userEventsStart)]
-    pub fn user_events_start(&self, target: String, on_event: js_sys::Function) -> Result<(), JsValue> {
-        self.user_events_stop(target.clone());
-        let (http, _) = self.inner.target(&target).map_err(err_js)?;
+    pub fn user_events_start(&self, on_event: js_sys::Function) -> Result<(), JsValue> {
+        self.user_events_stop();
+        let http = self.inner.cloud_http.clone();
         let cancel = StreamCancel::new();
-        if target == "local" {
-            *self.inner.local_events_cancel.borrow_mut() = Some(cancel.clone());
-        } else {
-            *self.inner.cloud_events_cancel.borrow_mut() = Some(cancel.clone());
-        }
+        *self.inner.events_cancel.borrow_mut() = Some(cancel.clone());
         let inner = self.inner.clone();
         spawn_local(async move {
             http.run_user_events_loop(
                 || {
                     let i = inner.clone();
-                    let t = target.clone();
-                    async move { i.target(&t).map(|(_, tok)| tok) }
+                    async move { i.cloud_token_string() }
                 },
                 cancel,
                 move |event: UserEvent| {
@@ -537,13 +496,8 @@ impl WasmOrchClient {
     }
 
     #[wasm_bindgen(js_name = userEventsStop)]
-    pub fn user_events_stop(&self, target: String) {
-        let slot = if target == "local" {
-            &self.inner.local_events_cancel
-        } else {
-            &self.inner.cloud_events_cancel
-        };
-        if let Some(c) = slot.borrow_mut().take() {
+    pub fn user_events_stop(&self) {
+        if let Some(c) = self.inner.events_cancel.borrow_mut().take() {
             c.cancel();
         }
     }
@@ -551,13 +505,14 @@ impl WasmOrchClient {
     #[wasm_bindgen(js_name = filesList)]
     pub async fn files_list(
         &self,
-        target: String,
         workspace: String,
         query: String,
         limit: u32,
     ) -> Result<JsValue, JsValue> {
-        let (http, token) = self.inner.target(&target).map_err(err_js)?;
-        let data = http
+        let token = self.inner.cloud_token_string().map_err(err_js)?;
+        let data = self
+            .inner
+            .cloud_http
             .cloud_files_list(&token, &workspace, &query, limit as usize)
             .await
             .map_err(err_js)?;
@@ -565,14 +520,11 @@ impl WasmOrchClient {
     }
 
     #[wasm_bindgen(js_name = filesTree)]
-    pub async fn files_tree(
-        &self,
-        target: String,
-        workspace: String,
-        path: String,
-    ) -> Result<JsValue, JsValue> {
-        let (http, token) = self.inner.target(&target).map_err(err_js)?;
-        let data = http
+    pub async fn files_tree(&self, workspace: String, path: String) -> Result<JsValue, JsValue> {
+        let token = self.inner.cloud_token_string().map_err(err_js)?;
+        let data = self
+            .inner
+            .cloud_http
             .cloud_files_tree(&token, &workspace, &path)
             .await
             .map_err(err_js)?;
@@ -582,12 +534,13 @@ impl WasmOrchClient {
     #[wasm_bindgen(js_name = fileReadText)]
     pub async fn file_read_text(
         &self,
-        target: String,
         workspace: String,
         path: String,
     ) -> Result<JsValue, JsValue> {
-        let (http, token) = self.inner.target(&target).map_err(err_js)?;
-        let data = http
+        let token = self.inner.cloud_token_string().map_err(err_js)?;
+        let data = self
+            .inner
+            .cloud_http
             .cloud_file_text(&token, &workspace, &path)
             .await
             .map_err(err_js)?;
@@ -597,12 +550,13 @@ impl WasmOrchClient {
     #[wasm_bindgen(js_name = fileReadBinary)]
     pub async fn file_read_binary(
         &self,
-        target: String,
         workspace: String,
         path: String,
     ) -> Result<js_sys::Uint8Array, JsValue> {
-        let (http, token) = self.inner.target(&target).map_err(err_js)?;
-        let bytes = http
+        let token = self.inner.cloud_token_string().map_err(err_js)?;
+        let bytes = self
+            .inner
+            .cloud_http
             .cloud_file_binary(&token, &workspace, &path)
             .await
             .map_err(err_js)?;
@@ -612,13 +566,14 @@ impl WasmOrchClient {
     #[wasm_bindgen(js_name = blobUpload)]
     pub async fn blob_upload(
         &self,
-        target: String,
         bytes: Vec<u8>,
         mime_type: String,
         name: String,
     ) -> Result<JsValue, JsValue> {
-        let (http, token) = self.inner.target(&target).map_err(err_js)?;
-        let data = http
+        let token = self.inner.cloud_token_string().map_err(err_js)?;
+        let data = self
+            .inner
+            .cloud_http
             .upload_blob_bytes(&token, bytes, &mime_type, &name)
             .await
             .map_err(err_js)?;
@@ -626,13 +581,11 @@ impl WasmOrchClient {
     }
 
     #[wasm_bindgen(js_name = blobDownload)]
-    pub async fn blob_download(
-        &self,
-        target: String,
-        blob_id: String,
-    ) -> Result<js_sys::Uint8Array, JsValue> {
-        let (http, token) = self.inner.target(&target).map_err(err_js)?;
-        let bytes = http
+    pub async fn blob_download(&self, blob_id: String) -> Result<js_sys::Uint8Array, JsValue> {
+        let token = self.inner.cloud_token_string().map_err(err_js)?;
+        let bytes = self
+            .inner
+            .cloud_http
             .download_blob_bytes(&token, &blob_id)
             .await
             .map_err(err_js)?;
@@ -642,7 +595,6 @@ impl WasmOrchClient {
     #[wasm_bindgen(js_name = terminalOpen)]
     pub async fn terminal_open(
         &self,
-        target: String,
         id: String,
         workspace: String,
         cols: u16,
@@ -650,9 +602,16 @@ impl WasmOrchClient {
         on_event: js_sys::Function,
     ) -> Result<(), JsValue> {
         self.terminal_close(id.clone());
-        let (http, token) = self.inner.target(&target).map_err(err_js)?;
-        let ticket = http.issue_terminal_ticket(&token).await.map_err(err_js)?;
-        let url = http
+        let token = self.inner.cloud_token_string().map_err(err_js)?;
+        let ticket = self
+            .inner
+            .cloud_http
+            .issue_terminal_ticket(&token)
+            .await
+            .map_err(err_js)?;
+        let url = self
+            .inner
+            .cloud_http
             .terminal_ws_url(&workspace, cols, rows, &ticket)
             .map_err(err_js)?;
         let ws = WebSocket::open(&url).map_err(|e| JsValue::from_str(&e.to_string()))?;
@@ -698,7 +657,11 @@ impl WasmOrchClient {
                             );
                         }
                         Err(err) => {
-                            let _ = on_event.call2(&JsValue::NULL, &JsValue::from_str("error"), &JsValue::from_str(&err.to_string()));
+                            let _ = on_event.call2(
+                                &JsValue::NULL,
+                                &JsValue::from_str("error"),
+                                &JsValue::from_str(&err.to_string()),
+                            );
                             break;
                         }
                     }

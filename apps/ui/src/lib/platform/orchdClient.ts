@@ -15,7 +15,6 @@ import type {
   PlatformEvents,
   PlatformShell,
 } from "./types";
-import { getOrchWorker } from "./workerClient";
 
 const CLOUD_WORKSPACE_PREFIX = "cloud://";
 
@@ -82,39 +81,18 @@ export function createOrchdPlatform(shell: PlatformShell): PlatformAdapter {
   const bus = new TypedEventBus();
   let activeWorkspace: ActiveWorkspace | null = null;
   let activeUserId: string | null = null;
-  let localConfigured = false;
-  let clientPromise: Promise<OrchClient> | null = null;
+  let client: OrchClient | null = null;
 
   const mediaUrlCache = new Map<string, string>();
   const mediaInFlight = new Map<string, Promise<string | null>>();
 
   async function ensureWorker(): Promise<OrchClient> {
-    if (!clientPromise) {
-      clientPromise = (async () => {
-        if (shell.createClient) {
-          if (!shell.isWeb && !localConfigured) {
-            const info = await shell.getLocalOrchd();
-            if (info) localConfigured = true;
-          }
-          return shell.createClient();
-        }
-        const gw = await shell.getGatewayBaseUrl();
-        const w = getOrchWorker(gw);
-        if (!shell.isWeb && !localConfigured) {
-          const info = await shell.getLocalOrchd();
-          if (info) {
-            await w.setLocalOrchd(info.baseUrl, info.token);
-            localConfigured = true;
-          }
-        }
-        return w;
-      })();
-    }
-    return clientPromise;
+    if (!client) client = shell.createClient();
+    return client;
   }
 
   async function syncCloudToken(w: OrchClient, forceRefresh = false): Promise<void> {
-    if (shell.createClient && !forceRefresh) return;
+    if (!shell.isWeb && !forceRefresh) return;
     const token = await shell.getGatewayToken(forceRefresh);
     await w.setCloudToken(token);
   }
@@ -154,10 +132,8 @@ export function createOrchdPlatform(shell: PlatformShell): PlatformAdapter {
       activeWorkspace = { kind: "cloud", project: SCRATCH_CLOUD_PROJECT };
       return activeWorkspace;
     }
-    const info = await shell.getLocalOrchd();
-    activeWorkspace = info
-      ? { kind: "local", path: info.scratchDir }
-      : { kind: "cloud", project: SCRATCH_CLOUD_PROJECT };
+    const scratchDir = await shell.resolveLocalDir("");
+    activeWorkspace = { kind: "local", path: scratchDir };
     return activeWorkspace;
   }
 
@@ -211,7 +187,7 @@ export function createOrchdPlatform(shell: PlatformShell): PlatformAdapter {
       } catch {
       }
       await w.userEventsStart("cloud", (ev) => bus.emit("cloud-event", ev));
-      if (!shell.isWeb && localConfigured) {
+      if (!shell.isWeb) {
         await w.userEventsStart("local", (ev) => {
           if (ev.type === "sessionChanged" || ev.type === "sessionDeleted") {
             bus.emit("sessions-updated", undefined);
@@ -223,11 +199,9 @@ export function createOrchdPlatform(shell: PlatformShell): PlatformAdapter {
   }
 
   function stopEventLoops() {
-    if (!clientPromise) return;
-    void clientPromise.then((w) => {
-      void w.userEventsStop("cloud");
-      void w.userEventsStop("local");
-    });
+    if (!client) return;
+    void client.userEventsStop("cloud");
+    if (!shell.isWeb) void client.userEventsStop("local");
   }
 
   function onAuthUserChanged(uid: string | null) {
@@ -239,11 +213,9 @@ export function createOrchdPlatform(shell: PlatformShell): PlatformAdapter {
       stopEventLoops();
       activeWorkspace = null;
       clearMediaCacheInternal();
-      if (clientPromise) {
-        void clientPromise.then((w) => {
-          void w.setCloudToken("");
-          void w.sessionReset();
-        });
+      if (client) {
+        void client.setCloudToken("");
+        void client.sessionReset();
       }
     }
   }

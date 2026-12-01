@@ -18,8 +18,6 @@ export type OrchTarget = "local" | "cloud";
 
 export interface OrchClient {
   setCloudToken(token: string): Promise<void>;
-  setLocalOrchd(baseUrl: string, token: string): Promise<void>;
-  clearLocalOrchd(): Promise<void>;
   bootstrap(): Promise<BootstrapResponse>;
   budget(): Promise<BudgetDto>;
   connectorsList(): Promise<ConnectorDto[]>;
@@ -144,13 +142,6 @@ export interface PlatformAttachmentInput extends DesktopAttachmentInput {
   previewUrl?: string;
 }
 
-export interface LocalOrchdInfo {
-  baseUrl: string;
-  token: string;
-  gatewayBaseUrl: string;
-  scratchDir: string;
-}
-
 export interface UpdaterStatusSnapshot {
   status: "idle" | "checking" | "none" | "downloading" | "readyToRestart" | "installing" | "failed";
   version: string;
@@ -180,8 +171,6 @@ export interface PlatformShell {
     name: K,
     handler: (payload: PlatformEvents[K]) => void
   ): Promise<() => void>;
-  getLocalOrchd(): Promise<LocalOrchdInfo | null>;
-  getGatewayBaseUrl(): Promise<string>;
   getGatewayToken(forceRefresh?: boolean): Promise<string>;
   getCurrentUserId(): string | null;
   getAuthUser(): Promise<UserDisplay | null>;
@@ -204,7 +193,7 @@ export interface PlatformShell {
   openConnectorOAuth(redirectUrl: string): Promise<void>;
   openExternal(url: string): Promise<void>;
   updater?: PlatformAdapter["updater"];
-  createClient?(): OrchClient;
+  createClient(): OrchClient;
   reportError(message: string, kind?: string): Promise<void>;
 }
 

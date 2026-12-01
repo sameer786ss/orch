@@ -403,11 +403,3 @@ pub struct ConnectorDto {
 pub struct TerminalTicketResponse {
     pub ticket: String,
 }
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[serde(rename_all = "camelCase")]
-pub struct LocalOrchdInfo {
-    pub base_url: String,
-    pub token: String,
-}

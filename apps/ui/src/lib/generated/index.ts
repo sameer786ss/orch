@@ -25,7 +25,6 @@ export type { DictationEvent } from "./DictationEvent";
 export type { FileEntry } from "./FileEntry";
 export type { HistoryUserPart } from "./HistoryUserPart";
 export type { LiveTurnItem } from "./LiveTurnItem";
-export type { LocalOrchdInfo } from "./LocalOrchdInfo";
 export type { MessageItemView } from "./MessageItemView";
 export type { MessageRole } from "./MessageRole";
 export type { ModelInfo } from "./ModelInfo";

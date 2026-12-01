@@ -147,15 +147,8 @@ struct ErrorEnvelope {
 
 impl OrchHttpClient {
     pub fn new(base_url: impl Into<String>) -> ClientResult<Self> {
-        let gateway = base_url.into().trim_end_matches('/').to_string();
-        let orchd = format!("{gateway}/cloud");
-        Self::with_orchd(gateway, orchd)
-    }
-
-    pub fn with_orchd(
-        gateway_base_url: impl Into<String>,
-        orchd_base_url: impl Into<String>,
-    ) -> ClientResult<Self> {
+        let gateway_base_url = base_url.into().trim_end_matches('/').to_string();
+        let orchd_base_url = format!("{gateway_base_url}/cloud");
         #[cfg(not(target_arch = "wasm32"))]
         let (http, streaming_http) = {
             let http = reqwest::Client::builder()
@@ -174,8 +167,8 @@ impl OrchHttpClient {
         let (http, streaming_http) = (reqwest::Client::new(), reqwest::Client::new());
 
         Ok(Self {
-            gateway_base_url: gateway_base_url.into().trim_end_matches('/').to_string(),
-            orchd_base_url: orchd_base_url.into().trim_end_matches('/').to_string(),
+            gateway_base_url,
+            orchd_base_url,
             http,
             streaming_http,
         })

@@ -11,8 +11,8 @@ use orch_protocol::models::{
     AuthExchangeRequest, AuthExchangeResponse, AuthHandoffRequest, AuthHandoffResponse,
     AuthUserDto, BootstrapResponse, BudgetDto, ClientLimits, CloudDirListing, CloudFileContent,
     CloudFileEntry, CloudFileListResponse, CloudProjectDto, CloudTreeEntry, ConnectorAccountDto,
-    ConnectorCatalogEntry, ConnectorDto, FileEntry, LocalOrchdInfo, ModelInfo,
-    TerminalTicketResponse, TranscribeTicketResponse, UserDisplay,
+    ConnectorCatalogEntry, ConnectorDto, FileEntry, ModelInfo, TerminalTicketResponse,
+    TranscribeTicketResponse, UserDisplay,
 };
 use orch_protocol::views::{
     ActiveTurnView, AttachmentView, ChatMessageView, MessageItemView, MessageRole, SessionPatch,
@@ -78,7 +78,6 @@ fn main() {
         FileEntry,
         TerminalTicketResponse,
         TranscribeTicketResponse,
-        LocalOrchdInfo,
         AuthUserDto,
         AuthHandoffRequest,
         AuthHandoffResponse,

@@ -227,24 +227,6 @@ impl OrchCore {
         })
     }
 
-    #[uniffi::constructor]
-    pub fn with_orchd(
-        gateway_base_url: String,
-        orchd_base_url: String,
-        token_provider: Arc<dyn TokenProvider>,
-    ) -> Result<Self, OrchCoreError> {
-        Ok(Self {
-            http: OrchHttpClient::with_orchd(gateway_base_url, orchd_base_url)?,
-            token_provider,
-            epoch: SessionEpoch::default(),
-            session_state: Mutex::new(SessionLogState::default()),
-            stream_cancel: Mutex::new(None),
-            events_cancel: Mutex::new(None),
-            terminals: TerminalManager::new(),
-            dictation: DictationManager::new(),
-        })
-    }
-
     pub async fn bootstrap(&self) -> Result<BootstrapResponse, OrchCoreError> {
         let token = fetch_token(self.token_provider.clone()).await?;
         Ok(self.http.bootstrap(&token).await?)

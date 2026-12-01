@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -13,7 +14,7 @@ use orch_client_core::terminal::TerminalManager;
 use orch_engine::error::{AppError, AppResult};
 use orch_engine::util::now_secs;
 use orch_runtime_local::{GatewayLlmProvider, LocalBlobStore, SqliteMemory};
-use orchd::{serve_local, LocalOrchBackend, LocalServerHandle};
+use orchd::{LocalOrchBackend, TerminalSession};
 use parking_lot::Mutex;
 use secrecy::{ExposeSecret, SecretString};
 use tauri::{Emitter, Manager};
@@ -22,7 +23,6 @@ use tokio_util::sync::CancellationToken;
 use crate::auth;
 use crate::config;
 use crate::dictation::DictationHandle;
-use crate::types::LocalOrchdInfo;
 
 pub use orch_runtime_local::TokenHandle;
 
@@ -62,15 +62,15 @@ pub struct AppState {
     pub token: TokenHandle,
     pub data_dir: PathBuf,
     pub core: OrchHttpClient,
-    pub local_core: OrchHttpClient,
     pub local_backend: Arc<LocalOrchBackend>,
-    pub local_server: LocalServerHandle,
+    pub local_shutdown: CancellationToken,
     pub session_epoch: SessionEpoch,
     pub session_state: Mutex<SessionLogState>,
     pub stream_cancel: Mutex<Option<CancellationToken>>,
     pub cloud_events_cancel: Mutex<Option<CancellationToken>>,
     pub local_events_cancel: Mutex<Option<CancellationToken>>,
     pub terminals: TerminalManager,
+    pub local_terminals: Arc<Mutex<HashMap<String, Arc<dyn TerminalSession>>>>,
     pub dictation: Mutex<Option<DictationHandle>>,
     current_user_id: ArcSwapOption<String>,
     sign_in: Mutex<Option<SignInAttempt>>,
@@ -99,29 +99,28 @@ impl AppState {
         let core = OrchHttpClient::new(&gateway_url).map_err(map_core_err)?;
         let memory = SqliteMemory::open(&db_path).await?;
         let blobs = LocalBlobStore::new(blobs_dir);
-        let llm = GatewayLlmProvider::new(gateway_url.clone(), token.clone());
-        let shutdown = CancellationToken::new();
-        let local_backend = Arc::new(LocalOrchBackend::new(memory, blobs, llm, shutdown));
-        let local_server = serve_local(local_backend.clone()).await.map_err(|e| {
-            tracing::error!(error = %e, "failed to start local runtime");
-            AppError::other("Failed to start local workspace runtime")
-        })?;
-        let local_core = OrchHttpClient::with_orchd(&gateway_url, &local_server.base_url)
-            .map_err(map_core_err)?;
+        let llm = GatewayLlmProvider::new(gateway_url, token.clone());
+        let local_shutdown = CancellationToken::new();
+        let local_backend = Arc::new(LocalOrchBackend::new(
+            memory,
+            blobs,
+            llm,
+            local_shutdown.clone(),
+        ));
 
         Ok(Self {
             token,
             data_dir: data_dir.to_path_buf(),
             core,
-            local_core,
             local_backend,
-            local_server,
+            local_shutdown,
             session_epoch: SessionEpoch::default(),
             session_state: Mutex::new(SessionLogState::default()),
             stream_cancel: Mutex::new(None),
             cloud_events_cancel: Mutex::new(None),
             local_events_cancel: Mutex::new(None),
             terminals: TerminalManager::new(),
+            local_terminals: Arc::new(Mutex::new(HashMap::new())),
             dictation: Mutex::new(None),
             current_user_id: ArcSwapOption::empty(),
             sign_in: Mutex::new(None),
@@ -137,15 +136,6 @@ impl AppState {
         let raw = self.data_dir.join("scratch");
         let _ = std::fs::create_dir_all(&raw);
         dunce::canonicalize(&raw).unwrap_or(raw)
-    }
-
-    pub fn local_orchd_info(&self) -> LocalOrchdInfo {
-        LocalOrchdInfo {
-            base_url: self.local_server.base_url.clone(),
-            token: self.local_server.token.clone(),
-            gateway_base_url: config::gcp_functions_url().to_string(),
-            scratch_dir: self.scratch_dir().to_string_lossy().into_owned(),
-        }
     }
 
     pub fn set_app_handle(&self, handle: tauri::AppHandle) {
@@ -352,7 +342,10 @@ impl AppState {
     pub fn shutdown(&self) {
         *self.workspace_watcher.lock() = None;
         self.cancel_all_streams();
-        self.local_server.shutdown.cancel();
+        for (_, term) in self.local_terminals.lock().drain() {
+            term.kill();
+        }
+        self.local_shutdown.cancel();
         self.local_backend.commands.kill_all();
         if let Some(handle) = self.dictation.lock().take() {
             handle.cancel();

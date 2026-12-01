@@ -13,15 +13,6 @@ pub struct UserDisplay {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct LocalOrchdInfo {
-    pub base_url: String,
-    pub token: String,
-    pub gateway_base_url: String,
-    pub scratch_dir: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct LocalFileBytes {
     pub bytes: Vec<u8>,
     pub mime_type: String,

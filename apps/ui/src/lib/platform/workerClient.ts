@@ -38,7 +38,6 @@ interface RpcResp {
   streamId?: number;
   patch?: SessionPatch;
   message?: string;
-  target?: OrchTarget;
   event?: unknown;
   termId?: string;
   kind?: string;
@@ -54,7 +53,7 @@ export class OrchWorkerClient implements OrchClient {
     number,
     { onPatch: (patch: SessionPatch) => void; onError?: (msg: string) => void }
   >();
-  private userEventHandlers = new Map<OrchTarget, (ev: UserEvent) => void>();
+  private userEventHandler: ((ev: UserEvent) => void) | null = null;
   private terminalHandlers = new Map<
     string,
     { onEvent: (evt: TerminalEvent) => void; decoder: TextDecoder }
@@ -76,8 +75,8 @@ export class OrchWorkerClient implements OrchClient {
       this.streamHandlers.get(msg.streamId)?.onError?.(msg.message);
       return;
     }
-    if (msg.channel === "userEvent" && msg.target && msg.event) {
-      this.userEventHandlers.get(msg.target)?.(msg.event as UserEvent);
+    if (msg.channel === "userEvent" && msg.event) {
+      this.userEventHandler?.(msg.event as UserEvent);
       return;
     }
     if (msg.channel === "terminal" && msg.termId) {
@@ -145,9 +144,6 @@ export class OrchWorkerClient implements OrchClient {
   }
 
   setCloudToken = (token: string) => this.call<void>("setCloudToken", [token]);
-  setLocalOrchd = (baseUrl: string, token: string) =>
-    this.call<void>("setLocalOrchd", [baseUrl, token]);
-  clearLocalOrchd = () => this.call<void>("clearLocalOrchd");
 
   generatePkce = () => this.call<PkceChallenge>("generatePkce");
   buildSigninUrl = (
@@ -171,38 +167,38 @@ export class OrchWorkerClient implements OrchClient {
     this.call<string>("connectorConnect", [toolkit, platform]);
   connectorDisconnect = (toolkit: string) => this.call<void>("connectorDisconnect", [toolkit]);
 
-  projectsList = (target: OrchTarget) => this.call<CloudProjectDto[]>("projectsList", [target]);
+  projectsList = (_target: OrchTarget) => this.call<CloudProjectDto[]>("projectsList");
   projectCreate = (
-    target: OrchTarget,
+    _target: OrchTarget,
     name: string,
     path: string | null,
     repoUrl: string | null,
-  ) => this.call<CloudProjectDto>("projectCreate", [target, name, path, repoUrl]);
-  projectDelete = (target: OrchTarget, projectId: string) =>
-    this.call<void>("projectDelete", [target, projectId]);
+  ) => this.call<CloudProjectDto>("projectCreate", [name, path, repoUrl]);
+  projectDelete = (_target: OrchTarget, projectId: string) =>
+    this.call<void>("projectDelete", [projectId]);
 
   sessionsList = (
-    target: OrchTarget,
+    _target: OrchTarget,
     workspace: string | null,
     limit: number | null,
     cursor: string | null,
-  ) => this.call<SessionPageResponse>("sessionsList", [target, workspace, limit, cursor]);
-  sessionDelete = (target: OrchTarget, sessionId: string) =>
-    this.call<void>("sessionDelete", [target, sessionId]);
+  ) => this.call<SessionPageResponse>("sessionsList", [workspace, limit, cursor]);
+  sessionDelete = (_target: OrchTarget, sessionId: string) =>
+    this.call<void>("sessionDelete", [sessionId]);
   sessionReset = () => this.call<SessionPatch>("sessionReset");
-  sessionLoad = (target: OrchTarget, sessionId: string, limit: number) =>
-    this.call<SessionPatch>("sessionLoad", [target, sessionId, limit]);
-  sessionLoadEarlier = (target: OrchTarget, sessionId: string, limit: number) =>
-    this.call<SessionPatch>("sessionLoadEarlier", [target, sessionId, limit]);
+  sessionLoad = (_target: OrchTarget, sessionId: string, limit: number) =>
+    this.call<SessionPatch>("sessionLoad", [sessionId, limit]);
+  sessionLoadEarlier = (_target: OrchTarget, sessionId: string, limit: number) =>
+    this.call<SessionPatch>("sessionLoadEarlier", [sessionId, limit]);
   beginOptimisticTurn = (runId: string, text: string, attachments: AttachmentView[]) =>
     this.call<SessionPatch[]>("beginOptimisticTurn", [runId, text, attachments]);
   setTailError = (message: string) => this.call<SessionPatch>("setTailError", [message]);
   stopSessionStream = () => this.call<void>("stopSessionStream");
-  chatCancel = (target: OrchTarget, sessionId: string) =>
-    this.call<void>("chatCancel", [target, sessionId]);
+  chatCancel = (_target: OrchTarget, sessionId: string) =>
+    this.call<void>("chatCancel", [sessionId]);
 
   async chatSend(
-    target: OrchTarget,
+    _target: OrchTarget,
     request: unknown,
     onPatch: (patch: SessionPatch) => void,
     onError?: (msg: string) => void,
@@ -210,14 +206,14 @@ export class OrchWorkerClient implements OrchClient {
     const streamId = this.nextId++;
     this.streamHandlers.set(streamId, { onPatch, onError });
     try {
-      await this.call<void>("chatSend", [target, request, streamId]);
+      await this.call<void>("chatSend", [request, streamId]);
     } finally {
       this.streamHandlers.delete(streamId);
     }
   }
 
   async chatFollow(
-    target: OrchTarget,
+    _target: OrchTarget,
     sessionId: string,
     onPatch: (patch: SessionPatch) => void,
     onError?: (msg: string) => void,
@@ -225,38 +221,38 @@ export class OrchWorkerClient implements OrchClient {
     const streamId = this.nextId++;
     this.streamHandlers.set(streamId, { onPatch, onError });
     try {
-      await this.call<void>("chatFollow", [target, sessionId, streamId]);
+      await this.call<void>("chatFollow", [sessionId, streamId]);
     } finally {
       this.streamHandlers.delete(streamId);
     }
   }
 
-  userEventsStart(target: OrchTarget, onEvent: (ev: UserEvent) => void): Promise<void> {
-    this.userEventHandlers.set(target, onEvent);
-    return this.call<void>("userEventsStart", [target]);
+  userEventsStart(_target: OrchTarget, onEvent: (ev: UserEvent) => void): Promise<void> {
+    this.userEventHandler = onEvent;
+    return this.call<void>("userEventsStart");
   }
 
-  userEventsStop(target: OrchTarget): Promise<void> {
-    this.userEventHandlers.delete(target);
-    return this.call<void>("userEventsStop", [target]);
+  userEventsStop(_target: OrchTarget): Promise<void> {
+    this.userEventHandler = null;
+    return this.call<void>("userEventsStop");
   }
 
-  filesList = (target: OrchTarget, workspace: string, query: string, limit: number) =>
-    this.call<CloudFileListResponse>("filesList", [target, workspace, query, limit]);
-  filesTree = (target: OrchTarget, workspace: string, path: string) =>
-    this.call<CloudDirListing>("filesTree", [target, workspace, path]);
-  fileReadText = (target: OrchTarget, workspace: string, path: string) =>
-    this.call<CloudFileContent>("fileReadText", [target, workspace, path]);
-  fileReadBinary = (target: OrchTarget, workspace: string, path: string) =>
-    this.call<ArrayBuffer>("fileReadBinary", [target, workspace, path]);
+  filesList = (_target: OrchTarget, workspace: string, query: string, limit: number) =>
+    this.call<CloudFileListResponse>("filesList", [workspace, query, limit]);
+  filesTree = (_target: OrchTarget, workspace: string, path: string) =>
+    this.call<CloudDirListing>("filesTree", [workspace, path]);
+  fileReadText = (_target: OrchTarget, workspace: string, path: string) =>
+    this.call<CloudFileContent>("fileReadText", [workspace, path]);
+  fileReadBinary = (_target: OrchTarget, workspace: string, path: string) =>
+    this.call<ArrayBuffer>("fileReadBinary", [workspace, path]);
 
-  blobUpload = (target: OrchTarget, bytes: ArrayBuffer, mimeType: string, name: string) =>
-    this.call<BlobRef>("blobUpload", [target, bytes, mimeType, name], [bytes]);
-  blobDownload = (target: OrchTarget, blobId: string) =>
-    this.call<ArrayBuffer>("blobDownload", [target, blobId]);
+  blobUpload = (_target: OrchTarget, bytes: ArrayBuffer, mimeType: string, name: string) =>
+    this.call<BlobRef>("blobUpload", [bytes, mimeType, name], [bytes]);
+  blobDownload = (_target: OrchTarget, blobId: string) =>
+    this.call<ArrayBuffer>("blobDownload", [blobId]);
 
   async terminalOpen(
-    target: OrchTarget,
+    _target: OrchTarget,
     id: string,
     workspace: string,
     cols: number,
@@ -265,7 +261,7 @@ export class OrchWorkerClient implements OrchClient {
   ): Promise<void> {
     this.terminalHandlers.set(id, { onEvent, decoder: new TextDecoder() });
     try {
-      await this.call<void>("terminalOpen", [target, id, workspace, cols, rows]);
+      await this.call<void>("terminalOpen", [id, workspace, cols, rows]);
     } catch (err) {
       this.terminalHandlers.delete(id);
       throw err;
