@@ -3,8 +3,8 @@ import { Handoff } from '../../components/Handoff'
 import { buildPageMetadata } from '../../lib/seo'
 
 export const metadata: Metadata = buildPageMetadata({
-  title: 'Signing in to Orch',
-  description: 'Completing Google OAuth authentication handoff to the Orch desktop application.',
+  title: 'Sign-In Callback — Orch Desktop Authentication Relay',
+  description: 'Stateless system-browser OAuth 2.0 sign-in handoff route for Orch Desktop.',
   path: '/auth-callback',
   noIndex: true,
 })

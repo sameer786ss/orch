@@ -1,4 +1,5 @@
 export type HandoffKind = 'signin' | 'connector' | 'github'
+export type HandoffPlatform = 'desktop' | 'mobile'
 
 export type HandoffState =
   | { status: 'working' }
@@ -9,13 +10,26 @@ const CONNECTOR_TARGET = 'orch://oauth/composio'
 const GITHUB_TARGET = 'orch://oauth/github'
 const SIGNIN_TARGET = 'orch://auth-callback'
 
+export function resolveHandoffPlatform(search: string, userAgent?: string): HandoffPlatform {
+  const normalizedSearch = search.startsWith('?') ? search : search ? `?${search}` : ''
+  const params = new URLSearchParams(normalizedSearch)
+  const rawPlatform = params.get('platform')?.trim().toLowerCase()
+  if (rawPlatform === 'mobile') return 'mobile'
+  if (rawPlatform === 'desktop') return 'desktop'
+  if (userAgent && /android|iphone|ipad|ipod|mobile/i.test(userAgent)) {
+    return 'mobile'
+  }
+  return 'desktop'
+}
+
 export function resolveHandoff(kind: HandoffKind, search: string): HandoffState {
   const normalizedSearch = search.startsWith('?') ? search : search ? `?${search}` : ''
   const params = new URLSearchParams(normalizedSearch)
 
   if (kind === 'github') {
-    const status = params.get('status')
-    if (status !== 'success' && status !== 'failed') {
+    const rawStatus = params.get('status')?.trim().toLowerCase()
+    const status = rawStatus === 'success' ? 'success' : rawStatus === 'failed' ? 'failed' : null
+    if (!status) {
       return {
         status: 'error',
         message: 'The GitHub authorization response was incomplete. Start it again from Orch.',
@@ -37,35 +51,41 @@ export function resolveHandoff(kind: HandoffKind, search: string): HandoffState 
   }
 
   if (kind === 'connector') {
-    const status = params.get('status')
-    if (status !== 'success' && status !== 'failed') {
-      return {
-        status: 'error',
-        message: 'The connection response was missing its status. Start it again from Orch.',
-      }
-    }
-    if (status === 'success') {
+    const rawStatus = params.get('status')?.trim().toLowerCase()
+    const rawError = params.get('error_description')?.trim() || params.get('error')?.trim()
+    const connectedId =
+      params.get('connectedAccountId')?.trim() || params.get('connected_account_id')?.trim()
+
+    if (rawStatus === 'success' || rawStatus === 'active' || (!rawStatus && !rawError && connectedId)) {
       return { status: 'done', target: `${CONNECTOR_TARGET}?status=success` }
     }
+
+    if (rawStatus === 'failed' || rawStatus === 'error' || rawError) {
+      return {
+        status: 'error',
+        message: rawError || 'The workspace connector authorization was not completed. Start it again from Orch.',
+        target: `${CONNECTOR_TARGET}?status=failed`,
+      }
+    }
+
     return {
       status: 'error',
-      message: 'The connection was not completed. Start it again from Orch.',
-      target: `${CONNECTOR_TARGET}?status=failed`,
+      message: 'The connection response was missing its status. Start it again from Orch.',
     }
   }
 
-  const error = params.get('error')
-  const errorDescription = params.get('error_description')
-  if (error && error.trim().length > 0) {
+  const error = params.get('error')?.trim()
+  const errorDescription = params.get('error_description')?.trim()
+  if (error && error.length > 0) {
     return {
       status: 'error',
-      message: errorDescription && errorDescription.trim().length > 0 ? errorDescription : error,
+      message: errorDescription && errorDescription.length > 0 ? errorDescription : error,
       target: `${SIGNIN_TARGET}${normalizedSearch}`,
     }
   }
 
-  const code = params.get('code')
-  if (code && code.trim().length > 0) {
+  const code = params.get('code')?.trim()
+  if (code && code.length > 0) {
     return {
       status: 'done',
       target: `${SIGNIN_TARGET}${normalizedSearch}`,
@@ -74,6 +94,6 @@ export function resolveHandoff(kind: HandoffKind, search: string): HandoffState 
 
   return {
     status: 'error',
-    message: 'No authorization code was received. Initiate the OAuth flow from Orch Desktop.',
+    message: 'No authorization code was received. Initiate the sign-in flow from Orch Desktop.',
   }
 }

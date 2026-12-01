@@ -1,30 +1,57 @@
 import type { MetadataRoute } from 'next'
-import { BLOG_POSTS } from '../lib/blogs'
 import { SITE_URL } from '../lib/seo'
 
-const STATIC_UPDATED = '2026-11-07'
+const BUILD_DATE = new Date('2026-11-30T00:00:00.000Z')
 
 export default function sitemap(): MetadataRoute.Sitemap {
-  const latestPostDate = BLOG_POSTS[0]?.isoDate ?? STATIC_UPDATED
-
-  const staticRoutes: MetadataRoute.Sitemap = [
-    { url: SITE_URL, lastModified: latestPostDate, changeFrequency: 'daily', priority: 1.0 },
-    { url: `${SITE_URL}/orch-code`, lastModified: STATIC_UPDATED, changeFrequency: 'weekly', priority: 0.95 },
-    { url: `${SITE_URL}/mobile`, lastModified: STATIC_UPDATED, changeFrequency: 'weekly', priority: 0.9 },
-    { url: `${SITE_URL}/blog`, lastModified: latestPostDate, changeFrequency: 'daily', priority: 0.9 },
-    { url: `${SITE_URL}/security`, lastModified: STATIC_UPDATED, changeFrequency: 'monthly', priority: 0.8 },
-    { url: `${SITE_URL}/about`, lastModified: STATIC_UPDATED, changeFrequency: 'monthly', priority: 0.8 },
-    { url: `${SITE_URL}/privacy`, lastModified: STATIC_UPDATED, changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${SITE_URL}/terms`, lastModified: STATIC_UPDATED, changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${SITE_URL}/cookies`, lastModified: STATIC_UPDATED, changeFrequency: 'monthly', priority: 0.7 },
+  return [
+    {
+      url: SITE_URL,
+      lastModified: BUILD_DATE,
+      changeFrequency: 'weekly',
+      priority: 1.0,
+    },
+    {
+      url: `${SITE_URL}/orch-code`,
+      lastModified: BUILD_DATE,
+      changeFrequency: 'weekly',
+      priority: 0.95,
+    },
+    {
+      url: `${SITE_URL}/mobile`,
+      lastModified: BUILD_DATE,
+      changeFrequency: 'weekly',
+      priority: 0.95,
+    },
+    {
+      url: `${SITE_URL}/security`,
+      lastModified: BUILD_DATE,
+      changeFrequency: 'monthly',
+      priority: 0.85,
+    },
+    {
+      url: `${SITE_URL}/about`,
+      lastModified: BUILD_DATE,
+      changeFrequency: 'monthly',
+      priority: 0.8,
+    },
+    {
+      url: `${SITE_URL}/privacy`,
+      lastModified: BUILD_DATE,
+      changeFrequency: 'monthly',
+      priority: 0.7,
+    },
+    {
+      url: `${SITE_URL}/terms`,
+      lastModified: BUILD_DATE,
+      changeFrequency: 'monthly',
+      priority: 0.7,
+    },
+    {
+      url: `${SITE_URL}/cookies`,
+      lastModified: BUILD_DATE,
+      changeFrequency: 'monthly',
+      priority: 0.65,
+    },
   ]
-
-  const blogRoutes: MetadataRoute.Sitemap = BLOG_POSTS.map((post) => ({
-    url: `${SITE_URL}/blog/${post.slug}`,
-    lastModified: post.isoDate,
-    changeFrequency: 'monthly',
-    priority: 0.85,
-  }))
-
-  return [...staticRoutes, ...blogRoutes]
 }

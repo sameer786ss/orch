@@ -1,30 +1,33 @@
 import type { Metadata } from 'next'
-import Image from 'next/image'
 import Link from 'next/link'
-import { ConnectorGrid, DispatchBanner, DownloadButtons, Heat, JsonLd } from '../../components/ui'
+import {
+  AndroidIcon,
+  AppleIcon,
+  ConnectorGrid,
+  DispatchBanner,
+  JsonLd,
+  PlatformDownloadGrid,
+  ThinkingTable,
+  WindowsIcon,
+} from '../../components/ui'
+import { DOWNLOAD_LINKS } from '../../lib/content'
 import { buildBreadcrumbJsonLd, buildPageMetadata } from '../../lib/seo'
 
 export const metadata: Metadata = buildPageMetadata({
-  title: 'Orch Mobile (Upcoming) — Cloud Session Engineering App',
+  title: 'Orch Mobile — Download Android APK for Cloud Engineering Sessions',
   description:
-    'Orch Mobile is our upcoming Cloud Session companion app. Spawn isolated micro-VMs on your GitHub repositories, steer Low/Medium/High thinking runs, and review Drive, Gmail, Jira & Slack workflows from anywhere.',
+    'Download Orch Mobile for Android (arm64-v8a APK). Launch cloud GitHub workspaces, steer autonomous coding sessions, connect Google Drive, Gmail, Jira, and Slack, and review diffs from your phone.',
   path: '/mobile',
   image: '/images/orch-mobile-cloud.jpg',
-  imageAlt: 'Orch Mobile Cloud Session App',
+  imageAlt: 'Orch Mobile on Android managing cloud coding workspaces and reviewing pull requests',
   keywords: [
     'Orch Mobile',
+    'Orch Android APK download',
+    'mobile coding agent',
     'cloud coding sessions Android',
-    'ephemeral Firecracker micro-VM',
-    'mobile agentic engineering',
+    'approve pull requests on phone',
   ],
 })
-
-const roadmap = [
-  ['MS-01', 'Published', 'Ephemeral Firecracker micro-VM snapshot engine & delta git sync', 5],
-  ['MS-02', 'Published', 'Shared $20/mo free compute ledger & Low/Medium/High thinking router', 5],
-  ['MS-03', 'Release', 'Mobile structural diff viewer & one-tap tool approval gates', 4],
-  ['MS-04', 'Preprint', 'Android APK preview packaging & beta distribution (In active works)', 4],
-] as const
 
 const breadcrumbJsonLd = buildBreadcrumbJsonLd([
   { name: 'Orch', path: '/' },
@@ -35,105 +38,158 @@ export default function OrchMobilePage() {
   return (
     <main>
       <JsonLd data={breadcrumbJsonLd} />
-      <div data-split="orch">
-        <section>
-          <h1 data-big="">Orch Mobile</h1>
-          <p>
-            A complete Cloud Session engineering app. Start a refactor at your desk or spawn a fresh cloud micro-VM from your phone without touching a thumb keyboard to write boilerplate.
-          </p>
-          <ul>
-            <li><b>100% Cloud Session Native:</b> Every session runs inside a dedicated, hardware-isolated cloud micro-VM with full compiler, Docker, and test runner support.</li>
-            <li><b>Seamless Desktop Handoff:</b> Promote any active worktree from Orch Desktop to the cloud in under a second and monitor progress on the move.</li>
-            <li><b>Same Low / Medium / High Thinking Model:</b> Switch reasoning depth per turn and draw from the exact same <b>$20/month free compute</b> grant included with your Orch account.</li>
-            <li><b>Full Connector Context on Mobile:</b> Attach Jira issues, Google Drive specs, Gmail bug reports, and Slack threads, then merge the verified GitHub PR with one tap.</li>
-          </ul>
-          <menu>
-            <a href="#notify" data-btn="hot">Join Mobile Early Access</a>
-            <Link href="/orch-code" data-btn="">Download Desktop Now</Link>
-            <Link href="/blog/cloud-sessions-ephemeral-microvms" data-btn="">Read Cloud VM Architecture</Link>
-          </menu>
-        </section>
-        <section>
-          <figure aria-label="Orch Mobile cloud session preview">
-            <header><small>Orch Mobile Cloud Session ($20/mo free credit)</small></header>
-            <Image
-              src="/images/orch-mobile-cloud.jpg"
-              alt="Orch Mobile running a live cloud coding session on a matte black smartphone"
-              width={1280}
-              height={720}
-              priority
-            />
-            <p>Resume cloud session on branch feat/oauth-handoff and open GitHub PR<span data-cursor="" /></p>
-            <div>
-              <b>Cloud Enclave Online (380ms boot)</b>
-              <small>4 vCPU, 8 GB RAM, Isolated Kernel</small>
-              <p>Synced worktree delta from Orch Desktop. Running 142 integration tests in background.</p>
-            </div>
-            <div>
-              <b>Approval Gate Ready</b>
-              <small>GitHub PR #418 + Slack #releases</small>
-              <p>All checks passed. Tap to open GitHub Pull Request and notify engineering channel.</p>
-            </div>
-            <figcaption>Orch Mobile (Upcoming)</figcaption>
-          </figure>
-        </section>
-      </div>
-
-      <dl>
-        <div><dt>380 ms</dt><dd>cloud micro-VM warm resume</dd></div>
-        <div><dt>$20 / mo</dt><dd>shared free compute credit every month</dd></div>
-        <div><dt>4 Connectors</dt><dd>Drive, Gmail, Jira &amp; Slack + GitHub OAuth</dd></div>
-        <div><dt>Android</dt><dd>upcoming preview under active works</dd></div>
-      </dl>
-
-      <div data-split="research">
+      <div data-split="hero">
         <article>
-          <h3>Why we built Orch Mobile around Cloud Sessions instead of a tiny code editor</h3>
+          <span data-pill="ok">Available Now for Android (ARM64 APK) · Shared $20/mo Compute</span>
+          <h1>Orch Mobile: Full-repository cloud engineering in your pocket.</h1>
           <p>
-            Trying to type syntax on a glass phone screen is a solved anti-pattern. Real mobile engineering happens when an autonomous harness runs your compiler and test suite inside a cloud micro-VM while you steer architecture, connect Jira or Slack context, inspect clean structural diffs, and approve gated actions.
+            <b>Orch Mobile</b> brings the complete Orch agentic workflow to Android. Connect your <b>GitHub</b>{' '}
+            repositories, launch persistent cloud workspaces, pull context from <b>Google Drive</b>, <b>Gmail</b>,{' '}
+            <b>Jira</b>, and <b>Slack</b>, and review multi-file diffs from anywhere.
           </p>
           <dl data-metrics="">
-            <div><dt>0% CPU</dt><dd>drain on your local battery</dd></div>
-            <div><dt>100%</dt><dd>ephemeral disk wipe on session close</dd></div>
-            <div><dt>3 Modes</dt><dd>Low, Medium &amp; High thinking</dd></div>
+            <div>
+              <dt>ARM64 APK</dt>
+              <dd>signed Android 7.0+ release</dd>
+            </div>
+            <div>
+              <dt>SHA-256</dt>
+              <dd>verified in-app updater</dd>
+            </div>
+            <div>
+              <dt>$20 / mo</dt>
+              <dd>shared free compute balance</dd>
+            </div>
           </dl>
-          <small>Need Desktop today? Orch is available right now for macOS and Windows.</small>
-          <DownloadButtons compact />
+          <menu>
+            <a href={DOWNLOAD_LINKS.androidApk} data-btn="ok">
+              <AndroidIcon />
+              <span>Download Android APK (arm64-v8a)</span>
+            </a>
+            <Link href="/orch-code" data-btn="">
+              <AppleIcon />
+              <WindowsIcon />
+              <span>Orch Desktop (macOS &amp; Windows)</span>
+            </Link>
+          </menu>
+          <small>
+            16 KB ELF page-aligned native Rust core · System-browser OAuth handoff via <code>orch://oauth/*</code>
+          </small>
         </article>
-        <section>
-          <header>
-            <h2>Orch Mobile &amp; Cloud Session engineering milestones</h2>
-            <small>78% complete toward preview build</small>
-          </header>
-          <progress max="100" value="78">78%</progress>
-          <ol>
-            {roadmap.map(([id, status, title, heat]) => (
-              <li key={id}>
-                <small>{id}</small>
-                <small>{status}</small>
-                <Heat n={heat} />
-                <Link href="/blog/cloud-sessions-ephemeral-microvms">{title}</Link>
-              </li>
-            ))}
-          </ol>
-        </section>
+
+        <figure>
+          <img
+            src="/images/orch-mobile-cloud.jpg"
+            alt="Orch Mobile Android interface showing live cloud session progress and unified code diff approval"
+            width={1376}
+            height={768}
+            fetchPriority="high"
+          />
+          <figcaption>
+            <span>Orch Mobile for Android · Cloud Workspaces &amp; Diff Review</span>
+            <span>arm64-v8a Native Core</span>
+          </figcaption>
+        </figure>
       </div>
 
-      <section>
+      <div data-split="showcase">
+        <article>
+          <span data-pill="ok">Persistent Cloud Sessions</span>
+          <h2>Your repository runs in the cloud—never on your phone’s battery.</h2>
+          <p>
+            Phones are built for fast communication and review, not compiling multi-gigabyte workspaces locally. Orch
+            Mobile pairs a native Kotlin Compose + Rust client core with isolated cloud workspaces so your builds,
+            tests, and multi-file edits execute at full server speed.
+          </p>
+          <ul>
+            <li>
+              <b>Disconnect-Resilient Execution:</b> Start a task, lock your phone, or walk through a tunnel—your cloud
+              session keeps running and streams live progress the moment you reconnect.
+            </li>
+            <li>
+              <b>Desktop &amp; Mobile Continuity:</b> Every cloud project, session history, GitHub connection, and
+              workspace connector syncs automatically with Orch Desktop.
+            </li>
+            <li>
+              <b>Voice &amp; Touch Steering:</b> Use voice recording or touch prompts to guide refactors, inspect file
+              trees, and review diffs without fighting a tiny virtual keyboard.
+            </li>
+          </ul>
+        </article>
+
+        <article>
+          <span data-pill="">Verified Android Distribution</span>
+          <h2>Signed ARM64 APK with cryptographic in-app updates.</h2>
+          <p>
+            Orch Mobile is compiled with our shared Rust client core for <code>arm64-v8a</code> with full 16 KB page
+            alignment for modern Android devices and built-in cryptographic update verification.
+          </p>
+          <ul>
+            <li>
+              <b>Direct Installation:</b> Download <code>Orch-arm64-v8a.apk</code> directly on your Android 7.0+ phone
+              or tablet and open to install.
+            </li>
+            <li>
+              <b>SHA-256 Verified Auto-Updates:</b> Orch Mobile checks our signed release manifest and verifies the
+              full SHA-256 digest and package certificate before installing any update.
+            </li>
+            <li>
+              <b>Stateless OAuth Deep Links:</b> Connecting GitHub or workspace connectors opens your system browser
+              and hands control back to Orch Mobile automatically over the <code>orch://</code> scheme.
+            </li>
+          </ul>
+          <menu>
+            <a href={DOWNLOAD_LINKS.androidApk} data-btn="ok">
+              <AndroidIcon />
+              <span>Download Orch-arm64-v8a.apk</span>
+            </a>
+            <a href={DOWNLOAD_LINKS.githubReleases} data-btn="" rel="noopener noreferrer">
+              View Release Manifests
+            </a>
+          </menu>
+        </article>
+      </div>
+
+      <section data-band="">
         <header>
-          <h2>Connectors available inside Cloud Sessions</h2>
-          <small>Scoped per session with explicit write-approval gates on mobile</small>
+          <div>
+            <small>Workspace Connectors on Mobile</small>
+            <h2>Authorize GitHub, Drive, Gmail, Jira, and Slack from your phone</h2>
+          </div>
+          <p>
+            Link or manage your workspace integrations directly inside Orch Mobile. Every connector uses system-browser
+            OAuth 2.0 and stages external actions for your explicit review.
+          </p>
         </header>
         <ConnectorGrid />
       </section>
 
-      <DispatchBanner
-        id="notify"
-        heading="Get notified the day Orch Mobile preview builds drop."
-        description="We only email when new binaries or research papers ship. Contact: sameer@orch.live."
-        subject="Orch Mobile Early Access"
-        cta="Request Early Access"
-      />
+      <section data-band="">
+        <header>
+          <div>
+            <small>Reasoning Modes</small>
+            <h2>Full Low, Medium, and High thinking control on Android</h2>
+          </div>
+          <p>
+            Your $20/month complimentary compute credit works seamlessly across Orch Desktop and Orch Mobile. Choose the
+            exact thinking depth for each turn right from the mobile composer.
+          </p>
+        </header>
+        <ThinkingTable />
+      </section>
+
+      <section data-band="">
+        <header>
+          <div>
+            <small>All Platforms</small>
+            <h2>Download Orch for Desktop and Mobile</h2>
+          </div>
+          <p>Run Orch across your Mac, Windows workstation, and Android device with one unified account.</p>
+        </header>
+        <PlatformDownloadGrid />
+      </section>
+
+      <DispatchBanner />
     </main>
   )
 }

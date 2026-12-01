@@ -1,85 +1,134 @@
-import { BLOG_KIND_LABELS, BLOG_POSTS, type BlogPost } from './blogs'
-
 export const DOWNLOAD_LINKS = {
   macArm64: 'https://github.com/sameer786ss/orch/releases/latest/download/Orch-macOS-arm64.dmg',
   macX64: 'https://github.com/sameer786ss/orch/releases/latest/download/Orch-macOS-x64.dmg',
   windowsExe: 'https://github.com/sameer786ss/orch/releases/latest/download/Orch-Windows-Setup.exe',
+  androidApk: '/download/android',
+  githubReleases: 'https://github.com/sameer786ss/orch/releases',
 } as const
 
+export type PlatformId = 'macos-arm64' | 'macos-x64' | 'windows-x64' | 'android-arm64'
+
+export interface PlatformDownload {
+  id: PlatformId
+  platform: 'apple' | 'windows' | 'android'
+  name: string
+  subtitle: string
+  arch: string
+  artifact: string
+  requirement: string
+  href: string
+  primary?: boolean
+}
+
+export const PLATFORM_DOWNLOADS: readonly PlatformDownload[] = [
+  {
+    id: 'macos-arm64',
+    platform: 'apple',
+    name: 'macOS Apple Silicon',
+    subtitle: 'Orch Desktop for M1, M2, M3 & M4 Macs',
+    arch: 'ARM64 · Universal DMG',
+    artifact: 'Orch-macOS-arm64.dmg',
+    requirement: 'macOS 13.0+ (Ventura or newer)',
+    href: DOWNLOAD_LINKS.macArm64,
+    primary: true,
+  },
+  {
+    id: 'macos-x64',
+    platform: 'apple',
+    name: 'macOS Intel',
+    subtitle: 'Orch Desktop for Intel-based Macs',
+    arch: 'x86_64 · Disk Image',
+    artifact: 'Orch-macOS-x64.dmg',
+    requirement: 'macOS 13.0+ (64-bit Intel)',
+    href: DOWNLOAD_LINKS.macX64,
+  },
+  {
+    id: 'windows-x64',
+    platform: 'windows',
+    name: 'Windows',
+    subtitle: 'Orch Desktop for Windows 11 & 10',
+    arch: 'x86_64 · NSIS Installer',
+    artifact: 'Orch-Windows-Setup.exe',
+    requirement: 'Windows 10 / 11 (64-bit)',
+    href: DOWNLOAD_LINKS.windowsExe,
+    primary: true,
+  },
+  {
+    id: 'android-arm64',
+    platform: 'android',
+    name: 'Android',
+    subtitle: 'Orch Mobile for Android phones & tablets',
+    arch: 'arm64-v8a · Signed APK',
+    artifact: 'Orch-arm64-v8a.apk',
+    requirement: 'Android 7.0+ (64-bit ARM, 16 KB aligned)',
+    href: DOWNLOAD_LINKS.androidApk,
+    primary: true,
+  },
+] as const
+
 export const CONNECTORS = [
+  {
+    id: 'github',
+    name: 'GitHub',
+    icon: '/connectors/github.svg',
+    scope: 'Repositories, Branches & Pull Requests',
+    summary:
+      'Connect your GitHub account via system-browser OAuth to clone cloud repositories, inspect commit history, review multi-file diffs, and push verified branches and pull requests.',
+  },
   {
     id: 'drive',
     name: 'Google Drive',
     icon: '/connectors/drive.svg',
     scope: 'Docs, RFCs & Architecture Specs',
-    summary: 'Ground agentic coding runs in your actual engineering RFCs, design docs, and spreadsheets with read-only OAuth scoping.',
+    summary:
+      'Ground engineering runs in your team’s actual RFCs, technical specifications, and spreadsheets with user-authorized OAuth scoping.',
   },
   {
     id: 'gmail',
     name: 'Gmail',
     icon: '/connectors/gmail.svg',
     scope: 'Customer Bug Threads & Alerts',
-    summary: 'Pull bug reports, stack traces, and production incident threads straight into your debugging context without copy-pasting.',
+    summary:
+      'Pull bug reports, stack traces, and production incident threads straight into your debugging session without manual copy-pasting.',
   },
   {
     id: 'jira',
     name: 'Jira',
     icon: '/connectors/jira.svg',
     scope: 'Issues, Epics & Acceptance Criteria',
-    summary: 'Read ticket requirements, link branch commits to issue keys, and stage status transitions behind human approval gates.',
+    summary:
+      'Read ticket requirements, link branch commits to issue keys, and stage ticket status transitions behind human approval gates.',
   },
   {
     id: 'slack',
     name: 'Slack',
     icon: '/connectors/slack.svg',
     scope: 'Engineering Channels & Threads',
-    summary: 'Summarize incident war-room threads into reproducible test cases and post release notes when verification passes.',
+    summary:
+      'Turn incident discussion threads into reproducible test cases and post release summaries once verification passes.',
   },
 ] as const
 
 export const THINKING_MODES = [
   {
     mode: 'Low Thinking',
-    budget: '1,024 tokens',
-    latency: '~1.4s response',
-    bestFor: 'Fast single-file edits, UI tweaks, syntax fixes, terminal commands, and rapid iteration without burning your $20/mo credit.',
+    budget: 'Fast Turnaround',
+    latency: 'Instant interactive',
+    bestFor:
+      'Single-file edits, UI adjustments, quick terminal diagnostics, and rapid iteration while conserving your $20/month compute balance.',
   },
   {
     mode: 'Medium Thinking',
-    budget: '6,144 tokens',
-    latency: '~3.8s response',
-    bestFor: 'Multi-file feature implementation, wiring GitHub/Jira/Drive connector context, and standard API & test refactoring.',
+    budget: 'Balanced Reasoning',
+    latency: 'Multi-step execution',
+    bestFor:
+      'Multi-file feature implementation, pulling context across GitHub, Jira, and Google Drive connectors, and test-driven refactoring.',
   },
   {
     mode: 'High Thinking',
-    budget: '24,576+ tokens',
-    latency: 'Deep verification',
-    bestFor: 'Hard concurrency bugs, multi-module architecture migrations, formal trace verification, and security-critical reviews.',
+    budget: 'Deep Architecture',
+    latency: 'Thorough verification',
+    bestFor:
+      'Complex concurrency debugging, cross-module architecture migrations, root-cause fault isolation, and security-critical code reviews.',
   },
 ] as const
-
-export const JOURNAL_FILTERS = [
-  ['all', `All (${BLOG_POSTS.length})`],
-  ['e', 'Research'],
-  ['f', 'Field notes'],
-  ['p', 'Postmortems'],
-  ['r', 'Releases'],
-] as const
-
-const toNewestItem = (post: BlogPost) =>
-  [post.date.replace(/\s+\d{4}$/, ''), BLOG_KIND_LABELS[post.kind], post.title, post.heat, `/blog/${post.slug}`] as const
-
-export const newest = [
-  toNewestItem(BLOG_POSTS[0]),
-  ['5 Nov', 'Release', 'Orch desktop release: macOS (ARM64/x64) & Windows + $20/mo free compute', 5, '/orch-code'] as const,
-  toNewestItem(BLOG_POSTS[1]),
-  toNewestItem(BLOG_POSTS[2]),
-] as const
-
-export const papers = BLOG_POSTS.map(
-  (b) => [b.id, b.status, b.title, b.heat, `/blog/${b.slug}`] as const
-)
-
-export const mostReadPosts = [...BLOG_POSTS]
-  .sort((a, b) => Number(b.reads.replace(/,/g, '')) - Number(a.reads.replace(/,/g, '')))
-  .slice(0, 4)

@@ -1,215 +1,194 @@
 import type { Metadata } from 'next'
-import Image from 'next/image'
 import Link from 'next/link'
-import { HeatMap } from '../components/HeatMap'
-import { ConnectorGrid, DispatchBanner, DownloadButtons, Heat, PaperList } from '../components/ui'
-import { BLOG_KIND_LABELS, BLOG_POSTS } from '../lib/blogs'
-import { JOURNAL_FILTERS, mostReadPosts, newest } from '../lib/content'
-import { buildPageMetadata, DEFAULT_DESCRIPTION, DEFAULT_TITLE } from '../lib/seo'
+import {
+  AndroidIcon,
+  AppleIcon,
+  ConnectorGrid,
+  DispatchBanner,
+  DownloadButtons,
+  PlatformDownloadGrid,
+  ThinkingTable,
+  WindowsIcon,
+} from '../components/ui'
+import { DOWNLOAD_LINKS } from '../lib/content'
+import { buildPageMetadata } from '../lib/seo'
 
 export const metadata: Metadata = buildPageMetadata({
-  title: DEFAULT_TITLE,
-  description: DEFAULT_DESCRIPTION,
+  title: 'Orch — Native Agentic Engineering Workspace for Desktop & Mobile',
+  description:
+    'Download Orch for macOS (Apple Silicon & Intel), Windows, and Android. Connect GitHub, Google Drive, Gmail, Jira, and Slack with Low, Medium, and High thinking modes and $20/month in free compute.',
   path: '/',
-  keywords: [
-    'Orch',
-    'agentic engineering workspace',
-    'AI coding agent macOS Windows',
-    'deterministic agentic harness',
-    'test-time compute thinking modes',
-    'AI token pricing economics',
-    'OAuth workspace connectors',
-  ],
 })
 
-export default function Home() {
-  const tokenStudy = BLOG_POSTS[1]
-
+export default function HomePage() {
   return (
     <main>
       <div data-split="hero">
-        <section>
-          <h1>We research agentic harnesses, audit AI compute economics, and ship Orch.</h1>
+        <article>
+          <span data-pill="ok">$20 / Month Free Compute Included · Desktop &amp; Mobile</span>
+          <h1>One agentic engineering workspace across Desktop and Mobile.</h1>
           <p>
-            Orch is an independent engineering lab. Every benchmark ships with its harness trace, every study exposes what model pricing hides, and the <b>Orch desktop app</b> gives every developer an agentic workspace with native GitHub repositories, Drive, Gmail, Jira, and Slack connectors, Low/Medium/High thinking modes, and <b>$20/month in free compute</b> at zero cost.
+            <b>Orch</b> pairs a fast native desktop application for <b>macOS</b> and <b>Windows</b> with a native{' '}
+            <b>Android</b> app for cloud workspaces on the move. Link your <b>GitHub</b> repositories,{' '}
+            <b>Google Drive</b> specs, <b>Gmail</b> threads, <b>Jira</b> issues, and <b>Slack</b> channels with
+            calibrated <b>Low, Medium, and High</b> thinking modes.
           </p>
-          <menu>
-            <Link href="/orch-code" data-btn="hot">Download Orch</Link>
-            <Link href="/blog" data-btn="">Read the {BLOG_POSTS.length} Lab Reports</Link>
-            <Link href="/mobile" data-btn="">Orch Mobile (Upcoming)</Link>
-          </menu>
-        </section>
-        <section data-hero-media="">
-          <div>
-            <header>
-              <h2>Newest from Orch Labs</h2>
-              <small>Reads this month</small>
-            </header>
-            <ol>
-              {newest.map(([d, k, t, n, href]) => (
-                <li key={t}>
-                  <time>{d}</time>
-                  <small>{k}</small>
-                  <Heat n={n} />
-                  <Link href={href}>{t}</Link>
-                </li>
-              ))}
-            </ol>
-          </div>
-          <div data-subcard="">
-            <small>Open-Access Benchmark Archive</small>
-            <h3>
-              <Link href="/blog">Browse all {BLOG_POSTS.length} research papers and harness traces</Link>
-            </h3>
-          </div>
-        </section>
+          <dl data-metrics="">
+            <div>
+              <dt>$20 / mo</dt>
+              <dd>free compute for every user</dd>
+            </div>
+            <div>
+              <dt>4 Platforms</dt>
+              <dd>macOS ARM64/x64, Windows &amp; Android</dd>
+            </div>
+            <div>
+              <dt>5 Connectors</dt>
+              <dd>GitHub, Drive, Gmail, Jira &amp; Slack</dd>
+            </div>
+          </dl>
+          <DownloadButtons />
+          <small>
+            Zero model training on private repositories · System-browser OAuth 2.0 ·{' '}
+            <Link href="/security">Inspect Security &amp; OAuth Architecture →</Link>
+          </small>
+        </article>
+
+        <figure>
+          <img
+            src="/images/orch-code-workspace.jpg"
+            alt="Orch Desktop workspace inspecting multi-file code diffs with connected workspace context"
+            width={1376}
+            height={768}
+            fetchPriority="high"
+          />
+          <figcaption>
+            <span>Orch Desktop &amp; Cloud Workspaces · Local + Remote GitHub Repositories</span>
+            <span>Low / Medium / High Thinking</span>
+          </figcaption>
+        </figure>
       </div>
 
-      <section>
+      <section id="downloads" data-band="">
         <header>
-          <h2>Everything Orch published and shipped in the last 52 weeks, one square per day</h2>
-          <small>
-            Fewer reads <s data-l="0" /><s data-l="1" /><s data-l="2" /><s data-l="3" /><s data-l="4" /> More reads
-          </small>
+          <div>
+            <small>Official Platform Releases</small>
+            <h2>Download Orch for your operating system</h2>
+          </div>
+          <p>
+            Every installer is built and signed directly from our automated release pipeline with native auto-update
+            verification and instant activation of your $20/month compute balance.
+          </p>
         </header>
-        <HeatMap />
+        <PlatformDownloadGrid />
       </section>
 
-      <div data-split="orch">
-        <section>
-          <h2 data-big="">Orch</h2>
-          <p>The protected agentic workspace for macOS and Windows. Connect your tools, pick your thinking depth, and ship verified diffs.</p>
-          <ul>
-            <li><b>Every user gets $20/month free compute:</b> Automatic monthly reset, no credit card traps, transparent token accounting.</li>
-            <li><b>Low / Medium / High thinking modes:</b> Route test-time compute per turn, from 1.4s edits in Low to formal verification in High.</li>
-            <li><b>Native workspace connectors:</b> Link GitHub, Google Drive, Gmail, Jira, and Slack via system-browser OAuth and stateless <code>orch://</code> handoffs.</li>
-            <li><b>Cloud Sessions (Coming Soon) &amp; Mobile:</b> Offload long test runs to isolated micro-VMs and steer them from the upcoming Orch Mobile app.</li>
-          </ul>
-          <DownloadButtons>
-            <Link href="/orch-code" data-btn="">Explore Orch</Link>
-          </DownloadButtons>
-        </section>
-        <section>
-          <figure aria-label="Orch agentic workspace">
-            <header><small>Orch ($20.00 monthly credit active)</small></header>
-            <Image
-              src="/images/orch-code-workspace.jpg"
-              alt="Orch agentic workspace showing multi-file diff inspection and Low Medium High thinking mode selector"
-              width={1280}
-              height={720}
-              priority
-            />
-            <p>Review Jira ORCH-89 &amp; Drive RFC, then patch the OAuth handoff flow<span data-cursor="" /></p>
-            <div>
-              <b>GitHub #412 + Jira ORCH-89</b>
-              <small>Checkpoint verified in 1.2s</small>
-              <p>Cross-referenced Google Drive spec with Gmail escalation thread; patched callback handler in <code>lib/handoff.ts</code>.</p>
-            </div>
-            <div>
-              <b>High thinking mode</b>
-              <small>$0.09 used from $20.00 free monthly credit</small>
-              <p>Zero regressions across 48 unit tests. Ready to post summary to <code>#eng-releases</code> on Slack.</p>
-            </div>
-            <figcaption>Orch for macOS and Windows</figcaption>
-          </figure>
-        </section>
-      </div>
-
-      <dl>
-        <div><dt>$20 / mo</dt><dd>free compute for every user, zero cost</dd></div>
-        <div><dt>3 Modes</dt><dd>Low, Medium &amp; High test-time thinking</dd></div>
-        <div><dt>4 Connectors</dt><dd>Drive, Gmail, Jira &amp; Slack plus native GitHub</dd></div>
-        <div><dt>Desktop</dt><dd>macOS (ARM64/x64) &amp; Windows</dd></div>
-      </dl>
-
-      <section>
+      <section id="connectors" data-band="">
         <header>
-          <h2>Protected Workspace Connectors in Orch</h2>
-          <small>System-browser OAuth &amp; Composio handoffs via orch:// protocol</small>
+          <div>
+            <small>Workspace Connector System</small>
+            <h2>Ground every coding session in your real engineering tools</h2>
+          </div>
+          <p>
+            Stop copying and pasting ticket descriptions, stack traces, and RFCs into chat boxes. Orch links directly
+            to your source control and workspace tools through system-browser OAuth 2.0 and human-in-the-loop approval
+            gates.
+          </p>
         </header>
-        <p>
-          Orch connects directly to your GitHub repositories and collaboration tools. Sign-in refresh tokens are sealed in your OS keychain via <code>orch://auth-callback</code>, GitHub OAuth returns via <code>orch://oauth/github</code>, and scoped connector completions hand back via <code>orch://oauth/composio</code>.
-        </p>
         <ConnectorGrid />
       </section>
 
-      <div data-split="research">
+      <div data-split="showcase">
         <article>
-          <h3>{tokenStudy.title}</h3>
+          <span data-pill="">Orch Desktop · macOS &amp; Windows</span>
+          <h2>Full-repository engineering on your local machine or cloud workspaces.</h2>
           <p>
-            Across 80,000 autonomous coding turns and 64 engineering teams, we audited why 78% reductions in headline per-million input token prices resulted in a 2.3x increase in monthly invoice spend. Hidden chain-of-thought output multipliers, quadratic multi-turn prefill, and 5-minute prompt cache evictions transfer the cost onto the developer.
+            Work directly on local repositories on your disk or switch to isolated cloud workspaces backed by your
+            GitHub account. Orch indexes your project structure, runs terminal builds and tests, and presents clean
+            multi-file diffs before any change is committed.
           </p>
-          <dl data-metrics="">
-            <div><dt>-78%</dt><dd>headline input price cut</dd></div>
-            <div><dt>+134%</dt><dd>median spend per merged PR</dd></div>
-            <div><dt>64%</dt><dd>tokens saved by Orch harness</dd></div>
-          </dl>
-          <small>By {tokenStudy.author} on {tokenStudy.date} ({tokenStudy.readMinutes} min read)</small>
+          <ul>
+            <li>
+              <b>Apple Silicon, Intel &amp; Windows x64:</b> Native desktop performance with minimal memory overhead
+              and OS keychain token storage.
+            </li>
+            <li>
+              <b>Local &amp; Cloud Workspaces:</b> Seamlessly toggle between local directories and cloud-hosted GitHub
+              branches inside the same interface.
+            </li>
+            <li>
+              <b>Rich File &amp; Diff Inspection:</b> Inspect unified diffs, terminal test output, PDFs, spreadsheets,
+              and architecture diagrams in place.
+            </li>
+          </ul>
           <menu>
-            <Link href={`/blog/${tokenStudy.slug}`} data-btn="hot">Read the full study</Link>
-            <Link href="/blog/agentic-harness-architecture" data-btn="">Read Harness Paper</Link>
-            <Link href="/orch-code" data-btn="">Claim $20/mo Free Compute</Link>
+            <a href={DOWNLOAD_LINKS.macArm64} data-btn="hot">
+              <AppleIcon />
+              <span>macOS (Apple Silicon)</span>
+            </a>
+            <a href={DOWNLOAD_LINKS.macX64} data-btn="">
+              <AppleIcon />
+              <span>macOS (Intel)</span>
+            </a>
+            <a href={DOWNLOAD_LINKS.windowsExe} data-btn="">
+              <WindowsIcon />
+              <span>Windows (x64)</span>
+            </a>
+            <Link href="/orch-code" data-btn="">
+              Explore Desktop →
+            </Link>
           </menu>
         </article>
-        <section>
-          <header>
-            <h2>Research &amp; Technical Reports</h2>
-            <small>{BLOG_POSTS.length} empirical studies, newest first</small>
-          </header>
-          <PaperList />
-        </section>
-      </div>
 
-      <div data-split="journal">
-        <section>
-          <header>
-            <h2>Orch Journal &amp; Engineering Blogs</h2>
-            <small>Empirical reports written by the engineers who built the harness</small>
-          </header>
-          <fieldset>
-            <legend>Filter by type</legend>
-            {JOURNAL_FILTERS.map(([v, l]) => (
-              <label key={v}>
-                <input type="radio" name="type" value={v} defaultChecked={v === 'all'} />
-                {l}
-              </label>
-            ))}
-          </fieldset>
-          {BLOG_POSTS.map((post) => (
-            <article key={post.slug} data-t={post.kind}>
-              <div>
-                <h3><Link href={`/blog/${post.slug}`}>{post.title}</Link></h3>
-                <p>{post.excerpt}</p>
-              </div>
-              <small>{BLOG_KIND_LABELS[post.kind]}<br />{post.date} ({post.readMinutes} min)</small>
-            </article>
-          ))}
-        </section>
-        <aside>
-          <h2>Most read this month</h2>
-          <ol>
-            {mostReadPosts.map((post) => (
-              <li key={post.slug}>
-                <small>{post.reads} reads</small>
-                <Link href={`/blog/${post.slug}`}>{post.title}</Link>
-              </li>
-            ))}
-          </ol>
-          <h2>Upcoming: Orch Mobile</h2>
+        <article>
+          <span data-pill="ok">Orch Mobile · Android ARM64</span>
+          <h2>Steer cloud sessions, review diffs, and ship pull requests from your phone.</h2>
           <p>
-            Complete Cloud Session companion app. Spawn isolated micro-VMs, inspect branch diffs, and steer Low/Medium/High agent runs from anywhere.
+            Orch Mobile connects to the same cloud workspaces, GitHub repositories, and OAuth connectors as Orch
+            Desktop. Start a refactor at your desk, monitor test execution on your commute, and approve pull requests
+            from anywhere.
           </p>
-          <progress max="100" value="78">78%</progress>
+          <ul>
+            <li>
+              <b>Native Android ARM64 Build:</b> Signed 64-bit ARM APK with 16 KB page-size alignment and SHA-256
+              verified in-app updates.
+            </li>
+            <li>
+              <b>Persistent Cloud Workspaces:</b> Sessions continue running in the cloud even when your phone is locked
+              or switching networks.
+            </li>
+            <li>
+              <b>Voice &amp; Touch Steering:</b> Dictate architectural instructions, attach workspace context, and
+              review file-by-file diffs on a touch-optimized layout.
+            </li>
+          </ul>
           <menu>
-            <Link href="/mobile" data-btn="">Preview Orch Mobile</Link>
+            <a href={DOWNLOAD_LINKS.androidApk} data-btn="ok">
+              <AndroidIcon />
+              <span>Download Android APK</span>
+            </a>
+            <Link href="/mobile" data-btn="">
+              Explore Mobile →
+            </Link>
           </menu>
-        </aside>
+        </article>
       </div>
 
-      <DispatchBanner
-        heading="One dispatch every other Friday. Benchmarks, harness releases, and zero fluff."
-        description="Write to sameer@orch.live to join the Orch engineering dispatch or submit peer review."
-      />
+      <section id="thinking" data-band="">
+        <header>
+          <div>
+            <small>Calibrated Reasoning Depth · $20/Month Free Compute</small>
+            <h2>Low, Medium, and High thinking modes built for real repository economics</h2>
+          </div>
+          <p>
+            Every Orch user receives $20.00 USD in complimentary compute credit every month. Switch thinking depth on
+            any turn so routine edits stay instant and deep architectural reasoning is deployed where it counts.
+          </p>
+        </header>
+        <ThinkingTable />
+      </section>
+
+      <DispatchBanner />
     </main>
   )
 }

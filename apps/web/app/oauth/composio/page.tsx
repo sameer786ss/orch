@@ -3,12 +3,12 @@ import { Handoff } from '../../../components/Handoff'
 import { buildPageMetadata } from '../../../lib/seo'
 
 export const metadata: Metadata = buildPageMetadata({
-  title: 'Connecting Workspace to Orch',
-  description: 'Completing Composio OAuth connector handoff to the Orch desktop application.',
+  title: 'Workspace Connector Callback — Orch Desktop & Mobile Relay',
+  description: 'Stateless OAuth 2.0 workspace connector callback relay for Orch Desktop and Orch Mobile.',
   path: '/oauth/composio',
   noIndex: true,
 })
 
-export default function OAuthComposioCallbackPage() {
+export default function ConnectorCallbackPage() {
   return <Handoff kind="connector" />
 }
