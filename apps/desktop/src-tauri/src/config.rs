@@ -1,8 +1,8 @@
 use std::sync::LazyLock;
 
 pub use orchharness::config::{
-    compaction_trigger_tokens, is_cloud_workspace, CLOUD_WORKSPACE_PREFIX, MAX_DIR_ENTRIES,
-    MAX_INDEXED_FILES, SUMMARY_REQUEST_TIMEOUT_SECS, SUPPORTED_CLOUD_GIT_HOSTS,
+    is_cloud_workspace, CLOUD_WORKSPACE_PREFIX, MAX_DIR_ENTRIES, MAX_INDEXED_FILES,
+    SUMMARY_REQUEST_TIMEOUT_SECS, SUPPORTED_CLOUD_GIT_HOSTS,
 };
 
 pub const CLOUD_FILE_LIST_LIMIT: usize = 2_000;

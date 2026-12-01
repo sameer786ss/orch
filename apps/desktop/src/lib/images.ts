@@ -28,14 +28,6 @@ export function orchMediaBlobUrl(blobId: string): string {
   return `${orchMediaOrigin()}/blob/${encodeURIComponent(blobId)}`;
 }
 
-export function orchMediaFileUrl(path: string, version = 0): string {
-  const params = new URLSearchParams({ path });
-  if (version > 0 || cacheEpoch > 0) {
-    params.set("v", `${cacheEpoch}-${version}`);
-  }
-  return `${orchMediaOrigin()}/file?${params.toString()}`;
-}
-
 export function useWorkspaceImageUrl(path: string | null | undefined, version = 0): string | null {
   const epoch = useSyncExternalStore(subscribe, getEpoch, getEpoch);
   if (!path) return null;

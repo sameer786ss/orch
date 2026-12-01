@@ -22,8 +22,6 @@ pub enum AppError {
     RunConflict,
     #[error("concurrent modification conflict: {0}")]
     Conflict(String),
-    #[error("connector not found: {0}")]
-    ConnectorNotFound(String),
     #[error("{0} is not connected. Connect it in Integrations and try again.")]
     ConnectorNotConnected(String),
     #[error("{0}")]

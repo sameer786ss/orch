@@ -91,25 +91,6 @@ impl Database {
         }
     }
 
-    pub async fn enqueue_pending_deletion_tx(
-        tx: &mut Transaction<'_, Postgres>,
-        prefix: &str,
-    ) -> Result<(), String> {
-        let now = now_ms();
-        sqlx::query(
-            r#"
-            INSERT INTO orch_pending_deletions (prefix, attempts, next_retry_at, created_at)
-            VALUES ($1, 0, $2, $2)
-            "#,
-        )
-        .bind(prefix)
-        .bind(now)
-        .execute(&mut **tx)
-        .await
-        .map_err(|e| format!("enqueue pending deletion failed: {e}"))?;
-        Ok(())
-    }
-
     pub async fn enqueue_pending_deletions_tx(
         tx: &mut Transaction<'_, Postgres>,
         prefixes: &[String],

@@ -7,8 +7,6 @@ pub struct CloudWorkspace {
     pub uri: String,
     pub repo_url: String,
     pub repo_dir: String,
-    pub owner: String,
-    pub repo: String,
     pub full_name: String,
 }
 
@@ -65,8 +63,6 @@ pub fn normalize(input: &str) -> ApiResult<CloudWorkspace> {
         uri: format!("{CLOUD_WORKSPACE_PREFIX}{canonical_path}"),
         repo_url: format!("https://{canonical_path}"),
         repo_dir: format!("{}/{}", config::WORKSPACE_ROOT, util::safe_file_name(repo)),
-        owner: owner.to_string(),
-        repo: repo.to_string(),
         full_name,
     })
 }

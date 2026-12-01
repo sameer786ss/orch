@@ -13,7 +13,7 @@ use orch_protocol::models::{
     CloudFileContent, CloudFileListResponse, CloudProjectDto, ConnectorAccountDto,
     ConnectorAccountsResponse, ConnectorCatalogEntry, ConnectorConnectRequest,
     CreateProjectRequest, GithubAccountDto, GithubConnectRequest, GithubReposPageResponse,
-    ModelInfo, OpenProjectRequest, RedirectUrlResponse, ToolRouterExecuteRequest,
+    OpenProjectRequest, RedirectUrlResponse, ToolRouterExecuteRequest,
     ToolRouterExecuteResponse, ToolRouterSessionRequest, ToolRouterSessionResponse,
     TranscribeResponse,
 };
@@ -64,10 +64,6 @@ impl OrchHttpClient {
             http,
             streaming_http,
         })
-    }
-
-    pub fn base_url(&self) -> &str {
-        &self.base_url
     }
 
     fn url(&self, path: &str) -> String {
@@ -210,12 +206,6 @@ impl OrchHttpClient {
         self.get_json(token, self.url("/bootstrap"), &[]).await
     }
 
-    pub async fn models(&self) -> ClientResult<Vec<ModelInfo>> {
-        let request = self.http.get(self.url("/models"));
-        let resp = Self::check(Self::send(request).await?).await?;
-        resp.json().await.map_err(ClientError::network)
-    }
-
     pub async fn budget(&self, token: &str) -> ClientResult<BudgetDto> {
         self.get_json(token, self.url("/budget"), &[]).await
     }
@@ -268,26 +258,6 @@ impl OrchHttpClient {
         Ok(parsed.text)
     }
 
-    /// Upload binary media bytes to `POST /cloud/blobs`, returning a content-addressed `BlobRef`.
-    pub async fn upload_blob_bytes(
-        &self,
-        token: &str,
-        bytes: Vec<u8>,
-        mime_type: &str,
-        name: &str,
-    ) -> ClientResult<BlobRef> {
-        let req = self
-            .streaming_http
-            .post(self.url("/cloud/blobs"))
-            .bearer_auth(token)
-            .header(reqwest::header::CONTENT_TYPE, mime_type)
-            .query(&[("name", name)])
-            .timeout(Duration::from_secs(BLOB_TRANSFER_TIMEOUT_SECS))
-            .body(bytes);
-        let resp = Self::check(Self::send(req).await?).await?;
-        resp.json().await.map_err(ClientError::network)
-    }
-
     /// Stream a local file to `POST /cloud/blobs` without buffering the whole file in memory.
     pub async fn upload_blob_file(
         &self,
@@ -333,14 +303,6 @@ impl OrchHttpClient {
             .timeout(Duration::from_secs(BLOB_TRANSFER_TIMEOUT_SECS));
         let resp = Self::check(Self::send(req).await?).await?;
         Self::stream_response_to_file(resp, dest_path).await
-    }
-
-    /// Download `GET /cloud/blobs/{blob_id}` into memory (intended for small thumbnails/icons).
-    pub async fn download_blob_bytes(&self, token: &str, blob_id: &str) -> ClientResult<Vec<u8>> {
-        let url = self.segment_url("/cloud/blobs", blob_id, "")?;
-        let req = self.http.get(url).bearer_auth(token);
-        let resp = Self::check(Self::send(req).await?).await?;
-        Ok(resp.bytes().await.map_err(ClientError::network)?.to_vec())
     }
 
     pub async fn composio_catalog(&self, token: &str) -> ClientResult<Vec<ConnectorCatalogEntry>> {

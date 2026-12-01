@@ -109,10 +109,6 @@ class VtTerminalEmulator(
         }
     }
 
-    fun feedText(text: String) {
-        for (ch in text) processChar(ch)
-    }
-
     fun resize(newCols: Int, newRows: Int) {
         val c = newCols.coerceIn(MIN_COLS, MAX_COLS)
         val r = newRows.coerceIn(MIN_ROWS, MAX_ROWS)

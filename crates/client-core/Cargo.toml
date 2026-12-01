@@ -23,7 +23,6 @@ bindgen = ["uniffi", "uniffi/cli"]
 
 [dependencies]
 orch-protocol      = { workspace = true }
-bytes              = { workspace = true }
 eventsource-stream = { workspace = true }
 futures            = { workspace = true }
 parking_lot        = { workspace = true }

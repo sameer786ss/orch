@@ -129,13 +129,6 @@ pub fn display_relative(root: &Path, path: &Path) -> String {
         .unwrap_or_else(|_| path.to_string_lossy().replace('\\', "/"))
 }
 
-pub fn display_path(root: Option<&Path>, path: &Path) -> String {
-    match root {
-        Some(r) => display_relative(r, path),
-        None => path.to_string_lossy().replace('\\', "/"),
-    }
-}
-
 pub fn truncate_chars(text: &str, max_chars: usize) -> &str {
     match text.char_indices().nth(max_chars) {
         Some((end, _)) => &text[..end],

@@ -83,13 +83,13 @@ pub struct CloudSessionRecord {
 }
 
 impl CloudSessionRecord {
+    pub fn last_seq(&self) -> i64 {
+        (self.next_seq - 1).max(0)
+    }
+
     pub fn is_running(&self, now_ms: i64) -> bool {
         self.run_status == "running"
             && now_ms.saturating_sub(self.run_heartbeat) < config::RUN_LEASE_SECS * 1000
-    }
-
-    pub fn last_seq(&self) -> i64 {
-        self.next_seq.saturating_sub(1).max(0)
     }
 
     fn into_summary(self) -> SessionSummary {
@@ -595,8 +595,11 @@ impl Database {
             .await
             .map_err(|e| format!("delete session failed: {e}"))?;
         if res.rows_affected() > 0 {
-            Database::enqueue_pending_deletion_tx(&mut tx, &SessionStorage::prefix_for_session(id))
-                .await?;
+            Database::enqueue_pending_deletions_tx(
+                &mut tx,
+                &[SessionStorage::prefix_for_session(id)],
+            )
+            .await?;
         }
         tx.commit()
             .await

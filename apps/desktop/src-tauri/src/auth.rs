@@ -433,7 +433,6 @@ fn auth_callback_request_uri(raw: &str) -> Result<String, String> {
 
 pub struct CompletedSignIn {
     pub id_token: SecretString,
-    pub refresh_token: Option<SecretString>,
     pub profile: UserProfile,
 }
 
@@ -457,15 +456,13 @@ pub async fn handle_auth_callback(
         .sign_in_with_idp(&request_uri, Some(session_id))
         .await
         .map_err(|e| e.to_string())?;
-    let completed = CompletedSignIn {
-        id_token: session.access_token,
-        refresh_token: session.refresh_token,
-        profile,
-    };
 
-    if let Some(rt) = completed.refresh_token.as_ref() {
+    if let Some(rt) = session.refresh_token.as_ref() {
         save_refresh_token_async(rt.expose_secret()).await.map_err(|e| e.to_string())?;
     }
 
-    Ok(completed)
+    Ok(CompletedSignIn {
+        id_token: session.access_token,
+        profile,
+    })
 }

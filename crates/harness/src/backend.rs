@@ -95,10 +95,6 @@ impl RingBuffer {
         self.data.len()
     }
 
-    pub fn capacity(&self) -> usize {
-        self.data.capacity()
-    }
-
     pub fn push(&mut self, bytes: &[u8]) {
         if bytes.is_empty() {
             return;

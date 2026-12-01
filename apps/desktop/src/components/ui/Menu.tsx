@@ -46,14 +46,6 @@ export function MenuItem({
   );
 }
 
-export function MenuCheckboxItem({ className, children, ...props }: ComponentProps<typeof Primitive.CheckboxItem>) {
-  return (
-    <Primitive.CheckboxItem className={cls("row", className)} {...props}>
-      {children}
-    </Primitive.CheckboxItem>
-  );
-}
-
 export function MenuSubTrigger({
   className,
   children,

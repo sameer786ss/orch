@@ -292,13 +292,7 @@ impl SqliteMemory {
     }
 
     pub async fn session_owner(&self, conversation_id: &str) -> AppResult<Option<String>> {
-        let opt_row = sqlx::query("SELECT user_id FROM sessions WHERE id = ?1")
-            .bind(conversation_id)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(sql_err)?;
-
-        Ok(opt_row.and_then(|row| row.get(0)))
+        Ok(self.session_meta(conversation_id).await?.flatten())
     }
 
     pub async fn session_meta(&self, conversation_id: &str) -> AppResult<Option<Option<String>>> {

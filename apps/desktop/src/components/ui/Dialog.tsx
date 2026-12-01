@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { LuX } from "react-icons/lu";
 import { Button, IconButton } from "./Button";
@@ -8,7 +8,6 @@ interface DialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title?: string;
-  description?: string;
   size?: "sm" | "md";
   className?: string;
   showHeader?: boolean;
@@ -22,7 +21,6 @@ export function Dialog({
   open,
   onOpenChange,
   title,
-  description,
   size = "md",
   className,
   showHeader = true,
@@ -31,7 +29,6 @@ export function Dialog({
   onOpenAutoFocus,
   children,
 }: DialogProps) {
-  const descId = useId();
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
@@ -39,7 +36,7 @@ export function Dialog({
         <DialogPrimitive.Content
           className={className ? `dialog ${className}` : "dialog"}
           data-size={size}
-          aria-describedby={description ? descId : undefined}
+          aria-describedby={undefined}
           onOpenAutoFocus={onOpenAutoFocus}
           onPointerDownOutside={preventDismiss ? (e) => e.preventDefault() : undefined}
           onInteractOutside={preventDismiss ? (e) => e.preventDefault() : undefined}
@@ -48,14 +45,7 @@ export function Dialog({
           <OverlayPresence />
           {showHeader && (title || showClose) && (
             <div className="dialog-head">
-              <div className="dialog-titles">
-                {title && <DialogPrimitive.Title>{title}</DialogPrimitive.Title>}
-                {description && (
-                  <DialogPrimitive.Description id={descId} className="dialog-sub">
-                    {description}
-                  </DialogPrimitive.Description>
-                )}
-              </div>
+              {title && <DialogPrimitive.Title>{title}</DialogPrimitive.Title>}
               {showClose && (
                 <DialogPrimitive.Close asChild>
                   <IconButton label="Close" size="sm">

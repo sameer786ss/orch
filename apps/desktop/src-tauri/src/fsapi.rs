@@ -8,7 +8,7 @@ pub use orch_protocol::models::{
     CloudDirListing as DirListing, CloudFileContent as FileContent, CloudTreeEntry as TreeEntry,
 };
 use orchharness::backend::local_fs::fs_util;
-use orchharness::util::{display_path, looks_binary};
+use orchharness::util::looks_binary;
 use tauri::State;
 
 use crate::cloud::{absolute_cloud_path, relative_cloud_path, CloudWorkspace};
@@ -203,7 +203,7 @@ pub async fn read_text_file(state: State<'_, AppState>, path: String) -> Result<
         return Err(format!("cannot read binary file as text: {path}"));
     }
     Ok(FileContent {
-        path: display_path(Some(&workspace), &resolved),
+        path: fs_util::display_relative(&workspace, &resolved),
         content: String::from_utf8_lossy(&buf).into_owned(),
         truncated,
     })

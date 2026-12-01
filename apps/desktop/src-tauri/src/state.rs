@@ -39,7 +39,6 @@ pub type TokenHandle = Arc<ArcSwapOption<SecretString>>;
 #[derive(Debug, Clone, Default)]
 pub struct ModelCatalog {
     entries: HashMap<String, ModelInfo>,
-    sorted_list: Vec<(String, ModelInfo)>,
 }
 
 impl ModelCatalog {
@@ -48,12 +47,7 @@ impl ModelCatalog {
             .into_iter()
             .map(|model| (model.id.clone(), model))
             .collect();
-        let mut sorted_list: Vec<(String, ModelInfo)> = entries
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
-        sorted_list.sort_by(|a, b| a.1.name.cmp(&b.1.name).then_with(|| a.0.cmp(&b.0)));
-        Self { entries, sorted_list }
+        Self { entries }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -62,10 +56,6 @@ impl ModelCatalog {
 
     pub fn resolve(&self, key: &str) -> Option<&ModelInfo> {
         self.entries.get(key)
-    }
-
-    pub fn list(&self) -> Vec<(String, ModelInfo)> {
-        self.sorted_list.clone()
     }
 }
 

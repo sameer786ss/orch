@@ -46,10 +46,7 @@ class ApiError(
     val status: Int,
     override val message: String,
     val code: String? = null
-) : IOException(message) {
-    val retryable: Boolean
-        get() = status == 0 || status >= 500 || status == 408
-}
+) : IOException(message)
 
 fun Throwable.toApiError(): ApiError = when (this) {
     is ApiError -> this

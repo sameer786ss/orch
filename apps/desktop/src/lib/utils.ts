@@ -1,15 +1,10 @@
 import { useState, useCallback, useRef, useEffect } from "react";
-import { clsx, type ClassValue } from "clsx";
 
 export const IS_MAC =
   typeof navigator !== "undefined" &&
   /Macintosh|Mac OS X|iPhone|iPad|iPod/.test(navigator.userAgent);
 
 export const IS_WIN = typeof navigator !== "undefined" && /Windows/.test(navigator.userAgent);
-
-export function cn(...inputs: ClassValue[]): string {
-  return clsx(inputs);
-}
 
 export function normalizePath(pathStr: string): string {
   if (!pathStr) return "";

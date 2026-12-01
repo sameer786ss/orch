@@ -213,11 +213,6 @@ impl OrchCore {
             .await?)
     }
 
-    pub async fn download_blob_bytes(&self, blob_id: String) -> Result<Vec<u8>, OrchCoreError> {
-        let token = fetch_token(self.token_provider.clone()).await?;
-        Ok(self.http.download_blob_bytes(&token, &blob_id).await?)
-    }
-
     pub async fn composio_catalog(&self) -> Result<Vec<ConnectorCatalogEntry>, OrchCoreError> {
         let token = fetch_token(self.token_provider.clone()).await?;
         Ok(self.http.composio_catalog(&token).await?)

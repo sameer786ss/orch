@@ -44,7 +44,6 @@ pub struct SessionLogState {
     pub pending_assistant_records: Vec<SessionRecord>,
     pub optimistic_user: Option<ChatMessageView>,
     pub live: Option<ActiveTurnSnapshot>,
-    pub tail_error: Option<String>,
     pub last_seq: i64,
     pub earliest_seq: Option<i64>,
     pub has_more: bool,
@@ -58,7 +57,6 @@ impl SessionLogState {
         self.pending_assistant_records.clear();
         self.optimistic_user = None;
         self.live = None;
-        self.tail_error = None;
         self.last_seq = 0;
         self.earliest_seq = None;
         self.has_more = false;
@@ -95,7 +93,6 @@ impl SessionLogState {
         self.pending_assistant_records.clear();
         self.optimistic_user = None;
         self.live = None;
-        self.tail_error = None;
         self.reset_patch()
     }
 
@@ -134,7 +131,6 @@ impl SessionLogState {
         text: &str,
         attachments: Vec<AttachmentView>,
     ) -> Vec<SessionPatch> {
-        self.tail_error = None;
         let trimmed = text.trim();
         let opt = if !trimmed.is_empty() || !attachments.is_empty() {
             Some(ChatMessageView {
@@ -187,8 +183,6 @@ impl SessionLogState {
     pub fn set_tail_error(&mut self, message: String) -> SessionPatch {
         if let Some(live) = &mut self.live {
             live.error = Some(message.clone());
-        } else {
-            self.tail_error = Some(message.clone());
         }
         SessionPatch::SessionError { message }
     }
@@ -238,7 +232,6 @@ impl SessionLogState {
                 }
             }
             SessionStreamEvent::LiveSnapshot { snapshot } => {
-                self.tail_error = None;
                 let flushed = self.flush_pending_assistant();
                 if !flushed.is_empty() {
                     outcome.patches.push(SessionPatch::TurnCommitted {
@@ -380,7 +373,6 @@ impl SessionLogState {
                     });
                 }
                 if let Some(message) = err {
-                    self.tail_error = Some(message.clone());
                     outcome.patches.push(SessionPatch::SessionError { message });
                 }
             }
