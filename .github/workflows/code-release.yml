@@ -53,9 +53,6 @@ jobs:
           cache: npm
           cache-dependency-path: apps/desktop/package-lock.json
 
-      - name: Stamp version
-        run: node ../../scripts/stamp-desktop-version.mjs "${{ inputs.version }}"
-
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.97.1"
@@ -64,6 +61,10 @@ jobs:
         with:
           workspaces: ". -> target"
           shared-key: export-ts
+          cache-all-crates: true
+
+      - name: Stamp version
+        run: node ../../scripts/stamp-desktop-version.mjs "${{ inputs.version }}"
 
       - run: npm ci
       - run: npm run gen:types
@@ -99,15 +100,6 @@ jobs:
           cache: npm
           cache-dependency-path: apps/desktop/package-lock.json
 
-      - name: Stamp version
-        shell: bash
-        run: node ../../scripts/stamp-desktop-version.mjs "${{ inputs.version }}"
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: desktop-frontend-dist
-          path: apps/desktop/dist
-
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.97.1"
@@ -116,6 +108,17 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ". -> target"
+          key: ${{ matrix.target }}
+          cache-all-crates: true
+
+      - name: Stamp version
+        shell: bash
+        run: node ../../scripts/stamp-desktop-version.mjs "${{ inputs.version }}"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-frontend-dist
+          path: apps/desktop/dist
 
       - run: npm ci
 
@@ -148,15 +151,6 @@ jobs:
           cache: npm
           cache-dependency-path: apps/desktop/package-lock.json
 
-      - name: Stamp version
-        shell: bash
-        run: node ../../scripts/stamp-desktop-version.mjs "${{ inputs.version }}"
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: desktop-frontend-dist
-          path: apps/desktop/dist
-
       - name: Disable Windows Defender
         shell: powershell
         run: Set-MpPreference -DisableRealtimeMonitoring $true
@@ -168,6 +162,17 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ". -> target"
+          key: x86_64-pc-windows-msvc
+          cache-all-crates: true
+
+      - name: Stamp version
+        shell: bash
+        run: node ../../scripts/stamp-desktop-version.mjs "${{ inputs.version }}"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-frontend-dist
+          path: apps/desktop/dist
 
       - run: npm ci
 

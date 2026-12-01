@@ -11,11 +11,12 @@ use rig::agent::{
     RequestPatch, RunSettled,
 };
 use rig::catalog::ModelSpec;
-pub use rig::completion::Effort;
+pub use rig::completion::{Effort, Usage};
 use rig::completion::{CompletionRequest, Message, PromptError, Reasoning, Section, SystemPrompt};
 use rig::conversation::{Conversation, Halt};
 use rig::error::{ErrorReport, ProviderError};
 use rig::message::{ImageDetail, UserContent};
+pub use rig::providers::gemini::completion::usage_of as gemini_usage_of;
 use rig::providers::gemini::extension::GeminiOptions;
 use rig::providers::registry::ProviderId;
 use rig::rig_reqwest::ReqwestMiddlewareClient;

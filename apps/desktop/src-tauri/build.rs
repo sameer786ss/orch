@@ -52,6 +52,9 @@ fn load_dotenv_for_compile() {
         println!("cargo:rerun-if-env-changed={key}");
     }
 
-    println!("cargo:rerun-if-changed=../.env");
-    println!("cargo:rerun-if-changed=.env");
+    for dotenv_path in ["../.env", ".env"] {
+        if std::path::Path::new(dotenv_path).exists() {
+            println!("cargo:rerun-if-changed={dotenv_path}");
+        }
+    }
 }

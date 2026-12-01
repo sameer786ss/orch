@@ -54,6 +54,6 @@ strip = "symbols"
 
 [profile.dist]
 inherits = "release"
-lto = "fat"
+lto = "thin"
 codegen-units = 1
 strip = "symbols"

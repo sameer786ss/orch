@@ -30,6 +30,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ". -> target"
+          cache-all-crates: true
 
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --locked

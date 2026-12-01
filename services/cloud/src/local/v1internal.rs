@@ -50,29 +50,11 @@ const UTILITY_RATES: ModelRates = ModelRates {
     output_per_mtok: config::UTILITY_OUTPUT_PER_MTOK_USD,
 };
 
-#[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-struct GeminiUsage {
-    prompt_token_count: u64,
-    tool_use_prompt_token_count: u64,
-    candidates_token_count: u64,
-    thoughts_token_count: u64,
-}
-
-impl GeminiUsage {
-    fn from_response(response: &Value) -> Result<Option<Self>, serde_json::Error> {
-        response
-            .get("usageMetadata")
-            .map(Self::deserialize)
-            .transpose()
-    }
-
-    fn cost_usd(&self, rates: ModelRates) -> f64 {
-        rates.cost_usd(
-            self.prompt_token_count + self.tool_use_prompt_token_count,
-            self.candidates_token_count + self.thoughts_token_count,
-        )
-    }
+fn cost_usd(usage: &orchharness::llm::Usage, rates: ModelRates) -> f64 {
+    rates.cost_usd(
+        usage.input_tokens.unwrap_or(0),
+        usage.output_tokens.unwrap_or(0),
+    )
 }
 
 #[derive(Clone)]
@@ -208,22 +190,25 @@ pub async fn list_models() -> Json<Vec<ModelInfo>> {
 }
 
 fn unwrap_envelope(mut envelope: Value) -> Result<Value, String> {
-    envelope
-        .get_mut("response")
-        .map(Value::take)
-        .ok_or_else(|| "model provider event has no response".to_string())
-}
-
-fn read_usage(response: &Value, usage: &mut Option<GeminiUsage>) -> Result<(), String> {
-    if let Some(reported) = GeminiUsage::from_response(response)
-        .map_err(|error| format!("model provider usage was invalid: {error}"))?
-    {
-        *usage = Some(reported);
+    if let Some(response) = envelope.get_mut("response").map(Value::take) {
+        return Ok(response);
     }
-    Ok(())
+    if envelope.get("error").is_some() {
+        return Ok(envelope);
+    }
+    Err("model provider event has no response".to_string())
 }
 
-fn transform_data(data: &str, usage: &mut Option<GeminiUsage>) -> Result<Option<String>, String> {
+fn read_usage(response: &Value, usage: &mut Option<orchharness::llm::Usage>) {
+    if let Some(meta) = response.get("usageMetadata") {
+        *usage = Some(orchharness::llm::gemini_usage_of(meta));
+    }
+}
+
+fn transform_data(
+    data: &str,
+    usage: &mut Option<orchharness::llm::Usage>,
+) -> Result<Option<String>, String> {
     let trimmed = data.trim();
     if trimmed.is_empty() {
         return Ok(None);
@@ -231,7 +216,7 @@ fn transform_data(data: &str, usage: &mut Option<GeminiUsage>) -> Result<Option<
     let envelope: Value = serde_json::from_str(trimmed)
         .map_err(|error| format!("model provider event was not JSON: {error}"))?;
     let response = unwrap_envelope(envelope)?;
-    read_usage(&response, usage)?;
+    read_usage(&response, usage);
     Ok(Some(sse::data_only(&response)))
 }
 
@@ -362,7 +347,7 @@ async fn relay_stream(
     tx: mpsc::Sender<String>,
 ) {
     let mut stream = response.bytes_stream().eventsource();
-    let mut usage: Option<GeminiUsage> = None;
+    let mut usage: Option<orchharness::llm::Usage> = None;
     let mut client_disconnected = false;
     let idle_limit = Duration::from_secs(config::STREAM_IDLE_TIMEOUT_SECS);
 
@@ -416,7 +401,7 @@ async fn relay_stream(
     }
     if let Some(usage) = usage {
         state
-            .record_cost(&user_id, usage.cost_usd(model.rates))
+            .record_cost(&user_id, cost_usd(&usage, model.rates))
             .await;
     }
 }
@@ -472,10 +457,10 @@ pub async fn dispatch_chat(
             .map_err(|error| ApiError::unreachable(SERVICE, error))?;
         let reply = unwrap_envelope(envelope).map_err(ApiError::bad_gateway)?;
         let mut usage = None;
-        read_usage(&reply, &mut usage).map_err(ApiError::bad_gateway)?;
+        read_usage(&reply, &mut usage);
         if let Some(usage) = usage {
             state
-                .record_cost(user_id, usage.cost_usd(model.rates))
+                .record_cost(user_id, cost_usd(&usage, model.rates))
                 .await;
         }
         return Ok(VertexOutput::Json(reply));
@@ -666,11 +651,10 @@ pub async fn generate_text(
     let parsed = unwrap_envelope(envelope).map_err(ApiError::bad_gateway)?;
 
     let mut usage = None;
-    if read_usage(&parsed, &mut usage).is_ok()
-        && let Some(usage) = usage
-    {
+    read_usage(&parsed, &mut usage);
+    if let Some(usage) = usage {
         state
-            .record_cost(user_id, usage.cost_usd(UTILITY_RATES))
+            .record_cost(user_id, cost_usd(&usage, UTILITY_RATES))
             .await;
     }
 
