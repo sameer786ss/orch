@@ -310,7 +310,7 @@ pub async fn handle_auth_callback(
         id: res.user.id,
         email: res.user.email,
         display_name: res.user.display_name,
-        photo_url: res.user.avatar_url,
+        photo_url: res.user.photo_url,
     };
 
     Ok(CompletedSignIn {
