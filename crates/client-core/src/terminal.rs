@@ -16,7 +16,7 @@ enum TerminalCommand {
     Close,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct TerminalManager {
     sessions: Arc<DashMap<String, mpsc::Sender<TerminalCommand>>>,
 }
