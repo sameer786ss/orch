@@ -634,12 +634,16 @@ async fn launch_supervised(
     };
 
     let skills = load_embedded_skills();
+    let static_env_note = format!(
+        "Sandbox Environment (Linux / E2B)\nUploads directory: {}",
+        config::UPLOAD_DIR
+    );
     let agent = build_agent(AgentInputs {
         client: &client,
         model,
         tools: &tools_ctx,
         workspace: Some(&workspace.repo_dir),
-        environment_note: Some(&lease.env_note),
+        environment_note: Some(&static_env_note),
         connector_tools,
         thinking_effort,
         skills,

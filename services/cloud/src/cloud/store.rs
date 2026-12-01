@@ -45,6 +45,12 @@ pub struct CloudWorkspaceRecord {
     pub updated_at: i64,
 }
 
+macro_rules! workspace_cols {
+    () => {
+        "doc_id, user_id, name, workspace_uri, repo_url, repo_dir, is_private, sandbox_id, domain, envd_access_token, created_at, updated_at"
+    };
+}
+
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct GithubAccountRecord {
     pub user_id: String,
@@ -57,12 +63,24 @@ pub struct GithubAccountRecord {
     pub updated_at: i64,
 }
 
+macro_rules! github_account_cols {
+    () => {
+        "user_id, github_id, login, name, avatar_url, email, token_ciphertext, updated_at"
+    };
+}
+
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct OAuthStateRecord {
     pub state: String,
     pub user_id: String,
     pub platform: String,
     pub expires_at: i64,
+}
+
+macro_rules! oauth_state_cols {
+    () => {
+        "state, user_id, platform, expires_at"
+    };
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -80,6 +98,12 @@ pub struct CloudSessionRecord {
     pub run_status: String,
     pub run_heartbeat: i64,
     pub next_seq: i64,
+}
+
+macro_rules! session_cols {
+    () => {
+        "id, title, workspace_path, user_id, updated_at, context_tokens, input_tokens, output_tokens, cached_tokens, reasoning_tokens, run_status, run_heartbeat, next_seq"
+    };
 }
 
 impl CloudSessionRecord {
@@ -124,9 +148,11 @@ impl Database {
         &self,
         doc_id: &str,
     ) -> Result<Option<CloudWorkspaceRecord>, String> {
-        sqlx::query_as::<_, CloudWorkspaceRecord>(
-            "SELECT * FROM orch_cloud_workspaces WHERE doc_id = $1",
-        )
+        sqlx::query_as::<_, CloudWorkspaceRecord>(concat!(
+            "SELECT ",
+            workspace_cols!(),
+            " FROM orch_cloud_workspaces WHERE doc_id = $1"
+        ))
         .bind(doc_id)
         .fetch_optional(&self.pool)
         .await
@@ -143,7 +169,7 @@ impl Database {
         repo_dir: &str,
         is_private: bool,
     ) -> Result<CloudWorkspaceRecord, String> {
-        sqlx::query_as::<_, CloudWorkspaceRecord>(
+        sqlx::query_as::<_, CloudWorkspaceRecord>(concat!(
             r#"
             INSERT INTO orch_cloud_workspaces (
                 doc_id, user_id, name, workspace_uri, repo_url, repo_dir,
@@ -157,9 +183,9 @@ impl Database {
                 repo_dir = EXCLUDED.repo_dir,
                 is_private = EXCLUDED.is_private,
                 updated_at = EXCLUDED.updated_at
-            RETURNING *
-            "#,
-        )
+            RETURNING "#,
+            workspace_cols!()
+        ))
         .bind(doc_id)
         .bind(user_id)
         .bind(name)
@@ -217,14 +243,15 @@ impl Database {
         &self,
         user_id: &str,
     ) -> Result<Vec<CloudWorkspaceRecord>, String> {
-        sqlx::query_as::<_, CloudWorkspaceRecord>(
-            r#"
-            SELECT * FROM orch_cloud_workspaces
+        sqlx::query_as::<_, CloudWorkspaceRecord>(concat!(
+            "SELECT ",
+            workspace_cols!(),
+            r#" FROM orch_cloud_workspaces
             WHERE user_id = $1
             ORDER BY updated_at DESC
             LIMIT $2
-            "#,
-        )
+            "#
+        ))
         .bind(user_id)
         .bind(config::SESSION_PAGE_SIZE as i64)
         .fetch_all(&self.pool)
@@ -236,9 +263,11 @@ impl Database {
         &self,
         user_id: &str,
     ) -> Result<Option<GithubAccountRecord>, String> {
-        sqlx::query_as::<_, GithubAccountRecord>(
-            "SELECT * FROM orch_github_accounts WHERE user_id = $1",
-        )
+        sqlx::query_as::<_, GithubAccountRecord>(concat!(
+            "SELECT ",
+            github_account_cols!(),
+            " FROM orch_github_accounts WHERE user_id = $1"
+        ))
         .bind(user_id)
         .fetch_optional(&self.pool)
         .await
@@ -303,9 +332,10 @@ impl Database {
     }
 
     pub async fn take_oauth_state(&self, state: &str) -> Result<Option<OAuthStateRecord>, String> {
-        sqlx::query_as::<_, OAuthStateRecord>(
-            "DELETE FROM orch_oauth_states WHERE state = $1 RETURNING *",
-        )
+        sqlx::query_as::<_, OAuthStateRecord>(concat!(
+            "DELETE FROM orch_oauth_states WHERE state = $1 RETURNING ",
+            oauth_state_cols!()
+        ))
         .bind(state)
         .fetch_optional(&self.pool)
         .await
@@ -330,9 +360,11 @@ impl Database {
     }
 
     pub async fn get_session(&self, id: &str) -> Result<Option<CloudSessionRecord>, String> {
-        sqlx::query_as::<_, CloudSessionRecord>(
-            "SELECT * FROM orch_cloud_sessions WHERE id = $1",
-        )
+        sqlx::query_as::<_, CloudSessionRecord>(concat!(
+            "SELECT ",
+            session_cols!(),
+            " FROM orch_cloud_sessions WHERE id = $1"
+        ))
         .bind(id)
         .fetch_optional(&self.pool)
         .await
@@ -348,16 +380,16 @@ impl Database {
         model: &str,
     ) -> Result<(CloudSessionRecord, bool), String> {
         let now = now_ms();
-        if let Some(created) = sqlx::query_as::<_, CloudSessionRecord>(
+        if let Some(created) = sqlx::query_as::<_, CloudSessionRecord>(concat!(
             r#"
             INSERT INTO orch_cloud_sessions (
                 id, workspace_path, user_id, repo_url, model, created_at, updated_at
             )
             VALUES ($1, $2, $3, $4, $5, $6, $6)
             ON CONFLICT (id) DO NOTHING
-            RETURNING *
-            "#,
-        )
+            RETURNING "#,
+            session_cols!()
+        ))
         .bind(id)
         .bind(workspace_path)
         .bind(user_id)
@@ -371,14 +403,14 @@ impl Database {
             return Ok((created, true));
         }
 
-        let record = sqlx::query_as::<_, CloudSessionRecord>(
+        let record = sqlx::query_as::<_, CloudSessionRecord>(concat!(
             r#"
             UPDATE orch_cloud_sessions
             SET updated_at = $2, model = $3
             WHERE id = $1
-            RETURNING *
-            "#,
-        )
+            RETURNING "#,
+            session_cols!()
+        ))
         .bind(id)
         .bind(now)
         .bind(model)
@@ -500,16 +532,17 @@ impl Database {
 
         let mut rows = match (workspace_path, parsed_cursor) {
             (Some(ws), Some((c_ts, c_id))) => {
-                sqlx::query_as::<_, CloudSessionRecord>(
-                    r#"
-                    SELECT * FROM orch_cloud_sessions
+                sqlx::query_as::<_, CloudSessionRecord>(concat!(
+                    "SELECT ",
+                    session_cols!(),
+                    r#" FROM orch_cloud_sessions
                     WHERE user_id = $1
                       AND workspace_path = $2
                       AND (updated_at, id) < ($3, $4)
                     ORDER BY updated_at DESC, id DESC
                     LIMIT $5
-                    "#,
-                )
+                    "#
+                ))
                 .bind(user_id)
                 .bind(ws)
                 .bind(c_ts)
@@ -519,15 +552,16 @@ impl Database {
                 .await
             }
             (Some(ws), None) => {
-                sqlx::query_as::<_, CloudSessionRecord>(
-                    r#"
-                    SELECT * FROM orch_cloud_sessions
+                sqlx::query_as::<_, CloudSessionRecord>(concat!(
+                    "SELECT ",
+                    session_cols!(),
+                    r#" FROM orch_cloud_sessions
                     WHERE user_id = $1
                       AND workspace_path = $2
                     ORDER BY updated_at DESC, id DESC
                     LIMIT $3
-                    "#,
-                )
+                    "#
+                ))
                 .bind(user_id)
                 .bind(ws)
                 .bind(fetch_limit)
@@ -535,15 +569,16 @@ impl Database {
                 .await
             }
             (None, Some((c_ts, c_id))) => {
-                sqlx::query_as::<_, CloudSessionRecord>(
-                    r#"
-                    SELECT * FROM orch_cloud_sessions
+                sqlx::query_as::<_, CloudSessionRecord>(concat!(
+                    "SELECT ",
+                    session_cols!(),
+                    r#" FROM orch_cloud_sessions
                     WHERE user_id = $1
                       AND (updated_at, id) < ($2, $3)
                     ORDER BY updated_at DESC, id DESC
                     LIMIT $4
-                    "#,
-                )
+                    "#
+                ))
                 .bind(user_id)
                 .bind(c_ts)
                 .bind(c_id)
@@ -552,14 +587,15 @@ impl Database {
                 .await
             }
             (None, None) => {
-                sqlx::query_as::<_, CloudSessionRecord>(
-                    r#"
-                    SELECT * FROM orch_cloud_sessions
+                sqlx::query_as::<_, CloudSessionRecord>(concat!(
+                    "SELECT ",
+                    session_cols!(),
+                    r#" FROM orch_cloud_sessions
                     WHERE user_id = $1
                     ORDER BY updated_at DESC, id DESC
                     LIMIT $2
-                    "#,
-                )
+                    "#
+                ))
                 .bind(user_id)
                 .bind(fetch_limit)
                 .fetch_all(&self.pool)

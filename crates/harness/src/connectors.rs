@@ -121,7 +121,8 @@ impl ConnectorManager {
     }
 
     pub async fn prepare_session(&self, platform: Option<&str>) -> AppResult<Vec<DynamicTool>> {
-        let session = self.client.create_session(platform).await?;
+        let mut session = self.client.create_session(platform).await?;
+        session.tools.sort_by(|a, b| a.slug.cmp(&b.slug));
         let session_id: Arc<str> = session.session_id.into();
         let mut tools = Vec::with_capacity(session.tools.len());
         for wire in session.tools {

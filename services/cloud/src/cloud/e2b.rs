@@ -353,7 +353,6 @@ struct ManagedSandbox {
     conn: Option<SandboxConn>,
     user_id: String,
     repo_ready: bool,
-    env_note: String,
     git_auth_token: String,
     active_leases: usize,
     idle_pause_task: Option<JoinHandle<()>>,
@@ -384,7 +383,6 @@ impl Drop for LeaseInner {
 pub struct SandboxLease {
     pub manager: SandboxManager,
     pub conn: SandboxConn,
-    pub env_note: String,
     _inner: Arc<LeaseInner>,
 }
 
@@ -516,7 +514,6 @@ impl SandboxManager {
                 .await
                 .map_err(ApiError::internal)?;
             guard.repo_ready = false;
-            guard.env_note.clear();
             guard.git_auth_token.clear();
             conn = Some(created);
         }
@@ -532,8 +529,8 @@ impl SandboxManager {
                 .await?;
             guard.git_auth_token = token;
         }
-        if !guard.repo_ready || guard.env_note.is_empty() {
-            guard.env_note = self.ensure_repo_cloned(&conn, workspace).await?;
+        if !guard.repo_ready {
+            self.ensure_repo_cloned(&conn, workspace).await?;
             guard.repo_ready = true;
             self.file_index_cache.invalidate(&doc_id).await;
         }
@@ -541,12 +538,10 @@ impl SandboxManager {
         guard.conn = Some(conn.clone());
         guard.user_id = user_id.to_string();
         guard.active_leases += 1;
-        let env_note = guard.env_note.clone();
 
         Ok(SandboxLease {
             manager: self.clone(),
             conn,
-            env_note,
             _inner: Arc::new(LeaseInner {
                 manager: self.clone(),
                 doc_id,
@@ -595,7 +590,6 @@ impl SandboxManager {
                 active_sandbox_id = conn.sandbox_id;
             }
             guard.repo_ready = false;
-            guard.env_note.clear();
             guard.git_auth_token.clear();
         }
         self.file_index_cache.invalidate(doc_id).await;
@@ -642,7 +636,6 @@ impl SandboxManager {
                     }
                     guard.conn = None;
                     guard.repo_ready = false;
-                    guard.env_note.clear();
                     guard.git_auth_token.clear();
                     guard.idle_pause_task = None;
                     remove_slot = Arc::strong_count(&slot) == 2;
@@ -667,7 +660,6 @@ impl SandboxManager {
             }
             if let Some(conn) = guard.conn.take() {
                 guard.repo_ready = false;
-                guard.env_note.clear();
                 guard.git_auth_token.clear();
                 conns.push(conn);
             }
@@ -714,15 +706,15 @@ impl SandboxManager {
         &self,
         conn: &SandboxConn,
         workspace: &CloudWorkspace,
-    ) -> ApiResult<String> {
+    ) -> ApiResult<()> {
         let mut envs = HashMap::new();
         envs.insert("REPO_URL".to_string(), workspace.repo_url.clone());
         envs.insert("REPO_DIR".to_string(), workspace.repo_dir.clone());
         envs.insert("WS_ROOT".to_string(), config::WORKSPACE_ROOT.to_string());
         envs.insert("UPLOAD_DIR".to_string(), config::UPLOAD_DIR.to_string());
         envs.insert("GIT_TERMINAL_PROMPT".to_string(), "0".to_string());
-        let script = r#"mkdir -p "$WS_ROOT" "$UPLOAD_DIR" && if [ ! -d "$REPO_DIR/.git" ]; then git clone --depth 1 "$REPO_URL" "$REPO_DIR"; fi && cd "$REPO_DIR" && echo "Branch: $(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)" && ls -1A --group-directories-first | head -n 40"#;
-        let (code, out, err) = self
+        let script = r#"mkdir -p "$WS_ROOT" "$UPLOAD_DIR" && if [ ! -d "$REPO_DIR/.git" ]; then git clone --depth 1 "$REPO_URL" "$REPO_DIR"; fi"#;
+        let (code, _out, err) = self
             .run_oneshot(conn, "/bin/bash", &["-c", script], None, Some(envs), 120)
             .await?;
         if code != 0 {
@@ -733,18 +725,7 @@ impl SandboxManager {
                 format!("Failed to clone repository {}: {detail}", workspace.repo_url)
             }));
         }
-        let trimmed = out.trim();
-        Ok(if trimmed.is_empty() {
-            format!(
-                "Sandbox Environment (Linux / E2B)\nUploads directory: {}",
-                config::UPLOAD_DIR
-            )
-        } else {
-            format!(
-                "Sandbox Environment (Linux / E2B)\nUploads directory: {}\n{trimmed}",
-                config::UPLOAD_DIR
-            )
-        })
+        Ok(())
     }
 
     async fn create_sandbox(&self, user_id: &str, workspace_uri: &str) -> ApiResult<SandboxConn> {
