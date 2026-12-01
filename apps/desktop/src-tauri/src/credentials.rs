@@ -1,6 +1,6 @@
 use keyring::Entry;
 
-use orchharness::error::{AppError, AppResult};
+use orch_engine::error::{AppError, AppResult};
 
 const SERVICE: &str = "Orch";
 

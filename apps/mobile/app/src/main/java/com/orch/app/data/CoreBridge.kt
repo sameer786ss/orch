@@ -4,6 +4,7 @@ import com.orch.app.BuildConfig
 import uniffi.orch_client_core.OrchCore
 import uniffi.orch_client_core.OrchCoreException
 import uniffi.orch_client_core.SessionObserver
+import uniffi.orch_client_core.TerminalObserver
 import uniffi.orch_client_core.TokenProvider
 import uniffi.orch_client_core.UserEventObserver
 import uniffi.orch_protocol.AttachmentView
@@ -135,6 +136,32 @@ class CoreBridge(baseUrl: String = BuildConfig.ORCH_API_BASE_URL) {
         ),
         sessionObserver(onPatch, onError)
     )
+
+    suspend fun terminalOpen(
+        id: String,
+        workspace: String,
+        cols: Int,
+        rows: Int,
+        onOpen: () -> Unit,
+        onData: (ByteArray) -> Unit,
+        onExit: () -> Unit,
+        onError: (String) -> Unit
+    ) = core.terminalOpen(
+        id = id,
+        workspace = workspace,
+        cols = cols.toUShort(),
+        rows = rows.toUShort(),
+        observer = object : TerminalObserver {
+            override fun onOpen() = onOpen()
+            override fun onData(bytes: ByteArray) = onData(bytes)
+            override fun onExit() = onExit()
+            override fun onError(message: String) = onError(message)
+        }
+    )
+
+    fun terminalWrite(id: String, data: ByteArray) = core.terminalWrite(id, data)
+    fun terminalResize(id: String, cols: Int, rows: Int) = core.terminalResize(id, cols.toUShort(), rows.toUShort())
+    fun terminalClose(id: String) = core.terminalClose(id)
 
     private fun sessionObserver(
         onPatch: (SessionPatch) -> Unit,

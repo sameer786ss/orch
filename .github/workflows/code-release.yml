@@ -43,37 +43,44 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: apps/desktop
+        working-directory: apps/ui
     steps:
       - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v6
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: apps/desktop/package-lock.json
 
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.97.1"
+          targets: wasm32-unknown-unknown
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ". -> target"
-          shared-key: export-ts
+          shared-key: ui-wasm
           cache-all-crates: true
+
+      - name: Install wasm-bindgen-cli
+        run: |
+          set -euo pipefail
+          ver="$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/"/, "", $3); print $3; exit}' ../../Cargo.lock)"
+          curl -fsSL "https://github.com/rustwasm/wasm-bindgen/releases/download/${ver}/wasm-bindgen-${ver}-x86_64-unknown-linux-musl.tar.gz" \
+            | tar -xz --strip-components=1 -C "$HOME/.cargo/bin" "wasm-bindgen-${ver}-x86_64-unknown-linux-musl/wasm-bindgen"
 
       - name: Stamp version
         run: node ../../scripts/stamp-desktop-version.mjs "${{ inputs.version }}"
 
-      - run: npm ci
+      - run: npm install
       - run: npm run gen:types
+      - run: npm run build:wasm
       - run: npm run build
 
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-frontend-dist
-          path: apps/desktop/dist
+          path: apps/ui/dist
           if-no-files-found: error
 
   build-mac:
@@ -97,8 +104,6 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: apps/desktop/package-lock.json
 
       - uses: dtolnay/rust-toolchain@master
         with:
@@ -118,9 +123,9 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: desktop-frontend-dist
-          path: apps/desktop/dist
+          path: apps/ui/dist
 
-      - run: npm ci
+      - run: npm install
 
       - name: Build macOS (${{ matrix.target }})
         run: |
@@ -148,8 +153,6 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: apps/desktop/package-lock.json
 
       - name: Disable Windows Defender
         shell: powershell
@@ -172,9 +175,9 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: desktop-frontend-dist
-          path: apps/desktop/dist
+          path: apps/ui/dist
 
-      - run: npm ci
+      - run: npm install
 
       - name: Build Windows Setup Executable
         shell: powershell

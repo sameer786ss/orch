@@ -109,6 +109,17 @@ impl From<String> for ApiError {
     }
 }
 
+impl From<orch_engine::error::AppError> for ApiError {
+    fn from(err: orch_engine::error::AppError) -> Self {
+        let status = StatusCode::from_u16(err.http_status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+        if status.is_server_error() {
+            Self::internal(err)
+        } else {
+            Self::new(status, err.to_string()).with_code(err.error_code())
+        }
+    }
+}
+
 macro_rules! from_rejection {
     ($($rejection:ty),*) => {
         $(

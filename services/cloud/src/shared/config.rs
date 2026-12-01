@@ -1,3 +1,4 @@
+use orch_runtime_cloud::{E2bConfig, R2Config};
 use serde::de::DeserializeOwned;
 
 pub struct Config {
@@ -6,19 +7,10 @@ pub struct Config {
     pub database_url: String,
     pub tavily_api_key: String,
     pub groq_api_key: String,
-    pub e2b_api_key: String,
-    pub e2b_template_id: String,
-    pub e2b_domain: String,
+    pub e2b: E2bConfig,
     pub r2: R2Config,
     pub antigravity: AntigravityConfig,
     pub composio: ComposioConfig,
-}
-
-pub struct R2Config {
-    pub endpoint: String,
-    pub access_key_id: String,
-    pub secret_access_key: String,
-    pub bucket: String,
 }
 
 pub struct AntigravityConfig {
@@ -61,16 +53,16 @@ impl Config {
             "ANTIGRAVITY_REFRESH_TOKENS must contain at least one token"
         );
         Self {
-            port: var("PORT")
-                .parse()
-                .expect("PORT must be a valid port number"),
+            port: var("PORT").parse().expect("PORT must be a valid port number"),
             project_id: var("VERTEX_PROJECT_ID"),
             database_url: var("DATABASE_URL"),
             tavily_api_key: var("TAVILY_API_KEY"),
             groq_api_key: var("GROQ_API_KEY"),
-            e2b_api_key: var("E2B_API_KEY"),
-            e2b_template_id: var("E2B_TEMPLATE_ID"),
-            e2b_domain: optional_var("E2B_DOMAIN", "e2b.app"),
+            e2b: E2bConfig {
+                api_key: var("E2B_API_KEY"),
+                template_id: var("E2B_TEMPLATE_ID"),
+                domain: optional_var("E2B_DOMAIN", "e2b.app"),
+            },
             r2: R2Config {
                 endpoint: var("R2_ENDPOINT").trim_end_matches('/').to_string(),
                 access_key_id: var("R2_ACCESS_KEY_ID"),
@@ -80,9 +72,7 @@ impl Config {
             antigravity: AntigravityConfig {
                 client_id: var("ANTIGRAVITY_CLIENT_ID"),
                 client_secret: var("ANTIGRAVITY_CLIENT_SECRET"),
-                endpoint: var("ANTIGRAVITY_ENDPOINT")
-                    .trim_end_matches('/')
-                    .to_string(),
+                endpoint: var("ANTIGRAVITY_ENDPOINT").trim_end_matches('/').to_string(),
                 project_id: var("ANTIGRAVITY_PROJECT_ID"),
                 refresh_tokens,
             },
@@ -100,12 +90,6 @@ pub const GOOGLE_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 pub const TAVILY_SEARCH_URL: &str = "https://api.tavily.com/search";
 pub const GROQ_TRANSCRIBE_URL: &str = "https://api.groq.com/openai/v1/audio/transcriptions";
 pub const COMPOSIO_API_BASE: &str = "https://backend.composio.dev/api/v3.1";
-
-pub const E2B_API_BASE: &str = "https://api.e2b.app";
-pub const E2B_ENVD_PORT: u16 = 49983;
-pub const E2B_IDLE_PAUSE_SECS: u64 = 40;
-pub const E2B_REQUEST_TIMEOUT_SECS: u64 = 60;
-pub const E2B_SANDBOX_TIMEOUT_SECS: u64 = 3600;
 
 pub const UTILITY_MODEL: &str = "gemini-3.5-flash-lite";
 pub const UTILITY_INPUT_PER_MTOK_USD: f64 = 0.25;
@@ -126,17 +110,10 @@ pub const AUTH_CACHE_CAPACITY: u64 = 2000;
 pub const HTTP_CONNECT_TIMEOUT_SECS: u64 = 15;
 pub const HTTP_REQUEST_TIMEOUT_SECS: u64 = 120;
 pub const UPSTREAM_OPEN_TIMEOUT_SECS: u64 = 60;
-pub const DB_MAX_CONNECTIONS: u32 = 16;
-pub const DB_ACQUIRE_TIMEOUT_SECS: u64 = 15;
 pub const SHUTDOWN_GRACE_SECS: u64 = 25;
-pub const DELETION_SWEEP_INTERVAL_SECS: u64 = 30;
 
 pub const DEFAULT_BODY_LIMIT_BYTES: usize = 1024 * 1024;
 pub const LARGE_BODY_LIMIT_BYTES: usize = 64 * 1024 * 1024;
-pub use orchharness::config::{
-    CLOUD_MAX_ATTACHMENT_TOTAL_BYTES, CLOUD_SCRATCH_WORKSPACE, CLOUD_WORKSPACE_PREFIX,
-    MAX_ATTACHMENT_SOURCE_BYTES,
-};
 
 pub const TITLE_PROMPT: &str = "Generate a concise, 3 to 6 word title summarizing this user prompt. Do not use quotes or punctuation.\n\nUser prompt: ";
 pub const TITLE_PROMPT_MAX_CHARS: usize = 2000;
@@ -144,31 +121,4 @@ pub const TITLE_MAX_OUTPUT_TOKENS: u64 = 64;
 pub const SUMMARIZE_DEFAULT_MAX_TOKENS: u64 = 8000;
 
 pub const STREAM_IDLE_TIMEOUT_SECS: u64 = 1800;
-pub const KEEPALIVE_SECS: u64 = 15;
-pub const HEARTBEAT_SECS: u64 = 30;
-pub const RUN_LEASE_SECS: i64 = 90;
-pub const RUN_CANCEL_WAIT_SECS: u64 = 15;
 pub const MAX_STREAM_BUFFER_BYTES: usize = 32 * 1024 * 1024;
-pub const SUBSCRIBER_CHANNEL_CAPACITY: usize = 64;
-
-pub const SESSION_PAGE_SIZE: usize = 300;
-pub const DEFAULT_SESSIONS_LIMIT: usize = 50;
-pub const MAX_SESSIONS_LIMIT: usize = 200;
-pub const FILE_INDEX_CACHE_TTL_SECS: u64 = 30;
-
-pub const MAX_SANDBOX_LEASES_PER_USER: usize = 4;
-pub const MAX_SANDBOX_LEASES_TOTAL: usize = 16;
-
-pub const WORKSPACE_ROOT: &str = "/home/user/workspace";
-pub const UPLOAD_DIR: &str = "/home/user/uploads";
-
-pub const MAX_TEXT_PREVIEW_BYTES: usize = 512 * 1024;
-pub const MAX_BINARY_PREVIEW_BYTES: u64 = 16 * 1024 * 1024;
-pub const FILE_LIST_DEFAULT_LIMIT: usize = 100;
-pub const FILE_LIST_MAX_LIMIT: usize = 2000;
-
-pub const DEFAULT_HISTORY_LIMIT: usize = 200;
-pub const MAX_HISTORY_LIMIT: usize = 1000;
-
-pub const TERMINAL_PING_SECS: u64 = 30;
-pub const TERMINAL_IDLE_TIMEOUT_SECS: u64 = 90;

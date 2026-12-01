@@ -16,7 +16,6 @@ import com.orch.app.data.ApiError
 import com.orch.app.data.ArtifactLoader
 import com.orch.app.data.ArtifactState
 import com.orch.app.data.CoreBridge
-import com.orch.app.data.OrchClient
 import com.orch.app.data.OrchPreferences
 import com.orch.app.data.runCatchingSuspend
 import com.orch.app.data.toApiError
@@ -148,12 +147,11 @@ data class ConnectorsUi(
 )
 
 class OrchViewModel(application: Application) : AndroidViewModel(application) {
-    private val client = OrchClient()
     private val core = CoreBridge()
     private val preferences = OrchPreferences(application)
     private val artifactLoader = ArtifactLoader(core, application.cacheDir)
     private val uploadDir = File(application.cacheDir, "uploads")
-    private val terminal = SandboxTerminal(client)
+    private val terminal = SandboxTerminal(core)
     private val resolver = application.contentResolver
 
     private val _workspace = MutableStateFlow(WorkspaceUi())

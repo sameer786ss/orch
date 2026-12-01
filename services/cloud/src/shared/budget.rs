@@ -5,10 +5,10 @@ use axum::http::StatusCode;
 use axum::{Extension, Json};
 use chrono::{Datelike, Utc};
 pub use orch_protocol::models::BudgetDto as BudgetStatus;
+use orch_runtime_cloud::Database;
 
 use crate::shared::auth::VerifiedUser;
 use crate::shared::config;
-use crate::shared::db::Database;
 use crate::shared::error::{ApiError, ApiResult};
 use crate::state::ServerState;
 
@@ -57,53 +57,48 @@ fn current_period() -> Period {
     }
 }
 
-impl Database {
-    /// Read-only budget lookup (never mutates/upserts on reads).
-    async fn budget_cost(&self, user_id: &str, period: &Period) -> Result<(f64, f64), String> {
-        let row: Option<(f64, f64, String)> = sqlx::query_as(
-            "SELECT cost_usd, limit_usd, period FROM budget WHERE user_id = $1",
-        )
-        .bind(user_id)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(|e| format!("budget query failed: {e}"))?;
+async fn budget_cost(db: &Database, user_id: &str, period: &Period) -> Result<(f64, f64), String> {
+    let row: Option<(f64, f64, String)> =
+        sqlx::query_as("SELECT cost_usd, limit_usd, period FROM budget WHERE user_id = $1")
+            .bind(user_id)
+            .fetch_optional(&db.pool)
+            .await
+            .map_err(|e| format!("budget query failed: {e}"))?;
 
-        let Some((cost, limit, stored_period)) = row else {
-            return Ok((0.0, config::DEFAULT_BUDGET_LIMIT_USD));
-        };
-        if !limit.is_finite() || limit < 0.0 {
-            return Err("budget limit_usd must be a finite non-negative number".to_string());
-        }
-        let effective_cost = if stored_period == period.id { cost } else { 0.0 };
-        Ok((effective_cost, limit))
+    let Some((cost, limit, stored_period)) = row else {
+        return Ok((0.0, config::DEFAULT_BUDGET_LIMIT_USD));
+    };
+    if !limit.is_finite() || limit < 0.0 {
+        return Err("budget limit_usd must be a finite non-negative number".to_string());
     }
+    let effective_cost = if stored_period == period.id { cost } else { 0.0 };
+    Ok((effective_cost, limit))
+}
 
-    async fn add_budget_cost(
-        &self,
-        user_id: &str,
-        period: &Period,
-        cost_usd: f64,
-    ) -> Result<f64, String> {
-        let (total,): (f64,) = sqlx::query_as(
-            r#"
-            INSERT INTO budget (user_id, cost_usd, limit_usd, period)
-            VALUES ($1, $2, $3, $4)
-            ON CONFLICT (user_id) DO UPDATE
-            SET cost_usd = CASE WHEN budget.period = EXCLUDED.period THEN budget.cost_usd + EXCLUDED.cost_usd ELSE EXCLUDED.cost_usd END,
-                period = EXCLUDED.period
-            RETURNING cost_usd
-            "#,
-        )
-        .bind(user_id)
-        .bind(cost_usd)
-        .bind(config::DEFAULT_BUDGET_LIMIT_USD)
-        .bind(&period.id)
-        .fetch_one(&self.pool)
-        .await
-        .map_err(|e| format!("budget increment failed: {e}"))?;
-
-        Ok(total)
-    }
+async fn add_budget_cost(
+    db: &Database,
+    user_id: &str,
+    period: &Period,
+    cost_usd: f64,
+) -> Result<f64, String> {
+    let (total,): (f64,) = sqlx::query_as(
+        r#"
+        INSERT INTO budget (user_id, cost_usd, limit_usd, period)
+        VALUES ($1, $2, $3, $4)
+        ON CONFLICT (user_id) DO UPDATE
+        SET cost_usd = CASE WHEN budget.period = EXCLUDED.period THEN budget.cost_usd + EXCLUDED.cost_usd ELSE EXCLUDED.cost_usd END,
+            period = EXCLUDED.period
+        RETURNING cost_usd
+        "#,
+    )
+    .bind(user_id)
+    .bind(cost_usd)
+    .bind(config::DEFAULT_BUDGET_LIMIT_USD)
+    .bind(&period.id)
+    .fetch_one(&db.pool)
+    .await
+    .map_err(|e| format!("budget increment failed: {e}"))?;
+    Ok(total)
 }
 
 #[utoipa::path(
@@ -128,29 +123,20 @@ impl ServerState {
             self.budget_cache.invalidate(user_id).await;
         }
 
-        let epoch_before = self
-            .budget_epoch
-            .get(user_id)
-            .map(|e| *e)
-            .unwrap_or(0);
+        let epoch_before = self.budget_epoch.get(user_id).map(|e| *e).unwrap_or(0);
         let db = self.db.clone();
         let uid = user_id.to_string();
         let status = self
             .budget_cache
             .try_get_with(uid.clone(), async move {
                 let p = current_period();
-                let (cost, limit) = db.budget_cost(&uid, &p).await?;
+                let (cost, limit) = budget_cost(&db, &uid, &p).await?;
                 Ok::<_, String>(new_budget(cost, limit, &p))
             })
             .await
             .map_err(|err: Arc<String>| ApiError::internal(err.as_str()))?;
 
-        // If a cost write raced with our read, evict the potentially stale cache entry.
-        let epoch_after = self
-            .budget_epoch
-            .get(user_id)
-            .map(|e| *e)
-            .unwrap_or(0);
+        let epoch_after = self.budget_epoch.get(user_id).map(|e| *e).unwrap_or(0);
         if epoch_after != epoch_before {
             self.budget_cache.invalidate(user_id).await;
         }
@@ -171,7 +157,7 @@ impl ServerState {
             return None;
         }
         let period = current_period();
-        let outcome = match self.db.add_budget_cost(user_id, &period, cost_usd).await {
+        let outcome = match add_budget_cost(&self.db, user_id, &period, cost_usd).await {
             Ok(total) => Some(total),
             Err(error) => {
                 tracing::error!(user = user_id, %error, "failed to record usage cost");

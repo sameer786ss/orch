@@ -4,10 +4,10 @@
   "version": "1.0.0",
   "identifier": "desktop.orch.live",
   "build": {
-    "beforeDevCommand": "npm run dev",
+    "beforeDevCommand": "npm --prefix ../ui run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "npm run build",
-    "frontendDist": "../dist",
+    "beforeBuildCommand": "npm --prefix ../ui run build",
+    "frontendDist": "../../ui/dist",
     "windows": {
       "staticVCRuntime": true
     }
@@ -36,7 +36,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost https://asset.localhost orch-media: http://orch-media.localhost https://orch-media.localhost data: blob: https:; media-src 'self' asset: http://asset.localhost https://asset.localhost orch-media: http://orch-media.localhost https://orch-media.localhost data: blob:; connect-src 'self' orch-media: http://orch-media.localhost https://orch-media.localhost https://orchapi.duckdns.org https://orch.live https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://oauth2.googleapis.com ipc: http://ipc.localhost; font-src 'self' data: blob:; frame-src 'none'; object-src 'self' blob:; worker-src 'self' blob:",
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost https://asset.localhost http://127.0.0.1:* data: blob: https:; media-src 'self' asset: http://asset.localhost https://asset.localhost http://127.0.0.1:* data: blob:; connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:* https://orchapi.duckdns.org wss://orchapi.duckdns.org https://orch.live https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://oauth2.googleapis.com ipc: http://ipc.localhost; font-src 'self' data: blob:; frame-src 'none'; object-src 'self' blob:; worker-src 'self' blob:",
       "assetProtocol": {
         "enable": true,
         "scope": ["**"]

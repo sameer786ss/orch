@@ -9,13 +9,14 @@ use orch_protocol::models::{
     BootstrapResponse, BudgetDto, CloudChatStreamRequest, CloudDirListing, CloudFileContent,
     CloudFileListResponse, CloudProjectDto, ConnectorAccountDto, ConnectorCatalogEntry,
 };
-use orch_protocol::reducer::{AttachmentView, SessionPatch};
+use orch_protocol::views::{AttachmentView, SessionPatch, SessionViewState};
 use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
 
 use crate::error::ClientError;
 use crate::http::OrchHttpClient;
 use crate::reducer::{SessionEpoch, SessionLogState};
+use crate::terminal::TerminalManager;
 
 const TEXT_DELTA_COALESCE_WINDOW: Duration = Duration::from_millis(24);
 
@@ -45,7 +46,6 @@ pub trait TokenProvider: Send + Sync {
 }
 
 async fn fetch_token(provider: Arc<dyn TokenProvider>) -> Result<String, OrchCoreError> {
-    // The Android token provider waits on Firebase, which forbids blocking on the main thread.
     tokio::task::spawn_blocking(move || provider.get_token())
         .await
         .map_err(ClientError::network)?
@@ -62,9 +62,14 @@ pub trait SessionObserver: Send + Sync {
     fn on_error(&self, message: String);
 }
 
-/// Coalesces rapid consecutive `ActiveTextAppended` patches targeting the same `(run_id, item_id)`
-/// over `TEXT_DELTA_COALESCE_WINDOW` (24 ms) so Kotlin avoids per-token JNI overhead while
-/// flushing immediately on any non-text transition, commit, cancel, or error.
+#[uniffi::export(with_foreign)]
+pub trait TerminalObserver: Send + Sync {
+    fn on_open(&self);
+    fn on_data(&self, bytes: Vec<u8>);
+    fn on_exit(&self);
+    fn on_error(&self, message: String);
+}
+
 struct PendingTextDelta {
     run_id: String,
     rev: u64,
@@ -143,6 +148,7 @@ pub struct OrchCore {
     session_state: Mutex<SessionLogState>,
     stream_cancel: Mutex<Option<CancellationToken>>,
     events_cancel: Mutex<Option<CancellationToken>>,
+    terminals: TerminalManager,
 }
 
 #[uniffi::export(async_runtime = "tokio")]
@@ -159,6 +165,24 @@ impl OrchCore {
             session_state: Mutex::new(SessionLogState::default()),
             stream_cancel: Mutex::new(None),
             events_cancel: Mutex::new(None),
+            terminals: TerminalManager::new(),
+        })
+    }
+
+    #[uniffi::constructor]
+    pub fn with_orchd(
+        gateway_base_url: String,
+        orchd_base_url: String,
+        token_provider: Arc<dyn TokenProvider>,
+    ) -> Result<Self, OrchCoreError> {
+        Ok(Self {
+            http: OrchHttpClient::with_orchd(gateway_base_url, orchd_base_url)?,
+            token_provider,
+            epoch: SessionEpoch::default(),
+            session_state: Mutex::new(SessionLogState::default()),
+            stream_cancel: Mutex::new(None),
+            events_cancel: Mutex::new(None),
+            terminals: TerminalManager::new(),
         })
     }
 
@@ -179,10 +203,7 @@ impl OrchCore {
     ) -> Result<String, OrchCoreError> {
         let token = fetch_token(self.token_provider.clone()).await?;
         let path = PathBuf::from(file_path);
-        Ok(self
-            .http
-            .transcribe_audio_file(&token, &path, &content_type)
-            .await?)
+        Ok(self.http.transcribe_audio_file(&token, &path, &content_type).await?)
     }
 
     pub async fn upload_blob_file(
@@ -193,10 +214,7 @@ impl OrchCore {
     ) -> Result<BlobRef, OrchCoreError> {
         let token = fetch_token(self.token_provider.clone()).await?;
         let path = PathBuf::from(file_path);
-        Ok(self
-            .http
-            .upload_blob_file(&token, &path, &mime_type, &name)
-            .await?)
+        Ok(self.http.upload_blob_file(&token, &path, &mime_type, &name).await?)
     }
 
     pub async fn download_blob_to_file(
@@ -206,10 +224,7 @@ impl OrchCore {
     ) -> Result<u64, OrchCoreError> {
         let token = fetch_token(self.token_provider.clone()).await?;
         let dest = PathBuf::from(dest_path);
-        Ok(self
-            .http
-            .download_blob_to_file(&token, &blob_id, &dest)
-            .await?)
+        Ok(self.http.download_blob_to_file(&token, &blob_id, &dest).await?)
     }
 
     pub async fn composio_catalog(&self) -> Result<Vec<ConnectorCatalogEntry>, OrchCoreError> {
@@ -228,10 +243,7 @@ impl OrchCore {
         platform: String,
     ) -> Result<String, OrchCoreError> {
         let token = fetch_token(self.token_provider.clone()).await?;
-        Ok(self
-            .http
-            .composio_connect(&token, &toolkit, &platform)
-            .await?)
+        Ok(self.http.composio_connect(&token, &toolkit, &platform).await?)
     }
 
     pub async fn composio_disconnect(&self, account_id: String) -> Result<(), OrchCoreError> {
@@ -251,10 +263,7 @@ impl OrchCore {
         repo_url: Option<String>,
     ) -> Result<CloudProjectDto, OrchCoreError> {
         let token = fetch_token(self.token_provider.clone()).await?;
-        Ok(self
-            .http
-            .create_cloud_project(&token, &name, path, repo_url)
-            .await?)
+        Ok(self.http.create_cloud_project(&token, &name, path, repo_url).await?)
     }
 
     pub async fn delete_cloud_project(&self, project_id: String) -> Result<(), OrchCoreError> {
@@ -294,10 +303,7 @@ impl OrchCore {
         limit: u32,
     ) -> Result<CloudFileListResponse, OrchCoreError> {
         let token = fetch_token(self.token_provider.clone()).await?;
-        Ok(self
-            .http
-            .cloud_files_list(&token, &workspace, &query, limit as usize)
-            .await?)
+        Ok(self.http.cloud_files_list(&token, &workspace, &query, limit as usize).await?)
     }
 
     pub async fn cloud_files_tree(
@@ -326,10 +332,49 @@ impl OrchCore {
     ) -> Result<u64, OrchCoreError> {
         let token = fetch_token(self.token_provider.clone()).await?;
         let dest = PathBuf::from(dest_path);
-        Ok(self
-            .http
-            .cloud_file_binary_to_file(&token, &workspace, &path, &dest)
-            .await?)
+        Ok(self.http.cloud_file_binary_to_file(&token, &workspace, &path, &dest).await?)
+    }
+
+    pub async fn terminal_open(
+        &self,
+        id: String,
+        workspace: String,
+        cols: u16,
+        rows: u16,
+        observer: Arc<dyn TerminalObserver>,
+    ) -> Result<(), OrchCoreError> {
+        let token = fetch_token(self.token_provider.clone()).await?;
+        let o1 = observer.clone();
+        let o2 = observer.clone();
+        let o3 = observer.clone();
+        let o4 = observer;
+        self.terminals
+            .open(
+                &self.http,
+                &token,
+                id,
+                &workspace,
+                cols,
+                rows,
+                move || o1.on_open(),
+                move |b| o2.on_data(b),
+                move || o3.on_exit(),
+                move |e| o4.on_error(e),
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub fn terminal_write(&self, id: String, data: Vec<u8>) -> Result<(), OrchCoreError> {
+        Ok(self.terminals.write(&id, data)?)
+    }
+
+    pub fn terminal_resize(&self, id: String, cols: u16, rows: u16) -> Result<(), OrchCoreError> {
+        Ok(self.terminals.resize(&id, cols, rows)?)
+    }
+
+    pub fn terminal_close(&self, id: String) {
+        self.terminals.close(&id);
     }
 
     pub async fn start_user_events(&self, observer: Arc<dyn UserEventObserver>) {
@@ -342,11 +387,7 @@ impl OrchCore {
             http.run_user_events_loop(
                 || {
                     let p = provider.clone();
-                    async move {
-                        fetch_token(p)
-                            .await
-                            .map_err(|e| ClientError::other(e.to_string()))
-                    }
+                    async move { fetch_token(p).await.map_err(|e| ClientError::other(e.to_string())) }
                 },
                 cancel,
                 move |event| {
@@ -376,8 +417,11 @@ impl OrchCore {
         if let Some(cancel) = self.stream_cancel.lock().take() {
             cancel.cancel();
         }
-        let mut st = self.session_state.lock();
-        st.reset()
+        self.session_state.lock().reset()
+    }
+
+    pub fn session_view_state(&self) -> SessionViewState {
+        self.session_state.lock().view_state()
     }
 
     pub fn begin_optimistic_turn(
@@ -386,17 +430,15 @@ impl OrchCore {
         text: String,
         attachments: Vec<AttachmentView>,
     ) -> Vec<SessionPatch> {
-        let mut st = self.session_state.lock();
-        st.begin_optimistic_turn(run_id, &text, attachments)
+        self.session_state
+            .lock()
+            .begin_optimistic_turn(run_id, &text, attachments)
     }
 
     pub fn abort_optimistic_turn(&self) -> Vec<SessionPatch> {
-        let mut st = self.session_state.lock();
-        st.abort_optimistic_turn()
+        self.session_state.lock().abort_optimistic_turn()
     }
 
-    /// Loads initial session history and returns a single `SessionReset` patch directly
-    /// without redundantly calling `SessionObserver::on_patch`.
     pub async fn load_session(
         &self,
         session_id: String,
@@ -465,11 +507,7 @@ impl OrchCore {
             .follow_cloud_session(
                 || {
                     let p = provider.clone();
-                    async move {
-                        fetch_token(p)
-                            .await
-                            .map_err(|e| ClientError::other(e.to_string()))
-                    }
+                    async move { fetch_token(p).await.map_err(|e| ClientError::other(e.to_string())) }
                 },
                 &session_id,
                 after_seq,
@@ -505,11 +543,7 @@ impl OrchCore {
             .start_cloud_chat(
                 || {
                     let p = provider.clone();
-                    async move {
-                        fetch_token(p)
-                            .await
-                            .map_err(|e| ClientError::other(e.to_string()))
-                    }
+                    async move { fetch_token(p).await.map_err(|e| ClientError::other(e.to_string())) }
                 },
                 &request,
                 after_seq,
@@ -539,10 +573,7 @@ impl OrchCore {
         if !self.epoch.is_current(epoch) {
             return false;
         }
-        let outcome = {
-            let mut st = self.session_state.lock();
-            st.apply_stream_event(&ev)
-        };
+        let outcome = self.session_state.lock().apply_stream_event(&ev);
         for patch in outcome.patches {
             coalescer.push(patch, observer);
         }

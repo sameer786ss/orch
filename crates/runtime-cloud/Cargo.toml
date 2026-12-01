@@ -1,0 +1,32 @@
+[package]
+name = "orch-runtime-cloud"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+orch-protocol = { workspace = true }
+orch-engine = { workspace = true }
+async-trait = { workspace = true }
+aws-sdk-s3 = "1.125"
+base64 = { workspace = true }
+bytes = { workspace = true }
+chrono = { version = "0.4", features = ["std"] }
+dashmap = { workspace = true }
+futures = { workspace = true }
+hex = { workspace = true }
+http = { workspace = true }
+mime_guess = { workspace = true }
+moka = { workspace = true, features = ["future"] }
+reqwest = { workspace = true, features = ["multipart", "form", "query", "stream"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "derive", "migrate", "macros"] }
+tokio = { workspace = true, features = ["sync", "time", "rt"] }
+tokio-util = { workspace = true, features = ["io"] }
+tracing = { workspace = true }
+uuid = { workspace = true }
+
+[lints]
+workspace = true

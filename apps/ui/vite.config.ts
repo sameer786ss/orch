@@ -1,0 +1,63 @@
+import path from "node:path";
+import { defineConfig, loadEnv } from "vite";
+import react from "@vitejs/plugin-react";
+
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), "");
+  const host = env.TAURI_DEV_HOST || process.env.TAURI_DEV_HOST;
+  const isWeb = mode === "web" || env.VITE_TARGET === "web" || process.env.VITE_TARGET === "web";
+
+  return {
+    plugins: [react()],
+    resolve: {
+      alias: {
+        "@orch/platform-shell": path.resolve(
+          __dirname,
+          isWeb ? "src/lib/platform/webShell.ts" : "src/lib/platform/desktopShell.ts"
+        ),
+      },
+    },
+    worker: { format: "es" },
+    build: {
+      target: "esnext",
+      sourcemap: false,
+      minify: "esbuild",
+      cssMinify: true,
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            const normalized = id.replace(/\\/g, "/");
+            if (!normalized.includes("/node_modules/")) return undefined;
+            const nmIndex = normalized.lastIndexOf("/node_modules/");
+            const segments = normalized.slice(nmIndex + "/node_modules/".length).split("/");
+            const pkgName =
+              segments[0].startsWith("@") && segments.length > 1
+                ? `${segments[0]}/${segments[1]}`
+                : segments[0];
+            if (pkgName === "react" || pkgName === "react-dom" || pkgName.startsWith("@tanstack")) {
+              return "vendor-react";
+            }
+            if (pkgName.startsWith("@radix-ui")) return "vendor-radix";
+            if (pkgName.startsWith("@tiptap")) return "vendor-tiptap";
+            if (pkgName.startsWith("@xterm")) return "vendor-xterm";
+            if (pkgName === "@react-symbols/icons" || pkgName === "react-icons") return "vendor-icons";
+            if (pkgName === "prismjs") return "vendor-prism";
+            if (pkgName === "pdfjs-dist") return normalized.includes("worker") ? undefined : "vendor-pdf";
+            if (pkgName === "docx-preview") return "vendor-docx";
+            if (pkgName === "pptxviewjs") return "vendor-pptx";
+            if (pkgName === "exceljs") return "vendor-xlsx";
+            if (pkgName === "react-markdown" || pkgName === "remark-gfm") return "vendor-markdown";
+            return undefined;
+          },
+        },
+      },
+    },
+    clearScreen: false,
+    server: {
+      port: 1420,
+      strictPort: true,
+      host: host || false,
+      hmr: host ? { protocol: "ws", host, port: 1421 } : undefined,
+    },
+  };
+});

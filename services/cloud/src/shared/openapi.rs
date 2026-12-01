@@ -18,8 +18,8 @@ use orch_protocol::models::{
 };
 use utoipa::OpenApi;
 
-use crate::local::tavily::SearchRequest;
-use crate::local::v1internal::{SummarizeRequest, SummarizeResponse, TitleRequest, TitleResponse};
+use crate::gateway::tavily::SearchRequest;
+use crate::gateway::v1internal::{SummarizeRequest, SummarizeResponse, TitleRequest, TitleResponse};
 
 #[derive(OpenApi)]
 #[openapi(
@@ -27,32 +27,17 @@ use crate::local::v1internal::{SummarizeRequest, SummarizeResponse, TitleRequest
     paths(
         crate::shared::bootstrap::handle,
         crate::shared::budget::handle,
-        crate::shared::events::stream_user_events,
-        crate::local::v1internal::list_models,
-        crate::local::v1internal::handle_title,
-        crate::local::v1internal::handle_summarize,
-        crate::local::tavily::handle,
-        crate::local::transcribe::handle,
-        crate::local::composio::catalog,
-        crate::local::composio::accounts,
-        crate::local::composio::connect,
-        crate::local::composio::disconnect,
-        crate::local::composio::create_session,
-        crate::local::composio::execute_session_tool,
-        crate::cloud::blobs::upload,
-        crate::cloud::blobs::download,
-        crate::cloud::projects::list,
-        crate::cloud::projects::create,
-        crate::cloud::projects::delete,
-        crate::cloud::sessions::list,
-        crate::cloud::sessions::history,
-        crate::cloud::sessions::delete,
-        crate::cloud::files::handle,
-        crate::cloud::terminal::issue_ticket,
-        crate::cloud::terminal::ws_handler,
-        crate::cloud::chat::stream,
-        crate::cloud::chat::stream_session,
-        crate::cloud::chat::cancel,
+        crate::gateway::v1internal::list_models,
+        crate::gateway::v1internal::handle_title,
+        crate::gateway::v1internal::handle_summarize,
+        crate::gateway::tavily::handle,
+        crate::gateway::transcribe::handle,
+        crate::gateway::composio::catalog,
+        crate::gateway::composio::accounts,
+        crate::gateway::composio::connect,
+        crate::gateway::composio::disconnect,
+        crate::gateway::composio::create_session,
+        crate::gateway::composio::execute_session_tool,
     ),
     components(schemas(
         ModelInfo,
@@ -86,7 +71,6 @@ use crate::local::v1internal::{SummarizeRequest, SummarizeResponse, TitleRequest
         CloudTreeEntry,
         CloudDirListing,
         CloudFileContent,
-        crate::cloud::terminal::TerminalTicketResponse,
         ToolIcon,
         ToolDisplayInfo,
         TurnUsage,
@@ -118,14 +102,8 @@ pub async fn spec() -> Response {
 
     Response::builder()
         .status(StatusCode::OK)
-        .header(
-            header::CONTENT_TYPE,
-            HeaderValue::from_static("application/json"),
-        )
-        .header(
-            header::CACHE_CONTROL,
-            HeaderValue::from_static("public, max-age=300"),
-        )
+        .header(header::CONTENT_TYPE, HeaderValue::from_static("application/json"))
+        .header(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=300"))
         .body(Body::from(bytes))
         .expect("valid OpenAPI response")
 }

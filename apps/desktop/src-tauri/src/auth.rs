@@ -6,7 +6,7 @@ use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 
 use crate::config;
-use orchharness::error::{AppError, AppResult};
+use orch_engine::error::{AppError, AppResult};
 
 const KEYRING_REFRESH_ACCOUNT: &str = "refresh_token";
 const CACHED_USER_FILE: &str = "user.json";
@@ -19,7 +19,7 @@ pub struct UserProfile {
     pub photo_url: Option<String>,
 }
 
-pub use orch_protocol::desktop::UserDisplay;
+pub use crate::types::UserDisplay;
 
 pub fn user_display_from_profile(p: &UserProfile) -> UserDisplay {
     let display_name = p
@@ -89,7 +89,7 @@ fn network_error(context: &str, error: reqwest::Error) -> AppError {
 impl FirebaseAuthClient {
     pub fn new() -> Self {
         Self {
-            client: orchharness::util::http_client(),
+            client: orch_engine::util::http_client(),
         }
     }
 
@@ -407,7 +407,7 @@ fn assign_param(params: &mut AuthCallbackParams, key: &str, value: &str) {
 }
 
 fn parse_auth_callback(raw: &str) -> AuthCallbackParams {
-    let normalized = match orchharness::util::strip_prefix_ignore_ascii_case(raw, "orch://") {
+    let normalized = match orch_engine::util::strip_prefix_ignore_ascii_case(raw, "orch://") {
         Some(rest) => format!("http://localhost/{rest}"),
         None => raw.to_string(),
     };

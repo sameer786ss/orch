@@ -1,11 +1,10 @@
 use axum::extract::State;
 use axum::{Extension, Json};
-use orch_protocol::models::{BootstrapResponse, ClientLimits};
-use orchharness::config as harness_config;
-use orchharness::media::RASTER_EXTENSIONS;
-use orchharness::models::vertex_models_dto;
+use orch_engine::config as harness_config;
+use orch_engine::media::RASTER_EXTENSIONS;
+use orch_engine::models::vertex_models_dto;
+use orch_protocol::models::{BootstrapResponse, ClientLimits, CloudProjectDto};
 
-use crate::cloud::projects;
 use crate::shared::auth::VerifiedUser;
 use crate::shared::error::ApiResult;
 use crate::state::ServerState;
@@ -28,11 +27,14 @@ pub async fn handle(
     State(state): State<ServerState>,
     Extension(user): Extension<VerifiedUser>,
 ) -> ApiResult<Json<BootstrapResponse>> {
-    let (budget, workspaces) = tokio::try_join!(
-        state.budget(&user.id),
-        async { state.db.list_workspaces(&user.id).await.map_err(Into::into) },
-    )?;
-    let projects = projects::map_workspaces(workspaces);
+    let (budget, workspaces) = tokio::try_join!(state.budget(&user.id), async {
+        state.db.list_workspaces(&user.id).await.map_err(Into::into)
+    })?;
+    let projects: Vec<CloudProjectDto> = workspaces
+        .into_iter()
+        .filter(|ws| !ws.workspace_uri.eq_ignore_ascii_case(harness_config::CLOUD_SCRATCH_WORKSPACE))
+        .map(CloudProjectDto::from)
+        .collect();
     Ok(Json(BootstrapResponse {
         models: vertex_models_dto(),
         limits: client_limits(),

@@ -18,7 +18,7 @@ fn main() {
                 attach_stacktrace: true,
                 send_default_pii: false,
                 traces_sample_rate: 0.2,
-                in_app_include: vec!["orch", "orch_lib", "orchharness"],
+                in_app_include: vec!["orch", "orch_lib", "orch_engine", "orchd"],
                 ..Default::default()
             },
         )))

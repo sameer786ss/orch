@@ -10,7 +10,9 @@ on:
       - rust-toolchain.toml
       - .cargo/**
       - crates/protocol/**
-      - crates/harness/**
+      - crates/engine/**
+      - crates/runtime-cloud/**
+      - crates/orchd/**
       - services/cloud/**
       - .github/workflows/cloud-build.yml
   workflow_dispatch:

@@ -6,21 +6,21 @@ use std::time::Duration;
 use dashmap::DashMap;
 use jsonwebtoken::DecodingKey;
 use moka::future::Cache;
-use orch_protocol::models::CloudFileEntry;
-use orchharness::connectors::{
+use orch_engine::connectors::{
     new_accounts_cache, new_catalog_cache, ConnectorAccountsCache, ConnectorCatalogCache,
 };
+use orch_engine::turn::TurnSupervisor;
+use orch_runtime_cloud::{
+    spawn_deletion_sweeper, CloudBlobStore, Database, R2Storage, SandboxManager,
+};
+use orchd::UserEventHub;
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
-use crate::cloud::e2b::SandboxManager;
-use crate::cloud::runs::LiveRun;
-use crate::local::v1internal::VertexTokenPool;
+use crate::gateway::v1internal::VertexTokenPool;
 use crate::shared::auth::CachedUser;
 use crate::shared::budget::BudgetStatus;
 use crate::shared::config::{self, Config};
-use crate::shared::db::{spawn_deletion_sweeper, Database, R2Storage};
-use crate::shared::events::UserEventHub;
 
 const USER_AGENT: &str = concat!("OrchCloud/", env!("CARGO_PKG_VERSION"));
 
@@ -31,6 +31,7 @@ pub struct ServerState {
     pub streaming_http: reqwest::Client,
     pub db: Database,
     pub storage: R2Storage,
+    pub blobs: CloudBlobStore,
     pub auth_cache: Cache<[u8; 32], CachedUser>,
     pub auth_key_cache: Cache<(), Arc<HashMap<String, Arc<DecodingKey>>>>,
     pub auth_key_refresh_lock: Arc<Mutex<()>>,
@@ -38,10 +39,9 @@ pub struct ServerState {
     pub budget_epoch: Arc<DashMap<String, u64>>,
     pub connector_catalog_cache: ConnectorCatalogCache,
     pub connector_accounts_cache: ConnectorAccountsCache,
-    pub file_index_cache: Cache<String, Arc<Vec<CloudFileEntry>>>,
     pub vertex_pool: VertexTokenPool,
     pub sandbox_manager: SandboxManager,
-    pub active_runs: Arc<DashMap<String, Arc<LiveRun>>>,
+    pub supervisor: TurnSupervisor,
     pub terminal_tickets: Cache<String, String>,
     pub user_events: UserEventHub,
     pub draining: Arc<AtomicBool>,
@@ -66,31 +66,28 @@ impl ServerState {
         db.reset_stale_runs().await;
 
         let storage = R2Storage::new(&config.r2);
+        let blobs = CloudBlobStore::new(db.clone(), storage.clone());
         let shutdown = CancellationToken::new();
         spawn_deletion_sweeper(db.clone(), storage.clone(), shutdown.clone());
 
         let vertex_pool = VertexTokenPool::new(&config.antigravity, http.clone());
         let connector_catalog_cache = new_catalog_cache();
         let connector_accounts_cache = new_accounts_cache();
-        let file_index_cache = Cache::builder()
-            .time_to_live(Duration::from_secs(config::FILE_INDEX_CACHE_TTL_SECS))
-            .max_capacity(512)
-            .build();
-
-        let config = Arc::new(config);
         let sandbox_manager = SandboxManager::new(
-            config.clone(),
+            config.e2b.clone(),
             http.clone(),
             streaming_http.clone(),
             db.clone(),
-            file_index_cache.clone(),
         );
+        let supervisor = TurnSupervisor::new(shutdown.clone());
+
         Self {
-            config,
+            config: Arc::new(config),
             http,
             streaming_http,
             db,
             storage,
+            blobs,
             auth_cache: Cache::builder()
                 .time_to_live(Duration::from_secs(config::AUTH_CACHE_TTL_SECS))
                 .max_capacity(config::AUTH_CACHE_CAPACITY)
@@ -107,10 +104,9 @@ impl ServerState {
             budget_epoch: Arc::new(DashMap::new()),
             connector_catalog_cache,
             connector_accounts_cache,
-            file_index_cache,
             vertex_pool,
             sandbox_manager,
-            active_runs: Arc::new(DashMap::new()),
+            supervisor,
             terminal_tickets: Cache::builder()
                 .time_to_live(Duration::from_secs(30))
                 .max_capacity(4096)

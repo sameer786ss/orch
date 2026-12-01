@@ -64,6 +64,9 @@ pub async fn require_user(
     next: Next,
 ) -> ApiResult<Response> {
     let user = verify_headers(&state, request.headers()).await?;
+    request
+        .extensions_mut()
+        .insert(orchd::OrchUser { id: user.id.clone() });
     request.extensions_mut().insert(user);
     Ok(next.run(request).await)
 }
@@ -108,7 +111,6 @@ async fn key_for(state: &ServerState, kid: &str) -> ApiResult<Arc<DecodingKey>> 
         return Ok(key.clone());
     }
 
-    // Single-flight forced refresh on unknown `kid` to handle Google key rotation immediately.
     let _refresh_guard = state.auth_key_refresh_lock.lock().await;
     if let Some(current) = state.auth_key_cache.get(&()).await {
         if let Some(key) = current.get(kid) {

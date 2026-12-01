@@ -1,24 +1,26 @@
-mod cloud;
-mod local;
+mod backend;
+mod gateway;
 mod shared;
 mod state;
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{header, Method, StatusCode, Uri};
 use axum::middleware;
 use axum::response::IntoResponse;
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use tokio::signal::unix::{signal, SignalKind};
 use tower_http::cors::CorsLayer;
 use tower_http::trace::{DefaultMakeSpan, DefaultOnResponse, TraceLayer};
 use tracing::Level;
 
+use crate::backend::CloudOrchBackend;
 use crate::shared::config::{self, Config};
 use crate::shared::error::ApiError;
 use crate::shared::{auth, bootstrap, budget, openapi};
@@ -48,20 +50,29 @@ async fn readyz(State(state): State<ServerState>) -> impl IntoResponse {
 }
 
 fn api_routes(state: &ServerState) -> Router<ServerState> {
+    let cloud_backend: Arc<dyn orchd::OrchBackend> = Arc::new(CloudOrchBackend::new(state.clone()));
+
     let public = Router::new()
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
         .route("/openapi.json", get(openapi::spec))
-        .merge(local::public_routes())
-        .merge(cloud::public_routes());
-    let protected = cloud::protected_routes()
-        .merge(local::protected_routes())
+        .merge(gateway::public_routes())
+        .nest("/cloud", orchd::public_routes(cloud_backend.clone()));
+
+    let protected = gateway::protected_routes()
         .route("/bootstrap", get(bootstrap::handle))
         .route("/budget", get(budget::handle))
+        .route(
+            "/cloud/transcribe",
+            post(gateway::transcribe::handle)
+                .layer(DefaultBodyLimit::max(config::LARGE_BODY_LIMIT_BYTES)),
+        )
+        .nest("/cloud", orchd::protected_routes(cloud_backend))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_user,
         ));
+
     public.merge(protected)
 }
 
@@ -80,22 +91,14 @@ async fn shutdown_signal(state: ServerState) {
     }
     tracing::info!("shutdown requested, draining connections and stopping active runs");
     state.begin_drain();
+    state.supervisor.cancel_all();
 
-    for entry in state.active_runs.iter() {
-        entry.value().cancel.cancel();
-    }
-
-    // Share one monotonic grace deadline across run draining and sandbox pausing.
     let deadline = Instant::now() + Duration::from_secs(config::SHUTDOWN_GRACE_SECS);
-    let runs_deadline = Instant::now() + Duration::from_secs(config::SHUTDOWN_GRACE_SECS / 2);
-    while state
-        .active_runs
-        .iter()
-        .any(|entry| !entry.value().is_finished())
-        && Instant::now() < runs_deadline
-    {
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+    let _ = tokio::time::timeout(
+        Duration::from_secs(config::SHUTDOWN_GRACE_SECS / 2),
+        state.supervisor.wait_all_finished(),
+    )
+    .await;
 
     let remaining = deadline.saturating_duration_since(Instant::now());
     if !remaining.is_zero() {

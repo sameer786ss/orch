@@ -12,7 +12,7 @@ use orch_protocol::models::{
     BootstrapResponse, BudgetDto, CloudCancelRequest, CloudChatStreamRequest, CloudDirListing,
     CloudFileContent, CloudFileListResponse, CloudProjectDto, ConnectorAccountDto,
     ConnectorAccountsResponse, ConnectorCatalogEntry, ConnectorConnectRequest,
-    CreateProjectRequest, RedirectUrlResponse, ToolRouterExecuteRequest,
+    CreateProjectRequest, RedirectUrlResponse, TerminalTicketResponse, ToolRouterExecuteRequest,
     ToolRouterExecuteResponse, ToolRouterSessionRequest, ToolRouterSessionResponse,
     TranscribeResponse,
 };
@@ -34,7 +34,8 @@ const EXECUTE_TIMEOUT_SECS: u64 = 130;
 
 #[derive(Clone)]
 pub struct OrchHttpClient {
-    base_url: String,
+    gateway_base_url: String,
+    orchd_base_url: String,
     http: reqwest::Client,
     streaming_http: reqwest::Client,
 }
@@ -48,6 +49,15 @@ struct ErrorEnvelope {
 
 impl OrchHttpClient {
     pub fn new(base_url: impl Into<String>) -> ClientResult<Self> {
+        let gateway = base_url.into().trim_end_matches('/').to_string();
+        let orchd = format!("{gateway}/cloud");
+        Self::with_orchd(gateway, orchd)
+    }
+
+    pub fn with_orchd(
+        gateway_base_url: impl Into<String>,
+        orchd_base_url: impl Into<String>,
+    ) -> ClientResult<Self> {
         let http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(15))
             .timeout(Duration::from_secs(60))
@@ -59,18 +69,31 @@ impl OrchHttpClient {
             .build()
             .map_err(ClientError::network)?;
         Ok(Self {
-            base_url: base_url.into().trim_end_matches('/').to_string(),
+            gateway_base_url: gateway_base_url.into().trim_end_matches('/').to_string(),
+            orchd_base_url: orchd_base_url.into().trim_end_matches('/').to_string(),
             http,
             streaming_http,
         })
     }
 
-    fn url(&self, path: &str) -> String {
-        format!("{}{path}", self.base_url)
+    pub fn gateway_base_url(&self) -> &str {
+        &self.gateway_base_url
     }
 
-    fn segment_url(&self, prefix: &str, segment: &str, suffix: &str) -> ClientResult<reqwest::Url> {
-        let mut url = reqwest::Url::parse(&self.url(prefix)).map_err(ClientError::network)?;
+    pub fn orchd_base_url(&self) -> &str {
+        &self.orchd_base_url
+    }
+
+    fn gateway_url(&self, path: &str) -> String {
+        format!("{}{path}", self.gateway_base_url)
+    }
+
+    fn orchd_url(&self, path: &str) -> String {
+        format!("{}{path}", self.orchd_base_url)
+    }
+
+    fn segment_url(base: &str, prefix: &str, segment: &str, suffix: &str) -> ClientResult<reqwest::Url> {
+        let mut url = reqwest::Url::parse(&format!("{base}{prefix}")).map_err(ClientError::network)?;
         {
             let mut segs = url
                 .path_segments_mut()
@@ -86,7 +109,6 @@ impl OrchHttpClient {
     }
 
     async fn send(request: reqwest::RequestBuilder) -> ClientResult<reqwest::Response> {
-        // Android's trust manager can fetch revocation data during the TLS handshake.
         #[cfg(target_os = "android")]
         let result = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(request.send()))
             .await
@@ -110,11 +132,7 @@ impl OrchHttpClient {
                 .unwrap_or_else(|| format!("HTTP {status}"));
             return Err(ClientError::http(status, env.code, msg));
         }
-        let msg = if body.trim().is_empty() {
-            format!("HTTP {status}")
-        } else {
-            body
-        };
+        let msg = if body.trim().is_empty() { format!("HTTP {status}") } else { body };
         Err(ClientError::http(status, None, msg))
     }
 
@@ -148,11 +166,7 @@ impl OrchHttpClient {
         body: &B,
         timeout: Option<Duration>,
     ) -> ClientResult<T> {
-        let client = if timeout.is_some() {
-            &self.streaming_http
-        } else {
-            &self.http
-        };
+        let client = if timeout.is_some() { &self.streaming_http } else { &self.http };
         let mut req = client.post(url).bearer_auth(token).json(body);
         if let Some(t) = timeout {
             req = req.timeout(t);
@@ -169,16 +183,12 @@ impl OrchHttpClient {
 
     async fn stream_response_to_file(resp: reqwest::Response, dest_path: &Path) -> ClientResult<u64> {
         if let Some(parent) = dest_path.parent() {
-            tokio::fs::create_dir_all(parent)
-                .await
-                .map_err(ClientError::network)?;
+            tokio::fs::create_dir_all(parent).await.map_err(ClientError::network)?;
         }
         let unique = uuid::Uuid::new_v4().simple().to_string();
         let tmp_path = dest_path.with_extension(format!("part-{unique}"));
         let write_result: ClientResult<u64> = async {
-            let mut file = tokio::fs::File::create(&tmp_path)
-                .await
-                .map_err(ClientError::network)?;
+            let mut file = tokio::fs::File::create(&tmp_path).await.map_err(ClientError::network)?;
             let mut stream = resp.bytes_stream();
             let mut total = 0u64;
             while let Some(chunk) = stream.next().await {
@@ -189,9 +199,7 @@ impl OrchHttpClient {
             file.flush().await.map_err(ClientError::network)?;
             file.sync_data().await.map_err(ClientError::network)?;
             drop(file);
-            tokio::fs::rename(&tmp_path, dest_path)
-                .await
-                .map_err(ClientError::network)?;
+            tokio::fs::rename(&tmp_path, dest_path).await.map_err(ClientError::network)?;
             Ok(total)
         }
         .await;
@@ -202,14 +210,13 @@ impl OrchHttpClient {
     }
 
     pub async fn bootstrap(&self, token: &str) -> ClientResult<BootstrapResponse> {
-        self.get_json(token, self.url("/bootstrap"), &[]).await
+        self.get_json(token, self.gateway_url("/bootstrap"), &[]).await
     }
 
     pub async fn budget(&self, token: &str) -> ClientResult<BudgetDto> {
-        self.get_json(token, self.url("/budget"), &[]).await
+        self.get_json(token, self.gateway_url("/budget"), &[]).await
     }
 
-    /// Raw binary audio upload to `POST /cloud/transcribe`.
     pub async fn transcribe_audio_bytes(
         &self,
         token: &str,
@@ -218,7 +225,7 @@ impl OrchHttpClient {
     ) -> ClientResult<String> {
         let req = self
             .streaming_http
-            .post(self.url("/cloud/transcribe"))
+            .post(self.gateway_url("/transcribe"))
             .bearer_auth(token)
             .header(reqwest::header::CONTENT_TYPE, content_type)
             .timeout(Duration::from_secs(TRANSCRIBE_TIMEOUT_SECS))
@@ -228,25 +235,18 @@ impl OrchHttpClient {
         Ok(parsed.text)
     }
 
-    /// Streaming binary audio file upload to `POST /cloud/transcribe`.
     pub async fn transcribe_audio_file(
         &self,
         token: &str,
         file_path: &Path,
         content_type: &str,
     ) -> ClientResult<String> {
-        let file = tokio::fs::File::open(file_path)
-            .await
-            .map_err(ClientError::network)?;
-        let len = file
-            .metadata()
-            .await
-            .map_err(ClientError::network)?
-            .len();
+        let file = tokio::fs::File::open(file_path).await.map_err(ClientError::network)?;
+        let len = file.metadata().await.map_err(ClientError::network)?.len();
         let stream = ReaderStream::new(file);
         let req = self
             .streaming_http
-            .post(self.url("/cloud/transcribe"))
+            .post(self.gateway_url("/transcribe"))
             .bearer_auth(token)
             .header(reqwest::header::CONTENT_TYPE, content_type)
             .header(reqwest::header::CONTENT_LENGTH, len)
@@ -257,7 +257,6 @@ impl OrchHttpClient {
         Ok(parsed.text)
     }
 
-    /// Stream a local file to `POST /cloud/blobs` without buffering the whole file in memory.
     pub async fn upload_blob_file(
         &self,
         token: &str,
@@ -265,18 +264,12 @@ impl OrchHttpClient {
         mime_type: &str,
         name: &str,
     ) -> ClientResult<BlobRef> {
-        let file = tokio::fs::File::open(file_path)
-            .await
-            .map_err(ClientError::network)?;
-        let len = file
-            .metadata()
-            .await
-            .map_err(ClientError::network)?
-            .len();
+        let file = tokio::fs::File::open(file_path).await.map_err(ClientError::network)?;
+        let len = file.metadata().await.map_err(ClientError::network)?.len();
         let stream = ReaderStream::new(file);
         let req = self
             .streaming_http
-            .post(self.url("/cloud/blobs"))
+            .post(self.orchd_url("/blobs"))
             .bearer_auth(token)
             .header(reqwest::header::CONTENT_TYPE, mime_type)
             .header(reqwest::header::CONTENT_LENGTH, len)
@@ -287,14 +280,13 @@ impl OrchHttpClient {
         resp.json().await.map_err(ClientError::network)
     }
 
-    /// Stream `GET /cloud/blobs/{blob_id}` directly to a file on disk.
     pub async fn download_blob_to_file(
         &self,
         token: &str,
         blob_id: &str,
         dest_path: &Path,
     ) -> ClientResult<u64> {
-        let url = self.segment_url("/cloud/blobs", blob_id, "")?;
+        let url = Self::segment_url(&self.orchd_base_url, "/blobs", blob_id, "")?;
         let req = self
             .streaming_http
             .get(url)
@@ -305,14 +297,12 @@ impl OrchHttpClient {
     }
 
     pub async fn composio_catalog(&self, token: &str) -> ClientResult<Vec<ConnectorCatalogEntry>> {
-        self.get_json(token, self.url("/composio/catalog"), &[])
-            .await
+        self.get_json(token, self.gateway_url("/composio/catalog"), &[]).await
     }
 
     pub async fn composio_accounts(&self, token: &str) -> ClientResult<Vec<ConnectorAccountDto>> {
-        let resp: ConnectorAccountsResponse = self
-            .get_json(token, self.url("/composio/accounts"), &[])
-            .await?;
+        let resp: ConnectorAccountsResponse =
+            self.get_json(token, self.gateway_url("/composio/accounts"), &[]).await?;
         Ok(resp.accounts)
     }
 
@@ -325,7 +315,7 @@ impl OrchHttpClient {
         let resp: RedirectUrlResponse = self
             .post_json(
                 token,
-                self.url("/composio/connect"),
+                self.gateway_url("/composio/connect"),
                 &ConnectorConnectRequest {
                     toolkit: toolkit.to_string(),
                     platform: Some(platform.to_string()),
@@ -336,7 +326,7 @@ impl OrchHttpClient {
     }
 
     pub async fn composio_disconnect(&self, token: &str, account_id: &str) -> ClientResult<()> {
-        let url = self.segment_url("/composio/accounts", account_id, "")?;
+        let url = Self::segment_url(&self.gateway_base_url, "/composio/accounts", account_id, "")?;
         self.delete_ok(token, url.to_string()).await
     }
 
@@ -347,10 +337,8 @@ impl OrchHttpClient {
     ) -> ClientResult<ToolRouterSessionResponse> {
         self.post_json(
             token,
-            self.url("/composio/session"),
-            &ToolRouterSessionRequest {
-                platform: platform.map(str::to_string),
-            },
+            self.gateway_url("/composio/session"),
+            &ToolRouterSessionRequest { platform: platform.map(str::to_string) },
         )
         .await
     }
@@ -362,7 +350,7 @@ impl OrchHttpClient {
         tool_slug: &str,
         arguments: Value,
     ) -> ClientResult<ToolRouterExecuteResponse> {
-        let url = self.segment_url("/composio/session", session_id, "execute")?;
+        let url = Self::segment_url(&self.gateway_base_url, "/composio/session", session_id, "execute")?;
         let args = match arguments {
             Value::Object(map) => map,
             _ => serde_json::Map::new(),
@@ -380,7 +368,7 @@ impl OrchHttpClient {
     }
 
     pub async fn cloud_projects(&self, token: &str) -> ClientResult<Vec<CloudProjectDto>> {
-        self.get_json(token, self.url("/cloud/projects"), &[]).await
+        self.get_json(token, self.orchd_url("/projects"), &[]).await
     }
 
     pub async fn create_cloud_project(
@@ -392,18 +380,14 @@ impl OrchHttpClient {
     ) -> ClientResult<CloudProjectDto> {
         self.post_json(
             token,
-            self.url("/cloud/projects"),
-            &CreateProjectRequest {
-                name: name.to_string(),
-                path,
-                repo_url,
-            },
+            self.orchd_url("/projects"),
+            &CreateProjectRequest { name: name.to_string(), path, repo_url },
         )
         .await
     }
 
     pub async fn delete_cloud_project(&self, token: &str, project_id: &str) -> ClientResult<()> {
-        let url = self.segment_url("/cloud/projects", project_id, "")?;
+        let url = Self::segment_url(&self.orchd_base_url, "/projects", project_id, "")?;
         self.delete_ok(token, url.to_string()).await
     }
 
@@ -422,7 +406,7 @@ impl OrchHttpClient {
         if let Some(cursor) = req.cursor.as_deref().filter(|c| !c.is_empty()) {
             q.push(("cursor", cursor.to_string()));
         }
-        self.get_json(token, self.url("/cloud/sessions"), &q).await
+        self.get_json(token, self.orchd_url("/sessions"), &q).await
     }
 
     pub async fn cloud_session_history(
@@ -432,7 +416,7 @@ impl OrchHttpClient {
         limit: usize,
         before_seq: Option<i64>,
     ) -> ClientResult<SessionRecordPage> {
-        let url = self.segment_url("/cloud/sessions", session_id, "history")?;
+        let url = Self::segment_url(&self.orchd_base_url, "/sessions", session_id, "history")?;
         let mut q = vec![("limit", limit.to_string())];
         if let Some(before) = before_seq {
             q.push(("before", before.to_string()));
@@ -441,7 +425,7 @@ impl OrchHttpClient {
     }
 
     pub async fn delete_cloud_session(&self, token: &str, session_id: &str) -> ClientResult<()> {
-        let url = self.segment_url("/cloud/sessions", session_id, "")?;
+        let url = Self::segment_url(&self.orchd_base_url, "/sessions", session_id, "")?;
         self.delete_ok(token, url.to_string()).await
     }
 
@@ -449,10 +433,8 @@ impl OrchHttpClient {
         let _: Value = self
             .post_json(
                 token,
-                self.url("/cloud/chat/cancel"),
-                &CloudCancelRequest {
-                    session_id: session_id.to_string(),
-                },
+                self.orchd_url("/chat/cancel"),
+                &CloudCancelRequest { session_id: session_id.to_string() },
             )
             .await?;
         Ok(())
@@ -472,8 +454,7 @@ impl OrchHttpClient {
         if !query.is_empty() {
             q.push(("query", query.to_string()));
         }
-        self.get_json(token, self.url("/cloud/files/list"), &q)
-            .await
+        self.get_json(token, self.orchd_url("/files/list"), &q).await
     }
 
     pub async fn cloud_files_tree(
@@ -486,8 +467,7 @@ impl OrchHttpClient {
             ("workspace", workspace.to_string()),
             ("path", path.to_string()),
         ];
-        self.get_json(token, self.url("/cloud/files/tree"), &q)
-            .await
+        self.get_json(token, self.orchd_url("/files/tree"), &q).await
     }
 
     pub async fn cloud_file_text(
@@ -500,8 +480,7 @@ impl OrchHttpClient {
             ("workspace", workspace.to_string()),
             ("path", path.to_string()),
         ];
-        self.get_json(token, self.url("/cloud/files/text"), &q)
-            .await
+        self.get_json(token, self.orchd_url("/files/text"), &q).await
     }
 
     pub async fn cloud_file_binary(
@@ -512,14 +491,13 @@ impl OrchHttpClient {
     ) -> ClientResult<Vec<u8>> {
         let request = self
             .http
-            .get(self.url("/cloud/files/binary"))
+            .get(self.orchd_url("/files/binary"))
             .bearer_auth(token)
             .query(&[("workspace", workspace), ("path", path)]);
         let resp = Self::check(Self::send(request).await?).await?;
         Ok(resp.bytes().await.map_err(ClientError::network)?.to_vec())
     }
 
-    /// Stream `GET /cloud/files/binary` directly to a local file without buffering in RAM.
     pub async fn cloud_file_binary_to_file(
         &self,
         token: &str,
@@ -529,12 +507,42 @@ impl OrchHttpClient {
     ) -> ClientResult<u64> {
         let request = self
             .streaming_http
-            .get(self.url("/cloud/files/binary"))
+            .get(self.orchd_url("/files/binary"))
             .bearer_auth(token)
             .query(&[("workspace", workspace), ("path", path)])
             .timeout(Duration::from_secs(BLOB_TRANSFER_TIMEOUT_SECS));
         let resp = Self::check(Self::send(request).await?).await?;
         Self::stream_response_to_file(resp, dest_path).await
+    }
+
+    pub async fn issue_terminal_ticket(&self, token: &str) -> ClientResult<String> {
+        let req = self.http.post(self.orchd_url("/terminal/ticket")).bearer_auth(token);
+        let resp = Self::check(Self::send(req).await?).await?;
+        let parsed: TerminalTicketResponse = resp.json().await.map_err(ClientError::network)?;
+        Ok(parsed.ticket)
+    }
+
+    pub fn terminal_ws_url(
+        &self,
+        workspace: &str,
+        cols: u16,
+        rows: u16,
+        ticket: &str,
+    ) -> ClientResult<String> {
+        let ws_base = if let Some(rest) = self.orchd_base_url.strip_prefix("https://") {
+            format!("wss://{rest}")
+        } else if let Some(rest) = self.orchd_base_url.strip_prefix("http://") {
+            format!("ws://{rest}")
+        } else {
+            self.orchd_base_url.clone()
+        };
+        let mut url = reqwest::Url::parse(&format!("{ws_base}/terminal")).map_err(ClientError::network)?;
+        url.query_pairs_mut()
+            .append_pair("workspace", workspace)
+            .append_pair("cols", &cols.to_string())
+            .append_pair("rows", &rows.to_string())
+            .append_pair("ticket", ticket);
+        Ok(url.to_string())
     }
 
     pub async fn post_local_json<B: Serialize + ?Sized, T: DeserializeOwned>(
@@ -544,7 +552,7 @@ impl OrchHttpClient {
         body: &B,
         timeout: Duration,
     ) -> ClientResult<T> {
-        self.post_json_timeout(token, self.url(path), body, Some(timeout))
+        self.post_json_timeout(token, self.gateway_url(path), body, Some(timeout))
             .await
     }
 
@@ -554,7 +562,7 @@ impl OrchHttpClient {
         session_id: &str,
         after_seq: i64,
     ) -> ClientResult<reqwest::Response> {
-        let url = self.segment_url("/cloud/sessions", session_id, "stream")?;
+        let url = Self::segment_url(&self.orchd_base_url, "/sessions", session_id, "stream")?;
         let request = self
             .streaming_http
             .get(url)
@@ -593,19 +601,12 @@ impl OrchHttpClient {
                         continue;
                     };
                     match &parsed {
-                        SessionStreamEvent::Heartbeat => {
-                            // Real SSE heartbeat resets idle timeout without waking reducers.
-                            continue;
-                        }
-                        SessionStreamEvent::Entry { record } => {
-                            *cursor = (*cursor).max(record.seq);
-                        }
+                        SessionStreamEvent::Heartbeat => continue,
+                        SessionStreamEvent::Entry { record } => *cursor = (*cursor).max(record.seq),
                         SessionStreamEvent::LiveSnapshot { snapshot } => {
                             *cursor = (*cursor).max(snapshot.base_seq);
                         }
-                        SessionStreamEvent::Delta { base_seq, .. } => {
-                            *cursor = (*cursor).max(*base_seq);
-                        }
+                        SessionStreamEvent::Delta { base_seq, .. } => *cursor = (*cursor).max(*base_seq),
                         SessionStreamEvent::TurnCommitted { last_seq, .. } => {
                             *cursor = (*cursor).max(*last_seq);
                         }
@@ -615,10 +616,7 @@ impl OrchHttpClient {
                             return Ok(true);
                         }
                     }
-                    // If the callback requests a snapshot resync (e.g. revision gap), break cleanly
-                    // so `follow_cloud_session` reconnects and fetches a fresh LiveSnapshot.
-                    let needs_resync = on_event(parsed);
-                    if needs_resync {
+                    if on_event(parsed) {
                         return Ok(false);
                     }
                 }
@@ -642,7 +640,7 @@ impl OrchHttpClient {
         let token = get_token().await?;
         let stream_request = self
             .streaming_http
-            .post(self.url("/cloud/chat/stream"))
+            .post(self.orchd_url("/chat/stream"))
             .bearer_auth(&token)
             .header(reqwest::header::ACCEPT, "text/event-stream")
             .json(request);
@@ -683,9 +681,7 @@ impl OrchHttpClient {
             match self.open_session_stream(&token, session_id, cursor).await {
                 Ok(resp) => {
                     attempt = 0;
-                    match Self::drain_session_response(resp, &cancel, &mut cursor, &mut on_event)
-                        .await
-                    {
+                    match Self::drain_session_response(resp, &cancel, &mut cursor, &mut on_event).await {
                         Ok(true) => return Ok(()),
                         Ok(false) => {}
                         Err(err) => {
@@ -742,11 +738,10 @@ impl OrchHttpClient {
             };
             let request = self
                 .streaming_http
-                .get(self.url("/cloud/events"))
+                .get(self.orchd_url("/events"))
                 .bearer_auth(&token)
                 .header(reqwest::header::ACCEPT, "text/event-stream");
-            let open = Self::send(request).await;
-            let Ok(resp) = open else {
+            let Ok(resp) = Self::send(request).await else {
                 tokio::select! {
                     _ = cancel.cancelled() => return,
                     _ = tokio::time::sleep(Duration::from_millis(backoff_ms)) => {

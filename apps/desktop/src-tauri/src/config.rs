@@ -1,69 +1,40 @@
 use std::sync::LazyLock;
 
-pub use orchharness::config::{
-    is_cloud_workspace, CLOUD_WORKSPACE_PREFIX, MAX_DIR_ENTRIES, MAX_INDEXED_FILES,
-    SUMMARY_REQUEST_TIMEOUT_SECS, SUPPORTED_CLOUD_GIT_HOSTS,
-};
-
-pub const CLOUD_FILE_LIST_LIMIT: usize = 2_000;
 pub const AUTH_REDIRECT_URL: &str = "https://orch.live/auth-callback";
 pub const TOKEN_REFRESH_CHECK_INTERVAL_SECS: u64 = 60;
 pub const TOKEN_REFRESH_SKEW_SECS: i64 = 600;
 pub const SIGN_IN_WINDOW_SECS: u64 = 600;
 pub const AUTH_REQUEST_TIMEOUT_SECS: u64 = 15;
-pub const FILE_INDEX_TTL_SECS: u64 = 120;
-pub const MAX_PREVIEW_IMAGE_BYTES: u64 = 50 * 1024 * 1024;
-pub const MAX_BINARY_PREVIEW_BYTES: u64 = 30 * 1024 * 1024;
 pub const DICTATION_TARGET_SAMPLE_RATE: u32 = 16_000;
 
+fn resolve_env(var: &'static str, compiled: Option<&'static str>, trim_slash: bool) -> String {
+    let normalize = |s: &str| {
+        let t = s.trim();
+        let t = if trim_slash { t.trim_end_matches('/') } else { t };
+        t.to_string()
+    };
+    std::env::var(var)
+        .ok()
+        .map(|s| normalize(&s))
+        .filter(|s| !s.is_empty())
+        .or_else(|| compiled.map(normalize).filter(|s| !s.is_empty()))
+        .unwrap_or_default()
+}
+
 pub fn gcp_functions_url() -> &'static str {
-    static URL: LazyLock<String> = LazyLock::new(|| {
-        std::env::var("GCP_FUNCTIONS_URL")
-            .ok()
-            .map(|s| s.trim().trim_end_matches('/').to_string())
-            .filter(|s| !s.is_empty())
-            .or_else(|| {
-                option_env!("GCP_FUNCTIONS_URL")
-                    .map(|s| s.trim().trim_end_matches('/').to_string())
-                    .filter(|s| !s.is_empty())
-            })
-            .unwrap_or_default()
-    });
+    static URL: LazyLock<String> =
+        LazyLock::new(|| resolve_env("GCP_FUNCTIONS_URL", option_env!("GCP_FUNCTIONS_URL"), true));
     URL.as_str()
 }
 
 pub fn firebase_api_key() -> &'static str {
-    static KEY: LazyLock<String> = LazyLock::new(|| {
-        std::env::var("FIREBASE_API_KEY")
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .or_else(|| {
-                option_env!("FIREBASE_API_KEY")
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty())
-            })
-            .unwrap_or_default()
-    });
+    static KEY: LazyLock<String> =
+        LazyLock::new(|| resolve_env("FIREBASE_API_KEY", option_env!("FIREBASE_API_KEY"), false));
     KEY.as_str()
 }
 
 pub fn sentry_dsn() -> &'static str {
-    static DSN: LazyLock<String> = LazyLock::new(|| {
-        std::env::var("SENTRY_DSN")
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| {
-                option_env!("SENTRY_DSN")
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or_default()
-            })
-    });
+    static DSN: LazyLock<String> =
+        LazyLock::new(|| resolve_env("SENTRY_DSN", option_env!("SENTRY_DSN"), false));
     DSN.as_str()
-}
-
-pub fn inference_base_url() -> String {
-    format!("{}/vertex", gcp_functions_url())
 }

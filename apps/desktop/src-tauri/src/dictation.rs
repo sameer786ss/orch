@@ -10,9 +10,9 @@ use rubato::{Resampler, SincFixedIn, SincInterpolationParameters, SincInterpolat
 use tauri::ipc::Channel;
 
 use orch_client_core::http::OrchHttpClient;
-use orch_protocol::desktop::DictationEvent;
-use orchharness::error::{AppError, AppResult};
+use orch_engine::error::{AppError, AppResult};
 use crate::state::{map_core_err, require_token_str, TokenHandle};
+use crate::types::DictationEvent;
 
 const MAX_SECONDS: u32 = 300;
 
