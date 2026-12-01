@@ -1105,7 +1105,7 @@ pub async fn orch_blob_download(
             .blobs
             .get_blob(&blob_id)
             .await
-            .map(|(b, _, _)| b)
+            .map(|(b, _, _)| b.to_vec())
             .map_err(|e| e.to_string())?
     } else {
         with_cloud(&state, |http, tok| {
@@ -1159,7 +1159,9 @@ pub async fn orch_terminal_open(
         });
         return Ok(());
     }
+    let terminals = state.terminals.clone();
     with_cloud(&state, |http, tok| {
+        let terminals = terminals.clone();
         let term_id = id.clone();
         let ws = workspace.clone();
         let ch_data = on_event.clone();
@@ -1168,8 +1170,7 @@ pub async fn orch_terminal_open(
         let pending_data = Arc::new(Mutex::new(Vec::<u8>::new()));
         let pending_exit = pending_data.clone();
         async move {
-            state
-                .terminals
+            terminals
                 .open(
                     &http,
                     &tok,
