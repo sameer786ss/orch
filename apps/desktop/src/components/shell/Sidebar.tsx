@@ -1,10 +1,9 @@
 import { memo, useEffect, useState } from "react";
-import { LuBlocks, LuEllipsis, LuPlus, LuTrash2, LuTriangleAlert, LuX } from "react-icons/lu";
+import { LuBlocks, LuEllipsis, LuMessageSquare, LuPlus, LuTrash2, LuX } from "react-icons/lu";
 import { formatRelativeTime } from "../../lib/api";
 import { useAuthStore } from "../../lib/auth";
 import { useConnectorsStore } from "../../lib/connectors";
 import type { SessionSummary } from "../../lib/generated";
-import { useGithubStore } from "../../lib/github";
 import { IS_WEB } from "../../lib/platform";
 import { useChatStore } from "../../lib/store";
 import { formatUsd } from "../../lib/utils";
@@ -96,19 +95,13 @@ function ProjectRow({
 }) {
   const switchTo = useWorkspaceStore((s) => s.switchTo);
   const busy = useWorkspaceStore((s) => s.busy);
-  const cloudProject = project.kind === "cloud" ? project.project : null;
-  const reconnectNeeded = cloudProject !== null && !cloudProject.accountConnected;
 
   return (
     <div className="row" data-current={current || undefined}>
       <button
         type="button"
         className="row-main"
-        title={
-          reconnectNeeded
-            ? `${project.path} — GitHub account @${cloudProject.accountLogin} is disconnected`
-            : project.path
-        }
+        title={project.path}
         disabled={locked && !current}
         onClick={() => {
           if (!current) void switchTo(project.id);
@@ -117,7 +110,6 @@ function ProjectRow({
       >
         <ProjectIcon project={project} open={current} />
         <span className="row-label">{project.name}</span>
-        {reconnectNeeded && <LuTriangleAlert />}
       </button>
       <span className="row-actions">
         <Menu>
@@ -145,7 +137,7 @@ function ProjectRow({
   );
 }
 
-function Projects() {
+function ConversationsAndProjects() {
   const sessions = useChatStore((s) => s.sessions);
   const sessionsNextCursor = useChatStore((s) => s.sessionsNextCursor);
   const loadingMoreSessions = useChatStore((s) => s.loadingMoreSessions);
@@ -159,6 +151,7 @@ function Projects() {
   const busy = useWorkspaceStore((s) => s.busy);
   const error = useWorkspaceStore((s) => s.error);
   const dismissError = useWorkspaceStore((s) => s.dismissError);
+  const selectGeneral = useWorkspaceStore((s) => s.selectGeneral);
   const removeProject = useWorkspaceStore((s) => s.remove);
   const openProjectDialog = useNewProjectDialog((s) => s.setOpen);
   const [pendingSession, setPendingSession] = useState<SessionSummary | null>(null);
@@ -166,6 +159,7 @@ function Projects() {
   const [deleting, setDeleting] = useState(false);
 
   const locked = streaming || busy;
+  const isGeneral = current === null;
   useMinuteTick();
 
   const confirmDeleteSession = async () => {
@@ -192,6 +186,59 @@ function Projects() {
 
   return (
     <>
+      {error && (
+        <div className="alert" role="alert">
+          <span>{error}</span>
+          <IconButton label="Dismiss" size="sm" onClick={dismissError}>
+            <LuX />
+          </IconButton>
+        </div>
+      )}
+
+      <div className="side-section">
+        <span>Conversations</span>
+      </div>
+      <nav className="side-list" aria-label="General conversations">
+        <div className="row" data-current={isGeneral || undefined}>
+          <button
+            type="button"
+            className="row-main"
+            title="General conversations (shared scratch workspace)"
+            disabled={locked && !isGeneral}
+            onClick={() => {
+              if (!isGeneral) void selectGeneral();
+              showChat();
+            }}
+          >
+            <LuMessageSquare />
+            <span className="row-label">General</span>
+          </button>
+        </div>
+        {isGeneral && sessions.length === 0 && <p className="side-empty">No conversations yet</p>}
+        {isGeneral &&
+          sessions.map((session) => (
+            <SessionRow
+              key={session.id}
+              session={session}
+              active={view === "chat" && session.id === currentSessionId}
+              locked={streaming && session.id !== currentSessionId}
+              onRequestDelete={setPendingSession}
+            />
+          ))}
+        {isGeneral && sessionsNextCursor && (
+          <div className="chat-more">
+            <Button
+              variant="subtle"
+              size="sm"
+              disabled={loadingMoreSessions}
+              onClick={() => void loadMoreSessions()}
+            >
+              {loadingMoreSessions ? "Loading…" : "Load more"}
+            </Button>
+          </div>
+        )}
+      </nav>
+
       <div className="side-section">
         <span>Projects</span>
         <IconButton
@@ -204,15 +251,8 @@ function Projects() {
           <LuPlus />
         </IconButton>
       </div>
-      {error && (
-        <div className="alert" role="alert">
-          <span>{error}</span>
-          <IconButton label="Dismiss" size="sm" onClick={dismissError}>
-            <LuX />
-          </IconButton>
-        </div>
-      )}
-      <nav className="side-list" aria-label="Projects and conversations">
+      <nav className="side-list" aria-label="Projects">
+        {all.length === 0 && <p className="side-empty">No projects yet</p>}
         {all.map((project) => {
           const isCurrent = project.id === current?.id;
           return (
@@ -268,7 +308,7 @@ function Projects() {
         description={
           pendingProject
             ? workspaceMode(pendingProject) === "cloud"
-              ? `This deletes ${pendingProject.name} from Orch across all devices, destroys its E2B cloud sandbox, and permanently deletes all conversations for this project. Your GitHub repository itself is untouched.`
+              ? `This deletes ${pendingProject.name} from Orch across all devices, destroys its E2B cloud sandbox, and permanently deletes all conversations for this project.`
               : `This removes ${pendingProject.name} from Orch and clears its local conversation history. Your files on disk stay untouched.`
             : ""
         }
@@ -308,16 +348,15 @@ function Usage() {
 
 function Account() {
   const user = useAuthStore((s) => s.user);
-  const account = useGithubStore((s) => s.account);
   const openAccount = useAccountDialog((s) => s.setOpen);
-  const subtitle = account ? `GitHub · @${account.login}` : user?.email ?? "Signed in";
+  const subtitle = user?.email ?? "Signed in";
 
   return (
     <button
       type="button"
       className="account account-clickable"
       onClick={() => openAccount(true)}
-      aria-label="Account and GitHub connections"
+      aria-label="Account settings"
     >
       <Avatar src={user?.avatarUrl} fallback={user?.initial ?? "?"} />
       <span className="account-text">
@@ -336,7 +375,6 @@ export function Sidebar() {
   const newChat = useChatStore((s) => s.newChat);
 
   useEffect(() => {
-    void useGithubStore.getState().refresh();
     void useConnectorsStore.getState().refresh();
   }, []);
 
@@ -367,7 +405,7 @@ export function Sidebar() {
             <span className="row-label">Integrations</span>
           </button>
         </nav>
-        <Projects />
+        <ConversationsAndProjects />
         <div className="side-foot">
           <Usage />
           <Account />
@@ -376,3 +414,4 @@ export function Sidebar() {
     </aside>
   );
 }
+

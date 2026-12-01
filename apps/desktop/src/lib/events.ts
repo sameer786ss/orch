@@ -1,7 +1,6 @@
 import { useEffect } from "react";
 import { platform } from "./platform";
 import { useConnectorsStore } from "./connectors";
-import { useGithubStore } from "./github";
 import { useChatStore } from "./store";
 import { useWorkspaceStore } from "./workspace";
 
@@ -16,9 +15,6 @@ export function useCloudEvents() {
           case "projectsChanged":
             void useWorkspaceStore.getState().syncCloudProjects().catch(() => undefined);
             break;
-          case "githubChanged":
-            void useGithubStore.getState().finishConnect(null);
-            break;
           case "budgetChanged":
             void useChatStore.getState().refreshBudget();
             break;
@@ -28,7 +24,6 @@ export function useCloudEvents() {
             break;
           case "resyncRequired":
             void useWorkspaceStore.getState().syncCloudProjects().catch(() => undefined);
-            void useGithubStore.getState().refresh();
             void useConnectorsStore.getState().refresh();
             void useChatStore.getState().handleResyncRequired();
             break;
@@ -46,3 +41,4 @@ export function useCloudEvents() {
     };
   }, []);
 }
+

@@ -7,10 +7,7 @@ pub const MAX_ATTACHMENT_SOURCE_BYTES: u64 = 20 * 1024 * 1024;
 pub const CLOUD_MAX_ATTACHMENT_TOTAL_BYTES: usize = 18 * 1024 * 1024;
 
 pub const CLOUD_WORKSPACE_PREFIX: &str = "cloud://";
-pub const SUPPORTED_CLOUD_GIT_HOSTS: &[&str] = &[
-    "github.com",
-    "www.github.com",
-];
+pub const CLOUD_SCRATCH_WORKSPACE: &str = "cloud://scratch";
 
 pub fn is_cloud_workspace(workspace: &str) -> bool {
     workspace.trim().starts_with(CLOUD_WORKSPACE_PREFIX)

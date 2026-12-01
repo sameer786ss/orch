@@ -1,8 +1,7 @@
 import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
-import { LogicalPosition, LogicalSize } from "@tauri-apps/api/dpi";
 import { listen } from "@tauri-apps/api/event";
 import { Menu, PredefinedMenuItem } from "@tauri-apps/api/menu";
-import { getCurrentWebview, Webview } from "@tauri-apps/api/webview";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -18,8 +17,6 @@ import type {
   DesktopAttachmentInput,
   DictationEvent,
   FileEntry,
-  GithubAccountDto,
-  GithubReposPageResponse,
   SessionPageResponse,
   SessionPatch,
   TerminalEvent,
@@ -27,7 +24,6 @@ import type {
 } from "../generated";
 import { getBasename } from "../utils";
 import type {
-  EmbeddedWebviewHandle,
   PlatformAdapter,
   PlatformAttachmentInput,
   PlatformEventName,
@@ -35,7 +31,6 @@ import type {
   UpdaterStatusSnapshot,
 } from "./types";
 
-const OFFSCREEN = -100000;
 const EDITABLE = "input, textarea, [contenteditable]";
 const SELECTABLE = `${EDITABLE}, .selectable`;
 
@@ -241,9 +236,8 @@ export const tauriPlatform: PlatformAdapter = {
     invoke<string>("create_local_workspace", { parentDir, folderName, initGit }),
   activateCloudProject: (project) => invoke("activate_cloud_project", { project }),
   listCloudProjects: () => invoke<CloudProjectDto[]>("list_cloud_projects"),
-  openCloudProject: (repoUrl) => invoke<CloudProjectDto>("open_cloud_project", { repoUrl }),
-  createCloudProject: (name, description, privateRepo) =>
-    invoke<CloudProjectDto>("create_cloud_project", { name, description, private: privateRepo }),
+  createCloudProject: (name, path, repoUrl) =>
+    invoke<CloudProjectDto>("create_cloud_project", { name, path, repoUrl }),
   deleteCloudProject: (projectId, workspaceUri) =>
     invoke("delete_cloud_project", { projectId, workspaceUri }),
   deleteLocalWorkspace: (workspacePath) => invoke("delete_local_workspace", { workspacePath }),
@@ -362,14 +356,6 @@ export const tauriPlatform: PlatformAdapter = {
   terminalClose: (id) => invoke("terminal_close", { id }),
 
   listConnectors: () => invoke<ConnectorDto[]>("list_connectors"),
-  getGithubAccount: () => invoke<GithubAccountDto | null>("get_github_account"),
-  async connectGithub() {
-    const url = await invoke<string>("get_github_connect_url");
-    await openUrl(url);
-  },
-  disconnectGithubAccount: () => invoke("disconnect_github_account"),
-  listGithubRepos: (query, cursor) =>
-    invoke<GithubReposPageResponse>("list_github_repos", { query, cursor: cursor ?? null }),
   async connectConnector(connectorId) {
     const url = await invoke<string>("get_connector_auth_url", { connectorId });
     await openUrl(url);
@@ -377,32 +363,6 @@ export const tauriPlatform: PlatformAdapter = {
   disconnectConnector: (connectorId) => invoke("disconnect_connector", { connectorId }),
 
   openExternal: (url) => openUrl(url),
-
-  createEmbeddedWebview(label, url, { onReady, onError }): EmbeddedWebviewHandle {
-    const webview = new Webview(getCurrentWindow(), label, {
-      url,
-      x: OFFSCREEN,
-      y: OFFSCREEN,
-      width: 1,
-      height: 1,
-    });
-    void webview.once("tauri://created", onReady);
-    void webview.once("tauri://error", (event) => onError(String(event.payload)));
-
-    return {
-      setBounds: async (x, y, width, height) => {
-        await Promise.all([
-          webview.setPosition(new LogicalPosition(x, y)).catch(() => {}),
-          webview.setSize(new LogicalSize(width, height)).catch(() => {}),
-        ]);
-      },
-      navigate: (nextUrl) => invoke("webview_navigate", { label, url: nextUrl }),
-      history: (action) => invoke("webview_history", { label, action }),
-      close: async () => {
-        await webview.close().catch(() => invoke("webview_close", { label }).catch(() => {}));
-      },
-    };
-  },
 
   updater: createDesktopUpdater(),
 

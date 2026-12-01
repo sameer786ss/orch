@@ -23,8 +23,6 @@ import type {
   ConnectorDto,
   DictationEvent,
   FileEntry,
-  GithubAccountDto,
-  GithubReposPageResponse,
   SessionPageResponse,
   SessionPatch,
   SessionRecordPage,
@@ -183,10 +181,9 @@ function createWebPlatform(): PlatformAdapter {
   let popupWatchTimer: number | null = null;
   let lastOAuthDispatchedAt = 0;
   const seenOAuthNonces = new Set<string>();
-  const pendingOAuthOutcomes = new Map<"github" | "connector", {
-    kind: "github" | "connector";
+  const pendingOAuthOutcomes = new Map<"connector", {
+    kind: "connector";
     error?: string | null;
-    login?: string | null;
   }>();
 
   const mediaUrlCache = new Map<string, string>();
@@ -556,9 +553,8 @@ function createWebPlatform(): PlatformAdapter {
   }
 
   interface OAuthOutcomePayload {
-    kind: "github" | "connector";
+    kind: "connector";
     error?: string | null;
-    login?: string | null;
     ts?: number;
     nonce?: string;
   }
@@ -579,11 +575,7 @@ function createWebPlatform(): PlatformAdapter {
       return;
     }
     pendingOAuthOutcomes.delete(payload.kind);
-    if (payload.kind === "github") {
-      bus.emit("github-changed", { error: payload.error ?? null, login: payload.login ?? null });
-    } else {
-      bus.emit("connector-changed", { error: payload.error ?? null });
-    }
+    bus.emit("connector-changed", { error: payload.error ?? null });
   }
 
   function renderPopupCloseFallback(title: string, message: string) {
@@ -619,7 +611,7 @@ function createWebPlatform(): PlatformAdapter {
       if (pendingRaw) {
         sessionStorage.removeItem(OAUTH_PENDING_SESSION_KEY);
         const parsed = JSON.parse(pendingRaw) as OAuthOutcomePayload;
-        if (parsed.kind === "github" || parsed.kind === "connector") {
+        if (parsed.kind === "connector") {
           dispatchOAuthOutcome(parsed, true);
         }
       }
@@ -629,20 +621,18 @@ function createWebPlatform(): PlatformAdapter {
 
     const params = new URLSearchParams(window.location.search);
     const kind = params.get("oauth");
-    if (kind !== "github" && kind !== "connector") return false;
+    if (kind !== "connector") return false;
 
     const status = params.get("status");
-    const login = params.get("login");
     const msg = params.get("message");
     const error =
       status === "success"
         ? null
-        : msg || (kind === "github" ? "GitHub connection was not completed." : "The connector sign-in was not completed.");
+        : msg || "The connector sign-in was not completed.";
 
     const payload: OAuthOutcomePayload = {
       kind,
       error,
-      login,
       ts: Date.now(),
       nonce: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
     };
@@ -663,7 +653,7 @@ function createWebPlatform(): PlatformAdapter {
 
     if (window.name === "orch-oauth" || window.opener) {
       renderPopupCloseFallback(
-        error ? "Authorization not completed" : kind === "github" ? "GitHub connected" : "Integration connected",
+        error ? "Authorization not completed" : "Integration connected",
         error ? `${error} You can close this window.` : "Orch Web has been updated. You can close this window."
       );
       window.close();
@@ -680,7 +670,7 @@ function createWebPlatform(): PlatformAdapter {
     if (typeof BroadcastChannel !== "undefined") {
       const bc = new BroadcastChannel(OAUTH_CHANNEL);
       bc.onmessage = (event) => {
-        if (event.data && (event.data.kind === "github" || event.data.kind === "connector")) {
+        if (event.data && event.data.kind === "connector") {
           dispatchOAuthOutcome(event.data as OAuthOutcomePayload);
         }
       };
@@ -689,7 +679,7 @@ function createWebPlatform(): PlatformAdapter {
       if (event.key !== OAUTH_STORAGE_KEY || !event.newValue) return;
       try {
         const parsed = JSON.parse(event.newValue) as OAuthOutcomePayload;
-        if (parsed.kind === "github" || parsed.kind === "connector") {
+        if (parsed.kind === "connector") {
           dispatchOAuthOutcome(parsed);
         }
       } catch {
@@ -733,14 +723,20 @@ function createWebPlatform(): PlatformAdapter {
     return scoped ? `orch:pref:${uid}:${key}` : `orch:pref:${key}`;
   }
 
+  const SCRATCH_PROJECT: CloudProjectDto = {
+    id: "scratch",
+    name: "Scratch",
+    workspace: "cloud://scratch",
+    repoDir: "/home/user/workspace/scratch",
+    repoUrl: "",
+    updatedAt: 0,
+  };
+
   function requireActiveProject(): CloudProjectDto {
-    if (!activeProject) {
-      throw new Error("Open a cloud repository before continuing.");
-    }
-    return activeProject;
+    return activeProject ?? SCRATCH_PROJECT;
   }
 
-  function openPopupOrTab(url: string, kind: "github" | "connector") {
+  function openPopupOrTab(url: string, kind: "connector") {
     if (popupWatchTimer !== null) {
       window.clearInterval(popupWatchTimer);
       popupWatchTimer = null;
@@ -811,11 +807,10 @@ function createWebPlatform(): PlatformAdapter {
       handler: (payload: PlatformEvents[K]) => void
     ) {
       const unlisten = bus.on(name, handler);
-      if (name === "github-changed" || name === "connector-changed") {
-        const pendingKey = name === "github-changed" ? "github" : "connector";
-        const pending = pendingOAuthOutcomes.get(pendingKey);
+      if (name === "connector-changed") {
+        const pending = pendingOAuthOutcomes.get("connector");
         if (pending) {
-          pendingOAuthOutcomes.delete(pendingKey);
+          pendingOAuthOutcomes.delete("connector");
           queueMicrotask(() => dispatchOAuthOutcome(pending));
         }
       }
@@ -880,14 +875,24 @@ function createWebPlatform(): PlatformAdapter {
     getBootstrap: () => getJson<BootstrapResponse>("/bootstrap"),
     getBudget: () => getJson<BudgetDto>("/budget"),
 
-    async setWorkspace() {
+    async setWorkspace(path) {
+      const trimmed = path.trim();
+      if (!trimmed || trimmed === "cloud://scratch" || trimmed === "scratch") {
+        if (activeProject !== null) {
+          activeChatAbort?.abort();
+          sessionState.reset();
+          clearMediaCacheInternal();
+        }
+        activeProject = null;
+        return "cloud://scratch";
+      }
       throw new Error("Local workspaces are only available in Orch Desktop.");
     },
     async createLocalWorkspace() {
       throw new Error("Local workspaces are only available in Orch Desktop.");
     },
     async activateCloudProject(project) {
-      if (activeProject && activeProject.id !== project.id) {
+      if (activeProject?.id !== project.id) {
         activeChatAbort?.abort();
         sessionState.reset();
         clearMediaCacheInternal();
@@ -895,13 +900,15 @@ function createWebPlatform(): PlatformAdapter {
       activeProject = project;
     },
     listCloudProjects: () => getJson<CloudProjectDto[]>("/cloud/projects"),
-    openCloudProject: (repoUrl) => postJson<CloudProjectDto>("/cloud/projects", { repoUrl }),
-    createCloudProject: (name, description, isPrivate) =>
-      postJson<CloudProjectDto>("/cloud/projects/create", {
+    createCloudProject: async (name, path, repoUrl) => {
+      const project = await postJson<CloudProjectDto>("/cloud/projects", {
         name,
-        description,
-        private: isPrivate,
-      }),
+        path,
+        repoUrl,
+      });
+      activeProject = project;
+      return project;
+    },
     deleteCloudProject: (projectId) => deleteOk(`/cloud/projects/${encodeURIComponent(projectId)}`),
     async deleteLocalWorkspace() {},
     pickDirectory: async () => null,
@@ -1140,13 +1147,12 @@ function createWebPlatform(): PlatformAdapter {
     resolveBlobImageUrl: (blobId) =>
       fetchObjectUrl(`blob:${blobId}`, `/cloud/blobs/${encodeURIComponent(blobId)}`),
     syncWorkspaceImageUrl(path, version, epochNum) {
-      if (!activeProject) return null;
-      const key = `file:${activeProject.workspace}:${path}:${epochNum}-${version}`;
+      const project = requireActiveProject();
+      const key = `file:${project.workspace}:${path}:${epochNum}-${version}`;
       return mediaUrlCache.get(key) ?? null;
     },
     async resolveWorkspaceImageUrl(path, version, epochNum) {
-      const project = activeProject;
-      if (!project) return null;
+      const project = requireActiveProject();
       const abs = absoluteCloudPath(project.repoDir, path);
       const url = new URL(`${WEB_API_BASE_URL}/cloud/files/binary`);
       url.searchParams.set("workspace", project.workspace);
@@ -1433,23 +1439,6 @@ function createWebPlatform(): PlatformAdapter {
       }));
     },
 
-    getGithubAccount: () => getJson<GithubAccountDto | null>("/github/account"),
-
-    async connectGithub() {
-      const { redirectUrl } = await postJson<RedirectUrlWire>("/github/connect", {
-        platform: "web",
-      });
-      openPopupOrTab(redirectUrl, "github");
-    },
-
-    disconnectGithubAccount: () => deleteOk("/github/account"),
-
-    listGithubRepos: (query, cursor) =>
-      getJson<GithubReposPageResponse>("/github/repos", {
-        query: query.trim() || undefined,
-        cursor: cursor ?? undefined,
-      }),
-
     async connectConnector(connectorId) {
       const { redirectUrl } = await postJson<RedirectUrlWire>("/composio/connect", {
         toolkit: connectorId,
@@ -1472,8 +1461,6 @@ function createWebPlatform(): PlatformAdapter {
     async openExternal(url) {
       window.open(url, "_blank", "noopener,noreferrer");
     },
-
-    createEmbeddedWebview: () => null,
 
     async reportError(message, kind) {
       if (WEB_SENTRY_DSN) {

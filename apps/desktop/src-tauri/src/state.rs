@@ -150,6 +150,15 @@ impl AppState {
         let db_path = data_dir.join("Orch.db");
         let blobs_dir = data_dir.join("blobs");
         let _ = std::fs::create_dir_all(&blobs_dir);
+        let raw_scratch_dir = data_dir.join("scratch");
+        let _ = std::fs::create_dir_all(&raw_scratch_dir);
+        if !raw_scratch_dir.join(".git").exists() {
+            let _ = std::process::Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(&raw_scratch_dir)
+                .output();
+        }
+        let scratch_dir = dunce::canonicalize(&raw_scratch_dir).unwrap_or(raw_scratch_dir);
         let token: TokenHandle = Arc::new(ArcSwapOption::empty());
         let core = OrchHttpClient::new(config::gcp_functions_url()).map_err(map_core_err)?;
         let memory = SqliteMemory::open(&db_path)?;
@@ -159,7 +168,7 @@ impl AppState {
             .build();
         Ok(Self {
             token,
-            workspace: ArcSwapOption::empty(),
+            workspace: ArcSwapOption::from(Some(Arc::new(Workspace::Local(scratch_dir)))),
             data_dir: data_dir.to_path_buf(),
             core,
             catalog: ArcSwapOption::empty(),
@@ -187,8 +196,22 @@ impl AppState {
         })
     }
 
+    pub fn scratch_dir(&self) -> PathBuf {
+        let raw = self.data_dir.join("scratch");
+        let _ = std::fs::create_dir_all(&raw);
+        dunce::canonicalize(&raw).unwrap_or(raw)
+    }
+
+    pub fn scratch_workspace(&self) -> Workspace {
+        Workspace::Local(self.scratch_dir())
+    }
+
     pub fn set_app_handle(&self, handle: tauri::AppHandle) {
         self.app_handle.store(Some(Arc::new(handle)));
+        let local_root = self
+            .current_workspace()
+            .and_then(|w| w.local_path().map(Path::to_path_buf));
+        self.update_workspace_watcher(local_root);
     }
 
     pub fn blobs_dir(&self) -> PathBuf {

@@ -6,7 +6,7 @@ use std::time::Duration;
 use dashmap::DashMap;
 use jsonwebtoken::DecodingKey;
 use moka::future::Cache;
-use orch_protocol::models::{CloudFileEntry, GithubRepoDto};
+use orch_protocol::models::CloudFileEntry;
 use orchharness::connectors::{
     new_accounts_cache, new_catalog_cache, ConnectorAccountsCache, ConnectorCatalogCache,
 };
@@ -38,7 +38,6 @@ pub struct ServerState {
     pub budget_epoch: Arc<DashMap<String, u64>>,
     pub connector_catalog_cache: ConnectorCatalogCache,
     pub connector_accounts_cache: ConnectorAccountsCache,
-    pub github_repos_cache: Cache<String, Arc<Vec<GithubRepoDto>>>,
     pub file_index_cache: Cache<String, Arc<Vec<CloudFileEntry>>>,
     pub vertex_pool: VertexTokenPool,
     pub sandbox_manager: SandboxManager,
@@ -73,10 +72,6 @@ impl ServerState {
         let vertex_pool = VertexTokenPool::new(&config.antigravity, http.clone());
         let connector_catalog_cache = new_catalog_cache();
         let connector_accounts_cache = new_accounts_cache();
-        let github_repos_cache = Cache::builder()
-            .time_to_live(Duration::from_secs(config::GITHUB_REPOS_CACHE_TTL_SECS))
-            .max_capacity(config::AUTH_CACHE_CAPACITY)
-            .build();
         let file_index_cache = Cache::builder()
             .time_to_live(Duration::from_secs(config::FILE_INDEX_CACHE_TTL_SECS))
             .max_capacity(512)
@@ -112,7 +107,6 @@ impl ServerState {
             budget_epoch: Arc::new(DashMap::new()),
             connector_catalog_cache,
             connector_accounts_cache,
-            github_repos_cache,
             file_index_cache,
             vertex_pool,
             sandbox_manager,

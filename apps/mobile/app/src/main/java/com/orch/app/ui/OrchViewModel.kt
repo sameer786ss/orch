@@ -51,8 +51,6 @@ import uniffi.orch_protocol.CloudProjectDto
 import uniffi.orch_protocol.CloudTreeEntry
 import uniffi.orch_protocol.ConnectorAccountDto
 import uniffi.orch_protocol.ConnectorCatalogEntry
-import uniffi.orch_protocol.GithubAccountDto
-import uniffi.orch_protocol.GithubRepoDto
 import uniffi.orch_protocol.MessageItemView
 import uniffi.orch_protocol.MessageRole
 import uniffi.orch_protocol.ModelInfo
@@ -61,6 +59,13 @@ import uniffi.orch_protocol.SessionSummary
 import uniffi.orch_protocol.UserEvent
 import java.io.File
 import java.util.UUID
+
+const val CLOUD_SCRATCH_WORKSPACE = "cloud://scratch"
+
+fun isScratchWorkspace(workspacePath: String?): Boolean {
+    val trimmed = workspacePath?.trim().orEmpty()
+    return trimmed.isEmpty() || trimmed == CLOUD_SCRATCH_WORKSPACE || trimmed == "local://scratch" || trimmed == "scratch"
+}
 
 private val ModelInfo.defaultThinkingEffort: String
     get() = thinkingEfforts.firstOrNull() ?: "low"
@@ -71,26 +76,12 @@ data class WorkspaceUi(
     val projectsFailed: Boolean = false,
     val activeProjectId: String? = null,
     val deletingProjectId: String? = null,
+    val projectBusy: Boolean = false,
+    val projectError: String? = null,
     val sessions: List<SessionSummary> = emptyList(),
     val sessionsFailed: Boolean = false,
     val sessionsNextCursor: String? = null,
     val loadingMoreSessions: Boolean = false
-)
-
-@Immutable
-data class GithubUi(
-    val account: GithubAccountDto? = null,
-    val accountLoading: Boolean = false,
-    val connecting: Boolean = false,
-    val disconnecting: Boolean = false,
-    val error: String? = null,
-    val repos: List<GithubRepoDto> = emptyList(),
-    val reposLoading: Boolean = false,
-    val reposLoadingMore: Boolean = false,
-    val reposNextCursor: String? = null,
-    val reposError: String? = null,
-    val projectBusy: Boolean = false,
-    val projectError: String? = null
 )
 
 @Immutable
@@ -117,7 +108,9 @@ data class ChatUi(
     val projectLocked: Boolean = false,
     val contextTokens: Long = 0
 ) {
-    val canSend: Boolean get() = !loadFailed && project != null
+    val canSend: Boolean get() = !loadFailed
+    val workspaceUri: String get() = project?.workspace ?: CLOUD_SCRATCH_WORKSPACE
+    val workspaceName: String get() = project?.name ?: "Scratch"
 }
 
 @Immutable
@@ -165,9 +158,6 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _workspace = MutableStateFlow(WorkspaceUi())
     val workspace: StateFlow<WorkspaceUi> = _workspace.asStateFlow()
-
-    private val _github = MutableStateFlow(GithubUi())
-    val github: StateFlow<GithubUi> = _github.asStateFlow()
 
     private val _modelUi = MutableStateFlow(ModelUi())
     val modelUi: StateFlow<ModelUi> = _modelUi.asStateFlow()
@@ -223,7 +213,6 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
     private var artifactJob: Job? = null
     private var connectorsJob: Job? = null
     private var projectsJob: Job? = null
-    private var githubReposJob: Job? = null
     private var publishJob: Job? = null
     private var lastLoadedAccounts: List<ConnectorAccountDto> = emptyList()
     private var connectorDefinitions: List<ConnectorCatalogEntry> = emptyList()
@@ -257,7 +246,6 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
                 .onSuccess { boot ->
                     limits = boot.limits
                     _budget.value = boot.budget
-                    _github.update { it.copy(account = boot.githubAccount, accountLoading = false, error = null) }
                     applyModels(boot.models, savedModelId, savedEffort)
                     applyProjects(boot.projects)
                 }
@@ -295,7 +283,6 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
                 if (_chat.value.sessionId == event.sessionId) newChat()
             }
             is UserEvent.ProjectsChanged -> refreshProjects()
-            is UserEvent.GithubChanged -> refreshGithubAccounts()
             is UserEvent.BudgetChanged -> refreshBudget()
             is UserEvent.ResyncRequired -> {
                 refreshProjects()
@@ -438,12 +425,12 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun findProjectForWorkspace(workspacePath: String?, list: List<CloudProjectDto> = _workspace.value.projects): CloudProjectDto? {
-        val path = workspacePath?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val path = workspacePath?.trim()?.takeIf { it.isNotEmpty() && !isScratchWorkspace(it) } ?: return null
         return list.firstOrNull { it.workspace == path }
     }
 
     private fun resolveActiveProject(list: List<CloudProjectDto>, preferredId: String?): CloudProjectDto? =
-        preferredId?.let { id -> list.firstOrNull { it.id == id } } ?: list.firstOrNull()
+        preferredId?.let { id -> list.firstOrNull { it.id == id } }
 
     fun refreshProjects() {
         if (projectsJob?.isActive == true) return
@@ -460,108 +447,8 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
         return remote
     }
 
-    fun refreshGithubAccounts(reloadRepos: Boolean = false) {
-        viewModelScope.launch {
-            _github.update { it.copy(accountLoading = true) }
-            runCatchingSuspend { core.githubAccount() }
-                .onSuccess { account ->
-                    _github.update { it.copy(account = account, accountLoading = false, error = null) }
-                    if (reloadRepos && account != null) loadGithubRepos(query = "")
-                }
-                .onFailure { error ->
-                    _github.update { it.copy(accountLoading = false, error = error.toApiError().message) }
-                }
-        }
-    }
-
-    fun connectGithub(onOpenUrl: (String) -> Unit) {
-        if (_github.value.connecting) return
-        _github.update { it.copy(connecting = true, error = null) }
-        viewModelScope.launch {
-            runCatchingSuspend { core.githubConnect() }
-                .onSuccess { url ->
-                    _github.update { it.copy(connecting = false) }
-                    onOpenUrl(url)
-                }
-                .onFailure { error ->
-                    val message = error.toApiError().message
-                    _github.update { it.copy(connecting = false, error = message) }
-                    notice(message)
-                }
-        }
-    }
-
-    fun disconnectGithub() {
-        if (_github.value.disconnecting) return
-        _github.update { it.copy(disconnecting = true, error = null) }
-        viewModelScope.launch {
-            runCatchingSuspend { core.githubDisconnect() }
-                .onSuccess {
-                    _github.update { it.copy(disconnecting = false) }
-                    refreshGithubAccounts()
-                    refreshProjects()
-                }
-                .onFailure { error ->
-                    val message = error.toApiError().message
-                    _github.update { it.copy(disconnecting = false, error = message) }
-                    notice(message)
-                }
-        }
-    }
-
-    fun loadGithubRepos(query: String = "") {
-        githubReposJob?.cancel()
-        githubReposJob = viewModelScope.launch {
-            _github.update { it.copy(reposLoading = true, reposLoadingMore = false, reposNextCursor = null, reposError = null) }
-            runCatchingSuspend { core.githubReposPage(query.trim(), cursor = null) }
-                .onSuccess { page ->
-                    _github.update {
-                        it.copy(
-                            repos = page.repos,
-                            reposNextCursor = page.nextCursor,
-                            reposLoading = false
-                        )
-                    }
-                }
-                .onFailure { error ->
-                    _github.update {
-                        it.copy(
-                            repos = emptyList(),
-                            reposNextCursor = null,
-                            reposLoading = false,
-                            reposError = error.toApiError().message
-                        )
-                    }
-                }
-        }
-    }
-
-    fun loadMoreGithubRepos(query: String = "") {
-        val current = _github.value
-        val cursor = current.reposNextCursor ?: return
-        if (current.reposLoading || current.reposLoadingMore) return
-        githubReposJob = viewModelScope.launch {
-            _github.update { it.copy(reposLoadingMore = true, reposError = null) }
-            runCatchingSuspend { core.githubReposPage(query.trim(), cursor = cursor) }
-                .onSuccess { page ->
-                    _github.update { state ->
-                        val seen = state.repos.mapTo(HashSet()) { it.fullName }
-                        val appended = page.repos.filter { seen.add(it.fullName) }
-                        state.copy(
-                            repos = state.repos + appended,
-                            reposNextCursor = page.nextCursor,
-                            reposLoadingMore = false
-                        )
-                    }
-                }
-                .onFailure { error ->
-                    _github.update { it.copy(reposLoadingMore = false, reposError = error.toApiError().message) }
-                }
-        }
-    }
-
     fun clearProjectError() {
-        _github.update { it.copy(projectError = null) }
+        _workspace.update { it.copy(projectError = null) }
     }
 
     private fun activateProject(project: CloudProjectDto) {
@@ -574,45 +461,47 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
         newChat(projectId = project.id)
     }
 
-    fun openGithubProject(repoUrl: String, onSuccess: () -> Unit) {
-        if (_github.value.projectBusy) return
-        _github.update { it.copy(projectBusy = true, projectError = null) }
-        viewModelScope.launch {
-            runCatchingSuspend { core.openProject(repoUrl) }
-                .onSuccess { project ->
-                    _github.update { it.copy(projectBusy = false) }
-                    activateProject(project)
-                    onSuccess()
-                }
-                .onFailure { error ->
-                    _github.update { it.copy(projectBusy = false, projectError = error.toApiError().message) }
-                }
-        }
-    }
-
-    fun createGithubProject(name: String, description: String?, private: Boolean, onSuccess: () -> Unit) {
-        if (_github.value.projectBusy) return
+    fun createProject(name: String, path: String?, repoUrl: String?, onSuccess: () -> Unit) {
+        if (_workspace.value.projectBusy) return
         val cleanName = name.trim()
         if (cleanName.isEmpty()) {
-            _github.update { it.copy(projectError = "Repository name is required.") }
+            _workspace.update { it.copy(projectError = "Project name is required.") }
             return
         }
-        _github.update { it.copy(projectBusy = true, projectError = null) }
+        _workspace.update { it.copy(projectBusy = true, projectError = null) }
         viewModelScope.launch {
-            runCatchingSuspend { core.createProject(cleanName, description?.trim()?.ifEmpty { null }, private) }
+            runCatchingSuspend {
+                core.createProject(
+                    cleanName,
+                    path?.trim()?.ifEmpty { null },
+                    repoUrl?.trim()?.ifEmpty { null }
+                )
+            }
                 .onSuccess { project ->
-                    _github.update { it.copy(projectBusy = false) }
+                    _workspace.update { it.copy(projectBusy = false) }
                     activateProject(project)
                     onSuccess()
                 }
                 .onFailure { error ->
-                    _github.update { it.copy(projectBusy = false, projectError = error.toApiError().message) }
+                    _workspace.update { it.copy(projectBusy = false, projectError = error.toApiError().message) }
                 }
         }
     }
 
-    fun selectProject(projectId: String) {
+    fun selectProject(projectId: String?) {
         val state = _workspace.value
+        if (projectId == null) {
+            if (state.activeProjectId != null) {
+                _workspace.update { it.copy(activeProjectId = null) }
+                viewModelScope.launch { preferences.setActiveProjectId(null) }
+            }
+            if (_chat.value.project != null) {
+                val latestGeneral = state.sessions.firstOrNull { isScratchWorkspace(it.workspacePath) }
+                if (latestGeneral != null) openSession(latestGeneral.id)
+                else newChat(projectId = null)
+            }
+            return
+        }
         val target = state.projects.firstOrNull { it.id == projectId } ?: return
         if (state.activeProjectId != projectId) {
             _workspace.update { it.copy(activeProjectId = projectId) }
@@ -635,7 +524,7 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
                 .onSuccess {
                     val currentState = _workspace.value
                     val remaining = currentState.projects.filterNot { it.id == projectId }
-                    val nextActive = if (currentState.activeProjectId == projectId) remaining.firstOrNull()
+                    val nextActive = if (currentState.activeProjectId == projectId) null
                     else resolveActiveProject(remaining, currentState.activeProjectId)
                     _workspace.update {
                         it.copy(
@@ -663,28 +552,12 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
         if (!uri.scheme.equals("orch", ignoreCase = true) || !uri.host.equals("oauth", ignoreCase = true)) return
         val route = uri.path?.trim('/') ?: ""
         val status = uri.getQueryParameter("status")
-        when (route) {
-            "github" -> {
-                if (status == "success") {
-                    val login = uri.getQueryParameter("login")?.takeIf { it.isNotBlank() }
-                    notice(if (login != null) "Connected GitHub @$login" else "GitHub connected")
-                    _github.update { it.copy(error = null) }
-                    refreshGithubAccounts(reloadRepos = true)
-                    refreshProjects()
-                } else {
-                    val message = uri.getQueryParameter("message")?.takeIf { it.isNotBlank() }
-                        ?: "GitHub connection was not completed."
-                    _github.update { it.copy(error = message) }
-                    notice(message)
-                }
-            }
-            "composio" -> {
-                if (status == "success") {
-                    notice("Connector connected")
-                    loadConnectors()
-                } else {
-                    notice("The connector sign-in was not completed.")
-                }
+        if (route == "composio") {
+            if (status == "success") {
+                notice("Connector connected")
+                loadConnectors()
+            } else {
+                notice("The connector sign-in was not completed.")
             }
         }
     }
@@ -747,7 +620,7 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { runCatchingSuspend { core.budget() }.onSuccess { _budget.value = it } }
     }
 
-    fun newChat(projectId: String? = null) {
+    fun newChat(projectId: String? = _workspace.value.activeProjectId) {
         stopTracking()
         val resetPatch = core.resetSession()
         applyPatchInternal(resetPatch)
@@ -756,8 +629,7 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
         _attachments.value = emptyList()
         resetPaging()
         val state = _workspace.value
-        val resolvedId = projectId ?: _chat.value.project?.id ?: state.activeProjectId
-        val project = resolveActiveProject(state.projects, resolvedId)
+        val project = resolveActiveProject(state.projects, projectId)
         _workspace.update { it.copy(activeProjectId = project?.id) }
         viewModelScope.launch { preferences.setActiveProjectId(project?.id) }
         _chat.value = ChatUi(sessionId = newSessionId(), project = project)
@@ -799,11 +671,9 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
             val loadedProjects = projectsDeferred.await() ?: _workspace.value.projects
             val running = remoteSummary?.running ?: (summary?.running == true)
             val workspacePath = remoteSummary?.workspacePath ?: summary?.workspacePath
-            val resolvedProject = findProjectForWorkspace(workspacePath, loadedProjects) ?: _chat.value.project
-            if (resolvedProject != null) {
-                _workspace.update { it.copy(activeProjectId = resolvedProject.id) }
-                preferences.setActiveProjectId(resolvedProject.id)
-            }
+            val resolvedProject = findProjectForWorkspace(workspacePath, loadedProjects)
+            _workspace.update { it.copy(activeProjectId = resolvedProject?.id) }
+            preferences.setActiveProjectId(resolvedProject?.id)
             applyPatchInternal(patch)
             if (usageContextTokens == null) {
                 usageContextTokens = remoteSummary?.contextTokens
@@ -903,7 +773,7 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
 
     fun send(text: String): Boolean {
         val ui = _chat.value
-        val project = ui.project ?: return false
+        val workspaceUri = ui.workspaceUri
         val prompt = text.trim()
         val pending = _attachments.value
         if (ui.streaming || ui.loading || !ui.canSend || (prompt.isEmpty() && pending.isEmpty())) return false
@@ -955,7 +825,7 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
                     sessionId = id,
                     prompt = prompt,
                     model = model.id,
-                    workspace = project.workspace,
+                    workspace = workspaceUri,
                     attachments = uploadedRefs,
                     thinkingEffort = effort,
                     idempotencyKey = runId,
@@ -1225,7 +1095,7 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
             val placeholder = SessionSummary(
                 id = sessionId,
                 title = null,
-                workspacePath = ui.project?.workspace,
+                workspacePath = ui.workspaceUri,
                 updatedAt = System.currentTimeMillis(),
                 contextTokens = 0L,
                 inputTokens = 0L,
@@ -1308,12 +1178,8 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun browseFiles(path: String = _files.value.currentPath, query: String = _files.value.query) {
-        val workspace = _chat.value.project?.workspace
+        val workspace = _chat.value.workspaceUri
         filesJob?.cancel()
-        if (workspace.isNullOrBlank()) {
-            _files.value = FilesUi(currentPath = path, query = query, loading = false, error = null)
-            return
-        }
         filesJob = viewModelScope.launch {
             _files.update { it.copy(currentPath = path, query = query, loading = true, error = null) }
             if (query.isNotBlank()) {
@@ -1351,7 +1217,7 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openFile(path: String) {
-        val workspace = _chat.value.project?.workspace ?: return
+        val workspace = _chat.value.workspaceUri
         val name = path.trimEnd('/').substringAfterLast('/')
         artifactJob?.cancel()
         _artifactUi.update { it.copy(state = ArtifactState.Loading(name, path)) }
@@ -1381,7 +1247,7 @@ class OrchViewModel(application: Application) : AndroidViewModel(application) {
             else -> return
         }
         if (current.saving) return
-        val workspace = _chat.value.project?.workspace ?: return
+        val workspace = _chat.value.workspaceUri
         _artifactUi.update { it.copy(saving = true) }
         viewModelScope.launch {
             val message = try {

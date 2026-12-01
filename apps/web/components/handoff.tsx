@@ -34,31 +34,6 @@ function getCopy(kind: HandoffKind, platform: HandoffPlatform) {
         ? 'https://code.orch.live'
         : '/orch-code'
 
-  if (kind === 'github') {
-    return {
-      appName,
-      appHref,
-      badge: 'GitHub Authorization',
-      method: 'GitHub OAuth',
-      storage: 'Encrypted credentials',
-      title: {
-        working: 'Connecting your GitHub account…',
-        done: 'GitHub account linked',
-        error: 'GitHub connection failed',
-      },
-      lede: {
-        working: `Returning to ${appName} to refresh your GitHub accounts and repositories.`,
-        done: `Your GitHub account is linked in ${appName}. You can safely close this tab.`,
-        error: `There was a problem linking your GitHub account to ${appName}.`,
-      },
-      steps: [
-        ['01', 'Authorization', 'GitHub completes authorization for your account.'],
-        ['02', 'Return to App', `Control is handed back to ${appName} automatically.`],
-        ['03', 'Ready', `${appName} refreshes your connected repositories.`],
-      ],
-    } as const
-  }
-
   if (kind === 'connector') {
     return {
       appName,

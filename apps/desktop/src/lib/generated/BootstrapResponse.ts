@@ -2,7 +2,6 @@
 import type { BudgetDto } from "./BudgetDto";
 import type { ClientLimits } from "./ClientLimits";
 import type { CloudProjectDto } from "./CloudProjectDto";
-import type { GithubAccountDto } from "./GithubAccountDto";
 import type { ModelInfo } from "./ModelInfo";
 
-export type BootstrapResponse = { models: Array<ModelInfo>, limits: ClientLimits, budget: BudgetDto, githubAccount: GithubAccountDto | null, projects: Array<CloudProjectDto>, };
+export type BootstrapResponse = { models: Array<ModelInfo>, limits: ClientLimits, budget: BudgetDto, projects: Array<CloudProjectDto>, };

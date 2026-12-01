@@ -12,8 +12,7 @@ use orch_protocol::events::{
     BlobRef, SessionPageRequest, SessionPageResponse, SessionStreamEvent,
 };
 use orch_protocol::models::{
-    BootstrapResponse, BudgetDto as Budget, CloudChatStreamRequest, CloudProjectDto,
-    GithubAccountDto, GithubReposPageResponse, ModelInfo,
+    BootstrapResponse, BudgetDto as Budget, CloudChatStreamRequest, CloudProjectDto, ModelInfo,
 };
 use orchharness::backend::local_fs::LocalWorkspaceOps;
 use orchharness::backend::{SessionStore, SummarizerBackend, WebSearchBackend, WorkspaceOps};
@@ -155,13 +154,17 @@ fn ensure_attachment_budget(total_bytes: u64, max_total_bytes: u64) -> Result<()
     Ok(())
 }
 
-fn canonical_string(path: &str) -> String {
-    if crate::cloud::is_cloud_workspace(path) {
-        return path.to_string();
+fn canonical_string(state: &AppState, path: &str) -> String {
+    let trimmed = path.trim();
+    if trimmed.is_empty() || trimmed == "local://scratch" || trimmed == "scratch" {
+        return state.scratch_dir().to_string_lossy().to_string();
     }
-    dunce::canonicalize(PathBuf::from(path))
+    if crate::cloud::is_cloud_workspace(trimmed) {
+        return trimmed.to_string();
+    }
+    dunce::canonicalize(PathBuf::from(trimmed))
         .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_else(|_| path.to_string())
+        .unwrap_or_else(|_| trimmed.to_string())
 }
 
 fn ensure_owner(owner: Option<&str>, user_id: &str) -> Result<(), String> {
@@ -250,6 +253,18 @@ pub async fn sign_out_auth(state: State<'_, AppState>) -> Result<(), String> {
 #[tauri::command]
 pub async fn set_workspace(state: State<'_, AppState>, path: String) -> Result<String, String> {
     let trimmed = path.trim();
+    if trimmed.is_empty() || trimmed == "local://scratch" || trimmed == "scratch" {
+        let scratch = state.scratch_dir();
+        let display = scratch.to_string_lossy().to_string();
+        state.set_workspace(Some(Workspace::Local(scratch)));
+        return Ok(display);
+    }
+    if trimmed == crate::cloud::CLOUD_SCRATCH_WORKSPACE {
+        let cloud = crate::cloud::CloudWorkspace::scratch();
+        let display = cloud.workspace_uri.clone();
+        state.set_workspace(Some(Workspace::Cloud(Arc::new(cloud))));
+        return Ok(display);
+    }
     let resolved = dunce::canonicalize(PathBuf::from(trimmed))
         .map_err(|e| format!("cannot resolve path: {e}"))?;
     if !resolved.is_dir() {
@@ -340,33 +355,17 @@ pub async fn list_cloud_projects(state: State<'_, AppState>) -> Result<Vec<Cloud
 }
 
 #[tauri::command]
-pub async fn open_cloud_project(
-    state: State<'_, AppState>,
-    repo_url: String,
-) -> Result<CloudProjectDto, String> {
-    state.ensure_fresh_token().await.map_err(|e| e.to_string())?;
-    let tok = state.require_token_str().map_err(|e| e.to_string())?;
-    let project = state
-        .core
-        .open_cloud_project(&tok, &repo_url)
-        .await
-        .map_err(|e| map_core_err(e).to_string())?;
-    state.set_workspace(Some(Workspace::from_cloud_project(project.clone())));
-    Ok(project)
-}
-
-#[tauri::command]
 pub async fn create_cloud_project(
     state: State<'_, AppState>,
     name: String,
-    description: Option<String>,
-    private: bool,
+    path: Option<String>,
+    repo_url: Option<String>,
 ) -> Result<CloudProjectDto, String> {
     state.ensure_fresh_token().await.map_err(|e| e.to_string())?;
     let tok = state.require_token_str().map_err(|e| e.to_string())?;
     let project = state
         .core
-        .create_cloud_project(&tok, &name, description, private)
+        .create_cloud_project(&tok, &name, path, repo_url)
         .await
         .map_err(|e| map_core_err(e).to_string())?;
     state.set_workspace(Some(Workspace::from_cloud_project(project.clone())));
@@ -390,7 +389,7 @@ pub async fn delete_cloud_project(
         .await
         .map_err(|e| map_core_err(e).to_string())?;
     if state.workspace_key().as_deref() == Some(workspace_uri.as_str()) {
-        state.set_workspace(None);
+        state.set_workspace(Some(state.scratch_workspace()));
     }
     let _ = app.emit("sessions-updated", ());
     Ok(())
@@ -405,7 +404,7 @@ pub async fn delete_local_workspace(
     let user_id = state
         .current_user_id()
         .ok_or_else(|| "authentication required".to_string())?;
-    let canonical = canonical_string(&workspace_path);
+    let canonical = canonical_string(&state, &workspace_path);
     let sessions = state.cancel_runs_for_key(&canonical);
     state.wait_for_runs(&sessions, Duration::from_secs(10)).await;
     state
@@ -414,7 +413,7 @@ pub async fn delete_local_workspace(
         .await
         .map_err(|e| e.to_string())?;
     if state.workspace_key().as_deref() == Some(canonical.as_str()) {
-        state.set_workspace(None);
+        state.set_workspace(Some(state.scratch_workspace()));
     }
     let _ = app.emit("sessions-updated", ());
     Ok(())
@@ -433,7 +432,7 @@ pub async fn list_sessions_for_workspace(
             next_cursor: None,
         });
     };
-    let canonical = canonical_string(&workspace_path);
+    let canonical = canonical_string(&state, &workspace_path);
     let capped_limit = limit.unwrap_or(50).clamp(1, 100);
     if crate::cloud::is_cloud_workspace(&canonical) {
         state.ensure_fresh_token().await.map_err(|e| e.to_string())?;
@@ -1398,61 +1397,6 @@ pub async fn list_connectors(state: State<'_, AppState>) -> Result<Vec<Connector
             tool_count: entry.tool_count,
         })
         .collect())
-}
-
-#[tauri::command]
-pub async fn get_github_account(state: State<'_, AppState>) -> Result<Option<GithubAccountDto>, String> {
-    if state.current_user_id().is_none() {
-        return Ok(None);
-    }
-    state.ensure_fresh_token().await.map_err(|e| e.to_string())?;
-    let tok = state.require_token_str().map_err(|e| e.to_string())?;
-    state.core.github_account(&tok).await.map_err(|e| {
-        let err = map_core_err(e);
-        sentry::capture_error(&err);
-        err.to_string()
-    })
-}
-
-#[tauri::command]
-pub async fn get_github_connect_url(state: State<'_, AppState>) -> Result<String, String> {
-    state.ensure_fresh_token().await.map_err(|e| e.to_string())?;
-    let tok = state.require_token_str().map_err(|e| e.to_string())?;
-    state.core.github_connect(&tok, "desktop").await.map_err(|e| {
-        let err = map_core_err(e);
-        sentry::capture_error(&err);
-        err.to_string()
-    })
-}
-
-#[tauri::command]
-pub async fn disconnect_github_account(state: State<'_, AppState>) -> Result<(), String> {
-    state.ensure_fresh_token().await.map_err(|e| e.to_string())?;
-    let tok = state.require_token_str().map_err(|e| e.to_string())?;
-    state.core.github_disconnect(&tok).await.map_err(|e| {
-        let err = map_core_err(e);
-        sentry::capture_error(&err);
-        err.to_string()
-    })
-}
-
-#[tauri::command]
-pub async fn list_github_repos(
-    state: State<'_, AppState>,
-    query: String,
-    cursor: Option<String>,
-) -> Result<GithubReposPageResponse, String> {
-    state.ensure_fresh_token().await.map_err(|e| e.to_string())?;
-    let tok = state.require_token_str().map_err(|e| e.to_string())?;
-    state
-        .core
-        .github_repos(&tok, &query, cursor.as_deref())
-        .await
-        .map_err(|e| {
-            let err = map_core_err(e);
-            sentry::capture_error(&err);
-            err.to_string()
-        })
 }
 
 #[tauri::command]

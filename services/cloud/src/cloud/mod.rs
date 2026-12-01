@@ -2,7 +2,6 @@ pub mod blobs;
 pub mod chat;
 pub mod e2b;
 pub mod files;
-pub mod github;
 pub mod projects;
 pub mod runs;
 pub mod sessions;
@@ -39,22 +38,13 @@ pub async fn owned_session(
 }
 
 pub fn public_routes() -> Router<ServerState> {
-    Router::new()
-        .route("/github/callback", get(github::callback))
-        .route("/cloud/terminal", get(terminal::ws_handler))
+    Router::new().route("/cloud/terminal", get(terminal::ws_handler))
 }
 
 pub fn protected_routes() -> Router<ServerState> {
     Router::new()
-        .route(
-            "/github/account",
-            get(github::get_account).delete(github::disconnect_account),
-        )
-        .route("/github/connect", post(github::connect))
-        .route("/github/repos", get(github::list_repos))
         .route("/cloud/events", get(events::stream_user_events))
-        .route("/cloud/projects", get(projects::list).post(projects::open))
-        .route("/cloud/projects/create", post(projects::create))
+        .route("/cloud/projects", get(projects::list).post(projects::create))
         .route("/cloud/projects/{id}", delete(projects::delete))
         .route("/cloud/sessions", get(sessions::list))
         .route("/cloud/sessions/{id}/history", get(sessions::history))

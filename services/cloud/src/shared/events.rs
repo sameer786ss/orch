@@ -105,15 +105,6 @@ impl UserEventHub {
         );
     }
 
-    pub fn emit_github_changed(&self, user_id: &str) {
-        self.emit(
-            user_id,
-            UserEvent::GithubChanged {
-                seq: self.next_seq(),
-            },
-        );
-    }
-
     pub fn emit_budget_changed(&self, user_id: &str) {
         self.emit(
             user_id,

@@ -16,24 +16,6 @@ CREATE TABLE IF NOT EXISTS orch_cloud_workspaces (
 CREATE INDEX IF NOT EXISTS idx_orch_cloud_workspaces_user_updated
     ON orch_cloud_workspaces (user_id, updated_at DESC);
 
-CREATE TABLE IF NOT EXISTS orch_github_accounts (
-    user_id TEXT PRIMARY KEY,
-    github_id TEXT NOT NULL,
-    login TEXT NOT NULL,
-    name TEXT NOT NULL,
-    avatar_url TEXT NOT NULL,
-    email TEXT NOT NULL,
-    token_ciphertext TEXT NOT NULL,
-    updated_at BIGINT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS orch_oauth_states (
-    state TEXT PRIMARY KEY,
-    user_id TEXT NOT NULL,
-    platform TEXT NOT NULL,
-    expires_at BIGINT NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS orch_cloud_sessions (
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL DEFAULT '',

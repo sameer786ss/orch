@@ -25,7 +25,3 @@ export const FileIcon = memo(function FileIcon({ name, folder = false }: { name:
   if (doc) return <doc.Icon className="file-icon" style={{ color: doc.color }} aria-hidden="true" />;
   return <SymbolFileIcon fileName={name} autoAssign className="file-icon" aria-hidden="true" />;
 });
-
-export function ChromeIcon() {
-  return <img src="/chrome.svg" alt="" className="file-icon" />;
-}

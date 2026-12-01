@@ -30,7 +30,7 @@ function without(set: ReadonlySet<string>, ...paths: string[]): Set<string> {
 
 export function useFileTree() {
   const treeVersion = useArtifactsStore((s) => s.treeVersion);
-  const workspacePath = useWorkspaceStore((s) => s.current?.path ?? "");
+  const workspacePath = useWorkspaceStore((s) => s.current?.path ?? s.scratchPath);
   const initialHit =
     treeCache && treeCache.workspacePath === workspacePath && treeCache.treeVersion === treeVersion
       ? treeCache

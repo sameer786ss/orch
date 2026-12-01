@@ -1,73 +1,39 @@
 use axum::extract::State;
 use axum::{Extension, Json};
 use futures::future::join_all;
-pub use orch_protocol::models::{
-    CloudProjectDto, CreateProjectRequest, OkResponse, OpenProjectRequest,
-};
+pub use orch_protocol::models::{CloudProjectDto, CreateProjectRequest, OkResponse};
 
-use crate::cloud::github;
 use crate::cloud::sessions::cancel_and_wait_run;
-use crate::cloud::store::{workspace_doc_id, CloudWorkspaceRecord, GithubAccountRecord};
+use crate::cloud::store::{workspace_doc_id, CloudWorkspaceRecord};
 use crate::cloud::workspace;
 use crate::shared::auth::VerifiedUser;
+use crate::shared::config::CLOUD_SCRATCH_WORKSPACE;
 use crate::shared::error::{ApiError, ApiResult};
 use crate::shared::extract::{ApiJson, ApiPath};
 use crate::state::ServerState;
 
-fn to_dto(record: CloudWorkspaceRecord, account: Option<&GithubAccountRecord>) -> CloudProjectDto {
+fn to_dto(record: CloudWorkspaceRecord) -> CloudProjectDto {
     CloudProjectDto {
         id: record.doc_id,
         name: record.name,
         workspace: record.workspace_uri,
-        repo_url: record.repo_url,
         repo_dir: record.repo_dir,
-        account_login: account.map(|a| a.login.clone()).unwrap_or_default(),
-        is_private: record.is_private,
-        account_connected: account.is_some(),
+        repo_url: record.repo_url,
         updated_at: record.updated_at,
     }
 }
 
-pub fn map_workspaces(
-    workspaces: Vec<CloudWorkspaceRecord>,
-    account: Option<&GithubAccountRecord>,
-) -> Vec<CloudProjectDto> {
+pub fn map_workspaces(workspaces: Vec<CloudWorkspaceRecord>) -> Vec<CloudProjectDto> {
     workspaces
         .into_iter()
-        .map(|ws| to_dto(ws, account))
+        .filter(|ws| ws.workspace_uri != CLOUD_SCRATCH_WORKSPACE)
+        .map(to_dto)
         .collect()
 }
 
-async fn save_project(
-    state: &ServerState,
-    user_id: &str,
-    ws: &workspace::CloudWorkspace,
-    account: &github::DecryptedGithubAccount,
-    is_private: bool,
-) -> ApiResult<CloudProjectDto> {
-    let doc_id = workspace_doc_id(user_id, &ws.uri);
-    let record = state
-        .db
-        .save_workspace(
-            &doc_id,
-            user_id,
-            &ws.full_name,
-            &ws.uri,
-            &ws.repo_url,
-            &ws.repo_dir,
-            is_private,
-        )
-        .await
-        .map_err(ApiError::internal)?;
-    Ok(to_dto(record, Some(&account.record)))
-}
-
 pub async fn list_for_user(state: &ServerState, user_id: &str) -> ApiResult<Vec<CloudProjectDto>> {
-    let (workspaces, account) = tokio::try_join!(
-        state.db.list_workspaces(user_id),
-        state.db.get_github_account(user_id),
-    )?;
-    Ok(map_workspaces(workspaces, account.as_ref()))
+    let workspaces = state.db.list_workspaces(user_id).await?;
+    Ok(map_workspaces(workspaces))
 }
 
 #[utoipa::path(
@@ -85,26 +51,6 @@ pub async fn list(
 #[utoipa::path(
     post,
     path = "/cloud/projects",
-    request_body = OpenProjectRequest,
-    responses((status = 200, body = CloudProjectDto))
-)]
-pub async fn open(
-    State(state): State<ServerState>,
-    Extension(user): Extension<VerifiedUser>,
-    ApiJson(request): ApiJson<OpenProjectRequest>,
-) -> ApiResult<Json<CloudProjectDto>> {
-    let requested = workspace::normalize(&request.repo_url)?;
-    let (account, verified) =
-        github::verify_repo(&state, &user.id, &requested.owner, &requested.repo).await?;
-    let canonical = workspace::normalize(&verified.full_name)?;
-    let dto = save_project(&state, &user.id, &canonical, &account, verified.private).await?;
-    state.user_events.emit_projects_changed(&user.id);
-    Ok(Json(dto))
-}
-
-#[utoipa::path(
-    post,
-    path = "/cloud/projects/create",
     request_body = CreateProjectRequest,
     responses((status = 200, body = CloudProjectDto))
 )]
@@ -113,18 +59,27 @@ pub async fn create(
     Extension(user): Extension<VerifiedUser>,
     ApiJson(request): ApiJson<CreateProjectRequest>,
 ) -> ApiResult<Json<CloudProjectDto>> {
-    let (account, verified) = github::create_repo(
-        &state,
-        &user.id,
+    let ws = workspace::from_create(
         &request.name,
-        request.description.as_deref(),
-        request.private,
-    )
-    .await?;
-    let canonical = workspace::normalize(&verified.full_name)?;
-    let dto = save_project(&state, &user.id, &canonical, &account, verified.private).await?;
+        request.path.as_deref(),
+        request.repo_url.as_deref(),
+    )?;
+    let doc_id = workspace_doc_id(&user.id, &ws.uri);
+    let record = state
+        .db
+        .save_workspace(
+            &doc_id,
+            &user.id,
+            &ws.name,
+            &ws.uri,
+            &ws.repo_url,
+            &ws.repo_dir,
+            false,
+        )
+        .await
+        .map_err(ApiError::internal)?;
     state.user_events.emit_projects_changed(&user.id);
-    Ok(Json(dto))
+    Ok(Json(to_dto(record)))
 }
 
 #[utoipa::path(

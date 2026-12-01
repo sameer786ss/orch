@@ -8,8 +8,6 @@ import type {
   DesktopAttachmentInput,
   DictationEvent,
   FileEntry,
-  GithubAccountDto,
-  GithubReposPageResponse,
   SessionPageResponse,
   SessionPatch,
   TerminalEvent,
@@ -20,13 +18,6 @@ import type {
 export interface PlatformAttachmentInput extends DesktopAttachmentInput {
   file?: File;
   previewUrl?: string;
-}
-
-export interface EmbeddedWebviewHandle {
-  setBounds(x: number, y: number, width: number, height: number): Promise<void>;
-  navigate(url: string): Promise<void>;
-  history(action: "back" | "forward" | "reload" | "stop"): Promise<void>;
-  close(): Promise<void>;
 }
 
 export interface UpdaterStatusSnapshot {
@@ -42,7 +33,6 @@ export interface PlatformEvents {
   "cloud-event": UserEvent;
   "sessions-updated": undefined;
   "connector-changed": { error?: string | null };
-  "github-changed": { error?: string | null; login?: string | null };
   "file-written": { path?: string };
   "workspace-files-changed": undefined;
 }
@@ -80,8 +70,7 @@ export interface PlatformAdapter {
   createLocalWorkspace(parentDir: string, folderName: string, initGit: boolean): Promise<string>;
   activateCloudProject(project: CloudProjectDto): Promise<void>;
   listCloudProjects(): Promise<CloudProjectDto[]>;
-  openCloudProject(repoUrl: string): Promise<CloudProjectDto>;
-  createCloudProject(name: string, description: string | null, privateRepo: boolean): Promise<CloudProjectDto>;
+  createCloudProject(name: string, path: string | null, repoUrl: string | null): Promise<CloudProjectDto>;
   deleteCloudProject(projectId: string, workspaceUri: string): Promise<void>;
   deleteLocalWorkspace(workspacePath: string): Promise<void>;
   pickDirectory(): Promise<string | null>;
@@ -145,22 +134,13 @@ export interface PlatformAdapter {
   terminalResize(id: string, cols: number, rows: number): Promise<void>;
   terminalClose(id: string): Promise<void>;
 
-  // Connectors & GitHub
+  // Connectors
   listConnectors(): Promise<ConnectorDto[]>;
-  getGithubAccount(): Promise<GithubAccountDto | null>;
-  connectGithub(): Promise<void>;
-  disconnectGithubAccount(): Promise<void>;
-  listGithubRepos(query: string, cursor?: string | null): Promise<GithubReposPageResponse>;
   connectConnector(connectorId: string): Promise<void>;
   disconnectConnector(connectorId: string): Promise<void>;
 
-  // External links & Embedded Browser
+  // External links
   openExternal(url: string): Promise<void>;
-  createEmbeddedWebview(
-    label: string,
-    url: string,
-    callbacks: { onReady: () => void; onError: (msg: string) => void }
-  ): EmbeddedWebviewHandle | null;
 
   // Updater & Error reporting
   updater?: {

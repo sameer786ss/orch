@@ -463,9 +463,6 @@ pub enum UserEvent {
     ProjectsChanged {
         seq: u64,
     },
-    GithubChanged {
-        seq: u64,
-    },
     BudgetChanged {
         seq: u64,
     },
@@ -482,7 +479,6 @@ impl UserEvent {
             Self::SessionChanged { .. } => "sessionChanged",
             Self::SessionDeleted { .. } => "sessionDeleted",
             Self::ProjectsChanged { .. } => "projectsChanged",
-            Self::GithubChanged { .. } => "githubChanged",
             Self::BudgetChanged { .. } => "budgetChanged",
             Self::ResyncRequired { .. } => "resyncRequired",
             Self::Heartbeat => "heartbeat",

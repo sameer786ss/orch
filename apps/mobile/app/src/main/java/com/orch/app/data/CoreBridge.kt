@@ -17,8 +17,6 @@ import uniffi.orch_protocol.CloudFileEntry
 import uniffi.orch_protocol.CloudProjectDto
 import uniffi.orch_protocol.ConnectorAccountDto
 import uniffi.orch_protocol.ConnectorCatalogEntry
-import uniffi.orch_protocol.GithubAccountDto
-import uniffi.orch_protocol.GithubReposPageResponse
 import uniffi.orch_protocol.SessionPageResponse
 import uniffi.orch_protocol.SessionPatch
 import uniffi.orch_protocol.UserEvent
@@ -54,16 +52,9 @@ class CoreBridge(baseUrl: String = BuildConfig.ORCH_API_BASE_URL) {
     suspend fun connectConnector(toolkit: String): String = core.composioConnect(toolkit, "mobile")
     suspend fun disconnectConnector(accountId: String) = core.composioDisconnect(accountId)
 
-    suspend fun githubAccount(): GithubAccountDto? = core.githubAccount()
-    suspend fun githubConnect(): String = core.githubConnect("mobile")
-    suspend fun githubDisconnect() = core.githubDisconnect()
-    suspend fun githubReposPage(query: String, cursor: String? = null): GithubReposPageResponse =
-        core.githubReposPage(query, cursor)
-
     suspend fun projects(): List<CloudProjectDto> = core.cloudProjects()
-    suspend fun openProject(repoUrl: String): CloudProjectDto = core.openCloudProject(repoUrl)
-    suspend fun createProject(name: String, description: String?, isPrivate: Boolean): CloudProjectDto =
-        core.createCloudProject(name, description, isPrivate)
+    suspend fun createProject(name: String, path: String?, repoUrl: String?): CloudProjectDto =
+        core.createCloudProject(name, path, repoUrl)
     suspend fun deleteProject(projectId: String) = core.deleteCloudProject(projectId)
 
     suspend fun sessionsPage(

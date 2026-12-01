@@ -1,5 +1,4 @@
 pub mod auth;
-pub mod browser;
 pub mod cloud;
 pub mod config;
 pub mod connectors;
@@ -56,19 +55,6 @@ async fn handle_oauth_callback(app: &tauri::AppHandle, rest: &str) {
                 sentry::capture_message(&format!("connector callback error: {err}"), sentry::Level::Warning);
             }
             let _ = app.emit("connector-changed", serde_json::json!({ "error": error }));
-        }
-        "github" => {
-            let message = param("message").filter(|s| !s.trim().is_empty());
-            let login = param("login").filter(|s| !s.trim().is_empty());
-            let error = match status.as_deref() {
-                Some("success") => None,
-                Some("failed") => Some(message.unwrap_or_else(|| "GitHub connection was not completed".to_string())),
-                _ => Some("Invalid GitHub sign-in callback".to_string()),
-            };
-            if let Some(ref err) = error {
-                sentry::capture_message(&format!("github callback error: {err}"), sentry::Level::Warning);
-            }
-            let _ = app.emit("github-changed", serde_json::json!({ "error": error, "login": login }));
         }
         _ => {
             let _ = app.emit(
@@ -347,9 +333,6 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            browser::webview_navigate,
-            browser::webview_history,
-            browser::webview_close,
             fsapi::list_workspace_files,
             fsapi::list_workspace_dir,
             fsapi::read_text_file,
@@ -361,7 +344,6 @@ pub fn run() {
             ipc::create_local_workspace,
             ipc::activate_cloud_project,
             ipc::list_cloud_projects,
-            ipc::open_cloud_project,
             ipc::create_cloud_project,
             ipc::delete_cloud_project,
             ipc::delete_local_workspace,
@@ -384,10 +366,6 @@ pub fn run() {
             ipc::terminal_resize,
             ipc::terminal_close,
             ipc::list_connectors,
-            ipc::get_github_account,
-            ipc::get_github_connect_url,
-            ipc::disconnect_github_account,
-            ipc::list_github_repos,
             ipc::get_connector_auth_url,
             ipc::disconnect_connector,
             ipc::report_error,
@@ -397,11 +375,6 @@ pub fn run() {
 
     app.run(|handle, event| {
         if let tauri::RunEvent::Exit = event {
-            for (label, webview) in handle.webviews() {
-                if label.starts_with("browser-") {
-                    let _ = webview.close();
-                }
-            }
             handle.state::<AppState>().shutdown();
             if let Some(client) = sentry::Hub::current().client() {
                 client.close(Some(std::time::Duration::from_secs(2)));

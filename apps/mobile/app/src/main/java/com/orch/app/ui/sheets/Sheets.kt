@@ -50,8 +50,6 @@ import coil3.compose.AsyncImage
 import com.orch.app.R
 import com.orch.app.ui.FilesUi
 import com.orch.app.ui.components.OrchActionChip
-import com.orch.app.ui.components.OrchAlertDialog
-import com.orch.app.ui.components.OrchBanner
 import com.orch.app.ui.components.OrchBottomSheet
 import com.orch.app.ui.components.OrchCard
 import com.orch.app.ui.components.OrchCenteredSpinner
@@ -65,7 +63,6 @@ import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchMonoLabel
 import kotlinx.coroutines.delay
 import uniffi.orch_protocol.BudgetDto
-import uniffi.orch_protocol.GithubAccountDto
 import uniffi.orch_protocol.ModelInfo
 
 @Composable
@@ -378,17 +375,9 @@ fun AccountSheet(
     name: String?,
     email: String?,
     budget: BudgetDto?,
-    githubAccount: GithubAccountDto?,
-    githubConnecting: Boolean,
-    githubDisconnecting: Boolean,
-    githubError: String?,
-    onConnectGithub: () -> Unit,
-    onDisconnectGithub: () -> Unit,
     onSignOut: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    var confirmDisconnect by remember { mutableStateOf(false) }
-
     OrchBottomSheet(onDismiss = onDismiss) {
         OrchSheetHeader(
             title = "Account",
@@ -427,105 +416,6 @@ fun AccountSheet(
                 }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-            OrchCard {
-                Column(verticalArrangement = Arrangement.spacedBy(OrchDimens.ItemGap)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_github_logo),
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = "GitHub",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (githubConnecting) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
-                    githubError?.let { OrchBanner(text = it, isError = true) }
-                    if (githubAccount == null) {
-                        Text(
-                            text = "Connect GitHub to browse or create cloud project repositories.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        OrchSecondaryButton(
-                            text = "Connect GitHub",
-                            onClick = onConnectGithub,
-                            enabled = !githubConnecting,
-                            icon = Icons.Outlined.Add,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    } else {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            OrchIconBadge(
-                                size = 32.dp,
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                            ) {
-                                if (githubAccount.avatarUrl.isNotBlank()) {
-                                    AsyncImage(
-                                        model = githubAccount.avatarUrl,
-                                        contentDescription = null,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .size(32.dp)
-                                            .clip(MaterialTheme.shapes.small)
-                                    )
-                                } else {
-                                    Text(
-                                        text = githubAccount.login.take(1).uppercase(),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "@${githubAccount.login}",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                if (githubAccount.email.isNotBlank()) {
-                                    Text(
-                                        text = githubAccount.email,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                            IconButton(
-                                enabled = !githubDisconnecting,
-                                onClick = { confirmDisconnect = true }
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Delete,
-                                    contentDescription = "Disconnect @${githubAccount.login}",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
             if (budget != null) {
                 val ratio = if (budget.limitUsd > 0) (budget.costUsd / budget.limitUsd).toFloat().coerceIn(0f, 1f) else 0f
                 OrchCard {
@@ -567,24 +457,6 @@ fun AccountSheet(
                 onClick = onSignOut,
                 icon = OrchIcons.Logout,
                 modifier = Modifier.fillMaxWidth()
-            )
-        }
-    }
-
-    if (confirmDisconnect && githubAccount != null) {
-        OrchAlertDialog(
-            title = "Disconnect @${githubAccount.login}?",
-            onDismiss = { confirmDisconnect = false },
-            confirmLabel = "Disconnect",
-            onConfirm = {
-                onDisconnectGithub()
-                confirmDisconnect = false
-            }
-        ) {
-            Text(
-                text = "Cloud projects will require reconnecting GitHub before opening their sandbox.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }

@@ -1,72 +1,111 @@
-use crate::shared::config::{self, CLOUD_WORKSPACE_PREFIX, SUPPORTED_CLOUD_GIT_HOSTS};
+use crate::shared::config::{self, CLOUD_SCRATCH_WORKSPACE, CLOUD_WORKSPACE_PREFIX};
 use crate::shared::error::{ApiError, ApiResult};
-use crate::shared::util;
 
 #[derive(Debug, Clone)]
 pub struct CloudWorkspace {
     pub uri: String,
-    pub repo_url: String,
+    pub name: String,
     pub repo_dir: String,
-    pub owner: String,
-    pub repo: String,
-    pub full_name: String,
+    pub repo_url: String,
+    pub is_scratch: bool,
 }
 
-fn supported_host(host: &str) -> bool {
-    SUPPORTED_CLOUD_GIT_HOSTS
-        .iter()
-        .any(|allowed| host.eq_ignore_ascii_case(allowed))
+fn sanitize_slug(input: &str) -> String {
+    let mut slug = String::new();
+    for ch in input.trim().chars() {
+        if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.') {
+            slug.push(ch);
+        } else if (ch.is_whitespace() || ch == '/') && !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    slug.trim_matches(|c| c == '-' || c == '.').to_string()
 }
 
-fn valid_segment(segment: &str) -> bool {
-    !segment.is_empty()
-        && segment != "."
-        && segment != ".."
-        && segment
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+pub fn scratch() -> CloudWorkspace {
+    CloudWorkspace {
+        uri: CLOUD_SCRATCH_WORKSPACE.to_string(),
+        name: "scratch".to_string(),
+        repo_dir: format!("{}/scratch", config::WORKSPACE_ROOT),
+        repo_url: String::new(),
+        is_scratch: true,
+    }
+}
+
+pub fn from_create(
+    name: &str,
+    path: Option<&str>,
+    repo_url: Option<&str>,
+) -> ApiResult<CloudWorkspace> {
+    let display_name = name.trim();
+    if display_name.is_empty() {
+        return Err(ApiError::bad_request("Project name is required."));
+    }
+    let folder_source = path
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(display_name);
+    let slug = sanitize_slug(folder_source);
+    if slug.is_empty() || slug == "." || slug == ".." {
+        return Err(ApiError::bad_request("Invalid project folder name."));
+    }
+    if slug.eq_ignore_ascii_case("scratch") {
+        return Err(ApiError::bad_request(
+            "'scratch' is reserved for general conversations.",
+        ));
+    }
+    let clean_repo_url = repo_url
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_default()
+        .to_string();
+    Ok(CloudWorkspace {
+        uri: format!("{CLOUD_WORKSPACE_PREFIX}projects/{slug}"),
+        name: display_name.to_string(),
+        repo_dir: format!("{}/{slug}", config::WORKSPACE_ROOT),
+        repo_url: clean_repo_url,
+        is_scratch: false,
+    })
 }
 
 pub fn normalize(input: &str) -> ApiResult<CloudWorkspace> {
     let trimmed = input.trim().trim_end_matches('/');
-    if trimmed.is_empty() {
-        return Err(ApiError::bad_request("Repository URL cannot be empty."));
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case(CLOUD_SCRATCH_WORKSPACE)
+        || trimmed.eq_ignore_ascii_case("scratch")
+    {
+        return Ok(scratch());
     }
 
-    let without_scheme = [CLOUD_WORKSPACE_PREFIX, "https://", "http://"]
-        .iter()
-        .find_map(|prefix| trimmed.strip_prefix(prefix))
-        .or_else(|| (!trimmed.contains("://")).then_some(trimmed))
-        .ok_or_else(|| {
-            ApiError::bad_request(
-                "Only GitHub repositories (e.g. owner/repo or https://github.com/owner/repo) are supported.",
-            )
-        })?;
+    let without_scheme = trimmed
+        .strip_prefix(CLOUD_WORKSPACE_PREFIX)
+        .unwrap_or(trimmed)
+        .trim_matches('/');
 
-    let clean = without_scheme.trim_matches('/').trim_end_matches(".git");
-    let parts: Vec<&str> = clean.split('/').filter(|segment| !segment.is_empty()).collect();
-    let (owner, repo) = match parts.as_slice() {
-        [owner, repo] if valid_segment(owner) && valid_segment(repo) => (*owner, *repo),
-        [host, owner, repo]
-            if supported_host(host) && valid_segment(owner) && valid_segment(repo) =>
-        {
-            (*owner, *repo)
-        }
-        _ => {
-            return Err(ApiError::bad_request(
-                "Invalid repository. Only GitHub repositories (owner/repo) are supported.",
-            ));
-        }
+    if without_scheme.eq_ignore_ascii_case("scratch") {
+        return Ok(scratch());
+    }
+
+    let raw_folder = without_scheme
+        .strip_prefix("projects/")
+        .unwrap_or(without_scheme);
+    let leaf = raw_folder.rsplit('/').next().unwrap_or(raw_folder);
+    let slug = sanitize_slug(leaf);
+    if slug.is_empty() || slug == "." || slug == ".." {
+        return Err(ApiError::bad_request("Invalid cloud workspace path."));
+    }
+
+    let uri = if without_scheme.starts_with("projects/") || !without_scheme.contains('/') {
+        format!("{CLOUD_WORKSPACE_PREFIX}projects/{slug}")
+    } else {
+        format!("{CLOUD_WORKSPACE_PREFIX}{without_scheme}")
     };
 
-    let full_name = format!("{owner}/{repo}");
-    let canonical_path = format!("github.com/{full_name}");
     Ok(CloudWorkspace {
-        uri: format!("{CLOUD_WORKSPACE_PREFIX}{canonical_path}"),
-        repo_url: format!("https://{canonical_path}"),
-        repo_dir: format!("{}/{}", config::WORKSPACE_ROOT, util::safe_file_name(repo)),
-        owner: owner.to_string(),
-        repo: repo.to_string(),
-        full_name,
+        uri,
+        name: slug.clone(),
+        repo_dir: format!("{}/{slug}", config::WORKSPACE_ROOT),
+        repo_url: String::new(),
+        is_scratch: false,
     })
 }

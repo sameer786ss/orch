@@ -187,7 +187,6 @@ fun OrchApp(
                         vm.clearProjectError()
                         sheet = Sheet.NewProject
                     },
-                    onReconnectGithub = { vm.connectGithub(launchOAuth) },
                     onOpenExplorer = { sheet = Sheet.Files },
                     onOpenTerminal = { sheet = Sheet.Terminal },
                     onSend = vm::send,
@@ -216,7 +215,6 @@ fun OrchApp(
         Sheet.None -> Unit
         Sheet.NewProject -> NewProjectSheetHost(
             vm = vm,
-            onConnectGithub = { vm.connectGithub(launchOAuth) },
             onDismiss = { sheet = Sheet.None }
         )
         Sheet.Attach -> AttachmentSheet(
@@ -235,31 +233,17 @@ fun OrchApp(
             },
             onDismiss = { sheet = Sheet.None }
         )
-        Sheet.Files -> {
-            val project = chat.project
-            if (project != null) {
-                FilesSheetHost(
-                    repoName = project.name,
-                    vm = vm,
-                    onDismiss = { sheet = Sheet.None }
-                )
-            } else {
-                sheet = Sheet.None
-            }
-        }
-        Sheet.Terminal -> {
-            val project = chat.project
-            if (project != null) {
-                TerminalSheetHost(
-                    repoName = project.name,
-                    workspace = project.workspace,
-                    vm = vm,
-                    onDismiss = { sheet = Sheet.None }
-                )
-            } else {
-                sheet = Sheet.None
-            }
-        }
+        Sheet.Files -> FilesSheetHost(
+            repoName = chat.workspaceName,
+            vm = vm,
+            onDismiss = { sheet = Sheet.None }
+        )
+        Sheet.Terminal -> TerminalSheetHost(
+            repoName = chat.workspaceName,
+            workspace = chat.workspaceUri,
+            vm = vm,
+            onDismiss = { sheet = Sheet.None }
+        )
         Sheet.Models -> ModelSheet(
             models = modelUi.models,
             selectedId = modelUi.selectedModelId,
@@ -272,7 +256,6 @@ fun OrchApp(
             userName = userName,
             userEmail = userEmail,
             vm = vm,
-            onConnectGithub = { vm.connectGithub(launchOAuth) },
             onSignOut = {
                 sheet = Sheet.None
                 userScope.autoSignIn = false
@@ -288,29 +271,14 @@ fun OrchApp(
 @Composable
 private fun NewProjectSheetHost(
     vm: OrchViewModel,
-    onConnectGithub: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val github by vm.github.collectAsStateWithLifecycle()
+    val workspace by vm.workspace.collectAsStateWithLifecycle()
     NewProjectSheet(
-        account = github.account,
-        accountLoading = github.accountLoading,
-        connectingGithub = github.connecting,
-        repos = github.repos,
-        reposLoading = github.reposLoading,
-        reposHasMore = github.reposNextCursor != null,
-        reposLoadingMore = github.reposLoadingMore,
-        reposError = github.reposError,
-        projectBusy = github.projectBusy,
-        projectError = github.projectError,
-        onConnectGithub = onConnectGithub,
-        onLoadRepos = vm::loadGithubRepos,
-        onLoadMoreRepos = vm::loadMoreGithubRepos,
-        onOpenRepo = { repoUrl ->
-            vm.openGithubProject(repoUrl, onDismiss)
-        },
-        onCreateRepo = { name, description, private ->
-            vm.createGithubProject(name, description, private, onDismiss)
+        projectBusy = workspace.projectBusy,
+        projectError = workspace.projectError,
+        onCreateProject = { name, path, repoUrl ->
+            vm.createProject(name, path, repoUrl, onDismiss)
         },
         onClearError = vm::clearProjectError,
         onDismiss = onDismiss
@@ -360,22 +328,14 @@ private fun AccountSheetHost(
     userName: String?,
     userEmail: String?,
     vm: OrchViewModel,
-    onConnectGithub: () -> Unit,
     onSignOut: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val budget by vm.budget.collectAsStateWithLifecycle()
-    val github by vm.github.collectAsStateWithLifecycle()
     AccountSheet(
         name = userName,
         email = userEmail,
         budget = budget,
-        githubAccount = github.account,
-        githubConnecting = github.connecting,
-        githubDisconnecting = github.disconnecting,
-        githubError = github.error,
-        onConnectGithub = onConnectGithub,
-        onDisconnectGithub = vm::disconnectGithub,
         onSignOut = onSignOut,
         onDismiss = onDismiss
     )

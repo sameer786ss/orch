@@ -71,7 +71,7 @@ function PanelToggle() {
   return (
     <IconButton
       label={panelOpen ? "Hide panel" : "Show panel"}
-      tip={panelOpen ? "Hide panel" : IS_WEB ? "Files and terminal" : "Files, browser and terminal"}
+      tip={panelOpen ? "Hide panel" : "Files and terminal"}
       onClick={() => setPanelOpen(!panelOpen)}
     >
       {panelOpen ? <LuPanelRightClose /> : <LuPanelRightOpen />}

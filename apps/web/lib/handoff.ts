@@ -1,4 +1,4 @@
-export type HandoffKind = 'signin' | 'connector' | 'github'
+export type HandoffKind = 'signin' | 'connector'
 export type HandoffPlatform = 'desktop' | 'mobile' | 'web'
 
 export type HandoffState =
@@ -7,7 +7,6 @@ export type HandoffState =
   | { status: 'error'; message: string; target?: string }
 
 const CONNECTOR_TARGET = 'orch://oauth/composio'
-const GITHUB_TARGET = 'orch://oauth/github'
 const SIGNIN_TARGET = 'orch://auth-callback'
 const WEB_OAUTH_CALLBACK_URL = 'https://code.orch.live/oauth-complete.html'
 
@@ -31,45 +30,6 @@ export function resolveHandoff(
 ): HandoffState {
   const normalizedSearch = search.startsWith('?') ? search : search ? `?${search}` : ''
   const params = new URLSearchParams(normalizedSearch)
-
-  if (kind === 'github') {
-    const rawStatus = params.get('status')?.trim().toLowerCase()
-    const status = rawStatus === 'success' ? 'success' : rawStatus === 'failed' ? 'failed' : null
-    if (!status) {
-      return {
-        status: 'error',
-        message: 'The GitHub authorization response was incomplete. Start it again from Orch.',
-      }
-    }
-    const query = new URLSearchParams({ status })
-    const login = params.get('login')?.trim()
-    const message = params.get('message')?.trim()
-    if (login) query.set('login', login)
-    if (message) query.set('message', message)
-
-    if (platform === 'web') {
-      const webQuery = new URLSearchParams(query)
-      webQuery.set('oauth', 'github')
-      const target = `${WEB_OAUTH_CALLBACK_URL}?${webQuery.toString()}`
-      if (status === 'success') {
-        return { status: 'done', target }
-      }
-      return {
-        status: 'error',
-        message: message || 'GitHub connection was not completed. Start it again from Orch.',
-        target,
-      }
-    }
-
-    if (status === 'success') {
-      return { status: 'done', target: `${GITHUB_TARGET}?${query.toString()}` }
-    }
-    return {
-      status: 'error',
-      message: message || 'GitHub connection was not completed. Start it again from Orch.',
-      target: `${GITHUB_TARGET}?${query.toString()}`,
-    }
-  }
 
   if (kind === 'connector') {
     const rawStatus = params.get('status')?.trim().toLowerCase()

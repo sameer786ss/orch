@@ -34,7 +34,7 @@ use crate::local::composio::InProcessComposioTransport;
 use crate::local::tavily::InProcessWebSearchBackend;
 use crate::local::v1internal::{self, InProcessSummarizerBackend, V1InternalHttp};
 use crate::shared::auth::VerifiedUser;
-use crate::shared::config::{self, CLOUD_WORKSPACE_PREFIX};
+use crate::shared::config;
 use crate::shared::error::{ApiError, ApiResult};
 use crate::shared::extract::{ApiJson, ApiPath, ApiQuery};
 use crate::shared::sse::sse_response_bytes;
@@ -199,12 +199,7 @@ fn resolve_workspace(
             }
             workspace::normalize(&record.workspace_path)
         }
-        None => {
-            if !req_ws.starts_with(CLOUD_WORKSPACE_PREFIX) {
-                return Err(ApiError::bad_request("A cloud project workspace is required."));
-            }
-            workspace::normalize(req_ws)
-        }
+        None => workspace::normalize(req_ws),
     }
 }
 

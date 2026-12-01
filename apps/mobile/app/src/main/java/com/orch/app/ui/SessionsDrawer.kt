@@ -19,7 +19,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Lock
 import com.orch.app.ui.icons.OrchIcons
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -43,7 +42,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.orch.app.ui.components.OrchAlertDialog
 import com.orch.app.ui.components.OrchBanner
-import com.orch.app.ui.components.OrchEmptyMessage
 import com.orch.app.ui.components.OrchIconBadge
 import com.orch.app.ui.components.OrchSecondaryButton
 import com.orch.app.ui.theme.OrchDimens
@@ -68,8 +66,8 @@ fun SessionsDrawer(
     onConnectorsScreen: Boolean,
     connectedConnectorCount: Int,
     onNewProject: () -> Unit,
-    onSelectProject: (String) -> Unit,
-    onNewChatInProject: (String) -> Unit,
+    onSelectProject: (String?) -> Unit,
+    onNewChatInProject: (String?) -> Unit,
     onDeleteProject: (String) -> Unit,
     onConnectors: () -> Unit,
     onOpen: (String) -> Unit,
@@ -78,7 +76,11 @@ fun SessionsDrawer(
 ) {
     var pendingDeleteSession by remember { mutableStateOf<SessionSummary?>(null) }
     var pendingDeleteProject by remember { mutableStateOf<CloudProjectDto?>(null) }
+    val projectWorkspaces = remember(projects) { projects.mapTo(HashSet()) { it.workspace } }
     val sessionsByWorkspace = remember(sessions) { sessions.groupBy { it.workspacePath } }
+    val generalSessions = remember(sessions, projectWorkspaces) {
+        sessions.filter { isScratchWorkspace(it.workspacePath) || it.workspacePath !in projectWorkspaces }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Column(
@@ -88,18 +90,31 @@ fun SessionsDrawer(
                 .padding(horizontal = OrchDimens.ScreenPadding, vertical = OrchDimens.CardPaddingV)
         ) {
             Text(
-                text = "Projects",
+                text = "Conversations",
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onSurface
             )
-            OrchSecondaryButton(
-                text = "New project",
-                onClick = onNewProject,
-                icon = OrchIcons.CreateNewFolder,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("drawer_new_project_button")
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(OrchDimens.ItemGap),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                OrchSecondaryButton(
+                    text = "New chat",
+                    onClick = { onNewChatInProject(activeProjectId) },
+                    icon = Icons.Outlined.Add,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("drawer_new_chat_button")
+                )
+                OrchSecondaryButton(
+                    text = "New project",
+                    onClick = onNewProject,
+                    icon = OrchIcons.CreateNewFolder,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("drawer_new_project_button")
+                )
+            }
             Surface(
                 onClick = onConnectors,
                 shape = MaterialTheme.shapes.medium,
@@ -144,94 +159,109 @@ fun SessionsDrawer(
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-        when {
-            projects.isEmpty() && projectsFailed -> OrchEmptyMessage(
-                text = "Couldn't load projects",
-                isError = true,
-                actionLabel = "Retry",
-                onAction = onRetry,
-                modifier = Modifier.weight(1f)
-            )
-            projects.isEmpty() -> OrchEmptyMessage(
-                text = "No projects yet",
-                actionLabel = "New project",
-                onAction = onNewProject,
-                modifier = Modifier.weight(1f)
-            )
-            else -> LazyColumn(
-                contentPadding = PaddingValues(horizontal = OrchDimens.ItemGap, vertical = OrchDimens.ItemGap),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                if (projectsFailed || loadFailed) {
-                    item(key = "load-failed") {
-                        OrchBanner(
-                            text = "Couldn't refresh everything",
-                            isError = true,
-                            actionLabel = "Retry",
-                            onAction = onRetry,
-                            modifier = Modifier.padding(bottom = OrchDimens.ItemGap)
-                        )
-                    }
+        LazyColumn(
+            contentPadding = PaddingValues(horizontal = OrchDimens.ItemGap, vertical = OrchDimens.ItemGap),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier.weight(1f)
+        ) {
+            if (projectsFailed || loadFailed) {
+                item(key = "load-failed") {
+                    OrchBanner(
+                        text = "Couldn't refresh everything",
+                        isError = true,
+                        actionLabel = "Retry",
+                        onAction = onRetry,
+                        modifier = Modifier.padding(bottom = OrchDimens.ItemGap)
+                    )
                 }
-                projects.forEach { project ->
-                    item(key = "project:${project.id}") {
-                        ProjectHeader(
-                            project = project,
-                            selected = !onConnectorsScreen && project.id == activeProjectId,
-                            deleting = deletingProjectId == project.id,
-                            onSelect = { onSelectProject(project.id) },
-                            onNewChat = { onNewChatInProject(project.id) },
-                            onDelete = { pendingDeleteProject = project }
-                        )
-                    }
-                    val projectSessions = sessionsByWorkspace[project.workspace].orEmpty()
-                    if (projectSessions.isEmpty()) {
-                        item(key = "empty:${project.id}") {
-                            Text(
-                                text = "No chats yet — tap + to start",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(MaterialTheme.shapes.small)
-                                    .clickable { onNewChatInProject(project.id) }
-                                    .padding(horizontal = 16.dp, vertical = 8.dp)
-                            )
-                        }
-                    } else {
-                        items(projectSessions, key = { it.id }) { session ->
-                            SessionItem(
-                                session = session,
-                                selected = !onConnectorsScreen && session.id == activeId,
-                                onClick = { onOpen(session.id) },
-                                onDelete = { pendingDeleteSession = session }
-                            )
-                        }
-                    }
+            }
+            item(key = "general-header") {
+                GeneralHeader(
+                    selected = !onConnectorsScreen && activeProjectId == null,
+                    onSelect = { onSelectProject(null) },
+                    onNewChat = { onNewChatInProject(null) }
+                )
+            }
+            if (generalSessions.isEmpty()) {
+                item(key = "empty:general") {
+                    Text(
+                        text = "No general chats yet — tap + to start",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(MaterialTheme.shapes.small)
+                            .clickable { onNewChatInProject(null) }
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                    )
                 }
-                if (hasMoreSessions) {
-                    item(key = "load-more-sessions") {
-                        Box(
-                            contentAlignment = Alignment.Center,
+            } else {
+                items(generalSessions, key = { it.id }) { session ->
+                    SessionItem(
+                        session = session,
+                        selected = !onConnectorsScreen && session.id == activeId,
+                        onClick = { onOpen(session.id) },
+                        onDelete = { pendingDeleteSession = session }
+                    )
+                }
+            }
+            projects.forEach { project ->
+                item(key = "project:${project.id}") {
+                    ProjectHeader(
+                        project = project,
+                        selected = !onConnectorsScreen && project.id == activeProjectId,
+                        deleting = deletingProjectId == project.id,
+                        onSelect = { onSelectProject(project.id) },
+                        onNewChat = { onNewChatInProject(project.id) },
+                        onDelete = { pendingDeleteProject = project }
+                    )
+                }
+                val projectSessions = sessionsByWorkspace[project.workspace].orEmpty()
+                if (projectSessions.isEmpty()) {
+                    item(key = "empty:${project.id}") {
+                        Text(
+                            text = "No chats yet — tap + to start",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 4.dp)
-                        ) {
-                            if (loadingMoreSessions) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
+                                .clip(MaterialTheme.shapes.small)
+                                .clickable { onNewChatInProject(project.id) }
+                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                        )
+                    }
+                } else {
+                    items(projectSessions, key = { it.id }) { session ->
+                        SessionItem(
+                            session = session,
+                            selected = !onConnectorsScreen && session.id == activeId,
+                            onClick = { onOpen(session.id) },
+                            onDelete = { pendingDeleteSession = session }
+                        )
+                    }
+                }
+            }
+            if (hasMoreSessions) {
+                item(key = "load-more-sessions") {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                    ) {
+                        if (loadingMoreSessions) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            TextButton(onClick = onLoadMoreSessions) {
+                                Text(
+                                    text = "Load more chats",
+                                    style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                            } else {
-                                TextButton(onClick = onLoadMoreSessions) {
-                                    Text(
-                                        text = "Load more chats",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
                             }
                         }
                     }
@@ -280,7 +310,7 @@ fun SessionsDrawer(
             }
         ) {
             Text(
-                text = "This removes the conversation history and saved attachments. The project and its cloud sandbox are kept.",
+                text = "This removes the conversation history and saved attachments. The workspace and its files are kept.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -298,9 +328,62 @@ fun SessionsDrawer(
             }
         ) {
             Text(
-                text = "This deletes all conversations in ${project.name}, destroys its cloud sandbox, and removes it from Orch. Your GitHub repository is not affected.",
+                text = "This deletes all conversations in ${project.name} and removes its workspace folder from Orch.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun GeneralHeader(
+    selected: Boolean,
+    onSelect: () -> Unit,
+    onNewChat: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = OrchDimens.TightGap, bottom = OrchDimens.TightGap)
+            .clip(MaterialTheme.shapes.small)
+            .background(if (selected) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent)
+            .clickable(onClick = onSelect)
+            .padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
+    ) {
+        Icon(
+            imageVector = OrchIcons.Folder,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(16.dp)
+        )
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 8.dp)
+        ) {
+            Text(
+                text = "General",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "Scratch workspace",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        IconButton(onClick = onNewChat) {
+            Icon(
+                imageVector = Icons.Outlined.Add,
+                contentDescription = "New general chat",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
             )
         }
     }
@@ -326,17 +409,9 @@ private fun ProjectHeader(
             .padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
     ) {
         Icon(
-            imageVector = when {
-                !project.accountConnected -> OrchIcons.WarningAmber
-                project.isPrivate -> Icons.Outlined.Lock
-                else -> OrchIcons.Public
-            },
+            imageVector = OrchIcons.Folder,
             contentDescription = null,
-            tint = if (project.accountConnected) {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            } else {
-                MaterialTheme.colorScheme.error
-            },
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(16.dp)
         )
         Column(
@@ -351,15 +426,12 @@ private fun ProjectHeader(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            if (project.accountLogin.isNotBlank()) {
+            val subtitle = project.repoUrl?.takeIf { it.isNotBlank() } ?: project.repoDir
+            if (subtitle.isNotBlank()) {
                 Text(
-                    text = if (project.accountConnected) "@${project.accountLogin}" else "@${project.accountLogin} · disconnected",
+                    text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (project.accountConnected) {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    } else {
-                        MaterialTheme.colorScheme.error
-                    },
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )

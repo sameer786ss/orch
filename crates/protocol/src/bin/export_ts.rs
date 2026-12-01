@@ -12,7 +12,7 @@ use orch_protocol::events::{
 };
 use orch_protocol::models::{
     BootstrapResponse, BudgetDto, ClientLimits, CloudDirListing, CloudFileContent, CloudProjectDto,
-    CloudTreeEntry, GithubAccountDto, GithubRepoDto, GithubReposPageResponse, ModelInfo,
+    CloudTreeEntry, ModelInfo,
 };
 use orch_protocol::reducer::{
     ActiveTurnView, AttachmentView, ChatMessageView, MessageItemView, MessageRole, SessionPatch,
@@ -73,9 +73,6 @@ fn main() {
         CloudTreeEntry,
         CloudDirListing,
         CloudFileContent,
-        GithubAccountDto,
-        GithubRepoDto,
-        GithubReposPageResponse,
         // Desktop IPC types
         UserDisplay,
         FileEntry,

@@ -563,11 +563,6 @@ input.toolbar-value { width: 48px; background: var(--bg); border: 1px solid var(
 .sheet-tabs { display: flex; flex: none; gap: 2px; padding: var(--s1) 6px; overflow-x: auto; border-top: 1px solid var(--line); }
 .sheet-note { position: sticky; left: 0; padding: 6px var(--s3); color: var(--warn); font-size: var(--fs-xs); }
 
-.address { position: relative; display: flex; align-items: center; flex: 1; min-width: 0; margin: 0 var(--s1); }
-.address > img { position: absolute; left: 10px; width: var(--icon-sm); height: var(--icon-sm); pointer-events: none; }
-.address .field { height: var(--h-md); padding-left: 32px; border-radius: var(--r-full); font-size: var(--fs-sm); }
-.address .field:focus { padding-left: var(--s3); }
-.browser-host { flex: 1; min-height: 0; background: var(--bg); }
 .term { flex: 1; min-width: 0; min-height: 0; background: var(--bg); }
 .term .xterm { height: 100%; padding: 10px var(--s1) var(--s1) var(--s3); }
 .term .xterm-viewport { background-color: transparent !important; }

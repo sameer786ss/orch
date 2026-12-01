@@ -12,8 +12,7 @@ use orch_protocol::models::{
     BootstrapResponse, BudgetDto, CloudCancelRequest, CloudChatStreamRequest, CloudDirListing,
     CloudFileContent, CloudFileListResponse, CloudProjectDto, ConnectorAccountDto,
     ConnectorAccountsResponse, ConnectorCatalogEntry, ConnectorConnectRequest,
-    CreateProjectRequest, GithubAccountDto, GithubConnectRequest, GithubReposPageResponse,
-    OpenProjectRequest, RedirectUrlResponse, ToolRouterExecuteRequest,
+    CreateProjectRequest, RedirectUrlResponse, ToolRouterExecuteRequest,
     ToolRouterExecuteResponse, ToolRouterSessionRequest, ToolRouterSessionResponse,
     TranscribeResponse,
 };
@@ -380,76 +379,24 @@ impl OrchHttpClient {
         .await
     }
 
-    pub async fn github_account(&self, token: &str) -> ClientResult<Option<GithubAccountDto>> {
-        self.get_json(token, self.url("/github/account"), &[]).await
-    }
-
-    pub async fn github_connect(&self, token: &str, platform: &str) -> ClientResult<String> {
-        let env: RedirectUrlResponse = self
-            .post_json(
-                token,
-                self.url("/github/connect"),
-                &GithubConnectRequest {
-                    platform: platform.to_string(),
-                },
-            )
-            .await?;
-        Ok(env.redirect_url)
-    }
-
-    pub async fn github_disconnect(&self, token: &str) -> ClientResult<()> {
-        self.delete_ok(token, self.url("/github/account")).await
-    }
-
-    pub async fn github_repos(
-        &self,
-        token: &str,
-        query: &str,
-        cursor: Option<&str>,
-    ) -> ClientResult<GithubReposPageResponse> {
-        let mut q = Vec::new();
-        if !query.trim().is_empty() {
-            q.push(("query", query.trim().to_string()));
-        }
-        if let Some(c) = cursor.filter(|s| !s.is_empty()) {
-            q.push(("cursor", c.to_string()));
-        }
-        self.get_json(token, self.url("/github/repos"), &q).await
-    }
-
     pub async fn cloud_projects(&self, token: &str) -> ClientResult<Vec<CloudProjectDto>> {
         self.get_json(token, self.url("/cloud/projects"), &[]).await
-    }
-
-    pub async fn open_cloud_project(
-        &self,
-        token: &str,
-        repo_url: &str,
-    ) -> ClientResult<CloudProjectDto> {
-        self.post_json(
-            token,
-            self.url("/cloud/projects"),
-            &OpenProjectRequest {
-                repo_url: repo_url.to_string(),
-            },
-        )
-        .await
     }
 
     pub async fn create_cloud_project(
         &self,
         token: &str,
         name: &str,
-        description: Option<String>,
-        private: bool,
+        path: Option<String>,
+        repo_url: Option<String>,
     ) -> ClientResult<CloudProjectDto> {
         self.post_json(
             token,
-            self.url("/cloud/projects/create"),
+            self.url("/cloud/projects"),
             &CreateProjectRequest {
                 name: name.to_string(),
-                description,
-                private,
+                path,
+                repo_url,
             },
         )
         .await
@@ -845,7 +792,6 @@ impl OrchHttpClient {
                                 UserEvent::SessionChanged { seq, .. }
                                 | UserEvent::SessionDeleted { seq, .. }
                                 | UserEvent::ProjectsChanged { seq }
-                                | UserEvent::GithubChanged { seq }
                                 | UserEvent::BudgetChanged { seq }
                                 | UserEvent::ResyncRequired { seq, .. } => {
                                     last_seq = last_seq.max(*seq);

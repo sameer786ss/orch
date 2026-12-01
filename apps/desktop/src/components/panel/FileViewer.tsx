@@ -71,7 +71,7 @@ function ImagePreview({ path, version }: { path: string; version: number }) {
 
 function MediaPreview({ path, kind }: { path: string; kind: "video" | "audio" }) {
   const mime = mimeFor(kind, path);
-  const root = useWorkspaceStore((s) => s.current?.path ?? null);
+  const root = useWorkspaceStore((s) => s.current?.path ?? s.scratchPath);
   const cloud = useWorkspaceStore((s) => (s.current ? workspaceMode(s.current) === "cloud" : s.mode === "cloud"));
   const [blobSrc, setBlobSrc] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);

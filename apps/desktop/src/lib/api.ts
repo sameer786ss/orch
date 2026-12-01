@@ -7,8 +7,6 @@ import type {
   ConnectorDto,
   DictationEvent,
   FileEntry,
-  GithubAccountDto,
-  GithubReposPageResponse,
   SessionPageResponse,
   SessionPatch,
   TerminalEvent,
@@ -17,7 +15,6 @@ import type {
 import { platform, type PlatformAttachmentInput } from "./platform";
 
 export type { PlatformAttachmentInput };
-export type HistoryAction = "back" | "forward" | "reload" | "stop";
 
 export function getAuthUser(): Promise<UserDisplay | null> {
   return platform.getAuthUser();
@@ -47,16 +44,12 @@ export function listCloudProjects(): Promise<CloudProjectDto[]> {
   return platform.listCloudProjects();
 }
 
-export function openCloudProject(repoUrl: string): Promise<CloudProjectDto> {
-  return platform.openCloudProject(repoUrl);
-}
-
 export function createCloudProject(
   name: string,
-  description: string | null,
-  privateRepo: boolean
+  path: string | null,
+  repoUrl: string | null
 ): Promise<CloudProjectDto> {
-  return platform.createCloudProject(name, description, privateRepo);
+  return platform.createCloudProject(name, path, repoUrl);
 }
 
 export function deleteCloudProject(projectId: string, workspaceUri: string): Promise<void> {
@@ -198,22 +191,6 @@ export function formatRelativeTime(ts?: number): string {
 
 export function listConnectors(): Promise<ConnectorDto[]> {
   return platform.listConnectors();
-}
-
-export function getGithubAccount(): Promise<GithubAccountDto | null> {
-  return platform.getGithubAccount();
-}
-
-export function connectGithub(): Promise<void> {
-  return platform.connectGithub();
-}
-
-export function disconnectGithubAccount(): Promise<void> {
-  return platform.disconnectGithubAccount();
-}
-
-export function listGithubRepos(query: string, cursor?: string | null): Promise<GithubReposPageResponse> {
-  return platform.listGithubRepos(query, cursor);
 }
 
 export function connectConnector(connectorId: string): Promise<void> {

@@ -52,38 +52,6 @@ macro_rules! workspace_cols {
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
-pub struct GithubAccountRecord {
-    pub user_id: String,
-    pub github_id: String,
-    pub login: String,
-    pub name: String,
-    pub avatar_url: String,
-    pub email: String,
-    pub token_ciphertext: String,
-    pub updated_at: i64,
-}
-
-macro_rules! github_account_cols {
-    () => {
-        "user_id, github_id, login, name, avatar_url, email, token_ciphertext, updated_at"
-    };
-}
-
-#[derive(Debug, Clone, sqlx::FromRow)]
-pub struct OAuthStateRecord {
-    pub state: String,
-    pub user_id: String,
-    pub platform: String,
-    pub expires_at: i64,
-}
-
-macro_rules! oauth_state_cols {
-    () => {
-        "state, user_id, platform, expires_at"
-    };
-}
-
-#[derive(Debug, Clone, sqlx::FromRow)]
 pub struct CloudSessionRecord {
     pub id: String,
     pub title: String,
@@ -257,89 +225,6 @@ impl Database {
         .fetch_all(&self.pool)
         .await
         .map_err(|e| format!("list workspaces failed: {e}"))
-    }
-
-    pub async fn get_github_account(
-        &self,
-        user_id: &str,
-    ) -> Result<Option<GithubAccountRecord>, String> {
-        sqlx::query_as::<_, GithubAccountRecord>(concat!(
-            "SELECT ",
-            github_account_cols!(),
-            " FROM orch_github_accounts WHERE user_id = $1"
-        ))
-        .bind(user_id)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(|e| format!("get github account failed: {e}"))
-    }
-
-    pub async fn upsert_github_account(
-        &self,
-        record: &GithubAccountRecord,
-    ) -> Result<(), String> {
-        sqlx::query(
-            r#"
-            INSERT INTO orch_github_accounts (
-                user_id, github_id, login, name, avatar_url, email, token_ciphertext, updated_at
-            )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-            ON CONFLICT (user_id) DO UPDATE SET
-                github_id = EXCLUDED.github_id,
-                login = EXCLUDED.login,
-                name = EXCLUDED.name,
-                avatar_url = EXCLUDED.avatar_url,
-                email = EXCLUDED.email,
-                token_ciphertext = EXCLUDED.token_ciphertext,
-                updated_at = EXCLUDED.updated_at
-            "#,
-        )
-        .bind(&record.user_id)
-        .bind(&record.github_id)
-        .bind(&record.login)
-        .bind(&record.name)
-        .bind(&record.avatar_url)
-        .bind(&record.email)
-        .bind(&record.token_ciphertext)
-        .bind(record.updated_at)
-        .execute(&self.pool)
-        .await
-        .map_err(|e| format!("upsert github account failed: {e}"))?;
-        Ok(())
-    }
-
-    pub async fn delete_github_account(&self, user_id: &str) -> Result<(), String> {
-        sqlx::query("DELETE FROM orch_github_accounts WHERE user_id = $1")
-            .bind(user_id)
-            .execute(&self.pool)
-            .await
-            .map_err(|e| format!("delete github account failed: {e}"))?;
-        Ok(())
-    }
-
-    pub async fn put_oauth_state(&self, record: &OAuthStateRecord) -> Result<(), String> {
-        sqlx::query(
-            "INSERT INTO orch_oauth_states (state, user_id, platform, expires_at) VALUES ($1, $2, $3, $4)",
-        )
-        .bind(&record.state)
-        .bind(&record.user_id)
-        .bind(&record.platform)
-        .bind(record.expires_at)
-        .execute(&self.pool)
-        .await
-        .map_err(|e| format!("store oauth state failed: {e}"))?;
-        Ok(())
-    }
-
-    pub async fn take_oauth_state(&self, state: &str) -> Result<Option<OAuthStateRecord>, String> {
-        sqlx::query_as::<_, OAuthStateRecord>(concat!(
-            "DELETE FROM orch_oauth_states WHERE state = $1 RETURNING ",
-            oauth_state_cols!()
-        ))
-        .bind(state)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(|e| format!("consume oauth state failed: {e}"))
     }
 
     pub async fn list_all_session_ids_for_workspace(

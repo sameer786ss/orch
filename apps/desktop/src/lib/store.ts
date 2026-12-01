@@ -6,7 +6,6 @@ import { IS_WEB, platform } from "./platform";
 import { useWorkspaceStore } from "./workspace";
 import { useArtifactsStore } from "./artifacts";
 import { useConnectorsStore } from "./connectors";
-import { useGithubStore } from "./github";
 import type {
   ActiveTurnView,
   BootstrapResponse,
@@ -246,9 +245,6 @@ async function bindListeners() {
       if (payload?.error) useConnectorsStore.getState().setError(payload.error);
       void useConnectorsStore.getState().refresh();
     }),
-    platform.onEvent("github-changed", (payload) => {
-      void useGithubStore.getState().finishConnect(payload?.error);
-    }),
   ]);
   const fns = results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
   const failure = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
@@ -293,7 +289,7 @@ export const useChatStore = create(
       isInitializing = true;
       const epoch = initEpoch;
       try {
-        const wsPath = useWorkspaceStore.getState().current?.path ?? null;
+        const wsPath = useWorkspaceStore.getState().activePath();
         const needBoot = get().models.length === 0 || get().limits === null;
         const emptyPage: SessionPageResponse = { items: [], nextCursor: null };
         const [sessionPage, boot, savedModel, savedEffort, savedSessionId] = await Promise.all([
@@ -344,7 +340,7 @@ export const useChatStore = create(
       const running = get().streamingSessionId;
       if (running) await api.cancelChat(running).catch(() => undefined);
       await api.resetSession().catch(() => undefined);
-      const wsPath = useWorkspaceStore.getState().current?.path ?? null;
+      const wsPath = useWorkspaceStore.getState().activePath();
       const freshId = newId();
       useArtifactsStore.getState().dropWorkspaceTabs();
       const emptyPage: SessionPageResponse = { items: [], nextCursor: null };
@@ -376,7 +372,7 @@ export const useChatStore = create(
     newChat: () => {
       if (get().streaming) return;
       const freshId = newId();
-      persistWebSession(useWorkspaceStore.getState().current?.path ?? null, null);
+      persistWebSession(useWorkspaceStore.getState().activePath(), null);
       void api.resetSession().catch(() => undefined);
       set((s) => {
         showSession(s, freshId, ZERO_USAGE);
@@ -385,7 +381,7 @@ export const useChatStore = create(
 
     selectSession: async (id) => {
       if (get().streaming || get().currentSessionId === id) return;
-      persistWebSession(useWorkspaceStore.getState().current?.path ?? null, id);
+      persistWebSession(useWorkspaceStore.getState().activePath(), id);
       const target = get().sessions.find((s) => s.id === id);
       set((s) => {
         showSession(s, id, target ? usageFrom(target) : ZERO_USAGE);
@@ -429,14 +425,14 @@ export const useChatStore = create(
 
     loadMoreSessions: async () => {
       const { sessionsNextCursor, loadingMoreSessions } = get();
-      const wsPath = useWorkspaceStore.getState().current?.path ?? null;
+      const wsPath = useWorkspaceStore.getState().activePath();
       if (!wsPath || !sessionsNextCursor || loadingMoreSessions) return;
       set((s) => {
         s.loadingMoreSessions = true;
       });
       try {
         const page = await api.listSessionsForWorkspace(wsPath, SESSIONS_PAGE_SIZE, sessionsNextCursor);
-        if (useWorkspaceStore.getState().current?.path !== wsPath) return;
+        if (useWorkspaceStore.getState().activePath() !== wsPath) return;
         set((s) => {
           const seen = new Set(s.sessions.map((item) => item.id));
           for (const item of page.items) {
@@ -468,7 +464,7 @@ export const useChatStore = create(
       }
       const isCurrent = get().currentSessionId === id;
       if (isCurrent) {
-        persistWebSession(useWorkspaceStore.getState().current?.path ?? null, null);
+        persistWebSession(useWorkspaceStore.getState().activePath(), null);
         void api.resetSession().catch(() => undefined);
       }
       set((s) => {
@@ -493,7 +489,7 @@ export const useChatStore = create(
         return false;
       }
       const sessionId = currentSessionId;
-      persistWebSession(useWorkspaceStore.getState().current?.path ?? null, sessionId);
+      persistWebSession(useWorkspaceStore.getState().activePath(), sessionId);
       set((s) => {
         if (s.currentSessionId !== sessionId) return;
         s.error = null;
@@ -562,8 +558,9 @@ export const useChatStore = create(
     },
 
     handleCloudEvent: (event) => {
-      const ws = useWorkspaceStore.getState().current;
-      if (!ws || ws.kind !== "cloud" || ws.path !== event.workspace) return;
+      const wsState = useWorkspaceStore.getState();
+      const activePath = wsState.activePath();
+      if (wsState.mode !== "cloud" || activePath !== event.workspace) return;
       if (event.type === "sessionDeleted") {
         if (get().currentSessionId === event.sessionId) void api.resetSession().catch(() => undefined);
         set((s) => {
@@ -586,9 +583,9 @@ export const useChatStore = create(
 
     handleResyncRequired: async () => {
       await Promise.allSettled([get().refreshSessions(), get().refreshBudget()]);
-      const ws = useWorkspaceStore.getState().current;
+      const wsState = useWorkspaceStore.getState();
       const state = get();
-      if (!ws || ws.kind !== "cloud" || state.streaming) return;
+      if (wsState.mode !== "cloud" || state.streaming) return;
       const existing = state.sessions.find((s) => s.id === state.currentSessionId);
       if (!existing) return;
       try {
@@ -629,10 +626,10 @@ export const useChatStore = create(
 
     refreshSessions: async () => {
       try {
-        const wsPath = useWorkspaceStore.getState().current?.path ?? null;
+        const wsPath = useWorkspaceStore.getState().activePath();
         if (!wsPath) return;
         const page = await api.listSessionsForWorkspace(wsPath, SESSIONS_PAGE_SIZE);
-        if (useWorkspaceStore.getState().current?.path !== wsPath) return;
+        if (useWorkspaceStore.getState().activePath() !== wsPath) return;
         set((s) => {
           s.sessions = page.items;
           s.sessionsNextCursor = page.nextCursor ?? null;

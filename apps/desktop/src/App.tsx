@@ -14,7 +14,6 @@ import { AccountDialog } from "./components/projects/AccountDialog";
 import { NewProjectDialog } from "./components/projects/NewProjectDialog";
 import { Frame } from "./components/shell/Frame";
 import { TitleBar } from "./components/shell/TitleBar";
-import { ProjectPicker } from "./components/screens/ProjectPicker";
 import { SignIn } from "./components/screens/SignIn";
 
 function Shell() {
@@ -89,7 +88,6 @@ function Root() {
   if (authStatus === "loading") screen = <Window><Loading /></Window>;
   else if (authStatus === "signedOut") screen = <Window><SignIn /></Window>;
   else if (workspaceStatus === "loading" || workspaceStatus === "idle") screen = <Window><Loading /></Window>;
-  else if (workspaceStatus === "needs_pick" || workspaceStatus === "error") screen = <Window><ProjectPicker /></Window>;
   else
     screen = (
       <Window shell>

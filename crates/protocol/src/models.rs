@@ -62,56 +62,6 @@ pub struct BudgetDto {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
-#[serde(rename_all = "camelCase")]
-pub struct GithubAccountDto {
-    pub id: String,
-    pub login: String,
-    pub name: String,
-    pub avatar_url: String,
-    pub email: String,
-    pub updated_at: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
-#[serde(rename_all = "camelCase")]
-pub struct GithubRepoDto {
-    pub id: String,
-    pub full_name: String,
-    pub owner: String,
-    pub name: String,
-    pub description: String,
-    pub private: bool,
-    pub url: String,
-    pub updated_at: String,
-    pub account_login: String,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
-#[serde(rename_all = "camelCase")]
-pub struct GithubReposPageResponse {
-    pub repos: Vec<GithubRepoDto>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub next_cursor: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[serde(rename_all = "camelCase")]
-pub struct GithubConnectRequest {
-    pub platform: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct RedirectUrlResponse {
     pub redirect_url: String,
@@ -134,11 +84,9 @@ pub struct CloudProjectDto {
     pub id: String,
     pub name: String,
     pub workspace: String,
-    pub repo_url: String,
     pub repo_dir: String,
-    pub account_login: String,
-    pub is_private: bool,
-    pub account_connected: bool,
+    #[serde(default)]
+    pub repo_url: String,
     pub updated_at: i64,
 }
 
@@ -151,7 +99,6 @@ pub struct BootstrapResponse {
     pub models: Vec<ModelInfo>,
     pub limits: ClientLimits,
     pub budget: BudgetDto,
-    pub github_account: Option<GithubAccountDto>,
     pub projects: Vec<CloudProjectDto>,
 }
 
@@ -187,20 +134,12 @@ pub struct CloudCancelRequest {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
-pub struct OpenProjectRequest {
-    pub repo_url: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[serde(rename_all = "camelCase")]
 pub struct CreateProjectRequest {
     pub name: String,
     #[serde(default)]
-    pub description: Option<String>,
+    pub path: Option<String>,
     #[serde(default)]
-    pub private: bool,
+    pub repo_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

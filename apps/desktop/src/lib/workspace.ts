@@ -12,7 +12,6 @@ import {
   createLocalWorkspace,
   activateCloudProject,
   listCloudProjects,
-  openCloudProject,
   createCloudProject,
   deleteCloudProject,
   deleteLocalWorkspace,
@@ -44,23 +43,25 @@ export function workspaceMode(meta: WorkspaceMeta): WorkspaceMode {
   return meta.kind;
 }
 
-type WorkspacePickStatus = "idle" | "loading" | "needs_pick" | "ready" | "error";
+type WorkspaceStatus = "idle" | "loading" | "ready" | "error";
 
 interface WorkspaceState {
   current: WorkspaceMeta | null;
+  scratchPath: string;
   all: WorkspaceMeta[];
   mode: WorkspaceMode;
-  status: WorkspacePickStatus;
+  status: WorkspaceStatus;
   busy: boolean;
   error: string | null;
 }
 
 interface WorkspaceActions {
+  activePath: () => string;
   initialize: (initialCloudProjects?: CloudProjectDto[] | null) => Promise<void>;
+  selectGeneral: () => Promise<void>;
   pickAndOpen: () => Promise<boolean>;
   createLocalFolder: (parentDir: string, folderName: string, initGit: boolean) => Promise<boolean>;
-  openCloudRepo: (repoUrl: string) => Promise<boolean>;
-  createCloudRepo: (name: string, description: string | null, privateRepo: boolean) => Promise<boolean>;
+  createCloudProject: (name: string, path: string | null, repoUrl: string | null) => Promise<boolean>;
   switchTo: (id: string) => Promise<void>;
   remove: (id: string) => Promise<void>;
   syncCloudProjects: () => Promise<void>;
@@ -72,11 +73,13 @@ type WorkspaceStore = WorkspaceState & WorkspaceActions;
 
 const PREF_LAST_WORKSPACE = "lastWorkspaceId";
 const PREF_LOCAL_WORKSPACES = "localWorkspaces";
+const DEFAULT_SCRATCH = IS_WEB ? "cloud://scratch" : "local://scratch";
 
 const INITIAL_STATE: WorkspaceState = {
   current: null,
+  scratchPath: DEFAULT_SCRATCH,
   all: [],
-  mode: "computer",
+  mode: IS_WEB ? "cloud" : "computer",
   status: "idle",
   busy: false,
   error: null,
@@ -146,6 +149,14 @@ async function activateWorkspace(meta: WorkspaceMeta): Promise<WorkspaceMeta> {
   return canonical === meta.path ? meta : { ...meta, path: canonical };
 }
 
+async function activateScratch(): Promise<string> {
+  if (IS_WEB) {
+    await setWorkspace("cloud://scratch");
+    return "cloud://scratch";
+  }
+  return setWorkspace("local://scratch");
+}
+
 function mergeAll(localList: LocalWorkspaceMeta[], cloudList: CloudWorkspaceMeta[]): WorkspaceMeta[] {
   const map = new Map<string, WorkspaceMeta>();
   for (const w of cloudList) map.set(w.path, w);
@@ -159,10 +170,6 @@ function upsert(list: WorkspaceMeta[], meta: WorkspaceMeta): WorkspaceMeta[] {
   const next = [...list];
   next[index] = meta;
   return next;
-}
-
-function failureStatus(current: WorkspaceMeta | null): WorkspacePickStatus {
-  return current ? "ready" : "error";
 }
 
 export const useWorkspaceStore = create(
@@ -179,7 +186,7 @@ export const useWorkspaceStore = create(
       } catch (e) {
         set((s) => {
           s.error = errorMessage(e);
-          s.status = failureStatus(s.current);
+          s.status = "ready";
         });
         return undefined;
       } finally {
@@ -204,39 +211,43 @@ export const useWorkspaceStore = create(
     return {
       ...INITIAL_STATE,
 
+      activePath: () => get().current?.path ?? get().scratchPath,
+
       initialize: async (initialCloudProjects) => {
         const epoch = ++initializeEpoch;
         set((s) => {
           s.status = "loading";
           s.error = null;
         });
-        const [localSettled, cloudSettled, lastSettled] = await Promise.allSettled([
+        const [localSettled, cloudSettled, lastSettled, scratchSettled] = await Promise.allSettled([
           loadLocal(),
           initialCloudProjects ? Promise.resolve(initialCloudProjects) : listCloudProjects(),
           loadLastId(),
+          activateScratch(),
         ]);
         if (epoch !== initializeEpoch) return;
-        if (localSettled.status === "rejected") {
-          set((s) => {
-            s.status = "error";
-            s.error = `Could not load saved local projects: ${errorMessage(localSettled.reason)}`;
-          });
-          return;
-        }
-        const localList = localSettled.value;
+        const resolvedScratch =
+          scratchSettled.status === "fulfilled" ? scratchSettled.value : DEFAULT_SCRATCH;
+        const localList = localSettled.status === "fulfilled" ? localSettled.value : [];
         const cloudError = cloudSettled.status === "rejected" ? errorMessage(cloudSettled.reason) : null;
         const cloudList = cloudSettled.status === "fulfilled" ? cloudSettled.value.map(fromCloudDto) : [];
         const lastId = lastSettled.status === "fulfilled" ? lastSettled.value : null;
         const all = mergeAll(localList, cloudList);
-        set((s) => { s.all = all; });
-        if (all.length === 0) {
+        const last = lastId ? all.find((w) => w.id === lastId) ?? null : null;
+
+        if (!last) {
           set((s) => {
-            s.status = cloudError ? "error" : "needs_pick";
-            s.error = cloudError ? `Could not load cloud projects: ${cloudError}` : null;
+            s.scratchPath = resolvedScratch;
+            s.all = all;
+            s.current = null;
+            s.mode = IS_WEB ? "cloud" : "computer";
+            s.status = "ready";
+            s.error = cloudError ? `Cloud projects unavailable: ${cloudError}` : null;
           });
+          clearImageCache();
           return;
         }
-        const last = all.find((w) => w.id === lastId) ?? all[0];
+
         try {
           const active = await activateWorkspace(last);
           if (epoch !== initializeEpoch) return;
@@ -246,6 +257,7 @@ export const useWorkspaceStore = create(
             if (epoch !== initializeEpoch) return;
           }
           set((s) => {
+            s.scratchPath = resolvedScratch;
             s.all = next;
             s.current = active;
             s.mode = workspaceMode(active);
@@ -255,11 +267,33 @@ export const useWorkspaceStore = create(
           clearImageCache();
         } catch (e) {
           if (epoch !== initializeEpoch) return;
+          const fallbackScratch = await activateScratch().catch(() => resolvedScratch);
+          await saveLastId("").catch(() => undefined);
           set((s) => {
-            s.status = "needs_pick";
-            s.error = `Last workspace "${last.name}" could not be opened: ${errorMessage(e)}`;
+            s.scratchPath = fallbackScratch;
+            s.all = all;
+            s.current = null;
+            s.mode = IS_WEB ? "cloud" : "computer";
+            s.status = "ready";
+            s.error = `Project "${last.name}" could not be opened: ${errorMessage(e)}`;
           });
+          clearImageCache();
         }
+      },
+
+      selectGeneral: async () => {
+        await exclusive(async () => {
+          const resolvedScratch = await activateScratch();
+          await saveLastId("");
+          set((s) => {
+            s.scratchPath = resolvedScratch;
+            s.current = null;
+            s.mode = IS_WEB ? "cloud" : "computer";
+            s.status = "ready";
+            s.error = null;
+          });
+          clearImageCache();
+        });
       },
 
       pickAndOpen: async () => {
@@ -300,21 +334,13 @@ export const useWorkspaceStore = create(
         return Boolean(result);
       },
 
-      openCloudRepo: async (repoUrl) => {
+      createCloudProject: async (name, path, repoUrl) => {
         const result = await exclusive(async () => {
-          const trimmed = repoUrl.trim();
-          if (!trimmed) return false;
-          const dto = await openCloudProject(trimmed);
-          const meta = fromCloudDto(dto);
-          await commit(meta, upsert(get().all, meta));
-          return true;
-        });
-        return Boolean(result);
-      },
-
-      createCloudRepo: async (name, description, privateRepo) => {
-        const result = await exclusive(async () => {
-          const dto = await createCloudProject(name.trim(), description, privateRepo);
+          const dto = await createCloudProject(
+            name.trim(),
+            path?.trim() || null,
+            repoUrl?.trim() || null
+          );
           const meta = fromCloudDto(dto);
           await commit(meta, upsert(get().all, meta));
           return true;
@@ -340,25 +366,16 @@ export const useWorkspaceStore = create(
           const next = get().all.filter((w) => w.id !== id);
           await saveLocal(next);
           if (get().current?.id === id) {
-            if (next.length > 0) {
-              const active = await activateWorkspace(next[0]);
-              await saveLastId(active.id);
-              set((s) => {
-                s.all = next;
-                s.current = active;
-                s.mode = workspaceMode(active);
-                s.status = "ready";
-                s.error = null;
-              });
-            } else {
-              await setUserPref(PREF_LAST_WORKSPACE, "", true);
-              set((s) => {
-                s.all = next;
-                s.current = null;
-                s.status = "needs_pick";
-                s.error = null;
-              });
-            }
+            const resolvedScratch = await activateScratch();
+            await saveLastId("");
+            set((s) => {
+              s.scratchPath = resolvedScratch;
+              s.all = next;
+              s.current = null;
+              s.mode = IS_WEB ? "cloud" : "computer";
+              s.status = "ready";
+              s.error = null;
+            });
             clearImageCache();
           } else {
             set((s) => {
@@ -383,13 +400,16 @@ export const useWorkspaceStore = create(
             if (refreshedCurrent) s.current = refreshedCurrent;
             else {
               s.current = null;
-              s.status = "needs_pick";
+              s.mode = IS_WEB ? "cloud" : "computer";
               removedCurrent = true;
             }
           }
         });
         if (removedCurrent) {
           clearImageCache();
+          void activateScratch().then((scratch) => {
+            set((s) => { s.scratchPath = scratch; });
+          }).catch(() => undefined);
           void setUserPref(PREF_LAST_WORKSPACE, "", true).catch(() => undefined);
         }
       },
@@ -405,3 +425,4 @@ export const useWorkspaceStore = create(
     };
   })
 );
+

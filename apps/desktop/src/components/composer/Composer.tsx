@@ -5,8 +5,6 @@ import StarterKit from "@tiptap/starter-kit";
 import Placeholder from "@tiptap/extension-placeholder";
 import { getBasename } from "../../lib/utils";
 import { useChatStore } from "../../lib/store";
-import { useGithubStore } from "../../lib/github";
-import { useWorkspaceStore } from "../../lib/workspace";
 import { Attachment } from "../common/Attachment";
 import { Button, IconButton } from "../ui/Button";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/Menu";
@@ -32,12 +30,7 @@ export function Composer({ home }: { home: boolean }) {
   const selectedModel = useChatStore((s) => s.selectedModel);
   const newChat = useChatStore((s) => s.newChat);
   const usage = useChatStore((s) => s.sessionTokens);
-  const connectGithub = useGithubStore((s) => s.connect);
-  const githubConnecting = useGithubStore((s) => s.connecting);
-  const current = useWorkspaceStore((s) => s.current);
-
-  const cloudDisconnected = current?.kind === "cloud" && !current.project.accountConnected;
-  const sendEnabled = Boolean(current) && !cloudDisconnected;
+  const sendEnabled = true;
   const imagesSupported = selectedModel?.capabilities.includes("images") ?? false;
   const [notice, setNotice] = useState<string | null>(null);
   const [hasContent, setHasContent] = useState(false);
@@ -163,16 +156,6 @@ export function Composer({ home }: { home: boolean }) {
         </div>
       )}
       <div ref={rootRef} className="composer" data-recording={dictation.recording || undefined}>
-        {cloudDisconnected && (
-          <div className="alert composer-alert" role="alert">
-            <span>
-              GitHub account {current?.kind === "cloud" && current.project.accountLogin ? `@${current.project.accountLogin}` : ""} is disconnected. Reconnect it to continue in this cloud workspace.
-            </span>
-            <Button size="sm" variant="subtle" disabled={githubConnecting} onClick={() => void connectGithub()}>
-              {githubConnecting ? "Waiting…" : "Reconnect"}
-            </Button>
-          </div>
-        )}
         <Suggestions
           anchorRef={rootRef}
           trigger={suggestions.trigger}

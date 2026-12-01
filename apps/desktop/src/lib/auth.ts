@@ -6,7 +6,6 @@ import { IS_WEB, platform } from "./platform";
 import { useArtifactsStore } from "./artifacts";
 import { useChatStore } from "./store";
 import { useConnectorsStore } from "./connectors";
-import { useGithubStore } from "./github";
 import { useWorkspaceStore } from "./workspace";
 
 export type AuthStatus = "loading" | "signedOut" | "signedIn";
@@ -33,7 +32,6 @@ type AuthStore = AuthState & AuthActions;
 function clearWorkspaceState() {
   useChatStore.getState().reset();
   useConnectorsStore.getState().reset();
-  useGithubStore.getState().reset();
   useArtifactsStore.getState().reset();
   useWorkspaceStore.getState().reset();
 }
@@ -48,7 +46,6 @@ function applySignedOut(s: AuthState, error: string | null) {
 async function bootstrapWorkspace() {
   const boot = await api.getBootstrap().catch(() => null);
   if (boot) {
-    useGithubStore.getState().hydrate(boot.githubAccount);
     useChatStore.getState().hydrateBootstrap(boot);
   }
   await useWorkspaceStore.getState().initialize(boot?.projects ?? null);

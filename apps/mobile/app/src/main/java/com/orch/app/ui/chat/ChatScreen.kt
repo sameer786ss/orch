@@ -99,7 +99,6 @@ fun ChatScreen(
     snackbar: SnackbarHostState,
     onMenu: () -> Unit,
     onPickProject: () -> Unit,
-    onReconnectGithub: () -> Unit,
     onOpenExplorer: () -> Unit,
     onOpenTerminal: () -> Unit,
     onSend: (String) -> Boolean,
@@ -152,8 +151,7 @@ fun ChatScreen(
                 loadBlob = loadBlob,
                 onOpenFile = onOpenFile,
                 onLoadEarlier = onLoadEarlier,
-                onRetryLoad = onRetryLoad,
-                onPickProject = onPickProject
+                onRetryLoad = onRetryLoad
             )
             SnackbarHost(
                 hostState = snackbar,
@@ -162,27 +160,11 @@ fun ChatScreen(
                     .padding(horizontal = 12.dp, vertical = 8.dp)
             )
         }
-        val activeProject = chat.project
-        if (activeProject != null && !activeProject.accountConnected) {
-            OrchBanner(
-                text = if (activeProject.accountLogin.isNotBlank()) {
-                    "GitHub @${activeProject.accountLogin} disconnected"
-                } else {
-                    "GitHub account disconnected"
-                },
-                isError = true,
-                actionLabel = "Reconnect",
-                onAction = onReconnectGithub,
-                modifier = Modifier.padding(horizontal = OrchDimens.ScreenPadding, vertical = OrchDimens.TightGap)
-            )
-        }
         key(chat.sessionId) {
             Composer(
                 placeholder = when {
                     chat.loading -> "Loading chat…"
                     chat.loadFailed -> "This chat could not be loaded"
-                    chat.project == null -> "Open or create a GitHub repository"
-                    !chat.project.accountConnected -> "Reconnect GitHub or ask anything"
                     else -> "Ask anything"
                 },
                 streaming = chat.streaming,
@@ -213,7 +195,6 @@ private fun TopBar(
     onOpenExplorer: () -> Unit,
     onOpenTerminal: () -> Unit
 ) {
-    val hasWorkspace = project != null
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -247,42 +228,20 @@ private fun TopBar(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            if (project != null) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        imageVector = when {
-                            !project.accountConnected -> OrchIcons.WarningAmber
-                            project.isPrivate -> Icons.Outlined.Lock
-                            else -> OrchIcons.Public
-                        },
-                        contentDescription = null,
-                        tint = if (project.accountConnected) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.error
-                        },
-                        modifier = Modifier.size(12.dp)
-                    )
-                    Text(
-                        text = project.name,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (project.accountConnected) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.error
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            } else {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = OrchIcons.Folder,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(12.dp)
+                )
                 Text(
-                    text = "Open or create GitHub repo",
+                    text = project?.name ?: "General workspace",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -290,32 +249,22 @@ private fun TopBar(
         }
         IconButton(
             onClick = onOpenExplorer,
-            enabled = hasWorkspace,
             modifier = Modifier.testTag("topbar_explorer_button")
         ) {
             Icon(
                 imageVector = OrchIcons.FolderOpen,
                 contentDescription = "File explorer",
-                tint = if (hasWorkspace) {
-                    MaterialTheme.colorScheme.onSurface
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                }
+                tint = MaterialTheme.colorScheme.onSurface
             )
         }
         IconButton(
             onClick = onOpenTerminal,
-            enabled = hasWorkspace,
             modifier = Modifier.testTag("topbar_terminal_button")
         ) {
             Icon(
                 imageVector = OrchIcons.Terminal,
                 contentDescription = "Terminal",
-                tint = if (hasWorkspace) {
-                    MaterialTheme.colorScheme.onSurface
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                }
+                tint = MaterialTheme.colorScheme.onSurface
             )
         }
     }
@@ -354,8 +303,7 @@ private fun MessageList(
     loadBlob: suspend (String) -> File?,
     onOpenFile: (String) -> Unit,
     onLoadEarlier: () -> Unit,
-    onRetryLoad: () -> Unit,
-    onPickProject: () -> Unit
+    onRetryLoad: () -> Unit
 ) {
     key(chat.sessionId) {
         val listState = rememberLazyListState()
@@ -427,7 +375,7 @@ private fun MessageList(
 
         Box(modifier = Modifier.fillMaxSize()) {
             if (rows.isEmpty()) {
-                EmptyState(chat, onRetryLoad, onPickProject)
+                EmptyState(chat, onRetryLoad)
             }
             LazyColumn(
                 state = listState,
@@ -496,8 +444,7 @@ private fun MessageList(
 @Composable
 private fun EmptyState(
     chat: ChatUi,
-    onRetryLoad: () -> Unit,
-    onPickProject: () -> Unit
+    onRetryLoad: () -> Unit
 ) {
     when {
         chat.loading -> OrchCenteredSpinner()
@@ -509,30 +456,9 @@ private fun EmptyState(
         chat.project != null -> OrchEmptyMessage(
             text = "What should we work on in ${chat.project.name}?"
         )
-        else -> Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 24.dp)
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(OrchDimens.SectionGap)
-            ) {
-                Text(
-                    text = "Open an existing GitHub repository or create a new one to start.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
-                OrchPrimaryButton(
-                    text = "Open or create GitHub repo",
-                    onClick = onPickProject,
-                    icon = Icons.Outlined.Add,
-                    modifier = Modifier.testTag("empty_new_project_button")
-                )
-            }
-        }
+        else -> OrchEmptyMessage(
+            text = "What should we work on?"
+        )
     }
 }
 

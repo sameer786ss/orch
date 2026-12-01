@@ -1,13 +1,11 @@
 import { lazy, Suspense, useRef } from "react";
 import { LuFolderTree, LuMaximize2, LuMinimize2, LuPlus, LuTerminal, LuX } from "react-icons/lu";
 import { activeTabId, useArtifactsStore, type ArtifactTab } from "../../lib/artifacts";
-import { IS_WEB } from "../../lib/platform";
 import { getBasename } from "../../lib/utils";
-import { ChromeIcon, FileIcon } from "../common/FileIcon";
+import { FileIcon } from "../common/FileIcon";
 import { Button, IconButton } from "../ui/Button";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/Menu";
 import { Tooltip } from "../ui/Tooltip";
-import { BrowserView } from "./BrowserView";
 import { useFileFinder } from "./FileFinder";
 import { TerminalView } from "./TerminalView";
 
@@ -24,13 +22,11 @@ const LOADING = (
 );
 
 function tabName(tab: ArtifactTab): string {
-  if (tab.kind === "browser") return "Browser";
   if (tab.kind === "terminal") return tab.label ?? "Terminal";
   return tab.label ?? (tab.path ? getBasename(tab.path) : tab.kind.toUpperCase());
 }
 
 function TabIcon({ tab }: { tab: ArtifactTab }) {
-  if (tab.kind === "browser") return <ChromeIcon />;
   if (tab.kind === "terminal") return <LuTerminal />;
   return <FileIcon name={tab.path ? getBasename(tab.path) : `file.${tab.kind}`} />;
 }
@@ -40,7 +36,6 @@ function Tabs() {
   const active = useArtifactsStore(activeTabId);
   const setActive = useArtifactsStore((s) => s.setActive);
   const closeTab = useArtifactsStore((s) => s.closeTab);
-  const openBrowser = useArtifactsStore((s) => s.openBrowser);
   const openTerminal = useArtifactsStore((s) => s.openTerminal);
   const setFinderOpen = useFileFinder((s) => s.setOpen);
 
@@ -93,12 +88,6 @@ function Tabs() {
           </MenuTrigger>
         </Tooltip>
         <MenuContent align="start">
-          {!IS_WEB && (
-            <MenuItem onSelect={() => openBrowser()}>
-              <ChromeIcon />
-              <span className="row-label">Browser</span>
-            </MenuItem>
-          )}
           <MenuItem onSelect={openTerminal}>
             <LuTerminal />
             <span className="row-label">Terminal</span>
@@ -133,8 +122,6 @@ function TabBody({ tab, active }: { tab: ArtifactTab; active: boolean }) {
     <div className="panel-tab" hidden={!active}>
       {tab.kind === "terminal" ? (
         <TerminalView id={tab.id} />
-      ) : tab.kind === "browser" && !IS_WEB ? (
-        <BrowserView initialUrl={tab.url} active={active} />
       ) : (
         tab.path && (
           <Suspense fallback={LOADING}>
@@ -147,7 +134,6 @@ function TabBody({ tab, active }: { tab: ArtifactTab; active: boolean }) {
 }
 
 function Launcher() {
-  const openBrowser = useArtifactsStore((s) => s.openBrowser);
   const openTerminal = useArtifactsStore((s) => s.openTerminal);
   const setFinderOpen = useFileFinder((s) => s.setOpen);
   return (
@@ -157,12 +143,6 @@ function Launcher() {
           <LuFolderTree />
           Files
         </button>
-        {!IS_WEB && (
-          <button type="button" className="card" data-center="" onClick={() => openBrowser()}>
-            <ChromeIcon />
-            Browser
-          </button>
-        )}
         <button type="button" className="card" data-center="" onClick={openTerminal}>
           <LuTerminal />
           Terminal

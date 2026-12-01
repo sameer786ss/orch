@@ -8,7 +8,6 @@ use orch_protocol::events::{
 use orch_protocol::models::{
     BootstrapResponse, BudgetDto, CloudChatStreamRequest, CloudDirListing, CloudFileContent,
     CloudFileListResponse, CloudProjectDto, ConnectorAccountDto, ConnectorCatalogEntry,
-    GithubAccountDto, GithubReposPageResponse,
 };
 use orch_protocol::reducer::{AttachmentView, SessionPatch};
 use parking_lot::Mutex;
@@ -240,56 +239,21 @@ impl OrchCore {
         Ok(self.http.composio_disconnect(&token, &account_id).await?)
     }
 
-    pub async fn github_account(&self) -> Result<Option<GithubAccountDto>, OrchCoreError> {
-        let token = fetch_token(self.token_provider.clone()).await?;
-        Ok(self.http.github_account(&token).await?)
-    }
-
-    pub async fn github_connect(&self, platform: String) -> Result<String, OrchCoreError> {
-        let token = fetch_token(self.token_provider.clone()).await?;
-        Ok(self.http.github_connect(&token, &platform).await?)
-    }
-
-    pub async fn github_disconnect(&self) -> Result<(), OrchCoreError> {
-        let token = fetch_token(self.token_provider.clone()).await?;
-        Ok(self.http.github_disconnect(&token).await?)
-    }
-
-    pub async fn github_repos_page(
-        &self,
-        query: String,
-        cursor: Option<String>,
-    ) -> Result<GithubReposPageResponse, OrchCoreError> {
-        let token = fetch_token(self.token_provider.clone()).await?;
-        Ok(self
-            .http
-            .github_repos(&token, &query, cursor.as_deref())
-            .await?)
-    }
-
     pub async fn cloud_projects(&self) -> Result<Vec<CloudProjectDto>, OrchCoreError> {
         let token = fetch_token(self.token_provider.clone()).await?;
         Ok(self.http.cloud_projects(&token).await?)
     }
 
-    pub async fn open_cloud_project(
-        &self,
-        repo_url: String,
-    ) -> Result<CloudProjectDto, OrchCoreError> {
-        let token = fetch_token(self.token_provider.clone()).await?;
-        Ok(self.http.open_cloud_project(&token, &repo_url).await?)
-    }
-
     pub async fn create_cloud_project(
         &self,
         name: String,
-        description: Option<String>,
-        is_private: bool,
+        path: Option<String>,
+        repo_url: Option<String>,
     ) -> Result<CloudProjectDto, OrchCoreError> {
         let token = fetch_token(self.token_provider.clone()).await?;
         Ok(self
             .http
-            .create_cloud_project(&token, &name, description, is_private)
+            .create_cloud_project(&token, &name, path, repo_url)
             .await?)
     }
 

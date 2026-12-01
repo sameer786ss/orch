@@ -22,7 +22,6 @@ use tokio::task::JoinHandle;
 use crate::cloud::store::workspace_doc_id;
 use crate::cloud::workspace::CloudWorkspace;
 use crate::shared::config::{self, Config};
-use crate::shared::crypto;
 use crate::shared::db::Database;
 use crate::shared::error::{ApiError, ApiResult};
 use crate::shared::util::now_ms;
@@ -351,9 +350,7 @@ impl CloudCommandManager {
 #[derive(Default)]
 struct ManagedSandbox {
     conn: Option<SandboxConn>,
-    user_id: String,
     repo_ready: bool,
-    git_auth_token: String,
     active_leases: usize,
     idle_pause_task: Option<JoinHandle<()>>,
 }
@@ -443,35 +440,28 @@ impl SandboxManager {
         workspace: &CloudWorkspace,
     ) -> ApiResult<SandboxLease> {
         let doc_id = workspace_doc_id(user_id, &workspace.uri);
-        let (workspace_opt, account_opt) = tokio::try_join!(
-            self.db.get_workspace(&doc_id),
-            self.db.get_github_account(user_id),
-        )?;
-        let mut record = workspace_opt
-            .filter(|rec| rec.user_id == user_id)
-            .ok_or_else(|| {
-                ApiError::not_found("Project not found. Open or create a GitHub project first.")
-            })?;
-        let account = account_opt
-            .filter(|acc| acc.user_id == user_id)
-            .ok_or_else(|| {
-                ApiError::forbidden(
-                    "GitHub account is disconnected. Reconnect your GitHub account to use this workspace.",
+        let workspace_opt = self.db.get_workspace(&doc_id).await?;
+        let mut record = match workspace_opt.filter(|rec| rec.user_id == user_id) {
+            Some(rec) => rec,
+            None if workspace.is_scratch => self
+                .db
+                .save_workspace(
+                    &doc_id,
+                    user_id,
+                    &workspace.name,
+                    &workspace.uri,
+                    &workspace.repo_url,
+                    &workspace.repo_dir,
+                    false,
                 )
-                .with_code("GITHUB_RECONNECT_REQUIRED")
-            })?;
-        let token = crypto::open_token(
-            &self.config.github.token_key,
-            &format!("{user_id}\0{}", account.github_id),
-            &account.token_ciphertext,
-        )
-        .map_err(|_| {
-            ApiError::forbidden(format!(
-                "GitHub authorization for @{} needs to be reconnected.",
-                account.login
-            ))
-            .with_code("GITHUB_RECONNECT_REQUIRED")
-        })?;
+                .await
+                .map_err(ApiError::internal)?,
+            None => {
+                return Err(ApiError::not_found(
+                    "Project not found. Open or create a cloud project first.",
+                ));
+            }
+        };
 
         let permit = self
             .user_semaphore(user_id)
@@ -514,29 +504,18 @@ impl SandboxManager {
                 .await
                 .map_err(ApiError::internal)?;
             guard.repo_ready = false;
-            guard.git_auth_token.clear();
             conn = Some(created);
         }
 
         let conn = conn.expect("sandbox connection resolved");
-        if guard.git_auth_token != token {
-            let git_name = if account.name.trim().is_empty() {
-                account.login.as_str()
-            } else {
-                account.name.as_str()
-            };
-            self.configure_git_auth(&conn, &token, git_name, &account.email)
-                .await?;
-            guard.git_auth_token = token;
-        }
         if !guard.repo_ready {
-            self.ensure_repo_cloned(&conn, workspace).await?;
+            self.ensure_workspace_ready(&conn, &record.repo_dir, &record.repo_url)
+                .await?;
             guard.repo_ready = true;
             self.file_index_cache.invalidate(&doc_id).await;
         }
 
         guard.conn = Some(conn.clone());
-        guard.user_id = user_id.to_string();
         guard.active_leases += 1;
 
         Ok(SandboxLease {
@@ -552,33 +531,6 @@ impl SandboxManager {
         })
     }
 
-    async fn clear_git_token(&self, conn: &SandboxConn) {
-        let _ = self
-            .run_oneshot(
-                conn,
-                "/bin/bash",
-                &["-c", "rm -f /home/user/.orch-git-token"],
-                None,
-                None,
-                5,
-            )
-            .await;
-    }
-
-    pub async fn invalidate_github_account(&self, user_id: &str) {
-        let slots: Vec<Arc<Mutex<ManagedSandbox>>> =
-            self.slots.iter().map(|e| e.value().clone()).collect();
-        for slot in slots {
-            let mut guard = slot.lock().await;
-            if guard.user_id == user_id {
-                guard.git_auth_token.clear();
-                if let Some(conn) = guard.conn.clone() {
-                    self.clear_git_token(&conn).await;
-                }
-            }
-        }
-    }
-
     pub async fn destroy_workspace(&self, doc_id: &str, stored_sandbox_id: &str) -> ApiResult<()> {
         let mut active_sandbox_id = stored_sandbox_id.to_string();
         if let Some((_, slot)) = self.slots.remove(doc_id) {
@@ -590,7 +542,6 @@ impl SandboxManager {
                 active_sandbox_id = conn.sandbox_id;
             }
             guard.repo_ready = false;
-            guard.git_auth_token.clear();
         }
         self.file_index_cache.invalidate(doc_id).await;
         if !active_sandbox_id.is_empty() {
@@ -630,13 +581,11 @@ impl SandboxManager {
             {
                 let mut guard = slot.lock().await;
                 if guard.active_leases == 0 {
-                    manager.clear_git_token(&conn).await;
                     if let Err(err) = manager.pause_sandbox(&conn.sandbox_id).await {
                         tracing::warn!(sandbox_id = %conn.sandbox_id, error = %err.message(), "failed to pause idle E2B sandbox");
                     }
                     guard.conn = None;
                     guard.repo_ready = false;
-                    guard.git_auth_token.clear();
                     guard.idle_pause_task = None;
                     remove_slot = Arc::strong_count(&slot) == 2;
                 }
@@ -660,7 +609,6 @@ impl SandboxManager {
             }
             if let Some(conn) = guard.conn.take() {
                 guard.repo_ready = false;
-                guard.git_auth_token.clear();
                 conns.push(conn);
             }
         }
@@ -669,7 +617,6 @@ impl SandboxManager {
             let manager = self.clone();
             tasks.spawn(async move {
                 let _ = tokio::time::timeout(Duration::from_secs(15), async {
-                    manager.clear_git_token(&conn).await;
                     let _ = manager.pause_sandbox(&conn.sandbox_id).await;
                 })
                 .await;
@@ -678,51 +625,28 @@ impl SandboxManager {
         while tasks.join_next().await.is_some() {}
     }
 
-    async fn configure_git_auth(
+    async fn ensure_workspace_ready(
         &self,
         conn: &SandboxConn,
-        token: &str,
-        git_name: &str,
-        git_email: &str,
+        repo_dir: &str,
+        repo_url: &str,
     ) -> ApiResult<()> {
         let mut envs = HashMap::new();
-        envs.insert("GIT_TOKEN".to_string(), token.to_string());
-        envs.insert("GIT_AUTHOR_NAME".to_string(), git_name.to_string());
-        envs.insert("GIT_AUTHOR_EMAIL".to_string(), git_email.to_string());
-        let script = r#"umask 077 && printf '%s' "$GIT_TOKEN" > /home/user/.orch-git-token && printf '#!/bin/sh\necho username=x-access-token\nprintf '\''password='\''\ncat /home/user/.orch-git-token\nprintf '\''\n'\''\n' > /home/user/.orch-git-cred && chmod 600 /home/user/.orch-git-token && chmod 700 /home/user/.orch-git-cred && git config --global credential.https://github.com.helper /home/user/.orch-git-cred && git config --global user.name "$GIT_AUTHOR_NAME" && ([ -z "$GIT_AUTHOR_EMAIL" ] || git config --global user.email "$GIT_AUTHOR_EMAIL")"#;
-        let (code, _out, err) = self
-            .run_oneshot(conn, "/bin/bash", &["-c", script], None, Some(envs), 30)
-            .await?;
-        if code != 0 {
-            return Err(ApiError::bad_gateway(format!(
-                "Failed to configure GitHub credentials in sandbox: {}",
-                err.trim()
-            )));
-        }
-        Ok(())
-    }
-
-    async fn ensure_repo_cloned(
-        &self,
-        conn: &SandboxConn,
-        workspace: &CloudWorkspace,
-    ) -> ApiResult<()> {
-        let mut envs = HashMap::new();
-        envs.insert("REPO_URL".to_string(), workspace.repo_url.clone());
-        envs.insert("REPO_DIR".to_string(), workspace.repo_dir.clone());
+        envs.insert("REPO_URL".to_string(), repo_url.trim().to_string());
+        envs.insert("REPO_DIR".to_string(), repo_dir.to_string());
         envs.insert("WS_ROOT".to_string(), config::WORKSPACE_ROOT.to_string());
         envs.insert("UPLOAD_DIR".to_string(), config::UPLOAD_DIR.to_string());
         envs.insert("GIT_TERMINAL_PROMPT".to_string(), "0".to_string());
-        let script = r#"mkdir -p "$WS_ROOT" "$UPLOAD_DIR" && if [ ! -d "$REPO_DIR/.git" ]; then git clone --depth 1 "$REPO_URL" "$REPO_DIR"; fi"#;
+        let script = r#"mkdir -p "$WS_ROOT" "$UPLOAD_DIR" "$REPO_DIR" && if [ -n "$REPO_URL" ] && [ ! -d "$REPO_DIR/.git" ]; then git clone --depth 1 "$REPO_URL" "$REPO_DIR" || git init "$REPO_DIR"; elif [ ! -d "$REPO_DIR/.git" ]; then git init -q "$REPO_DIR" || true; fi"#;
         let (code, _out, err) = self
             .run_oneshot(conn, "/bin/bash", &["-c", script], None, Some(envs), 120)
             .await?;
         if code != 0 {
             let detail = err.trim();
             return Err(ApiError::bad_request(if detail.is_empty() {
-                format!("Failed to clone repository {}", workspace.repo_url)
+                format!("Failed to initialize workspace directory {repo_dir}")
             } else {
-                format!("Failed to clone repository {}: {detail}", workspace.repo_url)
+                format!("Failed to initialize workspace directory {repo_dir}: {detail}")
             }));
         }
         Ok(())

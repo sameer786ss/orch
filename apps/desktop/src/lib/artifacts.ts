@@ -1,7 +1,6 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import { newId, type DocumentArtifactKind } from "./api";
-import { IS_WEB } from "./platform";
 import { useWorkspaceStore } from "./workspace";
 import { toRelativeWorkspacePath, getExt } from "./utils";
 
@@ -11,7 +10,7 @@ function normalizeWorkspacePath(path: string): string {
   return toRelativeWorkspacePath(path, current?.path, cloudRepoDir);
 }
 
-export type ArtifactKind = "file" | "browser" | "terminal" | DocumentArtifactKind;
+export type ArtifactKind = "file" | "terminal" | DocumentArtifactKind;
 
 function resolveArtifactKind(path: string): ArtifactKind {
   const ext = getExt(path);
@@ -22,13 +21,10 @@ function resolveArtifactKind(path: string): ArtifactKind {
   return "file";
 }
 
-export const DEFAULT_BROWSER_URL = "https://www.google.com";
-
 export interface ArtifactTab {
   id: string;
   kind: ArtifactKind;
   path?: string;
-  url?: string;
   label?: string;
   preview?: boolean;
 }
@@ -44,7 +40,6 @@ interface ArtifactsState {
 
 interface ArtifactsActions {
   openFile: (path: string) => void;
-  openBrowser: (url?: string) => void;
   openTerminal: () => void;
   fileWritten: (path: string) => void;
   bumpTreeVersion: () => void;
@@ -94,27 +89,6 @@ export const useArtifactsStore = create(
       });
     },
 
-    openBrowser: (url?: string) => {
-      if (IS_WEB) return;
-      set((s) => {
-        const existing = s.tabs.find((t) => t.kind === "browser");
-        if (existing) {
-          if (url) existing.url = url;
-          s.activeId = existing.id;
-          s.panelOpen = true;
-          return;
-        }
-        const tab: ArtifactTab = {
-          id: newId(),
-          kind: "browser",
-          url: url ?? DEFAULT_BROWSER_URL,
-        };
-        s.tabs.push(tab);
-        s.activeId = tab.id;
-        s.panelOpen = true;
-      });
-    },
-
     openTerminal: () => {
       set((s) => {
         const tab: ArtifactTab = { id: newId(), kind: "terminal", label: "Terminal" };
@@ -126,12 +100,10 @@ export const useArtifactsStore = create(
 
     dropWorkspaceTabs: () => {
       set((s) => {
-        s.tabs = s.tabs.filter((t) => t.kind === "browser");
-        if (!s.tabs.some((t) => t.id === s.activeId)) s.activeId = s.tabs[0]?.id ?? null;
-        if (s.tabs.length === 0) {
-          s.panelOpen = false;
-          s.maximized = false;
-        }
+        s.tabs = [];
+        s.activeId = null;
+        s.panelOpen = false;
+        s.maximized = false;
         s.fileVersions = {};
       });
     },
@@ -144,7 +116,7 @@ export const useArtifactsStore = create(
         s.treeVersion += 1;
         if (s.tabs.some((t) => t.path === path)) return;
         const active = s.tabs.find((t) => t.id === s.activeId);
-        const userBusy = active?.kind === "terminal" || active?.kind === "browser";
+        const userBusy = active?.kind === "terminal";
         const preview = s.tabs.find((t) => t.preview);
         if (preview) {
           preview.path = path;

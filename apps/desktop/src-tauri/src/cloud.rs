@@ -2,7 +2,7 @@ use orchharness::backend::normalize_workspace_subpath;
 
 pub use orch_protocol::models::CloudProjectDto;
 
-pub use orchharness::config::{is_cloud_workspace, CLOUD_WORKSPACE_PREFIX};
+pub use orchharness::config::{is_cloud_workspace, CLOUD_SCRATCH_WORKSPACE, CLOUD_WORKSPACE_PREFIX};
 
 pub fn absolute_cloud_path(repo_dir: &str, path: &str) -> Result<String, String> {
     normalize_workspace_subpath(repo_dir, path).map_err(|error| error.to_string())
@@ -21,6 +21,14 @@ pub struct CloudWorkspace {
 }
 
 impl CloudWorkspace {
+    pub fn scratch() -> Self {
+        Self {
+            workspace_uri: CLOUD_SCRATCH_WORKSPACE.to_string(),
+            repo_url: String::new(),
+            repo_dir: "/home/user/workspace/scratch".to_string(),
+        }
+    }
+
     pub fn from_project(info: CloudProjectDto) -> Self {
         Self {
             workspace_uri: info.workspace,

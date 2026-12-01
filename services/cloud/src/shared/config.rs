@@ -1,7 +1,5 @@
 use serde::de::DeserializeOwned;
 
-use crate::shared::crypto;
-
 pub struct Config {
     pub port: u16,
     pub project_id: String,
@@ -14,7 +12,6 @@ pub struct Config {
     pub r2: R2Config,
     pub antigravity: AntigravityConfig,
     pub composio: ComposioConfig,
-    pub github: GithubConfig,
 }
 
 pub struct R2Config {
@@ -35,14 +32,6 @@ pub struct AntigravityConfig {
 pub struct ComposioConfig {
     pub api_key: String,
     pub callback_url: String,
-}
-
-pub struct GithubConfig {
-    pub client_id: String,
-    pub client_secret: String,
-    pub callback_url: String,
-    pub web_handoff_url: String,
-    pub token_key: [u8; 32],
 }
 
 fn var(key: &str) -> String {
@@ -71,13 +60,6 @@ impl Config {
             !refresh_tokens.is_empty(),
             "ANTIGRAVITY_REFRESH_TOKENS must contain at least one token"
         );
-        let github_token_key = crypto::parse_key(&var("GITHUB_TOKEN_KEY"));
-        let github_callback_url = var("GITHUB_CALLBACK_URL");
-        let github_web_handoff_url = var("GITHUB_WEB_HANDOFF_URL");
-        reqwest::Url::parse(&github_callback_url)
-            .expect("GITHUB_CALLBACK_URL must be a valid URL");
-        reqwest::Url::parse(&github_web_handoff_url)
-            .expect("GITHUB_WEB_HANDOFF_URL must be a valid URL");
         Self {
             port: var("PORT")
                 .parse()
@@ -108,13 +90,6 @@ impl Config {
                 api_key: var("COMPOSIO_API_KEY"),
                 callback_url: var("COMPOSIO_CALLBACK_URL"),
             },
-            github: GithubConfig {
-                client_id: var("GITHUB_CLIENT_ID"),
-                client_secret: var("GITHUB_CLIENT_SECRET"),
-                callback_url: github_callback_url,
-                web_handoff_url: github_web_handoff_url,
-                token_key: github_token_key,
-            },
         }
     }
 }
@@ -125,10 +100,6 @@ pub const GOOGLE_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 pub const TAVILY_SEARCH_URL: &str = "https://api.tavily.com/search";
 pub const GROQ_TRANSCRIBE_URL: &str = "https://api.groq.com/openai/v1/audio/transcriptions";
 pub const COMPOSIO_API_BASE: &str = "https://backend.composio.dev/api/v3.1";
-pub const GITHUB_AUTHORIZE_URL: &str = "https://github.com/login/oauth/authorize";
-pub const GITHUB_TOKEN_URL: &str = "https://github.com/login/oauth/access_token";
-pub const GITHUB_API_BASE: &str = "https://api.github.com";
-pub const OAUTH_STATE_TTL_SECS: i64 = 600;
 
 pub const E2B_API_BASE: &str = "https://api.e2b.app";
 pub const E2B_ENVD_PORT: u16 = 49983;
@@ -163,8 +134,8 @@ pub const DELETION_SWEEP_INTERVAL_SECS: u64 = 30;
 pub const DEFAULT_BODY_LIMIT_BYTES: usize = 1024 * 1024;
 pub const LARGE_BODY_LIMIT_BYTES: usize = 64 * 1024 * 1024;
 pub use orchharness::config::{
-    CLOUD_MAX_ATTACHMENT_TOTAL_BYTES, CLOUD_WORKSPACE_PREFIX, MAX_ATTACHMENT_SOURCE_BYTES,
-    SUPPORTED_CLOUD_GIT_HOSTS,
+    CLOUD_MAX_ATTACHMENT_TOTAL_BYTES, CLOUD_SCRATCH_WORKSPACE, CLOUD_WORKSPACE_PREFIX,
+    MAX_ATTACHMENT_SOURCE_BYTES,
 };
 
 pub const TITLE_PROMPT: &str = "Generate a concise, 3 to 6 word title summarizing this user prompt. Do not use quotes or punctuation.\n\nUser prompt: ";
@@ -183,8 +154,6 @@ pub const SUBSCRIBER_CHANNEL_CAPACITY: usize = 64;
 pub const SESSION_PAGE_SIZE: usize = 300;
 pub const DEFAULT_SESSIONS_LIMIT: usize = 50;
 pub const MAX_SESSIONS_LIMIT: usize = 200;
-pub const GITHUB_REPOS_PAGE_SIZE: usize = 50;
-pub const GITHUB_REPOS_CACHE_TTL_SECS: u64 = 60;
 pub const FILE_INDEX_CACHE_TTL_SECS: u64 = 30;
 
 pub const MAX_SANDBOX_LEASES_PER_USER: usize = 4;
