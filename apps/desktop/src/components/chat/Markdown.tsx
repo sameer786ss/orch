@@ -4,8 +4,8 @@ import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import "katex/dist/katex.min.css";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { LuArrowUpRight, LuCheck, LuCopy } from "react-icons/lu";
+import { openExternal } from "../../lib/api";
 import { createMentionRegex, looksLikePath, useCopy } from "../../lib/utils";
 import { useWorkspaceImageUrl } from "../../lib/images";
 import { FileChip } from "../common/FileChip";
@@ -151,7 +151,7 @@ const COMPONENTS: Components = {
     if (!isSafeExternalHref(link)) {
       return <span>{children}</span>;
     }
-    const openExternal = () => void openUrl(link);
+    const openExternalLink = () => void openExternal(link);
     return (
       <a
         {...props}
@@ -159,12 +159,12 @@ const COMPONENTS: Components = {
         tabIndex={0}
         onClick={(e) => {
           e.preventDefault();
-          openExternal();
+          openExternalLink();
         }}
         onKeyDown={(e) => {
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
-            openExternal();
+            openExternalLink();
           }
         }}
       >
@@ -177,7 +177,7 @@ const COMPONENTS: Components = {
     if (!source) return null;
     if (/^https?:/i.test(source)) {
       return (
-        <Button variant="subtle" size="sm" title={source} onClick={() => void openUrl(source)}>
+        <Button variant="subtle" size="sm" title={source} onClick={() => void openExternal(source)}>
           <span>{alt || "Remote image"}</span>
           <LuArrowUpRight />
         </Button>

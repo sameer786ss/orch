@@ -1,8 +1,8 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
-import { listen } from "@tauri-apps/api/event";
 import * as api from "./api";
-import { newId } from "./api";
+import { newId, type PlatformAttachmentInput } from "./api";
+import { platform } from "./platform";
 import { useWorkspaceStore } from "./workspace";
 import { useArtifactsStore } from "./artifacts";
 import { useConnectorsStore } from "./connectors";
@@ -13,7 +13,6 @@ import type {
   BudgetDto,
   ChatMessageView,
   ClientLimits,
-  DesktopAttachmentInput,
   ModelInfo,
   SessionPageResponse,
   SessionPatch,
@@ -178,7 +177,7 @@ interface ChatActions {
   loadEarlierMessages: () => Promise<void>;
   loadMoreSessions: () => Promise<void>;
   deleteSession: (id: string) => Promise<void>;
-  send: (prompt: string, attachments: DesktopAttachmentInput[]) => Promise<boolean>;
+  send: (prompt: string, attachments: PlatformAttachmentInput[]) => Promise<boolean>;
   followCloudSession: (id: string) => Promise<void>;
   handleCloudEvent: (event: Extract<UserEvent, { type: "sessionChanged" | "sessionDeleted" }>) => void;
   handleResyncRequired: () => Promise<void>;
@@ -231,15 +230,15 @@ async function bindListeners() {
   unbindListeners();
   const epoch = listenerEpoch;
   const results = await Promise.allSettled([
-    listen("sessions-updated", () => {
+    platform.onEvent("sessions-updated", () => {
       void useChatStore.getState().refreshSessions();
     }),
-    listen<{ error?: string | null }>("connector-changed", (event) => {
-      if (event.payload?.error) useConnectorsStore.getState().setError(event.payload.error);
+    platform.onEvent("connector-changed", (payload) => {
+      if (payload?.error) useConnectorsStore.getState().setError(payload.error);
       void useConnectorsStore.getState().refresh();
     }),
-    listen<{ error?: string | null }>("github-changed", (event) => {
-      void useGithubStore.getState().finishConnect(event.payload?.error);
+    platform.onEvent("github-changed", (payload) => {
+      void useGithubStore.getState().finishConnect(payload?.error);
     }),
   ]);
   const fns = results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));

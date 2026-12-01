@@ -5,6 +5,7 @@ import { useAuthStore } from "../../lib/auth";
 import { useConnectorsStore } from "../../lib/connectors";
 import type { SessionSummary } from "../../lib/generated";
 import { useGithubStore } from "../../lib/github";
+import { IS_WEB } from "../../lib/platform";
 import { useChatStore } from "../../lib/store";
 import { formatUsd } from "../../lib/utils";
 import { useWorkspaceStore, workspaceMode, type WorkspaceMeta } from "../../lib/workspace";
@@ -198,7 +199,7 @@ function Projects() {
           side="right"
           size="sm"
           disabled={locked}
-          onClick={() => openProjectDialog(true, "mode")}
+          onClick={() => openProjectDialog(true, IS_WEB ? "cloud" : "mode")}
         >
           <LuPlus />
         </IconButton>

@@ -1,6 +1,7 @@
 import { BsGithub } from "react-icons/bs";
 import { LuFolderOpen, LuX } from "react-icons/lu";
 import { useAuthStore } from "../../lib/auth";
+import { IS_WEB } from "../../lib/platform";
 import { useWorkspaceStore } from "../../lib/workspace";
 import { IconButton } from "../ui/Button";
 import { useNewProjectDialog } from "../projects/NewProjectDialog";
@@ -19,11 +20,13 @@ export function ProjectPicker() {
       subtitle="Pick where you want to work. You can add more projects from the sidebar later."
     >
       <div className="choices" aria-busy={busy}>
-        <button type="button" className="card" disabled={busy} onClick={() => openProjectDialog(true, "local")}>
-          <LuFolderOpen />
-          <strong>Local folder</strong>
-          <span className="card-text">Open or create a folder on this computer</span>
-        </button>
+        {!IS_WEB && (
+          <button type="button" className="card" disabled={busy} onClick={() => openProjectDialog(true, "local")}>
+            <LuFolderOpen />
+            <strong>Local folder</strong>
+            <span className="card-text">Open or create a folder on this computer</span>
+          </button>
+        )}
         <button type="button" className="card" disabled={busy} onClick={() => openProjectDialog(true, "cloud")}>
           <BsGithub />
           <strong>GitHub repository</strong>

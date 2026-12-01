@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { LuPanelLeftClose, LuPanelLeftOpen, LuPanelRightClose, LuPanelRightOpen } from "react-icons/lu";
 import { VscChromeClose, VscChromeMaximize, VscChromeMinimize, VscChromeRestore } from "react-icons/vsc";
 import { useArtifactsStore } from "../../lib/artifacts";
+import { IS_WEB, platform } from "../../lib/platform";
 import { IS_MAC, IS_WIN } from "../../lib/utils";
 import { useWorkspaceStore } from "../../lib/workspace";
 import { IconButton } from "../ui/Button";
@@ -12,35 +12,36 @@ import { UpdateBadge } from "./UpdateBadge";
 
 function WindowControls() {
   const [maximized, setMaximized] = useState(false);
+  const controls = platform.getWindowControls();
 
   useEffect(() => {
-    const win = getCurrentWindow();
+    if (!controls) return;
     let disposed = false;
     let unlisten: (() => void) | undefined;
-    const sync = () => void win.isMaximized().then((value) => !disposed && setMaximized(value));
+    const sync = () => void controls.isMaximized().then((value) => !disposed && setMaximized(value));
     sync();
-    void win.onResized(sync).then((fn) => (disposed ? fn() : (unlisten = fn)));
+    void controls.onResized(sync).then((fn) => (disposed ? fn() : (unlisten = fn)));
     return () => {
       disposed = true;
       unlisten?.();
     };
-  }, []);
+  }, [controls]);
 
-  const win = getCurrentWindow();
+  if (!controls) return null;
   return (
     <div className="winctl">
-      <button type="button" className="winctl-btn" aria-label="Minimize" onClick={() => void win.minimize()}>
+      <button type="button" className="winctl-btn" aria-label="Minimize" onClick={() => void controls.minimize()}>
         <VscChromeMinimize />
       </button>
       <button
         type="button"
         className="winctl-btn"
         aria-label={maximized ? "Restore" : "Maximize"}
-        onClick={() => void win.toggleMaximize()}
+        onClick={() => void controls.toggleMaximize()}
       >
         {maximized ? <VscChromeRestore /> : <VscChromeMaximize />}
       </button>
-      <button type="button" className="winctl-btn" data-kind="close" aria-label="Close" onClick={() => void win.close()}>
+      <button type="button" className="winctl-btn" data-kind="close" aria-label="Close" onClick={() => void controls.close()}>
         <VscChromeClose />
       </button>
     </div>
@@ -70,7 +71,7 @@ function PanelToggle() {
   return (
     <IconButton
       label={panelOpen ? "Hide panel" : "Show panel"}
-      tip={panelOpen ? "Hide panel" : "Files, browser and terminal"}
+      tip={panelOpen ? "Hide panel" : IS_WEB ? "Files and terminal" : "Files, browser and terminal"}
       onClick={() => setPanelOpen(!panelOpen)}
     >
       {panelOpen ? <LuPanelRightClose /> : <LuPanelRightOpen />}
@@ -83,16 +84,16 @@ export function TitleBar({ shell = false }: { shell?: boolean }) {
     <header className="titlebar" data-tauri-drag-region>
       <div className="titlebar-side" data-tauri-drag-region>
         <TrafficSpacer />
-        {!IS_MAC && <img src="/icon.png" alt="" className="titlebar-icon" data-tauri-drag-region />}
+        {(IS_WEB || !IS_MAC) && <img src="/icon.png" alt="" className="titlebar-icon" data-tauri-drag-region />}
         {shell && <SidebarToggle />}
       </div>
       <div className="titlebar-center" data-tauri-drag-region>
         {shell && <Title />}
       </div>
       <div className="titlebar-side titlebar-end" data-tauri-drag-region>
-        {shell && <UpdateBadge />}
+        {shell && !IS_WEB && <UpdateBadge />}
         {shell && <PanelToggle />}
-        {IS_WIN && <WindowControls />}
+        {!IS_WEB && IS_WIN && <WindowControls />}
       </div>
     </header>
   );

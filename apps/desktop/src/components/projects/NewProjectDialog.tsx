@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { open as pickDirDialog } from "@tauri-apps/plugin-dialog";
 import { BsGithub } from "react-icons/bs";
 import { useDebouncedCallback } from "use-debounce";
 import { create } from "zustand";
@@ -7,6 +6,7 @@ import { LuFolder, LuFolderOpen, LuFolderPlus, LuGlobe, LuLock, LuPlus } from "r
 import { errorMessage, listGithubRepos } from "../../lib/api";
 import type { GithubRepoDto } from "../../lib/generated";
 import { useGithubStore } from "../../lib/github";
+import { IS_WEB, platform } from "../../lib/platform";
 import { useWorkspaceStore } from "../../lib/workspace";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
@@ -128,8 +128,8 @@ function LocalView({ onDone }: { onDone: () => void }) {
   const [localError, setLocalError] = useState<string | null>(null);
 
   const chooseParent = async () => {
-    const selected = await pickDirDialog({ directory: true, multiple: false });
-    if (typeof selected === "string") {
+    const selected = await platform.pickDirectory();
+    if (selected) {
       setParentDir(selected);
       setLocalError(null);
     }
@@ -488,7 +488,8 @@ function CloudView({ onDone }: { onDone: () => void }) {
 
 export function NewProjectDialog() {
   const open = useNewProjectDialog((s) => s.open);
-  const mode = useNewProjectDialog((s) => s.mode);
+  const rawMode = useNewProjectDialog((s) => s.mode);
+  const mode: ProjectDialogMode = IS_WEB ? "cloud" : rawMode;
   const setOpen = useNewProjectDialog((s) => s.setOpen);
   const refreshAccounts = useGithubStore((s) => s.refresh);
   const dismissWorkspaceError = useWorkspaceStore((s) => s.dismissError);
@@ -509,7 +510,7 @@ export function NewProjectDialog() {
 
   return (
     <Dialog open={open} onOpenChange={(next) => setOpen(next)} title={title}>
-      {mode !== "mode" && (
+      {!IS_WEB && mode !== "mode" && (
         <div className="dialog-bar">
           <div className="segmented">
             <button

@@ -379,7 +379,10 @@ pub async fn accounts(
 }
 
 fn callback_url_for_platform(base: &str, platform: Option<&str>) -> String {
-    let Some(plat) = platform.map(str::trim).filter(|p| p.eq_ignore_ascii_case("mobile")) else {
+    let Some(plat) = platform
+        .map(str::trim)
+        .filter(|p| p.eq_ignore_ascii_case("mobile") || p.eq_ignore_ascii_case("web"))
+    else {
         return base.to_string();
     };
     match reqwest::Url::parse(base) {

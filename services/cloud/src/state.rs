@@ -43,6 +43,7 @@ pub struct ServerState {
     pub vertex_pool: VertexTokenPool,
     pub sandbox_manager: SandboxManager,
     pub active_runs: Arc<DashMap<String, Arc<LiveRun>>>,
+    pub terminal_tickets: Cache<String, String>,
     pub user_events: UserEventHub,
     pub draining: Arc<AtomicBool>,
     pub shutdown: CancellationToken,
@@ -116,6 +117,10 @@ impl ServerState {
             vertex_pool,
             sandbox_manager,
             active_runs: Arc::new(DashMap::new()),
+            terminal_tickets: Cache::builder()
+                .time_to_live(Duration::from_secs(30))
+                .max_capacity(4096)
+                .build(),
             user_events: UserEventHub::new(),
             draining: Arc::new(AtomicBool::new(false)),
             shutdown,

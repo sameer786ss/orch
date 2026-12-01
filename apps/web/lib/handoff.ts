@@ -1,5 +1,5 @@
 export type HandoffKind = 'signin' | 'connector' | 'github'
-export type HandoffPlatform = 'desktop' | 'mobile'
+export type HandoffPlatform = 'desktop' | 'mobile' | 'web'
 
 export type HandoffState =
   | { status: 'working' }
@@ -9,11 +9,13 @@ export type HandoffState =
 const CONNECTOR_TARGET = 'orch://oauth/composio'
 const GITHUB_TARGET = 'orch://oauth/github'
 const SIGNIN_TARGET = 'orch://auth-callback'
+const WEB_APP_URL = 'https://code.orch.live'
 
 export function resolveHandoffPlatform(search: string, userAgent?: string): HandoffPlatform {
   const normalizedSearch = search.startsWith('?') ? search : search ? `?${search}` : ''
   const params = new URLSearchParams(normalizedSearch)
   const rawPlatform = params.get('platform')?.trim().toLowerCase()
+  if (rawPlatform === 'web') return 'web'
   if (rawPlatform === 'mobile') return 'mobile'
   if (rawPlatform === 'desktop') return 'desktop'
   if (userAgent && /android|iphone|ipad|ipod|mobile/i.test(userAgent)) {
@@ -22,7 +24,11 @@ export function resolveHandoffPlatform(search: string, userAgent?: string): Hand
   return 'desktop'
 }
 
-export function resolveHandoff(kind: HandoffKind, search: string): HandoffState {
+export function resolveHandoff(
+  kind: HandoffKind,
+  search: string,
+  platform: HandoffPlatform = 'desktop',
+): HandoffState {
   const normalizedSearch = search.startsWith('?') ? search : search ? `?${search}` : ''
   const params = new URLSearchParams(normalizedSearch)
 
@@ -40,6 +46,21 @@ export function resolveHandoff(kind: HandoffKind, search: string): HandoffState 
     const message = params.get('message')?.trim()
     if (login) query.set('login', login)
     if (message) query.set('message', message)
+
+    if (platform === 'web') {
+      const webQuery = new URLSearchParams(query)
+      webQuery.set('oauth', 'github')
+      const target = `${WEB_APP_URL}/?${webQuery.toString()}`
+      if (status === 'success') {
+        return { status: 'done', target }
+      }
+      return {
+        status: 'error',
+        message: message || 'GitHub connection was not completed. Start it again from Orch.',
+        target,
+      }
+    }
+
     if (status === 'success') {
       return { status: 'done', target: `${GITHUB_TARGET}?${query.toString()}` }
     }
@@ -57,10 +78,22 @@ export function resolveHandoff(kind: HandoffKind, search: string): HandoffState 
       params.get('connectedAccountId')?.trim() || params.get('connected_account_id')?.trim()
 
     if (rawStatus === 'success' || rawStatus === 'active' || (!rawStatus && !rawError && connectedId)) {
+      if (platform === 'web') {
+        return { status: 'done', target: `${WEB_APP_URL}/?oauth=connector&status=success` }
+      }
       return { status: 'done', target: `${CONNECTOR_TARGET}?status=success` }
     }
 
     if (rawStatus === 'failed' || rawStatus === 'error' || rawError) {
+      if (platform === 'web') {
+        const webQuery = new URLSearchParams({ oauth: 'connector', status: 'failed' })
+        if (rawError) webQuery.set('message', rawError)
+        return {
+          status: 'error',
+          message: rawError || 'The workspace connector authorization was not completed. Start it again from Orch.',
+          target: `${WEB_APP_URL}/?${webQuery.toString()}`,
+        }
+      }
       return {
         status: 'error',
         message: rawError || 'The workspace connector authorization was not completed. Start it again from Orch.',

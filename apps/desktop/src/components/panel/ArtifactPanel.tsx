@@ -1,6 +1,7 @@
 import { lazy, Suspense, useRef } from "react";
 import { LuFolderTree, LuMaximize2, LuMinimize2, LuPlus, LuTerminal, LuX } from "react-icons/lu";
 import { activeTabId, useArtifactsStore, type ArtifactTab } from "../../lib/artifacts";
+import { IS_WEB } from "../../lib/platform";
 import { getBasename } from "../../lib/utils";
 import { ChromeIcon, FileIcon } from "../common/FileIcon";
 import { Button, IconButton } from "../ui/Button";
@@ -92,10 +93,12 @@ function Tabs() {
           </MenuTrigger>
         </Tooltip>
         <MenuContent align="start">
-          <MenuItem onSelect={() => openBrowser()}>
-            <ChromeIcon />
-            <span className="row-label">Browser</span>
-          </MenuItem>
+          {!IS_WEB && (
+            <MenuItem onSelect={() => openBrowser()}>
+              <ChromeIcon />
+              <span className="row-label">Browser</span>
+            </MenuItem>
+          )}
           <MenuItem onSelect={openTerminal}>
             <LuTerminal />
             <span className="row-label">Terminal</span>
@@ -130,7 +133,7 @@ function TabBody({ tab, active }: { tab: ArtifactTab; active: boolean }) {
     <div className="panel-tab" hidden={!active}>
       {tab.kind === "terminal" ? (
         <TerminalView id={tab.id} />
-      ) : tab.kind === "browser" ? (
+      ) : tab.kind === "browser" && !IS_WEB ? (
         <BrowserView initialUrl={tab.url} active={active} />
       ) : (
         tab.path && (
@@ -154,10 +157,12 @@ function Launcher() {
           <LuFolderTree />
           Files
         </button>
-        <button type="button" className="card" data-center="" onClick={() => openBrowser()}>
-          <ChromeIcon />
-          Browser
-        </button>
+        {!IS_WEB && (
+          <button type="button" className="card" data-center="" onClick={() => openBrowser()}>
+            <ChromeIcon />
+            Browser
+          </button>
+        )}
         <button type="button" className="card" data-center="" onClick={openTerminal}>
           <LuTerminal />
           Terminal

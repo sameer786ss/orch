@@ -43,13 +43,11 @@ fn token_cache_key(token: &str) -> [u8; 32] {
     key
 }
 
-pub async fn require_user(
-    State(state): State<ServerState>,
-    mut request: Request,
-    next: Next,
-) -> ApiResult<Response> {
-    let token = request
-        .headers()
+pub async fn verify_headers(
+    state: &ServerState,
+    headers: &axum::http::HeaderMap,
+) -> ApiResult<VerifiedUser> {
+    let token = headers
         .get(AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "))
@@ -57,7 +55,15 @@ pub async fn require_user(
         .filter(|token| !token.is_empty())
         .map(str::to_string)
         .ok_or_else(ApiError::unauthorized)?;
-    let user = verify(&state, &token).await?;
+    verify(state, &token).await
+}
+
+pub async fn require_user(
+    State(state): State<ServerState>,
+    mut request: Request,
+    next: Next,
+) -> ApiResult<Response> {
+    let user = verify_headers(&state, request.headers()).await?;
     request.extensions_mut().insert(user);
     Ok(next.run(request).await)
 }

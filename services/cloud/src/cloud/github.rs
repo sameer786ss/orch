@@ -121,7 +121,8 @@ fn validate_platform(platform: &str) -> ApiResult<&'static str> {
     match platform.trim().to_ascii_lowercase().as_str() {
         "desktop" => Ok("desktop"),
         "mobile" => Ok("mobile"),
-        _ => Err(ApiError::bad_request("platform must be desktop or mobile")),
+        "web" => Ok("web"),
+        _ => Err(ApiError::bad_request("platform must be desktop, mobile, or web")),
     }
 }
 

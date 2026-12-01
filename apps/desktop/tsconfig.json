@@ -12,6 +12,9 @@
     "isolatedModules": true,
     "noEmit": true,
     "jsx": "react-jsx",
+    "paths": {
+      "@orch/platform-impl": ["./src/lib/platform/tauri.ts"]
+    },
 
     "strict": true,
     "noUnusedLocals": true,

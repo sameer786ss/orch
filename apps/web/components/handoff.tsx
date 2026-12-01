@@ -25,8 +25,14 @@ import {
 } from '@/lib/handoff'
 
 function getCopy(kind: HandoffKind, platform: HandoffPlatform) {
-  const appName = platform === 'mobile' ? 'Orch Mobile' : 'Orch Desktop'
-  const appHref = platform === 'mobile' ? '/mobile' : '/orch-code'
+  const appName =
+    platform === 'mobile' ? 'Orch Mobile' : platform === 'web' ? 'Orch Web' : 'Orch Desktop'
+  const appHref =
+    platform === 'mobile'
+      ? '/mobile'
+      : platform === 'web'
+        ? 'https://code.orch.live'
+        : '/orch-code'
 
   if (kind === 'github') {
     return {
@@ -117,12 +123,16 @@ export function Handoff({ kind }: { kind: HandoffKind }) {
         : resolveHandoffPlatform(search, typeof navigator !== 'undefined' ? navigator.userAgent : undefined)
     setPlatform(detectedPlatform)
 
-    const next = resolveHandoff(kind, search)
+    const next = resolveHandoff(kind, search, detectedPlatform)
     if (search) {
       window.history.replaceState(null, '', window.location.pathname)
     }
     if ('target' in next && next.target) {
-      window.location.href = next.target
+      if (detectedPlatform === 'web') {
+        window.location.replace(next.target)
+      } else {
+        window.location.href = next.target
+      }
     }
     setState(next)
   }, [kind])
@@ -185,9 +195,15 @@ export function Handoff({ kind }: { kind: HandoffKind }) {
                 <ArrowRight className="size-4" />
               </Button>
             )}
-            <Button variant="outline" nativeButton={false} render={<Link href={copy.appHref} />}>
-              {copy.appName} Downloads
-            </Button>
+            {platform === 'web' ? (
+              <Button variant="outline" nativeButton={false} render={<a href={copy.appHref} />}>
+                Launch Orch Web
+              </Button>
+            ) : (
+              <Button variant="outline" nativeButton={false} render={<Link href={copy.appHref} />}>
+                {copy.appName} Downloads
+              </Button>
+            )}
             <Button variant="ghost" nativeButton={false} render={<Link href="/" />}>
               Orch Home
             </Button>

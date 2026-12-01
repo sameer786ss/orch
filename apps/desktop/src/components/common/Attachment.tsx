@@ -1,7 +1,7 @@
 import { memo } from "react";
-import { convertFileSrc } from "@tauri-apps/api/core";
 import { LuX } from "react-icons/lu";
-import { orchMediaBlobUrl, useWorkspaceImageUrl } from "../../lib/images";
+import { useBlobImageUrl, useWorkspaceImageUrl } from "../../lib/images";
+import { platform } from "../../lib/platform";
 import { FileIcon } from "./FileIcon";
 
 interface AttachmentProps {
@@ -9,12 +9,13 @@ interface AttachmentProps {
   isImage: boolean;
   path?: string;
   blobId?: string;
+  previewUrl?: string;
   onOpen?: () => void;
   onRemove?: () => void;
 }
 
 function isLocalAbsolutePath(path?: string): path is string {
-  return Boolean(path && !path.startsWith("cloud://") && /^([a-zA-Z]:[\\/]|\/)/.test(path));
+  return Boolean(path && !path.startsWith("cloud://") && !path.startsWith("web:") && /^([a-zA-Z]:[\\/]|\/)/.test(path));
 }
 
 export const Attachment = memo(function Attachment({
@@ -22,18 +23,22 @@ export const Attachment = memo(function Attachment({
   isImage,
   path,
   blobId,
+  previewUrl,
   onOpen,
   onRemove,
 }: AttachmentProps) {
-  const blobSrc = isImage && blobId ? orchMediaBlobUrl(blobId) : null;
-  const localAssetSrc = isImage && !blobSrc && isLocalAbsolutePath(path) ? convertFileSrc(path) : null;
-  const workspaceSrc = useWorkspaceImageUrl(isImage && !blobSrc && !localAssetSrc ? path : null);
-  const src = blobSrc ?? localAssetSrc ?? workspaceSrc;
+  const blobSrc = useBlobImageUrl(isImage && blobId ? blobId : null);
+  const localAssetSrc =
+    isImage && !blobSrc && !previewUrl && isLocalAbsolutePath(path) ? platform.localFileUrl(path) : null;
+  const workspaceSrc = useWorkspaceImageUrl(
+    isImage && !blobSrc && !previewUrl && !localAssetSrc && path && !path.startsWith("web:") ? path : null
+  );
+  const src = previewUrl ?? blobSrc ?? localAssetSrc ?? workspaceSrc;
 
   return (
     <div
       className="attach"
-      title={path ?? name}
+      title={path && !path.startsWith("web:") ? path : name}
       role={onOpen ? "button" : undefined}
       tabIndex={onOpen ? 0 : undefined}
       onClick={onOpen}

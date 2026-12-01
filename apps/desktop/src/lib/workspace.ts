@@ -1,8 +1,8 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
-import { open } from "@tauri-apps/plugin-dialog";
 import { getBasename } from "./utils";
 import { clearImageCache } from "./images";
+import { IS_WEB, platform } from "./platform";
 import {
   getUserPref,
   setUserPref,
@@ -119,10 +119,12 @@ function parseLocalList(raw: string | null): LocalWorkspaceMeta[] {
 }
 
 async function loadLocal(): Promise<LocalWorkspaceMeta[]> {
+  if (IS_WEB) return [];
   return parseLocalList(await getUserPref(PREF_LOCAL_WORKSPACES, true));
 }
 
 async function saveLocal(list: WorkspaceMeta[]): Promise<void> {
+  if (IS_WEB) return;
   const localOnly = list.filter((w): w is LocalWorkspaceMeta => w.kind === "computer");
   await setUserPref(PREF_LOCAL_WORKSPACES, JSON.stringify(localOnly), true);
 }
@@ -261,9 +263,10 @@ export const useWorkspaceStore = create(
       },
 
       pickAndOpen: async () => {
+        if (IS_WEB) return false;
         const result = await exclusive(async () => {
-          const selected = await open({ directory: true, multiple: false });
-          if (typeof selected !== "string") return false;
+          const selected = await platform.pickDirectory();
+          if (!selected) return false;
           const canonical = await setWorkspace(selected);
           const name = getBasename(canonical) || canonical;
           const existing = get().all.find((w) => w.path === canonical);
@@ -281,6 +284,7 @@ export const useWorkspaceStore = create(
       },
 
       createLocalFolder: async (parentDir, folderName, initGit) => {
+        if (IS_WEB) return false;
         const result = await exclusive(async () => {
           const canonical = await createLocalWorkspace(parentDir, folderName, initGit);
           const meta: LocalWorkspaceMeta = {

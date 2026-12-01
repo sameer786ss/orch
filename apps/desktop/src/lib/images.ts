@@ -1,4 +1,5 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { platform } from "./platform";
 
 let cacheEpoch = 0;
 const listeners = new Set<() => void>();
@@ -14,26 +15,55 @@ function getEpoch(): number {
 
 export function clearImageCache(): void {
   cacheEpoch += 1;
+  platform.clearMediaCache();
   for (const fn of listeners) fn();
 }
 
-function orchMediaOrigin(): string {
-  if (typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent)) {
-    return "http://orch-media.localhost";
-  }
-  return "orch-media://localhost";
-}
+export function useBlobImageUrl(blobId: string | null | undefined): string | null {
+  const sync = blobId ? platform.syncBlobImageUrl(blobId) : null;
+  const [asyncUrl, setAsyncUrl] = useState<string | null>(sync);
 
-export function orchMediaBlobUrl(blobId: string): string {
-  return `${orchMediaOrigin()}/blob/${encodeURIComponent(blobId)}`;
+  useEffect(() => {
+    if (!blobId) {
+      setAsyncUrl(null);
+      return;
+    }
+    const immediate = platform.syncBlobImageUrl(blobId);
+    setAsyncUrl(immediate);
+    if (immediate || !platform.isWeb) return;
+    let cancelled = false;
+    void platform.resolveBlobImageUrl(blobId).then((url) => {
+      if (!cancelled) setAsyncUrl(url);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [blobId]);
+
+  return sync ?? asyncUrl;
 }
 
 export function useWorkspaceImageUrl(path: string | null | undefined, version = 0): string | null {
   const epoch = useSyncExternalStore(subscribe, getEpoch, getEpoch);
-  if (!path) return null;
-  const params = new URLSearchParams({ path });
-  if (version > 0 || epoch > 0) {
-    params.set("v", `${epoch}-${version}`);
-  }
-  return `${orchMediaOrigin()}/file?${params.toString()}`;
+  const sync = path ? platform.syncWorkspaceImageUrl(path, version, epoch) : null;
+  const [asyncUrl, setAsyncUrl] = useState<string | null>(sync);
+
+  useEffect(() => {
+    if (!path) {
+      setAsyncUrl(null);
+      return;
+    }
+    const immediate = platform.syncWorkspaceImageUrl(path, version, epoch);
+    setAsyncUrl(immediate);
+    if (immediate || !platform.isWeb) return;
+    let cancelled = false;
+    void platform.resolveWorkspaceImageUrl(path, version, epoch).then((url) => {
+      if (!cancelled) setAsyncUrl(url);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [path, version, epoch]);
+
+  return sync ?? asyncUrl;
 }

@@ -1,9 +1,8 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import * as api from "./api";
 import type { UserDisplay } from "./generated";
+import { platform } from "./platform";
 import { useArtifactsStore } from "./artifacts";
 import { useChatStore } from "./store";
 import { useConnectorsStore } from "./connectors";
@@ -30,11 +29,6 @@ interface AuthActions {
 }
 
 type AuthStore = AuthState & AuthActions;
-
-interface AuthChangedPayload {
-  user: UserDisplay | null;
-  error: string | null;
-}
 
 function clearWorkspaceState() {
   useChatStore.getState().reset();
@@ -64,8 +58,8 @@ export const useAuthStore = create(
   immer<AuthStore>((set, get) => {
     let initializing = false;
     let signInTimeoutId: ReturnType<typeof setTimeout> | null = null;
-    let unlistenAuthChanged: UnlistenFn | null = null;
-    let unlistenAuthError: UnlistenFn | null = null;
+    let unlistenAuthChanged: (() => void) | null = null;
+    let unlistenAuthError: (() => void) | null = null;
     let authChangeVersion = 0;
 
     const cancelTimeout = () => {
@@ -89,10 +83,10 @@ export const useAuthStore = create(
 
         try {
           if (!unlistenAuthChanged) {
-            unlistenAuthChanged = await listen<AuthChangedPayload>("auth-changed", (event) => {
+            unlistenAuthChanged = await platform.onEvent("auth-changed", (payload) => {
               authChangeVersion += 1;
               cancelTimeout();
-              const { user, error } = event.payload;
+              const { user, error } = payload;
               if (user) {
                 clearWorkspaceState();
                 set((s) => {
@@ -110,11 +104,11 @@ export const useAuthStore = create(
           }
 
           if (!unlistenAuthError) {
-            unlistenAuthError = await listen<{ error: string }>("auth-error", (event) => {
+            unlistenAuthError = await platform.onEvent("auth-error", (payload) => {
               cancelTimeout();
               set((s) => {
                 s.signingIn = false;
-                s.error = event.payload.error;
+                s.error = payload.error;
               });
             });
           }
@@ -165,8 +159,7 @@ export const useAuthStore = create(
           s.error = null;
         });
         try {
-          const url = await api.getOAuthUrl();
-          await openUrl(url);
+          await api.signInWithGoogle();
         } catch (e) {
           cancelTimeout();
           set((s) => {

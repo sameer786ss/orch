@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { ChevronDown, Menu } from 'lucide-react'
+import { ArrowUpRight, ChevronDown, Menu } from 'lucide-react'
 import { BrandLogo } from '@/components/brand-logo'
 import { AndroidIcon, AppleIcon, WindowsIcon } from '@/components/icons'
 import { ModeToggle } from '@/components/mode-toggle'
@@ -65,6 +65,16 @@ export function SiteHeader() {
 
         <div className="flex items-center gap-2">
           <ModeToggle />
+
+          <Button
+            variant="outline"
+            className="hidden sm:inline-flex"
+            nativeButton={false}
+            render={<a href={DOWNLOAD_LINKS.cloudWeb} />}
+          >
+            <span>Open Web</span>
+            <ArrowUpRight className="size-4" />
+          </Button>
 
           <DropdownMenu>
             <DropdownMenuTrigger render={<Button className="hidden sm:inline-flex" />}>
@@ -139,7 +149,11 @@ export function SiteHeader() {
               </nav>
               <Separator />
               <div className="flex flex-col gap-2 px-4">
-                <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Downloads</p>
+                <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Web &amp; Downloads</p>
+                <Button variant="outline" nativeButton={false} render={<a href={DOWNLOAD_LINKS.cloudWeb} />}>
+                  <span>Open Orch Web</span>
+                  <ArrowUpRight className="size-4" />
+                </Button>
                 <Button nativeButton={false} render={<a href={DOWNLOAD_LINKS.macArm64} />}>
                   <AppleIcon />
                   <span>macOS (Apple Silicon)</span>

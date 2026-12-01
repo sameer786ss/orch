@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { LuX } from "react-icons/lu";
-import { disconnectConnector, errorMessage, getConnectorAuthUrl } from "../../lib/api";
+import { connectConnector, disconnectConnector, errorMessage } from "../../lib/api";
 import { useConnectorsStore } from "../../lib/connectors";
 import type { ConnectorDto } from "../../lib/generated";
 import { ConnectorIcon } from "../common/ConnectorIcon";
@@ -102,7 +101,7 @@ export function Integrations() {
       setPending({ id, kind: "connect" });
       setError(null);
       try {
-        await openUrl(await getConnectorAuthUrl(id));
+        await connectConnector(id);
       } catch (e) {
         setError(errorMessage(e));
         setPending(null);

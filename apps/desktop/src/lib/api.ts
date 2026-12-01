@@ -1,4 +1,3 @@
-import { invoke, Channel } from "@tauri-apps/api/core";
 import type {
   BootstrapResponse,
   BudgetDto,
@@ -6,7 +5,6 @@ import type {
   CloudFileContent,
   CloudProjectDto,
   ConnectorDto,
-  DesktopAttachmentInput,
   DictationEvent,
   FileEntry,
   GithubAccountDto,
@@ -16,39 +14,41 @@ import type {
   TerminalEvent,
   UserDisplay,
 } from "./generated";
+import { platform, type PlatformAttachmentInput } from "./platform";
 
+export type { PlatformAttachmentInput };
 export type HistoryAction = "back" | "forward" | "reload" | "stop";
 
 export function getAuthUser(): Promise<UserDisplay | null> {
-  return invoke("get_auth_user");
+  return platform.getAuthUser();
 }
 
-export function getOAuthUrl(redirectTo?: string): Promise<string> {
-  return invoke("get_oauth_url", redirectTo ? { redirectTo } : {});
+export function signInWithGoogle(): Promise<void> {
+  return platform.signInWithGoogle();
 }
 
 export function signOutAuth(): Promise<void> {
-  return invoke("sign_out_auth");
+  return platform.signOutAuth();
 }
 
 export function setWorkspace(path: string): Promise<string> {
-  return invoke("set_workspace", { path });
+  return platform.setWorkspace(path);
 }
 
 export function createLocalWorkspace(parentDir: string, folderName: string, initGit: boolean): Promise<string> {
-  return invoke("create_local_workspace", { parentDir, folderName, initGit });
+  return platform.createLocalWorkspace(parentDir, folderName, initGit);
 }
 
 export function activateCloudProject(project: CloudProjectDto): Promise<void> {
-  return invoke("activate_cloud_project", { project });
+  return platform.activateCloudProject(project);
 }
 
 export function listCloudProjects(): Promise<CloudProjectDto[]> {
-  return invoke("list_cloud_projects");
+  return platform.listCloudProjects();
 }
 
 export function openCloudProject(repoUrl: string): Promise<CloudProjectDto> {
-  return invoke("open_cloud_project", { repoUrl });
+  return platform.openCloudProject(repoUrl);
 }
 
 export function createCloudProject(
@@ -56,15 +56,15 @@ export function createCloudProject(
   description: string | null,
   privateRepo: boolean
 ): Promise<CloudProjectDto> {
-  return invoke("create_cloud_project", { name, description, private: privateRepo });
+  return platform.createCloudProject(name, description, privateRepo);
 }
 
 export function deleteCloudProject(projectId: string, workspaceUri: string): Promise<void> {
-  return invoke("delete_cloud_project", { projectId, workspaceUri });
+  return platform.deleteCloudProject(projectId, workspaceUri);
 }
 
 export function deleteLocalWorkspace(workspacePath: string): Promise<void> {
-  return invoke("delete_local_workspace", { workspacePath });
+  return platform.deleteLocalWorkspace(workspacePath);
 }
 
 export function listSessionsForWorkspace(
@@ -72,102 +72,85 @@ export function listSessionsForWorkspace(
   limit = 50,
   cursor?: string | null
 ): Promise<SessionPageResponse> {
-  return invoke("list_sessions_for_workspace", {
-    workspacePath,
-    limit,
-    cursor: cursor ?? null,
-  });
+  return platform.listSessionsForWorkspace(workspacePath, limit, cursor);
 }
 
 export function getBootstrap(): Promise<BootstrapResponse> {
-  return invoke("get_bootstrap");
+  return platform.getBootstrap();
 }
 
 export function getBudget(): Promise<BudgetDto> {
-  return invoke("get_budget");
+  return platform.getBudget();
 }
 
 export function resetSession(): Promise<SessionPatch> {
-  return invoke("reset_session");
+  return platform.resetSession();
 }
 
 export function loadSession(sessionId: string, limit = 50): Promise<SessionPatch> {
-  return invoke("load_session", { sessionId, limit });
+  return platform.loadSession(sessionId, limit);
 }
 
 export function loadEarlierSession(sessionId: string, limit = 50): Promise<SessionPatch> {
-  return invoke("load_earlier_session", { sessionId, limit });
+  return platform.loadEarlierSession(sessionId, limit);
 }
 
 export function clearSession(sessionId: string): Promise<void> {
-  return invoke("clear_session", { sessionId });
+  return platform.clearSession(sessionId);
 }
 
 export function getUserPref(key: string, scoped = false): Promise<string | null> {
-  return invoke("get_user_pref", { key, scoped });
+  return platform.getUserPref(key, scoped);
 }
 
 export function setUserPref(key: string, value: string, scoped = false): Promise<void> {
-  return invoke("set_user_pref", { key, value, scoped });
+  return platform.setUserPref(key, value, scoped);
 }
 
 export function startChat(
   sessionId: string,
   model: string,
   prompt: string,
-  attachments: DesktopAttachmentInput[],
+  attachments: PlatformAttachmentInput[],
   thinkingEffort: string,
   onEvent: (patch: SessionPatch) => void
 ): Promise<void> {
-  const channel = new Channel<SessionPatch>();
-  channel.onmessage = onEvent;
-  return invoke("start_chat", {
-    sessionId,
-    model,
-    prompt,
-    attachments,
-    thinkingEffort,
-    onEvent: channel,
-  });
+  return platform.startChat(sessionId, model, prompt, attachments, thinkingEffort, onEvent);
 }
 
 export function streamCloudSession(
   sessionId: string,
   onEvent: (patch: SessionPatch) => void
 ): Promise<void> {
-  const channel = new Channel<SessionPatch>();
-  channel.onmessage = onEvent;
-  return invoke("stream_cloud_session", { sessionId, onEvent: channel });
+  return platform.streamCloudSession(sessionId, onEvent);
 }
 
 export function cancelChat(sessionId: string): Promise<void> {
-  return invoke("cancel_chat", { sessionId });
+  return platform.cancelChat(sessionId);
 }
 
 export function listWorkspaceFiles(query: string, limit = 100): Promise<FileEntry[]> {
-  return invoke("list_workspace_files", { query, limit });
+  return platform.listWorkspaceFiles(query, limit);
 }
 
 export function listWorkspaceDir(path = ""): Promise<CloudDirListing> {
-  return invoke("list_workspace_dir", { path });
+  return platform.listWorkspaceDir(path);
 }
 
 export function readTextFile(path: string): Promise<CloudFileContent> {
-  return invoke("read_text_file", { path });
+  return platform.readTextFile(path);
 }
 
 export function readBinaryFile(path: string): Promise<ArrayBuffer> {
-  return invoke<ArrayBuffer>("read_binary_file", { path });
+  return platform.readBinaryFile(path);
 }
 
 export function startDictation(onEvent: (evt: DictationEvent) => void): Promise<void> {
-  const channel = new Channel<DictationEvent>();
-  channel.onmessage = onEvent;
-  return invoke("start_dictation", { onEvent: channel });
+  return platform.startDictation(onEvent);
 }
 
 export function stopDictation(): Promise<void> {
-  return invoke("stop_dictation");
+  return platform.stopDictation();
 }
 
 export function terminalOpen(
@@ -176,33 +159,19 @@ export function terminalOpen(
   rows: number,
   onEvent: (evt: TerminalEvent) => void
 ): Promise<void> {
-  const channel = new Channel<TerminalEvent>();
-  channel.onmessage = onEvent;
-  return invoke("terminal_open", { id, cols, rows, onEvent: channel });
+  return platform.terminalOpen(id, cols, rows, onEvent);
 }
 
 export function terminalWrite(id: string, data: string): Promise<void> {
-  return invoke("terminal_write", { id, data });
+  return platform.terminalWrite(id, data);
 }
 
 export function terminalResize(id: string, cols: number, rows: number): Promise<void> {
-  return invoke("terminal_resize", { id, cols, rows });
+  return platform.terminalResize(id, cols, rows);
 }
 
 export function terminalClose(id: string): Promise<void> {
-  return invoke("terminal_close", { id });
-}
-
-export function webviewNavigate(label: string, url: string): Promise<void> {
-  return invoke("webview_navigate", { label, url });
-}
-
-export function webviewHistory(label: string, action: HistoryAction): Promise<void> {
-  return invoke("webview_history", { label, action });
-}
-
-export function webviewClose(label: string): Promise<void> {
-  return invoke("webview_close", { label });
+  return platform.terminalClose(id);
 }
 
 export function errorMessage(error: unknown): string {
@@ -228,35 +197,39 @@ export function formatRelativeTime(ts?: number): string {
 }
 
 export function listConnectors(): Promise<ConnectorDto[]> {
-  return invoke("list_connectors");
+  return platform.listConnectors();
 }
 
 export function getGithubAccount(): Promise<GithubAccountDto | null> {
-  return invoke("get_github_account");
+  return platform.getGithubAccount();
 }
 
-export function getGithubConnectUrl(): Promise<string> {
-  return invoke("get_github_connect_url");
+export function connectGithub(): Promise<void> {
+  return platform.connectGithub();
 }
 
 export function disconnectGithubAccount(): Promise<void> {
-  return invoke("disconnect_github_account");
+  return platform.disconnectGithubAccount();
 }
 
 export function listGithubRepos(query: string, cursor?: string | null): Promise<GithubReposPageResponse> {
-  return invoke("list_github_repos", { query, cursor: cursor ?? null });
+  return platform.listGithubRepos(query, cursor);
 }
 
-export function getConnectorAuthUrl(connectorId: string): Promise<string> {
-  return invoke("get_connector_auth_url", { connectorId });
+export function connectConnector(connectorId: string): Promise<void> {
+  return platform.connectConnector(connectorId);
 }
 
 export function disconnectConnector(connectorId: string): Promise<void> {
-  return invoke("disconnect_connector", { connectorId });
+  return platform.disconnectConnector(connectorId);
+}
+
+export function openExternal(url: string): Promise<void> {
+  return platform.openExternal(url);
 }
 
 export type DocumentArtifactKind = "pdf" | "docx" | "xlsx" | "pptx";
 
 export function reportError(message: string, kind?: string): Promise<void> {
-  return invoke("report_error", { message, kind });
+  return platform.reportError(message, kind);
 }

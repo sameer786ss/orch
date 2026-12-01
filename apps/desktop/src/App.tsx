@@ -1,10 +1,10 @@
 import { useEffect, type ErrorInfo, type ReactNode } from "react";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ErrorBoundary, type FallbackProps } from "react-error-boundary";
 import { reportError } from "./lib/api";
 import { useAuthStore } from "./lib/auth";
 import { useChatStore } from "./lib/store";
 import { useCloudEvents } from "./lib/events";
+import { IS_WEB, platform } from "./lib/platform";
 import { useUpdaterStore } from "./lib/updater";
 import { useWorkspaceStore } from "./lib/workspace";
 import { Button } from "./components/ui/Button";
@@ -38,7 +38,7 @@ function Loading() {
 function Fatal({ error, resetErrorBoundary }: FallbackProps) {
   const err = error instanceof Error ? error : new Error(String(error));
   useEffect(() => {
-    void getCurrentWindow().show();
+    void platform.showMainWindow();
   }, []);
 
   return (
@@ -73,13 +73,12 @@ function Root() {
   const workspaceStatus = useWorkspaceStore((s) => s.status);
 
   useEffect(() => {
-    const win = getCurrentWindow();
-    void win.show().then(() => win.setFocus());
+    void platform.showMainWindow();
     void initializeAuth();
   }, [initializeAuth]);
 
   useEffect(() => {
-    if (authStatus !== "loading" && import.meta.env.PROD) void startUpdater();
+    if (!IS_WEB && authStatus !== "loading" && import.meta.env.PROD) void startUpdater();
   }, [authStatus, startUpdater]);
 
   useEffect(() => {

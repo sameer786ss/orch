@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { convertFileSrc } from "@tauri-apps/api/core";
 import { LuCheck, LuCode, LuCopy, LuEye, LuRotateCw } from "react-icons/lu";
 import * as api from "../../lib/api";
+import { platform } from "../../lib/platform";
 import { getBasename, getExt, useCopy } from "../../lib/utils";
 import { useArtifactsStore } from "../../lib/artifacts";
 import { useWorkspaceImageUrl } from "../../lib/images";
@@ -96,7 +96,7 @@ function MediaPreview({ path, kind }: { path: string; kind: "video" | "audio" })
     };
   }, [cloud, path, mime]);
 
-  const src = cloud ? blobSrc : convertFileSrc(resolveLocalPath(root, path));
+  const src = cloud ? blobSrc : platform.localFileUrl(resolveLocalPath(root, path));
 
   return (
     <div className="media-view" data-kind={kind}>

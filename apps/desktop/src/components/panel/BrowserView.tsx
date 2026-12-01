@@ -1,11 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { LuArrowLeft, LuArrowRight, LuExternalLink, LuRotateCw } from "react-icons/lu";
-import { Webview } from "@tauri-apps/api/webview";
-import { getCurrentWindow } from "@tauri-apps/api/window";
-import { LogicalPosition, LogicalSize } from "@tauri-apps/api/dpi";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import * as api from "../../lib/api";
 import { DEFAULT_BROWSER_URL } from "../../lib/artifacts";
+import { platform, type EmbeddedWebviewHandle } from "../../lib/platform";
 import { IconButton } from "../ui/Button";
 import { useOverlayStore } from "../ui/overlay";
 
@@ -22,7 +19,6 @@ function normalizeUrl(input: string): string {
 
 export function BrowserView({ initialUrl, active }: { initialUrl?: string; active: boolean }) {
   const startUrl = normalizeUrl(initialUrl ?? DEFAULT_BROWSER_URL);
-  const [label, setLabel] = useState("");
   const [input, setInput] = useState(startUrl);
   const [committed, setCommitted] = useState(startUrl);
   const [focused, setFocused] = useState(false);
@@ -31,6 +27,7 @@ export function BrowserView({ initialUrl, active }: { initialUrl?: string; activ
 
   const hostRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const handleRef = useRef<EmbeddedWebviewHandle | null>(null);
   const overlayOpen = useOverlayStore((s) => s.count > 0);
   const overlayRef = useRef(overlayOpen);
   const activeRef = useRef(active);
@@ -44,36 +41,43 @@ export function BrowserView({ initialUrl, active }: { initialUrl?: string; activ
     const host = hostRef.current;
     if (!host) return;
     const webviewLabel = `browser-${api.newId()}`;
-    setLabel(webviewLabel);
     let disposed = false;
     let visible = true;
 
-    const webview = new Webview(getCurrentWindow(), webviewLabel, {
-      url: firstUrl.current,
-      x: OFFSCREEN,
-      y: OFFSCREEN,
-      width: 1,
-      height: 1,
+    const handle = platform.createEmbeddedWebview(webviewLabel, firstUrl.current, {
+      onReady: () => {
+        if (disposed) {
+          void handle?.close();
+          return;
+        }
+        setReady(true);
+        sync();
+      },
+      onError: (msg) => {
+        if (!disposed) setError(msg);
+      },
     });
-    const close = () => void webview.close().catch(() => api.webviewClose(webviewLabel).catch(() => {}));
+    if (!handle) return;
+    handleRef.current = handle;
 
     const sync = () => {
       if (disposed) return;
       const b = host.getBoundingClientRect();
       const show =
-        activeRef.current && visible && !overlayRef.current && b.width > 20 && b.height > 20 && b.top >= 0 && b.left >= 0;
-      const position = show ? new LogicalPosition(Math.round(b.left), Math.round(b.top)) : new LogicalPosition(OFFSCREEN, OFFSCREEN);
-      const size = show ? new LogicalSize(Math.round(b.width), Math.round(b.height)) : new LogicalSize(0, 0);
-      void webview.setPosition(position).catch(() => {});
-      void webview.setSize(size).catch(() => {});
+        activeRef.current &&
+        visible &&
+        !overlayRef.current &&
+        b.width > 20 &&
+        b.height > 20 &&
+        b.top >= 0 &&
+        b.left >= 0;
+      void handle.setBounds(
+        show ? Math.round(b.left) : OFFSCREEN,
+        show ? Math.round(b.top) : OFFSCREEN,
+        show ? Math.round(b.width) : 0,
+        show ? Math.round(b.height) : 0
+      );
     };
-
-    void webview.once("tauri://created", () => {
-      if (disposed) return close();
-      setReady(true);
-      sync();
-    });
-    void webview.once("tauri://error", (event) => !disposed && setError(String(event.payload)));
 
     let raf = 0;
     const schedule = () => {
@@ -103,7 +107,8 @@ export function BrowserView({ initialUrl, active }: { initialUrl?: string; activ
       intersection.disconnect();
       resize.disconnect();
       window.removeEventListener("resize", schedule);
-      close();
+      handleRef.current = null;
+      void handle.close();
     };
   }, []);
 
@@ -128,20 +133,20 @@ export function BrowserView({ initialUrl, active }: { initialUrl?: string; activ
   }, [initialUrl, navigate]);
 
   useEffect(() => {
-    if (!ready || !label) return;
+    if (!ready || !handleRef.current) return;
     if (!initialLoaded.current) {
       initialLoaded.current = true;
       return;
     }
-    api.webviewNavigate(label, committed).catch((e) => {
+    handleRef.current.navigate(committed).catch((e) => {
       setError(api.errorMessage(e));
     });
-  }, [committed, ready, label]);
+  }, [committed, ready]);
 
   const history = (action: api.HistoryAction) => {
-    if (!ready) return;
+    if (!ready || !handleRef.current) return;
     setError(null);
-    api.webviewHistory(label, action).catch((e) => {
+    handleRef.current.history(action).catch((e) => {
       setError(api.errorMessage(e));
     });
   };
@@ -188,7 +193,7 @@ export function BrowserView({ initialUrl, active }: { initialUrl?: string; activ
             autoCorrect="off"
           />
         </div>
-        <IconButton label="Open in system browser" size="sm" onClick={() => void openUrl(normalizeUrl(input))}>
+        <IconButton label="Open in system browser" size="sm" onClick={() => void api.openExternal(normalizeUrl(input))}>
           <LuExternalLink />
         </IconButton>
       </div>

@@ -125,7 +125,9 @@ async fn main() {
                 .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
                 .allow_origin([
                     header::HeaderValue::from_static("https://orch.live"),
+                    header::HeaderValue::from_static("https://code.orch.live"),
                     header::HeaderValue::from_static("http://localhost:1420"),
+                    header::HeaderValue::from_static("http://localhost:1421"),
                 ]),
         )
         .with_state(state.clone());

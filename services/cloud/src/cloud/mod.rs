@@ -39,7 +39,9 @@ pub async fn owned_session(
 }
 
 pub fn public_routes() -> Router<ServerState> {
-    Router::new().route("/github/callback", get(github::callback))
+    Router::new()
+        .route("/github/callback", get(github::callback))
+        .route("/cloud/terminal", get(terminal::ws_handler))
 }
 
 pub fn protected_routes() -> Router<ServerState> {
@@ -69,7 +71,7 @@ pub fn protected_routes() -> Router<ServerState> {
                 .layer(DefaultBodyLimit::max(config::LARGE_BODY_LIMIT_BYTES)),
         )
         .route("/cloud/files/{kind}", get(files::handle))
-        .route("/cloud/terminal", get(terminal::ws_handler))
+        .route("/cloud/terminal/ticket", post(terminal::issue_ticket))
         .route("/cloud/chat/cancel", post(chat::cancel))
         .route(
             "/cloud/chat/stream",

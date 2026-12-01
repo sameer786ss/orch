@@ -1,4 +1,3 @@
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { create } from "zustand";
 import * as api from "./api";
 import type { GithubAccountDto } from "./generated";
@@ -53,8 +52,7 @@ export const useGithubStore = create<GithubState & GithubActions>()((set, get) =
     if (get().connecting) return;
     set({ connecting: true, error: null });
     try {
-      const url = await api.getGithubConnectUrl();
-      await openUrl(url);
+      await api.connectGithub();
     } catch (e) {
       set({ connecting: false, error: api.errorMessage(e) });
     }

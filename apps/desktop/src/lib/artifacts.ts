@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import { newId, type DocumentArtifactKind } from "./api";
+import { IS_WEB } from "./platform";
 import { useWorkspaceStore } from "./workspace";
 import { toRelativeWorkspacePath, getExt } from "./utils";
 
@@ -94,6 +95,7 @@ export const useArtifactsStore = create(
     },
 
     openBrowser: (url?: string) => {
+      if (IS_WEB) return;
       set((s) => {
         const existing = s.tabs.find((t) => t.kind === "browser");
         if (existing) {

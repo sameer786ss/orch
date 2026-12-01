@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { Group, Panel, Separator, useGroupRef, type Layout } from "react-resizable-panels";
-import { listen } from "@tauri-apps/api/event";
 import { useArtifactsStore } from "../../lib/artifacts";
+import { platform } from "../../lib/platform";
 import { ChatView } from "../chat/ChatView";
 import { ArtifactPanel } from "../panel/ArtifactPanel";
 import { Integrations } from "../screens/Integrations";
@@ -27,10 +27,10 @@ function useFileWrittenEvents() {
     let disposed = false;
     const unlisteners: (() => void)[] = [];
     void Promise.all([
-      listen<{ path?: string }>("file-written", (event) => {
-        if (event.payload?.path) fileWritten(event.payload.path);
+      platform.onEvent("file-written", (payload) => {
+        if (payload?.path) fileWritten(payload.path);
       }),
-      listen("workspace-files-changed", () => {
+      platform.onEvent("workspace-files-changed", () => {
         bumpTreeVersion();
       }),
     ]).then((fns) => {

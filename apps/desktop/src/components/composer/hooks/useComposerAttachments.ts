@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import type { DesktopAttachmentInput } from "../../../lib/generated";
+import { platform, type PlatformAttachmentInput } from "../../../lib/platform";
 import { useChatStore } from "../../../lib/store";
 import * as utils from "../../../lib/utils";
 
@@ -18,35 +16,40 @@ export function useComposerAttachments({
   const imageExts = useMemo(() => new Set(limits?.imageExtensions ?? []), [limits]);
   const docExts = useMemo(() => new Set(limits?.documentExtensions ?? []), [limits]);
   const supportedExts = useMemo(() => new Set([...imageExts, ...docExts]), [imageExts, docExts]);
-  const [attachments, setAttachments] = useState<DesktopAttachmentInput[]>([]);
+  const [attachments, setAttachments] = useState<PlatformAttachmentInput[]>([]);
 
   const addAttachments = useCallback(
-    (paths: string[]) => {
-      if (paths.length === 0) return;
+    (items: PlatformAttachmentInput[]) => {
+      if (items.length === 0) return;
       if (!limits) {
         setNotice("Attachment limits are not loaded yet.");
         return;
       }
-      const isImg = (p: string) => imageExts.has(utils.getExt(p));
-      const isSupported = (p: string) => supportedExts.has(utils.getExt(p));
-      const unsupportedFormat = paths.filter((path) => !isSupported(path));
-      const unsupportedImage = paths.filter((path) => isImg(path) && !modelSupportsImages);
-      const accepted = paths.filter((path) => isSupported(path) && !(isImg(path) && !modelSupportsImages));
+      const isImg = (item: PlatformAttachmentInput) => item.isImage || imageExts.has(utils.getExt(item.name));
+      const isSupported = (item: PlatformAttachmentInput) => supportedExts.has(utils.getExt(item.name));
+      const unsupportedFormat = items.filter((item) => !isSupported(item));
+      const unsupportedImage = items.filter((item) => isImg(item) && !modelSupportsImages);
+      const accepted = items.filter((item) => isSupported(item) && !(isImg(item) && !modelSupportsImages));
+
       setAttachments((previous) => {
         const known = new Set(previous.map((a) => a.path));
         const next = [...previous];
-        for (const path of accepted) {
-          if (known.has(path)) continue;
-          known.add(path);
-          next.push({ path, name: utils.getBasename(path), isImage: isImg(path) });
+        for (const item of accepted) {
+          if (known.has(item.path)) continue;
+          known.add(item.path);
+          next.push({
+            ...item,
+            name: item.name || utils.getBasename(item.path),
+            isImage: isImg(item),
+          });
         }
         return next;
       });
       if (unsupportedFormat.length > 0) {
         const list = [...supportedExts].map((e) => e.toUpperCase()).join(", ");
-        setNotice(`Unsupported format: ${unsupportedFormat.map(utils.getBasename).join(", ")}. Supported formats: ${list}.`);
+        setNotice(`Unsupported format: ${unsupportedFormat.map((a) => a.name).join(", ")}. Supported formats: ${list}.`);
       } else if (unsupportedImage.length > 0) {
-        setNotice(`${modelName ?? "This model"} cannot read images: ${unsupportedImage.map(utils.getBasename).join(", ")}`);
+        setNotice(`${modelName ?? "This model"} cannot read images: ${unsupportedImage.map((a) => a.name).join(", ")}`);
       } else {
         setNotice(null);
       }
@@ -57,15 +60,10 @@ export function useComposerAttachments({
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     let disposed = false;
-    void getCurrentWebview()
-      .onDragDropEvent((event) => {
-        if (event.payload.type !== "drop") return;
-        addAttachments(event.payload.paths ?? []);
-      })
-      .then((fn) => {
-        if (disposed) fn();
-        else unlisten = fn;
-      });
+    void platform.onAttachmentDrop(addAttachments).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
     return () => {
       disposed = true;
       unlisten?.();
@@ -78,18 +76,14 @@ export function useComposerAttachments({
         setNotice("Attachment limits are not loaded yet.");
         return;
       }
-      const selected = await openDialog({
-        multiple: true,
-        filters: imagesOnly
-          ? [{ name: "Images", extensions: [...imageExts] }]
-          : [
-              { name: "Documents", extensions: [...docExts] },
-              { name: "Images", extensions: [...imageExts] },
-              { name: "All Supported Files", extensions: [...supportedExts] },
-            ],
+      const selected = await platform.pickAttachmentFiles({
+        imagesOnly,
+        imageExts: [...imageExts],
+        docExts: [...docExts],
+        supportedExts: [...supportedExts],
       });
-      if (!selected) return;
-      addAttachments(Array.isArray(selected) ? selected : [selected]);
+      if (selected.length === 0) return;
+      addAttachments(selected);
     },
     [limits, addAttachments, imageExts, docExts, supportedExts, setNotice]
   );

@@ -4,10 +4,11 @@ use std::time::{Duration, Instant};
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::State;
+use axum::http::HeaderMap;
 use axum::response::Response;
-use axum::Extension;
+use axum::{Extension, Json};
 use futures::{SinkExt, StreamExt};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 
@@ -15,8 +16,9 @@ use crate::cloud::e2b::{
     parse_process_event, ConnectFrame, ConnectFrameDecoder, EnvdProcessEvent, SandboxLease,
 };
 use crate::cloud::workspace;
-use crate::shared::auth::VerifiedUser;
+use crate::shared::auth::{self, VerifiedUser};
 use crate::shared::config;
+use crate::shared::crypto;
 use crate::shared::error::{ApiError, ApiResult};
 use crate::shared::extract::ApiQuery;
 use crate::state::ServerState;
@@ -26,6 +28,33 @@ pub struct TerminalQuery {
     pub workspace: String,
     pub cols: Option<u16>,
     pub rows: Option<u16>,
+    pub ticket: Option<String>,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalTicketResponse {
+    pub ticket: String,
+}
+
+#[utoipa::path(
+    post,
+    path = "/cloud/terminal/ticket",
+    responses((status = 200, body = TerminalTicketResponse))
+)]
+pub async fn issue_ticket(
+    State(state): State<ServerState>,
+    Extension(user): Extension<VerifiedUser>,
+) -> ApiResult<Json<TerminalTicketResponse>> {
+    if state.is_draining() {
+        return Err(ApiError::unavailable("Server is restarting, please reconnect"));
+    }
+    let ticket = crypto::random_token_url_safe(24).map_err(ApiError::internal)?;
+    state
+        .terminal_tickets
+        .insert(ticket.clone(), user.id)
+        .await;
+    Ok(Json(TerminalTicketResponse { ticket }))
 }
 
 #[derive(Deserialize)]
@@ -41,21 +70,30 @@ enum ClientControlMsg {
     params(
         ("workspace" = String, Query, description = "Workspace URI"),
         ("cols" = Option<u16>, Query, description = "Initial terminal columns"),
-        ("rows" = Option<u16>, Query, description = "Initial terminal rows")
+        ("rows" = Option<u16>, Query, description = "Initial terminal rows"),
+        ("ticket" = Option<String>, Query, description = "Single-use WebSocket auth ticket")
     ),
     responses((status = 101, description = "Binary WebSocket PTY stream (binary frames for I/O, JSON text frames for control)"))
 )]
 pub async fn ws_handler(
     State(state): State<ServerState>,
-    Extension(user): Extension<VerifiedUser>,
+    headers: HeaderMap,
     ApiQuery(query): ApiQuery<TerminalQuery>,
     ws: WebSocketUpgrade,
 ) -> ApiResult<Response> {
     if state.is_draining() {
         return Err(ApiError::unavailable("Server is restarting, please reconnect"));
     }
+    let user_id = match query.ticket.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+        Some(ticket) => state
+            .terminal_tickets
+            .remove(ticket)
+            .await
+            .ok_or_else(ApiError::unauthorized)?,
+        None => auth::verify_headers(&state, &headers).await?.id,
+    };
     let cloud_ws = workspace::normalize(&query.workspace)?;
-    let lease = Arc::new(state.sandbox_manager.acquire(&user.id, &cloud_ws).await?);
+    let lease = Arc::new(state.sandbox_manager.acquire(&user_id, &cloud_ws).await?);
     let cols = query.cols.unwrap_or(80).clamp(10, 500);
     let rows = query.rows.unwrap_or(24).clamp(4, 200);
     let repo_dir = cloud_ws.repo_dir;

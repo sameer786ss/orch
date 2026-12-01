@@ -199,7 +199,8 @@ export function Composer({ home }: { home: boolean }) {
                 name={a.name}
                 isImage={a.isImage}
                 path={a.path}
-                onOpen={() => useArtifactsStore.getState().openFile(a.path)}
+                previewUrl={a.previewUrl}
+                onOpen={a.file ? undefined : () => useArtifactsStore.getState().openFile(a.path)}
                 onRemove={() => removeAttachment(a.path)}
               />
             ))}
