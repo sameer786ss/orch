@@ -203,6 +203,7 @@ export const tauriPlatform: PlatformAdapter = {
       });
     }
     initDesktopContextMenus();
+    return true;
   },
 
   async showMainWindow() {

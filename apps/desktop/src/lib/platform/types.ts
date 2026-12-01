@@ -51,7 +51,7 @@ export type PlatformEventName = keyof PlatformEvents;
 
 export interface PlatformAdapter {
   readonly isWeb: boolean;
-  initApp(): void;
+  initApp(): boolean;
   showMainWindow(): Promise<void>;
   getWindowControls(): {
     isMaximized(): Promise<boolean>;

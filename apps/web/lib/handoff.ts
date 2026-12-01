@@ -9,7 +9,7 @@ export type HandoffState =
 const CONNECTOR_TARGET = 'orch://oauth/composio'
 const GITHUB_TARGET = 'orch://oauth/github'
 const SIGNIN_TARGET = 'orch://auth-callback'
-const WEB_APP_URL = 'https://code.orch.live'
+const WEB_OAUTH_CALLBACK_URL = 'https://code.orch.live/oauth-complete.html'
 
 export function resolveHandoffPlatform(search: string, userAgent?: string): HandoffPlatform {
   const normalizedSearch = search.startsWith('?') ? search : search ? `?${search}` : ''
@@ -50,7 +50,7 @@ export function resolveHandoff(
     if (platform === 'web') {
       const webQuery = new URLSearchParams(query)
       webQuery.set('oauth', 'github')
-      const target = `${WEB_APP_URL}/?${webQuery.toString()}`
+      const target = `${WEB_OAUTH_CALLBACK_URL}?${webQuery.toString()}`
       if (status === 'success') {
         return { status: 'done', target }
       }
@@ -79,7 +79,7 @@ export function resolveHandoff(
 
     if (rawStatus === 'success' || rawStatus === 'active' || (!rawStatus && !rawError && connectedId)) {
       if (platform === 'web') {
-        return { status: 'done', target: `${WEB_APP_URL}/?oauth=connector&status=success` }
+        return { status: 'done', target: `${WEB_OAUTH_CALLBACK_URL}?oauth=connector&status=success` }
       }
       return { status: 'done', target: `${CONNECTOR_TARGET}?status=success` }
     }
@@ -91,7 +91,7 @@ export function resolveHandoff(
         return {
           status: 'error',
           message: rawError || 'The workspace connector authorization was not completed. Start it again from Orch.',
-          target: `${WEB_APP_URL}/?${webQuery.toString()}`,
+          target: `${WEB_OAUTH_CALLBACK_URL}?${webQuery.toString()}`,
         }
       }
       return {

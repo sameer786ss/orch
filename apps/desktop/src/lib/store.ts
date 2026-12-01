@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import * as api from "./api";
 import { newId, type PlatformAttachmentInput } from "./api";
-import { platform } from "./platform";
+import { IS_WEB, platform } from "./platform";
 import { useWorkspaceStore } from "./workspace";
 import { useArtifactsStore } from "./artifacts";
 import { useConnectorsStore } from "./connectors";
@@ -30,6 +30,15 @@ interface TokenUsage {
 
 const ZERO_USAGE: TokenUsage = { contextTokens: 0 };
 const SESSIONS_PAGE_SIZE = 50;
+
+function webLastSessionKey(wsPath: string): string {
+  return `lastSession:${wsPath}`;
+}
+
+function persistWebSession(wsPath: string | null, sessionId: string | null) {
+  if (!IS_WEB || !wsPath) return;
+  void api.setUserPref(webLastSessionKey(wsPath), sessionId ?? "", true).catch(() => undefined);
+}
 
 function usageFrom(session: SessionSummary): TokenUsage {
   return {
@@ -287,13 +296,14 @@ export const useChatStore = create(
         const wsPath = useWorkspaceStore.getState().current?.path ?? null;
         const needBoot = get().models.length === 0 || get().limits === null;
         const emptyPage: SessionPageResponse = { items: [], nextCursor: null };
-        const [sessionPage, boot, savedModel, savedEffort] = await Promise.all([
+        const [sessionPage, boot, savedModel, savedEffort, savedSessionId] = await Promise.all([
           wsPath
             ? api.listSessionsForWorkspace(wsPath, SESSIONS_PAGE_SIZE).catch(() => emptyPage)
             : Promise.resolve(emptyPage),
           needBoot ? api.getBootstrap() : Promise.resolve(null),
           api.getUserPref("selectedModel").catch(() => null),
           api.getUserPref("thinkingEffort").catch(() => null),
+          IS_WEB && wsPath ? api.getUserPref(webLastSessionKey(wsPath), true).catch(() => null) : Promise.resolve(null),
         ]);
         if (epoch !== initEpoch) return;
         set((s) => {
@@ -314,6 +324,9 @@ export const useChatStore = create(
         set((s) => {
           s.initialized = true;
         });
+        if (IS_WEB && savedSessionId && sessionPage.items.some((sess) => sess.id === savedSessionId)) {
+          void get().selectSession(savedSessionId);
+        }
         if (!get().budget) void get().refreshBudget();
       } catch (e) {
         if (epoch === initEpoch) {
@@ -363,6 +376,7 @@ export const useChatStore = create(
     newChat: () => {
       if (get().streaming) return;
       const freshId = newId();
+      persistWebSession(useWorkspaceStore.getState().current?.path ?? null, null);
       void api.resetSession().catch(() => undefined);
       set((s) => {
         showSession(s, freshId, ZERO_USAGE);
@@ -371,6 +385,7 @@ export const useChatStore = create(
 
     selectSession: async (id) => {
       if (get().streaming || get().currentSessionId === id) return;
+      persistWebSession(useWorkspaceStore.getState().current?.path ?? null, id);
       const target = get().sessions.find((s) => s.id === id);
       set((s) => {
         showSession(s, id, target ? usageFrom(target) : ZERO_USAGE);
@@ -452,7 +467,10 @@ export const useChatStore = create(
         return;
       }
       const isCurrent = get().currentSessionId === id;
-      if (isCurrent) void api.resetSession().catch(() => undefined);
+      if (isCurrent) {
+        persistWebSession(useWorkspaceStore.getState().current?.path ?? null, null);
+        void api.resetSession().catch(() => undefined);
+      }
       set((s) => {
         s.sessions = s.sessions.filter((sess) => sess.id !== id);
         if (s.currentSessionId === id) {
@@ -475,6 +493,7 @@ export const useChatStore = create(
         return false;
       }
       const sessionId = currentSessionId;
+      persistWebSession(useWorkspaceStore.getState().current?.path ?? null, sessionId);
       set((s) => {
         if (s.currentSessionId !== sessionId) return;
         s.error = null;

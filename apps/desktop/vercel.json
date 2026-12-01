@@ -6,7 +6,7 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
-      "source": "/(.*)",
+      "source": "/((?!oauth-complete\\.html|__/).*)",
       "destination": "/index.html"
     }
   ],
@@ -14,6 +14,10 @@
     {
       "source": "/(.*)",
       "headers": [
+        {
+          "key": "Cross-Origin-Opener-Policy",
+          "value": "same-origin-allow-popups"
+        },
         {
           "key": "Content-Security-Policy",
           "value": "default-src 'self'; script-src 'self' 'unsafe-inline' blob: https://apis.google.com https://accounts.google.com https://www.gstatic.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self' https://orchapi.duckdns.org wss://orchapi.duckdns.org https://orch.live https://*.firebaseapp.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://oauth2.googleapis.com https://www.googleapis.com https://*.sentry.io; frame-src https://accounts.google.com https://*.firebaseapp.com; font-src 'self' data: blob:; object-src 'self' blob:; worker-src 'self' blob:; base-uri 'self'; form-action 'self'"

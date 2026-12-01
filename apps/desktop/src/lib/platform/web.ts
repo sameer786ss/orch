@@ -47,6 +47,8 @@ const USER_EVENTS_IDLE_MS = 75_000;
 const MAX_FOLLOW_RECONNECTS = 6;
 const OAUTH_CHANNEL = "orch-oauth";
 const OAUTH_STORAGE_KEY = "orch:oauth:last";
+const OAUTH_PENDING_SESSION_KEY = "orch:oauth:pending";
+const OAUTH_MAX_AGE_MS = 30_000;
 
 interface ConnectorCatalogEntryWire {
   id: string;
@@ -177,6 +179,15 @@ function createWebPlatform(): PlatformAdapter {
   let activeChatAbort: AbortController | null = null;
   let userEventsAbort: AbortController | null = null;
   let authInitialized = false;
+  let oauthListenersInitialized = false;
+  let popupWatchTimer: number | null = null;
+  let lastOAuthDispatchedAt = 0;
+  const seenOAuthNonces = new Set<string>();
+  const pendingOAuthOutcomes = new Map<"github" | "connector", {
+    kind: "github" | "connector";
+    error?: string | null;
+    login?: string | null;
+  }>();
 
   const mediaUrlCache = new Map<string, string>();
   const mediaInFlight = new Map<string, Promise<string | null>>();
@@ -544,7 +555,30 @@ function createWebPlatform(): PlatformAdapter {
     })();
   }
 
-  function dispatchOAuthOutcome(payload: { kind: "github" | "connector"; error?: string | null; login?: string | null }) {
+  interface OAuthOutcomePayload {
+    kind: "github" | "connector";
+    error?: string | null;
+    login?: string | null;
+    ts?: number;
+    nonce?: string;
+  }
+
+  function dispatchOAuthOutcome(payload: OAuthOutcomePayload, queueIfUnbound = false) {
+    if (payload.ts && Date.now() - payload.ts > OAUTH_MAX_AGE_MS) return;
+    if (payload.nonce) {
+      if (seenOAuthNonces.has(payload.nonce)) return;
+      seenOAuthNonces.add(payload.nonce);
+      if (seenOAuthNonces.size > 50) {
+        const oldest = seenOAuthNonces.values().next().value;
+        if (oldest) seenOAuthNonces.delete(oldest);
+      }
+    }
+    lastOAuthDispatchedAt = Date.now();
+    if (queueIfUnbound) {
+      pendingOAuthOutcomes.set(payload.kind, payload);
+      return;
+    }
+    pendingOAuthOutcomes.delete(payload.kind);
     if (payload.kind === "github") {
       bus.emit("github-changed", { error: payload.error ?? null, login: payload.login ?? null });
     } else {
@@ -552,10 +586,50 @@ function createWebPlatform(): PlatformAdapter {
     }
   }
 
-  function handleOAuthReturnFromUrl() {
+  function renderPopupCloseFallback(title: string, message: string) {
+    const root = document.getElementById("root");
+    if (!root) return;
+    root.innerHTML = "";
+    const wrap = document.createElement("div");
+    wrap.style.cssText =
+      "min-height:100vh;display:grid;place-items:center;padding:24px;background:#0a0a0c;color:#f4f4f5;font-family:system-ui,-apple-system,sans-serif;";
+    const card = document.createElement("div");
+    card.style.cssText =
+      "max-width:400px;width:100%;padding:24px;border-radius:14px;border:1px solid #27272a;background:#121216;";
+    const h = document.createElement("h2");
+    h.textContent = title;
+    h.style.cssText = "margin:0 0 8px;font-size:18px;font-weight:600;";
+    const p = document.createElement("p");
+    p.textContent = message;
+    p.style.cssText = "margin:0 0 16px;font-size:14px;line-height:1.5;color:#a1a1aa;";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = "Close window";
+    btn.style.cssText =
+      "padding:8px 14px;border-radius:8px;border:1px solid #f4f4f5;background:#f4f4f5;color:#09090b;font-size:13px;font-weight:500;cursor:pointer;";
+    btn.onclick = () => window.close();
+    card.append(h, p, btn);
+    wrap.append(card);
+    root.append(wrap);
+  }
+
+  function consumeOAuthReturnFromStorageOrUrl(): boolean {
+    try {
+      const pendingRaw = sessionStorage.getItem(OAUTH_PENDING_SESSION_KEY);
+      if (pendingRaw) {
+        sessionStorage.removeItem(OAUTH_PENDING_SESSION_KEY);
+        const parsed = JSON.parse(pendingRaw) as OAuthOutcomePayload;
+        if (parsed.kind === "github" || parsed.kind === "connector") {
+          dispatchOAuthOutcome(parsed, true);
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+
     const params = new URLSearchParams(window.location.search);
     const kind = params.get("oauth");
-    if (kind !== "github" && kind !== "connector") return;
+    if (kind !== "github" && kind !== "connector") return false;
 
     const status = params.get("status");
     const login = params.get("login");
@@ -563,9 +637,15 @@ function createWebPlatform(): PlatformAdapter {
     const error =
       status === "success"
         ? null
-        : msg || (kind === "github" ? "GitHub connection was not completed" : "The connector sign-in was not completed");
+        : msg || (kind === "github" ? "GitHub connection was not completed." : "The connector sign-in was not completed.");
 
-    const payload = { kind, error, login } as const;
+    const payload: OAuthOutcomePayload = {
+      kind,
+      error,
+      login,
+      ts: Date.now(),
+      nonce: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+    };
     window.history.replaceState(null, "", window.location.pathname);
 
     try {
@@ -576,37 +656,41 @@ function createWebPlatform(): PlatformAdapter {
       // Ignore BroadcastChannel unavailability
     }
     try {
-      localStorage.setItem(OAUTH_STORAGE_KEY, JSON.stringify({ ...payload, ts: Date.now() }));
+      localStorage.setItem(OAUTH_STORAGE_KEY, JSON.stringify(payload));
     } catch {
       // Ignore storage quota errors
     }
 
     if (window.name === "orch-oauth" || window.opener) {
+      renderPopupCloseFallback(
+        error ? "Authorization not completed" : kind === "github" ? "GitHub connected" : "Integration connected",
+        error ? `${error} You can close this window.` : "Orch Web has been updated. You can close this window."
+      );
       window.close();
-    } else {
-      dispatchOAuthOutcome(payload);
+      return true;
     }
+
+    dispatchOAuthOutcome(payload, true);
+    return false;
   }
 
   function initOAuthListeners() {
+    if (oauthListenersInitialized) return;
+    oauthListenersInitialized = true;
     if (typeof BroadcastChannel !== "undefined") {
       const bc = new BroadcastChannel(OAUTH_CHANNEL);
       bc.onmessage = (event) => {
         if (event.data && (event.data.kind === "github" || event.data.kind === "connector")) {
-          dispatchOAuthOutcome(event.data);
+          dispatchOAuthOutcome(event.data as OAuthOutcomePayload);
         }
       };
     }
     window.addEventListener("storage", (event) => {
       if (event.key !== OAUTH_STORAGE_KEY || !event.newValue) return;
       try {
-        const parsed = JSON.parse(event.newValue) as {
-          kind?: "github" | "connector";
-          error?: string | null;
-          login?: string | null;
-        };
+        const parsed = JSON.parse(event.newValue) as OAuthOutcomePayload;
         if (parsed.kind === "github" || parsed.kind === "connector") {
-          dispatchOAuthOutcome({ kind: parsed.kind, error: parsed.error, login: parsed.login });
+          dispatchOAuthOutcome(parsed);
         }
       } catch {
         // Ignore malformed storage payload
@@ -614,24 +698,33 @@ function createWebPlatform(): PlatformAdapter {
     });
   }
 
+  function syncAuthState(user: User | null, emitEvent: boolean) {
+    const nextUid = user?.uid ?? null;
+    if (nextUid === currentUid) return;
+    currentUid = nextUid;
+    if (user) {
+      startUserEventsLoop();
+      if (emitEvent) {
+        bus.emit("auth-changed", { user: userDisplayFromFirebase(user), error: null });
+      }
+    } else {
+      stopUserEventsLoop();
+      activeChatAbort?.abort();
+      activeProject = null;
+      sessionState.reset();
+      clearMediaCacheInternal();
+      if (emitEvent) {
+        bus.emit("auth-changed", { user: null, error: null });
+      }
+    }
+  }
+
   function ensureAuthSubscription() {
     if (authInitialized) return;
     authInitialized = true;
     const auth = ensureAuth();
     onIdTokenChanged(auth, (user) => {
-      const nextUid = user?.uid ?? null;
-      if (nextUid === currentUid) return;
-      currentUid = nextUid;
-      if (user) {
-        startUserEventsLoop();
-        bus.emit("auth-changed", { user: userDisplayFromFirebase(user), error: null });
-      } else {
-        stopUserEventsLoop();
-        activeProject = null;
-        sessionState.reset();
-        clearMediaCacheInternal();
-        bus.emit("auth-changed", { user: null, error: null });
-      }
+      syncAuthState(user, true);
     });
   }
 
@@ -647,7 +740,12 @@ function createWebPlatform(): PlatformAdapter {
     return activeProject;
   }
 
-  function openPopupOrTab(url: string) {
+  function openPopupOrTab(url: string, kind: "github" | "connector") {
+    if (popupWatchTimer !== null) {
+      window.clearInterval(popupWatchTimer);
+      popupWatchTimer = null;
+    }
+    const startedAt = Date.now();
     const w = 620;
     const h = 740;
     const left = Math.max(0, Math.round(window.screenX + (window.outerWidth - w) / 2));
@@ -655,25 +753,54 @@ function createWebPlatform(): PlatformAdapter {
     const popup = window.open(
       url,
       "orch-oauth",
-      `popup=yes,width=${w},height=${h},left=${left},top=${top},noopener=no`
+      `popup=yes,width=${w},height=${h},left=${left},top=${top}`
     );
     if (!popup) {
       window.location.assign(url);
+      return;
     }
+    popupWatchTimer = window.setInterval(() => {
+      if (popup.closed) {
+        if (popupWatchTimer !== null) {
+          window.clearInterval(popupWatchTimer);
+          popupWatchTimer = null;
+        }
+        window.setTimeout(() => {
+          if (lastOAuthDispatchedAt < startedAt) {
+            dispatchOAuthOutcome({ kind, error: null });
+          }
+        }, 400);
+      } else if (Date.now() - startedAt > 5 * 60_000) {
+        if (popupWatchTimer !== null) {
+          window.clearInterval(popupWatchTimer);
+          popupWatchTimer = null;
+        }
+      }
+    }, 500);
   }
 
   return {
     isWeb: true,
 
     initApp() {
+      if (window.location.pathname.startsWith("/__/auth")) {
+        renderPopupCloseFallback(
+          "Firebase Auth Domain Misconfigured",
+          "VITE_FIREBASE_AUTH_DOMAIN points to this app origin without a /__/auth proxy. Set VITE_FIREBASE_AUTH_DOMAIN to <project>.firebaseapp.com."
+        );
+        return false;
+      }
+      if (consumeOAuthReturnFromStorageOrUrl()) {
+        return false;
+      }
       if (WEB_SENTRY_DSN) {
         Sentry.init({
           dsn: WEB_SENTRY_DSN,
           environment: import.meta.env.MODE,
         });
       }
-      handleOAuthReturnFromUrl();
       initOAuthListeners();
+      return true;
     },
 
     async showMainWindow() {},
@@ -683,22 +810,37 @@ function createWebPlatform(): PlatformAdapter {
       name: K,
       handler: (payload: PlatformEvents[K]) => void
     ) {
-      return bus.on(name, handler);
+      const unlisten = bus.on(name, handler);
+      if (name === "github-changed" || name === "connector-changed") {
+        const pendingKey = name === "github-changed" ? "github" : "connector";
+        const pending = pendingOAuthOutcomes.get(pendingKey);
+        if (pending) {
+          pendingOAuthOutcomes.delete(pendingKey);
+          queueMicrotask(() => dispatchOAuthOutcome(pending));
+        }
+      }
+      return unlisten;
     },
 
     async getAuthUser() {
       const auth = ensureAuth();
-      ensureAuthSubscription();
-      await getRedirectResult(auth).catch(() => null);
+      let redirectError: string | null = null;
+      try {
+        await getRedirectResult(auth);
+      } catch (err) {
+        const code = (err as { code?: string })?.code;
+        if (code && code !== "auth/no-auth-event") {
+          redirectError = err instanceof Error ? err.message : String(err);
+        }
+      }
       await auth.authStateReady();
       const user = auth.currentUser;
-      currentUid = user?.uid ?? null;
-      if (!user) {
-        stopUserEventsLoop();
-        return null;
+      syncAuthState(user, false);
+      ensureAuthSubscription();
+      if (redirectError) {
+        queueMicrotask(() => bus.emit("auth-error", { error: redirectError! }));
       }
-      startUserEventsLoop();
-      return userDisplayFromFirebase(user);
+      return user ? userDisplayFromFirebase(user) : null;
     },
 
     async signInWithGoogle() {
@@ -709,12 +851,7 @@ function createWebPlatform(): PlatformAdapter {
       try {
         const result = await signInWithPopup(auth, provider);
         if (result.user) {
-          currentUid = result.user.uid;
-          startUserEventsLoop();
-          bus.emit("auth-changed", {
-            user: userDisplayFromFirebase(result.user),
-            error: null,
-          });
+          syncAuthState(result.user, true);
         }
       } catch (err) {
         const code = (err as { code?: string })?.code;
@@ -750,6 +887,11 @@ function createWebPlatform(): PlatformAdapter {
       throw new Error("Local workspaces are only available in Orch Desktop.");
     },
     async activateCloudProject(project) {
+      if (activeProject && activeProject.id !== project.id) {
+        activeChatAbort?.abort();
+        sessionState.reset();
+        clearMediaCacheInternal();
+      }
       activeProject = project;
     },
     listCloudProjects: () => getJson<CloudProjectDto[]>("/cloud/projects"),
@@ -1297,7 +1439,7 @@ function createWebPlatform(): PlatformAdapter {
       const { redirectUrl } = await postJson<RedirectUrlWire>("/github/connect", {
         platform: "web",
       });
-      openPopupOrTab(redirectUrl);
+      openPopupOrTab(redirectUrl, "github");
     },
 
     disconnectGithubAccount: () => deleteOk("/github/account"),
@@ -1313,7 +1455,7 @@ function createWebPlatform(): PlatformAdapter {
         toolkit: connectorId,
         platform: "web",
       });
-      openPopupOrTab(redirectUrl);
+      openPopupOrTab(redirectUrl, "connector");
     },
 
     async disconnectConnector(connectorId) {

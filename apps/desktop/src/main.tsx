@@ -4,10 +4,10 @@ import App from "./App";
 import { platform } from "./lib/platform";
 import "./global.css";
 
-platform.initApp();
-
-createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>
-);
+if (platform.initApp()) {
+  createRoot(document.getElementById("root")!).render(
+    <StrictMode>
+      <App />
+    </StrictMode>
+  );
+}

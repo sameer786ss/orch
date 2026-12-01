@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import * as api from "./api";
 import type { UserDisplay } from "./generated";
-import { platform } from "./platform";
+import { IS_WEB, platform } from "./platform";
 import { useArtifactsStore } from "./artifacts";
 import { useChatStore } from "./store";
 import { useConnectorsStore } from "./connectors";
@@ -60,6 +60,7 @@ export const useAuthStore = create(
     let signInTimeoutId: ReturnType<typeof setTimeout> | null = null;
     let unlistenAuthChanged: (() => void) | null = null;
     let unlistenAuthError: (() => void) | null = null;
+    let pageShowBound = false;
     let authChangeVersion = 0;
 
     const cancelTimeout = () => {
@@ -110,6 +111,18 @@ export const useAuthStore = create(
                 s.signingIn = false;
                 s.error = payload.error;
               });
+            });
+          }
+
+          if (IS_WEB && !pageShowBound && typeof window !== "undefined") {
+            pageShowBound = true;
+            window.addEventListener("pageshow", (event) => {
+              if (event.persisted && get().signingIn) {
+                cancelTimeout();
+                set((s) => {
+                  s.signingIn = false;
+                });
+              }
             });
           }
 
