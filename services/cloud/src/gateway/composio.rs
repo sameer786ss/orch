@@ -163,7 +163,7 @@ fn failure(status: u16, detail: &str) -> ApiError {
     let code = error
         .and_then(|error| error.get("slug"))
         .and_then(Value::as_str)
-        .unwrap_or("COMPOSIO_ERROR");
+        .unwrap_or("CONNECTOR_ERROR");
     let message = if matches!(status, 400 | 404 | 408 | 413 | 422 | 429) {
         error
             .and_then(|error| {
@@ -172,7 +172,7 @@ fn failure(status: u16, detail: &str) -> ApiError {
                     .and_then(Value::as_str)
                     .or_else(|| error.as_str())
             })
-            .unwrap_or("Composio request failed")
+            .unwrap_or("Connector request failed")
     } else {
         "The connector service returned an error. Please retry."
     };

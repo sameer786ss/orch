@@ -67,7 +67,7 @@ export default function HomePage() {
           <>
             Zero model training on private repositories · System-browser OAuth 2.0 ·{' '}
             <Link href="/security" className="font-medium text-foreground underline underline-offset-4">
-              Inspect Security &amp; OAuth Architecture →
+              Security &amp; OAuth Compliance →
             </Link>
           </>
         }

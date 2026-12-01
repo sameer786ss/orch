@@ -8,6 +8,8 @@ use notify_debouncer_mini::{new_debouncer, DebounceEventResult, Debouncer};
 use orch_client_core::auth::PkceChallenge;
 use orch_client_core::error::ClientError;
 use orch_client_core::http::OrchHttpClient;
+use orch_client_core::reducer::{SessionEpoch, SessionLogState};
+use orch_client_core::terminal::TerminalManager;
 use orch_engine::error::{AppError, AppResult};
 use orch_engine::util::now_secs;
 use orch_runtime_local::{GatewayLlmProvider, LocalBlobStore, SqliteMemory};
@@ -60,8 +62,15 @@ pub struct AppState {
     pub token: TokenHandle,
     pub data_dir: PathBuf,
     pub core: OrchHttpClient,
+    pub local_core: OrchHttpClient,
     pub local_backend: Arc<LocalOrchBackend>,
     pub local_server: LocalServerHandle,
+    pub session_epoch: SessionEpoch,
+    pub session_state: Mutex<SessionLogState>,
+    pub stream_cancel: Mutex<Option<CancellationToken>>,
+    pub cloud_events_cancel: Mutex<Option<CancellationToken>>,
+    pub local_events_cancel: Mutex<Option<CancellationToken>>,
+    pub terminals: TerminalManager,
     pub dictation: Mutex<Option<DictationHandle>>,
     current_user_id: ArcSwapOption<String>,
     sign_in: Mutex<Option<SignInAttempt>>,
@@ -90,19 +99,29 @@ impl AppState {
         let core = OrchHttpClient::new(&gateway_url).map_err(map_core_err)?;
         let memory = SqliteMemory::open(&db_path).await?;
         let blobs = LocalBlobStore::new(blobs_dir);
-        let llm = GatewayLlmProvider::new(gateway_url, token.clone());
+        let llm = GatewayLlmProvider::new(gateway_url.clone(), token.clone());
         let shutdown = CancellationToken::new();
         let local_backend = Arc::new(LocalOrchBackend::new(memory, blobs, llm, shutdown));
-        let local_server = serve_local(local_backend.clone())
-            .await
-            .map_err(|e| AppError::other(format!("failed to start local orchd: {e}")))?;
+        let local_server = serve_local(local_backend.clone()).await.map_err(|e| {
+            tracing::error!(error = %e, "failed to start local runtime");
+            AppError::other("Failed to start local workspace runtime")
+        })?;
+        let local_core = OrchHttpClient::with_orchd(&gateway_url, &local_server.base_url)
+            .map_err(map_core_err)?;
 
         Ok(Self {
             token,
             data_dir: data_dir.to_path_buf(),
             core,
+            local_core,
             local_backend,
             local_server,
+            session_epoch: SessionEpoch::default(),
+            session_state: Mutex::new(SessionLogState::default()),
+            stream_cancel: Mutex::new(None),
+            cloud_events_cancel: Mutex::new(None),
+            local_events_cancel: Mutex::new(None),
+            terminals: TerminalManager::new(),
             dictation: Mutex::new(None),
             current_user_id: ArcSwapOption::empty(),
             sign_in: Mutex::new(None),
@@ -218,7 +237,18 @@ impl AppState {
         auth::save_cached_user_async(self.data_dir.clone(), profile.clone()).await;
     }
 
+    pub fn cancel_all_streams(&self) {
+        self.session_epoch.next();
+        for slot in [&self.stream_cancel, &self.cloud_events_cancel, &self.local_events_cancel] {
+            if let Some(cancel) = slot.lock().take() {
+                cancel.cancel();
+            }
+        }
+    }
+
     pub async fn sign_out(&self) {
+        self.cancel_all_streams();
+        self.session_state.lock().reset();
         self.set_secret_token(None);
         self.current_user_id.store(None);
         *self.sign_in.lock() = None;
@@ -321,6 +351,7 @@ impl AppState {
 
     pub fn shutdown(&self) {
         *self.workspace_watcher.lock() = None;
+        self.cancel_all_streams();
         self.local_server.shutdown.cancel();
         self.local_backend.commands.kill_all();
         if let Some(handle) = self.dictation.lock().take() {

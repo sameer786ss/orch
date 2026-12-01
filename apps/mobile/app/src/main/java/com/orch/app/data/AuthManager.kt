@@ -170,7 +170,7 @@ class AuthManager private constructor(context: Context) {
             ?: throw OrchCoreException.Api(401u.toUShort(), "unauthenticated", "Authentication required.")
         val apiKey = BuildConfig.FIREBASE_API_KEY
         if (apiKey.isBlank()) {
-            throw OrchCoreException.Api(500u.toUShort(), "misconfigured", "Firebase API key is not configured.")
+            throw OrchCoreException.Api(500u.toUShort(), "misconfigured", "Authentication configuration is missing.")
         }
         val refreshed = try {
             withContext(Dispatchers.IO) { authRefreshToken(apiKey, refreshToken) }

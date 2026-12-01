@@ -1,8 +1,11 @@
 import type {
+  AttachmentView,
+  BlobRef,
   BootstrapResponse,
   BudgetDto,
   CloudDirListing,
   CloudFileContent,
+  CloudFileListResponse,
   CloudProjectDto,
   DictationEvent,
   SessionPageResponse,
@@ -10,6 +13,90 @@ import type {
   UserEvent,
 } from "../generated";
 export type { DictationEvent };
+
+export type OrchTarget = "local" | "cloud";
+
+export interface OrchClient {
+  setCloudToken(token: string): Promise<void>;
+  setLocalOrchd(baseUrl: string, token: string): Promise<void>;
+  clearLocalOrchd(): Promise<void>;
+  bootstrap(): Promise<BootstrapResponse>;
+  budget(): Promise<BudgetDto>;
+  connectorsList(): Promise<ConnectorDto[]>;
+  connectorConnect(toolkit: string, platform: string): Promise<string>;
+  connectorDisconnect(toolkit: string): Promise<void>;
+  projectsList(target: OrchTarget): Promise<CloudProjectDto[]>;
+  projectCreate(
+    target: OrchTarget,
+    name: string,
+    path: string | null,
+    repoUrl: string | null
+  ): Promise<CloudProjectDto>;
+  projectDelete(target: OrchTarget, projectId: string): Promise<void>;
+  sessionsList(
+    target: OrchTarget,
+    workspace: string | null,
+    limit: number | null,
+    cursor: string | null
+  ): Promise<SessionPageResponse>;
+  sessionDelete(target: OrchTarget, sessionId: string): Promise<void>;
+  sessionReset(): Promise<SessionPatch>;
+  sessionLoad(target: OrchTarget, sessionId: string, limit: number): Promise<SessionPatch>;
+  sessionLoadEarlier(target: OrchTarget, sessionId: string, limit: number): Promise<SessionPatch>;
+  beginOptimisticTurn(
+    runId: string,
+    text: string,
+    attachments: AttachmentView[]
+  ): Promise<SessionPatch[]>;
+  setTailError(message: string): Promise<SessionPatch>;
+  stopSessionStream(): Promise<void>;
+  chatCancel(target: OrchTarget, sessionId: string): Promise<void>;
+  chatSend(
+    target: OrchTarget,
+    request: unknown,
+    onPatch: (patch: SessionPatch) => void,
+    onError?: (msg: string) => void
+  ): Promise<void>;
+  chatFollow(
+    target: OrchTarget,
+    sessionId: string,
+    onPatch: (patch: SessionPatch) => void,
+    onError?: (msg: string) => void
+  ): Promise<void>;
+  userEventsStart(target: OrchTarget, onEvent: (ev: UserEvent) => void): Promise<void>;
+  userEventsStop(target: OrchTarget): Promise<void>;
+  filesList(
+    target: OrchTarget,
+    workspace: string,
+    query: string,
+    limit: number
+  ): Promise<CloudFileListResponse>;
+  filesTree(target: OrchTarget, workspace: string, path: string): Promise<CloudDirListing>;
+  fileReadText(target: OrchTarget, workspace: string, path: string): Promise<CloudFileContent>;
+  fileReadBinary(target: OrchTarget, workspace: string, path: string): Promise<ArrayBuffer>;
+  blobUpload(
+    target: OrchTarget,
+    bytes: ArrayBuffer,
+    mimeType: string,
+    name: string
+  ): Promise<BlobRef>;
+  blobDownload(target: OrchTarget, blobId: string): Promise<ArrayBuffer>;
+  terminalOpen(
+    target: OrchTarget,
+    id: string,
+    workspace: string,
+    cols: number,
+    rows: number,
+    onEvent: (evt: TerminalEvent) => void
+  ): Promise<void>;
+  terminalWrite(id: string, data: string): Promise<void>;
+  terminalResize(id: string, cols: number, rows: number): Promise<void>;
+  terminalClose(id: string): Promise<void>;
+  dictationStart(lang: string, onEvent: (evt: DictationEvent) => void): Promise<void>;
+  dictationPushPcm(pcm16: ArrayBuffer): void;
+  dictationStop(): void;
+  dictationCancel(): void;
+}
 
 export interface UserDisplay {
   id: string;
@@ -49,6 +136,7 @@ export interface DictationStreamBridge {
 
 export type TerminalEvent =
   | { type: "data"; data: string }
+  | { type: "error"; message: string }
   | { type: "exit" };
 
 export interface PlatformAttachmentInput extends DesktopAttachmentInput {
@@ -116,6 +204,7 @@ export interface PlatformShell {
   openConnectorOAuth(redirectUrl: string): Promise<void>;
   openExternal(url: string): Promise<void>;
   updater?: PlatformAdapter["updater"];
+  createClient?(): OrchClient;
   reportError(message: string, kind?: string): Promise<void>;
 }
 

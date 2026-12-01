@@ -63,6 +63,7 @@ export function TerminalView({ id }: { id: string }) {
       .terminalOpen(sessionId, term.cols, term.rows, (event) => {
         if (disposed) return;
         if (event.type === "data") term.write(event.data);
+        else if (event.type === "error") term.write(`\r\n\x1b[31m${event.message}\x1b[0m\r\n`);
         else term.write("\r\n\x1b[90m[process exited]\x1b[0m\r\n");
       })
       .then(async () => {

@@ -120,10 +120,11 @@ async fn run_session(state: ServerState, user_id: String, socket: WebSocket) {
     let mut req = match assemblyai_ws_url().into_client_request() {
         Ok(r) => r,
         Err(err) => {
+            tracing::error!(error = %err, "invalid dictation websocket request");
             let _ = send_event(
                 &mut ws_tx,
                 &DictationEvent::Error {
-                    message: format!("Invalid AssemblyAI request: {err}"),
+                    message: "Dictation service is unavailable".into(),
                 },
             )
             .await;
@@ -133,10 +134,11 @@ async fn run_session(state: ServerState, user_id: String, socket: WebSocket) {
     let auth_header = match http::HeaderValue::from_str(&state.config.assemblyai_api_key) {
         Ok(v) => v,
         Err(_) => {
+            tracing::error!("invalid dictation API key configuration");
             let _ = send_event(
                 &mut ws_tx,
                 &DictationEvent::Error {
-                    message: "Invalid ASSEMBLYAI_API_KEY configuration".into(),
+                    message: "Dictation service is not configured".into(),
                 },
             )
             .await;
@@ -153,10 +155,11 @@ async fn run_session(state: ServerState, user_id: String, socket: WebSocket) {
     {
         Ok(Ok(conn)) => conn,
         Ok(Err(err)) => {
+            tracing::warn!(error = %err, "dictation upstream connection failed");
             let _ = send_event(
                 &mut ws_tx,
                 &DictationEvent::Error {
-                    message: format!("ASR connection failed: {err}"),
+                    message: "Dictation connection failed".into(),
                 },
             )
             .await;
@@ -166,7 +169,7 @@ async fn run_session(state: ServerState, user_id: String, socket: WebSocket) {
             let _ = send_event(
                 &mut ws_tx,
                 &DictationEvent::Error {
-                    message: "ASR connection timed out".into(),
+                    message: "Dictation connection timed out".into(),
                 },
             )
             .await;
@@ -318,10 +321,11 @@ async fn run_session(state: ServerState, user_id: String, socket: WebSocket) {
                 }
                 Some(Err(err)) => {
                     if !terminating {
+                        tracing::warn!(error = %err, "dictation upstream stream error");
                         let _ = send_event(
                             &mut ws_tx,
                             &DictationEvent::Error {
-                                message: format!("ASR stream error: {err}"),
+                                message: "Dictation stream error".into(),
                             },
                         )
                         .await;

@@ -196,7 +196,7 @@ export function createWebShell(): PlatformShell {
       throw new Error("You are signed out. Sign in again to continue.");
     }
     if (!FIREBASE_API_KEY) {
-      throw new Error("Missing VITE_FIREBASE_API_KEY configuration.");
+      throw new Error("Authentication configuration is missing.");
     }
     const refreshed = await worker().refreshAuthToken(FIREBASE_API_KEY, refreshToken);
     cachedIdToken = refreshed.idToken;

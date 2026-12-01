@@ -9,15 +9,36 @@ import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { getBasename } from "../utils";
 import type {
+  AttachmentView,
+  BlobRef,
+  BootstrapResponse,
+  BudgetDto,
+  CloudDirListing,
+  CloudFileContent,
+  CloudFileListResponse,
+  CloudProjectDto,
+  ConnectorDto,
+  SessionPageResponse,
+  SessionPatch,
+  UserEvent,
+} from "../generated";
+import type {
   DictationEvent,
   LocalOrchdInfo,
+  OrchClient,
+  OrchTarget,
   PlatformAttachmentInput,
   PlatformEventName,
   PlatformEvents,
   PlatformShell,
+  TerminalEvent,
   UpdaterStatusSnapshot,
   UserDisplay,
 } from "./types";
+
+type StreamChannelEvent =
+  | { type: "patch"; patch: SessionPatch }
+  | { type: "error"; message: string };
 
 const EDITABLE = "input, textarea, [contenteditable]";
 const SELECTABLE = `${EDITABLE}, .selectable`;
@@ -301,6 +322,128 @@ export function createDesktopShell(): PlatformShell {
     openConnectorOAuth: (redirectUrl) => openUrl(redirectUrl),
     openExternal: (url) => openUrl(url),
     updater: createDesktopUpdater(),
+    createClient(): OrchClient {
+      return {
+        setCloudToken: async () => undefined,
+        setLocalOrchd: async () => undefined,
+        clearLocalOrchd: async () => undefined,
+        bootstrap: () => invoke<BootstrapResponse>("orch_bootstrap"),
+        budget: () => invoke<BudgetDto>("orch_budget"),
+        connectorsList: () => invoke<ConnectorDto[]>("orch_connectors_list"),
+        connectorConnect: (toolkit: string, platform: string) =>
+          invoke<string>("orch_connector_connect", { toolkit, platform }),
+        connectorDisconnect: (toolkit: string) =>
+          invoke<void>("orch_connector_disconnect", { toolkit }),
+        projectsList: (target: OrchTarget) =>
+          invoke<CloudProjectDto[]>("orch_projects_list", { target }),
+        projectCreate: (
+          target: OrchTarget,
+          name: string,
+          path: string | null,
+          repoUrl: string | null
+        ) => invoke<CloudProjectDto>("orch_project_create", { target, name, path, repoUrl }),
+        projectDelete: (target: OrchTarget, projectId: string) =>
+          invoke<void>("orch_project_delete", { target, projectId }),
+        sessionsList: (
+          target: OrchTarget,
+          workspace: string | null,
+          limit: number | null,
+          cursor: string | null
+        ) => invoke<SessionPageResponse>("orch_sessions_list", { target, workspace, limit, cursor }),
+        sessionDelete: (target: OrchTarget, sessionId: string) =>
+          invoke<void>("orch_session_delete", { target, sessionId }),
+        sessionReset: () => invoke<SessionPatch>("orch_session_reset"),
+        sessionLoad: (target: OrchTarget, sessionId: string, limit: number) =>
+          invoke<SessionPatch>("orch_session_load", { target, sessionId, limit }),
+        sessionLoadEarlier: (target: OrchTarget, sessionId: string, limit: number) =>
+          invoke<SessionPatch>("orch_session_load_earlier", { target, sessionId, limit }),
+        beginOptimisticTurn: (runId: string, text: string, attachments: AttachmentView[]) =>
+          invoke<SessionPatch[]>("orch_begin_optimistic_turn", { runId, text, attachments }),
+        setTailError: (message: string) => invoke<SessionPatch>("orch_set_tail_error", { message }),
+        stopSessionStream: () => invoke<void>("orch_stop_session_stream"),
+        chatCancel: (target: OrchTarget, sessionId: string) =>
+          invoke<void>("orch_chat_cancel", { target, sessionId }),
+        chatSend: (
+          target: OrchTarget,
+          request: unknown,
+          onPatch: (patch: SessionPatch) => void,
+          onError?: (msg: string) => void
+        ) => {
+          const channel = new Channel<StreamChannelEvent>();
+          channel.onmessage = (ev: StreamChannelEvent) => {
+            if (ev.type === "patch") onPatch(ev.patch);
+            else if (ev.type === "error") onError?.(ev.message);
+          };
+          return invoke<void>("orch_chat_send", { target, request, onEvent: channel });
+        },
+        chatFollow: (
+          target: OrchTarget,
+          sessionId: string,
+          onPatch: (patch: SessionPatch) => void,
+          onError?: (msg: string) => void
+        ) => {
+          const channel = new Channel<StreamChannelEvent>();
+          channel.onmessage = (ev: StreamChannelEvent) => {
+            if (ev.type === "patch") onPatch(ev.patch);
+            else if (ev.type === "error") onError?.(ev.message);
+          };
+          return invoke<void>("orch_chat_follow", { target, sessionId, onEvent: channel });
+        },
+        userEventsStart: (target: OrchTarget, onEvent: (ev: UserEvent) => void) => {
+          const channel = new Channel<UserEvent>();
+          channel.onmessage = onEvent;
+          return invoke<void>("orch_user_events_start", { target, onEvent: channel });
+        },
+        userEventsStop: (target: OrchTarget) =>
+          invoke<void>("orch_user_events_stop", { target }),
+        filesList: (target: OrchTarget, workspace: string, query: string, limit: number) =>
+          invoke<CloudFileListResponse>("orch_files_list", { target, workspace, query, limit }),
+        filesTree: (target: OrchTarget, workspace: string, path: string) =>
+          invoke<CloudDirListing>("orch_files_tree", { target, workspace, path }),
+        fileReadText: (target: OrchTarget, workspace: string, path: string) =>
+          invoke<CloudFileContent>("orch_file_read_text", { target, workspace, path }),
+        fileReadBinary: (target: OrchTarget, workspace: string, path: string) =>
+          invoke<ArrayBuffer>("orch_file_read_binary", { target, workspace, path }),
+        blobUpload: (target: OrchTarget, bytes: ArrayBuffer, mimeType: string, name: string) =>
+          invoke<BlobRef>("orch_blob_upload", bytes, {
+            headers: {
+              "x-orch-target": target,
+              "x-orch-mime": encodeURIComponent(mimeType || "application/octet-stream"),
+              "x-orch-name": encodeURIComponent(name || "file"),
+            },
+          }),
+        blobDownload: (target: OrchTarget, blobId: string) =>
+          invoke<ArrayBuffer>("orch_blob_download", { target, blobId }),
+        terminalOpen: (
+          target: OrchTarget,
+          id: string,
+          workspace: string,
+          cols: number,
+          rows: number,
+          onEvent: (evt: TerminalEvent) => void
+        ) => {
+          const channel = new Channel<TerminalEvent>();
+          channel.onmessage = onEvent;
+          return invoke<void>("orch_terminal_open", {
+            target,
+            id,
+            workspace,
+            cols,
+            rows,
+            onEvent: channel,
+          });
+        },
+        terminalWrite: (id: string, data: string) =>
+          invoke<void>("orch_terminal_write", { id, data }),
+        terminalResize: (id: string, cols: number, rows: number) =>
+          invoke<void>("orch_terminal_resize", { id, cols, rows }),
+        terminalClose: (id: string) => invoke<void>("orch_terminal_close", { id }),
+        dictationStart: async () => undefined,
+        dictationPushPcm: () => undefined,
+        dictationStop: () => undefined,
+        dictationCancel: () => undefined,
+      };
+    },
     reportError: (message, kind) => invoke("report_error", { message, kind }),
   };
 }

@@ -461,7 +461,7 @@ impl orchd::OrchBackend for CloudOrchBackend {
                 thinking_effort,
                 idempotency_key: req.idempotency_key,
                 workspace_display: Some(cw.repo_dir),
-                environment_note: Some("Cloud Linux Sandbox (E2B)".to_string()),
+                environment_note: Some("Cloud Linux Workspace".to_string()),
                 connector_tools,
                 ops,
                 store,

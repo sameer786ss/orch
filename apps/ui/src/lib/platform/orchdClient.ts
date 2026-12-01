@@ -8,12 +8,14 @@ import type {
 import { normalizePath } from "../utils";
 import type {
   FileEntry,
+  OrchClient,
+  OrchTarget,
   PlatformAdapter,
   PlatformEventName,
   PlatformEvents,
   PlatformShell,
 } from "./types";
-import { getOrchWorker, type OrchTarget, type OrchWorkerClient } from "./workerClient";
+import { getOrchWorker } from "./workerClient";
 
 const CLOUD_WORKSPACE_PREFIX = "cloud://";
 
@@ -81,14 +83,21 @@ export function createOrchdPlatform(shell: PlatformShell): PlatformAdapter {
   let activeWorkspace: ActiveWorkspace | null = null;
   let activeUserId: string | null = null;
   let localConfigured = false;
-  let workerPromise: Promise<OrchWorkerClient> | null = null;
+  let clientPromise: Promise<OrchClient> | null = null;
 
   const mediaUrlCache = new Map<string, string>();
   const mediaInFlight = new Map<string, Promise<string | null>>();
 
-  async function ensureWorker(): Promise<OrchWorkerClient> {
-    if (!workerPromise) {
-      workerPromise = (async () => {
+  async function ensureWorker(): Promise<OrchClient> {
+    if (!clientPromise) {
+      clientPromise = (async () => {
+        if (shell.createClient) {
+          if (!shell.isWeb && !localConfigured) {
+            const info = await shell.getLocalOrchd();
+            if (info) localConfigured = true;
+          }
+          return shell.createClient();
+        }
         const gw = await shell.getGatewayBaseUrl();
         const w = getOrchWorker(gw);
         if (!shell.isWeb && !localConfigured) {
@@ -101,15 +110,16 @@ export function createOrchdPlatform(shell: PlatformShell): PlatformAdapter {
         return w;
       })();
     }
-    return workerPromise;
+    return clientPromise;
   }
 
-  async function syncCloudToken(w: OrchWorkerClient, forceRefresh = false): Promise<void> {
+  async function syncCloudToken(w: OrchClient, forceRefresh = false): Promise<void> {
+    if (shell.createClient && !forceRefresh) return;
     const token = await shell.getGatewayToken(forceRefresh);
     await w.setCloudToken(token);
   }
 
-  async function withCloud<T>(fn: (w: OrchWorkerClient) => Promise<T>): Promise<T> {
+  async function withCloud<T>(fn: (w: OrchClient) => Promise<T>): Promise<T> {
     const w = await ensureWorker();
     await syncCloudToken(w, false);
     try {
@@ -125,7 +135,7 @@ export function createOrchdPlatform(shell: PlatformShell): PlatformAdapter {
 
   async function withTarget<T>(
     target: OrchTarget,
-    fn: (w: OrchWorkerClient) => Promise<T>,
+    fn: (w: OrchClient) => Promise<T>,
   ): Promise<T> {
     if (target === "cloud") return withCloud(fn);
     const w = await ensureWorker();
@@ -213,8 +223,8 @@ export function createOrchdPlatform(shell: PlatformShell): PlatformAdapter {
   }
 
   function stopEventLoops() {
-    if (!workerPromise) return;
-    void workerPromise.then((w) => {
+    if (!clientPromise) return;
+    void clientPromise.then((w) => {
       void w.userEventsStop("cloud");
       void w.userEventsStop("local");
     });
@@ -229,8 +239,8 @@ export function createOrchdPlatform(shell: PlatformShell): PlatformAdapter {
       stopEventLoops();
       activeWorkspace = null;
       clearMediaCacheInternal();
-      if (workerPromise) {
-        void workerPromise.then((w) => {
+      if (clientPromise) {
+        void clientPromise.then((w) => {
           void w.setCloudToken("");
           void w.sessionReset();
         });

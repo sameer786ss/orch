@@ -31,7 +31,7 @@ export function OpenProjectItems() {
         <LuCloud />
         <span className="row-label">
           Cloud project
-          <span className="menu-hint">Create a project workspace in E2B cloud</span>
+          <span className="menu-hint">Create a cloud project workspace</span>
         </span>
       </MenuItem>
     </>

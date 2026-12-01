@@ -85,7 +85,7 @@ fun NewProjectSheet(
             OrchTextField(
                 value = folderPath,
                 onValueChange = { folderPath = it },
-                placeholder = "Folder path in cloud sandbox (optional)",
+                placeholder = "Workspace folder path (optional)",
                 keyboardOptions = KeyboardOptions(
                     capitalization = KeyboardCapitalization.None,
                     imeAction = ImeAction.Next

@@ -4,7 +4,7 @@ import { GoogleAuthProvider, getAuth, signInWithPopup } from 'firebase/auth'
 function getCloudApiUrl(): string {
   const url = process.env.NEXT_PUBLIC_CLOUD_API_URL?.trim().replace(/\/+$/, '')
   if (!url) {
-    throw new Error('NEXT_PUBLIC_CLOUD_API_URL configuration is missing.')
+    throw new Error('Sign-in service is not configured.')
   }
   return url
 }
@@ -28,7 +28,7 @@ function getFirebaseAuth() {
   const projectId = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID?.trim()
   const appId = process.env.NEXT_PUBLIC_FIREBASE_APP_ID?.trim()
   if (!apiKey || !authDomain || !projectId) {
-    throw new Error('Firebase web configuration is missing.')
+    throw new Error('Sign-in configuration is missing.')
   }
   const app = getApps()[0] ?? initializeApp({ apiKey, authDomain, projectId, appId })
   return getAuth(app)
@@ -86,11 +86,11 @@ export async function createAuthHandoff(
   })
   if (!resp.ok) {
     const text = await resp.text().catch(() => '')
-    throw new Error(text.trim() || `Handoff failed (HTTP ${resp.status})`)
+    throw new Error(text.trim() || `Sign-in failed (HTTP ${resp.status})`)
   }
   const data = (await resp.json()) as { code: string }
   if (!data?.code) {
-    throw new Error('Handoff did not return an authorization code.')
+    throw new Error('Sign-in did not return an authorization code.')
   }
   return data.code
 }

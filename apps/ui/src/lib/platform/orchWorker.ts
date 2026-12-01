@@ -15,7 +15,7 @@ async function ensureClient(gatewayBaseUrl?: string): Promise<WasmOrchClient> {
   }
   await initPromise;
   if (!client) {
-    if (!gatewayBaseUrl) throw new Error("WASM worker not initialized");
+    if (!gatewayBaseUrl) throw new Error("Client worker not initialized");
     client = new WasmOrchClient(gatewayBaseUrl);
   }
   return client;

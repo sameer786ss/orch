@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod client_ipc;
 pub mod config;
 pub mod credentials;
 pub mod dictation;
@@ -214,6 +215,37 @@ pub fn run() {
             ipc::start_dictation,
             ipc::stop_dictation,
             ipc::report_error,
+            client_ipc::orch_bootstrap,
+            client_ipc::orch_budget,
+            client_ipc::orch_connectors_list,
+            client_ipc::orch_connector_connect,
+            client_ipc::orch_connector_disconnect,
+            client_ipc::orch_projects_list,
+            client_ipc::orch_project_create,
+            client_ipc::orch_project_delete,
+            client_ipc::orch_sessions_list,
+            client_ipc::orch_session_delete,
+            client_ipc::orch_session_reset,
+            client_ipc::orch_session_load,
+            client_ipc::orch_session_load_earlier,
+            client_ipc::orch_begin_optimistic_turn,
+            client_ipc::orch_set_tail_error,
+            client_ipc::orch_stop_session_stream,
+            client_ipc::orch_chat_cancel,
+            client_ipc::orch_chat_send,
+            client_ipc::orch_chat_follow,
+            client_ipc::orch_user_events_start,
+            client_ipc::orch_user_events_stop,
+            client_ipc::orch_files_list,
+            client_ipc::orch_files_tree,
+            client_ipc::orch_file_read_text,
+            client_ipc::orch_file_read_binary,
+            client_ipc::orch_blob_upload,
+            client_ipc::orch_blob_download,
+            client_ipc::orch_terminal_open,
+            client_ipc::orch_terminal_write,
+            client_ipc::orch_terminal_resize,
+            client_ipc::orch_terminal_close,
         ])
         .build(tauri::generate_context!())
         .expect("failed to build the application");

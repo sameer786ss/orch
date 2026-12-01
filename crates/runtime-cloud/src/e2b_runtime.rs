@@ -113,7 +113,7 @@ impl CloudCommandManager {
                             }
                             next = stream.next() => match next {
                                 None => {
-                                    handle.set_failed_if_running("\nsandbox process stream ended without exit status\n");
+                                    handle.set_failed_if_running("\nprocess stream ended without exit status\n");
                                     break;
                                 }
                                 Some(Err(err)) => {
@@ -276,13 +276,13 @@ impl SandboxManager {
             .user_semaphore(user_id)
             .acquire_owned()
             .await
-            .map_err(|_| AppError::unavailable("Sandbox capacity is unavailable"))?;
+            .map_err(|_| AppError::unavailable("Cloud workspace capacity is unavailable"))?;
         let global_permit = self
             .global_leases
             .clone()
             .acquire_owned()
             .await
-            .map_err(|_| AppError::unavailable("Sandbox capacity is unavailable"))?;
+            .map_err(|_| AppError::unavailable("Cloud workspace capacity is unavailable"))?;
         let slot = self.slot_for(&doc_id);
         let mut guard = slot.lock().await;
 
@@ -387,7 +387,7 @@ impl SandboxManager {
                 let mut guard = slot.lock().await;
                 if guard.active_leases == 0 {
                     if let Err(err) = manager.client.pause_sandbox(&conn.sandbox_id).await {
-                        tracing::warn!(sandbox_id = %conn.sandbox_id, error = %err, "failed to pause idle E2B sandbox");
+                        tracing::warn!(sandbox_id = %conn.sandbox_id, error = %err, "failed to pause idle workspace");
                     }
                     guard.conn = None;
                     guard.repo_ready = false;
@@ -755,14 +755,14 @@ impl E2bPtySession {
         self.cmd_tx
             .send(PtyControl::Input(data))
             .await
-            .map_err(|_| AppError::other("E2B PTY closed"))
+            .map_err(|_| AppError::other("Terminal session closed"))
     }
 
     pub async fn resize(&self, cols: u16, rows: u16) -> AppResult<()> {
         self.cmd_tx
             .send(PtyControl::Resize(cols, rows))
             .await
-            .map_err(|_| AppError::other("E2B PTY closed"))
+            .map_err(|_| AppError::other("Terminal session closed"))
     }
 
     pub fn kill(&self) {

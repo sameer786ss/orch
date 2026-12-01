@@ -130,7 +130,7 @@ pub async fn get_user(id_token: &str) -> AppResult<UserProfile> {
         .and_then(|u| u.into_iter().next())
         .ok_or_else(|| AppError::Gateway {
             status: 401,
-            body: "user not found in Firebase response".to_string(),
+            body: "User account not found".to_string(),
         })?;
 
     Ok(UserProfile {

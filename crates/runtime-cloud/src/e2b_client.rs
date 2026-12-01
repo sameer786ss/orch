@@ -181,20 +181,27 @@ impl E2bClient {
             .timeout(Duration::from_secs(config::E2B_REQUEST_TIMEOUT_SECS))
             .send()
             .await
-            .map_err(|e| AppError::bad_gateway(format!("E2B sandbox unreachable: {e}")))?;
+            .map_err(|e| {
+                tracing::warn!(error = %e, "cloud workspace create request unreachable");
+                AppError::bad_gateway("Cloud workspace service is unreachable")
+            })?;
         let status = resp.status();
         if !status.is_success() {
             let detail = resp.text().await.unwrap_or_default();
-            return Err(AppError::bad_gateway(format!("E2B create failed ({status}): {detail}")));
+            tracing::warn!(%status, detail = %detail, "cloud workspace create failed");
+            return Err(AppError::bad_gateway("Failed to create cloud workspace"));
         }
-        let body: Value = resp
-            .json()
-            .await
-            .map_err(|e| AppError::bad_gateway(format!("E2B create decode failed: {e}")))?;
+        let body: Value = resp.json().await.map_err(|e| {
+            tracing::warn!(error = %e, "cloud workspace create decode failed");
+            AppError::bad_gateway("Invalid cloud workspace response")
+        })?;
         let sandbox_id = body
             .get("sandboxID")
             .and_then(Value::as_str)
-            .ok_or_else(|| AppError::bad_gateway("E2B create response missing sandboxID"))?
+            .ok_or_else(|| {
+                tracing::warn!("cloud workspace create response missing identifier");
+                AppError::bad_gateway("Invalid cloud workspace response")
+            })?
             .to_string();
         let domain = body
             .get("domain")
@@ -219,19 +226,23 @@ impl E2bClient {
             .timeout(Duration::from_secs(config::E2B_REQUEST_TIMEOUT_SECS))
             .send()
             .await
-            .map_err(|e| AppError::bad_gateway(format!("E2B connect unreachable: {e}")))?;
+            .map_err(|e| {
+                tracing::warn!(error = %e, "cloud workspace connect unreachable");
+                AppError::bad_gateway("Cloud workspace service is unreachable")
+            })?;
         let status = resp.status();
         if status == StatusCode::NOT_FOUND {
             return Ok(None);
         }
         if !status.is_success() {
             let detail = resp.text().await.unwrap_or_default();
-            return Err(AppError::bad_gateway(format!("E2B connect failed ({status}): {detail}")));
+            tracing::warn!(%status, detail = %detail, "cloud workspace connect failed");
+            return Err(AppError::bad_gateway("Failed to connect to cloud workspace"));
         }
-        let body: Value = resp
-            .json()
-            .await
-            .map_err(|e| AppError::bad_gateway(format!("E2B connect decode failed: {e}")))?;
+        let body: Value = resp.json().await.map_err(|e| {
+            tracing::warn!(error = %e, "cloud workspace connect decode failed");
+            AppError::bad_gateway("Invalid cloud workspace response")
+        })?;
         let domain = body
             .get("domain")
             .and_then(Value::as_str)
@@ -258,13 +269,17 @@ impl E2bClient {
             .timeout(Duration::from_secs(config::E2B_REQUEST_TIMEOUT_SECS))
             .send()
             .await
-            .map_err(|e| AppError::bad_gateway(format!("E2B pause unreachable: {e}")))?;
+            .map_err(|e| {
+                tracing::warn!(error = %e, "cloud workspace pause unreachable");
+                AppError::bad_gateway("Cloud workspace service is unreachable")
+            })?;
         let status = resp.status();
         if status.is_success() || status == StatusCode::NOT_FOUND || status == StatusCode::CONFLICT {
             return Ok(());
         }
         let detail = resp.text().await.unwrap_or_default();
-        Err(AppError::bad_gateway(format!("E2B pause failed ({status}): {detail}")))
+        tracing::warn!(%status, detail = %detail, "cloud workspace pause failed");
+        Err(AppError::bad_gateway("Failed to pause cloud workspace"))
     }
 
     pub async fn delete_sandbox(&self, sandbox_id: &str) -> AppResult<()> {
@@ -275,13 +290,17 @@ impl E2bClient {
             .timeout(Duration::from_secs(config::E2B_REQUEST_TIMEOUT_SECS))
             .send()
             .await
-            .map_err(|e| AppError::bad_gateway(format!("E2B delete unreachable: {e}")))?;
+            .map_err(|e| {
+                tracing::warn!(error = %e, "cloud workspace delete unreachable");
+                AppError::bad_gateway("Cloud workspace service is unreachable")
+            })?;
         let status = resp.status();
         if status.is_success() || status == StatusCode::NOT_FOUND {
             return Ok(());
         }
         let detail = resp.text().await.unwrap_or_default();
-        Err(AppError::bad_gateway(format!("E2B delete failed ({status}): {detail}")))
+        tracing::warn!(%status, detail = %detail, "cloud workspace delete failed");
+        Err(AppError::bad_gateway("Failed to delete cloud workspace"))
     }
 
     fn envd_request(
@@ -306,17 +325,23 @@ impl E2bClient {
             .timeout(Duration::from_secs(config::E2B_REQUEST_TIMEOUT_SECS))
             .send()
             .await
-            .map_err(|e| AppError::bad_gateway(format!("E2B RPC unreachable: {e}")))?;
+            .map_err(|e| {
+                tracing::warn!(procedure, error = %e, "cloud workspace RPC unreachable");
+                AppError::bad_gateway("Cloud workspace is unreachable")
+            })?;
         let status = resp.status();
         let text = resp.text().await.unwrap_or_default();
         if !status.is_success() {
-            return Err(AppError::bad_gateway(format!("E2B RPC {procedure} failed ({status}): {text}")));
+            tracing::warn!(procedure, %status, detail = %text, "cloud workspace RPC failed");
+            return Err(AppError::bad_gateway("Cloud workspace operation failed"));
         }
         if text.trim().is_empty() {
             return Ok(json!({}));
         }
-        serde_json::from_str(&text)
-            .map_err(|e| AppError::bad_gateway(format!("E2B RPC invalid JSON: {e}")))
+        serde_json::from_str(&text).map_err(|e| {
+            tracing::warn!(procedure, error = %e, "cloud workspace RPC invalid JSON");
+            AppError::bad_gateway("Invalid cloud workspace response")
+        })
     }
 
     pub async fn stat(&self, conn: &SandboxConn, path: &str) -> AppResult<Option<EnvdStat>> {
@@ -327,7 +352,10 @@ impl E2bClient {
             .timeout(Duration::from_secs(config::E2B_REQUEST_TIMEOUT_SECS))
             .send()
             .await
-            .map_err(|e| AppError::bad_gateway(format!("E2B stat unreachable: {e}")))?;
+            .map_err(|e| {
+                tracing::warn!(error = %e, "cloud workspace stat unreachable");
+                AppError::bad_gateway("Cloud workspace is unreachable")
+            })?;
         let status = resp.status();
         let text = resp.text().await.unwrap_or_default();
         if status == StatusCode::NOT_FOUND {
@@ -336,14 +364,17 @@ impl E2bClient {
         let body: Value = if text.trim().is_empty() {
             Value::Null
         } else {
-            serde_json::from_str(&text)
-                .map_err(|e| AppError::bad_gateway(format!("E2B stat invalid JSON: {e}")))?
+            serde_json::from_str(&text).map_err(|e| {
+                tracing::warn!(error = %e, "cloud workspace stat invalid JSON");
+                AppError::bad_gateway("Invalid cloud workspace response")
+            })?
         };
         if !status.is_success() {
             if body.get("code").and_then(Value::as_str) == Some("not_found") {
                 return Ok(None);
             }
-            return Err(AppError::bad_gateway(format!("E2B stat failed ({status}): {text}")));
+            tracing::warn!(%status, detail = %text, "cloud workspace stat failed");
+            return Err(AppError::bad_gateway("Failed to inspect workspace file"));
         }
         Ok(body.get("entry").map(parse_entry))
     }
@@ -370,24 +401,28 @@ impl E2bClient {
             .timeout(Duration::from_secs(120))
             .send()
             .await
-            .map_err(|e| AppError::bad_gateway(format!("E2B read unreachable: {e}")))?;
+            .map_err(|e| {
+                tracing::warn!(error = %e, "cloud workspace read unreachable");
+                AppError::bad_gateway("Cloud workspace is unreachable")
+            })?;
         let status = resp.status();
         if status == StatusCode::NOT_FOUND {
             return Err(AppError::not_found(format!("not found: {path}")));
         }
         if !status.is_success() {
             let detail = resp.text().await.unwrap_or_default();
-            return Err(AppError::bad_gateway(format!("E2B read failed ({status}): {detail}")));
+            tracing::warn!(%status, detail = %detail, "cloud workspace read failed");
+            return Err(AppError::bad_gateway("Failed to read workspace file"));
         }
         Ok(resp)
     }
 
     pub async fn read_bytes(&self, conn: &SandboxConn, path: &str) -> AppResult<Vec<u8>> {
         let resp = self.read_bytes_stream(conn, path).await?;
-        resp.bytes()
-            .await
-            .map(|b| b.to_vec())
-            .map_err(|e| AppError::bad_gateway(format!("E2B read body failed: {e}")))
+        resp.bytes().await.map(|b| b.to_vec()).map_err(|e| {
+            tracing::warn!(error = %e, "cloud workspace read body failed");
+            AppError::bad_gateway("Failed to read workspace file")
+        })
     }
 
     pub async fn read_bytes_prefix(
@@ -402,20 +437,27 @@ impl E2bClient {
             .timeout(Duration::from_secs(120))
             .send()
             .await
-            .map_err(|e| AppError::bad_gateway(format!("E2B read unreachable: {e}")))?;
+            .map_err(|e| {
+                tracing::warn!(error = %e, "cloud workspace read prefix unreachable");
+                AppError::bad_gateway("Cloud workspace is unreachable")
+            })?;
         let status = resp.status();
         if status == StatusCode::NOT_FOUND {
             return Err(AppError::not_found(format!("not found: {path}")));
         }
         if !status.is_success() {
             let detail = resp.text().await.unwrap_or_default();
-            return Err(AppError::bad_gateway(format!("E2B read failed ({status}): {detail}")));
+            tracing::warn!(%status, detail = %detail, "cloud workspace read prefix failed");
+            return Err(AppError::bad_gateway("Failed to read workspace file"));
         }
         let mut stream = resp.bytes_stream();
         let mut buf = Vec::new();
         let mut truncated = false;
         while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(|e| AppError::bad_gateway(format!("E2B stream failed: {e}")))?;
+            let chunk = chunk.map_err(|e| {
+                tracing::warn!(error = %e, "cloud workspace read stream failed");
+                AppError::bad_gateway("Failed to read workspace file")
+            })?;
             buf.extend_from_slice(&chunk);
             if buf.len() > max_bytes {
                 truncated = true;
@@ -435,11 +477,15 @@ impl E2bClient {
             .timeout(Duration::from_secs(120))
             .send()
             .await
-            .map_err(|e| AppError::bad_gateway(format!("E2B write unreachable: {e}")))?;
+            .map_err(|e| {
+                tracing::warn!(error = %e, "cloud workspace write unreachable");
+                AppError::bad_gateway("Cloud workspace is unreachable")
+            })?;
         let status = resp.status();
         if !status.is_success() {
             let detail = resp.text().await.unwrap_or_default();
-            return Err(AppError::bad_gateway(format!("E2B write failed ({status}): {detail}")));
+            tracing::warn!(%status, detail = %detail, "cloud workspace write failed");
+            return Err(AppError::bad_gateway("Failed to write workspace file"));
         }
         Ok(())
     }
@@ -480,11 +526,15 @@ impl E2bClient {
             .body(framed)
             .send()
             .await
-            .map_err(|e| AppError::bad_gateway(format!("E2B process start unreachable: {e}")))?;
+            .map_err(|e| {
+                tracing::warn!(error = %e, "cloud workspace process start unreachable");
+                AppError::bad_gateway("Cloud workspace is unreachable")
+            })?;
         let status = resp.status();
         if !status.is_success() {
             let detail = resp.text().await.unwrap_or_default();
-            return Err(AppError::bad_gateway(format!("E2B process start failed ({status}): {detail}")));
+            tracing::warn!(%status, detail = %detail, "cloud workspace process start failed");
+            return Err(AppError::bad_gateway("Failed to start workspace process"));
         }
         Ok(resp)
     }
@@ -555,12 +605,15 @@ impl E2bClient {
                         let _ = self.send_signal(conn, p, "SIGNAL_SIGKILL").await;
                     }
                     return Err(AppError::gateway_timeout(format!(
-                        "sandbox command timed out after {timeout_secs}s"
+                        "command timed out after {timeout_secs}s"
                     )));
                 }
                 next = stream.next() => match next {
                     None => break,
-                    Some(Err(e)) => return Err(AppError::bad_gateway(format!("E2B stream error: {e}"))),
+                    Some(Err(e)) => {
+                        tracing::warn!(error = %e, "cloud workspace command stream error");
+                        return Err(AppError::bad_gateway("Workspace command stream failed"));
+                    }
                     Some(Ok(chunk)) => {
                         decoder.push(&chunk);
                         loop {
@@ -592,7 +645,7 @@ impl E2bClient {
         }
 
         let code = exit_code.ok_or_else(|| {
-            AppError::bad_gateway("sandbox process stream ended without exit status")
+            AppError::bad_gateway("Workspace command ended without exit status")
         })?;
         Ok((
             code,

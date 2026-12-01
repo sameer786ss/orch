@@ -66,7 +66,7 @@ impl InnerClient {
                 .local_http
                 .borrow()
                 .clone()
-                .ok_or_else(|| ClientError::other("local orchd not configured"))?;
+                .ok_or_else(|| ClientError::other("Local workspace runtime is not connected"))?;
             let token = self.local_token.borrow().clone();
             Ok((http, token))
         } else {
@@ -697,7 +697,10 @@ impl WasmOrchClient {
                                 &JsValue::from_str(&text),
                             );
                         }
-                        Err(_) => break,
+                        Err(err) => {
+                            let _ = on_event.call2(&JsValue::NULL, &JsValue::from_str("error"), &JsValue::from_str(&err.to_string()));
+                            break;
+                        }
                     }
                 }
             };

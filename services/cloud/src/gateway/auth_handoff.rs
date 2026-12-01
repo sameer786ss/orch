@@ -60,7 +60,7 @@ pub async fn create_handoff(
         return Err(ApiError::forbidden("User identity mismatch"));
     }
     if !is_valid_pkce_token(&req.code_challenge) {
-        return Err(ApiError::bad_request("Invalid PKCE code_challenge"));
+        return Err(ApiError::bad_request("Invalid sign-in challenge"));
     }
     let refresh_token = req.refresh_token.trim();
     if refresh_token.is_empty() || refresh_token.len() > 4096 {
@@ -103,7 +103,7 @@ pub async fn exchange_handoff(
     Json(req): Json<AuthExchangeRequest>,
 ) -> ApiResult<Json<AuthExchangeResponse>> {
     if req.code.trim().is_empty() || !is_valid_pkce_token(&req.code_verifier) {
-        return Err(ApiError::bad_request("Invalid handoff exchange payload"));
+        return Err(ApiError::bad_request("Invalid sign-in exchange request"));
     }
     let pending = state
         .auth_handoffs

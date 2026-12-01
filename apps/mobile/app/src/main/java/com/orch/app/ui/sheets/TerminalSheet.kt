@@ -216,7 +216,7 @@ fun TerminalSheet(
             if (terminal.rows.isEmpty()) {
                 Text(
                     text = when (terminal.status) {
-                        TerminalStatus.Connecting -> "Connecting to cloud sandbox..."
+                        TerminalStatus.Connecting -> "Connecting to cloud terminal..."
                         TerminalStatus.Connected -> "Shell ready."
                         TerminalStatus.Exited -> "Session exited. Tap refresh to reconnect."
                         TerminalStatus.Disconnected -> "Disconnected."
@@ -296,7 +296,7 @@ fun TerminalSheet(
                 Box(modifier = Modifier.weight(1f).padding(vertical = 8.dp)) {
                     if (command.isEmpty()) {
                         Text(
-                            text = "Run command in sandbox...",
+                            text = "Run command...",
                             style = OrchMonoBody,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

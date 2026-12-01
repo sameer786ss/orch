@@ -154,7 +154,7 @@ export default function OrchDesktopPage() {
           </CardContent>
           <CardFooter className="bg-transparent pt-2 pb-5">
             <Button variant="outline" nativeButton={false} render={<Link href="/security" />}>
-              <span>Read Security &amp; OAuth Architecture</span>
+              <span>Security &amp; OAuth Compliance</span>
               <ArrowRight className="size-4" />
             </Button>
           </CardFooter>

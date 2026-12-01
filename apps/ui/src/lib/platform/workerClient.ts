@@ -14,7 +14,9 @@ import type {
   SessionPatch,
   UserEvent,
 } from "../generated";
-import type { TerminalEvent } from "./types";
+import type { OrchClient, OrchTarget, TerminalEvent } from "./types";
+
+export type { OrchClient, OrchTarget };
 
 export interface PkceChallenge {
   codeVerifier: string;
@@ -26,8 +28,6 @@ export interface FirebaseRefreshResponse {
   idToken: string;
   refreshToken: string;
 }
-
-export type OrchTarget = "local" | "cloud";
 
 interface RpcResp {
   id?: number;
@@ -45,7 +45,7 @@ interface RpcResp {
   payload?: unknown;
 }
 
-export class OrchWorkerClient {
+export class OrchWorkerClient implements OrchClient {
   private worker: Worker;
   private ready: Promise<void>;
   private nextId = 1;
@@ -88,10 +88,15 @@ export class OrchWorkerClient {
         if (text) entry.onEvent({ type: "data", data: text });
       } else if (msg.kind === "text" && typeof msg.payload === "string") {
         try {
-          const parsed = JSON.parse(msg.payload) as { type?: string };
+          const parsed = JSON.parse(msg.payload) as { type?: string; message?: string };
           if (parsed.type === "exit") entry.onEvent({ type: "exit" });
+          else if (parsed.type === "error" && parsed.message) {
+            entry.onEvent({ type: "error", message: parsed.message });
+          }
         } catch {
         }
+      } else if (msg.kind === "error" && typeof msg.payload === "string") {
+        entry.onEvent({ type: "error", message: msg.payload });
       } else if (msg.kind === "exit") {
         const tail = entry.decoder.decode();
         if (tail) entry.onEvent({ type: "data", data: tail });

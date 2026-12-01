@@ -121,14 +121,19 @@ async fn main() {
         )
         .layer(
             CorsLayer::new()
-                .allow_methods([Method::GET, Method::POST, Method::DELETE])
-                .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
+                .allow_methods([Method::GET, Method::POST, Method::DELETE, Method::OPTIONS])
+                .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE, header::ACCEPT])
                 .allow_origin([
                     header::HeaderValue::from_static("https://orch.live"),
                     header::HeaderValue::from_static("https://code.orch.live"),
                     header::HeaderValue::from_static("http://localhost:3000"),
                     header::HeaderValue::from_static("http://localhost:1420"),
                     header::HeaderValue::from_static("http://localhost:1421"),
+                    header::HeaderValue::from_static("http://127.0.0.1:1420"),
+                    header::HeaderValue::from_static("http://127.0.0.1:1421"),
+                    header::HeaderValue::from_static("tauri://localhost"),
+                    header::HeaderValue::from_static("http://tauri.localhost"),
+                    header::HeaderValue::from_static("https://tauri.localhost"),
                 ]),
         );
 

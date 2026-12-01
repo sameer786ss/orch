@@ -134,7 +134,7 @@ The skill content gives you a proven sequence of steps, tool calls, and checks â
     if has_connector_tools {
         sections.push(Section::new(
             "connected_services",
-            "You have access to external apps and SaaS integrations through Composio Tool Router meta-tools.\n\
+            "You have access to external apps and SaaS integrations through connected app tools.\n\
 - Use `COMPOSIO_SEARCH_TOOLS` first to discover tools for the user's request and inspect connection status for the needed toolkit.\n\
 - If an app requires authentication and is not connected, call `COMPOSIO_MANAGE_CONNECTIONS` to create an authorization link and share the returned link directly with the user so they can connect their account, then wait for them to finish before retrying.\n\
 - Inspect parameter schemas with `COMPOSIO_GET_TOOL_SCHEMAS` when schemas are omitted or incomplete, and execute discovered actions through `COMPOSIO_MULTI_EXECUTE_TOOL`.\n\

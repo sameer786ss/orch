@@ -33,7 +33,7 @@ function ModeChooser({ onSelect }: { onSelect: (mode: "local" | "cloud") => void
       <button type="button" className="card" onClick={() => onSelect("cloud")}>
         <LuCloud />
         <strong>Cloud project</strong>
-        <span className="card-text">Create a workspace folder in an E2B cloud sandbox</span>
+        <span className="card-text">Create a cloud workspace for your project</span>
       </button>
     </div>
   );
@@ -224,7 +224,7 @@ function CloudView({ onDone }: { onDone: () => void }) {
           className="field"
           value={folderPath}
           onChange={(e) => setFolderPath(e.target.value)}
-          placeholder="Defaults to /home/user/workspace/<project-name>"
+          placeholder="Optional custom folder path"
           spellCheck={false}
         />
       </label>

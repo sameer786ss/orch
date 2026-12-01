@@ -125,7 +125,7 @@ function ProjectRow({
                 {workspaceMode(project) === "cloud" ? "Delete project" : "Remove project"}
                 <span className="menu-hint">
                   {workspaceMode(project) === "cloud"
-                    ? "Removes sandbox and all project chats"
+                    ? "Deletes cloud workspace and all project chats"
                     : "Clears local chats; files stay on disk"}
                 </span>
               </span>
@@ -308,7 +308,7 @@ function ConversationsAndProjects() {
         description={
           pendingProject
             ? workspaceMode(pendingProject) === "cloud"
-              ? `This deletes ${pendingProject.name} from Orch across all devices, destroys its E2B cloud sandbox, and permanently deletes all conversations for this project.`
+              ? `This deletes ${pendingProject.name} from Orch across all devices, removes its cloud workspace, and permanently deletes all conversations for this project.`
               : `This removes ${pendingProject.name} from Orch and clears its local conversation history. Your files on disk stay untouched.`
             : ""
         }
