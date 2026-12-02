@@ -7,7 +7,6 @@ use base64::Engine;
 use orch_protocol::models::{
     AuthExchangeRequest, AuthExchangeResponse, AuthHandoffRequest, AuthHandoffResponse, AuthUserDto,
 };
-use ring::constant_time::verify_slices_are_equal;
 use ring::digest::{digest, SHA256};
 use ring::rand::{SecureRandom, SystemRandom};
 
@@ -28,6 +27,10 @@ fn is_valid_pkce_token(value: &str) -> bool {
         && value
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b.iter()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
 fn random_code() -> ApiResult<String> {
@@ -106,7 +109,7 @@ pub async fn exchange_handoff(
         .ok_or_else(|| ApiError::unauthorized())?;
 
     let computed = URL_SAFE_NO_PAD.encode(digest(&SHA256, req.code_verifier.as_bytes()).as_ref());
-    if verify_slices_are_equal(computed.as_bytes(), pending.code_challenge.as_bytes()).is_err() {
+    if !ct_eq(computed.as_bytes(), pending.code_challenge.as_bytes()) {
         return Err(ApiError::unauthorized());
     }
 
