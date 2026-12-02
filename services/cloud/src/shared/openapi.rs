@@ -129,6 +129,20 @@ pub fn build_openapi() -> utoipa::openapi::OpenApi {
         target.responses.extend(comp.responses);
         target.security_schemes.extend(comp.security_schemes);
     }
+    for (path, item) in &mut doc.paths.paths {
+        let slug = path.trim_start_matches('/').replace(['/', '{', '}'], "_");
+        for (method, op) in [
+            ("get", &mut item.get),
+            ("post", &mut item.post),
+            ("put", &mut item.put),
+            ("patch", &mut item.patch),
+            ("delete", &mut item.delete),
+        ] {
+            if let Some(operation) = op.as_mut() {
+                operation.operation_id = Some(format!("{method}_{slug}"));
+            }
+        }
+    }
     doc
 }
 
