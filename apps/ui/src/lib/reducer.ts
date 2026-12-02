@@ -695,7 +695,6 @@ export class SessionStreamReducer {
             stillStreaming: true,
           });
         }
-        this.lastSeq = Math.max(this.lastSeq, event.snapshot.baseSeq);
         if (event.snapshot.usage) this.usage = event.snapshot.usage;
         this.live = structuredClone(event.snapshot);
         outcome.patches.push({
@@ -712,7 +711,6 @@ export class SessionStreamReducer {
         if (ev.type === "usage") {
           this.usage = ev;
         }
-        this.lastSeq = Math.max(this.lastSeq, event.baseSeq);
 
         if (this.live && this.live.runId === event.runId) {
           if (event.rev > 0 && event.rev <= this.live.rev) return outcome;

@@ -87,19 +87,16 @@ impl DictationManager {
             loop {
                 tokio::select! {
                     biased;
-                    cmd = rx.recv() => match cmd {
-                        Some(DictationCmd::Pcm(bytes)) if !stopping => {
+                    cmd = rx.recv(), if !stopping => match cmd {
+                        Some(DictationCmd::Pcm(bytes)) => {
                             if !bytes.is_empty() && write.send(Message::Binary(bytes.into())).await.is_err() {
                                 break;
                             }
                         }
-                        Some(DictationCmd::Pcm(_)) => {}
                         Some(DictationCmd::Stop) => {
-                            if !stopping {
-                                stopping = true;
-                                flush_timer.as_mut().reset(tokio::time::Instant::now() + std::time::Duration::from_secs(3));
-                                let _ = write.send(Message::Text(r#"{"type":"stop"}"#.into())).await;
-                            }
+                            stopping = true;
+                            flush_timer.as_mut().reset(tokio::time::Instant::now() + std::time::Duration::from_secs(3));
+                            let _ = write.send(Message::Text(r#"{"type":"stop"}"#.into())).await;
                         }
                         Some(DictationCmd::Cancel) | None => {
                             ended = true;

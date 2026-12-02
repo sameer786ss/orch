@@ -154,12 +154,10 @@ class CoreBridge(
         val (_, rawTicket) = postJson("/transcribe/ticket", "{}")
         val ticket = OrchJson.decodeFromString<TranscribeTicketResponse>(rawTicket).ticket
         val wsUrl = "$baseUrl/transcribe/stream"
-            .replaceFirst("https://", "wss://")
-            .replaceFirst("http://", "ws://")
             .toHttpUrl()
             .newBuilder()
             .addQueryParameter("ticket", ticket)
-            .addQueryParameter("language", language)
+            .addQueryParameter("lang", language)
             .build()
 
         val gen: Long
@@ -636,8 +634,6 @@ class CoreBridge(
         val (_, rawTicket) = postJson("/cloud/terminal/ticket", "{}")
         val ticket = OrchJson.decodeFromString<TerminalTicketResponse>(rawTicket).ticket
         val wsUrl = "$baseUrl/cloud/terminal"
-            .replaceFirst("https://", "wss://")
-            .replaceFirst("http://", "ws://")
             .toHttpUrl()
             .newBuilder()
             .addQueryParameter("workspace", workspace)

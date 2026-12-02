@@ -40,6 +40,7 @@ parking_lot        = { workspace = true }
 reqwest            = { workspace = true, features = ["form"] }
 ringbuf            = "0.4"
 rubato             = "0.15"
+rustls             = { workspace = true }
 secrecy            = "0.10.3"
 sentry             = { version = "0.36", default-features = false, features = ["backtrace", "contexts", "panic", "reqwest", "rustls"] }
 sentry-tracing     = "0.36.0"

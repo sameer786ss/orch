@@ -226,7 +226,6 @@ class SessionReducer {
                         )
                     )
                 }
-                lastSeq = maxOf(lastSeq, snap.baseSeq)
                 snap.usage?.let { usage = it }
                 live = snap
                 patches.add(SessionPatch.ActiveTurnUpdated(turn = snapshotToActiveTurn(snap)))
@@ -240,7 +239,6 @@ class SessionReducer {
                 if (ev is ChatEvent.Usage) {
                     usage = ev.toTurnUsage()
                 }
-                lastSeq = maxOf(lastSeq, event.baseSeq)
 
                 val existing = live
                 if (existing != null && existing.runId == event.runId) {

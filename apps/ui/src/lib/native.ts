@@ -76,10 +76,6 @@ export function formatRelativeTime(ts?: number): string {
   return `${Math.round(sec / 31536000)}y`;
 }
 
-// ============================================================================
-// Web PKCE / Firebase / Media / OAuth Helpers
-// ============================================================================
-
 const OAUTH_CHANNEL = "orch-oauth";
 const OAUTH_STORAGE_KEY = "orch:oauth:last";
 const OAUTH_PENDING_SESSION_KEY = "orch:oauth:pending";
@@ -321,10 +317,6 @@ if (IS_WEB) {
   registerWebTokenGetter((forceRefresh = false) => commands.getAuthToken(forceRefresh));
 }
 
-// ============================================================================
-// Desktop Context Menu & Updater
-// ============================================================================
-
 function initDesktopContextMenus() {
   type Item = "Undo" | "Redo" | "Cut" | "Copy" | "Paste" | "SelectAll" | "Separator";
   const menus = new Map<string, Promise<Menu>>();
@@ -439,10 +431,6 @@ function createDesktopUpdater() {
   };
 }
 
-// ============================================================================
-// WebSockets for Terminal & Dictation on Web
-// ============================================================================
-
 const webTerminals = new Map<string, WebSocket>();
 let webDictation: { capture: PcmCaptureHandle; ws: WebSocket } | null = null;
 
@@ -473,10 +461,6 @@ function filesToAttachments(files: File[], imageSet: Set<string>): PlatformAttac
     };
   });
 }
-
-// ============================================================================
-// Unified Native/Web Platform Export
-// ============================================================================
 
 export const native = {
   isWeb: IS_WEB,
@@ -825,14 +809,6 @@ export const native = {
     wsUrl.searchParams.set("lang", "en-US");
     const ws = new WebSocket(wsUrl.toString());
     ws.binaryType = "arraybuffer";
-    let ready = false;
-    const capture = await startPcm16Capture((pcm16) => {
-      if (ready && ws.readyState === WebSocket.OPEN) ws.send(pcm16);
-    });
-    webDictation = { capture, ws };
-    ws.onopen = () => {
-      ready = true;
-    };
     ws.onmessage = (ev) => {
       if (typeof ev.data === "string") {
         try {
@@ -841,7 +817,6 @@ export const native = {
             const cur = webDictation;
             if (cur?.ws === ws) {
               webDictation = null;
-              ready = false;
               void cur.capture.stop().catch(() => {});
             }
           }
@@ -859,6 +834,10 @@ export const native = {
         onEvent({ type: "stopped" });
       }
     };
+    const capture = await startPcm16Capture((pcm16) => {
+      if (ws.readyState === WebSocket.OPEN) ws.send(pcm16);
+    });
+    webDictation = { capture, ws };
   },
 
   async stopDictation(): Promise<void> {
@@ -868,7 +847,6 @@ export const native = {
     }
     const cur = webDictation;
     if (!cur) return;
-    webDictation = null;
     await cur.capture.stop().catch(() => {});
     if (cur.ws.readyState === WebSocket.OPEN) {
       cur.ws.send(JSON.stringify({ type: "stop" }));

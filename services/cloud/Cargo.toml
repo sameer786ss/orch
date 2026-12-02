@@ -36,6 +36,7 @@ reqwest            = { workspace = true, features = ["multipart", "form", "query
 reqwest-middleware = { workspace = true, features = ["query", "json"] }
 reqwest-retry      = { workspace = true }
 ring               = "0.17"
+rustls             = { workspace = true }
 serde              = { workspace = true }
 serde_json         = { workspace = true }
 tokio              = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "net", "signal"] }

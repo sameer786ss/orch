@@ -61,12 +61,16 @@ export async function startPcm16Capture(
   }
   const source = ctx.createMediaStreamSource(stream);
   const node = new AudioWorkletNode(ctx, "orch-pcm16-downsampler");
+  const silentGain = ctx.createGain();
+  silentGain.gain.value = 0;
   node.port.onmessage = (ev: MessageEvent<ArrayBuffer>) => {
     if (ev.data instanceof ArrayBuffer && ev.data.byteLength > 0) {
       onChunk(ev.data);
     }
   };
   source.connect(node);
+  node.connect(silentGain);
+  silentGain.connect(ctx.destination);
   if (ctx.state === "suspended") {
     await ctx.resume();
   }
@@ -79,6 +83,7 @@ export async function startPcm16Capture(
       try {
         source.disconnect();
         node.disconnect();
+        silentGain.disconnect();
       } catch {
       }
       for (const track of stream.getTracks()) track.stop();

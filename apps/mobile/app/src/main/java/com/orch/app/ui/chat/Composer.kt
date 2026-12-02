@@ -484,6 +484,11 @@ private fun MicButton(
             }
             if (started.isFailure) {
                 connecting = false
+                Toast.makeText(
+                    context,
+                    started.exceptionOrNull()?.message ?: "Dictation connection failed.",
+                    Toast.LENGTH_SHORT
+                ).show()
                 return@launch
             }
             val rec = recorder.start(

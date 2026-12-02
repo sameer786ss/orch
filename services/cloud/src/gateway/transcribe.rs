@@ -50,9 +50,9 @@ struct AssemblyAiMsg {
     kind: Option<String>,
     turn_order: Option<u64>,
     #[serde(default)]
-    turn_is_formatted: bool,
+    turn_is_formatted: Option<bool>,
     #[serde(default)]
-    end_of_turn: bool,
+    end_of_turn: Option<bool>,
     transcript: Option<String>,
     audio_duration_seconds: Option<f64>,
     session_duration_seconds: Option<f64>,
@@ -330,7 +330,9 @@ async fn run_session(state: ServerState, user_id: String, socket: WebSocket) {
                                 continue;
                             }
                             let turn_order = parsed.turn_order.unwrap_or(0);
-                            if !parsed.end_of_turn || !parsed.turn_is_formatted {
+                            if !parsed.end_of_turn.unwrap_or(false)
+                                || !parsed.turn_is_formatted.unwrap_or(false)
+                            {
                                 if !send_event(
                                     &mut ws_tx,
                                     &DictationEvent::Partial {
