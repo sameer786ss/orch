@@ -31,31 +31,27 @@ function useMinuteTick() {
 const SessionRow = memo(function SessionRow({
   session,
   active,
-  locked,
   onRequestDelete,
 }: {
   session: SessionSummary;
   active: boolean;
-  locked: boolean;
   onRequestDelete: (session: SessionSummary) => void;
 }) {
   const selectSession = useChatStore((s) => s.selectSession);
   const title = session.title || "New conversation";
 
   return (
-    <Tooltip content={locked ? "Stop the agent to switch conversations" : undefined} side="right">
-      <div className="row" data-depth="1" data-active={active}>
-        <button
-          type="button"
-          className="row-main"
-          title={title}
-          disabled={locked}
-          aria-current={active ? "page" : undefined}
-          onClick={() => {
-            void selectSession(session.id);
-            showChat();
-          }}
-        >
+    <div className="row" data-depth="1" data-active={active}>
+      <button
+        type="button"
+        className="row-main"
+        title={title}
+        aria-current={active ? "page" : undefined}
+        onClick={() => {
+          void selectSession(session.id);
+          showChat();
+        }}
+      >
           <span className="row-label">{title}</span>
         </button>
         <span className="row-meta">{formatRelativeTime(session.updatedAt)}</span>
@@ -78,7 +74,6 @@ const SessionRow = memo(function SessionRow({
           </Menu>
         </span>
       </div>
-    </Tooltip>
   );
 });
 
@@ -143,7 +138,6 @@ function ConversationsAndProjects() {
   const loadingMoreSessions = useChatStore((s) => s.loadingMoreSessions);
   const loadMoreSessions = useChatStore((s) => s.loadMoreSessions);
   const currentSessionId = useChatStore((s) => s.currentSessionId);
-  const streaming = useChatStore((s) => s.streaming);
   const deleteSession = useChatStore((s) => s.deleteSession);
   const view = useShell((s) => s.view);
   const current = useWorkspaceStore((s) => s.current);
@@ -158,7 +152,7 @@ function ConversationsAndProjects() {
   const [pendingProject, setPendingProject] = useState<WorkspaceMeta | null>(null);
   const [deleting, setDeleting] = useState(false);
 
-  const locked = streaming || busy;
+  const locked = busy;
   const isGeneral = current === null;
   useMinuteTick();
 
@@ -221,7 +215,6 @@ function ConversationsAndProjects() {
               key={session.id}
               session={session}
               active={view === "chat" && session.id === currentSessionId}
-              locked={streaming && session.id !== currentSessionId}
               onRequestDelete={setPendingSession}
             />
           ))}
@@ -270,7 +263,6 @@ function ConversationsAndProjects() {
                     key={session.id}
                     session={session}
                     active={view === "chat" && session.id === currentSessionId}
-                    locked={streaming && session.id !== currentSessionId}
                     onRequestDelete={setPendingSession}
                   />
                 ))}
@@ -371,7 +363,6 @@ export function Sidebar() {
   const view = useShell((s) => s.view);
   const sidebarOpen = useShell((s) => s.sidebarOpen);
   const setView = useShell((s) => s.setView);
-  const streaming = useChatStore((s) => s.streaming);
   const newChat = useChatStore((s) => s.newChat);
 
   useEffect(() => {
@@ -385,7 +376,6 @@ export function Sidebar() {
           variant="subtle"
           size="lg"
           block
-          disabled={streaming}
           onClick={() => {
             newChat();
             setView("chat");

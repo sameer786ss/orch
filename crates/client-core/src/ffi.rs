@@ -8,7 +8,7 @@ use orch_protocol::events::{
 use orch_protocol::models::{
     AuthExchangeResponse, BootstrapResponse, BudgetDto, CloudChatStreamRequest, CloudDirListing,
     CloudFileContent, CloudFileListResponse, CloudProjectDto, ConnectorAccountDto,
-    ConnectorCatalogEntry,
+    ConnectorCatalogEntry, ConnectorDto,
 };
 use orch_protocol::views::{AttachmentView, SessionPatch, SessionViewState};
 use parking_lot::Mutex;
@@ -304,6 +304,16 @@ impl OrchCore {
     pub async fn composio_disconnect(&self, account_id: String) -> Result<(), OrchCoreError> {
         let token = fetch_token(self.token_provider.clone()).await?;
         Ok(self.http.composio_disconnect(&token, &account_id).await?)
+    }
+
+    pub async fn connectors_list(&self) -> Result<Vec<ConnectorDto>, OrchCoreError> {
+        let token = fetch_token(self.token_provider.clone()).await?;
+        Ok(self.http.connectors_list(&token).await?)
+    }
+
+    pub async fn connector_disconnect(&self, toolkit: String) -> Result<(), OrchCoreError> {
+        let token = fetch_token(self.token_provider.clone()).await?;
+        Ok(self.http.connector_disconnect(&token, &toolkit).await?)
     }
 
     pub async fn cloud_projects(&self) -> Result<Vec<CloudProjectDto>, OrchCoreError> {

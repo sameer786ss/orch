@@ -32,11 +32,6 @@ data class TerminalSnapshot(
     val viewportRows: Int
 )
 
-/**
- * VT100 / xterm screen-buffer emulator backed by a cell/line grid, alternate screen buffer,
- * scroll regions (DECSTBM), 16/256/24-bit SGR attributes, UTF-8 incremental byte decoding,
- * and a bounded scrollback ring with per-row cached [AnnotatedString] snapshots.
- */
 class VtTerminalEmulator(
     initialCols: Int = 80,
     initialRows: Int = 24,
@@ -75,6 +70,7 @@ class VtTerminalEmulator(
         .onMalformedInput(CodingErrorAction.REPLACE)
         .onUnmappableCharacter(CodingErrorAction.REPLACE)
     private var pendingBytes = ByteArray(0)
+    private var pendingHighSurrogate: Char = '\u0000'
     private val charOutBuf = CharBuffer.allocate(4096)
 
     private val screen: Array<TerminalLine>
@@ -97,7 +93,21 @@ class VtTerminalEmulator(
             val result = utf8Decoder.decode(input, charOutBuf, false)
             charOutBuf.flip()
             while (charOutBuf.hasRemaining()) {
-                processChar(charOutBuf.get())
+                val ch = charOutBuf.get()
+                if (pendingHighSurrogate != '\u0000') {
+                    val high = pendingHighSurrogate
+                    pendingHighSurrogate = '\u0000'
+                    if (ch.isLowSurrogate()) {
+                        processCodePoint(Character.toCodePoint(high, ch))
+                        continue
+                    }
+                    processCodePoint(0xFFFD)
+                }
+                if (ch.isHighSurrogate()) {
+                    pendingHighSurrogate = ch
+                } else {
+                    processCodePoint(ch.code)
+                }
             }
             if (result.isUnderflow) {
                 if (input.hasRemaining()) {
@@ -140,6 +150,7 @@ class VtTerminalEmulator(
         csiBuf.clear()
         oscBuf.clear()
         pendingBytes = ByteArray(0)
+        pendingHighSurrogate = '\u0000'
         utf8Decoder.reset()
     }
 
@@ -206,7 +217,16 @@ class VtTerminalEmulator(
         return next
     }
 
-    private fun processChar(ch: Char) {
+    private fun processCodePoint(cp: Int) {
+        if (cp > 0xFFFF) {
+            when (state) {
+                ParserState.Normal -> putCodePoint(cp)
+                ParserState.Osc -> if (oscBuf.length < MAX_OSC_LEN) oscBuf.append(Character.toChars(cp))
+                else -> Unit
+            }
+            return
+        }
+        val ch = cp.toChar()
         when (state) {
             ParserState.Normal -> handleNormal(ch)
             ParserState.Esc -> handleEsc(ch)
@@ -237,8 +257,8 @@ class VtTerminalEmulator(
     private fun handleNormal(ch: Char) {
         when (ch) {
             '\u001B' -> state = ParserState.Esc
-            '\u0007' -> Unit // BEL
-            '\u0008' -> { // BS
+            '\u0007' -> Unit
+            '\u0008' -> {
                 wrapPending = false
                 if (cursorCol > 0) cursorCol--
             }
@@ -255,9 +275,9 @@ class VtTerminalEmulator(
                 wrapPending = false
                 cursorCol = 0
             }
-            '\u000E', '\u000F' -> Unit // SO/SI
+            '\u000E', '\u000F' -> Unit
             else -> {
-                if (ch >= ' ') putChar(ch)
+                if (ch >= ' ') putCodePoint(ch.code)
             }
         }
     }
@@ -274,26 +294,26 @@ class VtTerminalEmulator(
             }
             'P', '^', '_' -> state = ParserState.Dcs
             '(', ')', '*', '+', '#', ' ', '%' -> state = ParserState.EscIntermediate
-            '7' -> { // DECSC
+            '7' -> {
                 saveCursor()
                 state = ParserState.Normal
             }
-            '8' -> { // DECRC
+            '8' -> {
                 restoreCursor()
                 state = ParserState.Normal
             }
-            'D' -> { // IND
+            'D' -> {
                 wrapPending = false
                 lineFeed()
                 state = ParserState.Normal
             }
-            'E' -> { // NEL
+            'E' -> {
                 wrapPending = false
                 cursorCol = 0
                 lineFeed()
                 state = ParserState.Normal
             }
-            'M' -> { // RI (Reverse Index)
+            'M' -> {
                 wrapPending = false
                 if (cursorRow == scrollTop) {
                     scrollDown(scrollTop, scrollBottom, 1)
@@ -302,7 +322,7 @@ class VtTerminalEmulator(
                 }
                 state = ParserState.Normal
             }
-            'c' -> { // RIS (Full reset)
+            'c' -> {
                 clear()
                 state = ParserState.Normal
             }
@@ -347,14 +367,14 @@ class VtTerminalEmulator(
         }
     }
 
-    private fun putChar(ch: Char) {
+    private fun putCodePoint(cp: Int) {
         if (wrapPending) {
             wrapPending = false
             cursorCol = 0
             lineFeed()
         }
         val line = screen[cursorRow]
-        line.setCell(cursorCol, ch, currentStyle)
+        line.setCell(cursorCol, cp, currentStyle)
         if (cursorCol >= cols - 1) {
             wrapPending = true
         } else {
@@ -489,48 +509,48 @@ class VtTerminalEmulator(
         }
 
         when (cmd) {
-            'A' -> { // CUU
+            'A' -> {
                 wrapPending = false
                 val minRow = if (cursorRow >= scrollTop) scrollTop else 0
                 cursorRow = (cursorRow - p(0)).coerceAtLeast(minRow)
             }
-            'B', 'e' -> { // CUD
+            'B', 'e' -> {
                 wrapPending = false
                 val maxRow = if (cursorRow <= scrollBottom) scrollBottom else rows - 1
                 cursorRow = (cursorRow + p(0)).coerceAtMost(maxRow)
             }
-            'C', 'a' -> { // CUF
+            'C', 'a' -> {
                 wrapPending = false
                 cursorCol = (cursorCol + p(0)).coerceAtMost(cols - 1)
             }
-            'D' -> { // CUB
+            'D' -> {
                 wrapPending = false
                 cursorCol = (cursorCol - p(0)).coerceAtLeast(0)
             }
-            'E' -> { // CNL
+            'E' -> {
                 wrapPending = false
                 cursorRow = (cursorRow + p(0)).coerceAtMost(rows - 1)
                 cursorCol = 0
             }
-            'F' -> { // CPL
+            'F' -> {
                 wrapPending = false
                 cursorRow = (cursorRow - p(0)).coerceAtLeast(0)
                 cursorCol = 0
             }
-            'G', '`' -> { // CHA
+            'G', '`' -> {
                 wrapPending = false
                 cursorCol = (p(0) - 1).coerceIn(0, cols - 1)
             }
-            'd' -> { // VPA
+            'd' -> {
                 wrapPending = false
                 cursorRow = (p(0) - 1).coerceIn(0, rows - 1)
             }
-            'H', 'f' -> { // CUP / HVP
+            'H', 'f' -> {
                 wrapPending = false
                 cursorRow = (p(0) - 1).coerceIn(0, rows - 1)
                 cursorCol = (p(1) - 1).coerceIn(0, cols - 1)
             }
-            'J' -> { // ED
+            'J' -> {
                 wrapPending = false
                 val active = screen
                 when (params.firstOrNull() ?: 0) {
@@ -551,7 +571,7 @@ class VtTerminalEmulator(
                     }
                 }
             }
-            'K' -> { // EL
+            'K' -> {
                 wrapPending = false
                 val line = screen[cursorRow]
                 when (params.firstOrNull() ?: 0) {
@@ -560,13 +580,13 @@ class VtTerminalEmulator(
                     2 -> line.clearAll(currentStyle)
                 }
             }
-            'L' -> { // IL (Insert Lines)
+            'L' -> {
                 wrapPending = false
                 if (cursorRow in scrollTop..scrollBottom) {
                     scrollDown(cursorRow, scrollBottom, p(0))
                 }
             }
-            'M' -> { // DL (Delete Lines)
+            'M' -> {
                 wrapPending = false
                 if (cursorRow in scrollTop..scrollBottom) {
                     scrollUp(cursorRow, scrollBottom, p(0))
@@ -574,19 +594,19 @@ class VtTerminalEmulator(
             }
             'S' -> scrollUp(scrollTop, scrollBottom, p(0))
             'T' -> scrollDown(scrollTop, scrollBottom, p(0))
-            '@' -> { // ICH (Insert Chars)
+            '@' -> {
                 wrapPending = false
                 screen[cursorRow].insertChars(cursorCol, p(0), currentStyle)
             }
-            'P' -> { // DCH (Delete Chars)
+            'P' -> {
                 wrapPending = false
                 screen[cursorRow].deleteChars(cursorCol, p(0), currentStyle)
             }
-            'X' -> { // ECH (Erase Chars)
+            'X' -> {
                 wrapPending = false
                 screen[cursorRow].clearRange(cursorCol, cursorCol + p(0), currentStyle)
             }
-            'r' -> { // DECSTBM (Set scrolling region)
+            'r' -> {
                 val top = (p(0, 1) - 1).coerceIn(0, rows - 1)
                 val bottom = (p(1, rows) - 1).coerceIn(0, rows - 1)
                 if (top < bottom) {
@@ -676,16 +696,16 @@ class VtTerminalEmulator(
     }
 
     private class TerminalLine(val id: Long, width: Int) {
-        private var chars = CharArray(width) { ' ' }
+        private var cells = IntArray(width) { ' '.code }
         private var fgs = IntArray(width) { COLOR_DEFAULT }
         private var bgs = IntArray(width) { COLOR_DEFAULT }
         private var attrs = IntArray(width) { 0 }
         private var dirty = true
         private var cachedRow = TerminalRow(id, AnnotatedString(""))
 
-        fun setCell(col: Int, ch: Char, style: CellStyle) {
-            if (col !in chars.indices) return
-            chars[col] = ch
+        fun setCell(col: Int, cp: Int, style: CellStyle) {
+            if (col !in cells.indices) return
+            cells[col] = cp
             fgs[col] = style.fg
             bgs[col] = style.bg
             attrs[col] = style.attrs
@@ -693,10 +713,10 @@ class VtTerminalEmulator(
         }
 
         fun clearRange(start: Int, endExclusive: Int, style: CellStyle) {
-            val from = start.coerceIn(0, chars.size)
-            val to = endExclusive.coerceIn(from, chars.size)
+            val from = start.coerceIn(0, cells.size)
+            val to = endExclusive.coerceIn(from, cells.size)
             for (i in from until to) {
-                chars[i] = ' '
+                cells[i] = ' '.code
                 fgs[i] = COLOR_DEFAULT
                 bgs[i] = style.bg
                 attrs[i] = 0
@@ -705,14 +725,14 @@ class VtTerminalEmulator(
         }
 
         fun clearAll(style: CellStyle) {
-            clearRange(0, chars.size, style)
+            clearRange(0, cells.size, style)
         }
 
         fun insertChars(col: Int, count: Int, style: CellStyle) {
-            if (col !in chars.indices) return
-            val n = count.coerceIn(1, chars.size - col)
-            for (i in chars.lastIndex downTo col + n) {
-                chars[i] = chars[i - n]
+            if (col !in cells.indices) return
+            val n = count.coerceIn(1, cells.size - col)
+            for (i in cells.lastIndex downTo col + n) {
+                cells[i] = cells[i - n]
                 fgs[i] = fgs[i - n]
                 bgs[i] = bgs[i - n]
                 attrs[i] = attrs[i - n]
@@ -721,22 +741,22 @@ class VtTerminalEmulator(
         }
 
         fun deleteChars(col: Int, count: Int, style: CellStyle) {
-            if (col !in chars.indices) return
-            val n = count.coerceIn(1, chars.size - col)
-            for (i in col until chars.size - n) {
-                chars[i] = chars[i + n]
+            if (col !in cells.indices) return
+            val n = count.coerceIn(1, cells.size - col)
+            for (i in col until cells.size - n) {
+                cells[i] = cells[i + n]
                 fgs[i] = fgs[i + n]
                 bgs[i] = bgs[i + n]
                 attrs[i] = attrs[i + n]
             }
-            clearRange(chars.size - n, chars.size, style)
+            clearRange(cells.size - n, cells.size, style)
         }
 
         fun resized(newWidth: Int): TerminalLine {
-            if (newWidth == chars.size) return this
+            if (newWidth == cells.size) return this
             val next = TerminalLine(id, newWidth)
-            val copy = minOf(chars.size, newWidth)
-            System.arraycopy(chars, 0, next.chars, 0, copy)
+            val copy = minOf(cells.size, newWidth)
+            System.arraycopy(cells, 0, next.cells, 0, copy)
             System.arraycopy(fgs, 0, next.fgs, 0, copy)
             System.arraycopy(bgs, 0, next.bgs, 0, copy)
             System.arraycopy(attrs, 0, next.attrs, 0, copy)
@@ -745,36 +765,36 @@ class VtTerminalEmulator(
         }
 
         fun isBlank(): Boolean {
-            for (i in chars.indices) {
-                if (chars[i] != ' ' || bgs[i] != COLOR_DEFAULT) return false
+            for (i in cells.indices) {
+                if (cells[i] != ' '.code || bgs[i] != COLOR_DEFAULT) return false
             }
             return true
         }
 
         fun toRow(): TerminalRow {
             if (!dirty) return cachedRow
-            var end = chars.size
-            while (end > 0 && chars[end - 1] == ' ' && bgs[end - 1] == COLOR_DEFAULT && (attrs[end - 1] and ATTR_INVERSE) == 0) {
+            var end = cells.size
+            while (end > 0 && cells[end - 1] == ' '.code && bgs[end - 1] == COLOR_DEFAULT && (attrs[end - 1] and ATTR_INVERSE) == 0) {
                 end--
             }
             val annotated = if (end == 0) {
                 AnnotatedString("")
             } else {
                 buildAnnotatedString {
-                    append(String(chars, 0, end))
-                    var runStart = 0
-                    while (runStart < end) {
-                        val fg = fgs[runStart]
-                        val bg = bgs[runStart]
-                        val attr = attrs[runStart]
-                        var runEnd = runStart + 1
-                        while (runEnd < end && fgs[runEnd] == fg && bgs[runEnd] == bg && attrs[runEnd] == attr) {
-                            runEnd++
+                    var cellIdx = 0
+                    while (cellIdx < end) {
+                        val fg = fgs[cellIdx]
+                        val bg = bgs[cellIdx]
+                        val attr = attrs[cellIdx]
+                        val strStart = length
+                        while (cellIdx < end && fgs[cellIdx] == fg && bgs[cellIdx] == bg && attrs[cellIdx] == attr) {
+                            val cp = cells[cellIdx]
+                            if (cp <= 0xFFFF) append(cp.toChar()) else append(String(Character.toChars(cp)))
+                            cellIdx++
                         }
                         if (fg != COLOR_DEFAULT || bg != COLOR_DEFAULT || attr != 0) {
-                            addStyle(spanStyleFor(fg, bg, attr), runStart, runEnd)
+                            addStyle(spanStyleFor(fg, bg, attr), strStart, length)
                         }
-                        runStart = runEnd
                     }
                 }
             }
@@ -803,7 +823,6 @@ class VtTerminalEmulator(
 
         private val NEXT_LINE_ID = AtomicLong(1L)
 
-        // Standard xterm dark-theme 16-color palette (0xFFRRGGBB)
         private val ANSI_16 = intArrayOf(
             0xFF1E1E1E.toInt(), 0xFFE06C75.toInt(), 0xFF98C379.toInt(), 0xFFE5C07B.toInt(),
             0xFF61AFEF.toInt(), 0xFFC678DD.toInt(), 0xFF56B6C2.toInt(), 0xFFABB2BF.toInt(),

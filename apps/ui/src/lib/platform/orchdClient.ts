@@ -179,7 +179,23 @@ export function createOrchdPlatform(shell: PlatformShell): PlatformAdapter {
     return promise;
   }
 
-  function startEventLoops() {
+  let localEventsStarted = false;
+
+  function startLocalEventLoop() {
+    if (shell.isWeb || localEventsStarted) return;
+    localEventsStarted = true;
+    void (async () => {
+      const w = await ensureWorker();
+      await w.userEventsStart("local", (ev) => {
+        if (ev.type === "sessionChanged" || ev.type === "sessionDeleted") {
+          bus.emit("sessions-updated", undefined);
+        }
+        bus.emit("cloud-event", ev);
+      });
+    })();
+  }
+
+  function startCloudEventLoop() {
     void (async () => {
       const w = await ensureWorker();
       try {
@@ -187,30 +203,22 @@ export function createOrchdPlatform(shell: PlatformShell): PlatformAdapter {
       } catch {
       }
       await w.userEventsStart("cloud", (ev) => bus.emit("cloud-event", ev));
-      if (!shell.isWeb) {
-        await w.userEventsStart("local", (ev) => {
-          if (ev.type === "sessionChanged" || ev.type === "sessionDeleted") {
-            bus.emit("sessions-updated", undefined);
-          }
-          bus.emit("cloud-event", ev);
-        });
-      }
     })();
   }
 
-  function stopEventLoops() {
+  function stopCloudEventLoop() {
     if (!client) return;
     void client.userEventsStop("cloud");
-    if (!shell.isWeb) void client.userEventsStop("local");
   }
 
   function onAuthUserChanged(uid: string | null) {
+    startLocalEventLoop();
     if (uid === activeUserId) return;
     activeUserId = uid;
     if (uid) {
-      startEventLoops();
+      startCloudEventLoop();
     } else {
-      stopEventLoops();
+      stopCloudEventLoop();
       activeWorkspace = null;
       clearMediaCacheInternal();
       if (client) {

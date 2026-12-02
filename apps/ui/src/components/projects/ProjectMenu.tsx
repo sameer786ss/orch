@@ -1,6 +1,5 @@
 import { LuChevronDown, LuCloud, LuFolder, LuFolderOpen, LuMessageSquare } from "react-icons/lu";
 import { IS_WEB } from "../../lib/platform";
-import { useChatStore } from "../../lib/store";
 import { useWorkspaceStore, workspaceMode, type WorkspaceMeta } from "../../lib/workspace";
 import { Button } from "../ui/Button";
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from "../ui/Menu";
@@ -12,9 +11,7 @@ export function ProjectIcon({ project, open }: { project: WorkspaceMeta; open?: 
 }
 
 export function OpenProjectItems() {
-  const busy = useWorkspaceStore((s) => s.busy);
-  const streaming = useChatStore((s) => s.streaming);
-  const locked = busy || streaming;
+  const locked = useWorkspaceStore((s) => s.busy);
   const openProjectDialog = useNewProjectDialog((s) => s.setOpen);
   return (
     <>
@@ -43,9 +40,7 @@ export function ProjectMenu() {
   const all = useWorkspaceStore((s) => s.all);
   const switchTo = useWorkspaceStore((s) => s.switchTo);
   const selectGeneral = useWorkspaceStore((s) => s.selectGeneral);
-  const busy = useWorkspaceStore((s) => s.busy);
-  const streaming = useChatStore((s) => s.streaming);
-  const locked = busy || streaming;
+  const locked = useWorkspaceStore((s) => s.busy);
 
   return (
     <Menu>

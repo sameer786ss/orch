@@ -8,7 +8,7 @@ export type HandoffState =
 
 const CONNECTOR_TARGET = 'orch://oauth/composio'
 const SIGNIN_TARGET = 'orch://auth-callback'
-const WEB_OAUTH_CALLBACK_URL = 'https://code.orch.live/oauth-complete.html'
+const WEB_OAUTH_CALLBACK_URL = 'https://code.orch.live/'
 
 export function resolveHandoffPlatform(search: string, userAgent?: string): HandoffPlatform {
   const normalizedSearch = search.startsWith('?') ? search : search ? `?${search}` : ''
@@ -87,6 +87,6 @@ export function resolveHandoff(
 
   return {
     status: 'error',
-    message: 'No authorization code was received. Initiate the sign-in flow from Orch Desktop.',
+    message: `No authorization code was received. Initiate the sign-in flow from ${platform === 'mobile' ? 'Orch Mobile' : 'Orch Desktop'}.`,
   }
 }

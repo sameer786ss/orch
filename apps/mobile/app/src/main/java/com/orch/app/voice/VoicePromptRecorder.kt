@@ -60,17 +60,20 @@ class VoicePromptRecorder {
 
     fun stop() {
         recording.set(false)
-        audioRecord?.let { rec ->
-            runCatching { rec.stop() }
-            runCatching { rec.release() }
-        }
+        val rec = audioRecord
         audioRecord = null
+        if (rec != null) {
+            runCatching { rec.stop() }
+        }
         worker?.let { t ->
             if (t !== Thread.currentThread()) {
-                runCatching { t.join(300) }
+                runCatching { t.join(2000) }
             }
         }
         worker = null
+        if (rec != null) {
+            runCatching { rec.release() }
+        }
     }
 
     companion object {

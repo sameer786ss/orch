@@ -157,7 +157,7 @@ impl CloudCommandManager {
             }
 
             drop(lease);
-            done_signal.notify_one();
+            done_signal.notify_waiters();
         });
 
         (task_id, done)
@@ -382,19 +382,22 @@ impl SandboxManager {
             let Some(slot) = manager.slots.get(&doc).map(|e| e.value().clone()) else {
                 return;
             };
-            let mut remove_slot = false;
             {
                 let mut guard = slot.lock().await;
-                if guard.active_leases == 0 {
-                    if let Err(err) = manager.client.pause_sandbox(&conn.sandbox_id).await {
-                        tracing::warn!(sandbox_id = %conn.sandbox_id, error = %err, "failed to pause idle workspace");
-                    }
-                    guard.conn = None;
-                    guard.repo_ready = false;
-                    guard.idle_pause_task = None;
-                    remove_slot = Arc::strong_count(&slot) == 2;
+                if guard.active_leases > 0 {
+                    return;
                 }
+                guard.conn = None;
+                guard.repo_ready = false;
+                guard.idle_pause_task = None;
             }
+            if let Err(err) = manager.client.pause_sandbox(&conn.sandbox_id).await {
+                tracing::warn!(sandbox_id = %conn.sandbox_id, error = %err, "failed to pause idle workspace");
+            }
+            let remove_slot = {
+                let guard = slot.lock().await;
+                guard.active_leases == 0 && guard.conn.is_none() && Arc::strong_count(&slot) == 2
+            };
             if remove_slot {
                 manager.slots.remove_if(&doc, |_, existing| Arc::ptr_eq(existing, &slot));
             }
@@ -439,7 +442,7 @@ impl SandboxManager {
         envs.insert("WS_ROOT".to_string(), config::WORKSPACE_ROOT.to_string());
         envs.insert("UPLOAD_DIR".to_string(), config::UPLOAD_DIR.to_string());
         envs.insert("GIT_TERMINAL_PROMPT".to_string(), "0".to_string());
-        let script = r#"mkdir -p "$WS_ROOT" "$UPLOAD_DIR" "$REPO_DIR" && if [ -n "$REPO_URL" ] && [ ! -d "$REPO_DIR/.git" ]; then git clone --depth 1 "$REPO_URL" "$REPO_DIR" || git init "$REPO_DIR"; elif [ ! -d "$REPO_DIR/.git" ]; then git init -q "$REPO_DIR" || true; fi"#;
+        let script = r#"mkdir -p "$WS_ROOT" "$UPLOAD_DIR" "$REPO_DIR" && if [ -n "$REPO_URL" ] && [ ! -d "$REPO_DIR/.git" ]; then git clone --depth 1 "$REPO_URL" "$REPO_DIR"; elif [ ! -d "$REPO_DIR/.git" ]; then git init -q "$REPO_DIR" || true; fi"#;
         let (code, _out, err) = self
             .client
             .run_oneshot(conn, "/bin/bash", &["-c", script], None, Some(envs), 120)
@@ -656,10 +659,16 @@ impl SandboxManager {
             let mut pending_inputs: Vec<Vec<u8>> = Vec::new();
             let mut pending_resize: Option<(u16, u16)> = None;
             let mut exited = false;
+            let mut keepalive = tokio::time::interval(Duration::from_secs(300));
+            keepalive.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            keepalive.tick().await;
 
             loop {
                 tokio::select! {
                     biased;
+                    _ = keepalive.tick() => {
+                        let _ = client.refresh_sandbox_timeout(&conn.sandbox_id).await;
+                    }
                     ctrl = cmd_rx.recv() => match ctrl {
                         Some(PtyControl::Input(bytes)) => {
                             if let Some(p) = pid {
@@ -864,7 +873,7 @@ impl WorkspaceRuntime for CloudWorkspaceRuntime {
         let search_target = if rel_path.is_empty() || rel_path == "." { "." } else { rel_path };
 
         let mut args = vec![
-            "-rnIE".to_string(),
+            "-rnIEZ".to_string(),
             "--with-filename".to_string(),
             "--color=never".to_string(),
         ];
@@ -891,7 +900,7 @@ impl WorkspaceRuntime for CloudWorkspaceRuntime {
         let mut total_chars = 0usize;
         let mut truncated = false;
         for raw in stdout.lines() {
-            let Some((path, rest)) = raw.split_once(':') else { continue };
+            let Some((path, rest)) = raw.split_once('\0').or_else(|| raw.split_once(':')) else { continue };
             let Some((line_number, text)) = rest.split_once(':') else { continue };
             let relative = path
                 .strip_prefix("./")
@@ -933,7 +942,13 @@ impl WorkspaceRuntime for CloudWorkspaceRuntime {
         let (task_id, done) = cmd_mgr.spawn_task(self.lease.clone(), command, cwd, run_id, timeout_secs);
         let notified = done.notified();
         tokio::pin!(notified);
-        if tokio::time::timeout(Duration::from_millis(wait_ms), notified).await.is_err() {
+        notified.as_mut().enable();
+        let finished = if cmd_mgr.get_status(&task_id).is_some_and(|s| s.status != CommandStatus::Running) {
+            true
+        } else {
+            tokio::time::timeout(Duration::from_millis(wait_ms), notified).await.is_ok()
+        };
+        if !finished {
             cmd_mgr.mark_background(&task_id);
             let partial = cmd_mgr.get_status(&task_id);
             return Ok(CommandResult {

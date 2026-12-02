@@ -42,6 +42,8 @@ pub const SKIP_DIRS: &[&str] = &[
     "__pycache__",
     ".venv",
     "venv",
+    ".cache",
+    ".orch_uploads",
 ];
 
 pub fn is_cloud_workspace(workspace: &str) -> bool {

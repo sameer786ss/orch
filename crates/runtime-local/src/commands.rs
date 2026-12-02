@@ -114,6 +114,8 @@ impl CommandManager {
             false
         } else {
             let notified = done.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
             if !handle.is_running() {
                 true
             } else {

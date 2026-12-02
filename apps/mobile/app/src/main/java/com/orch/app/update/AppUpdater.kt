@@ -68,15 +68,9 @@ class AppUpdater(private val context: Context) {
     }
 
     suspend fun latest(): UpdateInfo? = withContext(Dispatchers.IO) {
-        val tag = fetchLatestAppTag() ?: return@withContext null
-
-        val request = Request.Builder()
-            .url("https://github.com/${BuildConfig.ORCH_UPDATE_REPO}/releases/download/$tag/$MANIFEST_NAME")
-            .header("Accept", "application/json")
-            .build()
-        val body = http.newCall(request).execute().use { response ->
-            if (response.isSuccessful) response.body.string() else null
-        } ?: return@withContext null
+        val body = fetchManifestBody("app-latest")
+            ?: fetchLatestAppTag()?.let(::fetchManifestBody)
+            ?: return@withContext null
         val manifest = runCatching { OrchJson.decodeFromString<ReleaseManifest>(body) }.getOrNull()
             ?: return@withContext null
         if (manifest.versionCode <= 0L) return@withContext null
@@ -93,6 +87,16 @@ class AppUpdater(private val context: Context) {
             sizeBytes = manifest.sizeBytes
         )
     }
+
+    private fun fetchManifestBody(tag: String): String? = runCatching {
+        val request = Request.Builder()
+            .url("https://github.com/${BuildConfig.ORCH_UPDATE_REPO}/releases/download/$tag/$MANIFEST_NAME")
+            .header("Accept", "application/json")
+            .build()
+        http.newCall(request).execute().use { response ->
+            if (response.isSuccessful) response.body.string() else null
+        }
+    }.getOrNull()
 
     private fun fetchLatestAppTag(): String? {
         var nextUrl: String? = "https://api.github.com/repos/${BuildConfig.ORCH_UPDATE_REPO}/releases?per_page=100"

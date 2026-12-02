@@ -29,9 +29,17 @@ import uniffi.orch_client_core.PkceChallenge
 import uniffi.orch_client_core.authBuildSigninUrl
 import uniffi.orch_client_core.authExchangeCode
 import uniffi.orch_client_core.authGeneratePkce
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
 import uniffi.orch_client_core.authJwtExpiry
 import uniffi.orch_client_core.authRefreshToken
 import java.io.IOException
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
 private val Context.authDataStore: DataStore<Preferences> by preferencesDataStore("orch_auth")
 
@@ -71,8 +79,14 @@ class AuthManager private constructor(context: Context) {
                 if (it is IOException) emit(emptyPreferences()) else throw it
             }.first()
             val uid = prefs[KEY_UID]
-            val refresh = prefs[KEY_REFRESH_TOKEN]
+            val rawRefresh = prefs[KEY_REFRESH_TOKEN]
+            val refresh = rawRefresh?.let(::decryptToken)
             if (!uid.isNullOrBlank() && !refresh.isNullOrBlank()) {
+                if (!rawRefresh.startsWith(ENC_PREFIX)) {
+                    encryptToken(refresh)?.let { enc ->
+                        store.edit { it[KEY_REFRESH_TOKEN] = enc }
+                    }
+                }
                 _user.value = AuthUser(
                     id = uid,
                     email = prefs[KEY_EMAIL],
@@ -166,6 +180,7 @@ class AuthManager private constructor(context: Context) {
             if (it is IOException) emit(emptyPreferences()) else throw it
         }.first()
         val refreshToken = prefs[KEY_REFRESH_TOKEN]
+            ?.let(::decryptToken)
             ?.takeIf { it.isNotBlank() }
             ?: throw OrchCoreException.Api(401u.toUShort(), "unauthenticated", "Authentication required.")
         val apiKey = BuildConfig.FIREBASE_API_KEY
@@ -182,7 +197,8 @@ class AuthManager private constructor(context: Context) {
         }
         cachedIdToken = refreshed.idToken
         if (refreshed.refreshToken.isNotBlank() && refreshed.refreshToken != refreshToken) {
-            store.edit { it[KEY_REFRESH_TOKEN] = refreshed.refreshToken }
+            val stored = encryptToken(refreshed.refreshToken) ?: refreshed.refreshToken
+            store.edit { it[KEY_REFRESH_TOKEN] = stored }
         }
         refreshed.idToken
     }
@@ -192,8 +208,9 @@ class AuthManager private constructor(context: Context) {
     }
 
     private suspend fun persistSession(refreshToken: String, user: AuthUser) {
+        val storedToken = encryptToken(refreshToken) ?: refreshToken
         store.edit { prefs ->
-            prefs[KEY_REFRESH_TOKEN] = refreshToken
+            prefs[KEY_REFRESH_TOKEN] = storedToken
             prefs[KEY_UID] = user.id
             if (user.email != null) prefs[KEY_EMAIL] = user.email else prefs.remove(KEY_EMAIL)
             if (user.displayName != null) prefs[KEY_NAME] = user.displayName else prefs.remove(KEY_NAME)
@@ -215,7 +232,50 @@ class AuthManager private constructor(context: Context) {
         return exp - now > REFRESH_SKEW_SECS
     }
 
+    private fun getOrCreateSecretKey(): SecretKey {
+        val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        (ks.getEntry(KEYSTORE_ALIAS, null) as? KeyStore.SecretKeyEntry)?.secretKey?.let { return it }
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+        generator.init(
+            KeyGenParameterSpec.Builder(
+                KEYSTORE_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build()
+        )
+        return generator.generateKey()
+    }
+
+    private fun encryptToken(plain: String): String? = runCatching {
+        val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
+        val iv = Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
+        val ct = Base64.encodeToString(cipher.doFinal(plain.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+        "$ENC_PREFIX$iv:$ct"
+    }.getOrNull()
+
+    private fun decryptToken(stored: String): String? {
+        if (!stored.startsWith(ENC_PREFIX)) return stored
+        return runCatching {
+            val payload = stored.removePrefix(ENC_PREFIX)
+            val sep = payload.indexOf(':')
+            if (sep <= 0) return null
+            val iv = Base64.decode(payload.substring(0, sep), Base64.NO_WRAP)
+            val ct = Base64.decode(payload.substring(sep + 1), Base64.NO_WRAP)
+            val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateSecretKey(), GCMParameterSpec(128, iv))
+            String(cipher.doFinal(ct), Charsets.UTF_8)
+        }.getOrNull()
+    }
+
     companion object {
+        private const val ANDROID_KEYSTORE = "AndroidKeyStore"
+        private const val KEYSTORE_ALIAS = "orch_auth_token_key"
+        private const val AES_GCM_TRANSFORMATION = "AES/GCM/NoPadding"
+        private const val ENC_PREFIX = "v1:"
         private const val CALLBACK_URI = "orch://auth-callback"
         private const val PKCE_WINDOW_MS = 600_000L
         private const val REFRESH_SKEW_SECS = 300L

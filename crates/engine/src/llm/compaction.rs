@@ -49,6 +49,7 @@ pub struct RunCursor {
     pub model_history: Conversation,
     pub initial_len: usize,
     pub canonical_synced: usize,
+    pub run_messages_synced: usize,
     pub pending_messages: Vec<Message>,
     pub context_tokens: u64,
     pub rev: u64,
@@ -67,6 +68,7 @@ impl RunCursor {
             model_history: snapshot.conversation,
             initial_len: len,
             canonical_synced: len,
+            run_messages_synced: 0,
             pending_messages: Vec::new(),
             context_tokens: snapshot.context_tokens,
             rev: snapshot.rev,
@@ -79,16 +81,19 @@ impl RunCursor {
     pub fn mirror_completion_call(&mut self, history: &[Arc<Message>], prompt: &Message) {
         let mut fresh = Vec::new();
         if history.len() > self.canonical_synced {
+            let added = history.len() - self.canonical_synced;
             for msg in &history[self.canonical_synced..] {
                 fresh.push(msg.clone());
                 self.pending_messages.push((**msg).clone());
             }
             self.canonical_synced = history.len();
+            self.run_messages_synced += added;
         }
         if self.canonical_synced <= history.len() {
             fresh.push(Arc::new(prompt.clone()));
             self.pending_messages.push(prompt.clone());
             self.canonical_synced = history.len() + 1;
+            self.run_messages_synced += 1;
         }
         if !fresh.is_empty() {
             self.model_history.extend(fresh);
@@ -97,7 +102,7 @@ impl RunCursor {
     }
 
     pub fn adopt_run_messages(&mut self, run_messages: impl IntoIterator<Item = Message>) {
-        let skip = self.canonical_synced.saturating_sub(self.initial_len);
+        let skip = self.run_messages_synced;
         let mut adopted_count = 0usize;
         let mut fresh = Vec::new();
         for (idx, msg) in run_messages.into_iter().enumerate() {
@@ -111,7 +116,8 @@ impl RunCursor {
             self.model_history.extend(fresh);
             self.dirty = true;
         }
-        self.canonical_synced = self.canonical_synced.max(self.initial_len + adopted_count);
+        self.run_messages_synced = self.run_messages_synced.max(adopted_count);
+        self.canonical_synced = self.model_history.messages().len();
     }
 
     pub fn next_request_estimate(&self) -> u64 {
@@ -306,10 +312,11 @@ impl ChatRun {
             if let Some(messages) = result.final_messages.take() {
                 cursor.adopt_run_messages(messages);
             }
-            if result.outcome != RunOutcome::Completed && cursor.canonical_synced == cursor.initial_len {
+            if result.outcome != RunOutcome::Completed && cursor.run_messages_synced == 0 {
                 cursor.model_history.extend([prompt.clone()]);
                 cursor.pending_messages.push(prompt.clone());
-                cursor.canonical_synced += 1;
+                cursor.canonical_synced = cursor.model_history.messages().len();
+                cursor.run_messages_synced = 1;
                 cursor.dirty = true;
             }
             match &result.outcome {
@@ -360,7 +367,11 @@ impl ChatRun {
             };
             (commit, event_count)
         };
-        if commit.events.is_empty() && commit.snapshot.is_none() && commit.context_tokens.is_none() {
+        if commit.events.is_empty()
+            && commit.snapshot.is_none()
+            && commit.context_tokens.is_none()
+            && commit.appended_messages.is_empty()
+        {
             return Ok(());
         }
         let ack = self.deps.store.commit_step(&self.deps.session_id, commit).await?;
@@ -483,7 +494,11 @@ impl SessionHook {
         match deps.store.commit_compaction(&deps.session_id, commit).await {
             Ok(ack) => {
                 deps.recorder.lock().ack_completed(record_count);
+                let new_len = next_conv.messages().len();
                 cursor.model_history = next_conv;
+                cursor.initial_len = new_len;
+                cursor.canonical_synced = new_len;
+                cursor.pending_messages.clear();
                 cursor.compactions += 1;
                 cursor.anchor = None;
                 cursor.cooldown = None;

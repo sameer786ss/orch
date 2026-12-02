@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version (e.g. 1.0.6)"
+        description: "Release version (e.g. 1.0.0)"
         required: true
         type: string
 
@@ -203,8 +203,14 @@ jobs:
           $tag = "code-v$version"
           $manifest = [ordered]@{
             version   = $version
+            tag       = $tag
             notes     = "Automated release $tag. See the GitHub release page for details."
             pub_date  = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+            macos     = [ordered]@{
+              arm64 = "https://github.com/${{ github.repository }}/releases/download/$tag/Orch-macOS-arm64.dmg"
+              x64   = "https://github.com/${{ github.repository }}/releases/download/$tag/Orch-macOS-x64.dmg"
+              page  = "https://orch.live/orch-code"
+            }
             platforms = [ordered]@{
               "windows-x86_64" = [ordered]@{
                 signature = $signature
@@ -213,10 +219,10 @@ jobs:
             }
           }
           $json = $manifest | ConvertTo-Json -Depth 6
-          [System.IO.File]::WriteAllText("$PWD\latest.json", $json)
+          [System.IO.File]::WriteAllText("$PWD\code-latest.json", $json)
 
       - name: Upload Windows Asset & Updater Manifest to Draft Release
-        run: gh release upload "code-v${{ inputs.version }}" Orch-Windows-Setup.exe latest.json --clobber
+        run: gh release upload "code-v${{ inputs.version }}" Orch-Windows-Setup.exe code-latest.json --clobber
 
   publish-release:
     name: Verify Assets & Promote Release
@@ -228,7 +234,7 @@ jobs:
           set -euo pipefail
           tag="code-v${{ inputs.version }}"
           assets="$(gh release view "$tag" --json assets --jq '.assets[].name')"
-          for required in Orch-macOS-arm64.dmg Orch-macOS-x64.dmg Orch-Windows-Setup.exe latest.json; do
+          for required in Orch-macOS-arm64.dmg Orch-macOS-x64.dmg Orch-Windows-Setup.exe code-latest.json; do
             if ! printf '%s\n' "$assets" | grep -Fxq "$required"; then
               echo "Missing required release asset: $required" >&2
               exit 1

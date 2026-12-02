@@ -20,6 +20,7 @@ import uniffi.orch_protocol.CloudFileEntry
 import uniffi.orch_protocol.CloudProjectDto
 import uniffi.orch_protocol.ConnectorAccountDto
 import uniffi.orch_protocol.ConnectorCatalogEntry
+import uniffi.orch_protocol.ConnectorDto
 import uniffi.orch_protocol.DictationEvent
 import uniffi.orch_protocol.SessionPageResponse
 import uniffi.orch_protocol.SessionPatch
@@ -33,9 +34,7 @@ class CoreBridge(
         baseUrl = baseUrl,
         tokenProvider = object : TokenProvider {
             override fun getToken(): String = runBlocking {
-                runCatching { authManager.getValidToken(false) }.getOrNull()
-                    ?: runCatching { authManager.getValidToken(true) }.getOrNull()
-                    ?: throw OrchCoreException.Api(401u.toUShort(), "unauthenticated", "Authentication required.")
+                authManager.getValidToken(false)
             }
         }
     )
@@ -58,10 +57,11 @@ class CoreBridge(
     suspend fun downloadBlobToFile(blobId: String, destPath: String): Long =
         core.downloadBlobToFile(blobId, destPath).toLong()
 
+    suspend fun connectorsList(): List<ConnectorDto> = core.connectorsList()
     suspend fun connectorCatalog(): List<ConnectorCatalogEntry> = core.composioCatalog()
     suspend fun connectorAccounts(): List<ConnectorAccountDto> = core.composioAccounts()
     suspend fun connectConnector(toolkit: String): String = core.composioConnect(toolkit, "mobile")
-    suspend fun disconnectConnector(accountId: String) = core.composioDisconnect(accountId)
+    suspend fun disconnectConnector(toolkitOrAccountId: String) = core.connectorDisconnect(toolkitOrAccountId)
 
     suspend fun projects(): List<CloudProjectDto> = core.cloudProjects()
     suspend fun createProject(name: String, path: String?, repoUrl: String?): CloudProjectDto =

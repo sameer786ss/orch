@@ -328,6 +328,14 @@ impl OrchBackend for LocalOrchBackend {
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default();
 
+        if let Some(rx) = self.supervisor.check_or_attach_idempotent(
+            self.memory.clone(),
+            &req.session_id,
+            req.idempotency_key.as_deref(),
+        )? {
+            return Ok(rx);
+        }
+
         let summary = self.memory.ensure_session(&req.session_id, &ws_str).await?;
         let initial_seq = self.memory.latest_seq(&req.session_id).await?;
 

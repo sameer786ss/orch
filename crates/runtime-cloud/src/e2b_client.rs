@@ -282,6 +282,25 @@ impl E2bClient {
         Err(AppError::bad_gateway("Failed to pause cloud workspace"))
     }
 
+    pub async fn refresh_sandbox_timeout(&self, sandbox_id: &str) -> AppResult<()> {
+        let resp = self
+            .http
+            .post(format!("{}/sandboxes/{sandbox_id}/timeout", config::E2B_API_BASE))
+            .header("X-API-Key", &self.config.api_key)
+            .json(&json!({ "timeout": config::E2B_SANDBOX_TIMEOUT_SECS }))
+            .timeout(Duration::from_secs(config::E2B_REQUEST_TIMEOUT_SECS))
+            .send()
+            .await
+            .map_err(|e| {
+                tracing::warn!(error = %e, "cloud workspace timeout refresh unreachable");
+                AppError::bad_gateway("Cloud workspace service is unreachable")
+            })?;
+        if resp.status().is_success() {
+            return Ok(());
+        }
+        Err(AppError::bad_gateway("Failed to refresh cloud workspace timeout"))
+    }
+
     pub async fn delete_sandbox(&self, sandbox_id: &str) -> AppResult<()> {
         let resp = self
             .http

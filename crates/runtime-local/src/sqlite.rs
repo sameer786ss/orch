@@ -8,6 +8,7 @@ use orch_engine::persistence::{
     SessionSnapshot, SessionSummary, StepCommit,
 };
 use orch_engine::traits::SessionStore;
+use orch_engine::util::now_ms;
 use orch_protocol::events::SessionPageResponse;
 use orch_protocol::models::CloudProjectDto;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
@@ -659,13 +660,6 @@ fn row_to_summary(r: sqlx::sqlite::SqliteRow) -> SessionSummary {
 fn parse_cursor(raw: &str) -> Option<(i64, String)> {
     let (ts, id) = raw.split_once(':')?;
     Some((ts.parse::<i64>().ok()?, id.to_string()))
-}
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
 }
 
 fn sql_err(e: sqlx::Error) -> AppError {

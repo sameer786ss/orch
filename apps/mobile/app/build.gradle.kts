@@ -16,8 +16,8 @@ android {
     applicationId = "com.orch.app"
     minSdk = 24
     targetSdk = 36
-    versionCode = providers.environmentVariable("VERSION_CODE").orNull?.toIntOrNull() ?: 1_000_001
-    versionName = providers.environmentVariable("VERSION_NAME").orNull ?: "1.0.1"
+    versionCode = providers.environmentVariable("VERSION_CODE").orNull?.toIntOrNull() ?: 1_000_000
+    versionName = providers.environmentVariable("VERSION_NAME").orNull ?: "1.0.0"
 
     buildConfigField("String", "ORCH_API_BASE_URL", "\"https://orchapi.duckdns.org\"")
     buildConfigField("String", "ORCH_WEB_BASE_URL", "\"https://orch.live\"")

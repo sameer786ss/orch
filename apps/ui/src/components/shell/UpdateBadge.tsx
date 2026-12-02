@@ -1,4 +1,4 @@
-import { LuRotateCw, LuTriangleAlert } from "react-icons/lu";
+import { LuDownload, LuRotateCw, LuTriangleAlert } from "react-icons/lu";
 import { useUpdaterStore } from "../../lib/updater";
 import { Button } from "../ui/Button";
 import { Tooltip } from "../ui/Tooltip";
@@ -19,6 +19,17 @@ export function UpdateBadge() {
         <Button size="sm" disabled>
           <span className="spinner" />
           <span>{label}</span>
+        </Button>
+      </Tooltip>
+    );
+  }
+
+  if (status === "manualUpdate") {
+    return (
+      <Tooltip content={`Orch v${version} is available. Click to download the macOS DMG installer.`} side="bottom">
+        <Button size="sm" variant="subtle" onClick={() => void apply()}>
+          <LuDownload />
+          <span>Update v{version}</span>
         </Button>
       </Tooltip>
     );

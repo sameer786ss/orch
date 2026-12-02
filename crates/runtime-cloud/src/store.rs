@@ -607,6 +607,28 @@ impl SessionStore for CloudSessionStore {
     }
 
     async fn commit_step(&self, session_id: &str, commit: StepCommit) -> AppResult<CommitAck> {
+        if let Some(ref key) = commit.idempotency_key {
+            let existing: Option<(i64, i64)> = sqlx::query_as(
+                r#"
+                SELECT rev, last_seq
+                FROM orch_cloud_step_commits
+                WHERE session_id = $1 AND idempotency_key = $2
+                "#,
+            )
+            .bind(session_id)
+            .bind(key)
+            .fetch_optional(&self.db.pool)
+            .await
+            .map_err(|e| AppError::other(format!("idempotency lookup failed: {e}")))?;
+
+            if let Some((rev, last_seq)) = existing {
+                return Ok(CommitAck {
+                    rev: rev.max(0) as u64,
+                    last_seq,
+                });
+            }
+        }
+
         let payloads: Vec<String> = commit
             .events
             .iter()
@@ -616,7 +638,26 @@ impl SessionStore for CloudSessionStore {
             })
             .collect::<AppResult<Vec<_>>>()?;
 
+        let next_ctx_tokens = commit
+            .context_tokens
+            .or_else(|| commit.usage.map(|u| u.context_tokens));
+
         let target_checkpoint_rev = if let Some(mut snap) = commit.snapshot {
+            let next_rev = snap.rev.saturating_add(1);
+            snap.rev = next_rev;
+            if let Some(ct) = next_ctx_tokens {
+                snap.context_tokens = ct;
+            }
+            self.storage.write_json(&checkpoint_key(next_rev), &snap).await?;
+            Some(next_rev as i64)
+        } else if !commit.appended_messages.is_empty() {
+            let mut snap = self.load_snapshot(session_id).await?;
+            for msg in commit.appended_messages {
+                snap.conversation.push(msg);
+            }
+            if let Some(ct) = next_ctx_tokens {
+                snap.context_tokens = ct;
+            }
             let next_rev = snap.rev.saturating_add(1);
             snap.rev = next_rev;
             self.storage.write_json(&checkpoint_key(next_rev), &snap).await?;

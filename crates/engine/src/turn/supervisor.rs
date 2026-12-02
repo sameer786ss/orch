@@ -172,6 +172,24 @@ impl TurnSupervisor {
         spawn_session_stream(store, live, self.shutdown.clone(), session_id, after_seq)
     }
 
+    pub fn check_or_attach_idempotent(
+        &self,
+        store: Arc<dyn SessionStore>,
+        session_id: &str,
+        idempotency_key: Option<&str>,
+    ) -> AppResult<Option<mpsc::Receiver<Bytes>>> {
+        let key = idempotency_key.map(str::trim).filter(|s| !s.is_empty());
+        if let Some(current) = self.active_run(session_id) {
+            if key.is_some() && current.idempotency_key.as_deref() == key {
+                return Ok(Some(self.stream_session(store, session_id.to_string(), 0)));
+            }
+            if !current.is_finished() {
+                return Err(AppError::RunConflict);
+            }
+        }
+        Ok(None)
+    }
+
     pub async fn start_turn(&self, params: StartTurnParams) -> AppResult<mpsc::Receiver<Bytes>> {
         let idempotency_key = params
             .idempotency_key

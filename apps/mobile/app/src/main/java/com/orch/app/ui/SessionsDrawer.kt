@@ -76,10 +76,9 @@ fun SessionsDrawer(
 ) {
     var pendingDeleteSession by remember { mutableStateOf<SessionSummary?>(null) }
     var pendingDeleteProject by remember { mutableStateOf<CloudProjectDto?>(null) }
-    val projectWorkspaces = remember(projects) { projects.mapTo(HashSet()) { it.workspace } }
     val sessionsByWorkspace = remember(sessions) { sessions.groupBy { it.workspacePath } }
-    val generalSessions = remember(sessions, projectWorkspaces) {
-        sessions.filter { isScratchWorkspace(it.workspacePath) || it.workspacePath !in projectWorkspaces }
+    val generalSessions = remember(sessions) {
+        sessions.filter { isScratchWorkspace(it.workspacePath) }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {

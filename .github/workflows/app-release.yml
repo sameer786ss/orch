@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version (e.g. 1.0.6)"
+        description: "Release version (e.g. 1.0.0)"
         required: true
         type: string
 
@@ -142,3 +142,11 @@ jobs:
             fi
           done
           gh release edit "$tag" --draft=false --latest=false
+          if ! gh release view app-latest >/dev/null 2>&1; then
+            gh release create app-latest \
+              --target "$GITHUB_SHA" \
+              --title "Orch Mobile Latest" \
+              --notes "" \
+              --latest=false
+          fi
+          gh release upload app-latest Orch-arm64-v8a.apk app-latest.json --clobber

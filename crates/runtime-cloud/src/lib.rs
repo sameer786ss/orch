@@ -7,7 +7,7 @@ pub mod r2;
 pub mod store;
 pub mod workspace;
 
-pub use blobs::{CloudBlobStore, DownloadedBlobStream, UserBlobStore};
+pub use blobs::{CloudBlobStore, DownloadedBlobStream};
 pub use config::{E2bConfig, R2Config};
 pub use db::Database;
 pub use e2b_client::{

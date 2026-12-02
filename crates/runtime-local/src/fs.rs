@@ -34,18 +34,7 @@ const MAX_DIR_ENTRIES: usize = 500;
 const MAX_TEXT_PREVIEW_BYTES: usize = 2 * 1024 * 1024;
 const MAX_BINARY_PREVIEW_BYTES: usize = 30 * 1024 * 1024;
 
-pub const SKIP_DIRS: &[&str] = &[
-    ".git",
-    "node_modules",
-    "target",
-    ".next",
-    "dist",
-    "build",
-    "__pycache__",
-    ".venv",
-    "venv",
-    ".cache",
-];
+pub use orch_engine::config::SKIP_DIRS;
 
 static FILE_LOCKS: OnceLock<Cache<PathBuf, Arc<AsyncMutex<()>>>> = OnceLock::new();
 

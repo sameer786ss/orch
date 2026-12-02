@@ -7,7 +7,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
-import { getBasename } from "../utils";
+import { getBasename, IS_MAC } from "../utils";
 import type {
   AttachmentView,
   BlobRef,
@@ -41,6 +41,13 @@ type StreamChannelEvent =
 
 const EDITABLE = "input, textarea, [contenteditable]";
 const SELECTABLE = `${EDITABLE}, .selectable`;
+const DEFAULT_IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "webp", "heic", "heif"]);
+
+interface MacOsUpdateInfo {
+  version: string;
+  tag: string;
+  downloadUrl: string;
+}
 
 function createDesktopUpdater() {
   let snapshot: UpdaterStatusSnapshot = {
@@ -50,6 +57,7 @@ function createDesktopUpdater() {
     error: null,
   };
   let pendingUpdate: Update | null = null;
+  let manualDownloadUrl: string | null = null;
   const listeners = new Set<(snap: UpdaterStatusSnapshot) => void>();
 
   const setSnap = (patch: Partial<UpdaterStatusSnapshot>) => {
@@ -74,7 +82,22 @@ function createDesktopUpdater() {
         return;
       }
       pendingUpdate = null;
+      manualDownloadUrl = null;
       setSnap({ status: "checking", error: null, percent: 0 });
+      if (IS_MAC) {
+        try {
+          const info = await invoke<MacOsUpdateInfo | null>("check_macos_update");
+          if (!info) {
+            setSnap({ status: "none" });
+            return;
+          }
+          manualDownloadUrl = info.downloadUrl || "https://orch.live/orch-code";
+          setSnap({ status: "manualUpdate", version: info.version, percent: 100 });
+        } catch (e) {
+          setSnap({ status: "failed", error: e instanceof Error ? e.message : String(e) });
+        }
+        return;
+      }
       let update: Update | null = null;
       try {
         update = await check();
@@ -113,6 +136,10 @@ function createDesktopUpdater() {
       }
     },
     async apply() {
+      if (snapshot.status === "manualUpdate") {
+        await openUrl(manualDownloadUrl || "https://orch.live/orch-code");
+        return;
+      }
       if (snapshot.status !== "readyToRestart" || !pendingUpdate) return;
       setSnap({ status: "installing", error: null });
       try {
@@ -289,7 +316,7 @@ export function createDesktopShell(): PlatformShell {
     onAttachmentDrop(handler) {
       return getCurrentWebview().onDragDropEvent((event) => {
         if (event.payload.type !== "drop") return;
-        handler(pathsToAttachments(event.payload.paths ?? [], new Set()));
+        handler(pathsToAttachments(event.payload.paths ?? [], DEFAULT_IMAGE_EXTS));
       });
     },
 

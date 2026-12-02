@@ -17,3 +17,11 @@ pub struct LocalFileBytes {
     pub bytes: Vec<u8>,
     pub mime_type: String,
 }
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MacOsUpdateInfo {
+    pub version: String,
+    pub tag: String,
+    pub download_url: String,
+}

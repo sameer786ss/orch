@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use axum::body::Body;
 use axum::http::HeaderMap;
 use bytes::Bytes;
-use futures::TryStreamExt;
+use futures::StreamExt;
 use orch_engine::config as hconfig;
 use orch_engine::connector_tools::client::ComposioTransport;
 use orch_engine::connectors::ConnectorManager;
@@ -398,6 +398,19 @@ impl orchd::OrchBackend for CloudOrchBackend {
             ));
         }
 
+        if let Some(existing) = self.state.db.get_session(&req.session_id).await? {
+            if existing.user_id != user.id {
+                return Err(AppError::forbidden("Session does not belong to user"));
+            }
+            if let Some(rx) = self.state.supervisor.check_or_attach_idempotent(
+                self.session_store(&req.session_id),
+                &req.session_id,
+                req.idempotency_key.as_deref(),
+            )? {
+                return Ok(rx);
+            }
+        }
+
         self.state.require_budget(&user.id).await.map_err(|e| AppError::Gateway {
             status: e.status.as_u16(),
             body: e.message().to_string(),
@@ -570,9 +583,15 @@ impl orchd::OrchBackend for CloudOrchBackend {
             .sandbox_manager
             .read_binary_preview(&lease, &cw, path)
             .await?;
-        let stream = resp
-            .bytes_stream()
-            .map_err(|err| std::io::Error::other(err.to_string()));
+        let stream = futures::stream::unfold(
+            (resp.bytes_stream(), lease),
+            |(mut inner, lease)| async move {
+                inner
+                    .next()
+                    .await
+                    .map(|chunk| (chunk.map_err(|err| std::io::Error::other(err.to_string())), (inner, lease)))
+            },
+        );
         Ok(orchd::BinaryStream {
             body: Body::from_stream(stream),
             content_type: mime,

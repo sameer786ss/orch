@@ -373,11 +373,13 @@ class OrchViewModel(
         loading: Boolean,
         error: String?
     ) {
-        val byToolkit = accounts.associateBy { it.toolkit.lowercase() }
+        val byToolkit = accounts
+            .filter { it.status.isEmpty() || it.status.equals("ACTIVE", ignoreCase = true) }
+            .associateBy { it.toolkit.lowercase() }
         val busyMap = _connectors.value.items.associate { it.definition.id to it.busy }
         _connectors.value = ConnectorsUi(
             items = connectorDefinitions.map { def ->
-                val account = byToolkit[def.id]
+                val account = byToolkit[def.id.lowercase()]
                 ConnectorItemUi(
                     definition = def,
                     accountId = account?.id,
@@ -408,7 +410,7 @@ class OrchViewModel(
     fun disconnectConnector(id: String, accountId: String) {
         setConnectorBusy(id, true)
         viewModelScope.launch {
-            runCatchingSuspend { core.disconnectConnector(accountId) }
+            runCatchingSuspend { core.disconnectConnector(id) }
                 .onSuccess {
                     lastLoadedAccounts = lastLoadedAccounts.filterNot { it.id == accountId || it.toolkit.equals(id, ignoreCase = true) }
                     setConnectorBusy(id, false)
@@ -510,10 +512,24 @@ class OrchViewModel(
             _workspace.update { it.copy(activeProjectId = projectId) }
             viewModelScope.launch { preferences.setActiveProjectId(projectId) }
         }
-        if (_chat.value.project?.id != projectId) {
-            val latestSession = state.sessions.firstOrNull { it.workspacePath == target.workspace }
-            if (latestSession != null) openSession(latestSession.id)
-            else newChat(projectId = projectId)
+        viewModelScope.launch {
+            val page = runCatchingSuspend {
+                core.sessionsPage(workspace = target.workspace, limit = SESSIONS_PAGE_SIZE, cursor = null)
+            }.getOrNull()
+            if (page != null && page.items.isNotEmpty()) {
+                _workspace.update { ws ->
+                    val byId = ws.sessions.associateByTo(LinkedHashMap()) { it.id }
+                    for (item in page.items) {
+                        if (item.id !in deleting) byId[item.id] = item
+                    }
+                    ws.copy(sessions = byId.values.sortedByDescending { it.updatedAt })
+                }
+            }
+            if (_chat.value.project?.id != projectId) {
+                val latestSession = _workspace.value.sessions.firstOrNull { it.workspacePath == target.workspace }
+                if (latestSession != null) openSession(latestSession.id)
+                else newChat(projectId = projectId)
+            }
         }
     }
 

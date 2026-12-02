@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -25,7 +24,7 @@ use tokio_util::sync::CancellationToken;
 use crate::auth::{self, user_display_from_profile};
 use crate::dictation;
 use crate::state::AppState;
-use crate::types::{DictationEvent, LocalFileBytes, UserDisplay};
+use crate::types::{DictationEvent, LocalFileBytes, MacOsUpdateInfo, UserDisplay};
 
 #[derive(Clone, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -215,27 +214,22 @@ fn percent_decode(input: &str) -> String {
 fn push_utf8_chunk(pending: &mut Vec<u8>, chunk: &[u8]) -> String {
     pending.extend_from_slice(chunk);
     let mut out = String::new();
-    loop {
-        match std::str::from_utf8(pending) {
-            Ok(s) => {
-                out.push_str(s);
-                pending.clear();
+    let mut consumed = 0;
+    for utf8_chunk in pending.utf8_chunks() {
+        out.push_str(utf8_chunk.valid());
+        consumed += utf8_chunk.valid().len();
+        let invalid = utf8_chunk.invalid();
+        if !invalid.is_empty() {
+            if consumed + invalid.len() < pending.len() {
+                out.push('\u{FFFD}');
+                consumed += invalid.len();
+            } else {
                 break;
             }
-            Err(err) => {
-                let valid = err.valid_up_to();
-                if valid > 0 {
-                    out.push_str(&String::from_utf8_lossy(&pending[..valid]));
-                    pending.drain(..valid);
-                }
-                if let Some(len) = err.error_len() {
-                    out.push('\u{FFFD}');
-                    pending.drain(..len);
-                } else {
-                    break;
-                }
-            }
         }
+    }
+    if consumed > 0 {
+        pending.drain(..consumed);
     }
     out
 }
@@ -391,7 +385,17 @@ pub async fn create_local_workspace(
 
 #[tauri::command]
 pub async fn read_local_file_bytes(path: String) -> Result<LocalFileBytes, String> {
+    const MAX_LOCAL_FILE_BYTES: u64 = 30 * 1024 * 1024;
     let target = PathBuf::from(path.trim());
+    let meta = tokio::fs::metadata(&target)
+        .await
+        .map_err(|e| format!("failed to inspect file: {e}"))?;
+    if !meta.is_file() {
+        return Err("Selected path is not a regular file.".to_string());
+    }
+    if meta.len() > MAX_LOCAL_FILE_BYTES {
+        return Err("File exceeds maximum attachment size of 30 MB.".to_string());
+    }
     let bytes = tokio::fs::read(&target)
         .await
         .map_err(|e| format!("failed to read file: {e}"))?;
@@ -432,6 +436,82 @@ pub fn report_error(message: String, kind: Option<String>) {
     sentry::capture_message(&format!("[{label}] {message}"), sentry::Level::Error);
 }
 
+fn parse_version_tuple(raw: &str) -> Option<(u64, u64, u64)> {
+    let cleaned = raw.trim().trim_start_matches('v').trim_start_matches("code-v");
+    let core = cleaned.split(['-', '+']).next()?;
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next().unwrap_or("0").parse().ok()?;
+    let patch = parts.next().unwrap_or("0").parse().ok()?;
+    Some((major, minor, patch))
+}
+
+#[tauri::command]
+pub async fn check_macos_update(app: AppHandle) -> Result<Option<MacOsUpdateInfo>, String> {
+    const MANIFEST_URL: &str =
+        "https://github.com/sameer786ss/orch/releases/latest/download/code-latest.json";
+    let current = app.package_info().version.to_string();
+    let Some(current_tuple) = parse_version_tuple(&current) else {
+        return Ok(None);
+    };
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .user_agent(format!("Orch-Desktop/{current}"))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let resp = client
+        .get(MANIFEST_URL)
+        .header(reqwest::header::ACCEPT, "application/json")
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(format!("Update check failed (HTTP {})", resp.status()));
+    }
+    let body: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    let Some(remote_version) = body.get("version").and_then(|v| v.as_str()).map(str::trim) else {
+        return Ok(None);
+    };
+    let Some(remote_tuple) = parse_version_tuple(remote_version) else {
+        return Ok(None);
+    };
+    if remote_tuple <= current_tuple {
+        return Ok(None);
+    }
+    let clean_ver = remote_version
+        .trim_start_matches('v')
+        .trim_start_matches("code-v")
+        .to_string();
+    let tag = body
+        .get("tag")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .unwrap_or_else(|| format!("code-v{clean_ver}"));
+    let arch_key = if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" };
+    let default_dmg = if cfg!(target_arch = "aarch64") {
+        "Orch-macOS-arm64.dmg"
+    } else {
+        "Orch-macOS-x64.dmg"
+    };
+    let download_url = body
+        .get("macos")
+        .and_then(|m| m.get(arch_key))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .unwrap_or_else(|| {
+            format!("https://github.com/sameer786ss/orch/releases/download/{tag}/{default_dmg}")
+        });
+    Ok(Some(MacOsUpdateInfo {
+        version: clean_ver,
+        tag,
+        download_url,
+    }))
+}
+
 #[tauri::command]
 pub async fn orch_bootstrap(state: State<'_, AppState>) -> Result<BootstrapResponse, String> {
     with_cloud(&state, |http, tok| async move { http.bootstrap(&tok).await }).await
@@ -444,29 +524,7 @@ pub async fn orch_budget(state: State<'_, AppState>) -> Result<BudgetDto, String
 
 #[tauri::command]
 pub async fn orch_connectors_list(state: State<'_, AppState>) -> Result<Vec<ConnectorDto>, String> {
-    with_cloud(&state, |http, tok| async move {
-        tokio::try_join!(http.composio_catalog(&tok), http.composio_accounts(&tok))
-    })
-    .await
-    .map(|(catalog, accounts)| {
-        let active: HashSet<String> = accounts
-            .into_iter()
-            .filter(|a| a.status.is_empty() || a.status.eq_ignore_ascii_case("ACTIVE"))
-            .map(|a| a.toolkit.to_ascii_lowercase())
-            .collect();
-        catalog
-            .into_iter()
-            .map(|c| ConnectorDto {
-                connected: active.contains(&c.id.to_ascii_lowercase()),
-                id: c.id,
-                name: c.name,
-                description: c.description,
-                category: c.category,
-                icon_url: c.icon_url,
-                tool_count: c.tool_count,
-            })
-            .collect()
-    })
+    with_cloud(&state, |http, tok| async move { http.connectors_list(&tok).await }).await
 }
 
 #[tauri::command]
@@ -490,16 +548,7 @@ pub async fn orch_connector_disconnect(
 ) -> Result<(), String> {
     with_cloud(&state, |http, tok| {
         let tk = toolkit.clone();
-        async move {
-            let accounts = http.composio_accounts(&tok).await?;
-            for acc in accounts
-                .into_iter()
-                .filter(|a| a.toolkit.eq_ignore_ascii_case(&tk))
-            {
-                http.composio_disconnect(&tok, &acc.id).await?;
-            }
-            Ok(())
-        }
+        async move { http.connector_disconnect(&tok, &tk).await }
     })
     .await
 }

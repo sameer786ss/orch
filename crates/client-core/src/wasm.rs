@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use futures::channel::mpsc;
@@ -9,7 +9,7 @@ use gloo_net::websocket::{Message as WsMessage, WebSocketError};
 use orch_protocol::events::{
     DictationEvent, SessionPageRequest, SessionStreamEvent, UserEvent,
 };
-use orch_protocol::models::{CloudChatStreamRequest, ConnectorDto};
+use orch_protocol::models::CloudChatStreamRequest;
 use orch_protocol::views::AttachmentView;
 use serde::Serialize;
 use serde_json::json;
@@ -52,8 +52,8 @@ struct InnerClient {
     session: Rc<RefCell<SessionLogState>>,
     stream_cancel: Rc<RefCell<Option<StreamCancel>>>,
     events_cancel: Rc<RefCell<Option<StreamCancel>>>,
-    terminals: Rc<RefCell<HashMap<String, mpsc::UnboundedSender<TermCmd>>>>,
-    dictation: Rc<RefCell<Option<mpsc::UnboundedSender<DictCmd>>>>,
+    terminals: Rc<RefCell<HashMap<String, mpsc::Sender<TermCmd>>>>,
+    dictation: Rc<RefCell<Option<mpsc::Sender<DictCmd>>>>,
 }
 
 impl InnerClient {
@@ -167,28 +167,7 @@ impl WasmOrchClient {
     #[wasm_bindgen(js_name = connectorsList)]
     pub async fn connectors_list(&self) -> Result<JsValue, JsValue> {
         let token = self.inner.cloud_token_string().map_err(err_js)?;
-        let (catalog, accounts) = futures::try_join!(
-            self.inner.cloud_http.composio_catalog(&token),
-            self.inner.cloud_http.composio_accounts(&token),
-        )
-        .map_err(err_js)?;
-        let active: HashSet<String> = accounts
-            .into_iter()
-            .filter(|a| a.status.is_empty() || a.status.eq_ignore_ascii_case("ACTIVE"))
-            .map(|a| a.toolkit.to_ascii_lowercase())
-            .collect();
-        let list: Vec<ConnectorDto> = catalog
-            .into_iter()
-            .map(|c| ConnectorDto {
-                connected: active.contains(&c.id.to_ascii_lowercase()),
-                id: c.id,
-                name: c.name,
-                description: c.description,
-                category: c.category,
-                icon_url: c.icon_url,
-                tool_count: c.tool_count,
-            })
-            .collect();
+        let list = self.inner.cloud_http.connectors_list(&token).await.map_err(err_js)?;
         to_js(&list)
     }
 
@@ -205,23 +184,11 @@ impl WasmOrchClient {
     #[wasm_bindgen(js_name = connectorDisconnect)]
     pub async fn connector_disconnect(&self, toolkit: String) -> Result<(), JsValue> {
         let token = self.inner.cloud_token_string().map_err(err_js)?;
-        let accounts = self
-            .inner
+        self.inner
             .cloud_http
-            .composio_accounts(&token)
+            .connector_disconnect(&token, &toolkit)
             .await
-            .map_err(err_js)?;
-        for acc in accounts
-            .into_iter()
-            .filter(|a| a.toolkit.eq_ignore_ascii_case(&toolkit))
-        {
-            self.inner
-                .cloud_http
-                .composio_disconnect(&token, &acc.id)
-                .await
-                .map_err(err_js)?;
-        }
-        Ok(())
+            .map_err(err_js)
     }
 
     #[wasm_bindgen(js_name = projectsList)]
@@ -616,7 +583,7 @@ impl WasmOrchClient {
             .map_err(err_js)?;
         let ws = WebSocket::open(&url).map_err(|e| JsValue::from_str(&e.to_string()))?;
         let (mut write, mut read) = ws.split();
-        let (tx, mut rx) = mpsc::unbounded::<TermCmd>();
+        let (tx, mut rx) = mpsc::channel::<TermCmd>(256);
         self.inner.terminals.borrow_mut().insert(id.clone(), tx);
 
         let terminals = self.inner.terminals.clone();
@@ -682,22 +649,22 @@ impl WasmOrchClient {
 
     #[wasm_bindgen(js_name = terminalWrite)]
     pub fn terminal_write(&self, id: String, data: Vec<u8>) {
-        if let Some(tx) = self.inner.terminals.borrow().get(&id) {
-            let _ = tx.unbounded_send(TermCmd::Input(data));
+        if let Some(tx) = self.inner.terminals.borrow_mut().get_mut(&id) {
+            let _ = tx.try_send(TermCmd::Input(data));
         }
     }
 
     #[wasm_bindgen(js_name = terminalResize)]
     pub fn terminal_resize(&self, id: String, cols: u16, rows: u16) {
-        if let Some(tx) = self.inner.terminals.borrow().get(&id) {
-            let _ = tx.unbounded_send(TermCmd::Resize(cols, rows));
+        if let Some(tx) = self.inner.terminals.borrow_mut().get_mut(&id) {
+            let _ = tx.try_send(TermCmd::Resize(cols, rows));
         }
     }
 
     #[wasm_bindgen(js_name = terminalClose)]
     pub fn terminal_close(&self, id: String) {
-        if let Some(tx) = self.inner.terminals.borrow_mut().remove(&id) {
-            let _ = tx.unbounded_send(TermCmd::Close);
+        if let Some(mut tx) = self.inner.terminals.borrow_mut().remove(&id) {
+            let _ = tx.try_send(TermCmd::Close);
         }
     }
 
@@ -722,7 +689,7 @@ impl WasmOrchClient {
             .map_err(err_js)?;
         let ws = WebSocket::open(&url).map_err(|e| JsValue::from_str(&e.to_string()))?;
         let (mut write, mut read) = ws.split();
-        let (tx, mut rx) = mpsc::unbounded::<DictCmd>();
+        let (tx, mut rx) = mpsc::channel::<DictCmd>(128);
         *self.inner.dictation.borrow_mut() = Some(tx);
 
         let slot = self.inner.dictation.clone();
@@ -812,22 +779,22 @@ impl WasmOrchClient {
 
     #[wasm_bindgen(js_name = dictationPushPcm)]
     pub fn dictation_push_pcm(&self, pcm16: Vec<u8>) {
-        if let Some(tx) = self.inner.dictation.borrow().as_ref() {
-            let _ = tx.unbounded_send(DictCmd::Pcm(pcm16));
+        if let Some(tx) = self.inner.dictation.borrow_mut().as_mut() {
+            let _ = tx.try_send(DictCmd::Pcm(pcm16));
         }
     }
 
     #[wasm_bindgen(js_name = dictationStop)]
     pub fn dictation_stop(&self) {
-        if let Some(tx) = self.inner.dictation.borrow().as_ref() {
-            let _ = tx.unbounded_send(DictCmd::Stop);
+        if let Some(tx) = self.inner.dictation.borrow_mut().as_mut() {
+            let _ = tx.try_send(DictCmd::Stop);
         }
     }
 
     #[wasm_bindgen(js_name = dictationCancel)]
     pub fn dictation_cancel(&self) {
-        if let Some(tx) = self.inner.dictation.borrow_mut().take() {
-            let _ = tx.unbounded_send(DictCmd::Cancel);
+        if let Some(mut tx) = self.inner.dictation.borrow_mut().take() {
+            let _ = tx.try_send(DictCmd::Cancel);
         }
     }
 }

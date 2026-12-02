@@ -48,18 +48,21 @@ function getCopy(kind: HandoffKind, platform: HandoffPlatform) {
     } as const
   }
 
+  const signinAppName = platform === 'mobile' ? 'Orch Mobile' : 'Orch Desktop'
+  const signinAppHref = platform === 'mobile' ? '/mobile' : '/orch-code'
+
   return {
-    appName: 'Orch Desktop',
-    appHref: '/orch-code',
+    appName: signinAppName,
+    appHref: signinAppHref,
     title: {
-      working: 'Signing you in to Orch Desktop…',
-      done: 'Signed in to Orch Desktop',
+      working: `Signing you in to ${signinAppName}…`,
+      done: `Signed in to ${signinAppName}`,
       error: 'Sign-in failed',
     },
     lede: {
-      working: 'Completing sign-in and returning to Orch Desktop.',
-      done: 'Your sign-in is complete in Orch Desktop. You can safely close this tab.',
-      error: 'We could not complete sign-in for Orch Desktop.',
+      working: `Completing sign-in and returning to ${signinAppName}.`,
+      done: `Your sign-in is complete in ${signinAppName}. You can safely close this tab.`,
+      error: `We could not complete sign-in for ${signinAppName}.`,
     },
   } as const
 }
@@ -73,10 +76,10 @@ export function Handoff({ kind }: { kind: HandoffKind }) {
     if (once.current) return
     once.current = true
     const search = window.location.search
-    const detectedPlatform =
-      kind === 'signin'
-        ? 'desktop'
-        : resolveHandoffPlatform(search, typeof navigator !== 'undefined' ? navigator.userAgent : undefined)
+    const detectedPlatform = resolveHandoffPlatform(
+      search,
+      typeof navigator !== 'undefined' ? navigator.userAgent : undefined,
+    )
     setPlatform(detectedPlatform)
 
     const next = resolveHandoff(kind, search, detectedPlatform)

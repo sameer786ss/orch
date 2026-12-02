@@ -213,6 +213,7 @@ pub fn run() {
             ipc::start_dictation,
             ipc::stop_dictation,
             ipc::report_error,
+            ipc::check_macos_update,
             ipc::orch_bootstrap,
             ipc::orch_budget,
             ipc::orch_connectors_list,

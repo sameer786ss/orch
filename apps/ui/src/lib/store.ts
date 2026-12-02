@@ -337,8 +337,6 @@ export const useChatStore = create(
     },
 
     reloadForWorkspace: async () => {
-      const running = get().streamingSessionId;
-      if (running) await api.cancelChat(running).catch(() => undefined);
       await api.resetSession().catch(() => undefined);
       const wsPath = useWorkspaceStore.getState().activePath();
       const freshId = newId();
@@ -370,26 +368,29 @@ export const useChatStore = create(
     },
 
     newChat: () => {
-      if (get().streaming) return;
       const freshId = newId();
       persistWebSession(useWorkspaceStore.getState().activePath(), null);
       void api.resetSession().catch(() => undefined);
       set((s) => {
         showSession(s, freshId, ZERO_USAGE);
+        s.streaming = false;
+        s.streamingSessionId = null;
       });
     },
 
     selectSession: async (id) => {
-      if (get().streaming || get().currentSessionId === id) return;
+      if (get().currentSessionId === id) return;
       persistWebSession(useWorkspaceStore.getState().activePath(), id);
       const target = get().sessions.find((s) => s.id === id);
       set((s) => {
         showSession(s, id, target ? usageFrom(target) : ZERO_USAGE);
+        s.streaming = false;
+        s.streamingSessionId = null;
       });
       try {
         const patch = await api.loadSession(id, 50);
         dispatchSessionPatch(set, id, patch);
-        if (get().sessions.find((sess) => sess.id === id)?.running) {
+        if (get().sessions.find((sess) => sess.id === id)?.running || Boolean(get().activeTurn)) {
           void get().followCloudSession(id);
         }
       } catch (e) {
@@ -558,9 +559,8 @@ export const useChatStore = create(
     },
 
     handleCloudEvent: (event) => {
-      const wsState = useWorkspaceStore.getState();
-      const activePath = wsState.activePath();
-      if (wsState.mode !== "cloud" || activePath !== event.workspace) return;
+      const activePath = useWorkspaceStore.getState().activePath();
+      if (activePath !== event.workspace) return;
       if (event.type === "sessionDeleted") {
         if (get().currentSessionId === event.sessionId) void api.resetSession().catch(() => undefined);
         set((s) => {
@@ -583,15 +583,14 @@ export const useChatStore = create(
 
     handleResyncRequired: async () => {
       await Promise.allSettled([get().refreshSessions(), get().refreshBudget()]);
-      const wsState = useWorkspaceStore.getState();
       const state = get();
-      if (wsState.mode !== "cloud" || state.streaming) return;
+      if (state.streaming) return;
       const existing = state.sessions.find((s) => s.id === state.currentSessionId);
       if (!existing) return;
       try {
         const patch = await api.loadSession(existing.id, 50);
         dispatchSessionPatch(set, existing.id, patch);
-        if (existing.running) {
+        if (existing.running || Boolean(get().activeTurn)) {
           void get().followCloudSession(existing.id);
         }
       } catch {

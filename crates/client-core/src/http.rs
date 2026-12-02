@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::future::Future;
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
@@ -12,7 +13,7 @@ use orch_protocol::events::{
 use orch_protocol::models::{
     BootstrapResponse, BudgetDto, CloudCancelRequest, CloudChatStreamRequest, CloudDirListing,
     CloudFileContent, CloudFileListResponse, CloudProjectDto, ConnectorAccountDto,
-    ConnectorAccountsResponse, ConnectorCatalogEntry, ConnectorConnectRequest,
+    ConnectorAccountsResponse, ConnectorCatalogEntry, ConnectorConnectRequest, ConnectorDto,
     CreateProjectRequest, RedirectUrlResponse, TerminalTicketResponse, ToolRouterExecuteRequest,
     ToolRouterExecuteResponse, ToolRouterSessionRequest, ToolRouterSessionResponse,
     TranscribeTicketResponse,
@@ -447,6 +448,46 @@ impl OrchHttpClient {
     pub async fn composio_disconnect(&self, token: &str, account_id: &str) -> ClientResult<()> {
         let url = Self::segment_url(&self.gateway_base_url, "/composio/accounts", account_id, "")?;
         self.delete_ok(token, url.to_string()).await
+    }
+
+    pub async fn connectors_list(&self, token: &str) -> ClientResult<Vec<ConnectorDto>> {
+        let (catalog, accounts) = futures::try_join!(
+            self.composio_catalog(token),
+            self.composio_accounts(token),
+        )?;
+        let active: HashSet<String> = accounts
+            .into_iter()
+            .filter(|a| a.status.is_empty() || a.status.eq_ignore_ascii_case("ACTIVE"))
+            .map(|a| a.toolkit.to_ascii_lowercase())
+            .collect();
+        Ok(catalog
+            .into_iter()
+            .map(|c| ConnectorDto {
+                connected: active.contains(&c.id.to_ascii_lowercase()),
+                id: c.id,
+                name: c.name,
+                description: c.description,
+                category: c.category,
+                icon_url: c.icon_url,
+                tool_count: c.tool_count,
+            })
+            .collect())
+    }
+
+    pub async fn connector_disconnect(&self, token: &str, toolkit_or_account_id: &str) -> ClientResult<()> {
+        let accounts = self.composio_accounts(token).await?;
+        let matched: Vec<String> = accounts
+            .into_iter()
+            .filter(|a| a.toolkit.eq_ignore_ascii_case(toolkit_or_account_id) || a.id == toolkit_or_account_id)
+            .map(|a| a.id)
+            .collect();
+        if matched.is_empty() {
+            return self.composio_disconnect(token, toolkit_or_account_id).await;
+        }
+        for acc_id in matched {
+            self.composio_disconnect(token, &acc_id).await?;
+        }
+        Ok(())
     }
 
     pub async fn composio_session(

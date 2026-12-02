@@ -1,10 +1,9 @@
-use async_trait::async_trait;
 use aws_sdk_s3::primitives::ByteStream;
 use bytes::Bytes;
 use futures::stream::{self, StreamExt, TryStreamExt};
 use orch_engine::config as hconfig;
 use orch_engine::error::{AppError, AppResult};
-use orch_engine::traits::BlobStore;
+use orch_engine::media;
 use orch_engine::util::{now_ms, safe_file_name};
 use orch_protocol::events::BlobRef;
 use sha2::{Digest, Sha256};
@@ -61,13 +60,6 @@ impl CloudBlobStore {
         Self { db, storage }
     }
 
-    pub fn for_user(&self, user_id: impl Into<String>) -> UserBlobStore {
-        UserBlobStore {
-            inner: self.clone(),
-            user_id: user_id.into(),
-        }
-    }
-
     pub async fn upload_blob(
         &self,
         user_id: &str,
@@ -107,6 +99,13 @@ impl CloudBlobStore {
 
         let size_bytes = bytes.len() as u64;
         let sha256 = hex::encode(Sha256::digest(&bytes));
+        let (width, height) = match (width, height) {
+            (Some(w), Some(h)) => (Some(w), Some(h)),
+            _ if media::is_image_mime(&mime_type) || media::is_image_ext(&name) => {
+                media::image_dimensions(&bytes).map_or((width, height), |(w, h)| (Some(w), Some(h)))
+            }
+            _ => (width, height),
+        };
 
         if let Some(mut existing) = sqlx::query_as::<_, BlobRecord>(
             r#"
@@ -124,7 +123,10 @@ impl CloudBlobStore {
         .map_err(|e| AppError::other(format!("blob lookup failed: {e}")))?
         {
             existing.name = name;
-            return Ok(existing.into_ref());
+            let mut r = existing.into_ref();
+            r.width = r.width.or(width);
+            r.height = r.height.or(height);
+            return Ok(r);
         }
 
         let blob_id = uuid::Uuid::new_v4().simple().to_string();
@@ -279,18 +281,5 @@ impl CloudBlobStore {
             .buffered(8)
             .try_collect()
             .await
-    }
-}
-
-#[derive(Clone)]
-pub struct UserBlobStore {
-    inner: CloudBlobStore,
-    user_id: String,
-}
-
-#[async_trait]
-impl BlobStore for UserBlobStore {
-    async fn load_blobs(&self, refs: &[BlobRef]) -> AppResult<Vec<(BlobRef, Bytes)>> {
-        self.inner.load_user_blobs(&self.user_id, refs).await
     }
 }

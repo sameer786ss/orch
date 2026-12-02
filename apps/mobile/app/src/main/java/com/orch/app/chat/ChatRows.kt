@@ -115,18 +115,10 @@ fun rowsOf(
                 index++
             }
             is MessageItemView.Reasoning -> {
-                if (openWorkId == null) {
-                    openWorkId = "w-${item.id}"
-                    openWorkActive = item.active
-                }
                 openWorkItems += item
                 index++
             }
             is MessageItemView.ToolCall -> {
-                if (openWorkId == null) {
-                    openWorkId = "w-${item.id}"
-                    openWorkActive = item.status == ToolStatus.RUNNING
-                }
                 openWorkItems += item
                 index++
             }

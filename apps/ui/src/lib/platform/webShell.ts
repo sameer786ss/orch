@@ -26,6 +26,7 @@ const OAUTH_STORAGE_KEY = "orch:oauth:last";
 const OAUTH_PENDING_SESSION_KEY = "orch:oauth:pending";
 const OAUTH_MAX_AGE_MS = 30_000;
 const TOKEN_REFRESH_SKEW_SECS = 120;
+const DEFAULT_IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "webp", "heic", "heif"]);
 
 interface OAuthOutcomePayload {
   kind: "connector";
@@ -201,6 +202,7 @@ export function createWebShell(): PlatformShell {
     const refreshed = await worker().refreshAuthToken(FIREBASE_API_KEY, refreshToken);
     cachedIdToken = refreshed.idToken;
     cachedTokenExp = (await worker().jwtExpiry(refreshed.idToken)) ?? 0;
+    await worker().setCloudToken(refreshed.idToken);
     if (refreshed.refreshToken && refreshed.refreshToken !== refreshToken) {
       refreshToken = refreshed.refreshToken;
       if (currentUser) {
@@ -234,6 +236,7 @@ export function createWebShell(): PlatformShell {
           const exchanged = await worker().exchangeAuthCode(code, pending.codeVerifier);
           cachedIdToken = exchanged.idToken;
           cachedTokenExp = (await worker().jwtExpiry(exchanged.idToken)) ?? 0;
+          await worker().setCloudToken(exchanged.idToken);
           refreshToken = exchanged.refreshToken;
           currentUser = userDisplayFromDto(exchanged.user);
           await saveStoredAuth({ refreshToken: exchanged.refreshToken, user: exchanged.user });
@@ -276,6 +279,20 @@ export function createWebShell(): PlatformShell {
         Sentry.init({ dsn: WEB_SENTRY_DSN, environment: import.meta.env.MODE });
       }
       initOAuthListeners();
+      const maybeRefreshToken = () => {
+        if (!refreshToken || refreshInFlight) return;
+        const now = Math.floor(Date.now() / 1000);
+        if (!cachedIdToken || cachedTokenExp <= now + TOKEN_REFRESH_SKEW_SECS) {
+          refreshInFlight = refreshIdTokenLocked().finally(() => {
+            refreshInFlight = null;
+          });
+          void refreshInFlight.catch(() => {});
+        }
+      };
+      window.setInterval(maybeRefreshToken, 60_000);
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") maybeRefreshToken();
+      });
       return true;
     },
 
@@ -403,7 +420,9 @@ export function createWebShell(): PlatformShell {
         e.preventDefault();
         handler(
           files.map((file) => {
-            const isImage = file.type.startsWith("image/");
+            const dot = file.name.lastIndexOf(".");
+            const ext = dot > 0 ? file.name.slice(dot + 1).toLowerCase() : "";
+            const isImage = file.type.startsWith("image/") || DEFAULT_IMAGE_EXTS.has(ext);
             return {
               path: `web:${file.name}:${file.size}:${file.lastModified}`,
               name: getBasename(file.name),

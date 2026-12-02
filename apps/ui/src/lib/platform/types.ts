@@ -143,7 +143,15 @@ export interface PlatformAttachmentInput extends DesktopAttachmentInput {
 }
 
 export interface UpdaterStatusSnapshot {
-  status: "idle" | "checking" | "none" | "downloading" | "readyToRestart" | "installing" | "failed";
+  status:
+    | "idle"
+    | "checking"
+    | "none"
+    | "downloading"
+    | "readyToRestart"
+    | "manualUpdate"
+    | "installing"
+    | "failed";
   version: string;
   percent: number;
   error: string | null;

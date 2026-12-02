@@ -2,8 +2,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use bytes::Bytes;
-use orch_protocol::events::{BlobRef, SessionRecord};
+use orch_protocol::events::SessionRecord;
 use path_clean::PathClean;
 use serde::{Deserialize, Serialize};
 
@@ -229,11 +228,6 @@ pub trait LlmProvider: Send + Sync {
         None
     }
     async fn generate_title(&self, prompt: &str) -> AppResult<String>;
-}
-
-#[async_trait]
-pub trait BlobStore: Send + Sync {
-    async fn load_blobs(&self, refs: &[BlobRef]) -> AppResult<Vec<(BlobRef, Bytes)>>;
 }
 
 pub fn normalize_workspace_subpath(root: &str, input: &str) -> AppResult<String> {
