@@ -364,6 +364,7 @@ impl SessionStore for SqliteMemory {
                 return Ok(CommitAck {
                     rev: rev.max(0) as u64,
                     last_seq: r.get("last_seq"),
+                    first_seq: None,
                 });
             }
         }
@@ -375,6 +376,7 @@ impl SessionStore for SqliteMemory {
         .fetch_one(&mut *tx)
         .await
         .map_err(sql_err)?;
+        let first_seq = (!commit.events.is_empty()).then_some(last_seq + 1);
 
         for event in &commit.events {
             last_seq += 1;
@@ -484,6 +486,7 @@ impl SessionStore for SqliteMemory {
         Ok(CommitAck {
             rev: next_rev.max(0) as u64,
             last_seq,
+            first_seq,
         })
     }
 
@@ -506,6 +509,7 @@ impl SessionStore for SqliteMemory {
         .fetch_one(&mut *tx)
         .await
         .map_err(sql_err)?;
+        let first_seq = (!commit.events.is_empty()).then_some(last_seq + 1);
         for event in &commit.events {
             last_seq += 1;
             let event_json = serde_json::to_string(event)
@@ -539,6 +543,7 @@ impl SessionStore for SqliteMemory {
         Ok(CommitAck {
             rev: next_rev.max(0) as u64,
             last_seq,
+            first_seq,
         })
     }
 

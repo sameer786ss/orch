@@ -24,6 +24,7 @@ pub struct StepCommit {
     pub context_tokens: Option<u64>,
     pub appended_messages: Vec<Message>,
     pub snapshot: Option<SessionSnapshot>,
+    pub release_run_id: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -38,6 +39,7 @@ pub struct CompactionCommit {
 pub struct CommitAck {
     pub rev: u64,
     pub last_seq: i64,
+    pub first_seq: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

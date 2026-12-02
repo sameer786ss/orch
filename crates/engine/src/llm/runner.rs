@@ -18,6 +18,19 @@ use crate::tools::tool_display_info;
 use crate::turn::recorder::{emit_all, TurnRecorder};
 use crate::util::clip_middle;
 
+fn merge_usage(acc: Option<TurnUsage>, next: TurnUsage) -> TurnUsage {
+    match acc {
+        Some(prev) => TurnUsage {
+            context_tokens: next.context_tokens,
+            input_tokens: prev.input_tokens.saturating_add(next.input_tokens),
+            output_tokens: prev.output_tokens.saturating_add(next.output_tokens),
+            cached_tokens: prev.cached_tokens.saturating_add(next.cached_tokens),
+            reasoning_tokens: prev.reasoning_tokens.saturating_add(next.reasoning_tokens),
+        },
+        None => next,
+    }
+}
+
 pub async fn run_chat(agent: ChatAgent, run: &ChatRun, built: BuiltUserMessage) -> RunResult {
     let cancel = run.deps.cancel.clone();
     let recorder = run.deps.recorder.clone();
@@ -39,13 +52,14 @@ pub async fn run_chat(agent: ChatAgent, run: &ChatRun, built: BuiltUserMessage) 
         .stream();
 
     let mut final_messages: Option<Vec<Message>> = None;
+    let mut pending_usage: Option<TurnUsage> = None;
     let mut overflowed = false;
     let mut saw_final_response = false;
     let mut pending_tools: HashSet<String> = HashSet::new();
     let chunk_timeout = Duration::from_secs(config::STREAM_CHUNK_TIMEOUT_SECS);
     let tool_timeout = Duration::from_secs(config::TOOL_EXECUTION_TIMEOUT_SECS);
     let mut last_activity = tokio::time::Instant::now();
-    let mut step_index = 0u64;
+    let mut commit_index = 0u64;
 
     macro_rules! finish {
         ($outcome:expr) => {{
@@ -62,6 +76,7 @@ pub async fn run_chat(agent: ChatAgent, run: &ChatRun, built: BuiltUserMessage) 
                 outcome,
                 partial_text,
                 final_messages: final_messages.take(),
+                pending_usage: pending_usage.take(),
                 overflowed,
             };
         }};
@@ -99,6 +114,7 @@ pub async fn run_chat(agent: ChatAgent, run: &ChatRun, built: BuiltUserMessage) 
                 emit_all(sink.as_ref(), live);
             }
             Ok(MultiTurnStreamItem::ToolCall { tool_call }) => {
+                let was_idle = pending_tools.is_empty();
                 let arguments = Value::Object(tool_call.function.arguments.clone());
                 let wire_id = tool_call.id.to_string();
                 let call_name = tool_call.function.name.to_string();
@@ -106,6 +122,36 @@ pub async fn run_chat(agent: ChatAgent, run: &ChatRun, built: BuiltUserMessage) 
                 let display = tool_display_info(&call_name, &arguments);
                 let live = recorder.lock().on_tool_call(wire_id, call_name, arguments, display);
                 emit_all(sink.as_ref(), live);
+                if was_idle {
+                    let batch = recorder.lock().peek_completed();
+                    let usage = pending_usage.take();
+                    if !batch.is_empty() || usage.is_some() {
+                        commit_index += 1;
+                        let batch_len = batch.len();
+                        let events_for_live = run.deps.live_run.as_ref().map(|_| batch.clone());
+                        let commit = StepCommit {
+                            idempotency_key: Some(format!("{}:step:{commit_index}", run.deps.run_id)),
+                            events: batch,
+                            usage,
+                            context_tokens: usage.map(|u| u.context_tokens),
+                            appended_messages: Vec::new(),
+                            snapshot: None,
+                            release_run_id: None,
+                        };
+                        match store.commit_step(session_id, commit).await {
+                            Ok(ack) => {
+                                recorder.lock().ack_completed(batch_len);
+                                run.record_step_ack(ack, events_for_live.unwrap_or_default()).await;
+                            }
+                            Err(error) => {
+                                if let Some(u) = usage {
+                                    pending_usage = Some(merge_usage(pending_usage, u));
+                                }
+                                tracing::error!(error = %error, "atomic step commit failed; retaining batch for retry");
+                            }
+                        }
+                    }
+                }
             }
             Ok(MultiTurnStreamItem::ToolResult { tool_result }) => {
                 let wire_id = tool_result.call.to_string();
@@ -118,35 +164,10 @@ pub async fn run_chat(agent: ChatAgent, run: &ChatRun, built: BuiltUserMessage) 
                 emit_all(sink.as_ref(), live);
             }
             Ok(MultiTurnStreamItem::CompletionCall(call)) => {
-                step_index += 1;
-                let (batch, usage) = {
-                    let mut rec = recorder.lock();
-                    rec.reset_partial_text();
-                    (rec.peek_completed(), TurnUsage::from_rig(&call.usage))
-                };
-                if let Some(turn) = usage {
+                recorder.lock().reset_partial_text();
+                if let Some(turn) = TurnUsage::from_rig(&call.usage) {
                     sink.send(TurnRecorder::usage_event(turn));
-                }
-                let batch_len = batch.len();
-                let appended = std::mem::take(&mut run.shared.lock().await.pending_messages);
-                if !batch.is_empty() || usage.is_some() || !appended.is_empty() {
-                    let commit = StepCommit {
-                        idempotency_key: Some(format!("{}:step:{step_index}", run.deps.run_id)),
-                        events: batch,
-                        usage,
-                        context_tokens: usage.map(|u| u.context_tokens),
-                        appended_messages: appended,
-                        snapshot: None,
-                    };
-                    match store.commit_step(session_id, commit).await {
-                        Ok(ack) => {
-                            recorder.lock().ack_completed(batch_len);
-                            run.shared.lock().await.rev = ack.rev;
-                        }
-                        Err(error) => {
-                            tracing::error!(error = %error, "atomic step commit failed; retaining batch for retry");
-                        }
-                    }
+                    pending_usage = Some(merge_usage(pending_usage, turn));
                 }
             }
             Ok(MultiTurnStreamItem::FinalResponse(response)) => {

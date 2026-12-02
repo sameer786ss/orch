@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 
 use rig::agent::{
@@ -18,11 +19,12 @@ use tokio::sync::Mutex;
 
 use crate::config;
 use crate::error::AppResult;
-use crate::events::{ChatEvent, EventSink};
+use crate::events::{ChatEvent, EventSink, TurnUsage};
 use crate::models::ModelInfo;
-use crate::persistence::{CompactionCommit, SessionSnapshot, StepCommit};
+use crate::persistence::{CommitAck, CompactionCommit, SessionSnapshot, StepCommit};
 use crate::session;
 use crate::traits::{SessionStore, SummarizerBackend};
+use crate::turn::live_run::LiveRun;
 use crate::turn::recorder::{emit_all, TurnRecorder};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,11 +34,18 @@ pub enum RunOutcome {
     Failed(String),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FinishAck {
+    pub last_seq: i64,
+    pub run_released: bool,
+}
+
 pub struct RunResult {
     pub records: Vec<ChatEvent>,
     pub outcome: RunOutcome,
     pub partial_text: String,
     pub final_messages: Option<Vec<Message>>,
+    pub pending_usage: Option<TurnUsage>,
     pub overflowed: bool,
 }
 
@@ -153,10 +162,12 @@ pub struct RunDeps {
     pub store: Arc<dyn SessionStore>,
     pub summarizer: Arc<dyn SummarizerBackend>,
     pub event_sink: Arc<dyn EventSink>,
+    pub live_run: Option<Arc<LiveRun>>,
     pub spec: Option<ModelSpec>,
     pub compaction_trigger: u64,
     pub cancel: tokio_util::sync::CancellationToken,
     pub recorder: Arc<parking_lot::Mutex<TurnRecorder>>,
+    pub last_committed_seq: AtomicI64,
 }
 
 pub struct RunParams<'a> {
@@ -165,6 +176,7 @@ pub struct RunParams<'a> {
     pub store: Arc<dyn SessionStore>,
     pub summarizer: Arc<dyn SummarizerBackend>,
     pub event_sink: Arc<dyn EventSink>,
+    pub live_run: Option<Arc<LiveRun>>,
     pub model: &'a ModelInfo,
     pub cancel: tokio_util::sync::CancellationToken,
 }
@@ -257,10 +269,12 @@ impl ChatRun {
             store: params.store,
             summarizer: params.summarizer,
             event_sink: params.event_sink,
+            live_run: params.live_run,
             spec: model_spec(params.model),
             compaction_trigger: config::compaction_trigger_tokens(params.model.context_window),
             cancel: params.cancel,
             recorder: Arc::new(parking_lot::Mutex::new(TurnRecorder::new())),
+            last_committed_seq: AtomicI64::new(0),
         });
         Ok(Self {
             shared: Arc::new(Mutex::new(RunCursor::from_snapshot(snapshot))),
@@ -269,11 +283,24 @@ impl ChatRun {
         })
     }
 
+    pub fn last_committed_seq(&self) -> i64 {
+        self.deps.last_committed_seq.load(Ordering::Acquire)
+    }
+
+    pub async fn record_step_ack(&self, ack: CommitAck, events: Vec<ChatEvent>) {
+        self.shared.lock().await.rev = ack.rev;
+        self.deps.last_committed_seq.fetch_max(ack.last_seq, Ordering::AcqRel);
+        if let Some(ref live) = self.deps.live_run {
+            live.record_committed_entries(ack.first_seq, events);
+        }
+    }
+
     pub async fn persist_user_event(&self, event: &ChatEvent) -> AppResult<i64> {
         let mut persisted = self.user_persisted.lock().await;
         if let Some(seq) = *persisted {
             return Ok(seq);
         }
+        let events_for_live = self.deps.live_run.as_ref().map(|_| vec![event.clone()]);
         let ack = self
             .deps
             .store
@@ -286,7 +313,7 @@ impl ChatRun {
                 },
             )
             .await?;
-        self.shared.lock().await.rev = ack.rev;
+        self.record_step_ack(ack, events_for_live.unwrap_or_default()).await;
         *persisted = Some(ack.last_seq);
         Ok(ack.last_seq)
     }
@@ -306,7 +333,7 @@ impl ChatRun {
         SessionHook { shared: self.shared.clone(), deps: self.deps.clone() }
     }
 
-    pub async fn finish(&self, prompt: &Message, mut result: RunResult) -> AppResult<()> {
+    pub async fn finish(&self, prompt: &Message, mut result: RunResult) -> AppResult<FinishAck> {
         let (commit, event_count) = {
             let mut cursor = self.shared.lock().await;
             if let Some(messages) = result.final_messages.take() {
@@ -356,30 +383,55 @@ impl ChatRun {
                 cursor.dirty = true;
             }
             let event_count = result.records.len();
+            let usage = result.pending_usage.take();
+            let context_tokens = result
+                .overflowed
+                .then_some(self.deps.compaction_trigger)
+                .or_else(|| usage.map(|u| u.context_tokens));
             let snapshot = cursor.dirty.then(|| cursor.snapshot());
+            let appended_messages = if snapshot.is_some() {
+                cursor.pending_messages.clear();
+                Vec::new()
+            } else {
+                std::mem::take(&mut cursor.pending_messages)
+            };
             let commit = StepCommit {
                 idempotency_key: Some(format!("{}:finish", self.deps.run_id)),
                 events: result.records,
-                usage: None,
-                context_tokens: result.overflowed.then_some(self.deps.compaction_trigger),
-                appended_messages: std::mem::take(&mut cursor.pending_messages),
+                usage,
+                context_tokens,
+                appended_messages,
                 snapshot,
+                release_run_id: Some(self.deps.run_id.clone()),
             };
             (commit, event_count)
         };
         if commit.events.is_empty()
             && commit.snapshot.is_none()
             && commit.context_tokens.is_none()
+            && commit.usage.is_none()
             && commit.appended_messages.is_empty()
         {
-            return Ok(());
+            return Ok(FinishAck {
+                last_seq: self.last_committed_seq(),
+                run_released: false,
+            });
         }
+        let events_for_live = self.deps.live_run.as_ref().map(|_| commit.events.clone());
         let ack = self.deps.store.commit_step(&self.deps.session_id, commit).await?;
         self.deps.recorder.lock().ack_completed(event_count);
         let mut cursor = self.shared.lock().await;
         cursor.rev = ack.rev;
         cursor.dirty = false;
-        Ok(())
+        drop(cursor);
+        self.deps.last_committed_seq.fetch_max(ack.last_seq, Ordering::AcqRel);
+        if let Some(ref live) = self.deps.live_run {
+            live.record_committed_entries(ack.first_seq, events_for_live.unwrap_or_default());
+        }
+        Ok(FinishAck {
+            last_seq: ack.last_seq,
+            run_released: true,
+        })
     }
 }
 
@@ -481,6 +533,7 @@ impl SessionHook {
         );
         emit_all(deps.event_sink.as_ref(), live);
         let record_count = records.len();
+        let records_for_live = deps.live_run.as_ref().map(|_| records.clone());
         let commit = CompactionCommit {
             expected_rev,
             snapshot: SessionSnapshot {
@@ -505,6 +558,10 @@ impl SessionHook {
                 cursor.context_tokens = tokens_after;
                 cursor.rev = ack.rev;
                 cursor.dirty = false;
+                deps.last_committed_seq.fetch_max(ack.last_seq, Ordering::AcqRel);
+                if let Some(ref live) = deps.live_run {
+                    live.record_committed_entries(ack.first_seq, records_for_live.unwrap_or_default());
+                }
             }
             Err(error) => {
                 tracing::error!(error = %error, "atomic compaction commit failed");

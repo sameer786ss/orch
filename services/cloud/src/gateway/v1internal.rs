@@ -397,6 +397,7 @@ async fn relay_stream(
         let error = json!({ "error": { "code": 502, "message": message, "status": "UNAVAILABLE" } });
         let _ = tx.send(sse::data_only(&error)).await;
     }
+    drop(tx);
     if let Some(usage) = usage {
         state
             .record_cost(&user_id, cost_usd(&usage, model.rates))
@@ -457,9 +458,12 @@ pub async fn dispatch_chat(
         let mut usage = None;
         read_usage(&reply, &mut usage);
         if let Some(usage) = usage {
-            state
-                .record_cost(user_id, cost_usd(&usage, model.rates))
-                .await;
+            let cost = cost_usd(&usage, model.rates);
+            let bg_state = state.clone();
+            let bg_user = user_id.to_string();
+            tokio::spawn(async move {
+                bg_state.record_cost(&bg_user, cost).await;
+            });
         }
         return Ok(VertexOutput::Json(reply));
     }
@@ -651,9 +655,12 @@ pub async fn generate_text(
     let mut usage = None;
     read_usage(&parsed, &mut usage);
     if let Some(usage) = usage {
-        state
-            .record_cost(user_id, cost_usd(&usage, UTILITY_RATES))
-            .await;
+        let cost = cost_usd(&usage, UTILITY_RATES);
+        let bg_state = state.clone();
+        let bg_user = user_id.to_string();
+        tokio::spawn(async move {
+            bg_state.record_cost(&bg_user, cost).await;
+        });
     }
 
     let text: String = parsed

@@ -67,14 +67,21 @@ impl HeartbeatGuard {
                     biased;
                     _ = stop_child.cancelled() => return,
                     _ = run.cancel.cancelled() => return,
-                    _ = ticker.tick() => match store.heartbeat(&session_id, &run.run_id).await {
-                        Ok(LeaseBeat::Lost) | Ok(LeaseBeat::Alive { cancel_requested: true }) => {
-                            run.cancel.cancel();
-                            return;
+                    _ = ticker.tick() => {
+                        tokio::select! {
+                            biased;
+                            _ = stop_child.cancelled() => return,
+                            _ = run.cancel.cancelled() => return,
+                            beat = store.heartbeat(&session_id, &run.run_id) => match beat {
+                                Ok(LeaseBeat::Lost) | Ok(LeaseBeat::Alive { cancel_requested: true }) => {
+                                    run.cancel.cancel();
+                                    return;
+                                }
+                                Ok(LeaseBeat::Alive { cancel_requested: false }) => {}
+                                Err(error) => tracing::warn!(session = %session_id, %error, "heartbeat failed"),
+                            }
                         }
-                        Ok(LeaseBeat::Alive { cancel_requested: false }) => {}
-                        Err(error) => tracing::warn!(session = %session_id, %error, "heartbeat failed"),
-                    },
+                    }
                 }
             }
         });
@@ -244,14 +251,25 @@ impl TurnSupervisor {
             callbacks: params.callbacks.clone(),
         });
 
-        let built = match build_user_message(
-            params.ops.as_ref(),
-            &params.effective_prompt,
-            &params.attachments,
-            params.model.supports_images(),
-        )
-        .await
-        {
+        let (built_res, chat_res) = tokio::join!(
+            build_user_message(
+                params.ops.as_ref(),
+                &params.effective_prompt,
+                &params.attachments,
+                params.model.supports_images(),
+            ),
+            ChatRun::begin(RunParams {
+                session_id: &params.session_id,
+                run_id: &run.run_id,
+                store: params.store.clone(),
+                summarizer: params.llm.summarizer(),
+                event_sink: event_sink.clone(),
+                live_run: Some(run.clone()),
+                model: &params.model,
+                cancel: run.cancel.clone(),
+            }),
+        );
+        let built = match built_res {
             Ok(b) => b,
             Err(e) => {
                 heartbeat.shutdown().await;
@@ -259,18 +277,7 @@ impl TurnSupervisor {
                 return Err(AppError::bad_request(e));
             }
         };
-
-        let chat = match ChatRun::begin(RunParams {
-            session_id: &params.session_id,
-            run_id: &run.run_id,
-            store: params.store.clone(),
-            summarizer: params.llm.summarizer(),
-            event_sink: event_sink.clone(),
-            model: &params.model,
-            cancel: run.cancel.clone(),
-        })
-        .await
-        {
+        let chat = match chat_res {
             Ok(c) => c,
             Err(e) => {
                 heartbeat.shutdown().await;
@@ -376,10 +383,15 @@ impl TurnSupervisor {
 
             cancel_watcher.abort();
             ops_bg.cleanup_foreground_commands(&run_bg.run_id).await;
+            heartbeat.shutdown().await;
 
-            if let Err(error) = chat.finish(&prompt_msg, result).await {
-                tracing::error!(session = %session_id_bg, error = %error, "failed to save conversation");
-            }
+            let (final_seq, run_released) = match chat.finish(&prompt_msg, result).await {
+                Ok(fin) => (fin.last_seq.max(base_seq), fin.run_released),
+                Err(error) => {
+                    tracing::error!(session = %session_id_bg, error = %error, "failed to save conversation");
+                    (chat.last_committed_seq().max(base_seq), false)
+                }
+            };
 
             match outcome {
                 RunOutcome::Completed => {}
@@ -388,12 +400,12 @@ impl TurnSupervisor {
             }
             event_sink.send(ChatEvent::Done);
 
-            if let Err(error) = store_bg.release_run(&session_id_bg, &run_bg.run_id).await {
+            if !run_released
+                && let Err(error) = store_bg.release_run(&session_id_bg, &run_bg.run_id).await
+            {
                 tracing::warn!(session = %session_id_bg, %error, "failed to release run");
             }
-            heartbeat.shutdown().await;
 
-            let final_seq = store_bg.latest_seq(&session_id_bg).await.unwrap_or(base_seq);
             run_bg.mark_committed(final_seq);
             cb_bg.on_session_changed(&session_id_bg, false, existing_title, final_seq).await;
 

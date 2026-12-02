@@ -17,10 +17,6 @@ fn non_empty(value: String) -> Option<String> {
     (!value.is_empty()).then_some(value)
 }
 
-fn checkpoint_key(rev: u64) -> String {
-    format!("checkpoints/{rev}.json")
-}
-
 fn encode_session_cursor(updated_at: i64, id: &str) -> String {
     format!("{updated_at}:{id}")
 }
@@ -81,6 +77,13 @@ pub struct CloudSessionRecord {
     pub run_status: String,
     pub run_heartbeat: i64,
     pub next_seq: i64,
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct EnsuredSessionRow {
+    #[sqlx(flatten)]
+    record: CloudSessionRecord,
+    created: bool,
 }
 
 macro_rules! session_cols {
@@ -264,15 +267,28 @@ impl Database {
         model: &str,
     ) -> AppResult<(CloudSessionRecord, bool)> {
         let now = now_ms();
-        if let Some(created) = sqlx::query_as::<_, CloudSessionRecord>(concat!(
+        let row = sqlx::query_as::<_, EnsuredSessionRow>(concat!(
             r#"
             INSERT INTO orch_cloud_sessions (
                 id, workspace_path, user_id, repo_url, model, created_at, updated_at
             )
             VALUES ($1, $2, $3, $4, $5, $6, $6)
-            ON CONFLICT (id) DO NOTHING
+            ON CONFLICT (id) DO UPDATE SET
+                updated_at = CASE
+                    WHEN orch_cloud_sessions.user_id = EXCLUDED.user_id
+                     AND orch_cloud_sessions.workspace_path = EXCLUDED.workspace_path
+                    THEN EXCLUDED.updated_at
+                    ELSE orch_cloud_sessions.updated_at
+                END,
+                model = CASE
+                    WHEN orch_cloud_sessions.user_id = EXCLUDED.user_id
+                     AND orch_cloud_sessions.workspace_path = EXCLUDED.workspace_path
+                    THEN EXCLUDED.model
+                    ELSE orch_cloud_sessions.model
+                END
             RETURNING "#,
-            session_cols!()
+            session_cols!(),
+            ", (xmax = 0) AS created"
         ))
         .bind(id)
         .bind(workspace_path)
@@ -280,36 +296,17 @@ impl Database {
         .bind(repo_url)
         .bind(model)
         .bind(now)
-        .fetch_optional(&self.pool)
+        .fetch_one(&self.pool)
         .await
-        .map_err(|e| AppError::other(format!("create session failed: {e}")))?
-        {
-            return Ok((created, true));
-        }
+        .map_err(|e| AppError::other(format!("ensure session failed: {e}")))?;
 
-        let record = sqlx::query_as::<_, CloudSessionRecord>(concat!(
-            r#"
-            UPDATE orch_cloud_sessions
-            SET updated_at = $2, model = $3
-            WHERE id = $1
-            RETURNING "#,
-            session_cols!()
-        ))
-        .bind(id)
-        .bind(now)
-        .bind(model)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(|e| AppError::other(format!("update session failed: {e}")))?
-        .ok_or_else(|| AppError::other(format!("session {id} disappeared during ensure_session")))?;
-
-        if record.user_id != user_id {
+        if row.record.user_id != user_id {
             return Err(AppError::forbidden("session does not belong to user"));
         }
-        if record.workspace_path != workspace_path {
+        if row.record.workspace_path != workspace_path {
             return Err(AppError::conflict("session belongs to a different workspace"));
         }
-        Ok((record, false))
+        Ok((row.record, row.created))
     }
 
     pub async fn set_session_title(&self, id: &str, title: &str) -> AppResult<()> {
@@ -591,15 +588,12 @@ impl SessionStore for CloudSessionStore {
                 .await
                 .map_err(|e| AppError::other(format!("load snapshot rev failed: {e}")))?;
 
-        let Some((rev,)) = rev else {
+        let Some((rev,)) = rev.filter(|(r,)| *r > 0) else {
             return Ok(SessionSnapshot::default());
         };
-        if rev <= 0 {
-            return Ok(SessionSnapshot::default());
-        }
         let mut snap = self
             .storage
-            .read_json::<SessionSnapshot>(&checkpoint_key(rev as u64))
+            .read_checkpoint(rev as u64)
             .await?
             .unwrap_or_default();
         snap.rev = rev as u64;
@@ -607,28 +601,6 @@ impl SessionStore for CloudSessionStore {
     }
 
     async fn commit_step(&self, session_id: &str, commit: StepCommit) -> AppResult<CommitAck> {
-        if let Some(ref key) = commit.idempotency_key {
-            let existing: Option<(i64, i64)> = sqlx::query_as(
-                r#"
-                SELECT rev, last_seq
-                FROM orch_cloud_step_commits
-                WHERE session_id = $1 AND idempotency_key = $2
-                "#,
-            )
-            .bind(session_id)
-            .bind(key)
-            .fetch_optional(&self.db.pool)
-            .await
-            .map_err(|e| AppError::other(format!("idempotency lookup failed: {e}")))?;
-
-            if let Some((rev, last_seq)) = existing {
-                return Ok(CommitAck {
-                    rev: rev.max(0) as u64,
-                    last_seq,
-                });
-            }
-        }
-
         let payloads: Vec<String> = commit
             .events
             .iter()
@@ -648,7 +620,7 @@ impl SessionStore for CloudSessionStore {
             if let Some(ct) = next_ctx_tokens {
                 snap.context_tokens = ct;
             }
-            self.storage.write_json(&checkpoint_key(next_rev), &snap).await?;
+            self.storage.write_checkpoint(next_rev, snap).await?;
             Some(next_rev as i64)
         } else if !commit.appended_messages.is_empty() {
             let mut snap = self.load_snapshot(session_id).await?;
@@ -660,74 +632,89 @@ impl SessionStore for CloudSessionStore {
             }
             let next_rev = snap.rev.saturating_add(1);
             snap.rev = next_rev;
-            self.storage.write_json(&checkpoint_key(next_rev), &snap).await?;
+            self.storage.write_checkpoint(next_rev, snap).await?;
             Some(next_rev as i64)
         } else {
             None
         };
 
-        let mut tx = self
-            .db
-            .pool
-            .begin()
-            .await
-            .map_err(|e| AppError::other(format!("begin commit_step tx failed: {e}")))?;
-
-        if let Some(ref key) = commit.idempotency_key {
-            let existing: Option<(i64, i64)> = sqlx::query_as(
-                r#"
-                SELECT rev, last_seq
-                FROM orch_cloud_step_commits
-                WHERE session_id = $1 AND idempotency_key = $2
-                "#,
-            )
-            .bind(session_id)
-            .bind(key)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(|e| AppError::other(format!("idempotency lookup failed: {e}")))?;
-
-            if let Some((rev, last_seq)) = existing {
-                tx.commit()
-                    .await
-                    .map_err(|e| AppError::other(format!("commit idempotent lookup failed: {e}")))?;
-                return Ok(CommitAck {
-                    rev: rev.max(0) as u64,
-                    last_seq,
-                });
-            }
-        }
-
         let event_count = payloads.len() as i64;
         let usage = commit.usage;
-        let context_tokens = commit
-            .context_tokens
-            .or_else(|| usage.map(|u| u.context_tokens))
-            .map(|v| i64::try_from(v).unwrap_or(i64::MAX));
+        let context_tokens = next_ctx_tokens.map(|v| i64::try_from(v).unwrap_or(i64::MAX));
         let input_delta = usage.map(|u| i64::try_from(u.input_tokens).unwrap_or(i64::MAX)).unwrap_or(0);
         let output_delta = usage.map(|u| i64::try_from(u.output_tokens).unwrap_or(i64::MAX)).unwrap_or(0);
         let cached_delta = usage.map(|u| i64::try_from(u.cached_tokens).unwrap_or(i64::MAX)).unwrap_or(0);
         let reasoning_delta = usage.map(|u| i64::try_from(u.reasoning_tokens).unwrap_or(i64::MAX)).unwrap_or(0);
+        let now = now_ms();
 
-        let (start_seq, new_next_seq, new_rev): (i64, i64, i64) = sqlx::query_as(
+        let row: Option<(i64, i64, i64, bool)> = sqlx::query_as(
             r#"
-            UPDATE orch_cloud_sessions
-            SET next_seq = next_seq + $2,
-                context_tokens = COALESCE($3, context_tokens),
-                input_tokens = input_tokens + $4,
-                output_tokens = output_tokens + $5,
-                cached_tokens = cached_tokens + $6,
-                reasoning_tokens = reasoning_tokens + $7,
-                checkpoint_rev = CASE
-                    WHEN $8::BIGINT IS NOT NULL AND $8 > checkpoint_rev THEN $8
-                    ELSE checkpoint_rev
-                END,
-                updated_at = $9
-            WHERE id = $1
-            RETURNING next_seq - $2 AS start_seq, next_seq, checkpoint_rev
+            WITH existing AS (
+                SELECT rev, last_seq
+                FROM orch_cloud_step_commits
+                WHERE $2::TEXT IS NOT NULL
+                  AND session_id = $1
+                  AND idempotency_key = $2
+            ),
+            updated AS (
+                UPDATE orch_cloud_sessions
+                SET next_seq = next_seq + $4,
+                    context_tokens = COALESCE($5, context_tokens),
+                    input_tokens = input_tokens + $6,
+                    output_tokens = output_tokens + $7,
+                    cached_tokens = cached_tokens + $8,
+                    reasoning_tokens = reasoning_tokens + $9,
+                    checkpoint_rev = CASE
+                        WHEN $10::BIGINT IS NOT NULL AND $10 > checkpoint_rev THEN $10
+                        ELSE checkpoint_rev
+                    END,
+                    run_status = CASE
+                        WHEN $12::TEXT IS NOT NULL AND run_id = $12 THEN 'idle'
+                        ELSE run_status
+                    END,
+                    run_id = CASE
+                        WHEN $12::TEXT IS NOT NULL AND run_id = $12 THEN ''
+                        ELSE run_id
+                    END,
+                    cancel_requested = CASE
+                        WHEN $12::TEXT IS NOT NULL AND run_id = $12 THEN FALSE
+                        ELSE cancel_requested
+                    END,
+                    updated_at = $11
+                WHERE id = $1
+                  AND NOT EXISTS (SELECT 1 FROM existing)
+                RETURNING
+                    next_seq - $4 AS start_seq,
+                    GREATEST(next_seq - 1, 0) AS last_seq,
+                    checkpoint_rev AS rev
+            ),
+            inserted_entries AS (
+                INSERT INTO orch_cloud_session_entries (session_id, seq, record)
+                SELECT $1, u.start_seq + t.idx - 1, t.elem
+                FROM updated u
+                CROSS JOIN LATERAL UNNEST($3::TEXT[]) WITH ORDINALITY AS t(elem, idx)
+                ON CONFLICT (session_id, seq) DO UPDATE SET record = EXCLUDED.record
+            ),
+            inserted_idem AS (
+                INSERT INTO orch_cloud_step_commits (session_id, idempotency_key, rev, last_seq, created_at)
+                SELECT $1, $2, u.rev, u.last_seq, $11
+                FROM updated u
+                WHERE $2::TEXT IS NOT NULL
+                ON CONFLICT (session_id, idempotency_key) DO NOTHING
+            )
+            SELECT rev, last_seq, start_seq, was_existing
+            FROM (
+                SELECT rev, last_seq, 0::BIGINT AS start_seq, TRUE AS was_existing, 0 AS prio FROM existing
+                UNION ALL
+                SELECT rev, last_seq, start_seq, FALSE AS was_existing, 1 AS prio FROM updated
+            ) res
+            ORDER BY prio ASC
+            LIMIT 1
             "#,
         )
         .bind(session_id)
+        .bind(commit.idempotency_key.as_deref())
+        .bind(&payloads)
         .bind(event_count)
         .bind(context_tokens)
         .bind(input_delta)
@@ -735,54 +722,28 @@ impl SessionStore for CloudSessionStore {
         .bind(cached_delta)
         .bind(reasoning_delta)
         .bind(target_checkpoint_rev)
-        .bind(now_ms())
-        .fetch_one(&mut *tx)
+        .bind(now)
+        .bind(commit.release_run_id.as_deref())
+        .fetch_optional(&self.db.pool)
         .await
-        .map_err(|e| AppError::other(format!("commit_step session update failed: {e}")))?;
+        .map_err(|e| AppError::other(format!("commit_step failed: {e}")))?;
 
-        if !payloads.is_empty() {
-            sqlx::query(
-                r#"
-                INSERT INTO orch_cloud_session_entries (session_id, seq, record)
-                SELECT $1, $2 + idx - 1, elem
-                FROM UNNEST($3::TEXT[]) WITH ORDINALITY AS t(elem, idx)
-                ON CONFLICT (session_id, seq) DO UPDATE SET record = EXCLUDED.record
-                "#,
-            )
-            .bind(session_id)
-            .bind(start_seq)
-            .bind(&payloads)
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| AppError::other(format!("commit_step entries insert failed: {e}")))?;
+        let Some((new_rev, last_seq, start_seq, was_existing)) = row else {
+            return Err(AppError::other(format!(
+                "commit_step failed: session {session_id} not found"
+            )));
+        };
+
+        if was_existing
+            && let Some(ref run_id) = commit.release_run_id
+        {
+            let _ = self.db.release_run(session_id, run_id).await;
         }
-
-        let last_seq = new_next_seq.saturating_sub(1).max(0);
-        if let Some(ref key) = commit.idempotency_key {
-            sqlx::query(
-                r#"
-                INSERT INTO orch_cloud_step_commits (session_id, idempotency_key, rev, last_seq, created_at)
-                VALUES ($1, $2, $3, $4, $5)
-                ON CONFLICT (session_id, idempotency_key) DO NOTHING
-                "#,
-            )
-            .bind(session_id)
-            .bind(key)
-            .bind(new_rev)
-            .bind(last_seq)
-            .bind(now_ms())
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| AppError::other(format!("commit_step idempotency insert failed: {e}")))?;
-        }
-
-        tx.commit()
-            .await
-            .map_err(|e| AppError::other(format!("commit_step tx commit failed: {e}")))?;
 
         Ok(CommitAck {
             rev: new_rev.max(0) as u64,
             last_seq,
+            first_seq: (!was_existing && !payloads.is_empty()).then_some(start_seq),
         })
     }
 
@@ -794,7 +755,7 @@ impl SessionStore for CloudSessionStore {
         let next_rev = commit.expected_rev.saturating_add(1);
         let mut snap = commit.snapshot;
         snap.rev = next_rev;
-        self.storage.write_json(&checkpoint_key(next_rev), &snap).await?;
+        self.storage.write_checkpoint(next_rev, snap).await?;
 
         let payloads: Vec<String> = commit
             .events
@@ -805,23 +766,26 @@ impl SessionStore for CloudSessionStore {
             })
             .collect::<AppResult<Vec<_>>>()?;
 
-        let mut tx = self
-            .db
-            .pool
-            .begin()
-            .await
-            .map_err(|e| AppError::other(format!("begin commit_compaction tx failed: {e}")))?;
-
         let event_count = payloads.len() as i64;
         let updated: Option<(i64, i64)> = sqlx::query_as(
             r#"
-            UPDATE orch_cloud_sessions
-            SET checkpoint_rev = $2,
-                context_tokens = $3,
-                next_seq = next_seq + $4,
-                updated_at = $5
-            WHERE id = $1 AND checkpoint_rev = $6
-            RETURNING next_seq - $4 AS start_seq, next_seq
+            WITH updated AS (
+                UPDATE orch_cloud_sessions
+                SET checkpoint_rev = $2,
+                    context_tokens = $3,
+                    next_seq = next_seq + $4,
+                    updated_at = $5
+                WHERE id = $1 AND checkpoint_rev = $6
+                RETURNING next_seq - $4 AS start_seq, next_seq
+            ),
+            inserted_entries AS (
+                INSERT INTO orch_cloud_session_entries (session_id, seq, record)
+                SELECT $1, u.start_seq + t.idx - 1, t.elem
+                FROM updated u
+                CROSS JOIN LATERAL UNNEST($7::TEXT[]) WITH ORDINALITY AS t(elem, idx)
+                ON CONFLICT (session_id, seq) DO UPDATE SET record = EXCLUDED.record
+            )
+            SELECT start_seq, next_seq FROM updated
             "#,
         )
         .bind(session_id)
@@ -830,9 +794,10 @@ impl SessionStore for CloudSessionStore {
         .bind(event_count)
         .bind(now_ms())
         .bind(commit.expected_rev as i64)
-        .fetch_optional(&mut *tx)
+        .bind(&payloads)
+        .fetch_optional(&self.db.pool)
         .await
-        .map_err(|e| AppError::other(format!("commit_compaction update failed: {e}")))?;
+        .map_err(|e| AppError::other(format!("commit_compaction failed: {e}")))?;
 
         let Some((start_seq, new_next_seq)) = updated else {
             return Err(AppError::conflict(format!(
@@ -841,30 +806,10 @@ impl SessionStore for CloudSessionStore {
             )));
         };
 
-        if !payloads.is_empty() {
-            sqlx::query(
-                r#"
-                INSERT INTO orch_cloud_session_entries (session_id, seq, record)
-                SELECT $1, $2 + idx - 1, elem
-                FROM UNNEST($3::TEXT[]) WITH ORDINALITY AS t(elem, idx)
-                ON CONFLICT (session_id, seq) DO UPDATE SET record = EXCLUDED.record
-                "#,
-            )
-            .bind(session_id)
-            .bind(start_seq)
-            .bind(&payloads)
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| AppError::other(format!("commit_compaction entries insert failed: {e}")))?;
-        }
-
-        tx.commit()
-            .await
-            .map_err(|e| AppError::other(format!("commit_compaction tx commit failed: {e}")))?;
-
         Ok(CommitAck {
             rev: next_rev,
             last_seq: new_next_seq.saturating_sub(1).max(0),
+            first_seq: (!payloads.is_empty()).then_some(start_seq),
         })
     }
 

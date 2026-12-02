@@ -203,8 +203,8 @@ impl CloudOrchBackend {
             return Ok(Vec::new());
         }
         let loaded = self.state.blobs.load_user_blobs(user_id, refs).await?;
-        let mut out = Vec::with_capacity(loaded.len());
-        for (blob, bytes) in loaded {
+        let client = &self.state.sandbox_manager.client;
+        futures::future::try_join_all(loaded.into_iter().map(|(blob, bytes)| async move {
             let safe_name = safe_file_name(&blob.name);
             let staged_path = format!(
                 "{}/{}_{}",
@@ -212,13 +212,9 @@ impl CloudOrchBackend {
                 &blob.blob_id[..8.min(blob.blob_id.len())],
                 safe_name
             );
-            self.state
-                .sandbox_manager
-                .client
-                .write_bytes(&lease.conn, &staged_path, &bytes)
-                .await?;
+            client.write_bytes(&lease.conn, &staged_path, &bytes).await?;
             let is_image = media::is_image_mime(&blob.mime_type) || media::is_image_ext(&blob.name);
-            out.push(AttachmentRef {
+            Ok(AttachmentRef {
                 path: staged_path,
                 name: blob.name,
                 is_image,
@@ -229,9 +225,9 @@ impl CloudOrchBackend {
                 width: blob.width,
                 height: blob.height,
                 raw_bytes: Some(bytes.to_vec()),
-            });
-        }
-        Ok(out)
+            })
+        }))
+        .await
     }
 }
 
@@ -398,7 +394,9 @@ impl orchd::OrchBackend for CloudOrchBackend {
             ));
         }
 
-        if let Some(existing) = self.state.db.get_session(&req.session_id).await? {
+        if self.state.supervisor.active_run(&req.session_id).is_some()
+            && let Some(existing) = self.state.db.get_session(&req.session_id).await?
+        {
             if existing.user_id != user.id {
                 return Err(AppError::forbidden("Session does not belong to user"));
             }
@@ -411,40 +409,48 @@ impl orchd::OrchBackend for CloudOrchBackend {
             }
         }
 
-        self.state.require_budget(&user.id).await.map_err(|e| AppError::Gateway {
-            status: e.status.as_u16(),
-            body: e.message().to_string(),
-        })?;
-
         let cw = workspace::normalize(&req.workspace)?;
-        let lease = Arc::new(self.state.sandbox_manager.acquire(&user.id, &cw).await?);
-        let (session_rec, _) = self
-            .state
-            .db
-            .ensure_session(&req.session_id, &cw.uri, &user.id, &cw.repo_url, &model.id)
-            .await?;
-
-        let attachments = self
-            .stage_attachments(&user.id, &lease, &req.attachments)
-            .await?;
-
         let llm: Arc<dyn LlmProvider> = Arc::new(CloudLlmProvider {
             state: self.state.clone(),
             user_id: user.id.clone(),
         });
-        let connector_tools = if let Some(transport) = llm.composio_transport() {
-            let mgr = ConnectorManager::new_with_shared_caches(
-                transport,
-                user.id.clone(),
-                self.state.connector_catalog_cache.clone(),
-                self.state.connector_accounts_cache.clone(),
-            );
-            mgr.prepare_session(req.platform.as_deref().or(Some("web")))
-                .await
-                .unwrap_or_default()
-        } else {
-            Vec::new()
+        let platform = req.platform.as_deref().or(Some("web"));
+        let connectors_fut = async {
+            if let Some(transport) = llm.composio_transport() {
+                let mgr = ConnectorManager::new_with_shared_caches(
+                    transport,
+                    user.id.clone(),
+                    self.state.connector_catalog_cache.clone(),
+                    self.state.connector_accounts_cache.clone(),
+                );
+                Ok::<_, AppError>(mgr.prepare_session(platform).await.unwrap_or_default())
+            } else {
+                Ok(Vec::new())
+            }
         };
+        let budget_fut = async {
+            self.state
+                .require_budget(&user.id)
+                .await
+                .map_err(|e| AppError::Gateway {
+                    status: e.status.as_u16(),
+                    body: e.message().to_string(),
+                })
+        };
+
+        let (_, lease_raw, (session_rec, _), connector_tools) = tokio::try_join!(
+            budget_fut,
+            self.state.sandbox_manager.acquire(&user.id, &cw),
+            self.state
+                .db
+                .ensure_session(&req.session_id, &cw.uri, &user.id, &cw.repo_url, &model.id),
+            connectors_fut,
+        )?;
+        let lease = Arc::new(lease_raw);
+
+        let attachments = self
+            .stage_attachments(&user.id, &lease, &req.attachments)
+            .await?;
 
         let doc_id = workspace::workspace_doc_id(&user.id, &cw.uri);
         let ops: Arc<dyn WorkspaceRuntime> = Arc::new(CloudWorkspaceRuntime {

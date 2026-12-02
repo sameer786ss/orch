@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use orch_engine::util::now_ms;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{Connection, PgPool, Postgres, Transaction};
 
 use crate::config;
 
@@ -22,10 +22,20 @@ impl Database {
         }
 
         let pool = PgPoolOptions::new()
+            .min_connections(2)
             .max_connections(config::DB_MAX_CONNECTIONS)
             .acquire_timeout(Duration::from_secs(config::DB_ACQUIRE_TIMEOUT_SECS))
             .idle_timeout(Some(Duration::from_secs(300)))
             .max_lifetime(Some(Duration::from_secs(1800)))
+            .test_before_acquire(false)
+            .before_acquire(|conn, meta| {
+                Box::pin(async move {
+                    if meta.idle_for.as_secs() > 30 {
+                        conn.ping().await?;
+                    }
+                    Ok(true)
+                })
+            })
             .connect_with(connect_opts)
             .await
             .expect("failed to connect to PostgreSQL database");
