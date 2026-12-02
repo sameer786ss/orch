@@ -30,9 +30,9 @@ import android.util.Base64
 import com.orch.app.data.OrchHttp.await
 import com.orch.app.protocol.AuthExchangeRequest
 import com.orch.app.protocol.AuthExchangeResponse
-import com.orch.app.protocol.FirebaseRefreshResponse
+import com.orch.app.protocol.AuthRefreshRequest
+import com.orch.app.protocol.AuthRefreshResponse
 import kotlinx.serialization.Serializable
-import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
@@ -195,14 +195,10 @@ class AuthManager private constructor(context: Context) {
             ?.let(::decryptToken)
             ?.takeIf { it.isNotBlank() }
             ?: throw ApiError(401, "Authentication required.", "unauthenticated")
-        val apiKey = BuildConfig.FIREBASE_API_KEY
-        if (apiKey.isBlank()) {
-            throw ApiError(500, "Authentication configuration is missing.", "misconfigured")
-        }
         val refreshed = try {
-            withContext(Dispatchers.IO) { refreshToken(apiKey, refreshToken) }
+            withContext(Dispatchers.IO) { refreshToken(BuildConfig.GCP_FUNCTIONS_URL, refreshToken) }
         } catch (err: ApiError) {
-            if (err.status == 400 && FATAL_REFRESH_CODES.any { err.message.contains(it) }) {
+            if (err.status == 401 || (err.status == 400 && FATAL_REFRESH_CODES.any { err.message.contains(it) })) {
                 clearSession()
             }
             throw err
@@ -219,11 +215,6 @@ class AuthManager private constructor(context: Context) {
         val idToken: String,
         val refreshToken: String,
         val user: AuthUser
-    )
-
-    private data class RefreshPayload(
-        val idToken: String,
-        val refreshToken: String
     )
 
     private suspend fun exchangeCode(
@@ -253,21 +244,16 @@ class AuthManager private constructor(context: Context) {
         }
     }
 
-    private suspend fun refreshToken(apiKey: String, refreshToken: String): RefreshPayload {
-        val url = "https://securetoken.googleapis.com/v1/token?key=$apiKey"
-        val form = FormBody.Builder()
-            .add("grant_type", "refresh_token")
-            .add("refresh_token", refreshToken)
-            .build()
-        val req = Request.Builder().url(url).post(form).build()
+    private suspend fun refreshToken(gatewayBase: String, refreshToken: String): AuthRefreshResponse {
+        val url = "${gatewayBase.trimEnd('/')}/auth/refresh"
+        val jsonBody = OrchJson
+            .encodeToString(AuthRefreshRequest(refreshToken = refreshToken))
+            .toRequestBody("application/json; charset=utf-8".toMediaType())
+        val req = Request.Builder().url(url).post(jsonBody).build()
         return OrchHttp.client.newCall(req).await().use { resp ->
             val raw = resp.body.string()
             if (!resp.isSuccessful) throw OrchHttp.parseError(resp.code, raw)
-            val decoded = OrchJson.decodeFromString<FirebaseRefreshResponse>(raw)
-            RefreshPayload(
-                idToken = decoded.idToken,
-                refreshToken = decoded.refreshToken
-            )
+            OrchJson.decodeFromString(raw)
         }
     }
 

@@ -4,6 +4,7 @@ use serde::de::DeserializeOwned;
 pub struct Config {
     pub port: u16,
     pub project_id: String,
+    pub firebase_api_key: String,
     pub database_url: String,
     pub tavily_api_key: String,
     pub assemblyai_api_key: String,
@@ -55,6 +56,7 @@ impl Config {
         Self {
             port: var("PORT").parse().expect("PORT must be a valid port number"),
             project_id: var("VERTEX_PROJECT_ID"),
+            firebase_api_key: var("FIREBASE_API_KEY"),
             database_url: var("DATABASE_URL"),
             tavily_api_key: var("TAVILY_API_KEY"),
             assemblyai_api_key: var("ASSEMBLYAI_API_KEY"),
@@ -87,6 +89,9 @@ impl Config {
 pub const GOOGLE_CERTS_URL: &str =
     "https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com";
 pub const GOOGLE_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
+pub const FIREBASE_SECURETOKEN_URL: &str = "https://securetoken.googleapis.com/v1/token";
+pub const FIREBASE_ACCOUNTS_LOOKUP_URL: &str =
+    "https://identitytoolkit.googleapis.com/v1/accounts:lookup";
 pub const TAVILY_SEARCH_URL: &str = "https://api.tavily.com/search";
 pub const COMPOSIO_API_BASE: &str = "https://backend.composio.dev/api/v3.1";
 

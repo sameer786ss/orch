@@ -52,7 +52,6 @@ jobs:
       - name: Build signed arm64-v8a release APK
         working-directory: apps/mobile
         env:
-          FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
@@ -65,7 +64,6 @@ jobs:
             echo "Invalid version '$version' (expected X.Y.Z)" >&2
             exit 1
           fi
-          : "${FIREBASE_API_KEY:?Missing FIREBASE_API_KEY}"
           : "${RELEASE_KEYSTORE_BASE64:?Missing RELEASE_KEYSTORE_BASE64}"
           : "${STORE_PASSWORD:?Missing RELEASE_KEYSTORE_PASSWORD}"
           : "${KEY_ALIAS:?Missing RELEASE_KEY_ALIAS}"

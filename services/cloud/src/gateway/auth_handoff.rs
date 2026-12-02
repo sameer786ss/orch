@@ -5,12 +5,15 @@ use axum::{Extension, Json};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use orch_protocol::models::{
-    AuthExchangeRequest, AuthExchangeResponse, AuthHandoffRequest, AuthHandoffResponse, AuthUserDto,
+    AuthExchangeRequest, AuthExchangeResponse, AuthHandoffRequest, AuthHandoffResponse,
+    AuthRefreshRequest, AuthRefreshResponse, AuthUserDto,
 };
 use ring::digest::{digest, SHA256};
 use ring::rand::{SecureRandom, SystemRandom};
+use serde::Deserialize;
 
 use crate::shared::auth::VerifiedUser;
+use crate::shared::config;
 use crate::shared::error::{ApiError, ApiResult};
 use crate::state::ServerState;
 
@@ -41,6 +44,45 @@ fn random_code() -> ApiResult<String> {
     Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
 
+const FATAL_REFRESH_CODES: [&str; 4] = [
+    "INVALID_REFRESH_TOKEN",
+    "TOKEN_EXPIRED",
+    "USER_DISABLED",
+    "USER_NOT_FOUND",
+];
+
+#[derive(Deserialize)]
+struct RawRefreshResponse {
+    id_token: String,
+    #[serde(default)]
+    refresh_token: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FirebaseAccount {
+    local_id: String,
+    email: Option<String>,
+    display_name: Option<String>,
+    photo_url: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct AccountsLookupResponse {
+    users: Option<Vec<FirebaseAccount>>,
+}
+
+fn extract_bearer(headers: &HeaderMap) -> ApiResult<String> {
+    headers
+        .get(AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
+        .ok_or_else(ApiError::unauthorized)
+}
+
 #[utoipa::path(
     post,
     path = "/auth/handoff",
@@ -63,14 +105,7 @@ pub async fn create_handoff(
     if refresh_token.is_empty() || refresh_token.len() > 4096 {
         return Err(ApiError::bad_request("Invalid refresh_token"));
     }
-    let id_token = headers
-        .get(AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .map(str::trim)
-        .filter(|t| !t.is_empty())
-        .ok_or_else(ApiError::unauthorized)?
-        .to_string();
+    let id_token = extract_bearer(&headers)?;
 
     let code = random_code()?;
     state
@@ -117,5 +152,116 @@ pub async fn exchange_handoff(
         id_token: pending.id_token,
         refresh_token: pending.refresh_token,
         user: pending.user,
+    }))
+}
+
+#[utoipa::path(
+    post,
+    path = "/auth/refresh",
+    request_body = AuthRefreshRequest,
+    responses((status = 200, body = AuthRefreshResponse))
+)]
+pub async fn refresh_token(
+    State(state): State<ServerState>,
+    Json(req): Json<AuthRefreshRequest>,
+) -> ApiResult<Json<AuthRefreshResponse>> {
+    let refresh_token = req.refresh_token.trim();
+    if refresh_token.is_empty() || refresh_token.len() > 4096 {
+        return Err(ApiError::bad_request("Invalid refresh_token"));
+    }
+
+    let url = format!(
+        "{}?key={}",
+        config::FIREBASE_SECURETOKEN_URL,
+        state.config.firebase_api_key
+    );
+    let resp = state
+        .http
+        .post(url)
+        .form(&[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh_token),
+        ])
+        .send()
+        .await
+        .map_err(|e| ApiError::unreachable("Firebase auth", e))?;
+
+    let status = resp.status();
+    let body = resp
+        .text()
+        .await
+        .map_err(|e| ApiError::unreachable("Firebase auth", e))?;
+    if !status.is_success() {
+        if status.as_u16() == 400 && FATAL_REFRESH_CODES.iter().any(|code| body.contains(code)) {
+            return Err(ApiError::unauthorized());
+        }
+        return Err(ApiError::upstream_failure(
+            "Firebase auth",
+            status.as_u16(),
+            &body,
+        ));
+    }
+
+    let parsed: RawRefreshResponse = serde_json::from_str(&body)
+        .map_err(|e| ApiError::bad_gateway(format!("Invalid Firebase auth response: {e}")))?;
+
+    Ok(Json(AuthRefreshResponse {
+        id_token: parsed.id_token,
+        refresh_token: parsed.refresh_token,
+    }))
+}
+
+#[utoipa::path(
+    get,
+    path = "/auth/me",
+    responses((status = 200, body = AuthUserDto))
+)]
+pub async fn get_me(
+    State(state): State<ServerState>,
+    Extension(_verified): Extension<VerifiedUser>,
+    headers: HeaderMap,
+) -> ApiResult<Json<AuthUserDto>> {
+    let id_token = extract_bearer(&headers)?;
+    let url = format!(
+        "{}?key={}",
+        config::FIREBASE_ACCOUNTS_LOOKUP_URL,
+        state.config.firebase_api_key
+    );
+    let resp = state
+        .http
+        .post(url)
+        .json(&serde_json::json!({ "idToken": id_token }))
+        .send()
+        .await
+        .map_err(|e| ApiError::unreachable("Firebase auth", e))?;
+
+    let status = resp.status();
+    let body = resp
+        .text()
+        .await
+        .map_err(|e| ApiError::unreachable("Firebase auth", e))?;
+    if !status.is_success() {
+        if matches!(status.as_u16(), 400 | 401) {
+            return Err(ApiError::unauthorized());
+        }
+        return Err(ApiError::upstream_failure(
+            "Firebase auth",
+            status.as_u16(),
+            &body,
+        ));
+    }
+
+    let lookup: AccountsLookupResponse = serde_json::from_str(&body)
+        .map_err(|e| ApiError::bad_gateway(format!("Invalid Firebase user response: {e}")))?;
+    let user = lookup
+        .users
+        .and_then(|u| u.into_iter().next())
+        .ok_or_else(ApiError::unauthorized)?;
+
+    Ok(Json(AuthUserDto {
+        id: user.local_id,
+        email: user.email,
+        display_name: user.display_name,
+        photo_url: user.photo_url,
     }))
 }

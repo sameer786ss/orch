@@ -10,13 +10,13 @@ use orch_protocol::events::{
 };
 use orch_protocol::models::{
     AuthExchangeRequest, AuthExchangeResponse, AuthHandoffRequest, AuthHandoffResponse,
-    AuthUserDto, BootstrapResponse, BudgetDto, ClientLimits, CloudDirListing, CloudFileContent,
-    CloudFileEntry, CloudFileListResponse, CloudProjectDto, CloudTreeEntry, ConnectorAccountDto,
-    ConnectorAccountsResponse, ConnectorCatalogEntry, ConnectorConnectRequest, ConnectorDto,
-    CreateProjectRequest, ModelInfo, OkResponse, RedirectUrlResponse, StartTurnRequest,
-    StartTurnResponse, TerminalTicketResponse, ToolRouterExecuteRequest,
-    ToolRouterExecuteResponse, ToolRouterSessionRequest, ToolRouterSessionResponse,
-    ToolRouterToolDto, TranscribeTicketResponse, UserDisplay,
+    AuthRefreshRequest, AuthRefreshResponse, AuthUserDto, BootstrapResponse, BudgetDto,
+    ClientLimits, CloudDirListing, CloudFileContent, CloudFileEntry, CloudFileListResponse,
+    CloudProjectDto, CloudTreeEntry, ConnectorAccountDto, ConnectorAccountsResponse,
+    ConnectorCatalogEntry, ConnectorConnectRequest, ConnectorDto, CreateProjectRequest, ModelInfo,
+    OkResponse, RedirectUrlResponse, StartTurnRequest, StartTurnResponse, TerminalTicketResponse,
+    ToolRouterExecuteRequest, ToolRouterExecuteResponse, ToolRouterSessionRequest,
+    ToolRouterSessionResponse, ToolRouterToolDto, TranscribeTicketResponse, UserDisplay,
 };
 use orch_protocol::views::{
     ActiveTurnView, AttachmentView, ChatMessageView, MessageItemView, MessageRole, SessionPatch,
@@ -35,6 +35,8 @@ use crate::gateway::v1internal::{SummarizeRequest, SummarizeResponse, TitleReque
         crate::shared::budget::handle,
         crate::gateway::auth_handoff::create_handoff,
         crate::gateway::auth_handoff::exchange_handoff,
+        crate::gateway::auth_handoff::refresh_token,
+        crate::gateway::auth_handoff::get_me,
         crate::gateway::v1internal::list_models,
         crate::gateway::v1internal::handle_title,
         crate::gateway::v1internal::handle_summarize,
@@ -53,6 +55,8 @@ use crate::gateway::v1internal::{SummarizeRequest, SummarizeResponse, TitleReque
         AuthHandoffResponse,
         AuthExchangeRequest,
         AuthExchangeResponse,
+        AuthRefreshRequest,
+        AuthRefreshResponse,
         TranscribeTicketResponse,
         TerminalTicketResponse,
         DictationEvent,

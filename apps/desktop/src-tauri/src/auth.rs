@@ -1,10 +1,9 @@
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use base64::Engine;
 use orch_client_core::auth::{
-    build_signin_url, exchange_handoff_code, generate_pkce, jwt_expiry_secs,
-    refresh_firebase_id_token, PkceChallenge,
+    build_signin_url, exchange_handoff_code, fetch_gateway_user, generate_pkce, jwt_expiry_secs,
+    refresh_gateway_token, PkceChallenge,
 };
 use orch_engine::error::{AppError, AppResult};
 use secrecy::{ExposeSecret, SecretString};
@@ -85,56 +84,19 @@ pub fn start_pkce_signin() -> AppResult<(String, PkceChallenge)> {
 }
 
 pub async fn get_user(id_token: &str) -> AppResult<UserProfile> {
-    let url = format!(
-        "https://identitytoolkit.googleapis.com/v1/accounts:lookup?key={}",
-        config::firebase_api_key()
-    );
-    let resp = orch_engine::util::http_client()
-        .post(&url)
-        .timeout(Duration::from_secs(config::AUTH_REQUEST_TIMEOUT_SECS))
-        .json(&serde_json::json!({ "idToken": id_token }))
-        .send()
+    let http = orch_engine::util::http_client();
+    let user = fetch_gateway_user(&http, config::gcp_functions_url(), id_token)
         .await
-        .map_err(|e| AppError::Network(format!("user lookup failed: {e}")))?;
-    let status = resp.status();
-    let body = resp
-        .text()
-        .await
-        .map_err(|e| AppError::Network(format!("user lookup response: {e}")))?;
-    if !status.is_success() {
-        return Err(AppError::Gateway {
-            status: status.as_u16(),
-            body: format!("user lookup: {body}"),
-        });
-    }
-
-    #[derive(Deserialize)]
-    struct FirebaseAccount {
-        #[serde(rename = "localId")]
-        local_id: String,
-        email: Option<String>,
-        #[serde(rename = "displayName")]
-        display_name: Option<String>,
-        #[serde(rename = "photoUrl")]
-        photo_url: Option<String>,
-    }
-    #[derive(Deserialize)]
-    struct LookupResponse {
-        users: Option<Vec<FirebaseAccount>>,
-    }
-
-    let lookup: LookupResponse = serde_json::from_str(&body)
-        .map_err(|e| AppError::other(format!("user JSON parse error: {e}")))?;
-    let user = lookup
-        .users
-        .and_then(|u| u.into_iter().next())
-        .ok_or_else(|| AppError::Gateway {
-            status: 401,
-            body: "User account not found".to_string(),
+        .map_err(|err| match err.status {
+            Some(status) => AppError::Gateway {
+                status,
+                body: err.message,
+            },
+            None => AppError::Network(err.message),
         })?;
 
     Ok(UserProfile {
-        id: user.local_id,
+        id: user.id,
         email: user.email,
         display_name: user.display_name,
         photo_url: user.photo_url,
@@ -143,13 +105,14 @@ pub async fn get_user(id_token: &str) -> AppResult<UserProfile> {
 
 pub async fn refresh_session(refresh_token: &str) -> AppResult<AuthSession> {
     let http = orch_engine::util::http_client();
-    let res = refresh_firebase_id_token(&http, config::firebase_api_key(), refresh_token)
+    let res = refresh_gateway_token(&http, config::gcp_functions_url(), refresh_token)
         .await
         .map_err(|err| {
-            if err.status == Some(400)
-                && ["INVALID_REFRESH_TOKEN", "TOKEN_EXPIRED", "USER_DISABLED", "USER_NOT_FOUND"]
-                    .iter()
-                    .any(|code| err.message.contains(code))
+            if err.status == Some(401)
+                || (err.status == Some(400)
+                    && ["INVALID_REFRESH_TOKEN", "TOKEN_EXPIRED", "USER_DISABLED", "USER_NOT_FOUND"]
+                        .iter()
+                        .any(|code| err.message.contains(code)))
             {
                 return AppError::AuthExpired;
             }

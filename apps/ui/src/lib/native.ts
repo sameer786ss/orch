@@ -8,7 +8,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
-import type { AuthExchangeResponse, AuthUserDto, DictationEvent, UserDisplay } from "@orch/api-client";
+import type { AuthExchangeResponse, AuthRefreshResponse, AuthUserDto, DictationEvent, UserDisplay } from "@orch/api-client";
 import {
   clearStoredAuth,
   consumePendingPkce,
@@ -17,7 +17,7 @@ import {
   saveStoredAuth,
 } from "./authStore";
 import { commands } from "./bindings";
-import { FIREBASE_API_KEY, GCP_FUNCTIONS_URL, IS_WEB, SENTRY_DSN, WEB_SIGNIN_BASE_URL } from "./env";
+import { GCP_FUNCTIONS_URL, IS_WEB, SENTRY_DSN, WEB_SIGNIN_BASE_URL } from "./env";
 import { startPcm16Capture, type PcmCaptureHandle } from "./pcmAudioWorklet";
 import { orchApi, registerWebTokenGetter, type OrchTarget } from "./transport";
 import { getBasename, IS_MAC } from "./utils";
@@ -169,21 +169,17 @@ function emitWeb<K extends keyof WebShellListeners>(
 
 async function refreshWebTokenLocked(): Promise<string> {
   if (!webRefreshToken) throw new Error("You are signed out. Sign in again to continue.");
-  if (!FIREBASE_API_KEY) throw new Error("Authentication configuration is missing.");
-  const resp = await globalThis.fetch(
-    `https://securetoken.googleapis.com/v1/token?key=${encodeURIComponent(FIREBASE_API_KEY)}`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: webRefreshToken }),
-    },
-  );
+  const resp = await globalThis.fetch(`${GCP_FUNCTIONS_URL}/auth/refresh`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ refreshToken: webRefreshToken }),
+  });
   if (!resp.ok) throw new Error(`Session refresh failed (HTTP ${resp.status})`);
-  const parsed = (await resp.json()) as { id_token: string; refresh_token: string };
-  cachedIdToken = parsed.id_token;
-  cachedTokenExp = jwtExpiry(parsed.id_token) ?? 0;
-  if (parsed.refresh_token && parsed.refresh_token !== webRefreshToken) {
-    webRefreshToken = parsed.refresh_token;
+  const parsed = (await resp.json()) as AuthRefreshResponse;
+  cachedIdToken = parsed.idToken;
+  cachedTokenExp = jwtExpiry(parsed.idToken) ?? 0;
+  if (parsed.refreshToken && parsed.refreshToken !== webRefreshToken) {
+    webRefreshToken = parsed.refreshToken;
     if (webUser) {
       await saveStoredAuth({
         refreshToken: webRefreshToken,
@@ -196,7 +192,7 @@ async function refreshWebTokenLocked(): Promise<string> {
       });
     }
   }
-  return parsed.id_token;
+  return parsed.idToken;
 }
 
 async function hydrateWebAuth(): Promise<UserDisplay | null> {

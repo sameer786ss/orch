@@ -35,7 +35,6 @@ jobs:
     env:
       NODE_OPTIONS: "--max-old-space-size=8192"
       GCP_FUNCTIONS_URL: ${{ secrets.GCP_FUNCTIONS_URL }}
-      FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
       SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
       VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
       VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
@@ -69,7 +68,6 @@ jobs:
         run: |
           set -euo pipefail
           : "${GCP_FUNCTIONS_URL:?Missing GCP_FUNCTIONS_URL}"
-          : "${FIREBASE_API_KEY:?Missing FIREBASE_API_KEY}"
           mkdir -p apps/ui/dist
           cargo run -p orch-cloud-harness --bin export_openapi
           cargo run -p orch --bin export_bindings

@@ -15,12 +15,14 @@ pub fn public_routes() -> Router<ServerState> {
     Router::new()
         .route("/models", get(v1internal::list_models))
         .route("/auth/exchange", post(auth_handoff::exchange_handoff))
+        .route("/auth/refresh", post(auth_handoff::refresh_token))
         .route("/transcribe/stream", get(transcribe::stream_ws))
 }
 
 pub fn protected_routes() -> Router<ServerState> {
     Router::new()
         .route("/auth/handoff", post(auth_handoff::create_handoff))
+        .route("/auth/me", get(auth_handoff::get_me))
         .route(
             "/vertex/{*path}",
             post(v1internal::generate).layer(DefaultBodyLimit::max(config::LARGE_BODY_LIMIT_BYTES)),

@@ -26,8 +26,6 @@ android {
     buildConfigField("String", "ORCH_UPDATE_REPO", "\"sameer786ss/orch\"")
     buildConfigField("String", "ORCH_TERMS_URL", "\"https://orch.live/terms\"")
     buildConfigField("String", "ORCH_PRIVACY_URL", "\"https://orch.live/privacy\"")
-    val firebaseApiKey = providers.environmentVariable("FIREBASE_API_KEY").orNull?.trim().orEmpty()
-    buildConfigField("String", "FIREBASE_API_KEY", "\"${firebaseApiKey.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
     val sentryDsn = providers.environmentVariable("SENTRY_DSN_MOB").orNull?.trim().orEmpty()
     buildConfigField("String", "SENTRY_DSN", "\"${sentryDsn.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
 

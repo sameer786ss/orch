@@ -44,9 +44,14 @@ data class AuthExchangeResponse(
 )
 
 @Serializable
-data class FirebaseRefreshResponse(
-    @SerialName("id_token") val idToken: String,
-    @SerialName("refresh_token") val refreshToken: String = ""
+data class AuthRefreshRequest(
+    val refreshToken: String
+)
+
+@Serializable
+data class AuthRefreshResponse(
+    val idToken: String,
+    val refreshToken: String
 )
 
 @Serializable

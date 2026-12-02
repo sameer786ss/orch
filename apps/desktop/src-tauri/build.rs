@@ -1,5 +1,4 @@
 const REQUIRED_HTTPS: &[&str] = &["GCP_FUNCTIONS_URL"];
-const REQUIRED_VARS: &[&str] = &["FIREBASE_API_KEY"];
 const OPTIONAL_VARS: &[&str] = &["SENTRY_DSN"];
 
 fn main() {
@@ -29,17 +28,6 @@ fn load_dotenv_for_compile() {
         let value = value.trim().trim_end_matches('/');
         if !value.starts_with("https://") {
             panic!("{key} must be an https:// URL, got: {value}");
-        }
-        println!("cargo:rustc-env={key}={value}");
-        println!("cargo:rerun-if-env-changed={key}");
-    }
-
-    for key in REQUIRED_VARS {
-        let value = std::env::var(key)
-            .unwrap_or_else(|_| panic!("{key} is not set: define it in .env or the build environment"));
-        let value = value.trim().to_string();
-        if value.is_empty() {
-            panic!("{key} must not be empty: define a non-empty value in .env or the build environment");
         }
         println!("cargo:rustc-env={key}={value}");
         println!("cargo:rerun-if-env-changed={key}");
