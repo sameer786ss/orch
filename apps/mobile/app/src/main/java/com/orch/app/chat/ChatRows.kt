@@ -1,11 +1,11 @@
 package com.orch.app.chat
 
 import androidx.compose.runtime.Immutable
-import uniffi.orch_protocol.AttachmentView
-import uniffi.orch_protocol.ChatMessageView
-import uniffi.orch_protocol.MessageItemView
-import uniffi.orch_protocol.MessageRole
-import uniffi.orch_protocol.ToolStatus
+import com.orch.app.protocol.AttachmentView
+import com.orch.app.protocol.ChatMessageView
+import com.orch.app.protocol.MessageItemView
+import com.orch.app.protocol.MessageRole
+import com.orch.app.protocol.ToolStatus
 
 @Immutable
 sealed interface ChatRow {

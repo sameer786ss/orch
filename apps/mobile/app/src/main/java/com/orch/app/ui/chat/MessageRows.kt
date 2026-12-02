@@ -77,11 +77,11 @@ import com.orch.app.ui.theme.OrchMonoLabel
 import com.orch.app.ui.theme.OrchRemoved
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import uniffi.orch_protocol.AttachmentView
-import uniffi.orch_protocol.MessageItemView
-import uniffi.orch_protocol.ToolDisplayInfo
-import uniffi.orch_protocol.ToolIcon
-import uniffi.orch_protocol.ToolStatus
+import com.orch.app.protocol.AttachmentView
+import com.orch.app.protocol.MessageItemView
+import com.orch.app.protocol.ToolDisplayInfo
+import com.orch.app.protocol.ToolIcon
+import com.orch.app.protocol.ToolStatus
 import java.io.File
 
 @Composable

@@ -12,7 +12,6 @@ use crate::error::{ClientError, ClientResult};
 const SECURETOKEN_URL: &str = "https://securetoken.googleapis.com/v1/token";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct PkceChallenge {
     pub code_verifier: String,
@@ -21,7 +20,6 @@ pub struct PkceChallenge {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct FirebaseRefreshResponse {
     pub id_token: String,

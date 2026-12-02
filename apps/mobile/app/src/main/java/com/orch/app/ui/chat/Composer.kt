@@ -80,7 +80,7 @@ import com.orch.app.voice.VoicePromptRecorder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import uniffi.orch_protocol.DictationEvent
+import com.orch.app.protocol.DictationEvent
 
 @Composable
 fun Composer(

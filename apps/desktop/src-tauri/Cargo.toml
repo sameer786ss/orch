@@ -26,12 +26,10 @@ orchd              = { workspace = true, features = ["local"] }
 orch-client-core   = { workspace = true }
 arc-swap           = "1.9.3"
 axum               = { workspace = true }
-backon             = { workspace = true }
 base64             = { workspace = true }
 bytes              = { workspace = true }
 cpal               = "0.15"
 dunce              = { workspace = true }
-eventsource-stream = { workspace = true }
 futures            = { workspace = true }
 http               = { workspace = true }
 keyring            = { version = "3", features = ["windows-native", "apple-native", "sync-secret-service", "crypto-rust"] }

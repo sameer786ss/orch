@@ -11,8 +11,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import uniffi.orch_protocol.ConnectorAccountDto
-import uniffi.orch_protocol.ConnectorCatalogEntry
+import com.orch.app.protocol.ConnectorAccountDto
+import com.orch.app.protocol.ConnectorCatalogEntry
 
 data class ConnectorItemUi(
     val definition: ConnectorCatalogEntry,

@@ -77,6 +77,33 @@ pub fn protected_openapi_routes(backend: Arc<dyn OrchBackend>) -> OpenApiRouter 
         .with_state(backend)
 }
 
+pub fn local_routes(backend: Arc<dyn OrchBackend>) -> Router {
+    let upload_router = OpenApiRouter::new()
+        .routes(routes!(blobs::upload))
+        .layer(DefaultBodyLimit::max(LARGE_BODY_LIMIT));
+
+    OpenApiRouter::new()
+        .routes(routes!(events::stream_user_events))
+        .routes(routes!(projects::list, projects::create))
+        .routes(routes!(projects::delete))
+        .routes(routes!(projects::warm))
+        .routes(routes!(sessions::list))
+        .routes(routes!(sessions::history))
+        .routes(routes!(sessions::delete))
+        .routes(routes!(chat::start_turn))
+        .routes(routes!(chat::stream_session))
+        .routes(routes!(chat::cancel))
+        .merge(upload_router)
+        .routes(routes!(blobs::download))
+        .routes(routes!(files::list))
+        .routes(routes!(files::tree))
+        .routes(routes!(files::text))
+        .routes(routes!(files::binary))
+        .with_state(backend)
+        .split_for_parts()
+        .0
+}
+
 pub fn public_routes(backend: Arc<dyn OrchBackend>) -> Router {
     public_openapi_routes(backend).split_for_parts().0
 }

@@ -62,8 +62,8 @@ import com.orch.app.ui.icons.OrchIcons
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchMonoLabel
 import kotlinx.coroutines.delay
-import uniffi.orch_protocol.BudgetDto
-import uniffi.orch_protocol.ModelInfo
+import com.orch.app.protocol.BudgetDto
+import com.orch.app.protocol.ModelInfo
 
 @Composable
 fun FilesSheet(

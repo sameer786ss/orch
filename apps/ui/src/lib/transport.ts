@@ -110,15 +110,14 @@ function unpackFetchResponse(buffer: ArrayBuffer): Response {
   });
 }
 
-async function desktopFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+async function localFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const { method, path, headers, body } = normalizeUrlAndHeaders(input, init);
-  const target = targetForRequest(path);
   const bytes = await readBodyBytes(input, body);
   const rawCopy = new Uint8Array(bytes.byteLength);
   rawCopy.set(bytes);
   const buffer = await invoke<ArrayBuffer>("orch_fetch", rawCopy.buffer, {
     headers: {
-      "x-orch-target": target,
+      "x-orch-target": "local",
       "x-orch-method": method,
       "x-orch-path": encodeURIComponent(path),
       "x-orch-headers": encodeURIComponent(JSON.stringify(headers)),
@@ -127,35 +126,58 @@ async function desktopFetch(input: RequestInfo | URL, init?: RequestInit): Promi
   return unpackFetchResponse(buffer);
 }
 
-async function webFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+async function cloudFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const retryClone = input instanceof Request && !(input.body instanceof ReadableStream) ? input.clone() : null;
   if (!webTokenGetter) {
     return globalThis.fetch(input, init);
   }
-  const buildReq = async (forceRefresh: boolean) => {
+  const buildHeaders = async (forceRefresh: boolean): Promise<Headers> => {
     const tok = await webTokenGetter!(forceRefresh);
     const headers = new Headers(input instanceof Request ? input.headers : undefined);
     if (init?.headers) {
       new Headers(init.headers).forEach((v, k) => headers.set(k, v));
     }
     headers.set("Authorization", `Bearer ${tok}`);
-    return { headers };
+    return headers;
   };
 
-  let { headers } = await buildReq(false);
+  let headers = await buildHeaders(false);
   let resp = await globalThis.fetch(input, { ...init, headers });
   if (resp.status === 401 && !(init?.body instanceof ReadableStream)) {
-    ({ headers } = await buildReq(true));
-    resp = await globalThis.fetch(input, { ...init, headers });
+    headers = await buildHeaders(true);
+    resp = await globalThis.fetch(retryClone ?? input, { ...init, headers });
   }
   return resp;
 }
 
-export const transportFetch: typeof globalThis.fetch = IS_WEB ? webFetch : desktopFetch;
+export async function transportFetch(pathWithQuery: string, init?: RequestInit): Promise<Response> {
+  if (targetForRequest(pathWithQuery) === "cloud") {
+    return cloudFetch(`${GCP_FUNCTIONS_URL}${pathWithQuery}`, init);
+  }
+  return localFetch(pathWithQuery, init);
+}
 
-const client = createOrchClient(transportFetch, IS_WEB ? GCP_FUNCTIONS_URL : "");
+const cloudClient = createOrchClient(cloudFetch, GCP_FUNCTIONS_URL);
+const localClient = createOrchClient(localFetch, "");
 
-export const orchApi = client.fetchClient;
-export const $api = client.queryApi;
+function clientFor(path: string) {
+  return targetForRequest(path) === "cloud" ? cloudClient.fetchClient : localClient.fetchClient;
+}
+
+export const orchApi = {
+  GET: ((path: string, ...args: unknown[]) =>
+    (clientFor(path).GET as (...a: unknown[]) => Promise<unknown>)(path, ...args)) as typeof cloudClient.fetchClient.GET,
+  POST: ((path: string, ...args: unknown[]) =>
+    (clientFor(path).POST as (...a: unknown[]) => Promise<unknown>)(path, ...args)) as typeof cloudClient.fetchClient.POST,
+  PUT: ((path: string, ...args: unknown[]) =>
+    (clientFor(path).PUT as (...a: unknown[]) => Promise<unknown>)(path, ...args)) as typeof cloudClient.fetchClient.PUT,
+  PATCH: ((path: string, ...args: unknown[]) =>
+    (clientFor(path).PATCH as (...a: unknown[]) => Promise<unknown>)(path, ...args)) as typeof cloudClient.fetchClient.PATCH,
+  DELETE: ((path: string, ...args: unknown[]) =>
+    (clientFor(path).DELETE as (...a: unknown[]) => Promise<unknown>)(path, ...args)) as typeof cloudClient.fetchClient.DELETE,
+};
+
+export const $api = cloudClient.queryApi;
 export const queryClient = createQueryClient();
 
 export interface SseStreamOptions {
@@ -176,7 +198,7 @@ type DesktopStreamMessage =
 export function openSseStream(opts: SseStreamOptions): () => void {
   const target = IS_WEB ? "cloud" : (opts.target ?? targetForRequest(opts.path));
 
-  if (!IS_WEB) {
+  if (!IS_WEB && target === "local") {
     let cancelled = false;
     const channel = new Channel<DesktopStreamMessage>();
     channel.onmessage = (msg) => {
@@ -190,7 +212,7 @@ export function openSseStream(opts: SseStreamOptions): () => void {
       }
     };
     void invoke("orch_stream", {
-      target,
+      target: "local",
       path: opts.path,
       streamKey: opts.streamKey,
       afterSeq: opts.afterSeq ?? null,

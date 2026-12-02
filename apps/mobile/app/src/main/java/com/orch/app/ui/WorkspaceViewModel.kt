@@ -27,10 +27,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import uniffi.orch_protocol.CloudFileEntry
-import uniffi.orch_protocol.CloudProjectDto
-import uniffi.orch_protocol.CloudTreeEntry
-import uniffi.orch_protocol.SessionSummary
+import com.orch.app.protocol.CloudFileEntry
+import com.orch.app.protocol.CloudProjectDto
+import com.orch.app.protocol.CloudTreeEntry
+import com.orch.app.protocol.SessionSummary
 import java.io.File
 
 data class WorkspaceUi(

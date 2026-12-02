@@ -1,13 +1,13 @@
 import { isValidElement, memo, type ReactNode } from "react";
-import { code } from "@streamdown/code";
 import { math } from "@streamdown/math";
-import { Streamdown, type Components } from "streamdown";
+import { Streamdown, type CodeHighlighterPlugin, type Components } from "streamdown";
 import "katex/dist/katex.min.css";
 import "streamdown/styles.css";
 import { LuArrowUpRight } from "react-icons/lu";
 import { useArtifactsStore } from "../../lib/artifacts";
 import { useWorkspaceImageUrl } from "../../lib/images";
 import { native } from "../../lib/native";
+import { orchCodePlugin } from "../../lib/shiki";
 import { createMentionRegex, looksLikePath } from "../../lib/utils";
 import { FileChip } from "../common/FileChip";
 import { Button } from "../ui/Button";
@@ -159,7 +159,7 @@ const COMPONENTS: Components = {
   },
 };
 
-const PLUGINS = { code, math };
+const PLUGINS = { code: orchCodePlugin as unknown as CodeHighlighterPlugin, math };
 
 export const Markdown = memo(function Markdown({
   children,

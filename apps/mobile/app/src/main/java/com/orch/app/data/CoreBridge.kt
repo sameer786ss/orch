@@ -2,18 +2,44 @@ package com.orch.app.data
 
 import com.orch.app.BuildConfig
 import com.orch.app.data.OrchHttp.await
+import com.orch.app.protocol.AttachmentView
+import com.orch.app.protocol.BlobRef
+import com.orch.app.protocol.BootstrapResponse
+import com.orch.app.protocol.BudgetDto
+import com.orch.app.protocol.CloudDirListing
+import com.orch.app.protocol.CloudFileContent
+import com.orch.app.protocol.CloudFileEntry
+import com.orch.app.protocol.CloudFileListResponse
+import com.orch.app.protocol.CloudProjectDto
+import com.orch.app.protocol.ConnectorAccountDto
+import com.orch.app.protocol.ConnectorAccountsResponse
+import com.orch.app.protocol.ConnectorCatalogEntry
+import com.orch.app.protocol.ConnectorConnectRequest
+import com.orch.app.protocol.CreateProjectRequest
+import com.orch.app.protocol.DictationEvent
+import com.orch.app.protocol.RedirectUrlResponse
+import com.orch.app.protocol.SessionPageResponse
+import com.orch.app.protocol.SessionPatch
+import com.orch.app.protocol.SessionRecordPage
+import com.orch.app.protocol.SessionStreamEvent
+import com.orch.app.protocol.StartTurnRequest
+import com.orch.app.protocol.StartTurnResponse
+import com.orch.app.protocol.TerminalResizeMessage
+import com.orch.app.protocol.TerminalTicketResponse
+import com.orch.app.protocol.TranscribeTicketResponse
+import com.orch.app.protocol.UserEvent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.Call
+import kotlinx.serialization.Serializable
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
@@ -24,38 +50,19 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
-import org.json.JSONArray
-import org.json.JSONObject
-import uniffi.orch_client_core.SyncSessionReducer
-import uniffi.orch_protocol.AttachmentView
-import uniffi.orch_protocol.BlobRef
-import uniffi.orch_protocol.BootstrapResponse
-import uniffi.orch_protocol.BudgetDto
-import uniffi.orch_protocol.ClientLimits
-import uniffi.orch_protocol.CloudDirListing
-import uniffi.orch_protocol.CloudFileContent
-import uniffi.orch_protocol.CloudFileEntry
-import uniffi.orch_protocol.CloudProjectDto
-import uniffi.orch_protocol.CloudTreeEntry
-import uniffi.orch_protocol.ConnectorAccountDto
-import uniffi.orch_protocol.ConnectorCatalogEntry
-import uniffi.orch_protocol.DictationEvent
-import uniffi.orch_protocol.ModelInfo
-import uniffi.orch_protocol.SessionPageResponse
-import uniffi.orch_protocol.SessionPatch
-import uniffi.orch_protocol.SessionSummary
-import uniffi.orch_protocol.UserEvent
 import java.io.File
 import java.io.FileOutputStream
-import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
+
+@Serializable
+private data class TerminalTypeEnvelope(val type: String = "")
 
 class CoreBridge(
     private val authManager: AuthManager
 ) {
     private val baseUrl = BuildConfig.GCP_FUNCTIONS_URL.trimEnd('/')
-    private val reducer = SyncSessionReducer()
+    private val reducer = SessionReducer()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private var userEventsJob: Job? = null
@@ -104,7 +111,7 @@ class CoreBridge(
         }
     }
 
-    private suspend fun getJsonUrl(httpUrl: okhttp3.HttpUrl): String = withContext(Dispatchers.IO) {
+    private suspend fun getJsonUrl(httpUrl: HttpUrl): String = withContext(Dispatchers.IO) {
         executeAuthorized { it.url(httpUrl).get() }.use { resp ->
             val raw = resp.body.string()
             if (!resp.isSuccessful) throw OrchHttp.parseError(resp.code, raw)
@@ -136,49 +143,16 @@ class CoreBridge(
         }
     }
 
-    suspend fun bootstrap(): BootstrapResponse {
-        val root = JSONObject(getJson("/bootstrap"))
-        val modelsArr = root.getJSONArray("models")
-        val models = buildList(modelsArr.length()) {
-            for (i in 0 until modelsArr.length()) {
-                val m = modelsArr.getJSONObject(i)
-                add(
-                    ModelInfo(
-                        id = m.getString("id"),
-                        name = m.getString("name"),
-                        provider = m.getString("provider"),
-                        contextWindow = m.getLong("contextWindow").toULong(),
-                        maxTokens = m.getLong("maxTokens").toULong(),
-                        capabilities = m.optJSONArray("capabilities").toStringList(),
-                        badge = m.optString("badge").takeIf { !m.isNull("badge") && it.isNotBlank() },
-                        thinkingEfforts = m.optJSONArray("thinkingEfforts").toStringList()
-                    )
-                )
-            }
-        }
-        val lim = root.getJSONObject("limits")
-        val limits = ClientLimits(
-            maxAttachmentTotalBytes = lim.getLong("maxAttachmentTotalBytes").toULong(),
-            maxAttachmentFileBytes = lim.getLong("maxAttachmentFileBytes").toULong(),
-            imageExtensions = lim.optJSONArray("imageExtensions").toStringList(),
-            documentExtensions = lim.optJSONArray("documentExtensions").toStringList()
-        )
-        val budget = parseBudget(root.getJSONObject("budget"))
-        val projects = parseProjects(root.getJSONArray("projects"))
-        return BootstrapResponse(
-            models = models,
-            limits = limits,
-            budget = budget,
-            projects = projects
-        )
-    }
+    suspend fun bootstrap(): BootstrapResponse =
+        OrchJson.decodeFromString(getJson("/bootstrap"))
 
-    suspend fun budget(): BudgetDto = parseBudget(JSONObject(getJson("/budget")))
+    suspend fun budget(): BudgetDto =
+        OrchJson.decodeFromString(getJson("/budget"))
 
     suspend fun dictationStart(language: String, onEvent: (DictationEvent) -> Unit) {
         dictationCancel()
         val (_, rawTicket) = postJson("/transcribe/ticket", "{}")
-        val ticket = JSONObject(rawTicket).getString("ticket")
+        val ticket = OrchJson.decodeFromString<TranscribeTicketResponse>(rawTicket).ticket
         val wsUrl = "$baseUrl/transcribe/stream"
             .replaceFirst("https://", "wss://")
             .replaceFirst("http://", "ws://")
@@ -214,7 +188,7 @@ class CoreBridge(
 
             override fun onMessage(webSocket: WebSocket, text: String) {
                 if (synchronized(dictationLock) { dictationGen != gen }) return
-                runCatching { parseDictationEvent(JSONObject(text)) }
+                runCatching { OrchJson.decodeFromString<DictationEvent>(text) }
                     .onSuccess { onEvent(it) }
             }
 
@@ -284,16 +258,7 @@ class CoreBridge(
             executeAuthorized { it.url(url).post(body) }.use { resp ->
                 val raw = resp.body.string()
                 if (!resp.isSuccessful) throw OrchHttp.parseError(resp.code, raw)
-                val b = JSONObject(raw)
-                BlobRef(
-                    blobId = b.getString("blobId"),
-                    sha256 = b.getString("sha256"),
-                    mimeType = b.getString("mimeType"),
-                    sizeBytes = b.getLong("sizeBytes").toULong(),
-                    name = b.getString("name"),
-                    width = b.optIntOrNull("width")?.toUInt(),
-                    height = b.optIntOrNull("height")?.toUInt()
-                )
+                OrchJson.decodeFromString<BlobRef>(raw)
             }
         }
 
@@ -302,49 +267,16 @@ class CoreBridge(
             downloadUrlToFile("$baseUrl/cloud/blobs/$blobId".toHttpUrl(), destPath)
         }
 
-    suspend fun connectorCatalog(): List<ConnectorCatalogEntry> {
-        val arr = JSONArray(getJson("/composio/catalog"))
-        return buildList(arr.length()) {
-            for (i in 0 until arr.length()) {
-                val c = arr.getJSONObject(i)
-                add(
-                    ConnectorCatalogEntry(
-                        id = c.getString("id"),
-                        name = c.getString("name"),
-                        description = c.getString("description"),
-                        category = c.getString("category"),
-                        iconUrl = c.optString("iconUrl").takeIf { !c.isNull("iconUrl") && it.isNotBlank() },
-                        toolCount = c.optInt("toolCount", 0).toUInt()
-                    )
-                )
-            }
-        }
-    }
+    suspend fun connectorCatalog(): List<ConnectorCatalogEntry> =
+        OrchJson.decodeFromString(getJson("/composio/catalog"))
 
-    suspend fun connectorAccounts(): List<ConnectorAccountDto> {
-        val root = JSONObject(getJson("/composio/accounts"))
-        val arr = root.getJSONArray("accounts")
-        return buildList(arr.length()) {
-            for (i in 0 until arr.length()) {
-                val a = arr.getJSONObject(i)
-                add(
-                    ConnectorAccountDto(
-                        id = a.getString("id"),
-                        toolkit = a.getString("toolkit"),
-                        status = a.optString("status", "")
-                    )
-                )
-            }
-        }
-    }
+    suspend fun connectorAccounts(): List<ConnectorAccountDto> =
+        OrchJson.decodeFromString<ConnectorAccountsResponse>(getJson("/composio/accounts")).accounts
 
     suspend fun connectConnector(toolkit: String): String {
-        val payload = JSONObject()
-            .put("toolkit", toolkit)
-            .put("platform", "mobile")
-            .toString()
+        val payload = OrchJson.encodeToString(ConnectorConnectRequest(toolkit = toolkit, platform = "mobile"))
         val (_, raw) = postJson("/composio/connect", payload)
-        return JSONObject(raw).getString("redirectUrl")
+        return OrchJson.decodeFromString<RedirectUrlResponse>(raw).redirectUrl
     }
 
     suspend fun disconnectConnector(toolkitOrAccountId: String) {
@@ -352,14 +284,18 @@ class CoreBridge(
     }
 
     suspend fun projects(): List<CloudProjectDto> =
-        parseProjects(JSONArray(getJson("/cloud/projects")))
+        OrchJson.decodeFromString(getJson("/cloud/projects"))
 
     suspend fun createProject(name: String, path: String?, repoUrl: String?): CloudProjectDto {
-        val payload = JSONObject().put("name", name)
-        if (!path.isNullOrBlank()) payload.put("path", path) else payload.put("path", JSONObject.NULL)
-        if (!repoUrl.isNullOrBlank()) payload.put("repoUrl", repoUrl) else payload.put("repoUrl", JSONObject.NULL)
-        val (_, raw) = postJson("/cloud/projects", payload.toString())
-        return parseProject(JSONObject(raw))
+        val payload = OrchJson.encodeToString(
+            CreateProjectRequest(
+                name = name,
+                path = path?.takeIf { it.isNotBlank() },
+                repoUrl = repoUrl?.takeIf { it.isNotBlank() }
+            )
+        )
+        val (_, raw) = postJson("/cloud/projects", payload)
+        return OrchJson.decodeFromString(raw)
     }
 
     suspend fun deleteProject(projectId: String) {
@@ -382,29 +318,7 @@ class CoreBridge(
                 if (!cursor.isNullOrBlank()) addQueryParameter("cursor", cursor)
             }
             .build()
-        val root = JSONObject(getJsonUrl(url))
-        val itemsArr = root.getJSONArray("items")
-        val items = buildList(itemsArr.length()) {
-            for (i in 0 until itemsArr.length()) {
-                val s = itemsArr.getJSONObject(i)
-                add(
-                    SessionSummary(
-                        id = s.getString("id"),
-                        title = s.optString("title").takeIf { !s.isNull("title") && it.isNotBlank() },
-                        workspacePath = s.optString("workspacePath").takeIf { !s.isNull("workspacePath") && it.isNotBlank() },
-                        updatedAt = s.getLong("updatedAt"),
-                        contextTokens = s.getLong("contextTokens"),
-                        inputTokens = s.getLong("inputTokens"),
-                        outputTokens = s.getLong("outputTokens"),
-                        cachedTokens = s.getLong("cachedTokens"),
-                        reasoningTokens = s.getLong("reasoningTokens"),
-                        running = s.optBoolean("running", false)
-                    )
-                )
-            }
-        }
-        val nextCursor = root.optString("nextCursor").takeIf { !root.isNull("nextCursor") && it.isNotBlank() }
-        return SessionPageResponse(items = items, nextCursor = nextCursor)
+        return OrchJson.decodeFromString(getJsonUrl(url))
     }
 
     suspend fun deleteSession(sessionId: String) {
@@ -421,13 +335,7 @@ class CoreBridge(
             .addQueryParameter("limit", limit.toString())
             .apply { if (query.isNotBlank()) addQueryParameter("query", query) }
             .build()
-        val arr = JSONObject(getJsonUrl(url)).getJSONArray("files")
-        return buildList(arr.length()) {
-            for (i in 0 until arr.length()) {
-                val f = arr.getJSONObject(i)
-                add(CloudFileEntry(path = f.getString("path"), name = f.getString("name")))
-            }
-        }
+        return OrchJson.decodeFromString<CloudFileListResponse>(getJsonUrl(url)).files
     }
 
     suspend fun fileTree(workspace: String, path: String): CloudDirListing {
@@ -435,21 +343,7 @@ class CoreBridge(
             .addQueryParameter("workspace", workspace)
             .apply { if (path.isNotBlank()) addQueryParameter("path", path) }
             .build()
-        val root = JSONObject(getJsonUrl(url))
-        val arr = root.getJSONArray("entries")
-        val entries = buildList(arr.length()) {
-            for (i in 0 until arr.length()) {
-                val e = arr.getJSONObject(i)
-                add(
-                    CloudTreeEntry(
-                        name = e.getString("name"),
-                        path = e.getString("path"),
-                        isDir = e.getBoolean("isDir")
-                    )
-                )
-            }
-        }
-        return CloudDirListing(entries = entries, truncated = root.optBoolean("truncated", false))
+        return OrchJson.decodeFromString(getJsonUrl(url))
     }
 
     suspend fun fileText(workspace: String, path: String): CloudFileContent {
@@ -457,12 +351,7 @@ class CoreBridge(
             .addQueryParameter("workspace", workspace)
             .addQueryParameter("path", path)
             .build()
-        val root = JSONObject(getJsonUrl(url))
-        return CloudFileContent(
-            path = root.getString("path"),
-            content = root.getString("content"),
-            truncated = root.optBoolean("truncated", false)
-        )
+        return OrchJson.decodeFromString(getJsonUrl(url))
     }
 
     suspend fun fileBinaryToFile(workspace: String, path: String, destPath: String): Long =
@@ -486,7 +375,7 @@ class CoreBridge(
                         if (id != null) lastId = id
                         if (data.isBlank()) return@streamSse true
                         backoffMs = INITIAL_BACKOFF_MS
-                        runCatching { parseUserEvent(JSONObject(data)) }
+                        runCatching { OrchJson.decodeFromString<UserEvent>(data) }
                             .onSuccess { evt ->
                                 if (evt !is UserEvent.Heartbeat) onEvent(evt)
                             }
@@ -526,8 +415,8 @@ class CoreBridge(
         val url = "$baseUrl/cloud/sessions/$sessionId/history".toHttpUrl().newBuilder()
             .addQueryParameter("limit", limit.toString())
             .build()
-        val raw = getJsonUrl(url)
-        return reducer.loadPageJson(sessionId, raw)
+        val page = OrchJson.decodeFromString<SessionRecordPage>(getJsonUrl(url))
+        return reducer.loadPage(sessionId, page)
     }
 
     suspend fun loadOlderHistory(sessionId: String, limit: Int): SessionPatch? {
@@ -536,8 +425,8 @@ class CoreBridge(
             .addQueryParameter("limit", limit.toString())
             .addQueryParameter("before", earliest.toString())
             .build()
-        val raw = getJsonUrl(url)
-        return reducer.prependPageJson(raw)
+        val page = OrchJson.decodeFromString<SessionRecordPage>(getJsonUrl(url))
+        return reducer.prependPage(page)
     }
 
     suspend fun followSession(
@@ -564,38 +453,23 @@ class CoreBridge(
         onPatch: (SessionPatch) -> Unit,
         onError: (String) -> Unit
     ) {
-        val attArr = JSONArray().apply {
-            for (a in attachments) {
-                put(
-                    JSONObject()
-                        .put("blobId", a.blobId)
-                        .put("sha256", a.sha256)
-                        .put("mimeType", a.mimeType)
-                        .put("sizeBytes", a.sizeBytes.toLong())
-                        .put("name", a.name)
-                        .apply {
-                            a.width?.let { put("width", it.toLong()) }
-                            a.height?.let { put("height", it.toLong()) }
-                        }
-                )
-            }
-        }
-        val body = JSONObject()
-            .put("prompt", prompt)
-            .put("model", model)
-            .put("workspace", workspace)
-            .put("attachments", attArr)
-            .put("thinkingEffort", thinkingEffort)
-            .put("platform", "mobile")
-            .toString()
-
+        val body = OrchJson.encodeToString(
+            StartTurnRequest(
+                prompt = prompt,
+                model = model,
+                workspace = workspace,
+                attachments = attachments,
+                thinkingEffort = thinkingEffort,
+                platform = "mobile"
+            )
+        )
         val (_, rawResp) = postJson(
             path = "/cloud/sessions/$sessionId/turns",
             body = body,
             extraHeaders = mapOf("Idempotency-Key" to idempotencyKey)
         )
-        val accepted = JSONObject(rawResp)
-        val afterSeq = accepted.optLong("baseSeq", reducer.lastSeq())
+        val accepted = OrchJson.decodeFromString<StartTurnResponse>(rawResp)
+        val afterSeq = accepted.baseSeq
         stopSessionStream()
         val job = scope.launch {
             streamSessionLoop(sessionId, startAfterSeq = afterSeq, onPatch = onPatch, onError = onError)
@@ -632,11 +506,10 @@ class CoreBridge(
                     backoffMs = INITIAL_BACKOFF_MS
                     retries = 0
 
-                    val obj = JSONObject(data)
-                    val type = obj.optString("type")
-                    if (type == "heartbeat") return@streamSse true
+                    val event = OrchJson.decodeFromString<SessionStreamEvent>(data)
+                    if (event is SessionStreamEvent.Heartbeat) return@streamSse true
 
-                    val outcome = reducer.applyStreamEventJson(data)
+                    val outcome = reducer.applyStreamEvent(event)
                     for (patch in outcome.patches) onPatch(patch)
 
                     if (outcome.needsResync) {
@@ -645,7 +518,7 @@ class CoreBridge(
                         afterSeq = reducer.lastSeq()
                         return@streamSse false
                     }
-                    if (type == "done") {
+                    if (event is SessionStreamEvent.Done) {
                         hitDone = true
                         return@streamSse false
                     }
@@ -685,11 +558,11 @@ class CoreBridge(
     private suspend fun currentJobActive(): Boolean = currentCoroutineContext()[Job]?.isActive != false
 
     private suspend fun streamSse(
-        url: okhttp3.HttpUrl,
+        url: HttpUrl,
         lastEventId: String?,
         onEvent: suspend (id: String?, data: String) -> Boolean
     ) = withContext(Dispatchers.IO) {
-        fun buildReq(forceRefresh: Boolean): Request {
+        fun buildReq(): Request {
             val req = Request.Builder()
                 .url(url)
                 .header("Accept", "text/event-stream")
@@ -700,14 +573,14 @@ class CoreBridge(
 
         val firstToken = authManager.getValidToken(forceRefresh = false)
         var resp = OrchHttp.streamingClient.newCall(
-            buildReq(false).newBuilder().header("Authorization", "Bearer $firstToken").build()
+            buildReq().newBuilder().header("Authorization", "Bearer $firstToken").build()
         ).await()
 
         if (resp.code == 401) {
             resp.close()
             val refreshed = authManager.getValidToken(forceRefresh = true)
             resp = OrchHttp.streamingClient.newCall(
-                buildReq(true).newBuilder().header("Authorization", "Bearer $refreshed").build()
+                buildReq().newBuilder().header("Authorization", "Bearer $refreshed").build()
             ).await()
         }
 
@@ -761,7 +634,7 @@ class CoreBridge(
         onError: (String) -> Unit
     ) {
         val (_, rawTicket) = postJson("/cloud/terminal/ticket", "{}")
-        val ticket = JSONObject(rawTicket).getString("ticket")
+        val ticket = OrchJson.decodeFromString<TerminalTicketResponse>(rawTicket).ticket
         val wsUrl = "$baseUrl/cloud/terminal"
             .replaceFirst("https://", "wss://")
             .replaceFirst("http://", "ws://")
@@ -786,7 +659,9 @@ class CoreBridge(
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
-                val type = runCatching { JSONObject(text).optString("type") }.getOrNull()
+                val type = runCatching {
+                    OrchJson.decodeFromString<TerminalTypeEnvelope>(text).type
+                }.getOrNull()
                 if (type == "exit") {
                     terminalSockets.remove(id, handle)
                     onExit()
@@ -817,11 +692,7 @@ class CoreBridge(
     }
 
     fun terminalResize(id: String, cols: Int, rows: Int) {
-        val msg = JSONObject()
-            .put("type", "resize")
-            .put("cols", cols)
-            .put("rows", rows)
-            .toString()
+        val msg = OrchJson.encodeToString(TerminalResizeMessage(cols = cols, rows = rows))
         terminalSockets[id]?.ws?.send(msg)
     }
 
@@ -832,7 +703,7 @@ class CoreBridge(
         handle.ws.close(1000, "closed")
     }
 
-    private suspend fun downloadUrlToFile(url: okhttp3.HttpUrl, destPath: String): Long {
+    private suspend fun downloadUrlToFile(url: HttpUrl, destPath: String): Long {
         executeAuthorized { it.url(url).get() }.use { resp ->
             if (!resp.isSuccessful) throw OrchHttp.parseError(resp.code, resp.body.string())
             val outFile = File(destPath)
@@ -852,70 +723,6 @@ class CoreBridge(
             return total
         }
     }
-
-    private fun parseBudget(b: JSONObject): BudgetDto = BudgetDto(
-        costUsd = b.getDouble("costUsd"),
-        limitUsd = b.getDouble("limitUsd"),
-        remaining = b.getDouble("remaining"),
-        period = b.getString("period"),
-        resetsOn = b.getString("resetsOn"),
-        allowed = b.getBoolean("allowed")
-    )
-
-    private fun parseProjects(arr: JSONArray): List<CloudProjectDto> = buildList(arr.length()) {
-        for (i in 0 until arr.length()) add(parseProject(arr.getJSONObject(i)))
-    }
-
-    private fun parseProject(p: JSONObject): CloudProjectDto = CloudProjectDto(
-        id = p.getString("id"),
-        name = p.getString("name"),
-        workspace = p.getString("workspace"),
-        repoDir = p.getString("repoDir"),
-        repoUrl = p.optString("repoUrl", ""),
-        updatedAt = p.getLong("updatedAt")
-    )
-
-    private fun parseDictationEvent(obj: JSONObject): DictationEvent = when (obj.getString("type")) {
-        "partial" -> DictationEvent.Partial(obj.getString("text"))
-        "final" -> DictationEvent.Final(obj.getString("text"))
-        "stopped" -> DictationEvent.Stopped
-        "error" -> DictationEvent.Error(obj.optString("message", "Dictation error"))
-        else -> throw IllegalArgumentException("Unknown dictation event")
-    }
-
-    private fun parseUserEvent(obj: JSONObject): UserEvent = when (obj.getString("type")) {
-        "sessionChanged" -> UserEvent.SessionChanged(
-            seq = obj.getLong("seq").toULong(),
-            sessionId = obj.getString("sessionId"),
-            workspace = obj.getString("workspace"),
-            running = obj.getBoolean("running"),
-            title = obj.optString("title").takeIf { !obj.isNull("title") && it.isNotBlank() },
-            lastSeq = obj.getLong("lastSeq"),
-            updatedAt = obj.getLong("updatedAt")
-        )
-        "sessionDeleted" -> UserEvent.SessionDeleted(
-            seq = obj.getLong("seq").toULong(),
-            sessionId = obj.getString("sessionId"),
-            workspace = obj.getString("workspace")
-        )
-        "projectsChanged" -> UserEvent.ProjectsChanged(seq = obj.getLong("seq").toULong())
-        "budgetChanged" -> UserEvent.BudgetChanged(seq = obj.getLong("seq").toULong())
-        "resyncRequired" -> UserEvent.ResyncRequired(
-            seq = obj.getLong("seq").toULong(),
-            reason = obj.getString("reason")
-        )
-        else -> UserEvent.Heartbeat
-    }
-
-    private fun JSONArray?.toStringList(): List<String> {
-        if (this == null) return emptyList()
-        return buildList(length()) {
-            for (i in 0 until length()) add(getString(i))
-        }
-    }
-
-    private fun JSONObject.optIntOrNull(key: String): Int? =
-        if (has(key) && !isNull(key)) optInt(key) else null
 
     private companion object {
         const val INITIAL_BACKOFF_MS = 300L

@@ -1,18 +1,13 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::Duration;
 
-use backon::{ExponentialBuilder, Retryable};
 use bytes::Bytes;
-use eventsource_stream::Eventsource;
-use futures::StreamExt;
 use http::header::{HeaderName, HeaderValue};
 use http::Method;
 use orch_engine::error::AppError;
 use orch_protocol::events::{SessionStreamEvent, UserEvent};
 use orchd::{OrchBackend, OrchUser};
-use parking_lot::Mutex;
 use secrecy::ExposeSecret;
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeBody, Request, Response};
@@ -27,7 +22,6 @@ use crate::state::AppState;
 use crate::types::{DictationEvent, LocalFileBytes, MacOsUpdateInfo, UserDisplay};
 
 const MAX_LOCAL_RESPONSE_BYTES: usize = 128 * 1024 * 1024;
-const STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(65);
 
 #[derive(Clone, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -115,11 +109,6 @@ fn pack_fetch_response(
     Ok(Response::new(packed))
 }
 
-async fn cloud_token(state: &AppState) -> Result<String, String> {
-    state.ensure_fresh_token().await.map_err(|e| e.to_string())?;
-    state.require_token_str().map_err(|e| e.to_string())
-}
-
 async fn cached_display(state: &AppState) -> Option<UserDisplay> {
     let profile = auth::load_cached_user_async(state.data_dir.clone()).await?;
     state.set_authenticated_user(&profile.id);
@@ -137,7 +126,10 @@ pub async fn orch_fetch(
             .and_then(|v| v.to_str().ok())
             .map(percent_decode)
     };
-    let target = header_val("x-orch-target").unwrap_or_else(|| "cloud".to_string());
+    let target = header_val("x-orch-target").unwrap_or_else(|| "local".to_string());
+    if target != "local" {
+        return Err("Cloud HTTP requests must use direct fetch in the UI".to_string());
+    }
     let method_str = header_val("x-orch-method").unwrap_or_else(|| "GET".to_string());
     let method = Method::from_bytes(method_str.trim().as_bytes())
         .map_err(|e| format!("invalid HTTP method: {e}"))?;
@@ -161,88 +153,47 @@ pub async fn orch_fetch(
         ),
     };
 
-    if target == "local" {
-        let _ = state.ensure_fresh_token().await;
-        let local_path = if path.starts_with("/cloud/") || path == "/cloud" {
-            path
-        } else {
-            format!("/cloud{path}")
-        };
-        let mut builder = axum::http::Request::builder()
-            .method(method.clone())
-            .uri(&local_path);
-        for (k, v) in &forwarded_headers {
-            let lower = k.to_ascii_lowercase();
-            if matches!(lower.as_str(), "host" | "content-length" | "authorization") {
-                continue;
-            }
-            if let (Ok(name), Ok(val)) = (
-                HeaderName::from_bytes(lower.as_bytes()),
-                HeaderValue::from_str(v),
-            ) {
-                builder = builder.header(name, val);
-            }
-        }
-        let axum_req = builder
-            .body(axum::body::Body::from(body_bytes))
-            .map_err(|e| format!("failed to build local request: {e}"))?;
-        let resp = state
-            .local_router
-            .clone()
-            .oneshot(axum_req)
-            .await
-            .map_err(|err| format!("local router error: {err}"))?;
-        let status = resp.status().as_u16();
-        let mut resp_headers = HashMap::new();
-        for (k, v) in resp.headers() {
-            if let Ok(val_str) = v.to_str() {
-                resp_headers.insert(k.as_str().to_string(), val_str.to_string());
-            }
-        }
-        let out_bytes = axum::body::to_bytes(resp.into_body(), MAX_LOCAL_RESPONSE_BYTES)
-            .await
-            .map_err(|e| format!("failed to read local response body: {e}"))?;
-        return pack_fetch_response(status, resp_headers, &out_bytes);
-    }
-
-    let url = format!("{}{}", state.gateway_url, path);
-    let mut token = cloud_token(&state).await?;
-    for attempt in 0..2 {
-        let mut builder = state.http.request(method.clone(), &url).bearer_auth(&token);
-        for (k, v) in &forwarded_headers {
-            let lower = k.to_ascii_lowercase();
-            if matches!(lower.as_str(), "host" | "content-length" | "authorization") {
-                continue;
-            }
-            builder = builder.header(k.as_str(), v.as_str());
-        }
-        if !body_bytes.is_empty() && !matches!(method, Method::GET | Method::HEAD) {
-            builder = builder.body(body_bytes.clone());
-        }
-        let resp = builder
-            .send()
-            .await
-            .map_err(|e| format!("cloud request failed: {e}"))?;
-        if resp.status() == reqwest::StatusCode::UNAUTHORIZED && attempt == 0 {
-            state.set_token(None);
-            token = cloud_token(&state).await?;
+    let _ = state.ensure_fresh_token().await;
+    let local_path = if path.starts_with("/cloud/") || path == "/cloud" {
+        path
+    } else {
+        format!("/cloud{path}")
+    };
+    let mut builder = axum::http::Request::builder()
+        .method(method)
+        .uri(&local_path);
+    for (k, v) in &forwarded_headers {
+        let lower = k.to_ascii_lowercase();
+        if matches!(lower.as_str(), "host" | "content-length" | "authorization") {
             continue;
         }
-        let status = resp.status().as_u16();
-        let mut resp_headers = HashMap::new();
-        for (k, v) in resp.headers() {
-            if let Ok(val_str) = v.to_str() {
-                resp_headers.insert(k.as_str().to_string(), val_str.to_string());
-            }
+        if let (Ok(name), Ok(val)) = (
+            HeaderName::from_bytes(lower.as_bytes()),
+            HeaderValue::from_str(v),
+        ) {
+            builder = builder.header(name, val);
         }
-        let out_bytes = resp
-            .bytes()
-            .await
-            .map_err(|e| format!("failed to read cloud response body: {e}"))?;
-        return pack_fetch_response(status, resp_headers, &out_bytes);
     }
-
-    Err("Cloud request failed after auth refresh".to_string())
+    let axum_req = builder
+        .body(axum::body::Body::from(body_bytes))
+        .map_err(|e| format!("failed to build local request: {e}"))?;
+    let resp = state
+        .local_router
+        .clone()
+        .oneshot(axum_req)
+        .await
+        .map_err(|err| format!("local router error: {err}"))?;
+    let status = resp.status().as_u16();
+    let mut resp_headers = HashMap::new();
+    for (k, v) in resp.headers() {
+        if let Ok(val_str) = v.to_str() {
+            resp_headers.insert(k.as_str().to_string(), val_str.to_string());
+        }
+    }
+    let out_bytes = axum::body::to_bytes(resp.into_body(), MAX_LOCAL_RESPONSE_BYTES)
+        .await
+        .map_err(|e| format!("failed to read local response body: {e}"))?;
+    pack_fetch_response(status, resp_headers, &out_bytes)
 }
 
 fn parse_local_session_stream_path(path: &str) -> Option<(String, i64)> {
@@ -293,7 +244,6 @@ fn emit_stream_closed(channel: &Channel<serde_json::Value>) {
 
 #[tauri::command]
 pub async fn orch_stream(
-    app: AppHandle,
     state: State<'_, AppState>,
     target: String,
     path: String,
@@ -301,268 +251,113 @@ pub async fn orch_stream(
     after_seq: Option<i64>,
     on_event: Channel<serde_json::Value>,
 ) -> Result<(), String> {
+    if target != "local" {
+        return Err("Cloud SSE streams must use direct fetch in the UI".to_string());
+    }
     let cancel = CancellationToken::new();
     if let Some(prev) = state.active_streams.lock().insert(stream_key.clone(), cancel.clone()) {
         prev.cancel();
     }
 
-    if target == "local" {
-        let is_user_events = path == "/cloud/events" || path == "/events";
-        if is_user_events {
-            let hub = state.local_backend.user_events().clone();
-            let mut rx = hub.subscribe("local");
-            tauri::async_runtime::spawn(async move {
-                loop {
-                    tokio::select! {
-                        biased;
-                        _ = cancel.cancelled() => break,
-                        msg = rx.recv() => match msg {
-                            Ok(event) => {
-                                if matches!(event, UserEvent::Heartbeat) {
-                                    continue;
-                                }
-                                let seq = event.seq().map(|s| s.to_string());
-                                let name = event.event_name();
-                                if let Ok(data) = serde_json::to_value(&event) {
-                                    if !emit_stream_event(&on_event, name, seq, data) {
-                                        break;
-                                    }
-                                }
-                            }
-                            Err(RecvError::Lagged(_)) => {
-                                let resync = UserEvent::ResyncRequired {
-                                    seq: hub.next_seq(),
-                                    reason: "event stream lagged".to_string(),
-                                };
-                                if let Ok(data) = serde_json::to_value(&resync) {
-                                    let _ = emit_stream_event(
-                                        &on_event,
-                                        resync.event_name(),
-                                        resync.seq().map(|s| s.to_string()),
-                                        data,
-                                    );
-                                }
-                            }
-                            Err(RecvError::Closed) => break,
-                        }
-                    }
-                }
-                hub.cleanup_if_empty("local");
-                emit_stream_closed(&on_event);
-            });
-            return Ok(());
-        }
-
-        let Some((session_id, query_seq)) = parse_local_session_stream_path(&path) else {
-            return Err(format!("Unsupported local stream path: {path}"));
-        };
-        let initial_cursor = after_seq.unwrap_or(query_seq).max(0);
-        let backend = state.local_backend.clone();
+    let is_user_events = path == "/cloud/events" || path == "/events";
+    if is_user_events {
+        let hub = state.local_backend.user_events().clone();
+        let mut rx = hub.subscribe("local");
         tauri::async_runtime::spawn(async move {
-            let mut cursor = initial_cursor;
             loop {
-                if cancel.is_cancelled() {
-                    break;
-                }
-                let mut rx = match backend.stream_session(&local_user(), &session_id, cursor).await {
-                    Ok(rx) => rx,
-                    Err(err) => {
-                        emit_stream_error(&on_event, err.to_string(), true);
-                        break;
-                    }
-                };
-                let mut terminal_done = false;
-                loop {
-                    tokio::select! {
-                        biased;
-                        _ = cancel.cancelled() => {
-                            terminal_done = true;
-                            break;
-                        }
-                        item = rx.recv() => match item {
-                            Some(ev) => {
-                                if matches!(ev, SessionStreamEvent::Heartbeat) {
-                                    continue;
-                                }
-                                if let Some(seq) = ev.seq() {
-                                    cursor = cursor.max(seq);
-                                }
-                                let is_done = matches!(ev, SessionStreamEvent::Done { .. });
-                                let name = ev.event_name();
-                                let id = ev.seq().map(|s| s.to_string());
-                                if let Ok(data) = serde_json::to_value(&ev) {
-                                    if !emit_stream_event(&on_event, name, id, data) {
-                                        terminal_done = true;
-                                        break;
-                                    }
-                                }
-                                if is_done {
-                                    terminal_done = true;
+                tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => break,
+                    msg = rx.recv() => match msg {
+                        Ok(event) => {
+                            if matches!(event, UserEvent::Heartbeat) {
+                                continue;
+                            }
+                            let seq = event.seq().map(|s| s.to_string());
+                            let name = event.event_name();
+                            if let Ok(data) = serde_json::to_value(&event) {
+                                if !emit_stream_event(&on_event, name, seq, data) {
                                     break;
                                 }
                             }
-                            None => break,
                         }
+                        Err(RecvError::Lagged(_)) => {
+                            let resync = UserEvent::ResyncRequired {
+                                seq: hub.next_seq(),
+                                reason: "event stream lagged".to_string(),
+                            };
+                            if let Ok(data) = serde_json::to_value(&resync) {
+                                let _ = emit_stream_event(
+                                    &on_event,
+                                    resync.event_name(),
+                                    resync.seq().map(|s| s.to_string()),
+                                    data,
+                                );
+                            }
+                        }
+                        Err(RecvError::Closed) => break,
                     }
                 }
-                if terminal_done {
-                    break;
-                }
             }
+            hub.cleanup_if_empty("local");
             emit_stream_closed(&on_event);
         });
         return Ok(());
     }
 
-    let gateway_url = state.gateway_url.clone();
-    let http = state.streaming_http.clone();
-    let initial_cursor = after_seq.unwrap_or(0).max(0);
-    let is_session_stream = path.contains("/sessions/") && path.contains("/stream");
-
+    let Some((session_id, query_seq)) = parse_local_session_stream_path(&path) else {
+        return Err(format!("Unsupported local stream path: {path}"));
+    };
+    let initial_cursor = after_seq.unwrap_or(query_seq).max(0);
+    let backend = state.local_backend.clone();
     tauri::async_runtime::spawn(async move {
-        use tauri::Manager;
         let mut cursor = initial_cursor;
-        let mut attempts: u32 = 0;
-
-        while !cancel.is_cancelled() {
-            let st = app.state::<AppState>();
-            if let Err(err) = st.ensure_fresh_token().await {
-                if err.is_fatal_auth() {
-                    emit_stream_error(&on_event, err.to_string(), true);
-                    break;
-                }
-                attempts = attempts.saturating_add(1);
-                if is_session_stream && attempts > 6 {
-                    emit_stream_error(&on_event, err.to_string(), true);
-                    break;
-                }
-                tokio::select! {
-                    _ = cancel.cancelled() => break,
-                    _ = tokio::time::sleep(Duration::from_millis(500 * attempts.min(8) as u64)) => continue,
-                }
-            }
-            let Ok(tok) = st.require_token_str() else {
+        loop {
+            if cancel.is_cancelled() {
                 break;
-            };
-
-            let url = format!("{gateway_url}{path}");
-            let connect = || async {
-                let mut req = http
-                    .get(&url)
-                    .bearer_auth(&tok)
-                    .header("accept", "text/event-stream");
-                if cursor > 0 {
-                    req = req.header("last-event-id", cursor.to_string());
-                }
-                req.send().await
-            };
-
-            let resp = match connect
-                .retry(
-                    ExponentialBuilder::default()
-                        .with_min_delay(Duration::from_millis(250))
-                        .with_max_delay(Duration::from_secs(4))
-                        .with_max_times(3),
-                )
-                .when(|_| !cancel.is_cancelled())
-                .await
-            {
-                Ok(r) => r,
+            }
+            let mut rx = match backend.stream_session(&local_user(), &session_id, cursor).await {
+                Ok(rx) => rx,
                 Err(err) => {
-                    attempts = attempts.saturating_add(1);
-                    if is_session_stream && attempts > 6 {
-                        emit_stream_error(&on_event, format!("stream connection failed: {err}"), true);
-                        break;
-                    }
-                    tokio::select! {
-                        _ = cancel.cancelled() => break,
-                        _ = tokio::time::sleep(Duration::from_millis(400 * attempts.min(8) as u64)) => continue,
-                    }
+                    emit_stream_error(&on_event, err.to_string(), true);
+                    break;
                 }
             };
-
-            let status = resp.status();
-            if status == reqwest::StatusCode::UNAUTHORIZED {
-                st.set_token(None);
-                attempts = attempts.saturating_add(1);
-                if attempts > 3 {
-                    emit_stream_error(&on_event, "HTTP 401: Unauthorized".to_string(), true);
-                    break;
-                }
-                continue;
-            }
-            if !status.is_success() {
-                let body = resp.text().await.unwrap_or_default();
-                let msg = if body.is_empty() {
-                    format!("HTTP {status}")
-                } else {
-                    format!("HTTP {status}: {body}")
-                };
-                emit_stream_error(&on_event, msg, status.is_client_error());
-                if status.is_client_error() {
-                    break;
-                }
-                attempts = attempts.saturating_add(1);
-                if is_session_stream && attempts > 6 {
-                    break;
-                }
-                tokio::select! {
-                    _ = cancel.cancelled() => break,
-                    _ = tokio::time::sleep(Duration::from_secs(1)) => continue,
-                }
-            }
-
-            attempts = 0;
-            let mut stream = resp.bytes_stream().eventsource();
-            let mut finished = false;
+            let mut terminal_done = false;
             loop {
                 tokio::select! {
                     biased;
                     _ = cancel.cancelled() => {
-                        finished = true;
+                        terminal_done = true;
                         break;
                     }
-                    _ = tokio::time::sleep(STREAM_IDLE_TIMEOUT) => {
-                        break;
-                    }
-                    item = stream.next() => match item {
-                        Some(Ok(sse)) => {
-                            let trimmed = sse.data.trim();
-                            if trimmed.is_empty() || sse.event == "heartbeat" {
+                    item = rx.recv() => match item {
+                        Some(ev) => {
+                            if matches!(ev, SessionStreamEvent::Heartbeat) {
                                 continue;
                             }
-                            if let Ok(id_num) = sse.id.trim().parse::<i64>() {
-                                cursor = cursor.max(id_num);
+                            if let Some(seq) = ev.seq() {
+                                cursor = cursor.max(seq);
                             }
-                            let Ok(data) = serde_json::from_str::<serde_json::Value>(trimmed) else {
-                                continue;
-                            };
-                            if data.get("type").and_then(|v| v.as_str()) == Some("heartbeat") {
-                                continue;
-                            }
-                            if let Some(seq_num) = data.get("seq").and_then(|v| v.as_i64()) {
-                                cursor = cursor.max(seq_num);
-                            }
-                            let is_done = data.get("type").and_then(|v| v.as_str()) == Some("done");
-                            if !emit_stream_event(
-                                &on_event,
-                                &sse.event,
-                                (!sse.id.is_empty()).then_some(sse.id),
-                                data,
-                            ) {
-                                finished = true;
-                                break;
+                            let is_done = matches!(ev, SessionStreamEvent::Done { .. });
+                            let name = ev.event_name();
+                            let id = ev.seq().map(|s| s.to_string());
+                            if let Ok(data) = serde_json::to_value(&ev) {
+                                if !emit_stream_event(&on_event, name, id, data) {
+                                    terminal_done = true;
+                                    break;
+                                }
                             }
                             if is_done {
-                                finished = true;
+                                terminal_done = true;
                                 break;
                             }
                         }
-                        Some(Err(_)) | None => break,
+                        None => break,
                     }
                 }
             }
-            if finished {
+            if terminal_done {
                 break;
             }
         }
@@ -870,7 +665,6 @@ pub async fn check_macos_update(app: AppHandle) -> Result<Option<MacOsUpdateInfo
 #[tauri::command]
 pub async fn orch_terminal_open(
     state: State<'_, AppState>,
-    target: String,
     id: String,
     workspace: String,
     cols: u16,
@@ -880,77 +674,32 @@ pub async fn orch_terminal_open(
     if let Some(prev) = state.local_terminals.lock().remove(&id) {
         prev.kill();
     }
-    state.terminals.close(&id);
-    if target == "local" {
-        let opened = state
-            .local_backend
-            .open_terminal(&local_user(), &workspace, cols, rows)
-            .await
-            .map_err(|e| e.to_string())?;
-        state.local_terminals.lock().insert(id.clone(), opened.session);
-        let local_terms = state.local_terminals.clone();
-        let mut output_rx = opened.output_rx;
-        tauri::async_runtime::spawn(async move {
-            let mut pending = Vec::<u8>::new();
-            while let Some(chunk) = output_rx.recv().await {
-                if !chunk.is_empty() {
-                    let data = push_utf8_chunk(&mut pending, chunk.as_ref());
-                    if !data.is_empty() {
-                        let _ = on_event.send(TerminalChannelEvent::Data { data });
-                    }
-                }
-            }
-            if !pending.is_empty() {
-                let tail = String::from_utf8_lossy(&pending).into_owned();
-                let _ = on_event.send(TerminalChannelEvent::Data { data: tail });
-            }
-            local_terms.lock().remove(&id);
-            let _ = on_event.send(TerminalChannelEvent::Exit);
-        });
-        return Ok(());
-    }
-
-    let token = cloud_token(&state).await?;
-    let ch_data = on_event.clone();
-    let ch_exit = on_event.clone();
-    let ch_err = on_event;
-    let pending_data = Arc::new(Mutex::new(Vec::<u8>::new()));
-    let pending_exit = pending_data.clone();
-    state
-        .terminals
-        .open(
-            &state.http,
-            &state.gateway_url,
-            &token,
-            id,
-            &workspace,
-            cols,
-            rows,
-            || {},
-            move |chunk| {
-                let data = push_utf8_chunk(&mut pending_data.lock(), &chunk);
-                if !data.is_empty() {
-                    let _ = ch_data.send(TerminalChannelEvent::Data { data });
-                }
-            },
-            move || {
-                let tail = {
-                    let mut buf = pending_exit.lock();
-                    let s = String::from_utf8_lossy(&buf).into_owned();
-                    buf.clear();
-                    s
-                };
-                if !tail.is_empty() {
-                    let _ = ch_exit.send(TerminalChannelEvent::Data { data: tail });
-                }
-                let _ = ch_exit.send(TerminalChannelEvent::Exit);
-            },
-            move |message| {
-                let _ = ch_err.send(TerminalChannelEvent::Error { message });
-            },
-        )
+    let opened = state
+        .local_backend
+        .open_terminal(&local_user(), &workspace, cols, rows)
         .await
-        .map_err(|e| e.message)
+        .map_err(|e| e.to_string())?;
+    state.local_terminals.lock().insert(id.clone(), opened.session);
+    let local_terms = state.local_terminals.clone();
+    let mut output_rx = opened.output_rx;
+    tauri::async_runtime::spawn(async move {
+        let mut pending = Vec::<u8>::new();
+        while let Some(chunk) = output_rx.recv().await {
+            if !chunk.is_empty() {
+                let data = push_utf8_chunk(&mut pending, chunk.as_ref());
+                if !data.is_empty() {
+                    let _ = on_event.send(TerminalChannelEvent::Data { data });
+                }
+            }
+        }
+        if !pending.is_empty() {
+            let tail = String::from_utf8_lossy(&pending).into_owned();
+            let _ = on_event.send(TerminalChannelEvent::Data { data: tail });
+        }
+        local_terms.lock().remove(&id);
+        let _ = on_event.send(TerminalChannelEvent::Exit);
+    });
+    Ok(())
 }
 
 #[tauri::command]
@@ -961,17 +710,13 @@ pub async fn orch_terminal_write(
     data: String,
 ) -> Result<(), String> {
     let local = state.local_terminals.lock().get(&id).cloned();
-    if let Some(session) = local {
-        session
-            .write(data.into_bytes())
-            .await
-            .map_err(|e| e.to_string())
-    } else {
-        state
-            .terminals
-            .write(&id, data.into_bytes())
-            .map_err(|e| e.message)
-    }
+    let Some(session) = local else {
+        return Err("Local terminal session not found".to_string());
+    };
+    session
+        .write(data.into_bytes())
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -983,17 +728,13 @@ pub async fn orch_terminal_resize(
     rows: u16,
 ) -> Result<(), String> {
     let local = state.local_terminals.lock().get(&id).cloned();
-    if let Some(session) = local {
-        session
-            .resize(cols, rows)
-            .await
-            .map_err(|e| e.to_string())
-    } else {
-        state
-            .terminals
-            .resize(&id, cols, rows)
-            .map_err(|e| e.message)
-    }
+    let Some(session) = local else {
+        return Err("Local terminal session not found".to_string());
+    };
+    session
+        .resize(cols, rows)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1002,5 +743,4 @@ pub fn orch_terminal_close(state: State<'_, AppState>, id: String) {
     if let Some(session) = state.local_terminals.lock().remove(&id) {
         session.kill();
     }
-    state.terminals.close(&id);
 }

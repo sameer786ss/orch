@@ -22,9 +22,9 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import uniffi.orch_protocol.BudgetDto
-import uniffi.orch_protocol.DictationEvent
-import uniffi.orch_protocol.UserEvent
+import com.orch.app.protocol.BudgetDto
+import com.orch.app.protocol.DictationEvent
+import com.orch.app.protocol.UserEvent
 import java.io.File
 
 class OrchViewModel(

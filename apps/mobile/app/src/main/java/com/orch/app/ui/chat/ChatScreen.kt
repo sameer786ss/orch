@@ -76,9 +76,9 @@ import com.orch.app.ui.components.OrchEmptyMessage
 import com.orch.app.ui.components.OrchPrimaryButton
 import com.orch.app.ui.theme.OrchDimens
 import kotlinx.coroutines.launch
-import uniffi.orch_protocol.CloudProjectDto
-import uniffi.orch_protocol.DictationEvent
-import uniffi.orch_protocol.ModelInfo
+import com.orch.app.protocol.CloudProjectDto
+import com.orch.app.protocol.DictationEvent
+import com.orch.app.protocol.ModelInfo
 import java.io.File
 
 private val BottomGap = 120.dp

@@ -6,8 +6,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import uniffi.orch_protocol.SessionSummary
-import uniffi.orch_protocol.UserEvent
+import com.orch.app.protocol.SessionSummary
+import com.orch.app.protocol.UserEvent
 
 class SessionsViewModel(
     private val scope: CoroutineScope,

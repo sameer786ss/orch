@@ -321,6 +321,8 @@ if (IS_WEB) {
     }
     return refreshInFlight;
   });
+} else {
+  registerWebTokenGetter((forceRefresh = false) => commands.getAuthToken(forceRefresh));
 }
 
 // ============================================================================
@@ -731,12 +733,14 @@ export const native = {
     rows: number,
     onEvent: (evt: TerminalEvent) => void,
   ): Promise<void> {
-    if (!IS_WEB) {
+    webTerminals.get(id)?.close();
+    webTerminals.delete(id);
+    if (!IS_WEB) await commands.orchTerminalClose(id).catch(() => {});
+    if (!IS_WEB && target === "local") {
       const channel = new Channel<TerminalEvent>();
       channel.onmessage = onEvent;
-      return invoke("orch_terminal_open", { target, id, workspace, cols, rows, onEvent: channel });
+      return invoke("orch_terminal_open", { id, workspace, cols, rows, onEvent: channel });
     }
-    webTerminals.get(id)?.close();
     const { data, error } = await orchApi.POST("/cloud/terminal/ticket");
     if (error || !data) throw new Error("Failed to acquire terminal ticket");
     const wsUrl = new URL(`${toWsBase(GCP_FUNCTIONS_URL)}/cloud/terminal`);
@@ -776,23 +780,28 @@ export const native = {
   },
 
   async terminalWrite(id: string, data: string): Promise<void> {
-    if (!IS_WEB) return commands.orchTerminalWrite(id, data);
     const ws = webTerminals.get(id);
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(new TextEncoder().encode(data));
+    if (ws) {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(new TextEncoder().encode(data));
+      }
+      return;
     }
+    if (!IS_WEB) await commands.orchTerminalWrite(id, data);
   },
 
   async terminalResize(id: string, cols: number, rows: number): Promise<void> {
-    if (!IS_WEB) return commands.orchTerminalResize(id, cols, rows);
     const ws = webTerminals.get(id);
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: "resize", cols, rows }));
+    if (ws) {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: "resize", cols, rows }));
+      }
+      return;
     }
+    if (!IS_WEB) await commands.orchTerminalResize(id, cols, rows);
   },
 
   async terminalClose(id: string): Promise<void> {
-    if (!IS_WEB) return commands.orchTerminalClose(id);
     const ws = webTerminals.get(id);
     if (ws) {
       webTerminals.delete(id);
@@ -801,7 +810,9 @@ export const native = {
       } catch {
       }
       ws.close();
+      return;
     }
+    if (!IS_WEB) await commands.orchTerminalClose(id);
   },
 
   async startDictation(onEvent: (evt: DictationEvent) => void): Promise<void> {

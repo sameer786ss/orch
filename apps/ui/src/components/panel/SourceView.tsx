@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
+import { highlightSourceTokens, type TokenSpan } from "../../lib/shiki";
 import { getBasename, getExt } from "../../lib/utils";
 
 const LINE_HEIGHT = 20;
@@ -33,11 +34,6 @@ function languageFor(path: string): string {
   return EXT_LANG[ext] ?? ext;
 }
 
-interface TokenSpan {
-  content: string;
-  color?: string;
-}
-
 export const SourceView = memo(function SourceView({ path, content }: { path: string; content: string }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const plainLines = useMemo(() => content.split("\n"), [content]);
@@ -48,19 +44,9 @@ export const SourceView = memo(function SourceView({ path, content }: { path: st
     let cancelled = false;
     setTokenLines(null);
     if (!content || plainLines.length > 5000) return;
-    void import("shiki")
-      .then(({ codeToTokens }) =>
-        codeToTokens(content, {
-          lang: lang as Parameters<typeof codeToTokens>[1]["lang"],
-          theme: "github-dark",
-        }),
-      )
-      .then((res) => {
-        if (!cancelled) {
-          setTokenLines(
-            res.tokens.map((line) => line.map((tok) => ({ content: tok.content, color: tok.color }))),
-          );
-        }
+    void highlightSourceTokens(content, lang)
+      .then((lines) => {
+        if (!cancelled) setTokenLines(lines);
       })
       .catch(() => {
       });

@@ -46,8 +46,8 @@ import com.orch.app.ui.components.OrchIconBadge
 import com.orch.app.ui.components.OrchSecondaryButton
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchSuccess
-import uniffi.orch_protocol.CloudProjectDto
-import uniffi.orch_protocol.SessionSummary
+import com.orch.app.protocol.CloudProjectDto
+import com.orch.app.protocol.SessionSummary
 
 @Composable
 fun SessionsDrawer(

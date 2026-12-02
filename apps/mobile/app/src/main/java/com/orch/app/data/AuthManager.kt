@@ -24,27 +24,40 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import okhttp3.FormBody
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONObject
-import uniffi.orch_client_core.PkceChallenge
-import uniffi.orch_client_core.authBuildSigninUrl
-import uniffi.orch_client_core.authGeneratePkce
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
-import uniffi.orch_client_core.authJwtExpiry
 import com.orch.app.data.OrchHttp.await
+import com.orch.app.protocol.AuthExchangeRequest
+import com.orch.app.protocol.AuthExchangeResponse
+import com.orch.app.protocol.FirebaseRefreshResponse
+import kotlinx.serialization.Serializable
+import okhttp3.FormBody
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 private val Context.authDataStore: DataStore<Preferences> by preferencesDataStore("orch_auth")
+
+private data class PkceChallenge(
+    val codeVerifier: String,
+    val codeChallenge: String,
+    val state: String
+)
+
+@Serializable
+private data class JwtPayload(
+    val exp: Long? = null
+)
 
 data class AuthUser(
     val id: String,
@@ -104,8 +117,8 @@ class AuthManager private constructor(context: Context) {
     fun startSignIn(context: Context) {
         _error.value = null
         runCatching {
-            val pkce = authGeneratePkce()
-            val url = authBuildSigninUrl(
+            val pkce = generatePkce()
+            val url = buildSigninUrl(
                 webBase = BuildConfig.ORCH_WEB_BASE_URL,
                 platform = "android",
                 redirectUri = CALLBACK_URI,
@@ -219,25 +232,22 @@ class AuthManager private constructor(context: Context) {
         codeVerifier: String
     ): ExchangePayload {
         val url = "${gatewayBase.trimEnd('/')}/auth/exchange"
-        val jsonBody = JSONObject()
-            .put("code", code)
-            .put("codeVerifier", codeVerifier)
-            .toString()
+        val jsonBody = OrchJson
+            .encodeToString(AuthExchangeRequest(code = code, codeVerifier = codeVerifier))
             .toRequestBody("application/json; charset=utf-8".toMediaType())
         val req = Request.Builder().url(url).post(jsonBody).build()
         return OrchHttp.client.newCall(req).await().use { resp ->
             val raw = resp.body.string()
             if (!resp.isSuccessful) throw OrchHttp.parseError(resp.code, raw)
-            val root = JSONObject(raw)
-            val userObj = root.getJSONObject("user")
+            val decoded = OrchJson.decodeFromString<AuthExchangeResponse>(raw)
             ExchangePayload(
-                idToken = root.getString("idToken"),
-                refreshToken = root.getString("refreshToken"),
+                idToken = decoded.idToken,
+                refreshToken = decoded.refreshToken,
                 user = AuthUser(
-                    id = userObj.getString("id"),
-                    email = userObj.optString("email").takeIf { !userObj.isNull("email") && it.isNotBlank() },
-                    displayName = userObj.optString("displayName").takeIf { !userObj.isNull("displayName") && it.isNotBlank() },
-                    avatarUrl = userObj.optString("photoUrl").takeIf { !userObj.isNull("photoUrl") && it.isNotBlank() }
+                    id = decoded.user.id,
+                    email = decoded.user.email?.takeIf { it.isNotBlank() },
+                    displayName = decoded.user.displayName?.takeIf { it.isNotBlank() },
+                    avatarUrl = decoded.user.photoUrl?.takeIf { it.isNotBlank() }
                 )
             )
         }
@@ -253,10 +263,10 @@ class AuthManager private constructor(context: Context) {
         return OrchHttp.client.newCall(req).await().use { resp ->
             val raw = resp.body.string()
             if (!resp.isSuccessful) throw OrchHttp.parseError(resp.code, raw)
-            val root = JSONObject(raw)
+            val decoded = OrchJson.decodeFromString<FirebaseRefreshResponse>(raw)
             RefreshPayload(
-                idToken = root.getString("id_token"),
-                refreshToken = root.optString("refresh_token", "")
+                idToken = decoded.idToken,
+                refreshToken = decoded.refreshToken
             )
         }
     }
@@ -285,10 +295,49 @@ class AuthManager private constructor(context: Context) {
     }
 
     private fun isTokenFresh(token: String): Boolean {
-        val exp = authJwtExpiry(token) ?: return false
+        val exp = jwtExpirySecs(token) ?: return false
         val now = System.currentTimeMillis() / 1000L
         return exp - now > REFRESH_SKEW_SECS
     }
+
+    private fun generatePkce(): PkceChallenge {
+        val rng = SecureRandom()
+        val verifierBytes = ByteArray(32).also(rng::nextBytes)
+        val stateBytes = ByteArray(16).also(rng::nextBytes)
+        val flags = Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+        val codeVerifier = Base64.encodeToString(verifierBytes, flags)
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(codeVerifier.toByteArray(Charsets.US_ASCII))
+        return PkceChallenge(
+            codeVerifier = codeVerifier,
+            codeChallenge = Base64.encodeToString(digest, flags),
+            state = Base64.encodeToString(stateBytes, flags)
+        )
+    }
+
+    private fun buildSigninUrl(
+        webBase: String,
+        platform: String,
+        redirectUri: String,
+        codeChallenge: String,
+        state: String
+    ): String {
+        val base = webBase.trimEnd('/')
+        return "$base/signin".toHttpUrl().newBuilder()
+            .addQueryParameter("platform", platform)
+            .addQueryParameter("redirect_uri", redirectUri)
+            .addQueryParameter("code_challenge", codeChallenge)
+            .addQueryParameter("state", state)
+            .build()
+            .toString()
+    }
+
+    private fun jwtExpirySecs(token: String): Long? = runCatching {
+        val parts = token.split('.')
+        if (parts.size < 2) return null
+        val decoded = Base64.decode(parts[1], Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        OrchJson.decodeFromString<JwtPayload>(String(decoded, Charsets.UTF_8)).exp
+    }.getOrNull()
 
     private fun getOrCreateSecretKey(): SecretKey {
         val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }

@@ -15,4 +15,3 @@ cargo run --manifest-path "$ROOT/Cargo.toml" -p orch-client-core --no-default-fe
   --language kotlin \
   --out-dir "$KT_DIR"
 test -f "$KT_DIR/uniffi/orch_client_core/orch_client_core.kt"
-test -f "$KT_DIR/uniffi/orch_protocol/orch_protocol.kt"

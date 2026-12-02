@@ -9,7 +9,6 @@ use axum::{Extension, Router};
 use notify::RecursiveMode;
 use notify_debouncer_mini::{new_debouncer, DebounceEventResult, Debouncer};
 use orch_client_core::auth::PkceChallenge;
-use orch_client_core::terminal::TerminalManager;
 use orch_engine::error::{AppError, AppResult};
 use orch_engine::util::now_secs;
 use orch_runtime_local::{GatewayLlmProvider, LocalBlobStore, SqliteMemory};
@@ -47,12 +46,10 @@ pub struct AppState {
     pub data_dir: PathBuf,
     pub gateway_url: String,
     pub http: reqwest::Client,
-    pub streaming_http: reqwest::Client,
     pub local_backend: Arc<LocalOrchBackend>,
     pub local_router: Router,
     pub local_shutdown: CancellationToken,
     pub active_streams: Mutex<HashMap<String, CancellationToken>>,
-    pub terminals: TerminalManager,
     pub local_terminals: Arc<Mutex<HashMap<String, Arc<dyn TerminalSession>>>>,
     pub dictation: Mutex<Option<DictationHandle>>,
     current_user_id: ArcSwapOption<String>,
@@ -84,22 +81,16 @@ impl AppState {
             .timeout(Duration::from_secs(60))
             .build()
             .map_err(|e| AppError::Network(e.to_string()))?;
-        let streaming_http = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(15))
-            .tcp_nodelay(true)
-            .build()
-            .map_err(|e| AppError::Network(e.to_string()))?;
         let memory = SqliteMemory::open(&db_path).await?;
         let blobs = LocalBlobStore::new(blobs_dir);
         let llm = GatewayLlmProvider::new(gateway_url.clone(), token.clone());
         let local_shutdown = CancellationToken::new();
         let local_backend = LocalEnv::new_service(memory, blobs, llm, local_shutdown.clone());
         let backend_dyn: Arc<dyn OrchBackend> = local_backend.clone();
-        let local_routes = orchd::public_routes(backend_dyn.clone()).merge(
-            orchd::protected_routes(backend_dyn).layer(Extension(OrchUser {
+        let local_routes = orchd::local_routes(backend_dyn)
+            .layer(Extension(OrchUser {
                 id: "local".to_string(),
-            })),
-        );
+            }));
         let local_router = Router::new()
             .nest("/cloud", local_routes)
             .layer(DefaultBodyLimit::max(64 * 1024 * 1024));
@@ -109,12 +100,10 @@ impl AppState {
             data_dir: data_dir.to_path_buf(),
             gateway_url,
             http,
-            streaming_http,
             local_backend,
             local_router,
             local_shutdown,
             active_streams: Mutex::new(HashMap::new()),
-            terminals: TerminalManager::new(),
             local_terminals: Arc::new(Mutex::new(HashMap::new())),
             dictation: Mutex::new(None),
             current_user_id: ArcSwapOption::empty(),
