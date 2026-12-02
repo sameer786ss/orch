@@ -1,4 +1,4 @@
-import { IS_WEB } from "../../lib/platform";
+import { IS_WEB } from "../../lib/env";
 import { IS_MAC } from "../../lib/utils";
 
 export function TrafficSpacer() {

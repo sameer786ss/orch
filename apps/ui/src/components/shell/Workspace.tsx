@@ -1,7 +1,6 @@
 import { useEffect, useRef } from "react";
 import { Group, Panel, Separator, useGroupRef, type Layout } from "react-resizable-panels";
 import { useArtifactsStore } from "../../lib/artifacts";
-import { platform } from "../../lib/platform";
 import { ChatView } from "../chat/ChatView";
 import { ArtifactPanel } from "../panel/ArtifactPanel";
 import { Integrations } from "../screens/Integrations";
@@ -20,33 +19,6 @@ function sameLayout(a: Layout, b: Layout): boolean {
   return Math.abs((a.chat ?? 0) - (b.chat ?? 0)) < 0.1 && Math.abs((a.artifacts ?? 0) - (b.artifacts ?? 0)) < 0.1;
 }
 
-function useFileWrittenEvents() {
-  const fileWritten = useArtifactsStore((s) => s.fileWritten);
-  const bumpTreeVersion = useArtifactsStore((s) => s.bumpTreeVersion);
-  useEffect(() => {
-    let disposed = false;
-    const unlisteners: (() => void)[] = [];
-    void Promise.all([
-      platform.onEvent("file-written", (payload) => {
-        if (payload?.path) fileWritten(payload.path);
-      }),
-      platform.onEvent("workspace-files-changed", () => {
-        bumpTreeVersion();
-      }),
-    ]).then((fns) => {
-      if (disposed) {
-        for (const fn of fns) fn();
-      } else {
-        unlisteners.push(...fns);
-      }
-    });
-    return () => {
-      disposed = true;
-      for (const fn of unlisteners) fn();
-    };
-  }, [fileWritten, bumpTreeVersion]);
-}
-
 export function Workspace() {
   const view = useShell((s) => s.view);
   const panelOpen = useArtifactsStore((s) => s.panelOpen);
@@ -57,7 +29,6 @@ export function Workspace() {
   const groupRef = useGroupRef();
   const panelPct = useRef(DEFAULT_PANEL_PCT);
   const initialLayout = useRef(layoutFor(panelShown, maximized, DEFAULT_PANEL_PCT)).current;
-  useFileWrittenEvents();
 
   useEffect(() => {
     const group = groupRef.current;

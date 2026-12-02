@@ -41,41 +41,45 @@ jobs:
   build-frontend:
     name: Build Desktop Frontend Once
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: apps/ui
     steps:
       - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v4
 
       - uses: actions/setup-node@v6
         with:
           node-version: 22
+          cache: "pnpm"
+
+      - name: Install Linux Tauri build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
 
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.97.1"
-          targets: wasm32-unknown-unknown
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: ". -> target"
-          shared-key: ui-wasm
+          shared-key: ui-codegen
           cache-all-crates: true
 
-      - name: Install wasm-bindgen-cli
+      - name: Stamp version
+        run: node scripts/stamp-desktop-version.mjs "${{ inputs.version }}"
+
+      - name: Generate OpenAPI spec & Tauri Specta bindings from Rust
         run: |
           set -euo pipefail
-          ver="$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/"/, "", $3); print $3; exit}' ../../Cargo.lock)"
-          curl -fsSL "https://github.com/rustwasm/wasm-bindgen/releases/download/${ver}/wasm-bindgen-${ver}-x86_64-unknown-linux-musl.tar.gz" \
-            | tar -xz --strip-components=1 -C "$HOME/.cargo/bin" "wasm-bindgen-${ver}-x86_64-unknown-linux-musl/wasm-bindgen"
+          mkdir -p apps/ui/dist
+          cargo run -p orch-cloud-harness --bin export_openapi
+          cargo run -p orch --bin export_bindings
 
-      - name: Stamp version
-        run: node ../../scripts/stamp-desktop-version.mjs "${{ inputs.version }}"
-
-      - run: npm install
-      - run: npm run gen:types
-      - run: npm run build:wasm
-      - run: npm run build
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @orch/api-client gen
+      - run: pnpm --filter orch-ui typecheck
+      - run: pnpm --filter orch-ui build
 
       - uses: actions/upload-artifact@v4
         with:
@@ -101,9 +105,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - uses: pnpm/action-setup@v4
+
       - uses: actions/setup-node@v6
         with:
           node-version: 22
+          cache: "pnpm"
 
       - uses: dtolnay/rust-toolchain@master
         with:
@@ -125,14 +132,15 @@ jobs:
           name: desktop-frontend-dist
           path: apps/ui/dist
 
-      - run: npm install
+      - working-directory: .
+        run: pnpm install --frozen-lockfile
 
       - name: Build macOS (${{ matrix.target }})
         run: |
           set -euo pipefail
           printf '{"build":{"beforeBuildCommand":""}}\n' > src-tauri/tauri.ci.conf.json
           trap 'rm -f src-tauri/tauri.ci.conf.json' EXIT
-          npx tauri build --target ${{ matrix.target }} --config src-tauri/tauri.ci.conf.json -- --profile dist --locked
+          pnpm exec tauri build --target ${{ matrix.target }} --config src-tauri/tauri.ci.conf.json -- --profile dist
 
       - name: Prepare macOS Asset
         run: cp ../../target/${{ matrix.target }}/dist/bundle/dmg/*.dmg ${{ matrix.artifact }}
@@ -150,9 +158,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - uses: pnpm/action-setup@v4
+
       - uses: actions/setup-node@v6
         with:
           node-version: 22
+          cache: "pnpm"
 
       - name: Disable Windows Defender
         shell: powershell
@@ -177,14 +188,15 @@ jobs:
           name: desktop-frontend-dist
           path: apps/ui/dist
 
-      - run: npm install
+      - working-directory: .
+        run: pnpm install --frozen-lockfile
 
       - name: Build Windows Setup Executable
         shell: powershell
         run: |
           Set-Content -Path src-tauri/tauri.ci.conf.json -Value '{"build":{"beforeBuildCommand":""}}'
           try {
-            npx tauri build --config src-tauri/tauri.ci.conf.json -- --profile dist --locked
+            pnpm exec tauri build --config src-tauri/tauri.ci.conf.json -- --profile dist
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } finally {
             Remove-Item -Force -ErrorAction SilentlyContinue src-tauri/tauri.ci.conf.json

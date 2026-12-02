@@ -1,7 +1,7 @@
 import { Fragment } from "react";
 import { LuChevronRight } from "react-icons/lu";
 import { splitPathParts } from "../../lib/utils";
-import { useWorkspaceStore } from "../../lib/workspace";
+import { useWorkspaceStore } from "../../lib/workspaces";
 import { FileIcon } from "../common/FileIcon";
 
 export function Crumbs({ path }: { path: string }) {

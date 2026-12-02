@@ -5,6 +5,7 @@ import StarterKit from "@tiptap/starter-kit";
 import Placeholder from "@tiptap/extension-placeholder";
 import { getBasename } from "../../lib/utils";
 import { useChatStore } from "../../lib/store";
+import { useWorkspaceStore } from "../../lib/workspaces";
 import { Attachment } from "../common/Attachment";
 import { Button, IconButton } from "../ui/Button";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/Menu";
@@ -93,6 +94,9 @@ export function Composer({ home }: { home: boolean }) {
     },
     onSelectionUpdate: ({ editor: ed, transaction }) => {
       if (!transaction.docChanged) live.current.suggestions.checkToken(ed);
+    },
+    onFocus: () => {
+      useWorkspaceStore.getState().warmActive();
     },
   });
   editorRef.current = editor;

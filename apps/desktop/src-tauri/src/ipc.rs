@@ -1,37 +1,33 @@
-use std::future::Future;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
-use orch_client_core::error::{ClientError, ClientResult};
-use orch_client_core::http::OrchHttpClient;
+use backon::{ExponentialBuilder, Retryable};
+use bytes::Bytes;
+use eventsource_stream::Eventsource;
+use futures::StreamExt;
+use http::header::{HeaderName, HeaderValue};
+use http::Method;
 use orch_engine::error::AppError;
-use orch_protocol::events::{
-    BlobRef, SessionPageRequest, SessionPageResponse, SessionStreamEvent, UserEvent,
-};
-use orch_protocol::models::{
-    BootstrapResponse, BudgetDto, CloudChatStreamRequest, CloudDirListing, CloudFileContent,
-    CloudFileListResponse, CloudProjectDto, ConnectorDto, CreateProjectRequest,
-};
-use orch_protocol::views::{AttachmentView, SessionPatch};
+use orch_protocol::events::{SessionStreamEvent, UserEvent};
 use orchd::{OrchBackend, OrchUser};
 use parking_lot::Mutex;
 use secrecy::ExposeSecret;
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeBody, Request, Response};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, State};
+use tokio::sync::broadcast::error::RecvError;
 use tokio_util::sync::CancellationToken;
+use tower::ServiceExt;
 
 use crate::auth::{self, user_display_from_profile};
 use crate::dictation;
 use crate::state::AppState;
 use crate::types::{DictationEvent, LocalFileBytes, MacOsUpdateInfo, UserDisplay};
 
-#[derive(Clone, Serialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
-pub enum StreamChannelEvent {
-    Patch { patch: SessionPatch },
-    Error { message: String },
-}
+const MAX_LOCAL_RESPONSE_BYTES: usize = 128 * 1024 * 1024;
+const STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(65);
 
 #[derive(Clone, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -41,147 +37,16 @@ pub enum TerminalChannelEvent {
     Exit,
 }
 
+#[derive(Serialize)]
+struct FetchResponseMeta {
+    status: u16,
+    headers: HashMap<String, String>,
+}
+
 fn local_user() -> OrchUser {
     OrchUser {
         id: "local".to_string(),
     }
-}
-
-fn fmt_err(err: ClientError) -> String {
-    let msg = err.message;
-    if err.status == Some(401)
-        && !msg.contains("401")
-        && !msg.to_ascii_lowercase().contains("unauthorized")
-    {
-        format!("HTTP 401: {msg}")
-    } else {
-        msg
-    }
-}
-
-async fn cloud_token(state: &AppState) -> Result<String, String> {
-    state.ensure_fresh_token().await.map_err(|e| e.to_string())?;
-    state.require_token_str().map_err(|e| e.to_string())
-}
-
-async fn with_cloud<T, F, Fut>(state: &AppState, mut op: F) -> Result<T, String>
-where
-    F: FnMut(OrchHttpClient, String) -> Fut,
-    Fut: Future<Output = ClientResult<T>>,
-{
-    let token = cloud_token(state).await?;
-    match op(state.core.clone(), token).await {
-        Ok(val) => Ok(val),
-        Err(err) if err.status == Some(401) => {
-            state.set_token(None);
-            let fresh = cloud_token(state).await?;
-            op(state.core.clone(), fresh).await.map_err(fmt_err)
-        }
-        Err(err) => Err(fmt_err(err)),
-    }
-}
-
-fn cloud_token_fetcher(
-    app: AppHandle,
-) -> impl Fn() -> std::pin::Pin<Box<dyn Future<Output = ClientResult<String>> + Send>> + Send + Sync
-{
-    move || {
-        let app = app.clone();
-        Box::pin(async move {
-            let st = app.state::<AppState>();
-            st.ensure_fresh_token()
-                .await
-                .map_err(|e| ClientError::other(e.to_string()))?;
-            st.require_token_str()
-                .map_err(|e| ClientError::other(e.to_string()))
-        })
-    }
-}
-
-fn handle_stream_event(
-    state: &AppState,
-    epoch: u64,
-    ev: SessionStreamEvent,
-    on_event: &Channel<StreamChannelEvent>,
-) -> bool {
-    if !state.session_epoch.is_current(epoch) {
-        return false;
-    }
-    let outcome = state.session_state.lock().apply_stream_event(&ev);
-    for patch in outcome.patches {
-        let _ = on_event.send(StreamChannelEvent::Patch { patch });
-    }
-    outcome.needs_resync
-}
-
-async fn drain_local_rx<B: AsRef<[u8]>>(
-    state: &AppState,
-    epoch: u64,
-    mut rx: tokio::sync::mpsc::Receiver<B>,
-    cancel: &CancellationToken,
-    on_event: &Channel<StreamChannelEvent>,
-) -> bool {
-    loop {
-        let chunk = tokio::select! {
-            biased;
-            _ = cancel.cancelled() => return true,
-            item = rx.recv() => match item {
-                Some(b) => b,
-                None => return false,
-            },
-        };
-        let Ok(text) = std::str::from_utf8(chunk.as_ref()) else {
-            continue;
-        };
-        for line in text.lines() {
-            let Some(data) = line.strip_prefix("data:") else {
-                continue;
-            };
-            let trimmed = data.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            let Ok(parsed) = serde_json::from_str::<SessionStreamEvent>(trimmed) else {
-                continue;
-            };
-            if matches!(parsed, SessionStreamEvent::Heartbeat) {
-                continue;
-            }
-            let is_done = matches!(parsed, SessionStreamEvent::Done { .. });
-            let needs_resync = handle_stream_event(state, epoch, parsed, on_event);
-            if is_done {
-                return true;
-            }
-            if needs_resync {
-                return false;
-            }
-        }
-    }
-}
-
-async fn run_local_stream<B: AsRef<[u8]>>(
-    state: &AppState,
-    epoch: u64,
-    session_id: &str,
-    initial_rx: tokio::sync::mpsc::Receiver<B>,
-    cancel: CancellationToken,
-    on_event: &Channel<StreamChannelEvent>,
-) -> Result<(), String> {
-    if drain_local_rx(state, epoch, initial_rx, &cancel, on_event).await {
-        return Ok(());
-    }
-    while !cancel.is_cancelled() && state.session_epoch.is_current(epoch) {
-        let cursor = state.session_state.lock().last_seq;
-        let rx = state
-            .local_backend
-            .stream_session(&local_user(), session_id, cursor)
-            .await
-            .map_err(|e| e.to_string())?;
-        if drain_local_rx(state, epoch, rx, &cancel, on_event).await {
-            break;
-        }
-    }
-    Ok(())
 }
 
 fn hex_nibble(b: u8) -> Option<u8> {
@@ -234,6 +99,27 @@ fn push_utf8_chunk(pending: &mut Vec<u8>, chunk: &[u8]) -> String {
     out
 }
 
+fn pack_fetch_response(
+    status: u16,
+    headers: HashMap<String, String>,
+    body: &[u8],
+) -> Result<Response, String> {
+    let meta = serde_json::to_vec(&FetchResponseMeta { status, headers })
+        .map_err(|e| format!("failed to encode response metadata: {e}"))?;
+    let meta_len = u32::try_from(meta.len())
+        .map_err(|_| "response metadata exceeded 4GB".to_string())?;
+    let mut packed = Vec::with_capacity(4 + meta.len() + body.len());
+    packed.extend_from_slice(&meta_len.to_le_bytes());
+    packed.extend_from_slice(&meta);
+    packed.extend_from_slice(body);
+    Ok(Response::new(packed))
+}
+
+async fn cloud_token(state: &AppState) -> Result<String, String> {
+    state.ensure_fresh_token().await.map_err(|e| e.to_string())?;
+    state.require_token_str().map_err(|e| e.to_string())
+}
+
 async fn cached_display(state: &AppState) -> Option<UserDisplay> {
     let profile = auth::load_cached_user_async(state.data_dir.clone()).await?;
     state.set_authenticated_user(&profile.id);
@@ -241,6 +127,461 @@ async fn cached_display(state: &AppState) -> Option<UserDisplay> {
 }
 
 #[tauri::command]
+pub async fn orch_fetch(
+    state: State<'_, AppState>,
+    req: Request<'_>,
+) -> Result<Response, String> {
+    let header_val = |name: &str| {
+        req.headers()
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(percent_decode)
+    };
+    let target = header_val("x-orch-target").unwrap_or_else(|| "cloud".to_string());
+    let method_str = header_val("x-orch-method").unwrap_or_else(|| "GET".to_string());
+    let method = Method::from_bytes(method_str.trim().as_bytes())
+        .map_err(|e| format!("invalid HTTP method: {e}"))?;
+    let path = header_val("x-orch-path").ok_or_else(|| "missing x-orch-path".to_string())?;
+    if !path.starts_with('/') {
+        return Err("x-orch-path must begin with '/'".to_string());
+    }
+
+    let forwarded_headers: HashMap<String, String> = match header_val("x-orch-headers") {
+        Some(raw) if !raw.trim().is_empty() => {
+            serde_json::from_str(&raw).map_err(|e| format!("invalid x-orch-headers JSON: {e}"))?
+        }
+        _ => HashMap::new(),
+    };
+
+    let body_bytes: Bytes = match req.body() {
+        InvokeBody::Raw(b) => Bytes::copy_from_slice(b),
+        InvokeBody::Json(v) if v.is_null() => Bytes::new(),
+        InvokeBody::Json(v) => Bytes::from(
+            serde_json::to_vec(v).map_err(|e| format!("invalid JSON request body: {e}"))?,
+        ),
+    };
+
+    if target == "local" {
+        let _ = state.ensure_fresh_token().await;
+        let local_path = if path.starts_with("/cloud/") || path == "/cloud" {
+            path
+        } else {
+            format!("/cloud{path}")
+        };
+        let mut builder = axum::http::Request::builder()
+            .method(method.clone())
+            .uri(&local_path);
+        for (k, v) in &forwarded_headers {
+            let lower = k.to_ascii_lowercase();
+            if matches!(lower.as_str(), "host" | "content-length" | "authorization") {
+                continue;
+            }
+            if let (Ok(name), Ok(val)) = (
+                HeaderName::from_bytes(lower.as_bytes()),
+                HeaderValue::from_str(v),
+            ) {
+                builder = builder.header(name, val);
+            }
+        }
+        let axum_req = builder
+            .body(axum::body::Body::from(body_bytes))
+            .map_err(|e| format!("failed to build local request: {e}"))?;
+        let resp = state
+            .local_router
+            .clone()
+            .oneshot(axum_req)
+            .await
+            .map_err(|err| format!("local router error: {err}"))?;
+        let status = resp.status().as_u16();
+        let mut resp_headers = HashMap::new();
+        for (k, v) in resp.headers() {
+            if let Ok(val_str) = v.to_str() {
+                resp_headers.insert(k.as_str().to_string(), val_str.to_string());
+            }
+        }
+        let out_bytes = axum::body::to_bytes(resp.into_body(), MAX_LOCAL_RESPONSE_BYTES)
+            .await
+            .map_err(|e| format!("failed to read local response body: {e}"))?;
+        return pack_fetch_response(status, resp_headers, &out_bytes);
+    }
+
+    let url = format!("{}{}", state.gateway_url, path);
+    let mut token = cloud_token(&state).await?;
+    for attempt in 0..2 {
+        let mut builder = state.http.request(method.clone(), &url).bearer_auth(&token);
+        for (k, v) in &forwarded_headers {
+            let lower = k.to_ascii_lowercase();
+            if matches!(lower.as_str(), "host" | "content-length" | "authorization") {
+                continue;
+            }
+            builder = builder.header(k.as_str(), v.as_str());
+        }
+        if !body_bytes.is_empty() && !matches!(method, Method::GET | Method::HEAD) {
+            builder = builder.body(body_bytes.clone());
+        }
+        let resp = builder
+            .send()
+            .await
+            .map_err(|e| format!("cloud request failed: {e}"))?;
+        if resp.status() == reqwest::StatusCode::UNAUTHORIZED && attempt == 0 {
+            state.set_token(None);
+            token = cloud_token(&state).await?;
+            continue;
+        }
+        let status = resp.status().as_u16();
+        let mut resp_headers = HashMap::new();
+        for (k, v) in resp.headers() {
+            if let Ok(val_str) = v.to_str() {
+                resp_headers.insert(k.as_str().to_string(), val_str.to_string());
+            }
+        }
+        let out_bytes = resp
+            .bytes()
+            .await
+            .map_err(|e| format!("failed to read cloud response body: {e}"))?;
+        return pack_fetch_response(status, resp_headers, &out_bytes);
+    }
+
+    Err("Cloud request failed after auth refresh".to_string())
+}
+
+fn parse_local_session_stream_path(path: &str) -> Option<(String, i64)> {
+    let (route_path, query_str) = path.split_once('?').unwrap_or((path, ""));
+    let stripped = route_path
+        .strip_prefix("/cloud/sessions/")
+        .or_else(|| route_path.strip_prefix("/sessions/"))?;
+    let session_id = stripped.strip_suffix("/stream")?.trim().to_string();
+    if session_id.is_empty() {
+        return None;
+    }
+    let query_seq = query_str
+        .split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .find(|(k, _)| *k == "afterSeq" || *k == "after_seq")
+        .and_then(|(_, v)| v.parse::<i64>().ok())
+        .unwrap_or(0);
+    Some((session_id, query_seq.max(0)))
+}
+
+fn emit_stream_event(
+    channel: &Channel<serde_json::Value>,
+    event: &str,
+    id: Option<String>,
+    data: serde_json::Value,
+) -> bool {
+    channel
+        .send(serde_json::json!({
+            "kind": "event",
+            "event": event,
+            "id": id,
+            "data": data,
+        }))
+        .is_ok()
+}
+
+fn emit_stream_error(channel: &Channel<serde_json::Value>, message: String, fatal: bool) {
+    let _ = channel.send(serde_json::json!({
+        "kind": "error",
+        "message": message,
+        "fatal": fatal,
+    }));
+}
+
+fn emit_stream_closed(channel: &Channel<serde_json::Value>) {
+    let _ = channel.send(serde_json::json!({ "kind": "closed" }));
+}
+
+#[tauri::command]
+pub async fn orch_stream(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    target: String,
+    path: String,
+    stream_key: String,
+    after_seq: Option<i64>,
+    on_event: Channel<serde_json::Value>,
+) -> Result<(), String> {
+    let cancel = CancellationToken::new();
+    if let Some(prev) = state.active_streams.lock().insert(stream_key.clone(), cancel.clone()) {
+        prev.cancel();
+    }
+
+    if target == "local" {
+        let is_user_events = path == "/cloud/events" || path == "/events";
+        if is_user_events {
+            let hub = state.local_backend.user_events().clone();
+            let mut rx = hub.subscribe("local");
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    tokio::select! {
+                        biased;
+                        _ = cancel.cancelled() => break,
+                        msg = rx.recv() => match msg {
+                            Ok(event) => {
+                                if matches!(event, UserEvent::Heartbeat) {
+                                    continue;
+                                }
+                                let seq = event.seq().map(|s| s.to_string());
+                                let name = event.event_name();
+                                if let Ok(data) = serde_json::to_value(&event) {
+                                    if !emit_stream_event(&on_event, name, seq, data) {
+                                        break;
+                                    }
+                                }
+                            }
+                            Err(RecvError::Lagged(_)) => {
+                                let resync = UserEvent::ResyncRequired {
+                                    seq: hub.next_seq(),
+                                    reason: "event stream lagged".to_string(),
+                                };
+                                if let Ok(data) = serde_json::to_value(&resync) {
+                                    let _ = emit_stream_event(
+                                        &on_event,
+                                        resync.event_name(),
+                                        resync.seq().map(|s| s.to_string()),
+                                        data,
+                                    );
+                                }
+                            }
+                            Err(RecvError::Closed) => break,
+                        }
+                    }
+                }
+                hub.cleanup_if_empty("local");
+                emit_stream_closed(&on_event);
+            });
+            return Ok(());
+        }
+
+        let Some((session_id, query_seq)) = parse_local_session_stream_path(&path) else {
+            return Err(format!("Unsupported local stream path: {path}"));
+        };
+        let initial_cursor = after_seq.unwrap_or(query_seq).max(0);
+        let backend = state.local_backend.clone();
+        tauri::async_runtime::spawn(async move {
+            let mut cursor = initial_cursor;
+            loop {
+                if cancel.is_cancelled() {
+                    break;
+                }
+                let mut rx = match backend.stream_session(&local_user(), &session_id, cursor).await {
+                    Ok(rx) => rx,
+                    Err(err) => {
+                        emit_stream_error(&on_event, err.to_string(), true);
+                        break;
+                    }
+                };
+                let mut terminal_done = false;
+                loop {
+                    tokio::select! {
+                        biased;
+                        _ = cancel.cancelled() => {
+                            terminal_done = true;
+                            break;
+                        }
+                        item = rx.recv() => match item {
+                            Some(ev) => {
+                                if matches!(ev, SessionStreamEvent::Heartbeat) {
+                                    continue;
+                                }
+                                if let Some(seq) = ev.seq() {
+                                    cursor = cursor.max(seq);
+                                }
+                                let is_done = matches!(ev, SessionStreamEvent::Done { .. });
+                                let name = ev.event_name();
+                                let id = ev.seq().map(|s| s.to_string());
+                                if let Ok(data) = serde_json::to_value(&ev) {
+                                    if !emit_stream_event(&on_event, name, id, data) {
+                                        terminal_done = true;
+                                        break;
+                                    }
+                                }
+                                if is_done {
+                                    terminal_done = true;
+                                    break;
+                                }
+                            }
+                            None => break,
+                        }
+                    }
+                }
+                if terminal_done {
+                    break;
+                }
+            }
+            emit_stream_closed(&on_event);
+        });
+        return Ok(());
+    }
+
+    let gateway_url = state.gateway_url.clone();
+    let http = state.streaming_http.clone();
+    let initial_cursor = after_seq.unwrap_or(0).max(0);
+    let is_session_stream = path.contains("/sessions/") && path.contains("/stream");
+
+    tauri::async_runtime::spawn(async move {
+        use tauri::Manager;
+        let mut cursor = initial_cursor;
+        let mut attempts: u32 = 0;
+
+        while !cancel.is_cancelled() {
+            let st = app.state::<AppState>();
+            if let Err(err) = st.ensure_fresh_token().await {
+                if err.is_fatal_auth() {
+                    emit_stream_error(&on_event, err.to_string(), true);
+                    break;
+                }
+                attempts = attempts.saturating_add(1);
+                if is_session_stream && attempts > 6 {
+                    emit_stream_error(&on_event, err.to_string(), true);
+                    break;
+                }
+                tokio::select! {
+                    _ = cancel.cancelled() => break,
+                    _ = tokio::time::sleep(Duration::from_millis(500 * attempts.min(8) as u64)) => continue,
+                }
+            }
+            let Ok(tok) = st.require_token_str() else {
+                break;
+            };
+
+            let url = format!("{gateway_url}{path}");
+            let connect = || async {
+                let mut req = http
+                    .get(&url)
+                    .bearer_auth(&tok)
+                    .header("accept", "text/event-stream");
+                if cursor > 0 {
+                    req = req.header("last-event-id", cursor.to_string());
+                }
+                req.send().await
+            };
+
+            let resp = match connect
+                .retry(
+                    ExponentialBuilder::default()
+                        .with_min_delay(Duration::from_millis(250))
+                        .with_max_delay(Duration::from_secs(4))
+                        .with_max_times(3),
+                )
+                .when(|_| !cancel.is_cancelled())
+                .await
+            {
+                Ok(r) => r,
+                Err(err) => {
+                    attempts = attempts.saturating_add(1);
+                    if is_session_stream && attempts > 6 {
+                        emit_stream_error(&on_event, format!("stream connection failed: {err}"), true);
+                        break;
+                    }
+                    tokio::select! {
+                        _ = cancel.cancelled() => break,
+                        _ = tokio::time::sleep(Duration::from_millis(400 * attempts.min(8) as u64)) => continue,
+                    }
+                }
+            };
+
+            let status = resp.status();
+            if status == reqwest::StatusCode::UNAUTHORIZED {
+                st.set_token(None);
+                attempts = attempts.saturating_add(1);
+                if attempts > 3 {
+                    emit_stream_error(&on_event, "HTTP 401: Unauthorized".to_string(), true);
+                    break;
+                }
+                continue;
+            }
+            if !status.is_success() {
+                let body = resp.text().await.unwrap_or_default();
+                let msg = if body.is_empty() {
+                    format!("HTTP {status}")
+                } else {
+                    format!("HTTP {status}: {body}")
+                };
+                emit_stream_error(&on_event, msg, status.is_client_error());
+                if status.is_client_error() {
+                    break;
+                }
+                attempts = attempts.saturating_add(1);
+                if is_session_stream && attempts > 6 {
+                    break;
+                }
+                tokio::select! {
+                    _ = cancel.cancelled() => break,
+                    _ = tokio::time::sleep(Duration::from_secs(1)) => continue,
+                }
+            }
+
+            attempts = 0;
+            let mut stream = resp.bytes_stream().eventsource();
+            let mut finished = false;
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => {
+                        finished = true;
+                        break;
+                    }
+                    _ = tokio::time::sleep(STREAM_IDLE_TIMEOUT) => {
+                        break;
+                    }
+                    item = stream.next() => match item {
+                        Some(Ok(sse)) => {
+                            let trimmed = sse.data.trim();
+                            if trimmed.is_empty() || sse.event == "heartbeat" {
+                                continue;
+                            }
+                            if let Ok(id_num) = sse.id.trim().parse::<i64>() {
+                                cursor = cursor.max(id_num);
+                            }
+                            let Ok(data) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+                                continue;
+                            };
+                            if data.get("type").and_then(|v| v.as_str()) == Some("heartbeat") {
+                                continue;
+                            }
+                            if let Some(seq_num) = data.get("seq").and_then(|v| v.as_i64()) {
+                                cursor = cursor.max(seq_num);
+                            }
+                            let is_done = data.get("type").and_then(|v| v.as_str()) == Some("done");
+                            if !emit_stream_event(
+                                &on_event,
+                                &sse.event,
+                                (!sse.id.is_empty()).then_some(sse.id),
+                                data,
+                            ) {
+                                finished = true;
+                                break;
+                            }
+                            if is_done {
+                                finished = true;
+                                break;
+                            }
+                        }
+                        Some(Err(_)) | None => break,
+                    }
+                }
+            }
+            if finished {
+                break;
+            }
+        }
+        emit_stream_closed(&on_event);
+    });
+
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn orch_stream_stop(state: State<'_, AppState>, stream_key: String) {
+    if let Some(cancel) = state.active_streams.lock().remove(&stream_key) {
+        cancel.cancel();
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn get_auth_user(state: State<'_, AppState>) -> Result<Option<UserDisplay>, String> {
     if let Some(token) = state.access_token() {
         match auth::get_user(token.expose_secret()).await {
@@ -285,6 +626,7 @@ pub async fn get_auth_user(state: State<'_, AppState>) -> Result<Option<UserDisp
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn get_auth_token(
     state: State<'_, AppState>,
     force_refresh: Option<bool>,
@@ -297,6 +639,7 @@ pub async fn get_auth_token(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn get_oauth_url(state: State<'_, AppState>) -> Result<String, String> {
     let (auth_uri, pkce) = auth::start_pkce_signin().map_err(|e| e.to_string())?;
     state.mark_sign_in_started(pkce);
@@ -304,12 +647,14 @@ pub async fn get_oauth_url(state: State<'_, AppState>) -> Result<String, String>
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn sign_out_auth(state: State<'_, AppState>) -> Result<(), String> {
     state.sign_out().await;
     Ok(())
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn resolve_local_dir(state: State<'_, AppState>, path: String) -> Result<String, String> {
     let trimmed = path.trim();
     if trimmed.is_empty() || trimmed == "local://scratch" || trimmed == "scratch" {
@@ -329,6 +674,7 @@ pub async fn resolve_local_dir(state: State<'_, AppState>, path: String) -> Resu
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn create_local_workspace(
     state: State<'_, AppState>,
     parent_dir: String,
@@ -384,6 +730,7 @@ pub async fn create_local_workspace(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn read_local_file_bytes(path: String) -> Result<LocalFileBytes, String> {
     const MAX_LOCAL_FILE_BYTES: u64 = 30 * 1024 * 1024;
     let target = PathBuf::from(path.trim());
@@ -412,9 +759,14 @@ pub async fn start_dictation(
     on_event: Channel<DictationEvent>,
 ) -> Result<(), String> {
     state.ensure_fresh_token().await.map_err(|e| e.to_string())?;
-    let handle = dictation::start(state.core.clone(), state.token.clone(), on_event)
-        .await
-        .map_err(|e| e.to_string())?;
+    let handle = dictation::start(
+        state.http.clone(),
+        state.gateway_url.clone(),
+        state.token.clone(),
+        on_event,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
     if let Some(prev) = state.dictation.lock().replace(handle) {
         prev.cancel();
     }
@@ -422,6 +774,7 @@ pub async fn start_dictation(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn stop_dictation(state: State<'_, AppState>) -> Result<(), String> {
     if let Some(handle) = state.dictation.lock().take() {
         handle.stop();
@@ -430,6 +783,7 @@ pub async fn stop_dictation(state: State<'_, AppState>) -> Result<(), String> {
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn report_error(message: String, kind: Option<String>) {
     let label = kind.as_deref().unwrap_or("FrontendError");
     tracing::error!(kind = label, "frontend error: {message}");
@@ -447,6 +801,7 @@ fn parse_version_tuple(raw: &str) -> Option<(u64, u64, u64)> {
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn check_macos_update(app: AppHandle) -> Result<Option<MacOsUpdateInfo>, String> {
     const MANIFEST_URL: &str =
         "https://github.com/sameer786ss/orch/releases/latest/download/code-latest.json";
@@ -455,7 +810,7 @@ pub async fn check_macos_update(app: AppHandle) -> Result<Option<MacOsUpdateInfo
         return Ok(None);
     };
     let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(15))
+        .timeout(Duration::from_secs(15))
         .user_agent(format!("Orch-Desktop/{current}"))
         .build()
         .map_err(|e| e.to_string())?;
@@ -513,660 +868,6 @@ pub async fn check_macos_update(app: AppHandle) -> Result<Option<MacOsUpdateInfo
 }
 
 #[tauri::command]
-pub async fn orch_bootstrap(state: State<'_, AppState>) -> Result<BootstrapResponse, String> {
-    with_cloud(&state, |http, tok| async move { http.bootstrap(&tok).await }).await
-}
-
-#[tauri::command]
-pub async fn orch_budget(state: State<'_, AppState>) -> Result<BudgetDto, String> {
-    with_cloud(&state, |http, tok| async move { http.budget(&tok).await }).await
-}
-
-#[tauri::command]
-pub async fn orch_connectors_list(state: State<'_, AppState>) -> Result<Vec<ConnectorDto>, String> {
-    with_cloud(&state, |http, tok| async move { http.connectors_list(&tok).await }).await
-}
-
-#[tauri::command]
-pub async fn orch_connector_connect(
-    state: State<'_, AppState>,
-    toolkit: String,
-    platform: String,
-) -> Result<String, String> {
-    with_cloud(&state, |http, tok| {
-        let tk = toolkit.clone();
-        let pf = platform.clone();
-        async move { http.composio_connect(&tok, &tk, &pf).await }
-    })
-    .await
-}
-
-#[tauri::command]
-pub async fn orch_connector_disconnect(
-    state: State<'_, AppState>,
-    toolkit: String,
-) -> Result<(), String> {
-    with_cloud(&state, |http, tok| {
-        let tk = toolkit.clone();
-        async move { http.connector_disconnect(&tok, &tk).await }
-    })
-    .await
-}
-
-#[tauri::command]
-pub async fn orch_projects_list(
-    state: State<'_, AppState>,
-    target: String,
-) -> Result<Vec<CloudProjectDto>, String> {
-    if target == "local" {
-        state
-            .local_backend
-            .list_projects(&local_user())
-            .await
-            .map_err(|e| e.to_string())
-    } else {
-        with_cloud(&state, |http, tok| async move {
-            http.cloud_projects(&tok).await
-        })
-        .await
-    }
-}
-
-#[tauri::command]
-pub async fn orch_project_create(
-    state: State<'_, AppState>,
-    target: String,
-    name: String,
-    path: Option<String>,
-    repo_url: Option<String>,
-) -> Result<CloudProjectDto, String> {
-    if target == "local" {
-        state
-            .local_backend
-            .create_project(&local_user(), CreateProjectRequest { name, path, repo_url })
-            .await
-            .map_err(|e| e.to_string())
-    } else {
-        with_cloud(&state, |http, tok| {
-            let n = name.clone();
-            let p = path.clone();
-            let r = repo_url.clone();
-            async move { http.create_cloud_project(&tok, &n, p, r).await }
-        })
-        .await
-    }
-}
-
-#[tauri::command]
-pub async fn orch_project_delete(
-    state: State<'_, AppState>,
-    target: String,
-    project_id: String,
-) -> Result<(), String> {
-    if target == "local" {
-        state
-            .local_backend
-            .delete_project(&local_user(), &project_id)
-            .await
-            .map_err(|e| e.to_string())
-    } else {
-        with_cloud(&state, |http, tok| {
-            let pid = project_id.clone();
-            async move { http.delete_cloud_project(&tok, &pid).await }
-        })
-        .await
-    }
-}
-
-#[tauri::command]
-pub async fn orch_sessions_list(
-    state: State<'_, AppState>,
-    target: String,
-    workspace: Option<String>,
-    limit: Option<u32>,
-    cursor: Option<String>,
-) -> Result<SessionPageResponse, String> {
-    let req = SessionPageRequest {
-        workspace,
-        limit: limit.map(|v| v as usize),
-        cursor,
-    };
-    if target == "local" {
-        state
-            .local_backend
-            .list_sessions(&local_user(), req)
-            .await
-            .map_err(|e| e.to_string())
-    } else {
-        with_cloud(&state, |http, tok| {
-            let r = req.clone();
-            async move { http.cloud_sessions(&tok, &r).await }
-        })
-        .await
-    }
-}
-
-#[tauri::command]
-pub async fn orch_session_delete(
-    state: State<'_, AppState>,
-    target: String,
-    session_id: String,
-) -> Result<(), String> {
-    if target == "local" {
-        state
-            .local_backend
-            .delete_session(&local_user(), &session_id)
-            .await
-            .map_err(|e| e.to_string())
-    } else {
-        with_cloud(&state, |http, tok| {
-            let sid = session_id.clone();
-            async move { http.delete_cloud_session(&tok, &sid).await }
-        })
-        .await
-    }
-}
-
-#[tauri::command]
-pub fn orch_session_reset(state: State<'_, AppState>) -> SessionPatch {
-    state.session_epoch.next();
-    if let Some(cancel) = state.stream_cancel.lock().take() {
-        cancel.cancel();
-    }
-    state.session_state.lock().reset()
-}
-
-#[tauri::command]
-pub async fn orch_session_load(
-    state: State<'_, AppState>,
-    target: String,
-    session_id: String,
-    limit: u32,
-) -> Result<SessionPatch, String> {
-    let epoch = state.session_epoch.next();
-    if let Some(cancel) = state.stream_cancel.lock().take() {
-        cancel.cancel();
-    }
-    let page = if target == "local" {
-        state
-            .local_backend
-            .session_history(&local_user(), &session_id, limit as usize, None)
-            .await
-            .map_err(|e| e.to_string())?
-    } else {
-        with_cloud(&state, |http, tok| {
-            let sid = session_id.clone();
-            async move { http.cloud_session_history(&tok, &sid, limit as usize, None).await }
-        })
-        .await?
-    };
-    let mut st = state.session_state.lock();
-    if !state.session_epoch.is_current(epoch) {
-        return Ok(st.reset_patch());
-    }
-    Ok(st.load_page(session_id, page.records, page.has_more, page.earliest_seq))
-}
-
-#[tauri::command]
-pub async fn orch_session_load_earlier(
-    state: State<'_, AppState>,
-    target: String,
-    session_id: String,
-    limit: u32,
-) -> Result<SessionPatch, String> {
-    let epoch = state.session_epoch.current();
-    let Some(before) = state.session_state.lock().earliest_seq else {
-        return Ok(SessionPatch::HistoryPrepended {
-            messages: Vec::new(),
-            has_more: false,
-            earliest_seq: None,
-        });
-    };
-    let page = if target == "local" {
-        state
-            .local_backend
-            .session_history(&local_user(), &session_id, limit as usize, Some(before))
-            .await
-            .map_err(|e| e.to_string())?
-    } else {
-        with_cloud(&state, |http, tok| {
-            let sid = session_id.clone();
-            async move {
-                http.cloud_session_history(&tok, &sid, limit as usize, Some(before))
-                    .await
-            }
-        })
-        .await?
-    };
-    let mut st = state.session_state.lock();
-    if !state.session_epoch.is_current(epoch) {
-        return Ok(SessionPatch::HistoryPrepended {
-            messages: Vec::new(),
-            has_more: st.has_more,
-            earliest_seq: st.earliest_seq,
-        });
-    }
-    Ok(st.prepend_page(page.records, page.has_more, page.earliest_seq))
-}
-
-#[tauri::command]
-pub fn orch_begin_optimistic_turn(
-    state: State<'_, AppState>,
-    run_id: String,
-    text: String,
-    attachments: Vec<AttachmentView>,
-) -> Vec<SessionPatch> {
-    state
-        .session_state
-        .lock()
-        .begin_optimistic_turn(run_id, &text, attachments)
-}
-
-#[tauri::command]
-pub fn orch_set_tail_error(state: State<'_, AppState>, message: String) -> SessionPatch {
-    state.session_state.lock().set_tail_error(message)
-}
-
-#[tauri::command]
-pub fn orch_stop_session_stream(state: State<'_, AppState>) {
-    if let Some(cancel) = state.stream_cancel.lock().take() {
-        cancel.cancel();
-    }
-}
-
-#[tauri::command]
-pub async fn orch_chat_cancel(
-    state: State<'_, AppState>,
-    target: String,
-    session_id: String,
-) -> Result<(), String> {
-    if target == "local" {
-        state
-            .local_backend
-            .cancel_chat(&local_user(), &session_id)
-            .await
-            .map_err(|e| e.to_string())
-    } else {
-        with_cloud(&state, |http, tok| {
-            let sid = session_id.clone();
-            async move { http.cancel_cloud_chat(&tok, &sid).await }
-        })
-        .await
-    }
-}
-
-#[tauri::command]
-pub async fn orch_chat_send(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    target: String,
-    request: CloudChatStreamRequest,
-    on_event: Channel<StreamChannelEvent>,
-) -> Result<(), String> {
-    let epoch = state.session_epoch.current();
-    let cancel = CancellationToken::new();
-    if let Some(prev) = state.stream_cancel.lock().replace(cancel.clone()) {
-        prev.cancel();
-    }
-    if target == "local" {
-        let _ = state.ensure_fresh_token().await;
-        let sid = request.session_id.clone();
-        let outcome = match state.local_backend.start_chat(&local_user(), request).await {
-            Ok(rx) => run_local_stream(&state, epoch, &sid, rx, cancel, &on_event).await,
-            Err(err) => Err(err.to_string()),
-        };
-        if let Err(msg) = outcome {
-            if state.session_epoch.is_current(epoch) {
-                let _ = on_event.send(StreamChannelEvent::Error {
-                    message: msg.clone(),
-                });
-            }
-            return Err(msg);
-        }
-        return Ok(());
-    }
-    let after_seq = state.session_state.lock().last_seq;
-    let http = state.core.clone();
-    let get_token = cloud_token_fetcher(app);
-    let mut outcome = http
-        .start_cloud_chat(&get_token, &request, after_seq, cancel.clone(), |ev| {
-            handle_stream_event(&state, epoch, ev, &on_event)
-        })
-        .await;
-    if matches!(&outcome, Err(err) if err.status == Some(401))
-        && state.session_epoch.is_current(epoch)
-        && !cancel.is_cancelled()
-    {
-        state.set_token(None);
-        outcome = http
-            .start_cloud_chat(&get_token, &request, after_seq, cancel, |ev| {
-                handle_stream_event(&state, epoch, ev, &on_event)
-            })
-            .await;
-    }
-    if let Err(err) = outcome {
-        if err.status == Some(401) {
-            state.set_token(None);
-        }
-        let msg = fmt_err(err);
-        if state.session_epoch.is_current(epoch) {
-            let _ = on_event.send(StreamChannelEvent::Error {
-                message: msg.clone(),
-            });
-        }
-        return Err(msg);
-    }
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn orch_chat_follow(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    target: String,
-    session_id: String,
-    on_event: Channel<StreamChannelEvent>,
-) -> Result<(), String> {
-    let epoch = state.session_epoch.current();
-    let cancel = CancellationToken::new();
-    if let Some(prev) = state.stream_cancel.lock().replace(cancel.clone()) {
-        prev.cancel();
-    }
-    let after_seq = state.session_state.lock().last_seq;
-    if target == "local" {
-        let outcome = match state
-            .local_backend
-            .stream_session(&local_user(), &session_id, after_seq)
-            .await
-        {
-            Ok(rx) => run_local_stream(&state, epoch, &session_id, rx, cancel, &on_event).await,
-            Err(err) => Err(err.to_string()),
-        };
-        if let Err(msg) = outcome {
-            if state.session_epoch.is_current(epoch) {
-                let _ = on_event.send(StreamChannelEvent::Error {
-                    message: msg.clone(),
-                });
-            }
-            return Err(msg);
-        }
-        return Ok(());
-    }
-    let http = state.core.clone();
-    let get_token = cloud_token_fetcher(app);
-    let mut outcome = http
-        .follow_cloud_session(&get_token, &session_id, after_seq, cancel.clone(), |ev| {
-            handle_stream_event(&state, epoch, ev, &on_event)
-        })
-        .await;
-    if matches!(&outcome, Err(err) if err.status == Some(401))
-        && state.session_epoch.is_current(epoch)
-        && !cancel.is_cancelled()
-    {
-        state.set_token(None);
-        outcome = http
-            .follow_cloud_session(&get_token, &session_id, after_seq, cancel, |ev| {
-                handle_stream_event(&state, epoch, ev, &on_event)
-            })
-            .await;
-    }
-    if let Err(err) = outcome {
-        if err.status == Some(401) {
-            state.set_token(None);
-        }
-        let msg = fmt_err(err);
-        if state.session_epoch.is_current(epoch) {
-            let _ = on_event.send(StreamChannelEvent::Error {
-                message: msg.clone(),
-            });
-        }
-        return Err(msg);
-    }
-    Ok(())
-}
-
-#[tauri::command]
-pub fn orch_user_events_start(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    target: String,
-    on_event: Channel<UserEvent>,
-) {
-    orch_user_events_stop(state.clone(), target.clone());
-    let cancel = CancellationToken::new();
-    if target == "local" {
-        *state.local_events_cancel.lock() = Some(cancel.clone());
-        let hub = state.local_backend.user_events().clone();
-        let mut rx = hub.subscribe("local");
-        tauri::async_runtime::spawn(async move {
-            loop {
-                tokio::select! {
-                    biased;
-                    _ = cancel.cancelled() => break,
-                    msg = rx.recv() => match msg {
-                        Ok(event) => {
-                            if !matches!(event, UserEvent::Heartbeat) {
-                                let _ = on_event.send(event);
-                            }
-                        }
-                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                            let _ = on_event.send(UserEvent::ResyncRequired {
-                                seq: hub.next_seq(),
-                                reason: "event stream lagged".to_string(),
-                            });
-                        }
-                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                    }
-                }
-            }
-            hub.cleanup_if_empty("local");
-        });
-        return;
-    }
-    *state.cloud_events_cancel.lock() = Some(cancel.clone());
-    let http = state.core.clone();
-    let get_token = cloud_token_fetcher(app);
-    tauri::async_runtime::spawn(async move {
-        http.run_user_events_loop(get_token, cancel, move |event| {
-            if !matches!(event, UserEvent::Heartbeat) {
-                let _ = on_event.send(event);
-            }
-        })
-        .await;
-    });
-}
-
-#[tauri::command]
-pub fn orch_user_events_stop(state: State<'_, AppState>, target: String) {
-    let slot = if target == "local" {
-        &state.local_events_cancel
-    } else {
-        &state.cloud_events_cancel
-    };
-    if let Some(cancel) = slot.lock().take() {
-        cancel.cancel();
-    }
-}
-
-#[tauri::command]
-pub async fn orch_files_list(
-    state: State<'_, AppState>,
-    target: String,
-    workspace: String,
-    query: String,
-    limit: u32,
-) -> Result<CloudFileListResponse, String> {
-    if target == "local" {
-        state
-            .local_backend
-            .list_files(&local_user(), &workspace, Some(&query), limit as usize)
-            .await
-            .map_err(|e| e.to_string())
-    } else {
-        with_cloud(&state, |http, tok| {
-            let ws = workspace.clone();
-            let q = query.clone();
-            async move { http.cloud_files_list(&tok, &ws, &q, limit as usize).await }
-        })
-        .await
-    }
-}
-
-#[tauri::command]
-pub async fn orch_files_tree(
-    state: State<'_, AppState>,
-    target: String,
-    workspace: String,
-    path: String,
-) -> Result<CloudDirListing, String> {
-    if target == "local" {
-        state
-            .local_backend
-            .list_tree(
-                &local_user(),
-                &workspace,
-                (!path.is_empty()).then_some(path.as_str()),
-            )
-            .await
-            .map_err(|e| e.to_string())
-    } else {
-        with_cloud(&state, |http, tok| {
-            let ws = workspace.clone();
-            let p = path.clone();
-            async move { http.cloud_files_tree(&tok, &ws, &p).await }
-        })
-        .await
-    }
-}
-
-#[tauri::command]
-pub async fn orch_file_read_text(
-    state: State<'_, AppState>,
-    target: String,
-    workspace: String,
-    path: String,
-) -> Result<CloudFileContent, String> {
-    if target == "local" {
-        state
-            .local_backend
-            .read_text(&local_user(), &workspace, &path)
-            .await
-            .map_err(|e| e.to_string())
-    } else {
-        with_cloud(&state, |http, tok| {
-            let ws = workspace.clone();
-            let p = path.clone();
-            async move { http.cloud_file_text(&tok, &ws, &p).await }
-        })
-        .await
-    }
-}
-
-#[tauri::command]
-pub async fn orch_file_read_binary(
-    state: State<'_, AppState>,
-    target: String,
-    workspace: String,
-    path: String,
-) -> Result<Response, String> {
-    let bytes = if target == "local" {
-        let trimmed = workspace.trim();
-        let dir = PathBuf::from(trimmed);
-        if !dir.is_dir() {
-            return Err(format!("Workspace directory not found: {trimmed}"));
-        }
-        orch_runtime_local::read_binary_preview(&dir, &path)
-            .await
-            .map(|(b, _)| b)
-            .map_err(|e| e.to_string())?
-    } else {
-        with_cloud(&state, |http, tok| {
-            let ws = workspace.clone();
-            let p = path.clone();
-            async move { http.cloud_file_binary(&tok, &ws, &p).await }
-        })
-        .await?
-    };
-    Ok(Response::new(bytes))
-}
-
-#[tauri::command]
-pub async fn orch_blob_upload(
-    state: State<'_, AppState>,
-    req: Request<'_>,
-) -> Result<BlobRef, String> {
-    let header_val = |name: &str| {
-        req.headers()
-            .get(name)
-            .and_then(|v| v.to_str().ok())
-            .map(percent_decode)
-    };
-    let target = header_val("x-orch-target").unwrap_or_else(|| "cloud".to_string());
-    let mime_type =
-        header_val("x-orch-mime").unwrap_or_else(|| "application/octet-stream".to_string());
-    let name = header_val("x-orch-name").unwrap_or_else(|| "file".to_string());
-    let bytes = match req.body() {
-        InvokeBody::Raw(b) => b.clone(),
-        InvokeBody::Json(v) => v
-            .get("bytes")
-            .and_then(|b| serde_json::from_value::<Vec<u8>>(b.clone()).ok())
-            .ok_or_else(|| "Invalid upload payload".to_string())?,
-    };
-    if target == "local" {
-        let clean_name = name.trim();
-        let final_name = if clean_name.is_empty() {
-            "attachment.bin"
-        } else {
-            clean_name
-        };
-        let clean_mime = mime_type.split(';').next().unwrap_or(&mime_type).trim();
-        let final_mime = if clean_mime.is_empty() {
-            "application/octet-stream"
-        } else {
-            clean_mime
-        };
-        state
-            .local_backend
-            .blobs
-            .put_blob(final_name, final_mime, &bytes)
-            .await
-            .map_err(|e| e.to_string())
-    } else {
-        with_cloud(&state, |http, tok| {
-            let data = bytes.clone();
-            let mime = mime_type.clone();
-            let fname = name.clone();
-            async move { http.upload_blob_bytes(&tok, data, &mime, &fname).await }
-        })
-        .await
-    }
-}
-
-#[tauri::command]
-pub async fn orch_blob_download(
-    state: State<'_, AppState>,
-    target: String,
-    blob_id: String,
-) -> Result<Response, String> {
-    let bytes = if target == "local" {
-        state
-            .local_backend
-            .blobs
-            .get_blob(&blob_id)
-            .await
-            .map(|(b, _, _)| b.to_vec())
-            .map_err(|e| e.to_string())?
-    } else {
-        with_cloud(&state, |http, tok| {
-            let bid = blob_id.clone();
-            async move { http.download_blob_bytes(&tok, &bid).await }
-        })
-        .await?
-    };
-    Ok(Response::new(bytes))
-}
-
-#[tauri::command]
 pub async fn orch_terminal_open(
     state: State<'_, AppState>,
     target: String,
@@ -1208,55 +909,52 @@ pub async fn orch_terminal_open(
         });
         return Ok(());
     }
-    let terminals = state.terminals.clone();
-    with_cloud(&state, |http, tok| {
-        let terminals = terminals.clone();
-        let term_id = id.clone();
-        let ws = workspace.clone();
-        let ch_data = on_event.clone();
-        let ch_exit = on_event.clone();
-        let ch_err = on_event.clone();
-        let pending_data = Arc::new(Mutex::new(Vec::<u8>::new()));
-        let pending_exit = pending_data.clone();
-        async move {
-            terminals
-                .open(
-                    &http,
-                    &tok,
-                    term_id,
-                    &ws,
-                    cols,
-                    rows,
-                    || {},
-                    move |chunk| {
-                        let data = push_utf8_chunk(&mut pending_data.lock(), &chunk);
-                        if !data.is_empty() {
-                            let _ = ch_data.send(TerminalChannelEvent::Data { data });
-                        }
-                    },
-                    move || {
-                        let tail = {
-                            let mut buf = pending_exit.lock();
-                            let s = String::from_utf8_lossy(&buf).into_owned();
-                            buf.clear();
-                            s
-                        };
-                        if !tail.is_empty() {
-                            let _ = ch_exit.send(TerminalChannelEvent::Data { data: tail });
-                        }
-                        let _ = ch_exit.send(TerminalChannelEvent::Exit);
-                    },
-                    move |message| {
-                        let _ = ch_err.send(TerminalChannelEvent::Error { message });
-                    },
-                )
-                .await
-        }
-    })
-    .await
+
+    let token = cloud_token(&state).await?;
+    let ch_data = on_event.clone();
+    let ch_exit = on_event.clone();
+    let ch_err = on_event;
+    let pending_data = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let pending_exit = pending_data.clone();
+    state
+        .terminals
+        .open(
+            &state.http,
+            &state.gateway_url,
+            &token,
+            id,
+            &workspace,
+            cols,
+            rows,
+            || {},
+            move |chunk| {
+                let data = push_utf8_chunk(&mut pending_data.lock(), &chunk);
+                if !data.is_empty() {
+                    let _ = ch_data.send(TerminalChannelEvent::Data { data });
+                }
+            },
+            move || {
+                let tail = {
+                    let mut buf = pending_exit.lock();
+                    let s = String::from_utf8_lossy(&buf).into_owned();
+                    buf.clear();
+                    s
+                };
+                if !tail.is_empty() {
+                    let _ = ch_exit.send(TerminalChannelEvent::Data { data: tail });
+                }
+                let _ = ch_exit.send(TerminalChannelEvent::Exit);
+            },
+            move |message| {
+                let _ = ch_err.send(TerminalChannelEvent::Error { message });
+            },
+        )
+        .await
+        .map_err(|e| e.message)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn orch_terminal_write(
     state: State<'_, AppState>,
     id: String,
@@ -1277,6 +975,7 @@ pub async fn orch_terminal_write(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn orch_terminal_resize(
     state: State<'_, AppState>,
     id: String,
@@ -1298,6 +997,7 @@ pub async fn orch_terminal_resize(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn orch_terminal_close(state: State<'_, AppState>, id: String) {
     if let Some(session) = state.local_terminals.lock().remove(&id) {
         session.kill();

@@ -1,17 +1,13 @@
-#[cfg(target_os = "android")]
-mod android;
 pub mod auth;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(feature = "ws")]
 pub mod dictation;
 pub mod error;
-#[cfg(all(feature = "uniffi", not(target_arch = "wasm32")))]
+#[cfg(feature = "uniffi")]
 pub mod ffi;
-pub mod http;
 pub mod reducer;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(feature = "ws")]
 pub mod terminal;
-#[cfg(feature = "wasm")]
-pub mod wasm;
+pub mod terminal_vt;
 
-#[cfg(all(feature = "uniffi", not(target_arch = "wasm32")))]
+#[cfg(feature = "uniffi")]
 uniffi::setup_scaffolding!();

@@ -2,6 +2,7 @@ use std::path::Path;
 use std::str::FromStr;
 
 use async_trait::async_trait;
+use lz4_flex::block::{compress_prepend_size, decompress_size_prepended};
 use orch_engine::error::{AppError, AppResult};
 use orch_engine::persistence::{
     ChatEvent, CommitAck, CompactionCommit, Conversation, SessionRecord, SessionRecordPage,
@@ -11,52 +12,10 @@ use orch_engine::traits::SessionStore;
 use orch_engine::util::now_ms;
 use orch_protocol::events::SessionPageResponse;
 use orch_protocol::models::CloudProjectDto;
+use sea_query::{Alias, Condition, Expr, ExprTrait, Order, Query, SqliteQueryBuilder};
+use sea_query_sqlx::SqlxBinder;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::{Row, SqlitePool};
-
-const SCHEMA_SQL: &str = r#"
-CREATE TABLE IF NOT EXISTS local_projects (
-    id         TEXT PRIMARY KEY,
-    name       TEXT NOT NULL,
-    workspace  TEXT NOT NULL UNIQUE,
-    repo_dir   TEXT NOT NULL DEFAULT '',
-    updated_at INTEGER NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS sessions (
-    id               TEXT PRIMARY KEY,
-    workspace        TEXT NOT NULL,
-    title            TEXT,
-    created_at       INTEGER NOT NULL,
-    updated_at       INTEGER NOT NULL,
-    context_tokens   INTEGER NOT NULL DEFAULT 0,
-    input_tokens     INTEGER NOT NULL DEFAULT 0,
-    output_tokens    INTEGER NOT NULL DEFAULT 0,
-    cached_tokens    INTEGER NOT NULL DEFAULT 0,
-    reasoning_tokens INTEGER NOT NULL DEFAULT 0,
-    rev              INTEGER NOT NULL DEFAULT 0,
-    snapshot_json    TEXT NOT NULL DEFAULT '{"messages":[]}'
-);
-CREATE INDEX IF NOT EXISTS idx_sessions_ws_updated
-    ON sessions (workspace, updated_at DESC, id DESC);
-
-CREATE TABLE IF NOT EXISTS session_records (
-    session_id TEXT NOT NULL,
-    seq        INTEGER NOT NULL,
-    ts_ms      INTEGER NOT NULL,
-    event_json TEXT NOT NULL,
-    PRIMARY KEY (session_id, seq),
-    FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
-);
-
-CREATE TABLE IF NOT EXISTS idempotency_keys (
-    session_id TEXT NOT NULL,
-    key        TEXT NOT NULL,
-    last_seq   INTEGER NOT NULL,
-    PRIMARY KEY (session_id, key),
-    FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
-);
-"#;
 
 #[derive(Debug, Clone)]
 pub struct LocalProjectRecord {
@@ -87,6 +46,22 @@ pub struct SqliteMemory {
     pool: SqlitePool,
 }
 
+fn encode_conversation(conv: &Conversation) -> AppResult<Vec<u8>> {
+    let json = serde_json::to_vec(conv)
+        .map_err(|e| AppError::other(format!("Failed to serialize conversation: {e}")))?;
+    Ok(compress_prepend_size(&json))
+}
+
+fn decode_conversation(blob: Option<Vec<u8>>) -> Conversation {
+    let Some(bytes) = blob.filter(|b| !b.is_empty()) else {
+        return Conversation::default();
+    };
+    decompress_size_prepended(&bytes)
+        .ok()
+        .and_then(|raw| serde_json::from_slice(&raw).ok())
+        .unwrap_or_default()
+}
+
 impl SqliteMemory {
     pub async fn open(db_path: &Path) -> AppResult<Self> {
         if let Some(parent) = db_path.parent() {
@@ -107,15 +82,16 @@ impl SqliteMemory {
             .connect_with(opts)
             .await
             .map_err(sql_err)?;
-        for stmt in SCHEMA_SQL.split(';').map(str::trim).filter(|s| !s.is_empty()) {
-            sqlx::query(stmt).execute(&pool).await.map_err(sql_err)?;
-        }
+        sqlx::migrate!("./migrations")
+            .run(&pool)
+            .await
+            .map_err(|e| AppError::other(format!("SQLite migration failed: {e}")))?;
         Ok(Self { pool })
     }
 
     pub async fn list_projects(&self) -> AppResult<Vec<LocalProjectRecord>> {
         let rows = sqlx::query(
-            "SELECT id, name, workspace, repo_dir, updated_at FROM local_projects ORDER BY updated_at DESC",
+            "SELECT id, name, workspace_uri, repo_dir, updated_at FROM projects ORDER BY updated_at DESC",
         )
         .fetch_all(&self.pool)
         .await
@@ -125,7 +101,7 @@ impl SqliteMemory {
 
     pub async fn get_project(&self, id: &str) -> AppResult<Option<LocalProjectRecord>> {
         let row = sqlx::query(
-            "SELECT id, name, workspace, repo_dir, updated_at FROM local_projects WHERE id = ?",
+            "SELECT id, name, workspace_uri, repo_dir, updated_at FROM projects WHERE id = ?",
         )
         .bind(id)
         .fetch_optional(&self.pool)
@@ -136,7 +112,7 @@ impl SqliteMemory {
 
     pub async fn get_project_by_workspace(&self, workspace: &str) -> AppResult<Option<LocalProjectRecord>> {
         let row = sqlx::query(
-            "SELECT id, name, workspace, repo_dir, updated_at FROM local_projects WHERE workspace = ?",
+            "SELECT id, name, workspace_uri, repo_dir, updated_at FROM projects WHERE workspace_uri = ?",
         )
         .bind(workspace)
         .fetch_optional(&self.pool)
@@ -148,7 +124,7 @@ impl SqliteMemory {
     pub async fn upsert_project(&self, name: &str, workspace: &str) -> AppResult<LocalProjectRecord> {
         let now = now_ms();
         if let Some(existing) = self.get_project_by_workspace(workspace).await? {
-            sqlx::query("UPDATE local_projects SET name = ?, updated_at = ? WHERE id = ?")
+            sqlx::query("UPDATE projects SET name = ?, updated_at = ? WHERE id = ?")
                 .bind(name)
                 .bind(now)
                 .bind(&existing.id)
@@ -165,12 +141,13 @@ impl SqliteMemory {
         }
         let id = uuid::Uuid::new_v4().to_string();
         sqlx::query(
-            "INSERT INTO local_projects (id, name, workspace, repo_dir, updated_at) VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO projects (id, name, workspace_uri, repo_dir, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
         )
         .bind(&id)
         .bind(name)
         .bind(workspace)
         .bind(workspace)
+        .bind(now)
         .bind(now)
         .execute(&self.pool)
         .await
@@ -185,7 +162,7 @@ impl SqliteMemory {
     }
 
     pub async fn delete_project(&self, id: &str) -> AppResult<bool> {
-        let res = sqlx::query("DELETE FROM local_projects WHERE id = ?")
+        let res = sqlx::query("DELETE FROM projects WHERE id = ?")
             .bind(id)
             .execute(&self.pool)
             .await
@@ -196,7 +173,7 @@ impl SqliteMemory {
     pub async fn ensure_session(&self, session_id: &str, workspace: &str) -> AppResult<SessionSummary> {
         let now = now_ms();
         sqlx::query(
-            "INSERT OR IGNORE INTO sessions (id, workspace, title, created_at, updated_at) VALUES (?, ?, NULL, ?, ?)",
+            "INSERT OR IGNORE INTO sessions (id, workspace_uri, title, created_at, updated_at) VALUES (?, ?, NULL, ?, ?)",
         )
         .bind(session_id)
         .bind(workspace)
@@ -212,7 +189,7 @@ impl SqliteMemory {
 
     pub async fn get_session(&self, session_id: &str) -> AppResult<Option<SessionSummary>> {
         let row = sqlx::query(
-            "SELECT id, workspace, title, updated_at, context_tokens, input_tokens, output_tokens, cached_tokens, reasoning_tokens \
+            "SELECT id, workspace_uri, title, updated_at, context_tokens, input_tokens, output_tokens, cached_tokens, reasoning_tokens \
              FROM sessions WHERE id = ?",
         )
         .bind(session_id)
@@ -228,52 +205,47 @@ impl SqliteMemory {
         limit: usize,
         cursor: Option<&str>,
     ) -> AppResult<SessionPageResponse> {
-        let take = limit.clamp(1, 200) as i64;
+        let take = limit.clamp(1, 200) as u64;
         let parsed_cursor = cursor.and_then(parse_cursor);
-        let rows = match (workspace, parsed_cursor) {
-            (Some(ws), Some((ts, id))) => sqlx::query(
-                "SELECT id, workspace, title, updated_at, context_tokens, input_tokens, output_tokens, cached_tokens, reasoning_tokens \
-                 FROM sessions WHERE workspace = ? AND (updated_at < ? OR (updated_at = ? AND id < ?)) \
-                 ORDER BY updated_at DESC, id DESC LIMIT ?",
-            )
-            .bind(ws)
-            .bind(ts)
-            .bind(ts)
-            .bind(id)
-            .bind(take + 1)
+
+        let mut query = Query::select()
+            .columns([
+                Alias::new("id"),
+                Alias::new("workspace_uri"),
+                Alias::new("title"),
+                Alias::new("updated_at"),
+                Alias::new("context_tokens"),
+                Alias::new("input_tokens"),
+                Alias::new("output_tokens"),
+                Alias::new("cached_tokens"),
+                Alias::new("reasoning_tokens"),
+            ])
+            .from(Alias::new("sessions"))
+            .order_by(Alias::new("updated_at"), Order::Desc)
+            .order_by(Alias::new("id"), Order::Desc)
+            .limit(take + 1)
+            .to_owned();
+
+        if let Some(ws) = workspace {
+            query.and_where(Expr::col(Alias::new("workspace_uri")).eq(ws));
+        }
+        if let Some((ts, id)) = parsed_cursor {
+            query.cond_where(
+                Condition::any()
+                    .add(Expr::col(Alias::new("updated_at")).lt(ts))
+                    .add(
+                        Condition::all()
+                            .add(Expr::col(Alias::new("updated_at")).eq(ts))
+                            .add(Expr::col(Alias::new("id")).lt(id)),
+                    ),
+            );
+        }
+
+        let (sql, values) = query.build_sqlx(SqliteQueryBuilder);
+        let rows = sqlx::query_with(&sql, values)
             .fetch_all(&self.pool)
             .await
-            .map_err(sql_err)?,
-            (Some(ws), None) => sqlx::query(
-                "SELECT id, workspace, title, updated_at, context_tokens, input_tokens, output_tokens, cached_tokens, reasoning_tokens \
-                 FROM sessions WHERE workspace = ? ORDER BY updated_at DESC, id DESC LIMIT ?",
-            )
-            .bind(ws)
-            .bind(take + 1)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(sql_err)?,
-            (None, Some((ts, id))) => sqlx::query(
-                "SELECT id, workspace, title, updated_at, context_tokens, input_tokens, output_tokens, cached_tokens, reasoning_tokens \
-                 FROM sessions WHERE (updated_at < ? OR (updated_at = ? AND id < ?)) \
-                 ORDER BY updated_at DESC, id DESC LIMIT ?",
-            )
-            .bind(ts)
-            .bind(ts)
-            .bind(id)
-            .bind(take + 1)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(sql_err)?,
-            (None, None) => sqlx::query(
-                "SELECT id, workspace, title, updated_at, context_tokens, input_tokens, output_tokens, cached_tokens, reasoning_tokens \
-                 FROM sessions ORDER BY updated_at DESC, id DESC LIMIT ?",
-            )
-            .bind(take + 1)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(sql_err)?,
-        };
+            .map_err(sql_err)?;
 
         let mut items: Vec<SessionSummary> = rows.into_iter().map(row_to_summary).collect();
         let has_more = items.len() > take as usize;
@@ -296,13 +268,13 @@ impl SqliteMemory {
     }
 
     pub async fn delete_sessions_for_workspace(&self, workspace: &str) -> AppResult<Vec<String>> {
-        let rows = sqlx::query("SELECT id FROM sessions WHERE workspace = ?")
+        let rows = sqlx::query("SELECT id FROM sessions WHERE workspace_uri = ?")
             .bind(workspace)
             .fetch_all(&self.pool)
             .await
             .map_err(sql_err)?;
         let ids: Vec<String> = rows.into_iter().map(|r| r.get("id")).collect();
-        sqlx::query("DELETE FROM sessions WHERE workspace = ?")
+        sqlx::query("DELETE FROM sessions WHERE workspace_uri = ?")
             .bind(workspace)
             .execute(&self.pool)
             .await
@@ -314,7 +286,7 @@ impl SqliteMemory {
 #[async_trait]
 impl SessionStore for SqliteMemory {
     async fn load_snapshot(&self, session_id: &str) -> AppResult<SessionSnapshot> {
-        let row = sqlx::query("SELECT snapshot_json, context_tokens, rev FROM sessions WHERE id = ?")
+        let row = sqlx::query("SELECT snapshot_lz4, context_tokens, rev FROM sessions WHERE id = ?")
             .bind(session_id)
             .fetch_optional(&self.pool)
             .await
@@ -322,8 +294,8 @@ impl SessionStore for SqliteMemory {
         let Some(row) = row else {
             return Ok(SessionSnapshot::default());
         };
-        let raw: String = row.get("snapshot_json");
-        let conversation: Conversation = serde_json::from_str(&raw).unwrap_or_default();
+        let blob: Option<Vec<u8>> = row.get("snapshot_lz4");
+        let conversation = decode_conversation(blob);
         Ok(SessionSnapshot {
             conversation,
             context_tokens: row.get::<i64, _>("context_tokens").max(0) as u64,
@@ -336,7 +308,7 @@ impl SessionStore for SqliteMemory {
         let now = now_ms();
 
         sqlx::query(
-            "INSERT OR IGNORE INTO sessions (id, workspace, title, created_at, updated_at) VALUES (?, '', NULL, ?, ?)",
+            "INSERT OR IGNORE INTO sessions (id, workspace_uri, title, created_at, updated_at) VALUES (?, '', NULL, ?, ?)",
         )
         .bind(session_id)
         .bind(now)
@@ -394,7 +366,7 @@ impl SessionStore for SqliteMemory {
             .map_err(sql_err)?;
         }
 
-        let row = sqlx::query("SELECT snapshot_json, context_tokens, rev FROM sessions WHERE id = ?")
+        let row = sqlx::query("SELECT snapshot_lz4, context_tokens, rev FROM sessions WHERE id = ?")
             .bind(session_id)
             .fetch_one(&mut *tx)
             .await
@@ -403,21 +375,15 @@ impl SessionStore for SqliteMemory {
         let cur_tokens: i64 = row.get("context_tokens");
         let next_rev = cur_rev + 1;
 
-        let new_snapshot_json = if let Some(snap) = commit.snapshot {
-            Some(
-                serde_json::to_string(&snap.conversation)
-                    .map_err(|e| AppError::other(format!("Failed to serialize conversation: {e}")))?,
-            )
+        let new_snapshot_lz4 = if let Some(snap) = commit.snapshot {
+            Some(encode_conversation(&snap.conversation)?)
         } else if !commit.appended_messages.is_empty() {
-            let raw: String = row.get("snapshot_json");
-            let mut conv: Conversation = serde_json::from_str(&raw).unwrap_or_default();
+            let blob: Option<Vec<u8>> = row.get("snapshot_lz4");
+            let mut conv = decode_conversation(blob);
             for m in commit.appended_messages {
                 conv.push(m);
             }
-            Some(
-                serde_json::to_string(&conv)
-                    .map_err(|e| AppError::other(format!("Failed to serialize conversation: {e}")))?,
-            )
+            Some(encode_conversation(&conv)?)
         } else {
             None
         };
@@ -432,14 +398,16 @@ impl SessionStore for SqliteMemory {
         let out_delta = u.map(|x| x.output_tokens as i64).unwrap_or(0);
         let cache_delta = u.map(|x| x.cached_tokens as i64).unwrap_or(0);
         let reason_delta = u.map(|x| x.reasoning_tokens as i64).unwrap_or(0);
+        let next_seq = last_seq + 1;
 
-        if let Some(snap_json) = new_snapshot_json {
+        if let Some(snap_lz4) = new_snapshot_lz4 {
             sqlx::query(
-                "UPDATE sessions SET snapshot_json = ?, context_tokens = ?, input_tokens = input_tokens + ?, \
+                "UPDATE sessions SET snapshot_lz4 = ?, next_seq = ?, context_tokens = ?, input_tokens = input_tokens + ?, \
                  output_tokens = output_tokens + ?, cached_tokens = cached_tokens + ?, \
                  reasoning_tokens = reasoning_tokens + ?, rev = ?, updated_at = ? WHERE id = ?",
             )
-            .bind(snap_json)
+            .bind(snap_lz4)
+            .bind(next_seq)
             .bind(next_tokens)
             .bind(in_delta)
             .bind(out_delta)
@@ -453,10 +421,11 @@ impl SessionStore for SqliteMemory {
             .map_err(sql_err)?;
         } else {
             sqlx::query(
-                "UPDATE sessions SET context_tokens = ?, input_tokens = input_tokens + ?, \
+                "UPDATE sessions SET next_seq = ?, context_tokens = ?, input_tokens = input_tokens + ?, \
                  output_tokens = output_tokens + ?, cached_tokens = cached_tokens + ?, \
                  reasoning_tokens = reasoning_tokens + ?, rev = ?, updated_at = ? WHERE id = ?",
             )
+            .bind(next_seq)
             .bind(next_tokens)
             .bind(in_delta)
             .bind(out_delta)
@@ -472,11 +441,13 @@ impl SessionStore for SqliteMemory {
 
         if let Some(ref key) = commit.idempotency_key {
             sqlx::query(
-                "INSERT OR REPLACE INTO idempotency_keys (session_id, key, last_seq) VALUES (?, ?, ?)",
+                "INSERT OR REPLACE INTO idempotency_keys (session_id, key, run_id, last_seq, created_at) VALUES (?, ?, ?, ?, ?)",
             )
             .bind(session_id)
             .bind(key)
+            .bind(commit.release_run_id.as_deref().unwrap_or(""))
             .bind(last_seq)
+            .bind(now)
             .execute(&mut *tx)
             .await
             .map_err(sql_err)?;
@@ -525,13 +496,14 @@ impl SessionStore for SqliteMemory {
             .await
             .map_err(sql_err)?;
         }
-        let snap_json = serde_json::to_string(&commit.snapshot.conversation)
-            .map_err(|e| AppError::other(format!("Failed to serialize compacted snapshot: {e}")))?;
+        let snap_lz4 = encode_conversation(&commit.snapshot.conversation)?;
         let next_rev = cur_rev + 1;
+        let next_seq = last_seq + 1;
         sqlx::query(
-            "UPDATE sessions SET snapshot_json = ?, context_tokens = ?, rev = ?, updated_at = ? WHERE id = ?",
+            "UPDATE sessions SET snapshot_lz4 = ?, next_seq = ?, context_tokens = ?, rev = ?, updated_at = ? WHERE id = ?",
         )
-        .bind(snap_json)
+        .bind(snap_lz4)
+        .bind(next_seq)
         .bind(commit.context_tokens as i64)
         .bind(next_rev)
         .bind(now)
@@ -640,14 +612,14 @@ fn row_to_project(r: sqlx::sqlite::SqliteRow) -> LocalProjectRecord {
     LocalProjectRecord {
         id: r.get("id"),
         name: r.get("name"),
-        workspace: r.get("workspace"),
+        workspace: r.get("workspace_uri"),
         repo_dir: r.get("repo_dir"),
         updated_at: r.get("updated_at"),
     }
 }
 
 fn row_to_summary(r: sqlx::sqlite::SqliteRow) -> SessionSummary {
-    let ws: String = r.get("workspace");
+    let ws: String = r.get("workspace_uri");
     SessionSummary {
         id: r.get("id"),
         title: r.get("title"),

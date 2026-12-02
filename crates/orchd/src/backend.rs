@@ -5,10 +5,12 @@ use axum::body::Body;
 use axum::http::HeaderMap;
 use bytes::Bytes;
 use orch_engine::error::AppResult;
-use orch_protocol::events::{BlobRef, SessionPageRequest, SessionPageResponse, SessionRecordPage};
+use orch_protocol::events::{
+    BlobRef, SessionPageRequest, SessionPageResponse, SessionRecordPage, SessionStreamEvent,
+};
 use orch_protocol::models::{
-    CloudChatStreamRequest, CloudDirListing, CloudFileContent, CloudFileListResponse,
-    CloudProjectDto, CreateProjectRequest,
+    CloudDirListing, CloudFileContent, CloudFileListResponse, CloudProjectDto,
+    CreateProjectRequest, StartTurnRequest, StartTurnResponse,
 };
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -51,6 +53,9 @@ pub trait OrchBackend: Send + Sync + 'static {
     async fn list_projects(&self, user: &OrchUser) -> AppResult<Vec<CloudProjectDto>>;
     async fn create_project(&self, user: &OrchUser, req: CreateProjectRequest) -> AppResult<CloudProjectDto>;
     async fn delete_project(&self, user: &OrchUser, project_id: &str) -> AppResult<()>;
+    async fn warm_project(&self, _user: &OrchUser, _project_id: &str) -> AppResult<()> {
+        Ok(())
+    }
 
     async fn list_sessions(&self, user: &OrchUser, req: SessionPageRequest) -> AppResult<SessionPageResponse>;
     async fn session_history(
@@ -65,14 +70,16 @@ pub trait OrchBackend: Send + Sync + 'static {
         user: &OrchUser,
         session_id: &str,
         after_seq: i64,
-    ) -> AppResult<mpsc::Receiver<Bytes>>;
+    ) -> AppResult<mpsc::Receiver<SessionStreamEvent>>;
     async fn delete_session(&self, user: &OrchUser, session_id: &str) -> AppResult<()>;
 
-    async fn start_chat(
+    async fn start_turn(
         &self,
         user: &OrchUser,
-        req: CloudChatStreamRequest,
-    ) -> AppResult<mpsc::Receiver<Bytes>>;
+        session_id: &str,
+        idempotency_key: Option<&str>,
+        req: StartTurnRequest,
+    ) -> AppResult<StartTurnResponse>;
     async fn cancel_chat(&self, user: &OrchUser, session_id: &str) -> AppResult<()>;
 
     async fn upload_blob(

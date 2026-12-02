@@ -19,6 +19,7 @@ grep-searcher = "0.1"
 hex = { workspace = true }
 http = { workspace = true }
 ignore = "0.4"
+lz4_flex = { workspace = true }
 mime_guess = { workspace = true }
 moka = { workspace = true, features = ["sync"] }
 nucleo-matcher = "0.3"
@@ -28,11 +29,13 @@ portable-pty = "0.8"
 process-wrap = { version = "9", features = ["tokio1", "kill-on-drop"] }
 reqwest = { workspace = true }
 reqwest-middleware = "0.5"
+sea-query = { workspace = true }
+sea-query-sqlx = { workspace = true, features = ["sqlx-sqlite"] }
 secrecy = "0.10"
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "macros"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
 tempfile = { workspace = true }
 tokio = { version = "1", features = ["fs", "io-util", "macros", "process", "rt", "sync", "time"] }
 tokio-util = { workspace = true }

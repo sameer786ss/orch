@@ -1,5 +1,6 @@
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
+#[cfg(feature = "ws")]
 use orch_protocol::models::{AuthExchangeRequest, AuthExchangeResponse};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -7,6 +8,7 @@ use url::Url;
 
 use crate::error::{ClientError, ClientResult};
 
+#[cfg(feature = "ws")]
 const SECURETOKEN_URL: &str = "https://securetoken.googleapis.com/v1/token";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -26,6 +28,7 @@ pub struct FirebaseRefreshResponse {
     pub refresh_token: String,
 }
 
+#[cfg(feature = "ws")]
 #[derive(Deserialize)]
 struct RawRefreshResponse {
     id_token: String,
@@ -69,6 +72,7 @@ pub fn build_signin_url(
     Ok(url.to_string())
 }
 
+#[cfg(feature = "ws")]
 pub async fn exchange_handoff_code(
     http: &reqwest::Client,
     gateway_base: &str,
@@ -101,6 +105,7 @@ pub async fn exchange_handoff_code(
     resp.json().await.map_err(ClientError::network)
 }
 
+#[cfg(feature = "ws")]
 pub async fn refresh_firebase_id_token(
     http: &reqwest::Client,
     firebase_api_key: &str,

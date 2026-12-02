@@ -1,11 +1,13 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
-import * as api from "./api";
-import { IS_WEB, platform, type UserDisplay } from "./platform";
+import type { UserDisplay } from "@orch/api-client";
 import { useArtifactsStore } from "./artifacts";
-import { useChatStore } from "./store";
 import { useConnectorsStore } from "./connectors";
-import { useWorkspaceStore } from "./workspace";
+import { IS_WEB } from "./env";
+import { native } from "./native";
+import { useChatStore } from "./store";
+import { errorMessage, orchApi } from "./transport";
+import { useWorkspaceStore } from "./workspaces";
 
 export type AuthStatus = "loading" | "signedOut" | "signedIn";
 
@@ -26,8 +28,6 @@ interface AuthActions {
   dismissError: () => void;
 }
 
-type AuthStore = AuthState & AuthActions;
-
 function clearWorkspaceState() {
   useChatStore.getState().reset();
   useConnectorsStore.getState().reset();
@@ -43,15 +43,13 @@ function applySignedOut(s: AuthState, error: string | null) {
 }
 
 async function bootstrapWorkspace() {
-  const boot = await api.getBootstrap().catch(() => null);
-  if (boot) {
-    useChatStore.getState().hydrateBootstrap(boot);
-  }
-  await useWorkspaceStore.getState().initialize(boot?.projects ?? null);
+  const { data } = await orchApi.GET("/bootstrap").catch(() => ({ data: null }));
+  if (data) useChatStore.getState().hydrateBootstrap(data);
+  await useWorkspaceStore.getState().initialize(data?.projects ?? null);
 }
 
 export const useAuthStore = create(
-  immer<AuthStore>((set, get) => {
+  immer<AuthState & AuthActions>((set, get) => {
     let initializing = false;
     let signInTimeoutId: ReturnType<typeof setTimeout> | null = null;
     let unlistenAuthChanged: (() => void) | null = null;
@@ -80,15 +78,14 @@ export const useAuthStore = create(
 
         try {
           if (!unlistenAuthChanged) {
-            unlistenAuthChanged = await platform.onEvent("auth-changed", (payload) => {
+            unlistenAuthChanged = await native.onAuthChanged((payload) => {
               authChangeVersion += 1;
               cancelTimeout();
-              const { user, error } = payload;
-              if (user) {
+              if (payload.user) {
                 clearWorkspaceState();
                 set((s) => {
                   s.status = "signedIn";
-                  s.user = user;
+                  s.user = payload.user;
                   s.error = null;
                   s.signingIn = false;
                 });
@@ -96,24 +93,24 @@ export const useAuthStore = create(
                 return;
               }
               clearWorkspaceState();
-              set((s) => applySignedOut(s, error));
+              set((s) => applySignedOut(s, payload.error));
             });
           }
 
           if (!unlistenAuthError) {
-            unlistenAuthError = await platform.onEvent("auth-error", (payload) => {
+            unlistenAuthError = await native.onAuthError((payload) => {
               cancelTimeout();
               set((s) => {
                 s.signingIn = false;
-                s.error = payload.error;
+                s.error = payload.error || "Sign-in could not be completed. Please try again.";
               });
             });
           }
 
-          if (IS_WEB && !pageShowBound && typeof window !== "undefined") {
+          if (IS_WEB && !pageShowBound) {
             pageShowBound = true;
-            window.addEventListener("pageshow", (event) => {
-              if (event.persisted && get().signingIn) {
+            window.addEventListener("pageshow", () => {
+              if (get().signingIn) {
                 cancelTimeout();
                 set((s) => {
                   s.signingIn = false;
@@ -122,30 +119,32 @@ export const useAuthStore = create(
             });
           }
 
-          const user = await api.getAuthUser();
-          if (initialAuthVersion !== authChangeVersion) {
-            set((s) => { s.initialized = true; });
+          const user = await native.getAuthUser();
+          if (authChangeVersion !== initialAuthVersion) {
+            set((s) => {
+              s.initialized = true;
+            });
             return;
           }
+
           if (user) {
             set((s) => {
               s.status = "signedIn";
               s.user = user;
               s.error = null;
+              s.initialized = true;
             });
-            await bootstrapWorkspace();
+            void bootstrapWorkspace();
           } else {
-            clearWorkspaceState();
-            set((s) => applySignedOut(s, null));
+            set((s) => {
+              applySignedOut(s, null);
+              s.initialized = true;
+            });
           }
-          set((s) => { s.initialized = true; });
         } catch (e) {
-          clearWorkspaceState();
           set((s) => {
-            s.initialized = false;
-            s.status = "signedOut";
-            s.user = null;
-            s.error = api.errorMessage(e);
+            applySignedOut(s, errorMessage(e));
+            s.initialized = true;
           });
         } finally {
           initializing = false;
@@ -153,46 +152,41 @@ export const useAuthStore = create(
       },
 
       signInWithGoogle: async () => {
-        if (get().signingIn) return;
-        cancelTimeout();
-        signInTimeoutId = setTimeout(() => {
-          signInTimeoutId = null;
-          set((s) => {
-            if (!s.signingIn) return;
-            s.signingIn = false;
-            s.error = "Sign-in timed out. Please try again.";
-          });
-        }, SIGN_IN_TIMEOUT_MS);
         set((s) => {
           s.signingIn = true;
           s.error = null;
         });
+        cancelTimeout();
+        signInTimeoutId = setTimeout(() => {
+          if (get().signingIn) {
+            set((s) => {
+              s.signingIn = false;
+              s.error = "Sign-in timed out before completing. Please try again.";
+            });
+          }
+        }, SIGN_IN_TIMEOUT_MS);
         try {
-          await api.signInWithGoogle();
+          await native.signInWithGoogle();
         } catch (e) {
           cancelTimeout();
           set((s) => {
             s.signingIn = false;
-            s.error = api.errorMessage(e);
+            s.error = errorMessage(e);
           });
         }
       },
 
       signOut: async () => {
         cancelTimeout();
-        try {
-          await api.signOutAuth();
-        } catch (e) {
-          set((s) => { s.error = api.errorMessage(e); });
-          return;
-        }
+        await native.signOutAuth();
         clearWorkspaceState();
         set((s) => applySignedOut(s, null));
       },
 
-      dismissError: () => {
-        set((s) => { s.error = null; });
-      },
+      dismissError: () =>
+        set((s) => {
+          s.error = null;
+        }),
     };
-  })
+  }),
 );

@@ -2,12 +2,13 @@ use std::sync::Arc;
 
 use futures::{SinkExt, StreamExt};
 use orch_protocol::events::DictationEvent;
+use orch_protocol::models::TranscribeTicketResponse;
 use parking_lot::Mutex;
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
+use url::Url;
 
 use crate::error::{ClientError, ClientResult};
-use crate::http::OrchHttpClient;
 
 enum DictationCmd {
     Pcm(Vec<u8>),
@@ -27,7 +28,8 @@ impl DictationManager {
 
     pub async fn start<F>(
         &self,
-        http: &OrchHttpClient,
+        http: &reqwest::Client,
+        gateway_base_url: &str,
         token: &str,
         lang: &str,
         on_event: F,
@@ -36,10 +38,38 @@ impl DictationManager {
         F: Fn(DictationEvent) + Send + Sync + 'static,
     {
         self.cancel();
-        let ticket = http.issue_transcribe_ticket(token).await?;
-        let ws_url = http.transcribe_ws_url(Some(&ticket), lang)?;
+        let base = gateway_base_url.trim_end_matches('/');
+        let ticket_resp = http
+            .post(format!("{base}/transcribe/ticket"))
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(ClientError::request)?;
+        if !ticket_resp.status().is_success() {
+            let status = ticket_resp.status().as_u16();
+            let body = ticket_resp.text().await.unwrap_or_default();
+            return Err(ClientError::http(status, None, body));
+        }
+        let ticket = ticket_resp
+            .json::<TranscribeTicketResponse>()
+            .await
+            .map_err(ClientError::network)?
+            .ticket;
+        let ws_base = if let Some(rest) = base.strip_prefix("https://") {
+            format!("wss://{rest}")
+        } else if let Some(rest) = base.strip_prefix("http://") {
+            format!("ws://{rest}")
+        } else {
+            return Err(ClientError::other("Invalid gateway URL"));
+        };
+        let mut ws_url = Url::parse(&format!("{ws_base}/transcribe/stream"))
+            .map_err(ClientError::network)?;
+        ws_url
+            .query_pairs_mut()
+            .append_pair("ticket", &ticket)
+            .append_pair("lang", lang);
 
-        let (ws_stream, _) = tokio_tungstenite::connect_async(&ws_url)
+        let (ws_stream, _) = tokio_tungstenite::connect_async(ws_url.as_str())
             .await
             .map_err(|e| ClientError::network(format!("dictation websocket failed: {e}")))?;
 

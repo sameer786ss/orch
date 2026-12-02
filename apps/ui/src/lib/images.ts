@@ -1,8 +1,12 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { platform } from "./platform";
+import { IS_WEB } from "./env";
+import { native } from "./native";
+import { setTransportTarget, transportFetch } from "./transport";
+import { useWorkspaceStore, workspaceMode } from "./workspaces";
 
-let cacheEpoch = 0;
+const mediaUrlCache = new Map<string, string>();
 const listeners = new Set<() => void>();
+let cacheEpoch = 0;
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
@@ -15,55 +19,89 @@ function getEpoch(): number {
 
 export function clearImageCache(): void {
   cacheEpoch += 1;
-  platform.clearMediaCache();
+  for (const url of mediaUrlCache.values()) {
+    URL.revokeObjectURL(url);
+  }
+  mediaUrlCache.clear();
   for (const fn of listeners) fn();
 }
 
+async function fetchObjectUrl(cacheKey: string, url: string): Promise<string | null> {
+  const existing = mediaUrlCache.get(cacheKey);
+  if (existing) return existing;
+  try {
+    const resp = await transportFetch(url);
+    if (!resp.ok) return null;
+    const blob = await resp.blob();
+    const objUrl = URL.createObjectURL(blob);
+    mediaUrlCache.set(cacheKey, objUrl);
+    return objUrl;
+  } catch {
+    return null;
+  }
+}
+
 export function useBlobImageUrl(blobId: string | null | undefined): string | null {
-  const sync = blobId ? platform.syncBlobImageUrl(blobId) : null;
-  const [asyncUrl, setAsyncUrl] = useState<string | null>(sync);
+  const cacheKey = blobId ? `blob:${blobId}` : "";
+  const [url, setUrl] = useState<string | null>(() => (cacheKey ? mediaUrlCache.get(cacheKey) ?? null : null));
 
   useEffect(() => {
     if (!blobId) {
-      setAsyncUrl(null);
+      setUrl(null);
       return;
     }
-    const immediate = platform.syncBlobImageUrl(blobId);
-    setAsyncUrl(immediate);
-    if (immediate || !platform.isWeb) return;
+    const existing = mediaUrlCache.get(cacheKey);
+    if (existing) {
+      setUrl(existing);
+      return;
+    }
     let cancelled = false;
-    void platform.resolveBlobImageUrl(blobId).then((url) => {
-      if (!cancelled) setAsyncUrl(url);
+    setTransportTarget(workspaceMode(useWorkspaceStore.getState().current));
+    void fetchObjectUrl(cacheKey, `/cloud/blobs/${encodeURIComponent(blobId)}`).then((resolved) => {
+      if (!cancelled) setUrl(resolved);
     });
     return () => {
       cancelled = true;
     };
-  }, [blobId]);
+  }, [blobId, cacheKey]);
 
-  return sync ?? asyncUrl;
+  return url;
 }
 
 export function useWorkspaceImageUrl(path: string | null | undefined, version = 0): string | null {
   const epoch = useSyncExternalStore(subscribe, getEpoch, getEpoch);
-  const sync = path ? platform.syncWorkspaceImageUrl(path, version, epoch) : null;
-  const [asyncUrl, setAsyncUrl] = useState<string | null>(sync);
+  const current = useWorkspaceStore((s) => s.current);
+  const wsPath = current?.path ?? "";
+  const isLocal = !IS_WEB && current?.kind === "local";
+  const localDirect =
+    isLocal && path ? `${native.localFileUrl(path.startsWith("/") ? path : `${wsPath.replace(/[\\/]+$/, "")}/${path.replace(/^\/+/, "")}`)}?v=${version}&e=${epoch}` : null;
+  const cacheKey = path ? `ws:${wsPath}:${path}:${version}:${epoch}` : "";
+  const [url, setUrl] = useState<string | null>(() => localDirect ?? (cacheKey ? mediaUrlCache.get(cacheKey) ?? null : null));
 
   useEffect(() => {
     if (!path) {
-      setAsyncUrl(null);
+      setUrl(null);
       return;
     }
-    const immediate = platform.syncWorkspaceImageUrl(path, version, epoch);
-    setAsyncUrl(immediate);
-    if (immediate || !platform.isWeb) return;
+    if (localDirect) {
+      setUrl(localDirect);
+      return;
+    }
+    const existing = mediaUrlCache.get(cacheKey);
+    if (existing) {
+      setUrl(existing);
+      return;
+    }
     let cancelled = false;
-    void platform.resolveWorkspaceImageUrl(path, version, epoch).then((url) => {
-      if (!cancelled) setAsyncUrl(url);
+    const qs = new URLSearchParams({ workspace: wsPath, path });
+    setTransportTarget(workspaceMode(current));
+    void fetchObjectUrl(cacheKey, `/cloud/files/binary?${qs.toString()}`).then((resolved) => {
+      if (!cancelled) setUrl(resolved);
     });
     return () => {
       cancelled = true;
     };
-  }, [path, version, epoch]);
+  }, [path, wsPath, localDirect, cacheKey, current]);
 
-  return sync ?? asyncUrl;
+  return localDirect ?? url;
 }

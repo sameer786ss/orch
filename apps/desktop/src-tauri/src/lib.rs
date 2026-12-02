@@ -118,7 +118,51 @@ fn is_sign_in_callback_url(raw_url: &str) -> bool {
     })
 }
 
+pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
+    tauri_specta::Builder::<tauri::Wry>::new().commands(tauri_specta::collect_commands![
+        ipc::get_auth_user,
+        ipc::get_auth_token,
+        ipc::get_oauth_url,
+        ipc::sign_out_auth,
+        ipc::resolve_local_dir,
+        ipc::create_local_workspace,
+        ipc::read_local_file_bytes,
+        ipc::stop_dictation,
+        ipc::report_error,
+        ipc::check_macos_update,
+        ipc::orch_stream_stop,
+        ipc::orch_terminal_write,
+        ipc::orch_terminal_resize,
+        ipc::orch_terminal_close,
+    ])
+}
+
+pub fn export_bindings_to(path: &std::path::Path) {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).expect("create bindings parent directory");
+    }
+    specta_builder()
+        .export(specta_typescript::Typescript::default(), path)
+        .expect("failed to export tauri-specta bindings");
+}
+
 pub fn run() {
+    let specta_builder = specta_builder();
+
+    #[cfg(debug_assertions)]
+    export_bindings_to(std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../ui/src/lib/bindings.ts"
+    )));
+
+    let specta_handler = specta_builder.invoke_handler();
+    let raw_handler = tauri::generate_handler![
+        ipc::orch_fetch,
+        ipc::orch_stream,
+        ipc::start_dictation,
+        ipc::orch_terminal_open,
+    ];
+
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             let app_handle = app.clone();
@@ -202,50 +246,17 @@ pub fn run() {
 
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
-            ipc::get_auth_user,
-            ipc::get_auth_token,
-            ipc::get_oauth_url,
-            ipc::sign_out_auth,
-            ipc::resolve_local_dir,
-            ipc::create_local_workspace,
-            ipc::read_local_file_bytes,
-            ipc::start_dictation,
-            ipc::stop_dictation,
-            ipc::report_error,
-            ipc::check_macos_update,
-            ipc::orch_bootstrap,
-            ipc::orch_budget,
-            ipc::orch_connectors_list,
-            ipc::orch_connector_connect,
-            ipc::orch_connector_disconnect,
-            ipc::orch_projects_list,
-            ipc::orch_project_create,
-            ipc::orch_project_delete,
-            ipc::orch_sessions_list,
-            ipc::orch_session_delete,
-            ipc::orch_session_reset,
-            ipc::orch_session_load,
-            ipc::orch_session_load_earlier,
-            ipc::orch_begin_optimistic_turn,
-            ipc::orch_set_tail_error,
-            ipc::orch_stop_session_stream,
-            ipc::orch_chat_cancel,
-            ipc::orch_chat_send,
-            ipc::orch_chat_follow,
-            ipc::orch_user_events_start,
-            ipc::orch_user_events_stop,
-            ipc::orch_files_list,
-            ipc::orch_files_tree,
-            ipc::orch_file_read_text,
-            ipc::orch_file_read_binary,
-            ipc::orch_blob_upload,
-            ipc::orch_blob_download,
-            ipc::orch_terminal_open,
-            ipc::orch_terminal_write,
-            ipc::orch_terminal_resize,
-            ipc::orch_terminal_close,
-        ])
+        .invoke_handler(move |invoke| {
+            let is_raw = matches!(
+                invoke.message.command(),
+                "orch_fetch" | "orch_stream" | "start_dictation" | "orch_terminal_open"
+            );
+            if is_raw {
+                (raw_handler)(invoke)
+            } else {
+                (specta_handler)(invoke)
+            }
+        })
         .build(tauri::generate_context!())
         .expect("failed to build the application");
 

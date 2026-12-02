@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import type { FileEntry } from "../../lib/platform";
+import type { CloudFileEntry } from "@orch/api-client";
 import { getBasename, getDirname } from "../../lib/utils";
 import { FileIcon } from "../common/FileIcon";
 import type { CommandItem, Trigger } from "./types";
@@ -9,7 +9,7 @@ interface SuggestionsProps {
   anchorRef: RefObject<HTMLDivElement | null>;
   trigger: Trigger;
   query: string;
-  fileHits: FileEntry[];
+  fileHits: CloudFileEntry[];
   commandHits: CommandItem[];
   loadingFiles: boolean;
   activeIndex: number;

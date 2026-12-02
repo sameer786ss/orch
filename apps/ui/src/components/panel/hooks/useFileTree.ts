@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDebouncedCallback } from "use-debounce";
-import * as api from "../../../lib/api";
+import type { CloudDirListing, CloudTreeEntry } from "@orch/api-client";
 import { useArtifactsStore } from "../../../lib/artifacts";
-import type { CloudDirListing, CloudTreeEntry } from "../../../lib/generated";
-import { useWorkspaceStore } from "../../../lib/workspace";
+import { listWorkspaceDir } from "../../../lib/files";
+import { errorMessage } from "../../../lib/transport";
+import { useWorkspaceStore } from "../../../lib/workspaces";
 
 export const ROOT = "";
 
@@ -57,7 +58,7 @@ export function useFileTree() {
     }
     const seq = ++reqSeqRef.current;
     const paths = [ROOT, ...expandedRef.current];
-    const results = await Promise.allSettled(paths.map((path) => api.listWorkspaceDir(path)));
+    const results = await Promise.allSettled(paths.map((path) => listWorkspaceDir(path)));
     if (seq !== reqSeqRef.current) return;
 
     const next: Record<string, CloudDirListing> = {};
@@ -65,7 +66,7 @@ export function useFileTree() {
     let rootError: string | null = null;
     results.forEach((result, i) => {
       if (result.status === "fulfilled") next[paths[i]] = result.value;
-      else if (paths[i] === ROOT) rootError = api.errorMessage(result.reason);
+      else if (paths[i] === ROOT) rootError = errorMessage(result.reason);
       else gone.push(paths[i]);
     });
 
@@ -110,7 +111,7 @@ export function useFileTree() {
       }
       const seq = reqSeqRef.current;
       try {
-        const listing = await api.listWorkspaceDir(path);
+        const listing = await listWorkspaceDir(path);
         if (seq !== reqSeqRef.current) return;
         setListings((prev) => {
           const nextListings = { ...prev, [path]: listing };
@@ -122,7 +123,7 @@ export function useFileTree() {
       } catch (e) {
         if (seq !== reqSeqRef.current) return;
         setExpanded((prev) => without(prev, path));
-        setError(api.errorMessage(e));
+        setError(errorMessage(e));
       }
     },
     [workspacePath, treeVersion]

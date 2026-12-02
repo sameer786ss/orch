@@ -49,7 +49,7 @@ jobs:
           cache-all-crates: true
 
       - name: Build orch-cloud-harness
-        run: cargo build --locked --release --package orch-cloud-harness --target x86_64-unknown-linux-musl
+        run: cargo build --release --package orch-cloud-harness --target x86_64-unknown-linux-musl
 
       - name: Deploy to VM via SSH
         env:

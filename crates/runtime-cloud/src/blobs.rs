@@ -110,7 +110,7 @@ impl CloudBlobStore {
         if let Some(mut existing) = sqlx::query_as::<_, BlobRecord>(
             r#"
             SELECT blob_id, sha256, mime_type, size_bytes, name, width, height, r2_key
-            FROM orch_cloud_blobs
+            FROM blobs
             WHERE user_id = $1 AND sha256 = $2
             ORDER BY created_at DESC
             LIMIT 1
@@ -138,7 +138,7 @@ impl CloudBlobStore {
 
         sqlx::query(
             r#"
-            INSERT INTO orch_cloud_blobs (
+            INSERT INTO blobs (
                 blob_id, user_id, sha256, mime_type, size_bytes, name, width, height, r2_key, created_at
             )
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
@@ -181,7 +181,7 @@ impl CloudBlobStore {
         let record = sqlx::query_as::<_, BlobRecord>(
             r#"
             SELECT blob_id, sha256, mime_type, size_bytes, name, width, height, r2_key
-            FROM orch_cloud_blobs
+            FROM blobs
             WHERE blob_id = $1 AND user_id = $2
             "#,
         )
@@ -236,7 +236,7 @@ impl CloudBlobStore {
             let rec = sqlx::query_as::<_, BlobRecord>(
                 r#"
                 SELECT blob_id, sha256, mime_type, size_bytes, name, width, height, r2_key
-                FROM orch_cloud_blobs
+                FROM blobs
                 WHERE blob_id = $1 AND user_id = $2
                 "#,
             )

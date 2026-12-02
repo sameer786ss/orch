@@ -1,0 +1,747 @@
+package com.orch.app.ui
+
+import android.content.ContentResolver
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
+import com.orch.app.chat.ChatRow
+import com.orch.app.chat.EarlierRow
+import com.orch.app.chat.rowsOf
+import com.orch.app.data.ApiError
+import com.orch.app.data.ArtifactLoader
+import com.orch.app.data.CoreBridge
+import com.orch.app.data.OrchPreferences
+import com.orch.app.data.runCatchingSuspend
+import com.orch.app.data.toApiError
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import uniffi.orch_protocol.ActiveTurnView
+import uniffi.orch_protocol.AttachmentView
+import uniffi.orch_protocol.BlobRef
+import uniffi.orch_protocol.ChatMessageView
+import uniffi.orch_protocol.ClientLimits
+import uniffi.orch_protocol.CloudProjectDto
+import uniffi.orch_protocol.DictationEvent
+import uniffi.orch_protocol.MessageItemView
+import uniffi.orch_protocol.MessageRole
+import uniffi.orch_protocol.ModelInfo
+import uniffi.orch_protocol.SessionPatch
+import uniffi.orch_protocol.UserEvent
+import java.io.File
+import java.util.UUID
+
+const val CLOUD_SCRATCH_WORKSPACE = "cloud://scratch"
+
+private val ModelInfo.defaultThinkingEffort: String
+    get() = thinkingEfforts.firstOrNull() ?: "low"
+
+data class ModelUi(
+    val models: List<ModelInfo> = emptyList(),
+    val selectedModelId: String = "",
+    val thinkingEffort: String = "low"
+)
+
+data class ChatUi(
+    val sessionId: String,
+    val rows: List<ChatRow> = emptyList(),
+    val streaming: Boolean = false,
+    val loading: Boolean = false,
+    val loadFailed: Boolean = false,
+    val project: CloudProjectDto? = null,
+    val projectLocked: Boolean = false,
+    val contextTokens: Long = 0
+) {
+    val canSend: Boolean get() = !loadFailed
+    val workspaceUri: String get() = project?.workspace ?: CLOUD_SCRATCH_WORKSPACE
+    val workspaceName: String get() = project?.name ?: "Scratch"
+}
+
+data class PendingAttachment(
+    val uri: Uri,
+    val name: String,
+    val size: Long,
+    val isImage: Boolean
+)
+
+class ChatStreamViewModel(
+    private val scope: CoroutineScope,
+    private val core: CoreBridge,
+    private val preferences: OrchPreferences,
+    private val artifactLoader: ArtifactLoader,
+    private val resolver: ContentResolver,
+    private val uploadDir: File,
+    private val workspaceState: MutableStateFlow<WorkspaceUi>,
+    private val sessionsVm: SessionsViewModel,
+    private val findProjectForWorkspace: (String?, List<CloudProjectDto>) -> CloudProjectDto?,
+    private val loadProjects: suspend () -> List<CloudProjectDto>?,
+    private val onRefreshBudget: () -> Unit,
+    private val onFileWritten: (String?) -> Unit,
+    private val onDisconnectTerminal: () -> Unit,
+    private val emitNotice: (String) -> Unit,
+    private val reportError: (Throwable) -> Unit
+) {
+    private val _modelUi = MutableStateFlow(ModelUi())
+    val modelUi: StateFlow<ModelUi> = _modelUi.asStateFlow()
+
+    private val _chat = MutableStateFlow(ChatUi(sessionId = newSessionId()))
+    val chat: StateFlow<ChatUi> = _chat.asStateFlow()
+
+    private val _attachments = MutableStateFlow<List<PendingAttachment>>(emptyList())
+    val attachments: StateFlow<List<PendingAttachment>> = _attachments.asStateFlow()
+
+    private var limits: ClientLimits? = null
+
+    private val committedMessages = ArrayList<ChatMessageView>()
+    private var committedRows: List<ChatRow> = emptyList()
+    private var optimisticUser: ChatMessageView? = null
+    private var optimisticPreviewUris: List<String?> = emptyList()
+    private var activeTurn: ActiveTurnView? = null
+    private var activeTurnCancelled = false
+    private var pendingUploadRunId: String? = null
+    private var lastSeq: Long = 0L
+    private var earliestSeq: Long? = null
+    private var hasMore: Boolean = false
+    private var usageContextTokens: Long? = null
+
+    private var loadingEarlier = false
+    private var earlierFailed = false
+    private var pagingGeneration = 0
+
+    private var streamJob: Job? = null
+    private var historyJob: Job? = null
+    private var publishJob: Job? = null
+
+    fun setLimits(next: ClientLimits) {
+        limits = next
+    }
+
+    fun applyModels(list: List<ModelInfo>, savedModelId: String?, savedEffort: String?) {
+        if (list.isEmpty()) return
+        val preferredId = _modelUi.value.selectedModelId.takeIf { it.isNotBlank() } ?: savedModelId
+        val selected = list.firstOrNull { it.id == preferredId } ?: list.first()
+        val effort = resolveThinkingEffort(selected, savedEffort ?: _modelUi.value.thinkingEffort)
+        _modelUi.value = ModelUi(models = list, selectedModelId = selected.id, thinkingEffort = effort)
+    }
+
+    fun selectModel(id: String) {
+        val current = _modelUi.value
+        val model = current.models.firstOrNull { it.id == id } ?: return
+        val nextEffort = resolveThinkingEffort(model, current.thinkingEffort)
+        _modelUi.value = current.copy(selectedModelId = model.id, thinkingEffort = nextEffort)
+        scope.launch {
+            preferences.setModelId(model.id)
+            preferences.setThinkingEffort(nextEffort)
+        }
+    }
+
+    fun selectThinkingEffort(effort: String) {
+        val current = _modelUi.value
+        val model = current.models.firstOrNull { it.id == current.selectedModelId } ?: return
+        val resolved = resolveThinkingEffort(model, effort)
+        _modelUi.value = current.copy(thinkingEffort = resolved)
+        scope.launch { preferences.setThinkingEffort(resolved) }
+    }
+
+    fun onActiveProjectChanged(project: CloudProjectDto?) {
+        if (!_chat.value.projectLocked) {
+            _chat.update { it.copy(project = project) }
+        }
+    }
+
+    fun newChat(projectId: String? = workspaceState.value.activeProjectId) {
+        stopTracking()
+        applyPatchInternal(core.resetSession())
+        pendingUploadRunId = null
+        resetPaging()
+        val resolvedProject = projectId?.let { id ->
+            workspaceState.value.projects.firstOrNull { it.id == id }
+        }
+        _chat.value = ChatUi(sessionId = newSessionId(), project = resolvedProject)
+        _attachments.value = emptyList()
+    }
+
+    fun openSession(id: String, force: Boolean = false) {
+        val sameSession = id == _chat.value.sessionId
+        if (!force && sameSession && _chat.value.rows.isNotEmpty()) return
+        stopTracking()
+        applyPatchInternal(core.resetSession())
+        pendingUploadRunId = null
+        resetPaging()
+        if (!sameSession) _attachments.value = emptyList()
+        val summary = workspaceState.value.sessions.firstOrNull { it.id == id }
+        val initialProject = findProjectForWorkspace(summary?.workspacePath, workspaceState.value.projects)
+            ?: _chat.value.project.takeIf { sameSession }
+        usageContextTokens = summary?.contextTokens
+        _chat.value = ChatUi(
+            sessionId = id,
+            loading = true,
+            project = initialProject,
+            contextTokens = usageContextTokens ?: 0L
+        )
+        historyJob = scope.launch {
+            val loadedDeferred = async {
+                runCatchingSuspend { core.loadSession(sessionId = id, limit = HISTORY_LIMIT) }
+            }
+            val listDeferred = async { sessionsVm.loadSessions() }
+            val projectsDeferred = async {
+                val ws = workspaceState.value
+                if (ws.projects.isEmpty() || ws.projectsFailed) loadProjects() else ws.projects
+            }
+            val patch = loadedDeferred.await().getOrElse {
+                reportError(it)
+                _chat.update { state -> state.copy(loading = false, loadFailed = true) }
+                return@launch
+            }
+            val freshSummary = listDeferred.await()?.firstOrNull { it.id == id } ?: summary
+            val projectList = projectsDeferred.await() ?: workspaceState.value.projects
+            val matchedProject = findProjectForWorkspace(freshSummary?.workspacePath, projectList)
+                ?: _chat.value.project
+            _chat.update { state -> state.copy(project = matchedProject, loading = false, loadFailed = false) }
+            applyPatchInternal(patch)
+            publishNow()
+            if ((patch as? SessionPatch.SessionReset)?.activeTurn != null || freshSummary?.running == true) {
+                followCurrentSession(id)
+            }
+        }
+    }
+
+    fun loadEarlier() {
+        val current = _chat.value
+        if (!hasMore || loadingEarlier) return
+        val id = current.sessionId
+        val generation = pagingGeneration
+        loadingEarlier = true
+        earlierFailed = false
+        publishNow()
+        scope.launch {
+            val result = runCatchingSuspend { core.loadOlderHistory(id, HISTORY_LIMIT) }
+            if (_chat.value.sessionId != id || pagingGeneration != generation) return@launch
+            loadingEarlier = false
+            result.onSuccess { patch ->
+                if (patch != null) applyPatchInternal(patch) else hasMore = false
+            }.onFailure {
+                earlierFailed = true
+                reportError(it)
+            }
+            publishNow()
+        }
+    }
+
+    fun deleteSession(id: String) {
+        if (!sessionsVm.markDeleting(id)) return
+        val deletingCurrent = _chat.value.sessionId == id
+        val currentProjectId = _chat.value.project?.id
+        sessionsVm.removeDeleted(id)
+        if (deletingCurrent) newChat(currentProjectId)
+
+        scope.launch {
+            val result = runCatchingSuspend { core.deleteSession(id) }
+            sessionsVm.unmarkDeleting(id)
+            if (result.isFailure) {
+                result.exceptionOrNull()?.let(reportError)
+                sessionsVm.refreshSessions()
+            }
+        }
+    }
+
+    fun addAttachments(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val activeLimits = limits
+        if (activeLimits == null) {
+            emitNotice("Wait a moment while loading attachment limits.")
+            return
+        }
+        val current = _attachments.value
+        val existingUris = current.mapTo(HashSet()) { it.uri }
+        val additions = ArrayList<PendingAttachment>()
+        for (uri in uris) {
+            if (!existingUris.add(uri)) continue
+            val described = describe(uri, activeLimits) ?: continue
+            if (described.size.toULong() > activeLimits.maxAttachmentFileBytes) {
+                emitNotice("${described.name} exceeds the file size limit.")
+                continue
+            }
+            additions += described
+        }
+        val combined = current + additions
+        val total = combined.sumOf { it.size }
+        if (total.toULong() > activeLimits.maxAttachmentTotalBytes) {
+            emitNotice("Selected attachments exceed the total size limit.")
+            return
+        }
+        _attachments.value = combined
+    }
+
+    fun removeAttachment(uri: Uri) {
+        _attachments.value = _attachments.value.filterNot { it.uri == uri }
+    }
+
+    fun send(text: String): Boolean {
+        val ui = _chat.value
+        val workspaceUri = ui.workspaceUri
+        val prompt = text.trim()
+        val pending = _attachments.value
+        if (ui.streaming || ui.loading || !ui.canSend || (prompt.isEmpty() && pending.isEmpty())) return false
+        val modelState = _modelUi.value
+        val model = modelState.models.firstOrNull { it.id == modelState.selectedModelId } ?: modelState.models.firstOrNull()
+        if (model == null) {
+            emitNotice("Models are still loading.")
+            return false
+        }
+        if (pending.any { it.isImage } && !model.capabilities.contains("images")) {
+            emitNotice("${model.name} does not support image attachments.")
+            return false
+        }
+
+        val sessionId = ui.sessionId
+        val runId = "run-${UUID.randomUUID()}"
+        val idempotencyKey = UUID.randomUUID().toString()
+        val optimisticAttachments = pending.map { item ->
+            AttachmentView(
+                name = item.name,
+                path = null,
+                blobId = null,
+                mimeType = null,
+                sizeBytes = item.size.toULong(),
+                width = null,
+                height = null,
+                lineRange = null,
+                isImage = item.isImage
+            )
+        }
+        pendingUploadRunId = runId
+        optimisticPreviewUris = pending.map { if (it.isImage) it.uri.toString() else null }
+        val optimisticPatches = core.beginOptimisticTurn(runId, prompt, optimisticAttachments)
+        for (patch in optimisticPatches) applyPatchInternal(patch)
+        _attachments.value = emptyList()
+        publishNow()
+
+        ui.project?.id?.let { projectId -> scope.launch { core.warmProject(projectId) } }
+
+        stopTracking()
+        streamJob = scope.launch {
+            var firstFrameMarked = false
+            val uploaded = if (pending.isEmpty()) {
+                emptyList()
+            } else {
+                runCatchingSuspend { uploadAttachments(pending) }.getOrElse { error ->
+                    pendingUploadRunId = null
+                    for (patch in core.abortOptimisticTurn()) applyPatchInternal(patch)
+                    _attachments.value = pending
+                    publishNow()
+                    reportError(error)
+                    return@launch
+                }
+            }
+
+            val result = runCatchingSuspend {
+                core.sendChat(
+                    sessionId = sessionId,
+                    prompt = prompt,
+                    model = model.id,
+                    workspace = workspaceUri,
+                    attachments = uploaded,
+                    thinkingEffort = modelState.thinkingEffort,
+                    idempotencyKey = idempotencyKey,
+                    onPatch = { patch ->
+                        if (!firstFrameMarked) {
+                            firstFrameMarked = true
+                            onFirstFrame(sessionId, workspaceUri)
+                        }
+                        onCorePatch(sessionId, patch)
+                    },
+                    onError = ::onStreamError
+                )
+            }
+            if (result.isFailure) {
+                if (activeTurn == null && optimisticUser != null) {
+                    pendingUploadRunId = null
+                    for (patch in core.abortOptimisticTurn()) applyPatchInternal(patch)
+                    _attachments.value = pending
+                    publishNow()
+                }
+                result.exceptionOrNull()?.let(reportError)
+            }
+            sessionsVm.markIdle(sessionId)
+            onRefreshBudget()
+        }
+        return true
+    }
+
+    fun stop() {
+        val id = _chat.value.sessionId
+        scope.launch {
+            runCatchingSuspend { core.cancelChat(id) }.onFailure(reportError)
+        }
+        scope.launch {
+            delay(CANCEL_TIMEOUT_MS)
+            if (_chat.value.sessionId == id && _chat.value.streaming) {
+                core.stopSessionStream()
+                streamJob?.cancel()
+                pendingUploadRunId = null
+                activeTurnCancelled = true
+                activeTurn = activeTurn?.let { turn ->
+                    turn.copy(message = turn.message.copy(streaming = false))
+                }
+                publishNow()
+                sessionsVm.markIdle(id)
+            }
+        }
+    }
+
+    fun handleSessionChanged(event: UserEvent.SessionChanged) {
+        val ui = _chat.value
+        if (event.sessionId == ui.sessionId && streamJob?.isActive != true && !ui.loading) {
+            if (event.running || event.lastSeq > lastSeq) {
+                followCurrentSession(event.sessionId)
+            }
+        }
+    }
+
+    fun handleSessionDeleted(event: UserEvent.SessionDeleted) {
+        if (_chat.value.sessionId == event.sessionId) newChat()
+    }
+
+    fun handleResyncRequired() {
+        val ui = _chat.value
+        if (streamJob?.isActive != true && !ui.loading && (committedMessages.isNotEmpty() || ui.loadFailed)) {
+            openSession(ui.sessionId, force = true)
+        }
+    }
+
+    suspend fun startDictation(onEvent: (DictationEvent) -> Unit): Result<Unit> =
+        runCatchingSuspend { core.dictationStart("en-US", onEvent) }
+
+    fun pushDictationPcm(pcm16: ByteArray) = core.dictationPushPcm(pcm16)
+    fun stopDictation() = core.dictationStop()
+    fun cancelDictation() = core.dictationCancel()
+
+    fun shutdown() {
+        core.dictationCancel()
+        core.stopSessionStream()
+        stopTracking()
+    }
+
+    private fun describe(uri: Uri, activeLimits: ClientLimits): PendingAttachment? = runCatching {
+        var name = uri.lastPathSegment ?: "file"
+        var size = -1L
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (nameIndex >= 0) cursor.getString(nameIndex)?.let { name = it }
+                val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) size = cursor.getLong(sizeIndex)
+            }
+        }
+        if (size < 0) size = resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+        if (size < 0) resolver.openInputStream(uri)?.use { } ?: return null
+        val mime = resolver.getType(uri)?.lowercase() ?: ""
+        val ext = name.substringAfterLast('.', "").lowercase()
+        val isImage = activeLimits.imageExtensions.any { it.equals(ext, ignoreCase = true) } || mime.startsWith("image/")
+        PendingAttachment(uri, name, size.coerceAtLeast(0), isImage)
+    }.getOrNull()
+
+    private suspend fun uploadAttachments(items: List<PendingAttachment>): List<BlobRef> {
+        if (items.isEmpty()) return emptyList()
+        val activeLimits = limits ?: throw ApiError(-1, "Attachment limits are not loaded yet.")
+        return withContext(Dispatchers.IO) {
+            uploadDir.mkdirs()
+            var totalBytes = 0L
+            val out = ArrayList<BlobRef>(items.size)
+            val buffer = ByteArray(64 * 1024)
+            for (item in items) {
+                val tempFile = File(uploadDir, "up-${UUID.randomUUID()}.bin")
+                try {
+                    val input = resolver.openInputStream(item.uri)
+                        ?: throw ApiError(-1, "Unable to read ${item.name}.")
+                    var fileBytes = 0L
+                    input.use { src ->
+                        tempFile.outputStream().use { dst ->
+                            while (true) {
+                                val read = src.read(buffer)
+                                if (read <= 0) break
+                                fileBytes += read
+                                if (fileBytes.toULong() > activeLimits.maxAttachmentFileBytes) {
+                                    throw ApiError(413, "${item.name} exceeds the file size limit.")
+                                }
+                                totalBytes += read
+                                if (totalBytes.toULong() > activeLimits.maxAttachmentTotalBytes) {
+                                    throw ApiError(413, "Attachments exceed the total size limit.")
+                                }
+                                dst.write(buffer, 0, read)
+                            }
+                        }
+                    }
+                    val ext = item.name.substringAfterLast('.', "").lowercase()
+                    val mimeType = resolver.getType(item.uri)?.takeIf { it.isNotBlank() }
+                        ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+                        ?: "application/octet-stream"
+                    val ref = core.uploadBlobFile(tempFile.absolutePath, mimeType, item.name)
+                    if (item.isImage) {
+                        artifactLoader.cacheBlobFromFile(ref.blobId, tempFile)
+                    }
+                    out += ref
+                } finally {
+                    runCatching { tempFile.delete() }
+                }
+            }
+            out
+        }
+    }
+
+    private fun followCurrentSession(sessionId: String) {
+        stopTracking()
+        streamJob = scope.launch {
+            val result = runCatchingSuspend {
+                core.followSession(
+                    sessionId = sessionId,
+                    onPatch = { patch -> onCorePatch(sessionId, patch) },
+                    onError = ::onStreamError
+                )
+            }
+            if (result.isFailure) {
+                result.exceptionOrNull()?.let(reportError)
+            }
+            sessionsVm.markIdle(sessionId)
+            onRefreshBudget()
+        }
+    }
+
+    private fun onCorePatch(sessionId: String, patch: SessionPatch) {
+        scope.launch {
+            if (_chat.value.sessionId != sessionId) return@launch
+            applyPatchInternal(patch)
+            if (patch is SessionPatch.TurnCommitted || patch is SessionPatch.SessionReset) {
+                sessionsVm.refreshSessions()
+                publishNow()
+            } else {
+                publishSoon()
+            }
+        }
+    }
+
+    private fun applyPatchInternal(patch: SessionPatch) {
+        when (patch) {
+            is SessionPatch.SessionReset -> {
+                committedMessages.clear()
+                committedMessages.addAll(patch.messages)
+                committedRows = committedMessages.flatMap { rowsOf(it) }
+                optimisticUser = null
+                optimisticPreviewUris = emptyList()
+                activeTurn = patch.activeTurn
+                activeTurnCancelled = false
+                lastSeq = patch.lastSeq
+                earliestSeq = patch.earliestSeq
+                hasMore = patch.hasMore
+                usageContextTokens = patch.usage?.contextTokens?.toLong()
+            }
+            is SessionPatch.HistoryPrepended -> {
+                if (patch.messages.isNotEmpty()) {
+                    val existingIds = committedMessages.mapTo(HashSet()) { it.id }
+                    val fresh = patch.messages.filter { existingIds.add(it.id) }
+                    if (fresh.isNotEmpty()) {
+                        committedMessages.addAll(0, fresh)
+                        committedRows = fresh.flatMap { rowsOf(it) } + committedRows
+                    }
+                }
+                hasMore = patch.hasMore
+                earliestSeq = patch.earliestSeq
+            }
+            is SessionPatch.OptimisticUserSet -> {
+                optimisticUser = patch.message
+                if (patch.message == null) optimisticPreviewUris = emptyList()
+            }
+            is SessionPatch.ActiveTurnUpdated -> {
+                pendingUploadRunId = null
+                activeTurnCancelled = false
+                activeTurn = patch.turn
+                patch.turn.usage?.contextTokens?.toLong()?.let { usageContextTokens = it }
+            }
+            is SessionPatch.ActiveTextAppended -> {
+                val current = activeTurn ?: return
+                if (current.runId != patch.runId) return
+                val updatedItems = appendDeltaToItems(
+                    items = current.message.items,
+                    itemId = patch.itemId,
+                    isReasoning = patch.isReasoning,
+                    delta = patch.delta
+                )
+                activeTurn = current.copy(
+                    rev = patch.rev,
+                    message = current.message.copy(items = updatedItems)
+                )
+            }
+            is SessionPatch.TurnCommitted -> {
+                pendingUploadRunId = null
+                if (patch.messages.isNotEmpty()) {
+                    val existingIds = committedMessages.mapTo(HashSet()) { it.id }
+                    val fresh = patch.messages.filter { existingIds.add(it.id) }
+                    if (fresh.isNotEmpty()) {
+                        committedMessages.addAll(fresh)
+                        committedRows = committedRows + fresh.flatMap { rowsOf(it) }
+                    }
+                }
+                lastSeq = maxOf(lastSeq, patch.lastSeq)
+                patch.usage?.contextTokens?.toLong()?.let { usageContextTokens = it }
+                optimisticUser = null
+                optimisticPreviewUris = emptyList()
+                if (!patch.stillStreaming) {
+                    activeTurn = null
+                    activeTurnCancelled = false
+                }
+            }
+            is SessionPatch.FileInvalidated -> onFileWritten(patch.path)
+            is SessionPatch.SessionError -> {
+                onStreamError(patch.message)
+                activeTurn?.let { turn ->
+                    if (turn.message.error == null) {
+                        activeTurn = turn.copy(message = turn.message.copy(error = patch.message))
+                    }
+                }
+            }
+        }
+    }
+
+    private fun appendDeltaToItems(
+        items: List<MessageItemView>,
+        itemId: String,
+        isReasoning: Boolean,
+        delta: String
+    ): List<MessageItemView> {
+        if (delta.isEmpty()) return items
+        if (isReasoning) {
+            val idx = items.indexOfLast { it is MessageItemView.Reasoning && it.id == itemId }
+            return if (idx >= 0) {
+                val prev = items[idx] as MessageItemView.Reasoning
+                items.toMutableList().apply {
+                    this[idx] = prev.copy(text = prev.text + delta, active = true)
+                }
+            } else {
+                items + MessageItemView.Reasoning(
+                    id = itemId,
+                    text = delta,
+                    active = true,
+                    durationSeconds = null
+                )
+            }
+        }
+        val idx = items.indexOfLast { it is MessageItemView.Text && it.id == itemId }
+        return if (idx >= 0) {
+            val prev = items[idx] as MessageItemView.Text
+            items.toMutableList().apply {
+                this[idx] = prev.copy(text = prev.text + delta, active = true)
+            }
+        } else {
+            items + MessageItemView.Text(
+                id = itemId,
+                text = delta,
+                active = true
+            )
+        }
+    }
+
+    private fun onStreamError(message: String) {
+        emitNotice(message)
+        scope.launch {
+            pendingUploadRunId = null
+            activeTurn = activeTurn?.let { turn ->
+                turn.copy(message = turn.message.copy(streaming = false))
+            }
+            publishNow()
+        }
+    }
+
+    private fun onFirstFrame(sessionId: String, workspaceUri: String) {
+        val nowSecs = System.currentTimeMillis() / 1000L
+        scope.launch {
+            sessionsVm.ensureLiveSession(sessionId, workspaceUri, nowSecs)
+        }
+    }
+
+    private fun stopTracking() {
+        historyJob?.cancel()
+        streamJob?.cancel()
+        publishJob?.cancel()
+        onDisconnectTerminal()
+    }
+
+    private fun resetPaging() {
+        pagingGeneration += 1
+        loadingEarlier = false
+        earlierFailed = false
+    }
+
+    private fun publishSoon() {
+        if (publishJob?.isActive == true) return
+        publishJob = scope.launch {
+            delay(PUBLISH_INTERVAL_MS)
+            publish()
+        }
+    }
+
+    private fun publishNow() {
+        publishJob?.cancel()
+        publish()
+    }
+
+    private fun publish() {
+        val currentTurn = activeTurn
+        val rows = buildList(committedRows.size + 8) {
+            if (hasMore) add(EarlierRow(loadingEarlier, earlierFailed))
+            addAll(committedRows)
+            optimisticUser?.let { addAll(rowsOf(it, previewUris = optimisticPreviewUris)) }
+            when {
+                currentTurn != null -> addAll(rowsOf(currentTurn.message, cancelled = activeTurnCancelled))
+                pendingUploadRunId != null -> addAll(
+                    rowsOf(
+                        ChatMessageView(
+                            id = "pending-assistant",
+                            role = MessageRole.ASSISTANT,
+                            text = null,
+                            items = emptyList(),
+                            attachments = emptyList(),
+                            streaming = true,
+                            error = null,
+                            notice = null
+                        )
+                    )
+                )
+            }
+        }
+        val isStreaming = (currentTurn?.message?.streaming == true) || pendingUploadRunId != null
+        val hasUser = optimisticUser != null || committedMessages.any { it.role == MessageRole.USER }
+        val tokens = currentTurn?.usage?.contextTokens?.toLong() ?: usageContextTokens ?: 0L
+        _chat.update {
+            it.copy(
+                rows = rows,
+                streaming = isStreaming,
+                projectLocked = hasUser,
+                contextTokens = tokens
+            )
+        }
+    }
+
+    private fun resolveThinkingEffort(model: ModelInfo, preferred: String?): String {
+        if (model.thinkingEfforts.isEmpty()) return "low"
+        if (!preferred.isNullOrBlank() && model.thinkingEfforts.contains(preferred)) return preferred
+        return model.defaultThinkingEffort
+    }
+
+    private fun newSessionId(): String = UUID.randomUUID().toString()
+
+    private companion object {
+        const val HISTORY_LIMIT = 200
+        const val PUBLISH_INTERVAL_MS = 32L
+        const val CANCEL_TIMEOUT_MS = 4000L
+    }
+}

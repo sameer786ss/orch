@@ -1,17 +1,16 @@
-import { Children, isValidElement, memo, useMemo, type ReactNode } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
-import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
-import rehypeKatex from "rehype-katex";
+import { isValidElement, memo, type ReactNode } from "react";
+import { code } from "@streamdown/code";
+import { math } from "@streamdown/math";
+import { Streamdown, type Components } from "streamdown";
 import "katex/dist/katex.min.css";
-import { LuArrowUpRight, LuCheck, LuCopy } from "react-icons/lu";
-import { openExternal } from "../../lib/api";
-import { createMentionRegex, looksLikePath, useCopy } from "../../lib/utils";
-import { useWorkspaceImageUrl } from "../../lib/images";
-import { FileChip } from "../common/FileChip";
-import { Button, IconButton } from "../ui/Button";
+import "streamdown/styles.css";
+import { LuArrowUpRight } from "react-icons/lu";
 import { useArtifactsStore } from "../../lib/artifacts";
-import { getGrammar, highlight } from "./highlight";
+import { useWorkspaceImageUrl } from "../../lib/images";
+import { native } from "../../lib/native";
+import { createMentionRegex, looksLikePath } from "../../lib/utils";
+import { FileChip } from "../common/FileChip";
+import { Button } from "../ui/Button";
 
 export function renderTextWithMentions(text: string): ReactNode {
   if (!text) return text;
@@ -75,26 +74,6 @@ function nodeText(node: ReactNode): string {
   return "";
 }
 
-const CodeBlock = memo(function CodeBlock({ lang, code }: { lang: string; code: string }) {
-  const { copied, copy } = useCopy(code, 1500);
-  const grammar = useMemo(() => (lang ? getGrammar(lang) : null), [lang]);
-  const content = useMemo(() => (grammar && code ? highlight(code, grammar) : code), [code, grammar]);
-
-  return (
-    <div className="code">
-      <div className="code-head">
-        <span>{lang || "code"}</span>
-        <IconButton label={copied ? "Copied" : "Copy code"} side="top" size="sm" onClick={copy}>
-          {copied ? <LuCheck /> : <LuCopy />}
-        </IconButton>
-      </div>
-      <pre className="selectable">
-        <code>{content}</code>
-      </pre>
-    </div>
-  );
-});
-
 function WorkspaceImage({ src, alt }: { src: string; alt?: string }) {
   const isData = src.startsWith("data:");
   const workspaceUrl = useWorkspaceImageUrl(isData ? null : parseWorkspaceHref(src).path);
@@ -113,13 +92,6 @@ const COMPONENTS: Components = {
       <table>{children}</table>
     </div>
   ),
-  pre: ({ children }) => {
-    const child = Children.toArray(children)[0];
-    const className = isValidElement<{ className?: string }>(child) ? (child.props.className ?? "") : "";
-    const lang = /language-([a-zA-Z0-9_+-]+)/.exec(className)?.[1]?.toLowerCase() ?? "";
-    return <CodeBlock lang={lang} code={nodeText(children).replace(/\n$/, "")} />;
-  },
-  code: ({ node: _node, ...props }) => <code {...props} />,
   a: ({ node: _node, href, children, ...props }) => {
     const link = href ?? "";
     if (!link) return <span {...props}>{children}</span>;
@@ -151,7 +123,7 @@ const COMPONENTS: Components = {
     if (!isSafeExternalHref(link)) {
       return <span>{children}</span>;
     }
-    const openExternalLink = () => void openExternal(link);
+    const openExternalLink = () => void native.openExternal(link);
     return (
       <a
         {...props}
@@ -177,7 +149,7 @@ const COMPONENTS: Components = {
     if (!source) return null;
     if (/^https?:/i.test(source)) {
       return (
-        <Button variant="subtle" size="sm" title={source} onClick={() => void openExternal(source)}>
+        <Button variant="subtle" size="sm" title={source} onClick={() => void native.openExternal(source)}>
           <span>{alt || "Remote image"}</span>
           <LuArrowUpRight />
         </Button>
@@ -187,102 +159,30 @@ const COMPONENTS: Components = {
   },
 };
 
-const REMARK = [remarkGfm, remarkMath];
-const REHYPE = [rehypeKatex];
+const PLUGINS = { code, math };
 
-function splitBlocks(text: string): string[] {
-  if (/^\s{0,3}\[[^\]]+\]:\s/m.test(text) || /^\s{0,3}\[\^[^\]]+\]:/m.test(text)) {
-    return [text];
-  }
-
-  const blocks: string[] = [];
-  let current: string[] = [];
-  let fenceChar: string | null = null;
-  let fenceLen = 0;
-  let inMath = false;
-
-  const flush = () => {
-    if (current.length) blocks.push(current.join("\n"));
-    current = [];
-  };
-
-  for (const line of text.split("\n")) {
-    if (fenceChar) {
-      current.push(line);
-      const closeMatch = /^\s{0,3}(`{3,}|~{3,})\s*$/.exec(line);
-      if (closeMatch && closeMatch[1][0] === fenceChar && closeMatch[1].length >= fenceLen) {
-        fenceChar = null;
-        fenceLen = 0;
-        flush();
-      }
-      continue;
-    }
-
-    if (inMath) {
-      current.push(line);
-      if (/^\s{0,3}\$\$\s*$/.test(line)) {
-        inMath = false;
-        flush();
-      }
-      continue;
-    }
-
-    const openFence = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
-    if (openFence) {
-      flush();
-      fenceChar = openFence[1][0];
-      fenceLen = openFence[1].length;
-      current.push(line);
-      continue;
-    }
-
-    if (/^\s{0,3}\$\$/.test(line)) {
-      flush();
-      current.push(line);
-      const trimmed = line.trim();
-      if (trimmed.length > 2 && trimmed.endsWith("$$")) {
-        flush();
-      } else {
-        inMath = true;
-      }
-      continue;
-    }
-
-    if (/^#{1,6}\s/.test(line)) {
-      flush();
-      blocks.push(line);
-      continue;
-    }
-
-    if (line.trim() === "") {
-      if (!current.length) continue;
-      if (!/^\s*([-*+]|\d+[.)])\s/.test(current[0])) {
-        flush();
-        continue;
-      }
-    }
-    current.push(line);
-  }
-  flush();
-  return blocks.length ? blocks : [text];
-}
-
-const Block = memo(function Block({ text }: { text: string }) {
-  return (
-    <ReactMarkdown remarkPlugins={REMARK} rehypePlugins={REHYPE} components={COMPONENTS}>
-      {text}
-    </ReactMarkdown>
-  );
-});
-
-export const Markdown = memo(function Markdown({ children }: { children: string }) {
-  const blocks = useMemo(() => (children?.trim() ? splitBlocks(children) : []), [children]);
-  if (!blocks.length) return null;
+export const Markdown = memo(function Markdown({
+  children,
+  streaming = false,
+}: {
+  children: string;
+  streaming?: boolean;
+}) {
+  if (!children?.trim()) return null;
   return (
     <div className="prose selectable">
-      {blocks.map((block, i) => (
-        <Block key={i} text={block} />
-      ))}
+      <Streamdown
+        plugins={PLUGINS}
+        components={COMPONENTS}
+        mode={streaming ? "streaming" : "static"}
+        isAnimating={streaming}
+        lineNumbers={false}
+        shikiTheme={["github-dark", "github-dark"]}
+        controls={{ code: true, table: true }}
+        animated={streaming ? { animation: "fadeIn", duration: 150, sep: "word" } : false}
+      >
+        {children}
+      </Streamdown>
     </div>
   );
 });

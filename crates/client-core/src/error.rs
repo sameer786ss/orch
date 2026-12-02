@@ -15,6 +15,7 @@ impl ClientError {
         Self { status: None, code: None, message: err.to_string() }
     }
 
+    #[cfg(feature = "ws")]
     pub(crate) fn request(err: reqwest::Error) -> Self {
         let err = err.without_url();
         let mut message = err.to_string();

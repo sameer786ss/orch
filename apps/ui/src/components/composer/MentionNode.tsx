@@ -1,7 +1,8 @@
 import type { KeyboardEvent, MouseEvent } from "react";
-import { NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps } from "@tiptap/react";
-import type { Node as ProseNode } from "@tiptap/pm/model";
+import { NodeViewWrapper, ReactNodeViewRenderer, type Editor, type ReactNodeViewProps } from "@tiptap/react";
 import Mention from "@tiptap/extension-mention";
+
+type ProseNode = Editor["state"]["doc"];
 import { getBasename } from "../../lib/utils";
 import { FileIcon } from "../common/FileIcon";
 import { useArtifactsStore } from "../../lib/artifacts";

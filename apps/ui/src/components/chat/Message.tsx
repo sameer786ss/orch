@@ -11,7 +11,7 @@ import {
   LuTerminal,
   LuTriangleAlert,
 } from "react-icons/lu";
-import type { ChatMessageView, MessageItemView, ToolIcon } from "../../lib/generated";
+import type { ChatMessageView, MessageItemView, ToolIcon } from "@orch/api-client";
 import { useCopy } from "../../lib/utils";
 import { Attachment } from "../common/Attachment";
 import { ConnectorIcon } from "../common/ConnectorIcon";
@@ -323,7 +323,7 @@ function AssistantMessage({ message }: { message: ChatMessageView }) {
         ) : segment.kind === "compacted" ? (
           <Divider key={`cmp-${segment.id}`} item={segment.item} />
         ) : (
-          <Markdown key={segment.id}>{segment.text}</Markdown>
+          <Markdown key={segment.id} streaming={streaming}>{segment.text}</Markdown>
         )
       )}
       {pending && <WorkRun run={PENDING_RUN} items={[]} />}

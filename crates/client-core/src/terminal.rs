@@ -3,12 +3,13 @@ use std::time::Duration;
 
 use dashmap::DashMap;
 use futures::{SinkExt, StreamExt};
+use orch_protocol::models::TerminalTicketResponse;
 use serde_json::json;
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
+use url::Url;
 
 use crate::error::{ClientError, ClientResult};
-use crate::http::OrchHttpClient;
 
 enum TerminalCommand {
     Input(Vec<u8>),
@@ -29,7 +30,8 @@ impl TerminalManager {
     #[allow(clippy::too_many_arguments)]
     pub async fn open<FOpen, FData, FExit, FErr>(
         &self,
-        http: &OrchHttpClient,
+        http: &reqwest::Client,
+        gateway_base_url: &str,
         token: &str,
         id: String,
         workspace: &str,
@@ -47,10 +49,40 @@ impl TerminalManager {
         FErr: Fn(String) + Send + Sync + 'static,
     {
         self.close(&id);
-        let ticket = http.issue_terminal_ticket(token).await?;
-        let ws_url = http.terminal_ws_url(workspace, cols, rows, &ticket)?;
+        let base = gateway_base_url.trim_end_matches('/');
+        let ticket_resp = http
+            .post(format!("{base}/cloud/terminal/ticket"))
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(ClientError::request)?;
+        if !ticket_resp.status().is_success() {
+            let status = ticket_resp.status().as_u16();
+            let body = ticket_resp.text().await.unwrap_or_default();
+            return Err(ClientError::http(status, None, body));
+        }
+        let ticket = ticket_resp
+            .json::<TerminalTicketResponse>()
+            .await
+            .map_err(ClientError::network)?
+            .ticket;
+        let ws_base = if let Some(rest) = base.strip_prefix("https://") {
+            format!("wss://{rest}")
+        } else if let Some(rest) = base.strip_prefix("http://") {
+            format!("ws://{rest}")
+        } else {
+            return Err(ClientError::other("Invalid gateway URL"));
+        };
+        let mut ws_url = Url::parse(&format!("{ws_base}/cloud/terminal"))
+            .map_err(ClientError::network)?;
+        ws_url
+            .query_pairs_mut()
+            .append_pair("workspace", workspace)
+            .append_pair("cols", &cols.to_string())
+            .append_pair("rows", &rows.to_string())
+            .append_pair("ticket", &ticket);
 
-        let (ws_stream, _) = tokio_tungstenite::connect_async(&ws_url)
+        let (ws_stream, _) = tokio_tungstenite::connect_async(ws_url.as_str())
             .await
             .map_err(|e| ClientError::network(format!("terminal websocket failed: {e}")))?;
 

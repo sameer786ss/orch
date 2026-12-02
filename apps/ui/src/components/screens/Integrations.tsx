@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { LuX } from "react-icons/lu";
-import { connectConnector, disconnectConnector, errorMessage } from "../../lib/api";
+import type { ConnectorDto } from "@orch/api-client";
 import { useConnectorsStore } from "../../lib/connectors";
-import type { ConnectorDto } from "../../lib/platform";
+import { errorMessage } from "../../lib/transport";
 import { ConnectorIcon } from "../common/ConnectorIcon";
 import { Button, IconButton } from "../ui/Button";
 
@@ -66,6 +66,8 @@ export function Integrations() {
   const loaded = useConnectorsStore((s) => s.loaded);
   const error = useConnectorsStore((s) => s.error);
   const refresh = useConnectorsStore((s) => s.refresh);
+  const connectAction = useConnectorsStore((s) => s.connect);
+  const disconnectAction = useConnectorsStore((s) => s.disconnect);
   const setError = useConnectorsStore((s) => s.setError);
   const [pending, setPending] = useState<Pending | null>(null);
   const [filter, setFilter] = useState("all");
@@ -101,13 +103,13 @@ export function Integrations() {
       setPending({ id, kind: "connect" });
       setError(null);
       try {
-        await connectConnector(id);
+        await connectAction(id);
       } catch (e) {
         setError(errorMessage(e));
         setPending(null);
       }
     },
-    [setError]
+    [connectAction, setError]
   );
 
   const disconnect = useCallback(
@@ -115,15 +117,14 @@ export function Integrations() {
       setPending({ id, kind: "disconnect" });
       setError(null);
       try {
-        await disconnectConnector(id);
-        await refresh();
+        await disconnectAction(id);
       } catch (e) {
         setError(errorMessage(e));
       } finally {
         setPending(null);
       }
     },
-    [refresh, setError]
+    [disconnectAction, setError]
   );
 
   const filters = useMemo(() => {

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
-import { openExternal } from "../../lib/api";
 import { useAuthStore } from "../../lib/auth";
-import { IS_WEB } from "../../lib/platform";
+import { IS_WEB } from "../../lib/env";
+import { native } from "../../lib/native";
 import { Button } from "../ui/Button";
 import { Screen } from "./Screen";
 
@@ -11,7 +11,7 @@ function ExternalLink({ href, children }: { href: string; children: ReactNode })
       href={href}
       onClick={(e) => {
         e.preventDefault();
-        void openExternal(href);
+        void native.openExternal(href);
       }}
     >
       {children}

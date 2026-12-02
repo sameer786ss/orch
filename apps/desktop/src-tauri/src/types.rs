@@ -1,7 +1,7 @@
 pub use orch_protocol::events::DictationEvent;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct UserDisplay {
     pub id: String,
@@ -11,14 +11,14 @@ pub struct UserDisplay {
     pub initial: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalFileBytes {
     pub bytes: Vec<u8>,
     pub mime_type: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct MacOsUpdateInfo {
     pub version: String,

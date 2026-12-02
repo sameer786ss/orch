@@ -24,16 +24,19 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import uniffi.orch_client_core.OrchCoreException
+import okhttp3.FormBody
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
 import uniffi.orch_client_core.PkceChallenge
 import uniffi.orch_client_core.authBuildSigninUrl
-import uniffi.orch_client_core.authExchangeCode
 import uniffi.orch_client_core.authGeneratePkce
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import uniffi.orch_client_core.authJwtExpiry
-import uniffi.orch_client_core.authRefreshToken
+import com.orch.app.data.OrchHttp.await
 import java.io.IOException
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -146,21 +149,17 @@ class AuthManager private constructor(context: Context) {
         _signingIn.value = true
         scope.launch {
             runCatching {
-                authExchangeCode(
-                    gatewayBase = BuildConfig.ORCH_API_BASE_URL,
-                    code = code,
-                    codeVerifier = attempt.first.codeVerifier
-                )
+                withContext(Dispatchers.IO) {
+                    exchangeCode(
+                        gatewayBase = BuildConfig.GCP_FUNCTIONS_URL,
+                        code = code,
+                        codeVerifier = attempt.first.codeVerifier
+                    )
+                }
             }.onSuccess { res ->
                 cachedIdToken = res.idToken
-                val nextUser = AuthUser(
-                    id = res.user.id,
-                    email = res.user.email,
-                    displayName = res.user.displayName,
-                    avatarUrl = res.user.photoUrl
-                )
-                persistSession(res.refreshToken, nextUser)
-                _user.value = nextUser
+                persistSession(res.refreshToken, res.user)
+                _user.value = res.user
                 _signingIn.value = false
             }.onFailure { failure ->
                 Sentry.captureException(failure)
@@ -182,15 +181,15 @@ class AuthManager private constructor(context: Context) {
         val refreshToken = prefs[KEY_REFRESH_TOKEN]
             ?.let(::decryptToken)
             ?.takeIf { it.isNotBlank() }
-            ?: throw OrchCoreException.Api(401u.toUShort(), "unauthenticated", "Authentication required.")
+            ?: throw ApiError(401, "Authentication required.", "unauthenticated")
         val apiKey = BuildConfig.FIREBASE_API_KEY
         if (apiKey.isBlank()) {
-            throw OrchCoreException.Api(500u.toUShort(), "misconfigured", "Authentication configuration is missing.")
+            throw ApiError(500, "Authentication configuration is missing.", "misconfigured")
         }
         val refreshed = try {
-            withContext(Dispatchers.IO) { authRefreshToken(apiKey, refreshToken) }
-        } catch (err: OrchCoreException.Api) {
-            if (err.status == 400u.toUShort() && FATAL_REFRESH_CODES.any { err.detail.contains(it) }) {
+            withContext(Dispatchers.IO) { refreshToken(apiKey, refreshToken) }
+        } catch (err: ApiError) {
+            if (err.status == 400 && FATAL_REFRESH_CODES.any { err.message.contains(it) }) {
                 clearSession()
             }
             throw err
@@ -201,6 +200,65 @@ class AuthManager private constructor(context: Context) {
             store.edit { it[KEY_REFRESH_TOKEN] = stored }
         }
         refreshed.idToken
+    }
+
+    private data class ExchangePayload(
+        val idToken: String,
+        val refreshToken: String,
+        val user: AuthUser
+    )
+
+    private data class RefreshPayload(
+        val idToken: String,
+        val refreshToken: String
+    )
+
+    private suspend fun exchangeCode(
+        gatewayBase: String,
+        code: String,
+        codeVerifier: String
+    ): ExchangePayload {
+        val url = "${gatewayBase.trimEnd('/')}/auth/exchange"
+        val jsonBody = JSONObject()
+            .put("code", code)
+            .put("codeVerifier", codeVerifier)
+            .toString()
+            .toRequestBody("application/json; charset=utf-8".toMediaType())
+        val req = Request.Builder().url(url).post(jsonBody).build()
+        return OrchHttp.client.newCall(req).await().use { resp ->
+            val raw = resp.body.string()
+            if (!resp.isSuccessful) throw OrchHttp.parseError(resp.code, raw)
+            val root = JSONObject(raw)
+            val userObj = root.getJSONObject("user")
+            ExchangePayload(
+                idToken = root.getString("idToken"),
+                refreshToken = root.getString("refreshToken"),
+                user = AuthUser(
+                    id = userObj.getString("id"),
+                    email = userObj.optString("email").takeIf { !userObj.isNull("email") && it.isNotBlank() },
+                    displayName = userObj.optString("displayName").takeIf { !userObj.isNull("displayName") && it.isNotBlank() },
+                    avatarUrl = userObj.optString("photoUrl").takeIf { !userObj.isNull("photoUrl") && it.isNotBlank() }
+                )
+            )
+        }
+    }
+
+    private suspend fun refreshToken(apiKey: String, refreshToken: String): RefreshPayload {
+        val url = "https://securetoken.googleapis.com/v1/token?key=$apiKey"
+        val form = FormBody.Builder()
+            .add("grant_type", "refresh_token")
+            .add("refresh_token", refreshToken)
+            .build()
+        val req = Request.Builder().url(url).post(form).build()
+        return OrchHttp.client.newCall(req).await().use { resp ->
+            val raw = resp.body.string()
+            if (!resp.isSuccessful) throw OrchHttp.parseError(resp.code, raw)
+            val root = JSONObject(raw)
+            RefreshPayload(
+                idToken = root.getString("id_token"),
+                refreshToken = root.optString("refresh_token", "")
+            )
+        }
     }
 
     fun signOut() {

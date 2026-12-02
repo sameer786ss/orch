@@ -1,8 +1,3 @@
-mod backend;
-mod gateway;
-mod shared;
-mod state;
-
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
@@ -10,21 +5,21 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::extract::{DefaultBodyLimit, State};
-use axum::http::{header, Method, StatusCode, Uri};
+use axum::http::{header, HeaderName, Method, StatusCode, Uri};
 use axum::middleware;
 use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Json, Router};
+use orch_cloud_lib::backend::CloudEnv;
+use orch_cloud_lib::gateway;
+use orch_cloud_lib::shared::config::{self, Config};
+use orch_cloud_lib::shared::error::ApiError;
+use orch_cloud_lib::shared::{auth, bootstrap, budget, openapi};
+use orch_cloud_lib::state::ServerState;
 use tokio::signal::unix::{signal, SignalKind};
 use tower_http::cors::CorsLayer;
 use tower_http::trace::{DefaultMakeSpan, DefaultOnResponse, TraceLayer};
 use tracing::Level;
-
-use crate::backend::CloudOrchBackend;
-use crate::shared::config::{self, Config};
-use crate::shared::error::ApiError;
-use crate::shared::{auth, bootstrap, budget, openapi};
-use crate::state::ServerState;
 
 async fn healthz() -> Json<serde_json::Value> {
     Json(serde_json::json!({ "ok": true }))
@@ -50,7 +45,7 @@ async fn readyz(State(state): State<ServerState>) -> impl IntoResponse {
 }
 
 fn api_routes(state: &ServerState) -> Router {
-    let cloud_backend: Arc<dyn orchd::OrchBackend> = Arc::new(CloudOrchBackend::new(state.clone()));
+    let cloud_backend: Arc<dyn orchd::OrchBackend> = CloudEnv::new_service(state.clone());
 
     let public = Router::new()
         .route("/healthz", get(healthz))
@@ -122,7 +117,13 @@ async fn main() {
         .layer(
             CorsLayer::new()
                 .allow_methods([Method::GET, Method::POST, Method::DELETE, Method::OPTIONS])
-                .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE, header::ACCEPT])
+                .allow_headers([
+                    header::AUTHORIZATION,
+                    header::CONTENT_TYPE,
+                    header::ACCEPT,
+                    HeaderName::from_static("idempotency-key"),
+                    HeaderName::from_static("last-event-id"),
+                ])
                 .allow_origin([
                     header::HeaderValue::from_static("https://orch.live"),
                     header::HeaderValue::from_static("https://code.orch.live"),

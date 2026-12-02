@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { renderAsync } from "docx-preview";
-import { errorMessage, readBinaryFile } from "../../../lib/api";
+import { readBinaryFile } from "../../../lib/files";
+import { errorMessage } from "../../../lib/transport";
 import { ViewerState, ViewerToolbar, useZoom } from "./ViewerToolbar";
 
 export function DocxViewer({ path }: { path: string }) {

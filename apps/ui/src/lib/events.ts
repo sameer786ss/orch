@@ -1,44 +1,84 @@
 import { useEffect } from "react";
-import { platform } from "./platform";
+import type { UserEvent } from "@orch/api-client";
+import { useArtifactsStore } from "./artifacts";
 import { useConnectorsStore } from "./connectors";
+import { IS_WEB } from "./env";
+import { native } from "./native";
 import { useChatStore } from "./store";
-import { useWorkspaceStore } from "./workspace";
+import { openSseStream, queryClient } from "./transport";
+import { useWorkspaceStore } from "./workspaces";
 
 export function useCloudEvents() {
   useEffect(() => {
     let active = true;
-    let unlisten: (() => void) | null = null;
-    void platform
-      .onEvent("cloud-event", (payload) => {
+    const unsubs: Array<() => void> = [];
+
+    const handleUserEvent = (payload: UserEvent) => {
+      if (!active) return;
+      switch (payload.type) {
+        case "projectsChanged":
+          void useWorkspaceStore.getState().refreshProjects();
+          break;
+        case "budgetChanged":
+          void useChatStore.getState().refreshBudget();
+          break;
+        case "sessionChanged":
+        case "sessionDeleted":
+          useChatStore.getState().handleCloudEvent(payload);
+          void queryClient.invalidateQueries({ queryKey: ["get", "/cloud/sessions"] });
+          break;
+        case "resyncRequired":
+          void useWorkspaceStore.getState().refreshProjects();
+          void useConnectorsStore.getState().refresh();
+          void useChatStore.getState().handleResyncRequired();
+          break;
+        case "heartbeat":
+          break;
+      }
+    };
+
+    unsubs.push(
+      openSseStream({
+        target: "cloud",
+        path: "/cloud/events",
+        streamKey: "user-events-cloud",
+        onEvent: (_name, data) => handleUserEvent(data as UserEvent),
+      }),
+    );
+
+    if (!IS_WEB) {
+      unsubs.push(
+        openSseStream({
+          target: "local",
+          path: "/cloud/events",
+          streamKey: "user-events-local",
+          onEvent: (_name, data) => handleUserEvent(data as UserEvent),
+        }),
+      );
+      void native
+        .onWorkspaceFilesChanged(() => {
+          if (active) useArtifactsStore.getState().bumpTreeVersion();
+        })
+        .then((fn) => {
+          if (active) unsubs.push(fn);
+          else fn();
+        });
+    }
+
+    void native
+      .onConnectorChanged((payload) => {
         if (!active) return;
-        switch (payload.type) {
-          case "projectsChanged":
-            void useWorkspaceStore.getState().syncCloudProjects().catch(() => undefined);
-            break;
-          case "budgetChanged":
-            void useChatStore.getState().refreshBudget();
-            break;
-          case "sessionChanged":
-          case "sessionDeleted":
-            useChatStore.getState().handleCloudEvent(payload);
-            break;
-          case "resyncRequired":
-            void useWorkspaceStore.getState().syncCloudProjects().catch(() => undefined);
-            void useConnectorsStore.getState().refresh();
-            void useChatStore.getState().handleResyncRequired();
-            break;
-          case "heartbeat":
-            break;
-        }
+        if (payload?.error) useConnectorsStore.getState().setError(payload.error);
+        void useConnectorsStore.getState().refresh();
       })
       .then((fn) => {
-        if (active) unlisten = fn;
+        if (active) unsubs.push(fn);
         else fn();
       });
+
     return () => {
       active = false;
-      unlisten?.();
+      for (const fn of unsubs) fn();
     };
   }, []);
 }
-

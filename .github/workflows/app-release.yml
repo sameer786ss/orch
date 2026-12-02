@@ -33,7 +33,9 @@ jobs:
           cache-all-crates: true
 
       - name: Install cargo-ndk
-        run: cargo install cargo-ndk --locked
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
 
       - name: Build Rust client-core (arm64-v8a) & UniFFI Kotlin bindings
         run: bash scripts/build-android-core.sh

@@ -4,17 +4,16 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use arc_swap::ArcSwapOption;
+use axum::extract::DefaultBodyLimit;
+use axum::{Extension, Router};
 use notify::RecursiveMode;
 use notify_debouncer_mini::{new_debouncer, DebounceEventResult, Debouncer};
 use orch_client_core::auth::PkceChallenge;
-use orch_client_core::error::ClientError;
-use orch_client_core::http::OrchHttpClient;
-use orch_client_core::reducer::{SessionEpoch, SessionLogState};
 use orch_client_core::terminal::TerminalManager;
 use orch_engine::error::{AppError, AppResult};
 use orch_engine::util::now_secs;
 use orch_runtime_local::{GatewayLlmProvider, LocalBlobStore, SqliteMemory};
-use orchd::{LocalOrchBackend, TerminalSession};
+use orchd::{LocalEnv, LocalOrchBackend, OrchBackend, OrchUser, TerminalSession};
 use parking_lot::Mutex;
 use secrecy::{ExposeSecret, SecretString};
 use tauri::{Emitter, Manager};
@@ -25,21 +24,6 @@ use crate::config;
 use crate::dictation::DictationHandle;
 
 pub use orch_runtime_local::TokenHandle;
-
-pub fn map_core_err(err: ClientError) -> AppError {
-    if err.is_conflict() {
-        return AppError::RunConflict;
-    }
-    if let Some(status) = err.status {
-        let app_err = AppError::Gateway { status, body: err.message };
-        let expected_limit = err.code.as_deref() == Some("BUDGET_EXCEEDED");
-        if status >= 500 || (status == 429 && !expected_limit) {
-            sentry::capture_error(&app_err);
-        }
-        return app_err;
-    }
-    AppError::other(err.message)
-}
 
 pub fn require_token_handle(token: &TokenHandle) -> AppResult<SecretString> {
     token
@@ -61,14 +45,13 @@ struct SignInAttempt {
 pub struct AppState {
     pub token: TokenHandle,
     pub data_dir: PathBuf,
-    pub core: OrchHttpClient,
+    pub gateway_url: String,
+    pub http: reqwest::Client,
+    pub streaming_http: reqwest::Client,
     pub local_backend: Arc<LocalOrchBackend>,
+    pub local_router: Router,
     pub local_shutdown: CancellationToken,
-    pub session_epoch: SessionEpoch,
-    pub session_state: Mutex<SessionLogState>,
-    pub stream_cancel: Mutex<Option<CancellationToken>>,
-    pub cloud_events_cancel: Mutex<Option<CancellationToken>>,
-    pub local_events_cancel: Mutex<Option<CancellationToken>>,
+    pub active_streams: Mutex<HashMap<String, CancellationToken>>,
     pub terminals: TerminalManager,
     pub local_terminals: Arc<Mutex<HashMap<String, Arc<dyn TerminalSession>>>>,
     pub dictation: Mutex<Option<DictationHandle>>,
@@ -95,30 +78,42 @@ impl AppState {
                 .output();
         }
         let token: TokenHandle = Arc::new(ArcSwapOption::empty());
-        let gateway_url = config::gcp_functions_url().to_string();
-        let core = OrchHttpClient::new(&gateway_url).map_err(map_core_err)?;
+        let gateway_url = config::gcp_functions_url().trim_end_matches('/').to_string();
+        let http = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(60))
+            .build()
+            .map_err(|e| AppError::Network(e.to_string()))?;
+        let streaming_http = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(15))
+            .tcp_nodelay(true)
+            .build()
+            .map_err(|e| AppError::Network(e.to_string()))?;
         let memory = SqliteMemory::open(&db_path).await?;
         let blobs = LocalBlobStore::new(blobs_dir);
-        let llm = GatewayLlmProvider::new(gateway_url, token.clone());
+        let llm = GatewayLlmProvider::new(gateway_url.clone(), token.clone());
         let local_shutdown = CancellationToken::new();
-        let local_backend = Arc::new(LocalOrchBackend::new(
-            memory,
-            blobs,
-            llm,
-            local_shutdown.clone(),
-        ));
+        let local_backend = LocalEnv::new_service(memory, blobs, llm, local_shutdown.clone());
+        let backend_dyn: Arc<dyn OrchBackend> = local_backend.clone();
+        let local_routes = orchd::public_routes(backend_dyn.clone()).merge(
+            orchd::protected_routes(backend_dyn).layer(Extension(OrchUser {
+                id: "local".to_string(),
+            })),
+        );
+        let local_router = Router::new()
+            .nest("/cloud", local_routes)
+            .layer(DefaultBodyLimit::max(64 * 1024 * 1024));
 
         Ok(Self {
             token,
             data_dir: data_dir.to_path_buf(),
-            core,
+            gateway_url,
+            http,
+            streaming_http,
             local_backend,
+            local_router,
             local_shutdown,
-            session_epoch: SessionEpoch::default(),
-            session_state: Mutex::new(SessionLogState::default()),
-            stream_cancel: Mutex::new(None),
-            cloud_events_cancel: Mutex::new(None),
-            local_events_cancel: Mutex::new(None),
+            active_streams: Mutex::new(HashMap::new()),
             terminals: TerminalManager::new(),
             local_terminals: Arc::new(Mutex::new(HashMap::new())),
             dictation: Mutex::new(None),
@@ -149,7 +144,7 @@ impl AppState {
         let (Some(root), Some(handle)) = (local_root, self.app_handle.load_full()) else {
             return;
         };
-        let file_cache = self.local_backend.file_index_cache.clone();
+        let file_cache = self.local_backend.env.file_index_cache.clone();
         let app = (*handle).clone();
         let watcher = new_debouncer(
             Duration::from_millis(500),
@@ -228,17 +223,13 @@ impl AppState {
     }
 
     pub fn cancel_all_streams(&self) {
-        self.session_epoch.next();
-        for slot in [&self.stream_cancel, &self.cloud_events_cancel, &self.local_events_cancel] {
-            if let Some(cancel) = slot.lock().take() {
-                cancel.cancel();
-            }
+        for (_, cancel) in self.active_streams.lock().drain() {
+            cancel.cancel();
         }
     }
 
     pub async fn sign_out(&self) {
         self.cancel_all_streams();
-        self.session_state.lock().reset();
         self.set_secret_token(None);
         self.current_user_id.store(None);
         *self.sign_in.lock() = None;
@@ -346,7 +337,7 @@ impl AppState {
             term.kill();
         }
         self.local_shutdown.cancel();
-        self.local_backend.commands.kill_all();
+        self.local_backend.env.commands.kill_all();
         if let Some(handle) = self.dictation.lock().take() {
             handle.cancel();
         }

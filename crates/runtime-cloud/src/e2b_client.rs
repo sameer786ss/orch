@@ -1,27 +1,81 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use base64::engine::general_purpose::STANDARD;
-use base64::Engine as _;
 use futures::StreamExt;
 use orch_engine::error::{AppError, AppResult};
 use reqwest::multipart::{Form, Part};
 use reqwest::{Method, StatusCode};
 use serde_json::{json, Value};
+use tonic::metadata::MetadataValue;
+use tonic::service::Interceptor;
+use tonic::transport::{Channel, ClientTlsConfig, Endpoint};
 
 use crate::config::{self, E2bConfig};
 
+pub mod proto {
+    pub mod filesystem {
+        tonic::include_proto!("filesystem");
+    }
+    pub mod process {
+        tonic::include_proto!("process");
+    }
+}
+
+use proto::filesystem::filesystem_client::FilesystemClient;
+use proto::filesystem::{EntryInfo, FileType, ListDirRequest, StatRequest};
+use proto::process::process_client::ProcessClient;
+use proto::process::{
+    process_event, process_input, process_selector, pty, ProcessConfig, ProcessEvent,
+    ProcessInput, ProcessSelector, Pty, SendInputRequest, SendSignalRequest, Signal,
+    StartRequest, StartResponse, UpdateRequest,
+};
+
 const ENVD_USER: &str = "user";
-const MAX_CONNECT_FRAME_BYTES: usize = 16 * 1024 * 1024;
+
+#[derive(Clone)]
+pub struct EnvdAuth {
+    token: Option<MetadataValue<tonic::metadata::Ascii>>,
+}
+
+impl Interceptor for EnvdAuth {
+    fn call(
+        &mut self,
+        mut req: tonic::Request<()>,
+    ) -> Result<tonic::Request<()>, tonic::Status> {
+        if let Some(ref val) = self.token {
+            req.metadata_mut().insert("x-access-token", val.clone());
+        }
+        Ok(req)
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct SandboxConn {
     pub sandbox_id: String,
     pub domain: String,
     pub access_token: String,
+    channel: Channel,
 }
 
 impl SandboxConn {
+    pub fn new(sandbox_id: String, domain: String, access_token: String) -> AppResult<Self> {
+        let base = format!("https://{}-{sandbox_id}.{domain}", config::E2B_ENVD_PORT);
+        let endpoint = Endpoint::from_shared(base)
+            .map_err(|e| AppError::bad_gateway(format!("Invalid sandbox endpoint: {e}")))?
+            .tls_config(ClientTlsConfig::new().with_webpki_roots())
+            .map_err(|e| AppError::bad_gateway(format!("Invalid sandbox TLS config: {e}")))?
+            .http2_keep_alive_interval(Duration::from_secs(30))
+            .keep_alive_while_idle(true)
+            .connect_timeout(Duration::from_secs(10));
+        let channel = endpoint.connect_lazy();
+        Ok(Self {
+            sandbox_id,
+            domain,
+            access_token,
+            channel,
+        })
+    }
+
     pub fn envd_url(&self, path: &str) -> String {
         format!(
             "https://{}-{}.{}{}",
@@ -30,6 +84,21 @@ impl SandboxConn {
             self.domain,
             path
         )
+    }
+
+    fn auth(&self) -> EnvdAuth {
+        let token = (!self.access_token.is_empty())
+            .then(|| MetadataValue::try_from(self.access_token.as_str()).ok())
+            .flatten();
+        EnvdAuth { token }
+    }
+
+    fn fs_client(&self) -> FilesystemClient<tonic::service::interceptor::InterceptedService<Channel, EnvdAuth>> {
+        FilesystemClient::with_interceptor(self.channel.clone(), self.auth())
+    }
+
+    fn proc_client(&self) -> ProcessClient<tonic::service::interceptor::InterceptedService<Channel, EnvdAuth>> {
+        ProcessClient::with_interceptor(self.channel.clone(), self.auth())
     }
 }
 
@@ -42,117 +111,25 @@ pub struct EnvdStat {
     pub mtime_ms: Option<i64>,
 }
 
-fn parse_u64(v: &Value) -> u64 {
-    v.as_u64()
-        .or_else(|| v.as_str().and_then(|s| s.parse::<u64>().ok()))
-        .unwrap_or(0)
-}
-
-fn parse_entry(entry: &Value) -> EnvdStat {
-    let kind = entry.get("type").and_then(Value::as_str).unwrap_or("");
-    let is_dir = kind.contains("DIRECTORY") || kind.eq_ignore_ascii_case("directory");
-    let is_file = !is_dir && (kind.contains("FILE") || kind.eq_ignore_ascii_case("file"));
-    let name = entry
-        .get("name")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-    let size = entry.get("size").map(parse_u64).unwrap_or(0);
-    let mtime_ms = entry
-        .get("modifiedTime")
-        .and_then(Value::as_str)
-        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-        .map(|dt| dt.timestamp_millis());
-    EnvdStat { name, is_file, is_dir, size, mtime_ms }
-}
-
-#[derive(Default)]
-pub struct ConnectFrameDecoder {
-    buf: Vec<u8>,
-}
-
-pub enum ConnectFrame {
-    Message(Value),
-    EndStream(Option<String>),
-}
-
-pub enum EnvdProcessEvent {
-    Start { pid: u64 },
-    Data {
-        stdout: Option<Vec<u8>>,
-        stderr: Option<Vec<u8>>,
-        pty: Option<Vec<u8>>,
-    },
-    End { exit_code: i32 },
-}
-
-pub fn parse_process_event(value: &Value) -> Option<EnvdProcessEvent> {
-    let event = value.get("event")?;
-    if let Some(start) = event.get("start") {
-        let pid = start.get("pid").map(parse_u64).filter(|pid| *pid > 0)?;
-        return Some(EnvdProcessEvent::Start { pid });
+fn entry_to_stat(entry: EntryInfo) -> EnvdStat {
+    let is_dir = entry.r#type == FileType::Directory as i32;
+    let is_file = !is_dir && entry.r#type == FileType::File as i32;
+    let mtime_ms = entry.modified_time.map(|ts| {
+        ts.seconds
+            .saturating_mul(1000)
+            .saturating_add(i64::from(ts.nanos / 1_000_000))
+    });
+    EnvdStat {
+        name: entry.name,
+        is_file,
+        is_dir,
+        size: entry.size.max(0) as u64,
+        mtime_ms,
     }
-    if let Some(data) = event.get("data") {
-        let decode = |key: &str| {
-            data.get(key)
-                .and_then(Value::as_str)
-                .and_then(|encoded| STANDARD.decode(encoded).ok())
-        };
-        return Some(EnvdProcessEvent::Data {
-            stdout: decode("stdout"),
-            stderr: decode("stderr"),
-            pty: decode("pty"),
-        });
-    }
-    if let Some(end) = event.get("end") {
-        let exit_code = end
-            .get("exitCode")
-            .and_then(Value::as_i64)
-            .or_else(|| {
-                end.get("exitCode")
-                    .and_then(Value::as_str)
-                    .and_then(|v| v.parse().ok())
-            })
-            .unwrap_or(0) as i32;
-        return Some(EnvdProcessEvent::End { exit_code });
-    }
-    None
 }
 
-impl ConnectFrameDecoder {
-    pub fn push(&mut self, chunk: &[u8]) {
-        self.buf.extend_from_slice(chunk);
-    }
-
-    pub fn next_frame(&mut self) -> Result<Option<ConnectFrame>, String> {
-        if self.buf.len() < 5 {
-            return Ok(None);
-        }
-        let flags = self.buf[0];
-        let len = u32::from_be_bytes([self.buf[1], self.buf[2], self.buf[3], self.buf[4]]) as usize;
-        if len > MAX_CONNECT_FRAME_BYTES {
-            return Err(format!(
-                "connect frame size {len} exceeds maximum {MAX_CONNECT_FRAME_BYTES} bytes"
-            ));
-        }
-        if self.buf.len() < 5 + len {
-            return Ok(None);
-        }
-        let payload = self.buf[5..5 + len].to_vec();
-        self.buf.drain(..5 + len);
-        let val: Value = serde_json::from_slice(&payload)
-            .map_err(|e| format!("invalid connect frame json: {e}"))?;
-        if (flags & 2) != 0 {
-            let err = val
-                .get("error")
-                .and_then(|e| e.get("message"))
-                .and_then(Value::as_str)
-                .map(str::to_string);
-            Ok(Some(ConnectFrame::EndStream(err)))
-        } else {
-            Ok(Some(ConnectFrame::Message(val)))
-        }
-    }
+pub fn decode_process_event(ev: ProcessEvent) -> Option<process_event::Event> {
+    ev.event
 }
 
 #[derive(Clone)]
@@ -164,7 +141,11 @@ pub struct E2bClient {
 
 impl E2bClient {
     pub fn new(config: E2bConfig, http: reqwest::Client, streaming_http: reqwest::Client) -> Self {
-        Self { config, http, streaming_http }
+        Self {
+            config,
+            http,
+            streaming_http,
+        }
     }
 
     pub async fn create_sandbox(&self, user_id: &str, workspace_uri: &str) -> AppResult<SandboxConn> {
@@ -214,7 +195,7 @@ impl E2bClient {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
-        Ok(SandboxConn { sandbox_id, domain, access_token })
+        SandboxConn::new(sandbox_id, domain, access_token)
     }
 
     pub async fn connect_sandbox(&self, sandbox_id: &str) -> AppResult<Option<SandboxConn>> {
@@ -254,11 +235,11 @@ impl E2bClient {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
-        Ok(Some(SandboxConn {
-            sandbox_id: sandbox_id.to_string(),
+        Ok(Some(SandboxConn::new(
+            sandbox_id.to_string(),
             domain,
             access_token,
-        }))
+        )?))
     }
 
     pub async fn pause_sandbox(&self, sandbox_id: &str) -> AppResult<()> {
@@ -322,7 +303,7 @@ impl E2bClient {
         Err(AppError::bad_gateway("Failed to delete cloud workspace"))
     }
 
-    fn envd_request(
+    fn envd_http(
         &self,
         client: &reqwest::Client,
         method: Method,
@@ -336,86 +317,44 @@ impl E2bClient {
         req
     }
 
-    async fn rpc_unary(&self, conn: &SandboxConn, procedure: &str, body: Value) -> AppResult<Value> {
-        let resp = self
-            .envd_request(&self.http, Method::POST, conn, procedure)
-            .header("Connect-Protocol-Version", "1")
-            .json(&body)
-            .timeout(Duration::from_secs(config::E2B_REQUEST_TIMEOUT_SECS))
-            .send()
-            .await
-            .map_err(|e| {
-                tracing::warn!(procedure, error = %e, "cloud workspace RPC unreachable");
-                AppError::bad_gateway("Cloud workspace is unreachable")
-            })?;
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        if !status.is_success() {
-            tracing::warn!(procedure, %status, detail = %text, "cloud workspace RPC failed");
-            return Err(AppError::bad_gateway("Cloud workspace operation failed"));
-        }
-        if text.trim().is_empty() {
-            return Ok(json!({}));
-        }
-        serde_json::from_str(&text).map_err(|e| {
-            tracing::warn!(procedure, error = %e, "cloud workspace RPC invalid JSON");
-            AppError::bad_gateway("Invalid cloud workspace response")
-        })
-    }
-
     pub async fn stat(&self, conn: &SandboxConn, path: &str) -> AppResult<Option<EnvdStat>> {
-        let resp = self
-            .envd_request(&self.http, Method::POST, conn, "/filesystem.Filesystem/Stat")
-            .header("Connect-Protocol-Version", "1")
-            .json(&json!({ "path": path }))
-            .timeout(Duration::from_secs(config::E2B_REQUEST_TIMEOUT_SECS))
-            .send()
-            .await
-            .map_err(|e| {
-                tracing::warn!(error = %e, "cloud workspace stat unreachable");
-                AppError::bad_gateway("Cloud workspace is unreachable")
-            })?;
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        if status == StatusCode::NOT_FOUND {
-            return Ok(None);
-        }
-        let body: Value = if text.trim().is_empty() {
-            Value::Null
-        } else {
-            serde_json::from_str(&text).map_err(|e| {
-                tracing::warn!(error = %e, "cloud workspace stat invalid JSON");
-                AppError::bad_gateway("Invalid cloud workspace response")
-            })?
-        };
-        if !status.is_success() {
-            if body.get("code").and_then(Value::as_str) == Some("not_found") {
-                return Ok(None);
+        let mut client = conn.fs_client();
+        let mut req = tonic::Request::new(StatRequest {
+            path: path.to_string(),
+        });
+        req.set_timeout(Duration::from_secs(config::E2B_REQUEST_TIMEOUT_SECS));
+        match client.stat(req).await {
+            Ok(resp) => Ok(resp.into_inner().entry.map(entry_to_stat)),
+            Err(status) if status.code() == tonic::Code::NotFound => Ok(None),
+            Err(status) => {
+                tracing::warn!(code = ?status.code(), msg = %status.message(), "cloud workspace stat failed");
+                Err(AppError::bad_gateway("Failed to inspect workspace file"))
             }
-            tracing::warn!(%status, detail = %text, "cloud workspace stat failed");
-            return Err(AppError::bad_gateway("Failed to inspect workspace file"));
         }
-        Ok(body.get("entry").map(parse_entry))
     }
 
     pub async fn list_dir(&self, conn: &SandboxConn, path: &str, depth: u32) -> AppResult<Vec<EnvdStat>> {
-        let body = self
-            .rpc_unary(
-                conn,
-                "/filesystem.Filesystem/ListDir",
-                json!({ "path": path, "depth": depth }),
-            )
-            .await?;
-        Ok(body
-            .get("entries")
-            .and_then(Value::as_array)
-            .map(|items| items.iter().map(parse_entry).collect())
-            .unwrap_or_default())
+        let mut client = conn.fs_client();
+        let mut req = tonic::Request::new(ListDirRequest {
+            path: path.to_string(),
+            depth,
+        });
+        req.set_timeout(Duration::from_secs(config::E2B_REQUEST_TIMEOUT_SECS));
+        let resp = client.list_dir(req).await.map_err(|status| {
+            tracing::warn!(code = ?status.code(), msg = %status.message(), "cloud workspace list_dir failed");
+            AppError::bad_gateway("Cloud workspace operation failed")
+        })?;
+        Ok(resp
+            .into_inner()
+            .entries
+            .into_iter()
+            .map(entry_to_stat)
+            .collect())
     }
 
     pub async fn read_bytes_stream(&self, conn: &SandboxConn, path: &str) -> AppResult<reqwest::Response> {
         let resp = self
-            .envd_request(&self.streaming_http, Method::GET, conn, "/files")
+            .envd_http(&self.streaming_http, Method::GET, conn, "/files")
             .query(&[("path", path), ("username", ENVD_USER)])
             .timeout(Duration::from_secs(120))
             .send()
@@ -451,7 +390,7 @@ impl E2bClient {
         max_bytes: usize,
     ) -> AppResult<(Vec<u8>, bool)> {
         let resp = self
-            .envd_request(&self.http, Method::GET, conn, "/files")
+            .envd_http(&self.http, Method::GET, conn, "/files")
             .query(&[("path", path), ("username", ENVD_USER)])
             .timeout(Duration::from_secs(120))
             .send()
@@ -490,7 +429,7 @@ impl E2bClient {
         let filename = path.rsplit('/').next().unwrap_or("file").to_string();
         let form = Form::new().part("file", Part::bytes(bytes.to_vec()).file_name(filename));
         let resp = self
-            .envd_request(&self.http, Method::POST, conn, "/files")
+            .envd_http(&self.http, Method::POST, conn, "/files")
             .query(&[("path", path), ("username", ENVD_USER)])
             .multipart(form)
             .timeout(Duration::from_secs(120))
@@ -519,81 +458,80 @@ impl E2bClient {
         envs: Option<HashMap<String, String>>,
         pty_size: Option<(u16, u16)>,
         stdin: bool,
-    ) -> AppResult<reqwest::Response> {
-        let mut process = json!({ "cmd": cmd, "args": args });
-        if let Some(dir) = cwd {
-            process["cwd"] = json!(dir);
-        }
-        if let Some(env_map) = envs {
-            process["envs"] = json!(env_map);
-        }
-        let mut payload = json!({ "process": process, "stdin": stdin });
-        if let Some((cols, rows)) = pty_size {
-            payload["pty"] = json!({ "size": { "cols": cols, "rows": rows } });
-        }
-        let json_bytes = serde_json::to_vec(&payload)
-            .map_err(|e| AppError::other(format!("serialize process start failed: {e}")))?;
-        let mut framed = Vec::with_capacity(5 + json_bytes.len());
-        framed.push(0);
-        framed.extend_from_slice(&(json_bytes.len() as u32).to_be_bytes());
-        framed.extend_from_slice(&json_bytes);
-
-        let resp = self
-            .envd_request(&self.streaming_http, Method::POST, conn, "/process.Process/Start")
-            .header("Connect-Protocol-Version", "1")
-            .header("Content-Type", "application/connect+json")
-            .body(framed)
-            .send()
-            .await
-            .map_err(|e| {
-                tracing::warn!(error = %e, "cloud workspace process start unreachable");
-                AppError::bad_gateway("Cloud workspace is unreachable")
-            })?;
-        let status = resp.status();
-        if !status.is_success() {
-            let detail = resp.text().await.unwrap_or_default();
-            tracing::warn!(%status, detail = %detail, "cloud workspace process start failed");
-            return Err(AppError::bad_gateway("Failed to start workspace process"));
-        }
-        Ok(resp)
+    ) -> AppResult<tonic::Streaming<StartResponse>> {
+        let mut client = conn.proc_client();
+        let req = StartRequest {
+            process: Some(ProcessConfig {
+                cmd: cmd.to_string(),
+                args: args.iter().map(|s| (*s).to_string()).collect(),
+                envs: envs.unwrap_or_default(),
+                cwd: cwd.map(str::to_string),
+            }),
+            pty: pty_size.map(|(cols, rows)| Pty {
+                size: Some(pty::Size {
+                    cols: u32::from(cols),
+                    rows: u32::from(rows),
+                }),
+            }),
+            tag: None,
+            stdin: Some(stdin),
+        };
+        let resp = client.start(req).await.map_err(|status| {
+            tracing::warn!(code = ?status.code(), msg = %status.message(), "cloud workspace process start failed");
+            AppError::bad_gateway("Failed to start workspace process")
+        })?;
+        Ok(resp.into_inner())
     }
 
-    pub async fn send_signal(&self, conn: &SandboxConn, pid: u64, signal: &str) -> AppResult<()> {
-        let _ = self
-            .rpc_unary(
-                conn,
-                "/process.Process/SendSignal",
-                json!({ "process": { "pid": pid }, "signal": signal }),
-            )
-            .await?;
+    pub async fn kill_process(&self, conn: &SandboxConn, pid: u32) -> AppResult<()> {
+        let mut client = conn.proc_client();
+        let req = SendSignalRequest {
+            process: Some(ProcessSelector {
+                selector: Some(process_selector::Selector::Pid(pid)),
+            }),
+            signal: Signal::Sigkill as i32,
+        };
+        client.send_signal(req).await.map_err(|status| {
+            tracing::warn!(code = ?status.code(), msg = %status.message(), "cloud workspace send_signal failed");
+            AppError::bad_gateway("Cloud workspace signal failed")
+        })?;
         Ok(())
     }
 
-    pub async fn send_input_pty(&self, conn: &SandboxConn, pid: u64, data: &[u8]) -> AppResult<()> {
-        let _ = self
-            .rpc_unary(
-                conn,
-                "/process.Process/SendInput",
-                json!({
-                    "process": { "pid": pid },
-                    "input": { "pty": STANDARD.encode(data) }
-                }),
-            )
-            .await?;
+    pub async fn send_input_pty(&self, conn: &SandboxConn, pid: u32, data: Vec<u8>) -> AppResult<()> {
+        let mut client = conn.proc_client();
+        let req = SendInputRequest {
+            process: Some(ProcessSelector {
+                selector: Some(process_selector::Selector::Pid(pid)),
+            }),
+            input: Some(ProcessInput {
+                input: Some(process_input::Input::Pty(data)),
+            }),
+        };
+        client.send_input(req).await.map_err(|status| {
+            tracing::warn!(code = ?status.code(), msg = %status.message(), "cloud workspace send_input failed");
+            AppError::bad_gateway("Cloud workspace input failed")
+        })?;
         Ok(())
     }
 
-    pub async fn update_pty(&self, conn: &SandboxConn, pid: u64, cols: u16, rows: u16) -> AppResult<()> {
-        let _ = self
-            .rpc_unary(
-                conn,
-                "/process.Process/Update",
-                json!({
-                    "process": { "pid": pid },
-                    "pty": { "size": { "cols": cols, "rows": rows } }
+    pub async fn update_pty(&self, conn: &SandboxConn, pid: u32, cols: u16, rows: u16) -> AppResult<()> {
+        let mut client = conn.proc_client();
+        let req = UpdateRequest {
+            process: Some(ProcessSelector {
+                selector: Some(process_selector::Selector::Pid(pid)),
+            }),
+            pty: Some(Pty {
+                size: Some(pty::Size {
+                    cols: u32::from(cols),
+                    rows: u32::from(rows),
                 }),
-            )
-            .await?;
+            }),
+        };
+        client.update(req).await.map_err(|status| {
+            tracing::warn!(code = ?status.code(), msg = %status.message(), "cloud workspace update_pty failed");
+            AppError::bad_gateway("Cloud workspace resize failed")
+        })?;
         Ok(())
     }
 
@@ -606,59 +544,47 @@ impl E2bClient {
         envs: Option<HashMap<String, String>>,
         timeout_secs: u64,
     ) -> AppResult<(i32, String, String)> {
-        let resp = self
+        let mut stream = self
             .start_process_stream(conn, cmd, args, cwd, envs, None, false)
             .await?;
-        let mut stream = resp.bytes_stream();
-        let mut decoder = ConnectFrameDecoder::default();
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let mut exit_code: Option<i32> = None;
-        let mut pid: Option<u64> = None;
+        let mut pid: Option<u32> = None;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout_secs);
 
         loop {
             tokio::select! {
                 _ = tokio::time::sleep_until(deadline) => {
                     if let Some(p) = pid {
-                        let _ = self.send_signal(conn, p, "SIGNAL_SIGKILL").await;
+                        let _ = self.kill_process(conn, p).await;
                     }
                     return Err(AppError::gateway_timeout(format!(
                         "command timed out after {timeout_secs}s"
                     )));
                 }
-                next = stream.next() => match next {
-                    None => break,
-                    Some(Err(e)) => {
-                        tracing::warn!(error = %e, "cloud workspace command stream error");
+                msg = stream.message() => match msg {
+                    Ok(None) => break,
+                    Err(status) => {
+                        tracing::warn!(code = ?status.code(), msg = %status.message(), "cloud workspace command stream error");
                         return Err(AppError::bad_gateway("Workspace command stream failed"));
                     }
-                    Some(Ok(chunk)) => {
-                        decoder.push(&chunk);
-                        loop {
-                            match decoder.next_frame() {
-                                Ok(None) => break,
-                                Ok(Some(ConnectFrame::EndStream(Some(err)))) => return Err(AppError::bad_gateway(err)),
-                                Ok(Some(ConnectFrame::EndStream(None))) => {}
-                                Ok(Some(ConnectFrame::Message(val))) => {
-                                    if let Some(ev) = parse_process_event(&val) {
-                                        match ev {
-                                            EnvdProcessEvent::Start { pid: p } => pid = Some(p),
-                                            EnvdProcessEvent::Data { stdout: o, stderr: e, .. } => {
-                                                if let Some(o) = o { stdout.extend_from_slice(&o); }
-                                                if let Some(e) = e { stderr.extend_from_slice(&e); }
-                                            }
-                                            EnvdProcessEvent::End { exit_code: c } => exit_code = Some(c),
-                                        }
-                                    }
-                                }
-                                Err(e) => return Err(AppError::bad_gateway(e)),
+                    Ok(Some(StartResponse { event: Some(ev) })) => {
+                        match decode_process_event(ev) {
+                            Some(process_event::Event::Start(s)) => pid = Some(s.pid),
+                            Some(process_event::Event::Data(d)) => match d.output {
+                                Some(process_event::data_event::Output::Stdout(o)) => stdout.extend_from_slice(&o),
+                                Some(process_event::data_event::Output::Stderr(e)) => stderr.extend_from_slice(&e),
+                                _ => {}
+                            },
+                            Some(process_event::Event::End(end)) => {
+                                exit_code = Some(end.exit_code);
+                                break;
                             }
-                        }
-                        if exit_code.is_some() {
-                            break;
+                            Some(process_event::Event::Keepalive(_)) | None => {}
                         }
                     }
+                    Ok(Some(_)) => {}
                 }
             }
         }

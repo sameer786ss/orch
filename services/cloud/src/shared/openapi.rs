@@ -10,13 +10,17 @@ use orch_protocol::events::{
 };
 use orch_protocol::models::{
     AuthExchangeRequest, AuthExchangeResponse, AuthHandoffRequest, AuthHandoffResponse,
-    AuthUserDto, BootstrapResponse, BudgetDto, ClientLimits, CloudCancelRequest,
-    CloudChatStreamRequest, CloudDirListing, CloudFileContent, CloudFileEntry,
-    CloudFileListResponse, CloudProjectDto, CloudTreeEntry, ConnectorAccountDto,
-    ConnectorAccountsResponse, ConnectorCatalogEntry, ConnectorConnectRequest,
-    CreateProjectRequest, ModelInfo, OkResponse, RedirectUrlResponse, ToolRouterExecuteRequest,
+    AuthUserDto, BootstrapResponse, BudgetDto, ClientLimits, CloudDirListing, CloudFileContent,
+    CloudFileEntry, CloudFileListResponse, CloudProjectDto, CloudTreeEntry, ConnectorAccountDto,
+    ConnectorAccountsResponse, ConnectorCatalogEntry, ConnectorConnectRequest, ConnectorDto,
+    CreateProjectRequest, ModelInfo, OkResponse, RedirectUrlResponse, StartTurnRequest,
+    StartTurnResponse, TerminalTicketResponse, ToolRouterExecuteRequest,
     ToolRouterExecuteResponse, ToolRouterSessionRequest, ToolRouterSessionResponse,
-    ToolRouterToolDto, TranscribeTicketResponse,
+    ToolRouterToolDto, TranscribeTicketResponse, UserDisplay,
+};
+use orch_protocol::views::{
+    ActiveTurnView, AttachmentView, ChatMessageView, MessageItemView, MessageRole, SessionPatch,
+    SessionViewState,
 };
 use utoipa::OpenApi;
 
@@ -25,7 +29,7 @@ use crate::gateway::v1internal::{SummarizeRequest, SummarizeResponse, TitleReque
 
 #[derive(OpenApi)]
 #[openapi(
-    info(title = "Orch Cloud API", version = "3.0.0"),
+    info(title = "Orch Cloud API", version = "4.0.0"),
     paths(
         crate::shared::bootstrap::handle,
         crate::shared::budget::handle,
@@ -50,6 +54,7 @@ use crate::gateway::v1internal::{SummarizeRequest, SummarizeResponse, TitleReque
         AuthExchangeRequest,
         AuthExchangeResponse,
         TranscribeTicketResponse,
+        TerminalTicketResponse,
         DictationEvent,
         ModelInfo,
         ClientLimits,
@@ -59,13 +64,22 @@ use crate::gateway::v1internal::{SummarizeRequest, SummarizeResponse, TitleReque
         CloudProjectDto,
         BootstrapResponse,
         BlobRef,
-        CloudChatStreamRequest,
-        CloudCancelRequest,
+        StartTurnRequest,
+        StartTurnResponse,
         CreateProjectRequest,
         ConnectorCatalogEntry,
         ConnectorAccountDto,
         ConnectorAccountsResponse,
         ConnectorConnectRequest,
+        ConnectorDto,
+        UserDisplay,
+        MessageRole,
+        AttachmentView,
+        MessageItemView,
+        ChatMessageView,
+        ActiveTurnView,
+        SessionViewState,
+        SessionPatch,
         ToolRouterSessionRequest,
         ToolRouterToolDto,
         ToolRouterSessionResponse,
@@ -99,15 +113,30 @@ use crate::gateway::v1internal::{SummarizeRequest, SummarizeResponse, TitleReque
 )]
 pub struct ApiDoc;
 
+pub fn build_openapi() -> utoipa::openapi::OpenApi {
+    let mut doc = ApiDoc::openapi();
+    let orchd_doc = orchd::openapi_doc();
+    for (path, item) in orchd_doc.paths.paths {
+        doc.paths.paths.insert(format!("/cloud{path}"), item);
+    }
+    if let Some(comp) = orchd_doc.components {
+        let target = doc.components.get_or_insert_with(Default::default);
+        target.schemas.extend(comp.schemas);
+        target.responses.extend(comp.responses);
+        target.security_schemes.extend(comp.security_schemes);
+    }
+    doc
+}
+
+pub fn build_spec_json() -> Vec<u8> {
+    serde_json::to_vec_pretty(&build_openapi()).expect("OpenAPI spec serialization must succeed")
+}
+
 static CACHED_SPEC: OnceLock<Bytes> = OnceLock::new();
 
 pub async fn spec() -> Response {
     let bytes = CACHED_SPEC
-        .get_or_init(|| {
-            let json = serde_json::to_vec(&ApiDoc::openapi())
-                .expect("OpenAPI spec serialization must succeed");
-            Bytes::from(json)
-        })
+        .get_or_init(|| Bytes::from(build_spec_json()))
         .clone();
 
     Response::builder()

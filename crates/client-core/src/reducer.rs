@@ -296,6 +296,7 @@ impl SessionEpoch {
 }
 
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct ApplyOutcome {
     pub patches: Vec<SessionPatch>,

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { platform, type PlatformAttachmentInput } from "../../../lib/platform";
+import { native, type PlatformAttachmentInput } from "../../../lib/native";
 import { useChatStore } from "../../../lib/store";
 import * as utils from "../../../lib/utils";
 
@@ -60,7 +60,7 @@ export function useComposerAttachments({
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     let disposed = false;
-    void platform.onAttachmentDrop(addAttachments).then((fn) => {
+    void native.onAttachmentDrop(addAttachments).then((fn) => {
       if (disposed) fn();
       else unlisten = fn;
     });
@@ -76,7 +76,7 @@ export function useComposerAttachments({
         setNotice("Attachment limits are not loaded yet.");
         return;
       }
-      const selected = await platform.pickAttachmentFiles({
+      const selected = await native.pickAttachmentFiles({
         imagesOnly,
         imageExts: [...imageExts],
         docExts: [...docExts],

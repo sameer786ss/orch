@@ -2,34 +2,18 @@ package com.orch.app.ui
 
 import android.app.Application
 import android.net.Uri
-import android.provider.OpenableColumns
-import android.webkit.MimeTypeMap
-import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.orch.app.chat.ChatRow
-import com.orch.app.chat.EarlierRow
-import com.orch.app.chat.rowsOf
-import com.orch.app.data.ApiError
 import com.orch.app.data.ArtifactLoader
-import com.orch.app.data.ArtifactState
 import com.orch.app.data.AuthManager
 import com.orch.app.data.CoreBridge
 import com.orch.app.data.OrchPreferences
 import com.orch.app.data.runCatchingSuspend
 import com.orch.app.data.toApiError
-import com.orch.app.terminal.SandboxTerminal
 import com.orch.app.terminal.TerminalUi
-import io.sentry.Sentry
-import io.sentry.SentryLevel
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -37,535 +21,182 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import uniffi.orch_protocol.ActiveTurnView
-import uniffi.orch_protocol.AttachmentView
-import uniffi.orch_protocol.BlobRef
 import uniffi.orch_protocol.BudgetDto
-import uniffi.orch_protocol.ChatMessageView
-import uniffi.orch_protocol.ClientLimits
-import uniffi.orch_protocol.CloudFileEntry
-import uniffi.orch_protocol.CloudProjectDto
-import uniffi.orch_protocol.CloudTreeEntry
-import uniffi.orch_protocol.ConnectorAccountDto
-import uniffi.orch_protocol.ConnectorCatalogEntry
 import uniffi.orch_protocol.DictationEvent
-import uniffi.orch_protocol.MessageItemView
-import uniffi.orch_protocol.MessageRole
-import uniffi.orch_protocol.ModelInfo
-import uniffi.orch_protocol.SessionPatch
-import uniffi.orch_protocol.SessionSummary
 import uniffi.orch_protocol.UserEvent
 import java.io.File
-import java.util.UUID
-
-const val CLOUD_SCRATCH_WORKSPACE = "cloud://scratch"
-
-fun isScratchWorkspace(workspacePath: String?): Boolean {
-    val trimmed = workspacePath?.trim().orEmpty()
-    return trimmed.isEmpty() || trimmed == CLOUD_SCRATCH_WORKSPACE || trimmed == "local://scratch" || trimmed == "scratch"
-}
-
-private val ModelInfo.defaultThinkingEffort: String
-    get() = thinkingEfforts.firstOrNull() ?: "low"
-
-@Immutable
-data class WorkspaceUi(
-    val projects: List<CloudProjectDto> = emptyList(),
-    val projectsFailed: Boolean = false,
-    val activeProjectId: String? = null,
-    val deletingProjectId: String? = null,
-    val projectBusy: Boolean = false,
-    val projectError: String? = null,
-    val sessions: List<SessionSummary> = emptyList(),
-    val sessionsFailed: Boolean = false,
-    val sessionsNextCursor: String? = null,
-    val loadingMoreSessions: Boolean = false
-)
-
-@Immutable
-data class ModelUi(
-    val models: List<ModelInfo> = emptyList(),
-    val selectedModelId: String = "",
-    val thinkingEffort: String = "low"
-)
-
-@Immutable
-data class ArtifactUi(
-    val state: ArtifactState = ArtifactState.Hidden,
-    val saving: Boolean = false
-)
-
-@Immutable
-data class ChatUi(
-    val sessionId: String,
-    val rows: List<ChatRow> = emptyList(),
-    val streaming: Boolean = false,
-    val loading: Boolean = false,
-    val loadFailed: Boolean = false,
-    val project: CloudProjectDto? = null,
-    val projectLocked: Boolean = false,
-    val contextTokens: Long = 0
-) {
-    val canSend: Boolean get() = !loadFailed
-    val workspaceUri: String get() = project?.workspace ?: CLOUD_SCRATCH_WORKSPACE
-    val workspaceName: String get() = project?.name ?: "Scratch"
-}
-
-@Immutable
-data class PendingAttachment(
-    val uri: Uri,
-    val name: String,
-    val size: Long,
-    val isImage: Boolean
-)
-
-@Immutable
-data class FilesUi(
-    val currentPath: String = "",
-    val query: String = "",
-    val treeEntries: List<CloudTreeEntry> = emptyList(),
-    val treeTruncated: Boolean = false,
-    val searchEntries: List<CloudFileEntry> = emptyList(),
-    val loading: Boolean = true,
-    val error: String? = null
-)
-
-@Immutable
-data class ConnectorItemUi(
-    val definition: ConnectorCatalogEntry,
-    val accountId: String? = null,
-    val connected: Boolean = false,
-    val busy: Boolean = false
-)
-
-@Immutable
-data class ConnectorsUi(
-    val items: List<ConnectorItemUi> = emptyList(),
-    val loading: Boolean = false,
-    val error: String? = null
-)
 
 class OrchViewModel(
     application: Application,
-    authManager: AuthManager
+    val authManager: AuthManager
 ) : AndroidViewModel(application) {
     private val core = CoreBridge(authManager)
     private val preferences = OrchPreferences(application)
     private val artifactLoader = ArtifactLoader(core, application.cacheDir)
     private val uploadDir = File(application.cacheDir, "uploads")
-    private val terminal = SandboxTerminal(core)
     private val resolver = application.contentResolver
 
     private val _workspace = MutableStateFlow(WorkspaceUi())
     val workspace: StateFlow<WorkspaceUi> = _workspace.asStateFlow()
 
-    private val _modelUi = MutableStateFlow(ModelUi())
-    val modelUi: StateFlow<ModelUi> = _modelUi.asStateFlow()
-
     private val _budget = MutableStateFlow<BudgetDto?>(null)
     val budget: StateFlow<BudgetDto?> = _budget.asStateFlow()
-
-    private val _chat = MutableStateFlow(ChatUi(sessionId = newSessionId()))
-    val chat: StateFlow<ChatUi> = _chat.asStateFlow()
-
-    private val _attachments = MutableStateFlow<List<PendingAttachment>>(emptyList())
-    val attachments: StateFlow<List<PendingAttachment>> = _attachments.asStateFlow()
-
-    private val _files = MutableStateFlow(FilesUi())
-    val files: StateFlow<FilesUi> = _files.asStateFlow()
-
-    private val _connectors = MutableStateFlow(ConnectorsUi())
-    val connectors: StateFlow<ConnectorsUi> = _connectors.asStateFlow()
-
-    private val _artifactUi = MutableStateFlow(ArtifactUi())
-    val artifactUi: StateFlow<ArtifactUi> = _artifactUi.asStateFlow()
-
-    val terminalState: StateFlow<TerminalUi> = terminal.state
 
     private val _notices = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val notices: SharedFlow<String> = _notices.asSharedFlow()
 
-    private val _saveResults = MutableSharedFlow<String>(extraBufferCapacity = 4)
-    val saveResults: SharedFlow<String> = _saveResults.asSharedFlow()
+    val connectorsController = ConnectorsViewModel(
+        scope = viewModelScope,
+        core = core,
+        reportError = ::report
+    )
 
-    private var limits: ClientLimits? = null
+    val sessionsController = SessionsViewModel(
+        scope = viewModelScope,
+        core = core,
+        workspaceState = _workspace,
+        reportError = ::report
+    )
 
-    private val committedMessages = ArrayList<ChatMessageView>()
-    private var committedRows: List<ChatRow> = emptyList()
-    private var optimisticUser: ChatMessageView? = null
-    private var optimisticPreviewUris: List<String?> = emptyList()
-    private var activeTurn: ActiveTurnView? = null
-    private var activeTurnCancelled = false
-    private var pendingUploadRunId: String? = null
-    private var lastSeq: Long = 0L
-    private var earliestSeq: Long? = null
-    private var hasMore: Boolean = false
-    private var usageContextTokens: Long? = null
+    lateinit var workspaceController: WorkspaceViewModel
+        private set
 
-    private var loadingEarlier = false
-    private var earlierFailed = false
-    private var pagingGeneration = 0
-
-    private var streamJob: Job? = null
-    private var filesJob: Job? = null
-    private var fileRefreshJob: Job? = null
-    private var historyJob: Job? = null
-    private var artifactJob: Job? = null
-    private var connectorsJob: Job? = null
-    private var projectsJob: Job? = null
-    private var publishJob: Job? = null
-    private var lastLoadedAccounts: List<ConnectorAccountDto> = emptyList()
-    private var connectorDefinitions: List<ConnectorCatalogEntry> = emptyList()
-    private val deleting = HashSet<String>()
+    lateinit var chatController: ChatStreamViewModel
+        private set
 
     init {
+        workspaceController = WorkspaceViewModel(
+            scope = viewModelScope,
+            core = core,
+            preferences = preferences,
+            artifactLoader = artifactLoader,
+            resolver = resolver,
+            workspaceState = _workspace,
+            currentWorkspaceUri = { chatController.chat.value.workspaceUri },
+            isChatProjectLocked = { chatController.chat.value.projectLocked },
+            onProjectChangedForChat = { project -> chatController.onActiveProjectChanged(project) },
+            onStartNewChat = { projectId -> chatController.newChat(projectId) },
+            reportError = ::report
+        )
+
+        chatController = ChatStreamViewModel(
+            scope = viewModelScope,
+            core = core,
+            preferences = preferences,
+            artifactLoader = artifactLoader,
+            resolver = resolver,
+            uploadDir = uploadDir,
+            workspaceState = _workspace,
+            sessionsVm = sessionsController,
+            findProjectForWorkspace = { path, list -> workspaceController.findProjectForWorkspace(path, list) },
+            loadProjects = { workspaceController.loadProjects() },
+            onRefreshBudget = ::refreshBudget,
+            onFileWritten = { path -> workspaceController.onFileWritten(path) },
+            onDisconnectTerminal = { workspaceController.disconnectTerminal() },
+            emitNotice = ::notice,
+            reportError = ::report
+        )
+
         bootstrapAll()
-        loadConnectors()
-        startEventStream()
+        core.startUserEvents(::handleUserEvent)
     }
 
-    private fun newSessionId(): String = UUID.randomUUID().toString()
-    private fun notice(message: String) { _notices.tryEmit(message) }
-    private fun report(error: Throwable) { notice(error.toApiError().message) }
+    val modelUi: StateFlow<ModelUi> get() = chatController.modelUi
+    val chat: StateFlow<ChatUi> get() = chatController.chat
+    val attachments: StateFlow<List<PendingAttachment>> get() = chatController.attachments
+    val files: StateFlow<FilesUi> get() = workspaceController.files
+    val connectors: StateFlow<ConnectorsUi> get() = connectorsController.connectors
+    val artifactUi: StateFlow<ArtifactUi> get() = workspaceController.artifactUi
+    val terminalState: StateFlow<TerminalUi> get() = workspaceController.terminalState
+    val saveResults: SharedFlow<String> get() = workspaceController.saveResults
 
-    private fun resolveThinkingEffort(model: ModelInfo, preferred: String?): String {
-        val matched = preferred?.let { target ->
-            model.thinkingEfforts.firstOrNull { it.equals(target, ignoreCase = true) }
-        }
-        return matched ?: model.defaultThinkingEffort
+    private fun notice(message: String) {
+        _notices.tryEmit(message)
+    }
+
+    private fun report(error: Throwable) {
+        notice(error.toApiError().message)
     }
 
     private fun bootstrapAll() {
         viewModelScope.launch {
-            val savedModelId = preferences.modelId.first()
-            val savedEffort = preferences.thinkingEffort.first()?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
-            if (savedEffort != null) _modelUi.update { it.copy(thinkingEffort = savedEffort) }
-            val bootDeferred = async { runCatchingSuspend { core.bootstrap() } }
-            val sessionsDeferred = async { loadSessions() }
-            bootDeferred.await()
-                .onSuccess { boot ->
-                    limits = boot.limits
-                    _budget.value = boot.budget
-                    applyModels(boot.models, savedModelId, savedEffort)
-                    applyProjects(boot.projects)
-                }
-                .onFailure {
-                    _workspace.update { s -> s.copy(projectsFailed = true) }
-                    report(it)
-                }
-            sessionsDeferred.await()
-        }
-    }
+            val savedModelIdDeferred = async { preferences.modelId.first().takeIf { it.isNotBlank() } }
+            val savedEffortDeferred = async { preferences.thinkingEffort.first() }
+            val boot = runCatchingSuspend { core.bootstrap() }.getOrNull() ?: return@launch
 
-    private fun startEventStream() {
-        viewModelScope.launch {
-            runCatchingSuspend {
-                core.startUserEvents { event ->
-                    viewModelScope.launch { handleUserEvent(event) }
-                }
-            }
+            chatController.setLimits(boot.limits)
+            _budget.value = boot.budget
+            chatController.applyModels(boot.models, savedModelIdDeferred.await(), savedEffortDeferred.await())
+            workspaceController.applyProjects(boot.projects)
+            sessionsController.refreshSessions()
         }
     }
 
     private fun handleUserEvent(event: UserEvent) {
         when (event) {
             is UserEvent.SessionChanged -> {
-                refreshSessions()
-                val ui = _chat.value
-                if (event.sessionId == ui.sessionId && streamJob?.isActive != true && !ui.loading) {
-                    if (event.running || event.lastSeq > lastSeq) {
-                        followCurrentSession(event.sessionId)
-                    }
-                }
+                sessionsController.refreshSessions()
+                chatController.handleSessionChanged(event)
             }
             is UserEvent.SessionDeleted -> {
-                _workspace.update { s -> s.copy(sessions = s.sessions.filterNot { it.id == event.sessionId }) }
-                if (_chat.value.sessionId == event.sessionId) newChat()
+                sessionsController.onSessionDeleted(event)
+                chatController.handleSessionDeleted(event)
             }
-            is UserEvent.ProjectsChanged -> refreshProjects()
+            is UserEvent.ProjectsChanged -> workspaceController.refreshProjects()
             is UserEvent.BudgetChanged -> refreshBudget()
             is UserEvent.ResyncRequired -> {
-                refreshProjects()
-                refreshSessions()
+                workspaceController.refreshProjects()
+                sessionsController.refreshSessions()
                 refreshBudget()
-                val ui = _chat.value
-                if (streamJob?.isActive != true && !ui.loading && (committedMessages.isNotEmpty() || ui.loadFailed)) {
-                    openSession(ui.sessionId, force = true)
-                }
+                chatController.handleResyncRequired()
             }
             is UserEvent.Heartbeat -> Unit
         }
     }
 
-    private fun applyModels(list: List<ModelInfo>, savedModelId: String?, savedEffort: String?) {
-        _modelUi.update { current ->
-            val nextId = list.firstOrNull { it.id == current.selectedModelId }?.id
-                ?: list.firstOrNull { it.id == savedModelId }?.id
-                ?: list.firstOrNull()?.id.orEmpty()
-            val model = list.firstOrNull { it.id == nextId }
-            val nextEffort = model?.let { resolveThinkingEffort(it, savedEffort ?: current.thinkingEffort) }
-                ?: current.thinkingEffort
-            ModelUi(models = list, selectedModelId = nextId, thinkingEffort = nextEffort)
-        }
+    fun selectModel(id: String) = chatController.selectModel(id)
+    fun selectThinkingEffort(effort: String) = chatController.selectThinkingEffort(effort)
+    fun loadConnectors() = connectorsController.loadConnectors()
+    fun connectConnector(id: String, onOpenUrl: (String) -> Unit) = connectorsController.connectConnector(id, onOpenUrl)
+    fun disconnectConnector(id: String, accountId: String) = connectorsController.disconnectConnector(id, accountId)
+    fun refreshProjects() = workspaceController.refreshProjects()
+    fun clearProjectError() = workspaceController.clearProjectError()
+    fun createProject(name: String, path: String?, repoUrl: String?, onSuccess: () -> Unit) =
+        workspaceController.createProject(name, path, repoUrl, onSuccess)
+    fun selectProject(projectId: String?) = workspaceController.selectProject(projectId)
+    fun deleteProject(projectId: String) = workspaceController.deleteProject(projectId)
+    fun refreshSessions() = sessionsController.refreshSessions()
+    fun loadMoreSessions() = sessionsController.loadMoreSessions()
+    fun refreshBudget() {
+        viewModelScope.launch { runCatchingSuspend { core.budget() }.onSuccess { _budget.value = it } }
     }
-
-    private suspend fun applyProjects(remote: List<CloudProjectDto>) {
-        val savedPreferred = _workspace.value.activeProjectId ?: preferences.activeProjectId.first()
-        val active = resolveActiveProject(remote, savedPreferred)
-        _workspace.update {
-            it.copy(projects = remote, projectsFailed = false, activeProjectId = active?.id)
-        }
-        if (active?.id != savedPreferred) preferences.setActiveProjectId(active?.id)
-        _chat.update { ui ->
-            val refreshed = ui.project?.let { prev -> remote.firstOrNull { it.id == prev.id } }
-            val nextProject = when {
-                refreshed != null -> refreshed
-                ui.projectLocked || ui.rows.isNotEmpty() -> null
-                else -> active
-            }
-            ui.copy(project = nextProject)
-        }
-    }
-
-    fun selectModel(id: String) {
-        _modelUi.update { current ->
-            val model = current.models.firstOrNull { it.id == id }
-            val nextEffort = model?.let { resolveThinkingEffort(it, current.thinkingEffort) }
-                ?: current.thinkingEffort
-            current.copy(selectedModelId = id, thinkingEffort = nextEffort)
-        }
-        viewModelScope.launch { preferences.setModelId(id) }
-    }
-
-    fun selectThinkingEffort(effort: String) {
-        val current = _modelUi.value
-        val model = current.models.firstOrNull { it.id == current.selectedModelId }
-        val matched = model?.thinkingEfforts?.firstOrNull { it.equals(effort, ignoreCase = true) } ?: return
-        _modelUi.update { it.copy(thinkingEffort = matched) }
-        viewModelScope.launch { preferences.setThinkingEffort(matched) }
-    }
-
-    fun loadConnectors() {
-        if (connectorsJob?.isActive == true) return
-        connectorsJob = viewModelScope.launch {
-            _connectors.update { it.copy(loading = true, error = null) }
-            val definitions = runCatchingSuspend { core.connectorCatalog() }.getOrElse { error ->
-                _connectors.update { state -> state.copy(loading = false, error = error.toApiError().message) }
-                return@launch
-            }
-            connectorDefinitions = definitions
-            runCatchingSuspend { core.connectorAccounts() }
-                .onSuccess { accounts ->
-                    lastLoadedAccounts = accounts
-                    rebuildConnectors(accounts, loading = false, error = null)
-                }
-                .onFailure { error ->
-                    _connectors.update { it.copy(loading = false, error = error.toApiError().message) }
-                }
-        }
-    }
-
-    private fun rebuildConnectors(
-        accounts: List<ConnectorAccountDto>,
-        loading: Boolean,
-        error: String?
-    ) {
-        val byToolkit = accounts
-            .filter { it.status.isEmpty() || it.status.equals("ACTIVE", ignoreCase = true) }
-            .associateBy { it.toolkit.lowercase() }
-        val busyMap = _connectors.value.items.associate { it.definition.id to it.busy }
-        _connectors.value = ConnectorsUi(
-            items = connectorDefinitions.map { def ->
-                val account = byToolkit[def.id.lowercase()]
-                ConnectorItemUi(
-                    definition = def,
-                    accountId = account?.id,
-                    connected = account != null,
-                    busy = busyMap[def.id] == true
-                )
-            },
-            loading = loading,
-            error = error
-        )
-    }
-
-    fun connectConnector(id: String, onOpenUrl: (String) -> Unit) {
-        setConnectorBusy(id, true)
-        viewModelScope.launch {
-            runCatchingSuspend { core.connectConnector(id) }
-                .onSuccess { redirectUrl ->
-                    setConnectorBusy(id, false)
-                    onOpenUrl(redirectUrl)
-                }
-                .onFailure { error ->
-                    setConnectorBusy(id, false)
-                    report(error)
-                }
-        }
-    }
-
-    fun disconnectConnector(id: String, accountId: String) {
-        setConnectorBusy(id, true)
-        viewModelScope.launch {
-            runCatchingSuspend { core.disconnectConnector(id) }
-                .onSuccess {
-                    lastLoadedAccounts = lastLoadedAccounts.filterNot { it.id == accountId || it.toolkit.equals(id, ignoreCase = true) }
-                    setConnectorBusy(id, false)
-                    rebuildConnectors(lastLoadedAccounts, loading = false, error = null)
-                }
-                .onFailure { error ->
-                    setConnectorBusy(id, false)
-                    report(error)
-                }
-        }
-    }
-
-    private fun setConnectorBusy(id: String, busy: Boolean) {
-        _connectors.update { state ->
-            state.copy(items = state.items.map { if (it.definition.id == id) it.copy(busy = busy) else it })
-        }
-    }
-
-    private fun findProjectForWorkspace(workspacePath: String?, list: List<CloudProjectDto> = _workspace.value.projects): CloudProjectDto? {
-        val path = workspacePath?.trim()?.takeIf { it.isNotEmpty() && !isScratchWorkspace(it) } ?: return null
-        return list.firstOrNull { it.workspace == path }
-    }
-
-    private fun resolveActiveProject(list: List<CloudProjectDto>, preferredId: String?): CloudProjectDto? =
-        preferredId?.let { id -> list.firstOrNull { it.id == id } }
-
-    fun refreshProjects() {
-        if (projectsJob?.isActive == true) return
-        projectsJob = viewModelScope.launch { loadProjects() }
-    }
-
-    private suspend fun loadProjects(): List<CloudProjectDto>? {
-        val remote = runCatchingSuspend { core.projects() }.getOrNull()
-        if (remote == null) {
-            _workspace.update { it.copy(projectsFailed = true) }
-            return null
-        }
-        applyProjects(remote)
-        return remote
-    }
-
-    fun clearProjectError() {
-        _workspace.update { it.copy(projectError = null) }
-    }
-
-    private fun activateProject(project: CloudProjectDto) {
-        _workspace.update { state ->
-            state.copy(
-                projects = listOf(project) + state.projects.filterNot { it.id == project.id },
-                projectsFailed = false
-            )
-        }
-        newChat(projectId = project.id)
-    }
-
-    fun createProject(name: String, path: String?, repoUrl: String?, onSuccess: () -> Unit) {
-        if (_workspace.value.projectBusy) return
-        val cleanName = name.trim()
-        if (cleanName.isEmpty()) {
-            _workspace.update { it.copy(projectError = "Project name is required.") }
-            return
-        }
-        _workspace.update { it.copy(projectBusy = true, projectError = null) }
-        viewModelScope.launch {
-            runCatchingSuspend {
-                core.createProject(
-                    cleanName,
-                    path?.trim()?.ifEmpty { null },
-                    repoUrl?.trim()?.ifEmpty { null }
-                )
-            }
-                .onSuccess { project ->
-                    _workspace.update { it.copy(projectBusy = false) }
-                    activateProject(project)
-                    onSuccess()
-                }
-                .onFailure { error ->
-                    _workspace.update { it.copy(projectBusy = false, projectError = error.toApiError().message) }
-                }
-        }
-    }
-
-    fun selectProject(projectId: String?) {
-        val state = _workspace.value
-        if (projectId == null) {
-            if (state.activeProjectId != null) {
-                _workspace.update { it.copy(activeProjectId = null) }
-                viewModelScope.launch { preferences.setActiveProjectId(null) }
-            }
-            if (_chat.value.project != null) {
-                val latestGeneral = state.sessions.firstOrNull { isScratchWorkspace(it.workspacePath) }
-                if (latestGeneral != null) openSession(latestGeneral.id)
-                else newChat(projectId = null)
-            }
-            return
-        }
-        val target = state.projects.firstOrNull { it.id == projectId } ?: return
-        if (state.activeProjectId != projectId) {
-            _workspace.update { it.copy(activeProjectId = projectId) }
-            viewModelScope.launch { preferences.setActiveProjectId(projectId) }
-        }
-        viewModelScope.launch {
-            val page = runCatchingSuspend {
-                core.sessionsPage(workspace = target.workspace, limit = SESSIONS_PAGE_SIZE, cursor = null)
-            }.getOrNull()
-            if (page != null && page.items.isNotEmpty()) {
-                _workspace.update { ws ->
-                    val byId = ws.sessions.associateByTo(LinkedHashMap()) { it.id }
-                    for (item in page.items) {
-                        if (item.id !in deleting) byId[item.id] = item
-                    }
-                    ws.copy(sessions = byId.values.sortedByDescending { it.updatedAt })
-                }
-            }
-            if (_chat.value.project?.id != projectId) {
-                val latestSession = _workspace.value.sessions.firstOrNull { it.workspacePath == target.workspace }
-                if (latestSession != null) openSession(latestSession.id)
-                else newChat(projectId = projectId)
-            }
-        }
-    }
-
-    fun deleteProject(projectId: String) {
-        val state = _workspace.value
-        if (state.deletingProjectId != null) return
-        val target = state.projects.firstOrNull { it.id == projectId } ?: return
-        _workspace.update { it.copy(deletingProjectId = projectId) }
-        viewModelScope.launch {
-            runCatchingSuspend { core.deleteProject(projectId) }
-                .onSuccess {
-                    val currentState = _workspace.value
-                    val remaining = currentState.projects.filterNot { it.id == projectId }
-                    val nextActive = if (currentState.activeProjectId == projectId) null
-                    else resolveActiveProject(remaining, currentState.activeProjectId)
-                    _workspace.update {
-                        it.copy(
-                            deletingProjectId = null,
-                            projects = remaining,
-                            sessions = it.sessions.filterNot { s -> s.workspacePath == target.workspace },
-                            activeProjectId = nextActive?.id
-                        )
-                    }
-                    preferences.setActiveProjectId(nextActive?.id)
-                    val currentProject = _chat.value.project
-                    if (currentProject?.id == projectId || currentProject?.workspace == target.workspace) {
-                        newChat(projectId = nextActive?.id)
-                    }
-                }
-                .onFailure { error ->
-                    _workspace.update { it.copy(deletingProjectId = null) }
-                    report(error)
-                    refreshProjects()
-                }
-        }
-    }
+    fun newChat(projectId: String? = _workspace.value.activeProjectId) = chatController.newChat(projectId)
+    fun openSession(id: String, force: Boolean = false) = chatController.openSession(id, force)
+    fun loadEarlier() = chatController.loadEarlier()
+    fun deleteSession(id: String) = chatController.deleteSession(id)
+    fun addAttachments(uris: List<Uri>) = chatController.addAttachments(uris)
+    fun removeAttachment(uri: Uri) = chatController.removeAttachment(uri)
+    fun send(text: String): Boolean = chatController.send(text)
+    fun stop() = chatController.stop()
+    fun browseFiles(path: String = files.value.currentPath, query: String = files.value.query) =
+        workspaceController.browseFiles(path, query)
+    fun browseUp() = workspaceController.browseUp()
+    fun openFile(path: String) = workspaceController.openFile(path)
+    fun closeArtifact() = workspaceController.closeArtifact()
+    fun saveArtifact(destination: Uri) = workspaceController.saveArtifact(destination)
+    suspend fun loadBlobFile(blobId: String): File? = workspaceController.loadBlobFile(blobId)
+    fun connectTerminal(workspace: String, cols: Int, rows: Int) =
+        workspaceController.connectTerminal(workspace, cols, rows)
+    fun sendTerminalInput(data: String) = workspaceController.sendTerminalInput(data)
+    fun resizeTerminal(cols: Int, rows: Int) = workspaceController.resizeTerminal(cols, rows)
+    fun clearTerminal() = workspaceController.clearTerminal()
+    fun disconnectTerminal() = workspaceController.disconnectTerminal()
+    suspend fun startDictation(onEvent: (DictationEvent) -> Unit): Result<Unit> =
+        chatController.startDictation(onEvent)
+    fun pushDictationPcm(pcm16: ByteArray) = chatController.pushDictationPcm(pcm16)
+    fun stopDictation() = chatController.stopDictation()
+    fun cancelDictation() = chatController.cancelDictation()
 
     fun onOAuthRedirect(uri: Uri) {
         if (!uri.scheme.equals("orch", ignoreCase = true) || !uri.host.equals("oauth", ignoreCase = true)) return
@@ -581,750 +212,13 @@ class OrchViewModel(
         }
     }
 
-    fun refreshSessions() {
-        viewModelScope.launch { loadSessions() }
-    }
-
-    private suspend fun loadSessions(): List<SessionSummary>? {
-        val page = runCatchingSuspend { core.sessionsPage(limit = SESSIONS_PAGE_SIZE, cursor = null) }.getOrNull()
-        if (page == null) {
-            _workspace.update { it.copy(sessionsFailed = true) }
-            return null
-        }
-        val remote = page.items
-        val ids = remote.mapTo(HashSet()) { it.id }
-        val previous = _workspace.value.sessions.associateBy { it.id }
-        val currentId = _chat.value.sessionId
-        val local = previous[currentId]?.takeIf { it.id !in ids }
-        val merged = remote
-            .filter { it.id !in deleting }
-            .map { summary -> if (summary.title.isNullOrBlank()) summary.copy(title = previous[summary.id]?.title) else summary }
-        _workspace.update {
-            it.copy(
-                sessions = (merged + listOfNotNull(local)).sortedByDescending { s -> s.updatedAt },
-                sessionsFailed = false,
-                sessionsNextCursor = page.nextCursor,
-                loadingMoreSessions = false
-            )
-        }
-        return remote
-    }
-
-    fun loadMoreSessions() {
-        val current = _workspace.value
-        val cursor = current.sessionsNextCursor ?: return
-        if (current.loadingMoreSessions) return
-        _workspace.update { it.copy(loadingMoreSessions = true) }
-        viewModelScope.launch {
-            runCatchingSuspend { core.sessionsPage(limit = SESSIONS_PAGE_SIZE, cursor = cursor) }
-                .onSuccess { page ->
-                    _workspace.update { state ->
-                        val seen = state.sessions.mapTo(HashSet()) { it.id }
-                        val extra = page.items.filter { it.id !in deleting && seen.add(it.id) }
-                        state.copy(
-                            sessions = (state.sessions + extra).sortedByDescending { it.updatedAt },
-                            sessionsNextCursor = page.nextCursor,
-                            loadingMoreSessions = false
-                        )
-                    }
-                }
-                .onFailure { error ->
-                    _workspace.update { it.copy(loadingMoreSessions = false) }
-                    report(error)
-                }
-        }
-    }
-
-    fun refreshBudget() {
-        viewModelScope.launch { runCatchingSuspend { core.budget() }.onSuccess { _budget.value = it } }
-    }
-
-    fun newChat(projectId: String? = _workspace.value.activeProjectId) {
-        stopTracking()
-        val resetPatch = core.resetSession()
-        applyPatchInternal(resetPatch)
-        pendingUploadRunId = null
-        usageContextTokens = null
-        _attachments.value = emptyList()
-        resetPaging()
-        val state = _workspace.value
-        val project = resolveActiveProject(state.projects, projectId)
-        _workspace.update { it.copy(activeProjectId = project?.id) }
-        viewModelScope.launch { preferences.setActiveProjectId(project?.id) }
-        _chat.value = ChatUi(sessionId = newSessionId(), project = project)
-    }
-
-    fun openSession(id: String, force: Boolean = false) {
-        val sameSession = id == _chat.value.sessionId
-        if (!force && sameSession && _chat.value.rows.isNotEmpty()) return
-        stopTracking()
-        applyPatchInternal(core.resetSession())
-        pendingUploadRunId = null
-        resetPaging()
-        if (!sameSession) _attachments.value = emptyList()
-        val summary = _workspace.value.sessions.firstOrNull { it.id == id }
-        val initialProject = findProjectForWorkspace(summary?.workspacePath)
-            ?: _chat.value.project.takeIf { sameSession }
-        usageContextTokens = summary?.contextTokens
-        _chat.value = ChatUi(
-            sessionId = id,
-            loading = true,
-            project = initialProject,
-            contextTokens = usageContextTokens ?: 0L
-        )
-        historyJob = viewModelScope.launch {
-            val loadedDeferred = async {
-                runCatchingSuspend { core.loadSession(sessionId = id, limit = HISTORY_LIMIT) }
-            }
-            val listDeferred = async { loadSessions() }
-            val projectsDeferred = async {
-                val ws = _workspace.value
-                if (ws.projects.isEmpty() || ws.projectsFailed) loadProjects() else ws.projects
-            }
-            val patch = loadedDeferred.await().getOrElse {
-                report(it)
-                _chat.update { ui -> ui.copy(loading = false, loadFailed = true) }
-                return@launch
-            }
-            val remoteSummary = listDeferred.await()?.firstOrNull { it.id == id }
-            val loadedProjects = projectsDeferred.await() ?: _workspace.value.projects
-            val running = remoteSummary?.running ?: (summary?.running == true)
-            val workspacePath = remoteSummary?.workspacePath ?: summary?.workspacePath
-            val resolvedProject = findProjectForWorkspace(workspacePath, loadedProjects)
-            _workspace.update { it.copy(activeProjectId = resolvedProject?.id) }
-            preferences.setActiveProjectId(resolvedProject?.id)
-            applyPatchInternal(patch)
-            if (usageContextTokens == null) {
-                usageContextTokens = remoteSummary?.contextTokens
-            }
-            _chat.update { it.copy(loading = false, project = resolvedProject) }
-            publishNow()
-            if (running) followCurrentSession(id)
-        }
-    }
-
-    fun loadEarlier() {
-        val id = _chat.value.sessionId
-        if (loadingEarlier || _chat.value.streaming || !hasMore || earliestSeq == null) return
-        loadingEarlier = true
-        earlierFailed = false
-        val generation = pagingGeneration
-        publishNow()
-        viewModelScope.launch {
-            val result = runCatchingSuspend { core.loadOlderHistory(id, HISTORY_LIMIT) }
-            if (generation != pagingGeneration) return@launch
-            result
-                .onSuccess { patch -> applyPatchInternal(patch) }
-                .onFailure {
-                    earlierFailed = true
-                    report(it)
-                }
-            loadingEarlier = false
-            publishNow()
-        }
-    }
-
-    fun deleteSession(id: String) {
-        deleting += id
-        val sessionWorkspace = _workspace.value.sessions.firstOrNull { it.id == id }?.workspacePath
-        val targetProjectId = findProjectForWorkspace(sessionWorkspace)?.id
-            ?: _chat.value.project?.id
-            ?: _workspace.value.activeProjectId
-        _workspace.update { state -> state.copy(sessions = state.sessions.filterNot { it.id == id }) }
-        if (_chat.value.sessionId == id) newChat(projectId = targetProjectId)
-        viewModelScope.launch {
-            val result = runCatchingSuspend { core.deleteSession(id) }
-            deleting -= id
-            result.onFailure {
-                report(it)
-                loadSessions()
-            }
-        }
-    }
-
-    fun addAttachments(uris: List<Uri>) {
-        viewModelScope.launch {
-            val activeLimits = limits
-            if (activeLimits == null) {
-                notice("Attachment limits are not loaded yet.")
-                return@launch
-            }
-            val known = _attachments.value.mapTo(HashSet()) { it.uri }
-            val fresh = uris.distinct().filter { it !in known }
-            val described = withContext(Dispatchers.IO) { fresh.map { describe(it, activeLimits) } }
-            val unreadable = described.count { it == null }
-            if (unreadable > 0) {
-                notice(if (unreadable == 1) "Unable to read the selected file." else "$unreadable files could not be read.")
-            }
-            val current = _attachments.value
-            val added = described.filterNotNull().filter { item -> current.none { it.uri == item.uri } }
-            val maxMb = (activeLimits.maxAttachmentTotalBytes.toLong() / (1024L * 1024L)).coerceAtLeast(1L)
-            if ((current.sumOf { it.size } + added.sumOf { it.size }).toULong() > activeLimits.maxAttachmentTotalBytes) {
-                notice("Attachments cannot exceed $maxMb MB.")
-                return@launch
-            }
-            _attachments.value = current + added
-        }
-    }
-
-    fun removeAttachment(uri: Uri) {
-        _attachments.update { list -> list.filterNot { it.uri == uri } }
-    }
-
-    private fun describe(uri: Uri, activeLimits: ClientLimits): PendingAttachment? = runCatching {
-        var name = uri.lastPathSegment ?: "file"
-        var size = -1L
-        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (nameIndex >= 0) cursor.getString(nameIndex)?.let { name = it }
-                val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
-                if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) size = cursor.getLong(sizeIndex)
-            }
-        }
-        if (size < 0) size = resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
-        if (size < 0) resolver.openInputStream(uri)?.use { } ?: return null
-        val mime = resolver.getType(uri)?.lowercase() ?: ""
-        val ext = name.substringAfterLast('.', "").lowercase()
-        val isImage = activeLimits.imageExtensions.any { it.equals(ext, ignoreCase = true) } || mime.startsWith("image/")
-        PendingAttachment(uri, name, size.coerceAtLeast(0), isImage)
-    }.getOrNull()
-
-    fun send(text: String): Boolean {
-        val ui = _chat.value
-        val workspaceUri = ui.workspaceUri
-        val prompt = text.trim()
-        val pending = _attachments.value
-        if (ui.streaming || ui.loading || !ui.canSend || (prompt.isEmpty() && pending.isEmpty())) return false
-        val modelState = _modelUi.value
-        val model = modelState.models.firstOrNull { it.id == modelState.selectedModelId }
-        if (model == null) {
-            bootstrapAll()
-            notice("Models are not loaded yet. Trying again, send once they appear.")
-            return false
-        }
-        val id = ui.sessionId
-        val runId = UUID.randomUUID().toString()
-        val effort = resolveThinkingEffort(model, modelState.thinkingEffort)
-        val optimisticAttachments = pending.map {
-            AttachmentView(
-                name = it.name,
-                path = null,
-                blobId = null,
-                mimeType = null,
-                sizeBytes = null,
-                width = null,
-                height = null,
-                lineRange = null,
-                isImage = it.isImage
-            )
-        }
-        val previewUris = pending.map { if (it.isImage) it.uri.toString() else null }
-        val optimisticPatches = core.beginOptimisticTurn(runId, prompt, optimisticAttachments)
-        optimisticPreviewUris = previewUris
-        for (patch in optimisticPatches) applyPatchInternal(patch)
-        pendingUploadRunId = runId
-        _attachments.value = emptyList()
-        publishNow()
-
-        streamJob?.cancel()
-        streamJob = viewModelScope.launch {
-            val uploadedRefs = try {
-                uploadAttachments(pending)
-            } catch (failure: Throwable) {
-                pendingUploadRunId = null
-                for (patch in core.abortOptimisticTurn()) applyPatchInternal(patch)
-                publishNow()
-                report(failure)
-                return@launch
-            }
-            onFirstFrame(id)
-            val result = runCatchingSuspend {
-                core.sendChat(
-                    sessionId = id,
-                    prompt = prompt,
-                    model = model.id,
-                    workspace = workspaceUri,
-                    attachments = uploadedRefs,
-                    thinkingEffort = effort,
-                    idempotencyKey = runId,
-                    onPatch = { patch -> onCorePatch(id, patch) },
-                    onError = { msg -> viewModelScope.launch { onStreamError(msg) } }
-                )
-            }
-            pendingUploadRunId = null
-            if (result.isFailure) {
-                if (activeTurn?.runId == runId) {
-                    for (patch in core.abortOptimisticTurn()) applyPatchInternal(patch)
-                }
-                result.onFailure { report(it) }
-            }
-            publishNow()
-            markIdle(id)
-            refreshBudget()
-        }
-        return true
-    }
-
-    private suspend fun uploadAttachments(items: List<PendingAttachment>): List<BlobRef> {
-        if (items.isEmpty()) return emptyList()
-        val activeLimits = limits ?: throw ApiError(-1, "Attachment limits are not loaded yet.")
-        return withContext(Dispatchers.IO) {
-            uploadDir.mkdirs()
-            var totalBytes = 0L
-            val out = ArrayList<BlobRef>(items.size)
-            val buffer = ByteArray(64 * 1024)
-            for (item in items) {
-                val tempFile = File(uploadDir, "up-${UUID.randomUUID()}.bin")
-                try {
-                    val input = resolver.openInputStream(item.uri)
-                        ?: throw ApiError(-1, "Unable to read ${item.name}.")
-                    var fileBytes = 0L
-                    input.use { src ->
-                        tempFile.outputStream().use { dst ->
-                            while (true) {
-                                val read = src.read(buffer)
-                                if (read <= 0) break
-                                fileBytes += read
-                                if (fileBytes.toULong() > activeLimits.maxAttachmentFileBytes) {
-                                    throw ApiError(413, "${item.name} exceeds the file size limit.")
-                                }
-                                totalBytes += read
-                                if (totalBytes.toULong() > activeLimits.maxAttachmentTotalBytes) {
-                                    throw ApiError(413, "Attachments exceed the total size limit.")
-                                }
-                                dst.write(buffer, 0, read)
-                            }
-                        }
-                    }
-                    val ext = item.name.substringAfterLast('.', "").lowercase()
-                    val mimeType = resolver.getType(item.uri)?.takeIf { it.isNotBlank() }
-                        ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
-                        ?: "application/octet-stream"
-                    val ref = core.uploadBlobFile(tempFile.absolutePath, mimeType, item.name)
-                    if (item.isImage) {
-                        artifactLoader.cacheBlobFromFile(ref.blobId, tempFile)
-                    }
-                    out += ref
-                } finally {
-                    runCatching { tempFile.delete() }
-                }
-            }
-            out
-        }
-    }
-
-    private fun followCurrentSession(sessionId: String) {
-        if (streamJob?.isActive == true) return
-        streamJob = viewModelScope.launch {
-            val result = runCatchingSuspend {
-                core.followSession(
-                    sessionId = sessionId,
-                    onPatch = { patch -> onCorePatch(sessionId, patch) },
-                    onError = { msg -> viewModelScope.launch { onStreamError(msg) } }
-                )
-            }
-            pendingUploadRunId = null
-            result.onFailure { report(it) }
-            publishNow()
-            markIdle(sessionId)
-            refreshBudget()
-        }
-    }
-
-    private fun onCorePatch(sessionId: String, patch: SessionPatch) {
-        viewModelScope.launch {
-            if (_chat.value.sessionId != sessionId) return@launch
-            applyPatchInternal(patch)
-            if (patch is SessionPatch.TurnCommitted || patch is SessionPatch.SessionReset) {
-                publishNow()
-            } else {
-                publishSoon()
-            }
-        }
-    }
-
-    private fun applyPatchInternal(patch: SessionPatch) {
-        when (patch) {
-            is SessionPatch.SessionReset -> {
-                committedMessages.clear()
-                committedMessages.addAll(patch.messages)
-                committedRows = committedMessages.flatMap { rowsOf(it) }
-                optimisticUser = null
-                optimisticPreviewUris = emptyList()
-                activeTurn = patch.activeTurn
-                activeTurnCancelled = false
-                lastSeq = patch.lastSeq
-                earliestSeq = patch.earliestSeq
-                hasMore = patch.hasMore
-                usageContextTokens = patch.usage?.contextTokens?.toLong()
-            }
-            is SessionPatch.HistoryPrepended -> {
-                if (patch.messages.isNotEmpty()) {
-                    val existingIds = committedMessages.mapTo(HashSet()) { it.id }
-                    val fresh = patch.messages.filter { existingIds.add(it.id) }
-                    if (fresh.isNotEmpty()) {
-                        committedMessages.addAll(0, fresh)
-                        committedRows = fresh.flatMap { rowsOf(it) } + committedRows
-                    }
-                }
-                hasMore = patch.hasMore
-                earliestSeq = patch.earliestSeq
-            }
-            is SessionPatch.OptimisticUserSet -> {
-                optimisticUser = patch.message
-                if (patch.message == null) optimisticPreviewUris = emptyList()
-            }
-            is SessionPatch.ActiveTurnUpdated -> {
-                pendingUploadRunId = null
-                activeTurnCancelled = false
-                activeTurn = patch.turn
-                patch.turn.usage?.contextTokens?.toLong()?.let { usageContextTokens = it }
-            }
-            is SessionPatch.ActiveTextAppended -> {
-                val current = activeTurn ?: return
-                if (current.runId != patch.runId) return
-                val updatedItems = appendDeltaToItems(
-                    items = current.message.items,
-                    itemId = patch.itemId,
-                    isReasoning = patch.isReasoning,
-                    delta = patch.delta
-                )
-                activeTurn = current.copy(
-                    rev = patch.rev,
-                    message = current.message.copy(items = updatedItems)
-                )
-            }
-            is SessionPatch.TurnCommitted -> {
-                pendingUploadRunId = null
-                if (patch.messages.isNotEmpty()) {
-                    val existingIds = committedMessages.mapTo(HashSet()) { it.id }
-                    val fresh = patch.messages.filter { existingIds.add(it.id) }
-                    if (fresh.isNotEmpty()) {
-                        committedMessages.addAll(fresh)
-                        committedRows = committedRows + fresh.flatMap { rowsOf(it) }
-                    }
-                }
-                lastSeq = maxOf(lastSeq, patch.lastSeq)
-                patch.usage?.contextTokens?.toLong()?.let { usageContextTokens = it }
-                optimisticUser = null
-                optimisticPreviewUris = emptyList()
-                if (!patch.stillStreaming) {
-                    activeTurn = null
-                    activeTurnCancelled = false
-                }
-            }
-            is SessionPatch.FileInvalidated -> {
-                onFileWritten(patch.path)
-            }
-            is SessionPatch.SessionError -> {
-                onStreamError(patch.message)
-                activeTurn?.let { turn ->
-                    if (turn.message.error == null) {
-                        activeTurn = turn.copy(message = turn.message.copy(error = patch.message))
-                    }
-                }
-            }
-        }
-    }
-
-    private fun appendDeltaToItems(
-        items: List<MessageItemView>,
-        itemId: String,
-        isReasoning: Boolean,
-        delta: String
-    ): List<MessageItemView> {
-        if (delta.isEmpty()) return items
-        if (isReasoning) {
-            val idx = items.indexOfLast { it is MessageItemView.Reasoning && it.id == itemId }
-            return if (idx >= 0) {
-                val prev = items[idx] as MessageItemView.Reasoning
-                items.toMutableList().apply {
-                    this[idx] = prev.copy(text = prev.text + delta, active = true)
-                }
-            } else {
-                items + MessageItemView.Reasoning(
-                    id = itemId,
-                    text = delta,
-                    active = true,
-                    durationSeconds = null
-                )
-            }
-        }
-        val idx = items.indexOfLast { it is MessageItemView.Text && it.id == itemId }
-        return if (idx >= 0) {
-            val prev = items[idx] as MessageItemView.Text
-            items.toMutableList().apply {
-                this[idx] = prev.copy(text = prev.text + delta, active = true)
-            }
-        } else {
-            items + MessageItemView.Text(id = itemId, text = delta, active = true)
-        }
-    }
-
-    private fun onStreamError(message: String) {
-        Sentry.captureMessage(message, SentryLevel.ERROR)
-        notice(message)
-    }
-
-    fun stop() {
-        val id = _chat.value.sessionId
-        viewModelScope.launch {
-            runCatchingSuspend { core.cancelChat(id) }.onFailure(::report)
-        }
-        viewModelScope.launch {
-            delay(CANCEL_TIMEOUT_MS)
-            if (_chat.value.sessionId == id && _chat.value.streaming) {
-                core.stopSessionStream()
-                streamJob?.cancel()
-                pendingUploadRunId = null
-                activeTurnCancelled = true
-                activeTurn = activeTurn?.let { turn ->
-                    turn.copy(message = turn.message.copy(streaming = false))
-                }
-                publishNow()
-                markIdle(id)
-            }
-        }
-    }
-
-    private fun onFileWritten(path: String?) {
-        if (path.isNullOrBlank()) return
-        val current = _files.value
-        if (current.treeEntries.isEmpty() && current.searchEntries.isEmpty()) return
-        fileRefreshJob?.cancel()
-        fileRefreshJob = viewModelScope.launch {
-            delay(FILE_REFRESH_DEBOUNCE_MS)
-            val latest = _files.value
-            if (latest.treeEntries.isNotEmpty() || latest.searchEntries.isNotEmpty()) {
-                browseFiles(latest.currentPath, latest.query)
-            }
-        }
-    }
-
-    private fun markIdle(sessionId: String) {
-        _workspace.update { state ->
-            state.copy(sessions = state.sessions.map { if (it.id == sessionId && it.running) it.copy(running = false) else it })
-        }
-    }
-
-    private fun onFirstFrame(sessionId: String) {
-        val ui = _chat.value
-        if (_workspace.value.sessions.none { it.id == sessionId }) {
-            val placeholder = SessionSummary(
-                id = sessionId,
-                title = null,
-                workspacePath = ui.workspaceUri,
-                updatedAt = System.currentTimeMillis(),
-                contextTokens = 0L,
-                inputTokens = 0L,
-                outputTokens = 0L,
-                cachedTokens = 0L,
-                reasoningTokens = 0L,
-                running = true
-            )
-            _workspace.update { state -> state.copy(sessions = listOf(placeholder) + state.sessions) }
-        }
-    }
-
-    private fun stopTracking() {
-        core.stopSessionStream()
-        streamJob?.cancel()
-        historyJob?.cancel()
-        filesJob?.cancel()
-        fileRefreshJob?.cancel()
-        artifactJob?.cancel()
-        publishJob?.cancel()
-        terminal.disconnect()
-        _files.value = FilesUi()
-        _artifactUi.value = ArtifactUi()
-    }
-
-    private fun resetPaging() {
-        pagingGeneration++
-        loadingEarlier = false
-        earlierFailed = false
-    }
-
-    private fun publishSoon() {
-        if (publishJob?.isActive == true) return
-        publishJob = viewModelScope.launch {
-            delay(PUBLISH_INTERVAL_MS)
-            publish()
-        }
-    }
-
-    private fun publishNow() {
-        publishJob?.cancel()
-        publish()
-    }
-
-    private fun publish() {
-        val currentTurn = activeTurn
-        val rows = buildList(committedRows.size + 8) {
-            if (hasMore) add(EarlierRow(loadingEarlier, earlierFailed))
-            addAll(committedRows)
-            optimisticUser?.let { addAll(rowsOf(it, previewUris = optimisticPreviewUris)) }
-            when {
-                currentTurn != null -> addAll(rowsOf(currentTurn.message, cancelled = activeTurnCancelled))
-                pendingUploadRunId != null -> addAll(
-                    rowsOf(
-                        ChatMessageView(
-                            id = "pending-assistant",
-                            role = MessageRole.ASSISTANT,
-                            text = null,
-                            items = emptyList(),
-                            attachments = emptyList(),
-                            streaming = true,
-                            error = null,
-                            notice = null
-                        )
-                    )
-                )
-            }
-        }
-        val isStreaming = (currentTurn?.message?.streaming == true) || pendingUploadRunId != null
-        val hasUser = optimisticUser != null || committedMessages.any { it.role == MessageRole.USER }
-        val tokens = currentTurn?.usage?.contextTokens?.toLong() ?: usageContextTokens ?: 0L
-        _chat.update {
-            it.copy(
-                rows = rows,
-                streaming = isStreaming,
-                projectLocked = hasUser,
-                contextTokens = tokens
-            )
-        }
-    }
-
-    fun browseFiles(path: String = _files.value.currentPath, query: String = _files.value.query) {
-        val workspace = _chat.value.workspaceUri
-        filesJob?.cancel()
-        filesJob = viewModelScope.launch {
-            _files.update { it.copy(currentPath = path, query = query, loading = true, error = null) }
-            if (query.isNotBlank()) {
-                runCatchingSuspend { core.files(workspace, query.trim(), FILE_LIST_LIMIT) }
-                    .onSuccess { entries -> _files.update { it.copy(searchEntries = entries, loading = false, error = null) } }
-                    .onFailure { error ->
-                        _files.update { it.copy(searchEntries = emptyList(), loading = false, error = error.toApiError().message) }
-                    }
-            } else {
-                runCatchingSuspend { core.fileTree(workspace, path) }
-                    .onSuccess { listing ->
-                        _files.update {
-                            it.copy(
-                                treeEntries = listing.entries,
-                                treeTruncated = listing.truncated,
-                                searchEntries = emptyList(),
-                                loading = false,
-                                error = null
-                            )
-                        }
-                    }
-                    .onFailure { error ->
-                        _files.update {
-                            it.copy(treeEntries = emptyList(), treeTruncated = false, loading = false, error = error.toApiError().message)
-                        }
-                    }
-            }
-        }
-    }
-
-    fun browseUp() {
-        val current = _files.value.currentPath.trimEnd('/')
-        if (current.isEmpty()) return
-        browseFiles(path = current.substringBeforeLast('/', ""), query = "")
-    }
-
-    fun openFile(path: String) {
-        val workspace = _chat.value.workspaceUri
-        val name = path.trimEnd('/').substringAfterLast('/')
-        artifactJob?.cancel()
-        _artifactUi.update { it.copy(state = ArtifactState.Loading(name, path)) }
-        artifactJob = viewModelScope.launch {
-            val next = try {
-                artifactLoader.load(workspace, path)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Throwable) {
-                Sentry.captureException(failure)
-                ArtifactState.Failed(name, path, failure.toApiError().message)
-            }
-            _artifactUi.update { it.copy(state = next) }
-        }
-    }
-
-    fun closeArtifact() {
-        artifactJob?.cancel()
-        _artifactUi.update { it.copy(state = ArtifactState.Hidden) }
-    }
-
-    fun saveArtifact(destination: Uri) {
-        val current = _artifactUi.value
-        val (path, name) = when (val state = current.state) {
-            is ArtifactState.Ready -> state.path to state.name
-            is ArtifactState.Failed -> state.path to state.name
-            else -> return
-        }
-        if (current.saving) return
-        val workspace = _chat.value.workspaceUri
-        _artifactUi.update { it.copy(saving = true) }
-        viewModelScope.launch {
-            val message = try {
-                withContext(Dispatchers.IO) {
-                    val file = artifactLoader.download(workspace, path, name)
-                    val output = resolver.openOutputStream(destination, "wt")
-                        ?: throw ApiError(-1, "Unable to write the file.")
-                    output.use { sink -> file.inputStream().use { it.copyTo(sink) } }
-                }
-                "Saved $name"
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Throwable) {
-                Sentry.captureException(failure)
-                failure.toApiError().message
-            } finally {
-                _artifactUi.update { it.copy(saving = false) }
-            }
-            _saveResults.tryEmit(message)
-        }
-    }
-
-    suspend fun loadBlobFile(blobId: String): File? = artifactLoader.loadBlobFile(blobId)
-
-    fun connectTerminal(workspace: String, cols: Int, rows: Int) = terminal.connect(workspace, cols, rows)
-    fun sendTerminalInput(data: String) = terminal.sendInput(data)
-    fun resizeTerminal(cols: Int, rows: Int) = terminal.resize(cols, rows)
-    fun clearTerminal() = terminal.clearOutput()
-    fun disconnectTerminal() = terminal.disconnect()
-
-    suspend fun startDictation(onEvent: (DictationEvent) -> Unit): Result<Unit> =
-        runCatchingSuspend { core.dictationStart("en-US", onEvent) }
-            .onFailure(::report)
-
-    fun pushDictationPcm(pcm16: ByteArray) = core.dictationPushPcm(pcm16)
-    fun stopDictation() = core.dictationStop()
-    fun cancelDictation() = core.dictationCancel()
-
     override fun onCleared() {
-        core.dictationCancel()
         core.stopUserEvents()
-        core.stopSessionStream()
-        terminal.disconnect()
-        terminal.shutdown()
-        artifactLoader.clear()
-        CoroutineScope(Dispatchers.IO).launch {
-            runCatching { uploadDir.deleteRecursively() }
-        }
+        chatController.shutdown()
+        workspaceController.shutdown()
     }
 
     companion object {
-        private const val HISTORY_LIMIT = 200
-        private const val SESSIONS_PAGE_SIZE = 50
-        private const val PUBLISH_INTERVAL_MS = 32L
-        private const val CANCEL_TIMEOUT_MS = 4000L
-        private const val FILE_REFRESH_DEBOUNCE_MS = 400L
-        private const val FILE_LIST_LIMIT = 500
-
         fun factory(application: Application, authManager: AuthManager) = viewModelFactory {
             initializer { OrchViewModel(application, authManager) }
         }

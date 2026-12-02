@@ -33,6 +33,11 @@ enum ClientControlMsg {
     Close,
 }
 
+#[utoipa::path(
+    post,
+    path = "/terminal/ticket",
+    responses((status = 200, body = TerminalTicketResponse))
+)]
 pub async fn issue_ticket(
     State(backend): State<Arc<dyn OrchBackend>>,
     Extension(user): Extension<OrchUser>,

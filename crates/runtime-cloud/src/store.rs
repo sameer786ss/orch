@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use lz4_flex::block::{compress_prepend_size, decompress_size_prepended};
 use orch_engine::error::{AppError, AppResult};
 use orch_engine::persistence::{
     ChatEvent, CommitAck, CompactionCommit, SessionRecord, SessionRecordPage, SessionSnapshot,
@@ -8,10 +9,12 @@ use orch_engine::traits::{LeaseAcquire, LeaseBeat, SessionStore};
 use orch_engine::util::now_ms;
 use orch_protocol::events::SessionPageResponse;
 use orch_protocol::models::CloudProjectDto;
+use sea_query::{Alias, Condition, Expr, ExprTrait, Order, PostgresQueryBuilder, Query};
+use sea_query_sqlx::SqlxBinder;
+use sqlx::FromRow;
 
 use crate::config;
 use crate::db::Database;
-use crate::r2::SessionStorage;
 
 fn non_empty(value: String) -> Option<String> {
     (!value.is_empty()).then_some(value)
@@ -27,9 +30,22 @@ fn decode_session_cursor(cursor: &str) -> Option<(i64, &str)> {
     (!id.is_empty()).then_some((parsed_ts, id))
 }
 
+fn encode_snapshot(snap: &SessionSnapshot) -> AppResult<Vec<u8>> {
+    let json = serde_json::to_vec(snap)
+        .map_err(|e| AppError::other(format!("serialize snapshot failed: {e}")))?;
+    Ok(compress_prepend_size(&json))
+}
+
+fn decode_snapshot(bytes: &[u8]) -> AppResult<SessionSnapshot> {
+    let raw = decompress_size_prepended(bytes)
+        .map_err(|e| AppError::other(format!("decompress snapshot failed: {e}")))?;
+    serde_json::from_slice(&raw)
+        .map_err(|e| AppError::other(format!("decode snapshot json failed: {e}")))
+}
+
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct CloudWorkspaceRecord {
-    pub doc_id: String,
+    pub id: String,
     pub user_id: String,
     pub name: String,
     pub workspace_uri: String,
@@ -39,6 +55,7 @@ pub struct CloudWorkspaceRecord {
     pub sandbox_id: String,
     pub domain: String,
     pub envd_access_token: String,
+    pub repo_ready: bool,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -46,7 +63,7 @@ pub struct CloudWorkspaceRecord {
 impl From<CloudWorkspaceRecord> for CloudProjectDto {
     fn from(r: CloudWorkspaceRecord) -> Self {
         Self {
-            id: r.doc_id,
+            id: r.id,
             name: r.name,
             workspace: r.workspace_uri,
             repo_dir: r.repo_dir,
@@ -56,9 +73,9 @@ impl From<CloudWorkspaceRecord> for CloudProjectDto {
     }
 }
 
-macro_rules! workspace_cols {
+macro_rules! project_cols {
     () => {
-        "doc_id, user_id, name, workspace_uri, repo_url, repo_dir, is_private, sandbox_id, domain, envd_access_token, created_at, updated_at"
+        "id, user_id, name, workspace_uri, repo_url, repo_dir, is_private, sandbox_id, domain, envd_access_token, repo_ready, created_at, updated_at"
     };
 }
 
@@ -66,7 +83,7 @@ macro_rules! workspace_cols {
 pub struct CloudSessionRecord {
     pub id: String,
     pub title: String,
-    pub workspace_path: String,
+    pub workspace_uri: String,
     pub user_id: String,
     pub updated_at: i64,
     pub context_tokens: i64,
@@ -88,7 +105,7 @@ struct EnsuredSessionRow {
 
 macro_rules! session_cols {
     () => {
-        "id, title, workspace_path, user_id, updated_at, context_tokens, input_tokens, output_tokens, cached_tokens, reasoning_tokens, run_status, run_heartbeat, next_seq"
+        "id, title, workspace_uri, user_id, updated_at, context_tokens, input_tokens, output_tokens, cached_tokens, reasoning_tokens, run_status, run_heartbeat, next_seq"
     };
 }
 
@@ -107,7 +124,7 @@ impl CloudSessionRecord {
         SessionSummary {
             id: self.id,
             title: non_empty(self.title),
-            workspace_path: non_empty(self.workspace_path),
+            workspace_path: non_empty(self.workspace_uri),
             updated_at: self.updated_at,
             context_tokens: self.context_tokens,
             input_tokens: self.input_tokens,
@@ -120,13 +137,13 @@ impl CloudSessionRecord {
 }
 
 impl Database {
-    pub async fn get_workspace(&self, doc_id: &str) -> AppResult<Option<CloudWorkspaceRecord>> {
+    pub async fn get_workspace(&self, id: &str) -> AppResult<Option<CloudWorkspaceRecord>> {
         sqlx::query_as::<_, CloudWorkspaceRecord>(concat!(
             "SELECT ",
-            workspace_cols!(),
-            " FROM orch_cloud_workspaces WHERE doc_id = $1"
+            project_cols!(),
+            " FROM projects WHERE id = $1"
         ))
-        .bind(doc_id)
+        .bind(id)
         .fetch_optional(&self.pool)
         .await
         .map_err(|e| AppError::other(format!("get workspace failed: {e}")))
@@ -135,7 +152,7 @@ impl Database {
     #[allow(clippy::too_many_arguments)]
     pub async fn save_workspace(
         &self,
-        doc_id: &str,
+        id: &str,
         user_id: &str,
         name: &str,
         workspace_uri: &str,
@@ -145,12 +162,12 @@ impl Database {
     ) -> AppResult<CloudWorkspaceRecord> {
         sqlx::query_as::<_, CloudWorkspaceRecord>(concat!(
             r#"
-            INSERT INTO orch_cloud_workspaces (
-                doc_id, user_id, name, workspace_uri, repo_url, repo_dir,
+            INSERT INTO projects (
+                id, user_id, name, workspace_uri, repo_url, repo_dir,
                 is_private, created_at, updated_at
             )
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)
-            ON CONFLICT (doc_id) DO UPDATE SET
+            ON CONFLICT (id) DO UPDATE SET
                 name = EXCLUDED.name,
                 workspace_uri = EXCLUDED.workspace_uri,
                 repo_url = EXCLUDED.repo_url,
@@ -158,9 +175,9 @@ impl Database {
                 is_private = EXCLUDED.is_private,
                 updated_at = EXCLUDED.updated_at
             RETURNING "#,
-            workspace_cols!()
+            project_cols!()
         ))
-        .bind(doc_id)
+        .bind(id)
         .bind(user_id)
         .bind(name)
         .bind(workspace_uri)
@@ -176,12 +193,13 @@ impl Database {
     pub async fn upsert_workspace(&self, record: &CloudWorkspaceRecord) -> AppResult<()> {
         sqlx::query(
             r#"
-            INSERT INTO orch_cloud_workspaces (
-                doc_id, user_id, name, workspace_uri, repo_url, repo_dir,
-                is_private, sandbox_id, domain, envd_access_token, created_at, updated_at
+            INSERT INTO projects (
+                id, user_id, name, workspace_uri, repo_url, repo_dir,
+                is_private, sandbox_id, domain, envd_access_token, repo_ready,
+                created_at, updated_at
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-            ON CONFLICT (doc_id) DO UPDATE SET
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+            ON CONFLICT (id) DO UPDATE SET
                 user_id = EXCLUDED.user_id,
                 name = EXCLUDED.name,
                 workspace_uri = EXCLUDED.workspace_uri,
@@ -191,11 +209,12 @@ impl Database {
                 sandbox_id = EXCLUDED.sandbox_id,
                 domain = EXCLUDED.domain,
                 envd_access_token = EXCLUDED.envd_access_token,
+                repo_ready = EXCLUDED.repo_ready,
                 created_at = EXCLUDED.created_at,
                 updated_at = EXCLUDED.updated_at
             "#,
         )
-        .bind(&record.doc_id)
+        .bind(&record.id)
         .bind(&record.user_id)
         .bind(&record.name)
         .bind(&record.workspace_uri)
@@ -205,6 +224,7 @@ impl Database {
         .bind(&record.sandbox_id)
         .bind(&record.domain)
         .bind(&record.envd_access_token)
+        .bind(record.repo_ready)
         .bind(record.created_at)
         .bind(record.updated_at)
         .execute(&self.pool)
@@ -216,8 +236,8 @@ impl Database {
     pub async fn list_workspaces(&self, user_id: &str) -> AppResult<Vec<CloudWorkspaceRecord>> {
         sqlx::query_as::<_, CloudWorkspaceRecord>(concat!(
             "SELECT ",
-            workspace_cols!(),
-            r#" FROM orch_cloud_workspaces
+            project_cols!(),
+            r#" FROM projects
             WHERE user_id = $1
             ORDER BY updated_at DESC
             LIMIT $2
@@ -233,13 +253,13 @@ impl Database {
     pub async fn list_all_session_ids_for_workspace(
         &self,
         user_id: &str,
-        workspace_path: &str,
+        workspace_uri: &str,
     ) -> AppResult<Vec<String>> {
         let rows: Vec<(String,)> = sqlx::query_as(
-            "SELECT id FROM orch_cloud_sessions WHERE user_id = $1 AND workspace_path = $2",
+            "SELECT id FROM sessions WHERE user_id = $1 AND workspace_uri = $2",
         )
         .bind(user_id)
-        .bind(workspace_path)
+        .bind(workspace_uri)
         .fetch_all(&self.pool)
         .await
         .map_err(|e| AppError::other(format!("list workspace sessions failed: {e}")))?;
@@ -250,7 +270,7 @@ impl Database {
         sqlx::query_as::<_, CloudSessionRecord>(concat!(
             "SELECT ",
             session_cols!(),
-            " FROM orch_cloud_sessions WHERE id = $1"
+            " FROM sessions WHERE id = $1"
         ))
         .bind(id)
         .fetch_optional(&self.pool)
@@ -261,7 +281,7 @@ impl Database {
     pub async fn ensure_session(
         &self,
         id: &str,
-        workspace_path: &str,
+        workspace_uri: &str,
         user_id: &str,
         repo_url: &str,
         model: &str,
@@ -269,29 +289,29 @@ impl Database {
         let now = now_ms();
         let row = sqlx::query_as::<_, EnsuredSessionRow>(concat!(
             r#"
-            INSERT INTO orch_cloud_sessions (
-                id, workspace_path, user_id, repo_url, model, created_at, updated_at
+            INSERT INTO sessions (
+                id, workspace_uri, user_id, repo_url, model, created_at, updated_at
             )
             VALUES ($1, $2, $3, $4, $5, $6, $6)
             ON CONFLICT (id) DO UPDATE SET
                 updated_at = CASE
-                    WHEN orch_cloud_sessions.user_id = EXCLUDED.user_id
-                     AND orch_cloud_sessions.workspace_path = EXCLUDED.workspace_path
+                    WHEN sessions.user_id = EXCLUDED.user_id
+                     AND sessions.workspace_uri = EXCLUDED.workspace_uri
                     THEN EXCLUDED.updated_at
-                    ELSE orch_cloud_sessions.updated_at
+                    ELSE sessions.updated_at
                 END,
                 model = CASE
-                    WHEN orch_cloud_sessions.user_id = EXCLUDED.user_id
-                     AND orch_cloud_sessions.workspace_path = EXCLUDED.workspace_path
+                    WHEN sessions.user_id = EXCLUDED.user_id
+                     AND sessions.workspace_uri = EXCLUDED.workspace_uri
                     THEN EXCLUDED.model
-                    ELSE orch_cloud_sessions.model
+                    ELSE sessions.model
                 END
             RETURNING "#,
             session_cols!(),
             ", (xmax = 0) AS created"
         ))
         .bind(id)
-        .bind(workspace_path)
+        .bind(workspace_uri)
         .bind(user_id)
         .bind(repo_url)
         .bind(model)
@@ -303,14 +323,14 @@ impl Database {
         if row.record.user_id != user_id {
             return Err(AppError::forbidden("session does not belong to user"));
         }
-        if row.record.workspace_path != workspace_path {
+        if row.record.workspace_uri != workspace_uri {
             return Err(AppError::conflict("session belongs to a different workspace"));
         }
         Ok((row.record, row.created))
     }
 
     pub async fn set_session_title(&self, id: &str, title: &str) -> AppResult<()> {
-        sqlx::query("UPDATE orch_cloud_sessions SET title = $2 WHERE id = $1")
+        sqlx::query("UPDATE sessions SET title = $2 WHERE id = $1")
             .bind(id)
             .bind(title)
             .execute(&self.pool)
@@ -322,7 +342,7 @@ impl Database {
     pub async fn release_run(&self, id: &str, run_id: &str) -> AppResult<()> {
         sqlx::query(
             r#"
-            UPDATE orch_cloud_sessions
+            UPDATE sessions
             SET run_status = 'idle',
                 run_id = '',
                 cancel_requested = FALSE,
@@ -340,7 +360,7 @@ impl Database {
     }
 
     pub async fn request_cancel(&self, id: &str) -> AppResult<()> {
-        sqlx::query("UPDATE orch_cloud_sessions SET cancel_requested = TRUE WHERE id = $1")
+        sqlx::query("UPDATE sessions SET cancel_requested = TRUE WHERE id = $1")
             .bind(id)
             .execute(&self.pool)
             .await
@@ -351,7 +371,7 @@ impl Database {
     pub async fn heartbeat(&self, id: &str, run_id: &str) -> AppResult<LeaseBeat> {
         let row: Option<(bool,)> = sqlx::query_as(
             r#"
-            UPDATE orch_cloud_sessions
+            UPDATE sessions
             SET run_heartbeat = $3
             WHERE id = $1 AND run_id = $2 AND run_status = 'running'
             RETURNING cancel_requested
@@ -375,7 +395,7 @@ impl Database {
         let lease_ms = config::RUN_LEASE_SECS * 1000;
         let result = sqlx::query(
             r#"
-            UPDATE orch_cloud_sessions
+            UPDATE sessions
             SET run_status = 'running',
                 run_id = $2,
                 run_heartbeat = $3,
@@ -403,87 +423,62 @@ impl Database {
     pub async fn list_sessions_page(
         &self,
         user_id: &str,
-        workspace_path: Option<&str>,
+        workspace_uri: Option<&str>,
         limit: usize,
         cursor: Option<&str>,
     ) -> AppResult<SessionPageResponse> {
         let clamped_limit = limit.clamp(1, config::MAX_SESSIONS_LIMIT);
-        let fetch_limit = (clamped_limit + 1) as i64;
+        let fetch_limit = (clamped_limit + 1) as u64;
         let parsed_cursor = cursor.and_then(decode_session_cursor);
 
-        let mut rows = match (workspace_path, parsed_cursor) {
-            (Some(ws), Some((c_ts, c_id))) => {
-                sqlx::query_as::<_, CloudSessionRecord>(concat!(
-                    "SELECT ",
-                    session_cols!(),
-                    r#" FROM orch_cloud_sessions
-                    WHERE user_id = $1
-                      AND workspace_path = $2
-                      AND (updated_at, id) < ($3, $4)
-                    ORDER BY updated_at DESC, id DESC
-                    LIMIT $5
-                    "#
-                ))
-                .bind(user_id)
-                .bind(ws)
-                .bind(c_ts)
-                .bind(c_id)
-                .bind(fetch_limit)
-                .fetch_all(&self.pool)
-                .await
-            }
-            (Some(ws), None) => {
-                sqlx::query_as::<_, CloudSessionRecord>(concat!(
-                    "SELECT ",
-                    session_cols!(),
-                    r#" FROM orch_cloud_sessions
-                    WHERE user_id = $1
-                      AND workspace_path = $2
-                    ORDER BY updated_at DESC, id DESC
-                    LIMIT $3
-                    "#
-                ))
-                .bind(user_id)
-                .bind(ws)
-                .bind(fetch_limit)
-                .fetch_all(&self.pool)
-                .await
-            }
-            (None, Some((c_ts, c_id))) => {
-                sqlx::query_as::<_, CloudSessionRecord>(concat!(
-                    "SELECT ",
-                    session_cols!(),
-                    r#" FROM orch_cloud_sessions
-                    WHERE user_id = $1
-                      AND (updated_at, id) < ($2, $3)
-                    ORDER BY updated_at DESC, id DESC
-                    LIMIT $4
-                    "#
-                ))
-                .bind(user_id)
-                .bind(c_ts)
-                .bind(c_id)
-                .bind(fetch_limit)
-                .fetch_all(&self.pool)
-                .await
-            }
-            (None, None) => {
-                sqlx::query_as::<_, CloudSessionRecord>(concat!(
-                    "SELECT ",
-                    session_cols!(),
-                    r#" FROM orch_cloud_sessions
-                    WHERE user_id = $1
-                    ORDER BY updated_at DESC, id DESC
-                    LIMIT $2
-                    "#
-                ))
-                .bind(user_id)
-                .bind(fetch_limit)
-                .fetch_all(&self.pool)
-                .await
-            }
+        let mut query = Query::select()
+            .columns([
+                Alias::new("id"),
+                Alias::new("title"),
+                Alias::new("workspace_uri"),
+                Alias::new("user_id"),
+                Alias::new("updated_at"),
+                Alias::new("context_tokens"),
+                Alias::new("input_tokens"),
+                Alias::new("output_tokens"),
+                Alias::new("cached_tokens"),
+                Alias::new("reasoning_tokens"),
+                Alias::new("run_status"),
+                Alias::new("run_heartbeat"),
+                Alias::new("next_seq"),
+            ])
+            .from(Alias::new("sessions"))
+            .and_where(Expr::col(Alias::new("user_id")).eq(user_id))
+            .order_by(Alias::new("updated_at"), Order::Desc)
+            .order_by(Alias::new("id"), Order::Desc)
+            .limit(fetch_limit)
+            .to_owned();
+
+        if let Some(ws) = workspace_uri {
+            query.and_where(Expr::col(Alias::new("workspace_uri")).eq(ws));
         }
-        .map_err(|e| AppError::other(format!("list sessions failed: {e}")))?;
+        if let Some((c_ts, c_id)) = parsed_cursor {
+            query.cond_where(
+                Condition::any()
+                    .add(Expr::col(Alias::new("updated_at")).lt(c_ts))
+                    .add(
+                        Condition::all()
+                            .add(Expr::col(Alias::new("updated_at")).eq(c_ts))
+                            .add(Expr::col(Alias::new("id")).lt(c_id)),
+                    ),
+            );
+        }
+
+        let (sql, values) = query.build_sqlx(PostgresQueryBuilder);
+        let raw_rows = sqlx::query_with(&sql, values)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|e| AppError::other(format!("list sessions failed: {e}")))?;
+        let mut rows: Vec<CloudSessionRecord> = raw_rows
+            .iter()
+            .map(CloudSessionRecord::from_row)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| AppError::other(format!("decode sessions failed: {e}")))?;
 
         let has_more = rows.len() > clamped_limit;
         rows.truncate(clamped_limit);
@@ -498,33 +493,17 @@ impl Database {
     }
 
     pub async fn delete_session_atomic(&self, id: &str) -> AppResult<()> {
-        let mut tx = self
-            .pool
-            .begin()
-            .await
-            .map_err(|e| AppError::other(format!("begin delete session tx failed: {e}")))?;
-        let res = sqlx::query("DELETE FROM orch_cloud_sessions WHERE id = $1")
+        sqlx::query("DELETE FROM sessions WHERE id = $1")
             .bind(id)
-            .execute(&mut *tx)
+            .execute(&self.pool)
             .await
             .map_err(|e| AppError::other(format!("delete session failed: {e}")))?;
-        if res.rows_affected() > 0 {
-            Database::enqueue_pending_deletions_tx(
-                &mut tx,
-                &[SessionStorage::prefix_for_session(id)],
-            )
-            .await
-            .map_err(AppError::other)?;
-        }
-        tx.commit()
-            .await
-            .map_err(|e| AppError::other(format!("commit delete session tx failed: {e}")))?;
         Ok(())
     }
 
     pub async fn delete_workspace_atomic(
         &self,
-        doc_id: &str,
+        id: &str,
         user_id: &str,
         workspace_uri: &str,
     ) -> AppResult<Vec<String>> {
@@ -535,7 +514,7 @@ impl Database {
             .map_err(|e| AppError::other(format!("begin delete workspace tx failed: {e}")))?;
 
         let deleted_sessions: Vec<(String,)> = sqlx::query_as(
-            "DELETE FROM orch_cloud_sessions WHERE user_id = $1 AND workspace_path = $2 RETURNING id",
+            "DELETE FROM sessions WHERE user_id = $1 AND workspace_uri = $2 RETURNING id",
         )
         .bind(user_id)
         .bind(workspace_uri)
@@ -543,17 +522,8 @@ impl Database {
         .await
         .map_err(|e| AppError::other(format!("delete workspace sessions failed: {e}")))?;
 
-        let session_ids: Vec<String> = deleted_sessions.into_iter().map(|(id,)| id).collect();
-        let prefixes: Vec<String> = session_ids
-            .iter()
-            .map(|id| SessionStorage::prefix_for_session(id))
-            .collect();
-        Database::enqueue_pending_deletions_tx(&mut tx, &prefixes)
-            .await
-            .map_err(AppError::other)?;
-
-        sqlx::query("DELETE FROM orch_cloud_workspaces WHERE doc_id = $1 AND user_id = $2")
-            .bind(doc_id)
+        sqlx::query("DELETE FROM projects WHERE id = $1 AND user_id = $2")
+            .bind(id)
             .bind(user_id)
             .execute(&mut *tx)
             .await
@@ -562,41 +532,41 @@ impl Database {
         tx.commit()
             .await
             .map_err(|e| AppError::other(format!("commit delete workspace tx failed: {e}")))?;
-        Ok(session_ids)
+        Ok(deleted_sessions.into_iter().map(|(sid,)| sid).collect())
     }
 }
 
 #[derive(Clone)]
 pub struct CloudSessionStore {
     db: Database,
-    storage: SessionStorage,
 }
 
 impl CloudSessionStore {
-    pub fn new(db: Database, storage: SessionStorage) -> Self {
-        Self { db, storage }
+    pub fn new(db: Database) -> Self {
+        Self { db }
     }
 }
 
 #[async_trait]
 impl SessionStore for CloudSessionStore {
     async fn load_snapshot(&self, session_id: &str) -> AppResult<SessionSnapshot> {
-        let rev: Option<(i64,)> =
-            sqlx::query_as("SELECT checkpoint_rev FROM orch_cloud_sessions WHERE id = $1")
-                .bind(session_id)
-                .fetch_optional(&self.db.pool)
-                .await
-                .map_err(|e| AppError::other(format!("load snapshot rev failed: {e}")))?;
+        let row: Option<(Option<Vec<u8>>, i64, i64)> = sqlx::query_as(
+            "SELECT snapshot_lz4, context_tokens, rev FROM sessions WHERE id = $1",
+        )
+        .bind(session_id)
+        .fetch_optional(&self.db.pool)
+        .await
+        .map_err(|e| AppError::other(format!("load snapshot failed: {e}")))?;
 
-        let Some((rev,)) = rev.filter(|(r,)| *r > 0) else {
+        let Some((blob, ctx_tokens, rev)) = row else {
             return Ok(SessionSnapshot::default());
         };
-        let mut snap = self
-            .storage
-            .read_checkpoint(rev as u64)
-            .await?
-            .unwrap_or_default();
-        snap.rev = rev as u64;
+        let mut snap = match blob {
+            Some(bytes) if !bytes.is_empty() => decode_snapshot(&bytes)?,
+            _ => SessionSnapshot::default(),
+        };
+        snap.context_tokens = ctx_tokens.max(0) as u64;
+        snap.rev = rev.max(0) as u64;
         Ok(snap)
     }
 
@@ -614,14 +584,12 @@ impl SessionStore for CloudSessionStore {
             .context_tokens
             .or_else(|| commit.usage.map(|u| u.context_tokens));
 
-        let target_checkpoint_rev = if let Some(mut snap) = commit.snapshot {
-            let next_rev = snap.rev.saturating_add(1);
-            snap.rev = next_rev;
+        let snapshot_lz4: Option<Vec<u8>> = if let Some(mut snap) = commit.snapshot {
+            snap.rev = snap.rev.saturating_add(1);
             if let Some(ct) = next_ctx_tokens {
                 snap.context_tokens = ct;
             }
-            self.storage.write_checkpoint(next_rev, snap).await?;
-            Some(next_rev as i64)
+            Some(encode_snapshot(&snap)?)
         } else if !commit.appended_messages.is_empty() {
             let mut snap = self.load_snapshot(session_id).await?;
             for msg in commit.appended_messages {
@@ -630,99 +598,32 @@ impl SessionStore for CloudSessionStore {
             if let Some(ct) = next_ctx_tokens {
                 snap.context_tokens = ct;
             }
-            let next_rev = snap.rev.saturating_add(1);
-            snap.rev = next_rev;
-            self.storage.write_checkpoint(next_rev, snap).await?;
-            Some(next_rev as i64)
+            snap.rev = snap.rev.saturating_add(1);
+            Some(encode_snapshot(&snap)?)
         } else {
             None
         };
 
-        let event_count = payloads.len() as i64;
         let usage = commit.usage;
         let context_tokens = next_ctx_tokens.map(|v| i64::try_from(v).unwrap_or(i64::MAX));
         let input_delta = usage.map(|u| i64::try_from(u.input_tokens).unwrap_or(i64::MAX)).unwrap_or(0);
         let output_delta = usage.map(|u| i64::try_from(u.output_tokens).unwrap_or(i64::MAX)).unwrap_or(0);
         let cached_delta = usage.map(|u| i64::try_from(u.cached_tokens).unwrap_or(i64::MAX)).unwrap_or(0);
         let reasoning_delta = usage.map(|u| i64::try_from(u.reasoning_tokens).unwrap_or(i64::MAX)).unwrap_or(0);
-        let now = now_ms();
 
         let row: Option<(i64, i64, i64, bool)> = sqlx::query_as(
-            r#"
-            WITH existing AS (
-                SELECT rev, last_seq
-                FROM orch_cloud_step_commits
-                WHERE $2::TEXT IS NOT NULL
-                  AND session_id = $1
-                  AND idempotency_key = $2
-            ),
-            updated AS (
-                UPDATE orch_cloud_sessions
-                SET next_seq = next_seq + $4,
-                    context_tokens = COALESCE($5, context_tokens),
-                    input_tokens = input_tokens + $6,
-                    output_tokens = output_tokens + $7,
-                    cached_tokens = cached_tokens + $8,
-                    reasoning_tokens = reasoning_tokens + $9,
-                    checkpoint_rev = CASE
-                        WHEN $10::BIGINT IS NOT NULL AND $10 > checkpoint_rev THEN $10
-                        ELSE checkpoint_rev
-                    END,
-                    run_status = CASE
-                        WHEN $12::TEXT IS NOT NULL AND run_id = $12 THEN 'idle'
-                        ELSE run_status
-                    END,
-                    run_id = CASE
-                        WHEN $12::TEXT IS NOT NULL AND run_id = $12 THEN ''
-                        ELSE run_id
-                    END,
-                    cancel_requested = CASE
-                        WHEN $12::TEXT IS NOT NULL AND run_id = $12 THEN FALSE
-                        ELSE cancel_requested
-                    END,
-                    updated_at = $11
-                WHERE id = $1
-                  AND NOT EXISTS (SELECT 1 FROM existing)
-                RETURNING
-                    next_seq - $4 AS start_seq,
-                    GREATEST(next_seq - 1, 0) AS last_seq,
-                    checkpoint_rev AS rev
-            ),
-            inserted_entries AS (
-                INSERT INTO orch_cloud_session_entries (session_id, seq, record)
-                SELECT $1, u.start_seq + t.idx - 1, t.elem
-                FROM updated u
-                CROSS JOIN LATERAL UNNEST($3::TEXT[]) WITH ORDINALITY AS t(elem, idx)
-                ON CONFLICT (session_id, seq) DO UPDATE SET record = EXCLUDED.record
-            ),
-            inserted_idem AS (
-                INSERT INTO orch_cloud_step_commits (session_id, idempotency_key, rev, last_seq, created_at)
-                SELECT $1, $2, u.rev, u.last_seq, $11
-                FROM updated u
-                WHERE $2::TEXT IS NOT NULL
-                ON CONFLICT (session_id, idempotency_key) DO NOTHING
-            )
-            SELECT rev, last_seq, start_seq, was_existing
-            FROM (
-                SELECT rev, last_seq, 0::BIGINT AS start_seq, TRUE AS was_existing, 0 AS prio FROM existing
-                UNION ALL
-                SELECT rev, last_seq, start_seq, FALSE AS was_existing, 1 AS prio FROM updated
-            ) res
-            ORDER BY prio ASC
-            LIMIT 1
-            "#,
+            "SELECT rev, last_seq, start_seq, was_existing FROM orch_commit_step($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
         )
         .bind(session_id)
         .bind(commit.idempotency_key.as_deref())
         .bind(&payloads)
-        .bind(event_count)
         .bind(context_tokens)
         .bind(input_delta)
         .bind(output_delta)
         .bind(cached_delta)
         .bind(reasoning_delta)
-        .bind(target_checkpoint_rev)
-        .bind(now)
+        .bind(snapshot_lz4.as_deref())
+        .bind(now_ms())
         .bind(commit.release_run_id.as_deref())
         .fetch_optional(&self.db.pool)
         .await
@@ -733,12 +634,6 @@ impl SessionStore for CloudSessionStore {
                 "commit_step failed: session {session_id} not found"
             )));
         };
-
-        if was_existing
-            && let Some(ref run_id) = commit.release_run_id
-        {
-            let _ = self.db.release_run(session_id, run_id).await;
-        }
 
         Ok(CommitAck {
             rev: new_rev.max(0) as u64,
@@ -752,10 +647,10 @@ impl SessionStore for CloudSessionStore {
         session_id: &str,
         commit: CompactionCommit,
     ) -> AppResult<CommitAck> {
-        let next_rev = commit.expected_rev.saturating_add(1);
         let mut snap = commit.snapshot;
-        snap.rev = next_rev;
-        self.storage.write_checkpoint(next_rev, snap).await?;
+        snap.rev = commit.expected_rev.saturating_add(1);
+        snap.context_tokens = commit.context_tokens;
+        let snapshot_lz4 = encode_snapshot(&snap)?;
 
         let payloads: Vec<String> = commit
             .events
@@ -766,40 +661,20 @@ impl SessionStore for CloudSessionStore {
             })
             .collect::<AppResult<Vec<_>>>()?;
 
-        let event_count = payloads.len() as i64;
-        let updated: Option<(i64, i64)> = sqlx::query_as(
-            r#"
-            WITH updated AS (
-                UPDATE orch_cloud_sessions
-                SET checkpoint_rev = $2,
-                    context_tokens = $3,
-                    next_seq = next_seq + $4,
-                    updated_at = $5
-                WHERE id = $1 AND checkpoint_rev = $6
-                RETURNING next_seq - $4 AS start_seq, next_seq
-            ),
-            inserted_entries AS (
-                INSERT INTO orch_cloud_session_entries (session_id, seq, record)
-                SELECT $1, u.start_seq + t.idx - 1, t.elem
-                FROM updated u
-                CROSS JOIN LATERAL UNNEST($7::TEXT[]) WITH ORDINALITY AS t(elem, idx)
-                ON CONFLICT (session_id, seq) DO UPDATE SET record = EXCLUDED.record
-            )
-            SELECT start_seq, next_seq FROM updated
-            "#,
+        let row: Option<(i64, i64, i64)> = sqlx::query_as(
+            "SELECT start_seq, next_seq, new_rev FROM orch_commit_compaction($1, $2, $3, $4, $5, $6)",
         )
         .bind(session_id)
-        .bind(next_rev as i64)
-        .bind(i64::try_from(commit.context_tokens).unwrap_or(i64::MAX))
-        .bind(event_count)
-        .bind(now_ms())
         .bind(commit.expected_rev as i64)
+        .bind(i64::try_from(commit.context_tokens).unwrap_or(i64::MAX))
+        .bind(&snapshot_lz4)
         .bind(&payloads)
+        .bind(now_ms())
         .fetch_optional(&self.db.pool)
         .await
         .map_err(|e| AppError::other(format!("commit_compaction failed: {e}")))?;
 
-        let Some((start_seq, new_next_seq)) = updated else {
+        let Some((start_seq, new_next_seq, new_rev)) = row else {
             return Err(AppError::conflict(format!(
                 "compaction revision conflict on session {session_id} (expected rev {})",
                 commit.expected_rev
@@ -807,7 +682,7 @@ impl SessionStore for CloudSessionStore {
         };
 
         Ok(CommitAck {
-            rev: next_rev,
+            rev: new_rev.max(0) as u64,
             last_seq: new_next_seq.saturating_sub(1).max(0),
             first_seq: (!payloads.is_empty()).then_some(start_seq),
         })
@@ -824,8 +699,8 @@ impl SessionStore for CloudSessionStore {
             Some(before) => {
                 sqlx::query_as(
                     r#"
-                    SELECT seq, record
-                    FROM orch_cloud_session_entries
+                    SELECT seq, event_json
+                    FROM session_records
                     WHERE session_id = $1 AND seq < $2
                     ORDER BY seq DESC
                     LIMIT $3
@@ -840,8 +715,8 @@ impl SessionStore for CloudSessionStore {
             None => {
                 sqlx::query_as(
                     r#"
-                    SELECT seq, record
-                    FROM orch_cloud_session_entries
+                    SELECT seq, event_json
+                    FROM session_records
                     WHERE session_id = $1
                     ORDER BY seq DESC
                     LIMIT $2
@@ -886,8 +761,8 @@ impl SessionStore for CloudSessionStore {
     ) -> AppResult<Vec<SessionRecord>> {
         let rows: Vec<(i64, String)> = sqlx::query_as(
             r#"
-            SELECT seq, record
-            FROM orch_cloud_session_entries
+            SELECT seq, event_json
+            FROM session_records
             WHERE session_id = $1 AND seq > $2
             ORDER BY seq ASC
             LIMIT $3
@@ -913,7 +788,7 @@ impl SessionStore for CloudSessionStore {
 
     async fn latest_seq(&self, session_id: &str) -> AppResult<i64> {
         let row: Option<(i64,)> =
-            sqlx::query_as("SELECT next_seq FROM orch_cloud_sessions WHERE id = $1")
+            sqlx::query_as("SELECT next_seq FROM sessions WHERE id = $1")
                 .bind(session_id)
                 .fetch_optional(&self.db.pool)
                 .await

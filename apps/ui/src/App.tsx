@@ -1,12 +1,12 @@
 import { useEffect, type ErrorInfo, type ReactNode } from "react";
 import { ErrorBoundary, type FallbackProps } from "react-error-boundary";
-import { reportError } from "./lib/api";
 import { useAuthStore } from "./lib/auth";
-import { useChatStore } from "./lib/store";
+import { IS_WEB } from "./lib/env";
 import { useCloudEvents } from "./lib/events";
-import { IS_WEB, platform } from "./lib/platform";
+import { native } from "./lib/native";
+import { useChatStore } from "./lib/store";
 import { useUpdaterStore } from "./lib/updater";
-import { useWorkspaceStore } from "./lib/workspace";
+import { useWorkspaceStore } from "./lib/workspaces";
 import { Button } from "./components/ui/Button";
 import { TooltipProvider } from "./components/ui/Tooltip";
 import { FileFinder } from "./components/panel/FileFinder";
@@ -37,7 +37,7 @@ function Loading() {
 function Fatal({ error, resetErrorBoundary }: FallbackProps) {
   const err = error instanceof Error ? error : new Error(String(error));
   useEffect(() => {
-    void platform.showMainWindow();
+    void native.showMainWindow();
   }, []);
 
   return (
@@ -72,7 +72,7 @@ function Root() {
   const workspaceStatus = useWorkspaceStore((s) => s.status);
 
   useEffect(() => {
-    void platform.showMainWindow();
+    void native.showMainWindow();
     void initializeAuth();
   }, [initializeAuth]);
 
@@ -108,7 +108,7 @@ function onBoundaryError(error: unknown, info: ErrorInfo) {
   if (!import.meta.env.PROD) return;
   const err = error instanceof Error ? error : new Error(String(error));
   const detail = [err.stack || err.message, info.componentStack].filter(Boolean).join("\n");
-  void reportError(detail, err.name).catch(() => {});
+  void native.reportError(detail, err.name).catch(() => {});
 }
 
 export default function App() {

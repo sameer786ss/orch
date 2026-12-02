@@ -1,6 +1,8 @@
 import { create } from "zustand";
-import * as api from "./api";
-import type { ConnectorDto } from "./platform";
+import type { ConnectorDto } from "@orch/api-client";
+import { IS_WEB } from "./env";
+import { native } from "./native";
+import { errorMessage, orchApi } from "./transport";
 
 interface ConnectorsState {
   connectors: ConnectorDto[];
@@ -11,13 +13,15 @@ interface ConnectorsState {
 
 interface ConnectorsActions {
   refresh: () => Promise<void>;
+  connect: (connectorId: string) => Promise<void>;
+  disconnect: (connectorId: string) => Promise<void>;
   setError: (message: string | null) => void;
   reset: () => void;
 }
 
 let refreshSeq = 0;
 
-export const useConnectorsStore = create<ConnectorsState & ConnectorsActions>()((set) => ({
+export const useConnectorsStore = create<ConnectorsState & ConnectorsActions>()((set, get) => ({
   connectors: [],
   loaded: false,
   loadFailed: false,
@@ -26,13 +30,54 @@ export const useConnectorsStore = create<ConnectorsState & ConnectorsActions>()(
   refresh: async () => {
     const seq = ++refreshSeq;
     try {
-      const connectors = await api.listConnectors();
+      const [catalogRes, accountsRes] = await Promise.all([
+        orchApi.GET("/composio/catalog"),
+        orchApi.GET("/composio/accounts"),
+      ]);
       if (seq !== refreshSeq) return;
+      if (!catalogRes.data) {
+        throw new Error(errorMessage(catalogRes.error ?? "Failed to load connector catalog"));
+      }
+      const connectedToolkits = new Set(
+        (accountsRes.data?.accounts ?? [])
+          .filter((a) => a.status.toUpperCase() === "ACTIVE")
+          .map((a) => a.toolkit.toLowerCase()),
+      );
+      const connectors: ConnectorDto[] = catalogRes.data.map((c) => ({
+        id: c.id,
+        name: c.name,
+        description: c.description,
+        category: c.category,
+        iconUrl: c.iconUrl ?? null,
+        connected: connectedToolkits.has(c.id.toLowerCase()),
+        toolCount: c.toolCount,
+      }));
       set({ connectors, loaded: true, loadFailed: false });
     } catch (e) {
       if (seq !== refreshSeq) return;
-      set({ loaded: true, loadFailed: true, error: api.errorMessage(e) });
+      set({ loaded: true, loadFailed: true, error: errorMessage(e) });
     }
+  },
+
+  connect: async (connectorId: string) => {
+    const { data, error } = await orchApi.POST("/composio/connect", {
+      body: { toolkit: connectorId, platform: IS_WEB ? "web" : "desktop" },
+    });
+    if (error || !data) throw new Error(errorMessage(error ?? "Failed to start connector OAuth"));
+    await native.openConnectorOAuth(data.redirectUrl);
+  },
+
+  disconnect: async (connectorId: string) => {
+    const { data } = await orchApi.GET("/composio/accounts");
+    const matching = (data?.accounts ?? []).filter(
+      (a) => a.toolkit.toLowerCase() === connectorId.toLowerCase() || a.id === connectorId,
+    );
+    await Promise.all(
+      matching.map((acc) =>
+        orchApi.DELETE("/composio/accounts/{id}", { params: { path: { id: acc.id } } }),
+      ),
+    );
+    await get().refresh();
   },
 
   setError: (message) => set({ error: message }),

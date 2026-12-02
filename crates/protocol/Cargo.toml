@@ -7,20 +7,13 @@ rust-version.workspace = true
 [lints]
 workspace = true
 
-[[bin]]
-name = "export_ts"
-path = "src/bin/export_ts.rs"
-required-features = ["ts"]
-
 [features]
 default = []
 openapi = ["dep:utoipa"]
-ts = ["dep:ts-rs"]
 uniffi = ["dep:uniffi"]
 
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
-ts-rs = { workspace = true, optional = true }
 uniffi = { version = "0.30", optional = true }
 utoipa = { version = "6.0", optional = true }

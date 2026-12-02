@@ -1,23 +1,16 @@
-import path from "node:path";
-import { defineConfig, loadEnv } from "vite";
+import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
 export default defineConfig(({ mode }) => {
-  const env = loadEnv(mode, process.cwd(), "");
-  const host = env.TAURI_DEV_HOST || process.env.TAURI_DEV_HOST;
-  const isWeb = mode === "web" || env.VITE_TARGET === "web" || process.env.VITE_TARGET === "web";
+  const host = process.env.TAURI_DEV_HOST;
+  const isWeb = mode === "web" || process.env.VITE_TARGET === "web";
 
   return {
     plugins: [react()],
-    resolve: {
-      alias: {
-        "@orch/platform-shell": path.resolve(
-          __dirname,
-          isWeb ? "src/lib/platform/webShell.ts" : "src/lib/platform/desktopShell.ts"
-        ),
-      },
+    envPrefix: ["VITE_", "GCP_FUNCTIONS_URL", "FIREBASE_API_KEY", "SENTRY_DSN"],
+    define: {
+      __ORCH_IS_WEB__: JSON.stringify(isWeb),
     },
-    worker: { format: "es" },
     build: {
       target: "esnext",
       sourcemap: false,
@@ -41,12 +34,12 @@ export default defineConfig(({ mode }) => {
             if (pkgName.startsWith("@tiptap")) return "vendor-tiptap";
             if (pkgName.startsWith("@xterm")) return "vendor-xterm";
             if (pkgName === "@react-symbols/icons" || pkgName === "react-icons") return "vendor-icons";
-            if (pkgName === "prismjs") return "vendor-prism";
+            if (pkgName === "shiki" || pkgName.startsWith("@shikijs")) return "vendor-shiki";
             if (pkgName === "pdfjs-dist") return normalized.includes("worker") ? undefined : "vendor-pdf";
             if (pkgName === "docx-preview") return "vendor-docx";
             if (pkgName === "pptxviewjs") return "vendor-pptx";
             if (pkgName === "exceljs") return "vendor-xlsx";
-            if (pkgName === "react-markdown" || pkgName === "remark-gfm") return "vendor-markdown";
+            if (pkgName === "streamdown" || pkgName.startsWith("@streamdown")) return "vendor-markdown";
             return undefined;
           },
         },
@@ -58,6 +51,9 @@ export default defineConfig(({ mode }) => {
       strictPort: true,
       host: host || false,
       hmr: host ? { protocol: "ws", host, port: 1421 } : undefined,
+      watch: {
+        ignored: ["**/src-tauri/**"],
+      },
     },
   };
 });

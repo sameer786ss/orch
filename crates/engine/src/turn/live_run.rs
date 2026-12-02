@@ -1,7 +1,5 @@
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
 
-use bytes::Bytes;
 use orch_protocol::events::{ActiveTurnSnapshot, ChatEvent, SessionRecord, SessionStreamEvent};
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio_util::sync::CancellationToken;
@@ -15,7 +13,7 @@ const ENTRY_BATCH_SIZE: usize = 128;
 
 #[derive(Clone)]
 pub enum LiveBroadcast {
-    Delta(Bytes),
+    Delta(SessionStreamEvent),
     TurnCommitted { run_id: String, last_seq: i64 },
 }
 
@@ -70,6 +68,10 @@ impl LiveRun {
         self.inner.lock().unwrap_or_else(|p| p.into_inner())
     }
 
+    pub fn base_seq(&self) -> i64 {
+        self.lock().snapshot.base_seq
+    }
+
     pub fn set_base_seq(&self, base_seq: i64) {
         self.lock().snapshot.base_seq = base_seq;
     }
@@ -80,10 +82,13 @@ impl LiveRun {
         let rev = inner.snapshot.rev;
         let base_seq = inner.snapshot.base_seq;
         apply_event_to_snapshot(&mut inner.snapshot, &event);
-        let sse_bytes = Bytes::from(
-            SessionStreamEvent::Delta { run_id: self.run_id.clone(), rev, base_seq, event }.to_sse_block(),
-        );
-        let _ = self.tx.send(LiveBroadcast::Delta(sse_bytes));
+        let msg = SessionStreamEvent::Delta {
+            run_id: self.run_id.clone(),
+            rev,
+            base_seq,
+            event,
+        };
+        let _ = self.tx.send(LiveBroadcast::Delta(msg));
     }
 
     pub fn record_committed_entries(&self, first_seq: Option<i64>, events: Vec<ChatEvent>) {
@@ -145,7 +150,10 @@ impl LiveRun {
             let mut inner = self.lock();
             inner.committed_seq = Some(last_seq);
             inner.finished = true;
-            let _ = self.tx.send(LiveBroadcast::TurnCommitted { run_id: self.run_id.clone(), last_seq });
+            let _ = self.tx.send(LiveBroadcast::TurnCommitted {
+                run_id: self.run_id.clone(),
+                last_seq,
+            });
         }
         self.done.send_replace(true);
     }
@@ -193,7 +201,7 @@ async fn emit_committed_after(
     session_id: &str,
     cursor: &mut i64,
     max_seq: Option<i64>,
-    tx: &mpsc::Sender<Bytes>,
+    tx: &mpsc::Sender<SessionStreamEvent>,
 ) -> EmitOutcome {
     if tx.is_closed() {
         return EmitOutcome::Closed;
@@ -206,7 +214,7 @@ async fn emit_committed_after(
     {
         for record in cached {
             *cursor = (*cursor).max(record.seq);
-            if tx.send(Bytes::from(SessionStreamEvent::Entry { record }.to_sse_block())).await.is_err() {
+            if tx.send(SessionStreamEvent::Entry { record }).await.is_err() {
                 return EmitOutcome::Closed;
             }
         }
@@ -232,7 +240,7 @@ async fn emit_committed_after(
                 return EmitOutcome::Complete;
             }
             *cursor = (*cursor).max(record.seq);
-            if tx.send(Bytes::from(SessionStreamEvent::Entry { record }.to_sse_block())).await.is_err() {
+            if tx.send(SessionStreamEvent::Entry { record }).await.is_err() {
                 return EmitOutcome::Closed;
             }
         }
@@ -242,71 +250,90 @@ async fn emit_committed_after(
     }
 }
 
-fn done_frame(last_seq: i64, running: bool) -> Bytes {
-    Bytes::from(SessionStreamEvent::Done { last_seq, running }.to_sse_block())
-}
-
 pub fn spawn_session_stream(
     store: Arc<dyn SessionStore>,
     live: Option<Arc<LiveRun>>,
     shutdown: CancellationToken,
     session_id: String,
     after_seq: i64,
-) -> mpsc::Receiver<Bytes> {
+) -> mpsc::Receiver<SessionStreamEvent> {
     let (tx, rx) = mpsc::channel(config::SUBSCRIBER_CHANNEL_CAPACITY);
     tokio::spawn(async move {
         let mut cursor = after_seq.max(0);
         let Some(run) = live else {
-            if !matches!(emit_committed_after(store.as_ref(), None, &session_id, &mut cursor, None, &tx).await, EmitOutcome::Complete) {
+            if !matches!(
+                emit_committed_after(store.as_ref(), None, &session_id, &mut cursor, None, &tx).await,
+                EmitOutcome::Complete
+            ) {
                 return;
             }
-            let _ = tx.send(done_frame(cursor, false)).await;
+            let _ = tx.send(SessionStreamEvent::Done { last_seq: cursor, running: false }).await;
             return;
         };
         let (snapshot, finished, committed_seq, mut sub) = run.snapshot_and_subscribe();
         if finished {
             let cap = committed_seq.filter(|&s| s > 0);
             let _ = emit_committed_after(store.as_ref(), Some(run.as_ref()), &session_id, &mut cursor, cap, &tx).await;
-            let _ = tx.send(done_frame(committed_seq.unwrap_or(cursor).max(cursor), false)).await;
+            let _ = tx
+                .send(SessionStreamEvent::Done {
+                    last_seq: committed_seq.unwrap_or(cursor).max(cursor),
+                    running: false,
+                })
+                .await;
             return;
         }
         let pre_cap = (snapshot.base_seq > 0).then_some(snapshot.base_seq);
-        if !matches!(emit_committed_after(store.as_ref(), Some(run.as_ref()), &session_id, &mut cursor, pre_cap, &tx).await, EmitOutcome::Complete) {
+        if !matches!(
+            emit_committed_after(store.as_ref(), Some(run.as_ref()), &session_id, &mut cursor, pre_cap, &tx).await,
+            EmitOutcome::Complete
+        ) {
             return;
         }
-        if tx
-            .send(Bytes::from(SessionStreamEvent::LiveSnapshot { snapshot }.to_sse_block()))
-            .await
-            .is_err()
-        {
+        if tx.send(SessionStreamEvent::LiveSnapshot { snapshot }).await.is_err() {
             return;
         }
-
-        let heartbeat_bytes = Bytes::from(SessionStreamEvent::Heartbeat.to_sse_block());
-        let mut ticker = tokio::time::interval(Duration::from_secs(config::STREAM_KEEPALIVE_SECS));
-        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
         loop {
             tokio::select! {
                 _ = shutdown.cancelled() => {
-                    let _ = tx.send(done_frame(cursor, !run.is_finished())).await;
+                    let _ = tx
+                        .send(SessionStreamEvent::Done {
+                            last_seq: cursor,
+                            running: !run.is_finished(),
+                        })
+                        .await;
                     return;
                 }
                 recv = sub.recv() => match recv {
                     Ok(LiveBroadcast::TurnCommitted { run_id, last_seq }) => {
                         let cap = (last_seq > 0).then_some(last_seq);
-                        if !matches!(emit_committed_after(store.as_ref(), Some(run.as_ref()), &session_id, &mut cursor, cap, &tx).await, EmitOutcome::Complete) {
+                        if !matches!(
+                            emit_committed_after(store.as_ref(), Some(run.as_ref()), &session_id, &mut cursor, cap, &tx).await,
+                            EmitOutcome::Complete
+                        ) {
                             return;
                         }
                         let final_seq = last_seq.max(cursor);
-                        if tx.send(Bytes::from(SessionStreamEvent::TurnCommitted { run_id, last_seq: final_seq }.to_sse_block())).await.is_err() {
+                        if tx
+                            .send(SessionStreamEvent::TurnCommitted {
+                                run_id,
+                                last_seq: final_seq,
+                            })
+                            .await
+                            .is_err()
+                        {
                             return;
                         }
-                        let _ = tx.send(done_frame(final_seq, false)).await;
+                        let _ = tx
+                            .send(SessionStreamEvent::Done {
+                                last_seq: final_seq,
+                                running: false,
+                            })
+                            .await;
                         return;
                     }
-                    Ok(LiveBroadcast::Delta(bytes)) => {
-                        if tx.send(bytes).await.is_err() {
+                    Ok(LiveBroadcast::Delta(ev)) => {
+                        if tx.send(ev).await.is_err() {
                             return;
                         }
                     }
@@ -316,29 +343,37 @@ pub fn spawn_session_stream(
                             let cap = committed_seq.filter(|&s| s > 0);
                             let _ = emit_committed_after(store.as_ref(), Some(run.as_ref()), &session_id, &mut cursor, cap, &tx).await;
                             let final_seq = committed_seq.unwrap_or(cursor).max(cursor);
-                            let _ = tx.send(Bytes::from(SessionStreamEvent::TurnCommitted { run_id: run.run_id.clone(), last_seq: final_seq }.to_sse_block())).await;
-                            let _ = tx.send(done_frame(final_seq, false)).await;
+                            let _ = tx
+                                .send(SessionStreamEvent::TurnCommitted {
+                                    run_id: run.run_id.clone(),
+                                    last_seq: final_seq,
+                                })
+                                .await;
+                            let _ = tx
+                                .send(SessionStreamEvent::Done {
+                                    last_seq: final_seq,
+                                    running: false,
+                                })
+                                .await;
                             return;
                         }
                         let lag_cap = (fresh.base_seq > 0).then_some(fresh.base_seq);
-                        if !matches!(emit_committed_after(store.as_ref(), Some(run.as_ref()), &session_id, &mut cursor, lag_cap, &tx).await, EmitOutcome::Complete) {
+                        if !matches!(
+                            emit_committed_after(store.as_ref(), Some(run.as_ref()), &session_id, &mut cursor, lag_cap, &tx).await,
+                            EmitOutcome::Complete
+                        ) {
                             return;
                         }
-                        if tx.send(Bytes::from(SessionStreamEvent::LiveSnapshot { snapshot: fresh }.to_sse_block())).await.is_err() {
+                        if tx.send(SessionStreamEvent::LiveSnapshot { snapshot: fresh }).await.is_err() {
                             return;
                         }
                     }
                     Err(broadcast::error::RecvError::Closed) => break,
                 },
-                _ = ticker.tick() => {
-                    if tx.send(heartbeat_bytes.clone()).await.is_err() {
-                        return;
-                    }
-                }
             }
         }
         let _ = emit_committed_after(store.as_ref(), Some(run.as_ref()), &session_id, &mut cursor, None, &tx).await;
-        let _ = tx.send(done_frame(cursor, false)).await;
+        let _ = tx.send(SessionStreamEvent::Done { last_seq: cursor, running: false }).await;
     });
     rx
 }

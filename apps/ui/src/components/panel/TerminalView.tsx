@@ -2,7 +2,9 @@ import { useEffect, useRef } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
-import * as api from "../../lib/api";
+import { native } from "../../lib/native";
+import { errorMessage, newId } from "../../lib/transport";
+import { useWorkspaceStore, workspaceMode } from "../../lib/workspaces";
 
 const THEME = {
   background: "#0a0a0a",
@@ -34,7 +36,10 @@ export function TerminalView({ id }: { id: string }) {
   useEffect(() => {
     const container = ref.current;
     if (!container) return;
-    const sessionId = `${id}:${api.newId()}`;
+    const sessionId = `${id}:${newId()}`;
+    const ws = useWorkspaceStore.getState();
+    const target = workspaceMode(ws.current);
+    const workspace = ws.activePath();
     let disposed = false;
     let opened = false;
     const pendingInput: string[] = [];
@@ -59,8 +64,8 @@ export function TerminalView({ id }: { id: string }) {
     };
     safeFit();
 
-    api
-      .terminalOpen(sessionId, term.cols, term.rows, (event) => {
+    native
+      .openTerminal(target, sessionId, workspace, term.cols, term.rows, (event) => {
         if (disposed) return;
         if (event.type === "data") term.write(event.data);
         else if (event.type === "error") term.write(`\r\n\x1b[31m${event.message}\x1b[0m\r\n`);
@@ -69,20 +74,20 @@ export function TerminalView({ id }: { id: string }) {
       .then(async () => {
         opened = true;
         if (disposed) {
-          void api.terminalClose(sessionId).catch(() => undefined);
+          void native.terminalClose(sessionId).catch(() => undefined);
           return;
         }
         if (pendingResize) {
           const { cols: c, rows: r } = pendingResize;
           pendingResize = null;
-          await api.terminalResize(sessionId, c, r).catch(() => undefined);
+          await native.terminalResize(sessionId, c, r).catch(() => undefined);
         }
         while (!disposed && pendingInput.length > 0) {
           const chunk = pendingInput.shift()!;
-          await api.terminalWrite(sessionId, chunk).catch(() => undefined);
+          await native.terminalWrite(sessionId, chunk).catch(() => undefined);
         }
       })
-      .catch((e) => !disposed && term.write(`\r\n\x1b[31m${api.errorMessage(e)}\x1b[0m\r\n`));
+      .catch((e) => !disposed && term.write(`\r\n\x1b[31m${errorMessage(e)}\x1b[0m\r\n`));
 
     const input = term.onData((data) => {
       if (disposed) return;
@@ -90,7 +95,7 @@ export function TerminalView({ id }: { id: string }) {
         pendingInput.push(data);
         return;
       }
-      void api.terminalWrite(sessionId, data).catch(() => undefined);
+      void native.terminalWrite(sessionId, data).catch(() => undefined);
     });
 
     let cols = term.cols;
@@ -108,7 +113,7 @@ export function TerminalView({ id }: { id: string }) {
           pendingResize = { cols, rows };
           return;
         }
-        void api.terminalResize(sessionId, cols, rows).catch(() => undefined);
+        void native.terminalResize(sessionId, cols, rows).catch(() => undefined);
       });
     });
     observer.observe(container);
@@ -120,7 +125,7 @@ export function TerminalView({ id }: { id: string }) {
       cancelAnimationFrame(raf);
       input.dispose();
       observer.disconnect();
-      if (opened) void api.terminalClose(sessionId).catch(() => undefined);
+      if (opened) void native.terminalClose(sessionId).catch(() => undefined);
       term.dispose();
     };
   }, [id]);

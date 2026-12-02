@@ -6,18 +6,15 @@ use aws_sdk_s3::config::{BehaviorVersion, Builder as S3ConfigBuilder, Credential
 use aws_sdk_s3::primitives::ByteStream;
 use aws_sdk_s3::types::{Delete, ObjectIdentifier};
 use bytes::Bytes;
-use moka::future::Cache;
 use orch_engine::error::{AppError, AppResult};
-use orch_engine::persistence::SessionSnapshot;
-use serde::de::DeserializeOwned;
-use serde::Serialize;
 use tokio_util::sync::CancellationToken;
 
 use crate::config::{self, R2Config};
 use crate::db::Database;
 
-const CHECKPOINT_CACHE_CAPACITY: u64 = 256;
-const CHECKPOINT_CACHE_IDLE_SECS: u64 = 1800;
+pub fn prefix_for_session(session_id: &str) -> String {
+    format!("sessions/{session_id}/")
+}
 
 pub fn spawn_deletion_sweeper(
     db: Database,
@@ -66,7 +63,6 @@ pub fn spawn_deletion_sweeper(
 pub struct R2Storage {
     s3: aws_sdk_s3::Client,
     bucket: Arc<str>,
-    checkpoint_cache: Cache<String, Arc<SessionSnapshot>>,
 }
 
 impl R2Storage {
@@ -88,17 +84,6 @@ impl R2Storage {
         Self {
             s3: aws_sdk_s3::Client::from_conf(s3_config),
             bucket: Arc::from(config.bucket.as_str()),
-            checkpoint_cache: Cache::builder()
-                .max_capacity(CHECKPOINT_CACHE_CAPACITY)
-                .time_to_idle(Duration::from_secs(CHECKPOINT_CACHE_IDLE_SECS))
-                .build(),
-        }
-    }
-
-    pub fn for_session(&self, session_id: impl Into<String>) -> SessionStorage {
-        SessionStorage {
-            storage: self.clone(),
-            session_id: Arc::from(session_id.into()),
         }
     }
 
@@ -214,76 +199,6 @@ impl R2Storage {
                 break;
             }
         }
-        Ok(())
-    }
-}
-
-#[derive(Clone)]
-pub struct SessionStorage {
-    storage: R2Storage,
-    session_id: Arc<str>,
-}
-
-impl SessionStorage {
-    fn object_name(&self, key: &str) -> String {
-        format!("sessions/{}/{key}", self.session_id)
-    }
-
-    pub fn prefix_for_session(session_id: &str) -> String {
-        format!("sessions/{session_id}/")
-    }
-
-    pub async fn read_bytes(&self, key: &str) -> AppResult<Option<Bytes>> {
-        self.storage.get_object_bytes(&self.object_name(key)).await
-    }
-
-    pub async fn write_bytes(&self, key: &str, bytes: Bytes, content_type: &str) -> AppResult<()> {
-        self.storage
-            .put_object_bytes(&self.object_name(key), bytes, content_type)
-            .await
-    }
-
-    pub async fn read_json<T: DeserializeOwned>(&self, key: &str) -> AppResult<Option<T>> {
-        let Some(bytes) = self.read_bytes(key).await? else {
-            return Ok(None);
-        };
-        serde_json::from_slice(&bytes)
-            .map(Some)
-            .map_err(|e| AppError::other(format!("R2 JSON {key} invalid: {e}")))
-    }
-
-    pub async fn write_json<T: Serialize>(&self, key: &str, value: &T) -> AppResult<()> {
-        let bytes = serde_json::to_vec(value)
-            .map_err(|e| AppError::other(format!("R2 JSON serialize failed: {e}")))?;
-        self.write_bytes(key, Bytes::from(bytes), "application/json")
-            .await
-    }
-
-    pub async fn read_checkpoint(&self, rev: u64) -> AppResult<Option<SessionSnapshot>> {
-        let rel = format!("checkpoints/{rev}.json");
-        let full_key = self.object_name(&rel);
-        if let Some(cached) = self.storage.checkpoint_cache.get(&full_key).await {
-            return Ok(Some((*cached).clone()));
-        }
-        let Some(mut snap) = self.read_json::<SessionSnapshot>(&rel).await? else {
-            return Ok(None);
-        };
-        snap.rev = rev;
-        self.storage
-            .checkpoint_cache
-            .insert(full_key, Arc::new(snap.clone()))
-            .await;
-        Ok(Some(snap))
-    }
-
-    pub async fn write_checkpoint(&self, rev: u64, snap: SessionSnapshot) -> AppResult<()> {
-        let rel = format!("checkpoints/{rev}.json");
-        let full_key = self.object_name(&rel);
-        self.write_json(&rel, &snap).await?;
-        self.storage
-            .checkpoint_cache
-            .insert(full_key, Arc::new(snap))
-            .await;
         Ok(())
     }
 }

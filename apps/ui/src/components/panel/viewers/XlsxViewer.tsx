@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import ExcelJS from "exceljs";
-import { errorMessage, readBinaryFile } from "../../../lib/api";
+import { readBinaryFile } from "../../../lib/files";
+import { errorMessage } from "../../../lib/transport";
 import { Button } from "../../ui/Button";
 import { ViewerState, ViewerToolbar, useZoom } from "./ViewerToolbar";
 

@@ -14,13 +14,20 @@ use crate::backend::{OrchBackend, OrchUser};
 use crate::error::{OrchdError, OrchdResult};
 use crate::routes::files::binary_to_response;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::IntoParams)]
 pub struct UploadBlobQuery {
     name: Option<String>,
     width: Option<u32>,
     height: Option<u32>,
 }
 
+#[utoipa::path(
+    post,
+    path = "/blobs",
+    params(UploadBlobQuery),
+    request_body(content = Vec<u8>, content_type = "application/octet-stream"),
+    responses((status = 200, body = BlobRef))
+)]
 pub async fn upload(
     State(backend): State<Arc<dyn OrchBackend>>,
     Extension(user): Extension<OrchUser>,
@@ -61,6 +68,12 @@ pub async fn upload(
     Ok(Json(bref))
 }
 
+#[utoipa::path(
+    get,
+    path = "/blobs/{id}",
+    params(("id" = String, Path, description = "Blob ID")),
+    responses((status = 200, description = "Binary blob content", content_type = "application/octet-stream"))
+)]
 pub async fn download(
     State(backend): State<Arc<dyn OrchBackend>>,
     Extension(user): Extension<OrchUser>,

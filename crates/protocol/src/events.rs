@@ -7,7 +7,6 @@ fn is_false(value: &bool) -> bool {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 #[serde(rename_all = "camelCase")]
 pub enum ToolIcon {
@@ -24,7 +23,6 @@ pub enum ToolIcon {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct ToolDisplayInfo {
@@ -43,7 +41,6 @@ pub struct ToolDisplayInfo {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct TurnUsage {
@@ -56,7 +53,6 @@ pub struct TurnUsage {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct BlobRef {
@@ -73,7 +69,6 @@ pub struct BlobRef {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum HistoryUserPart {
     Text {
@@ -122,7 +117,6 @@ pub enum HistoryUserPart {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum ChatEvent {
     User {
@@ -250,7 +244,6 @@ impl ChatEvent {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct SessionRecord {
     pub seq: i64,
@@ -259,7 +252,6 @@ pub struct SessionRecord {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct SessionRecordPage {
     pub records: Vec<SessionRecord>,
@@ -269,7 +261,6 @@ pub struct SessionRecordPage {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct SessionSummary {
@@ -287,8 +278,7 @@ pub struct SessionSummary {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema, utoipa::IntoParams))]
 #[serde(rename_all = "camelCase")]
 pub struct SessionPageRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -301,7 +291,6 @@ pub struct SessionPageRequest {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct SessionPageResponse {
@@ -312,7 +301,6 @@ pub struct SessionPageResponse {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 #[serde(rename_all = "camelCase")]
 pub enum ToolStatus {
@@ -323,7 +311,6 @@ pub enum ToolStatus {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum LiveTurnItem {
     Work {
@@ -364,7 +351,6 @@ pub enum LiveTurnItem {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ActiveTurnSnapshot {
     pub run_id: String,
@@ -381,7 +367,6 @@ pub struct ActiveTurnSnapshot {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum SessionStreamEvent {
     Entry {
@@ -424,20 +409,17 @@ impl SessionStreamEvent {
         }
     }
 
-    pub fn to_sse_block(&self) -> String {
-        match serde_json::to_string(self) {
-            Ok(data) => format!("event: {}\ndata: {data}\n\n", self.event_name()),
-            Err(_) => {
-                "event: done\ndata: {\"type\":\"done\",\"lastSeq\":0,\"running\":false}\n\n"
-                    .to_string()
-            }
+    pub fn seq(&self) -> Option<i64> {
+        match self {
+            Self::Entry { record } => Some(record.seq),
+            Self::TurnCommitted { last_seq, .. } | Self::Done { last_seq, .. } => Some(*last_seq),
+            Self::LiveSnapshot { .. } | Self::Delta { .. } | Self::Heartbeat => None,
         }
     }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum UserEvent {
@@ -485,17 +467,20 @@ impl UserEvent {
         }
     }
 
-    pub fn to_sse_block(&self) -> String {
-        match serde_json::to_string(self) {
-            Ok(data) => format!("event: {}\ndata: {data}\n\n", self.event_name()),
-            Err(_) => "event: heartbeat\ndata: {\"type\":\"heartbeat\"}\n\n".to_string(),
+    pub fn seq(&self) -> Option<u64> {
+        match self {
+            Self::SessionChanged { seq, .. }
+            | Self::SessionDeleted { seq, .. }
+            | Self::ProjectsChanged { seq }
+            | Self::BudgetChanged { seq }
+            | Self::ResyncRequired { seq, .. } => Some(*seq),
+            Self::Heartbeat => None,
         }
     }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum TerminalEvent {
@@ -505,7 +490,6 @@ pub enum TerminalEvent {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum DictationEvent {

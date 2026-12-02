@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Editor } from "@tiptap/react";
 import { useDebouncedCallback } from "use-debounce";
-import * as api from "../../../lib/api";
-import type { FileEntry } from "../../../lib/platform";
+import type { CloudFileEntry } from "@orch/api-client";
+import { listWorkspaceFiles } from "../../../lib/files";
 import { COMMANDS, type ActiveToken, type CommandItem, type Trigger } from "../types";
 
 export function useSuggestions({
@@ -14,7 +14,7 @@ export function useSuggestions({
 }) {
   const [trigger, setTrigger] = useState<Trigger>(null);
   const [query, setQuery] = useState("");
-  const [fileHits, setFileHits] = useState<FileEntry[]>([]);
+  const [fileHits, setFileHits] = useState<CloudFileEntry[]>([]);
   const [loadingFiles, setLoadingFiles] = useState(false);
   const [highlighted, setHighlighted] = useState(0);
 
@@ -25,7 +25,7 @@ export function useSuggestions({
     const seq = ++searchSeqRef.current;
     setLoadingFiles(true);
     try {
-      const hits = await api.listWorkspaceFiles(text, 100);
+      const hits = await listWorkspaceFiles(text, 100);
       if (seq === searchSeqRef.current) setFileHits(hits);
     } catch {
       if (seq === searchSeqRef.current) setFileHits([]);
@@ -150,7 +150,7 @@ export function useSuggestions({
         event.preventDefault();
         const hit = current.hits[Math.min(current.activeIndex, current.hits.length - 1)];
         if (current.trigger === "@") {
-          current.onInsertMention((hit as FileEntry).path);
+          current.onInsertMention((hit as CloudFileEntry).path);
         } else {
           current.onRunCommand(hit as CommandItem);
         }

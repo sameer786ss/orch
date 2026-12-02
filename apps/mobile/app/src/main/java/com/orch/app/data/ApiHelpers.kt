@@ -1,27 +1,24 @@
 package com.orch.app.data
 
-import io.sentry.Sentry
 import kotlinx.coroutines.CancellationException
-import kotlinx.serialization.json.Json
-import uniffi.orch_client_core.OrchCoreException
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.ConnectionPool
+import okhttp3.OkHttpClient
+import okhttp3.Response
+import org.json.JSONObject
 import java.io.IOException
+import java.net.SocketTimeoutException
 import java.net.UnknownHostException
-
-val OrchJson = Json {
-    ignoreUnknownKeys = true
-    explicitNulls = false
-    coerceInputValues = true
-    encodeDefaults = true
-}
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 inline fun <T> runCatchingSuspend(block: () -> T): Result<T> = try {
     Result.success(block())
-} catch (cancelled: CancellationException) {
-    throw cancelled
 } catch (failure: Throwable) {
-    if (failure !is IOException && failure !is OrchCoreException) {
-        Sentry.captureException(failure)
-    }
+    if (failure is CancellationException) throw failure
     Result.failure(failure)
 }
 
@@ -29,12 +26,61 @@ class ApiError(
     val status: Int,
     override val message: String,
     val code: String? = null
-) : IOException(message)
+) : Exception(message)
 
 fun Throwable.toApiError(): ApiError = when (this) {
     is ApiError -> this
-    is OrchCoreException.Api -> ApiError(status?.toInt() ?: 0, detail.ifBlank { "Request failed." }, code)
     is UnknownHostException -> ApiError(0, "No internet connection.")
+    is SocketTimeoutException -> ApiError(0, "Request timed out.")
     is IOException -> ApiError(0, message ?: "Connection lost.")
     else -> ApiError(-1, message ?: "Something went wrong.")
+}
+
+object OrchHttp {
+    private val pool = ConnectionPool(8, 5, TimeUnit.MINUTES)
+
+    val client: OkHttpClient = OkHttpClient.Builder()
+        .connectionPool(pool)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
+        .build()
+
+    val streamingClient: OkHttpClient = client.newBuilder()
+        .readTimeout(0, TimeUnit.SECONDS)
+        .pingInterval(20, TimeUnit.SECONDS)
+        .build()
+
+    suspend fun Call.await(): Response = suspendCancellableCoroutine { cont ->
+        cont.invokeOnCancellation { cancel() }
+        enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (cont.isActive) cont.resumeWithException(e)
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                if (cont.isActive) {
+                    cont.resume(response)
+                } else {
+                    response.close()
+                }
+            }
+        })
+    }
+
+    fun parseError(status: Int, body: String): ApiError {
+        val fallback = "Request failed ($status)."
+        if (body.isBlank()) return ApiError(status, fallback)
+        return runCatching {
+            val root = JSONObject(body)
+            val errObj = root.optJSONObject("error")
+            val msg = errObj?.optString("message")?.takeIf { it.isNotBlank() }
+                ?: root.optString("message").takeIf { it.isNotBlank() }
+                ?: errObj?.optString("message").takeIf { !it.isNullOrBlank() }
+                ?: body.take(240)
+            val code = errObj?.optString("code")?.takeIf { it.isNotBlank() }
+                ?: root.optString("code").takeIf { it.isNotBlank() }
+            ApiError(status, msg, code)
+        }.getOrElse { ApiError(status, body.take(240).ifBlank { fallback }) }
+    }
 }

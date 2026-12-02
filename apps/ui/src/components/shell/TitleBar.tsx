@@ -2,9 +2,10 @@ import { useEffect, useState } from "react";
 import { LuPanelLeftClose, LuPanelLeftOpen, LuPanelRightClose, LuPanelRightOpen } from "react-icons/lu";
 import { VscChromeClose, VscChromeMaximize, VscChromeMinimize, VscChromeRestore } from "react-icons/vsc";
 import { useArtifactsStore } from "../../lib/artifacts";
-import { IS_WEB, platform } from "../../lib/platform";
+import { IS_WEB } from "../../lib/env";
+import { native } from "../../lib/native";
 import { IS_MAC, IS_WIN } from "../../lib/utils";
-import { useWorkspaceStore } from "../../lib/workspace";
+import { useWorkspaceStore } from "../../lib/workspaces";
 import { IconButton } from "../ui/Button";
 import { TrafficSpacer } from "../ui/TrafficSpacer";
 import { useShell } from "./shellStore";
@@ -12,7 +13,7 @@ import { UpdateBadge } from "./UpdateBadge";
 
 function WindowControls() {
   const [maximized, setMaximized] = useState(false);
-  const controls = platform.getWindowControls();
+  const controls = native.getWindowControls();
 
   useEffect(() => {
     if (!controls) return;

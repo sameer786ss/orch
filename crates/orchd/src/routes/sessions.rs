@@ -9,12 +9,18 @@ use serde::Deserialize;
 use crate::backend::{OrchBackend, OrchUser};
 use crate::error::OrchdResult;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::IntoParams)]
 pub struct HistoryQuery {
     limit: Option<usize>,
     before: Option<i64>,
 }
 
+#[utoipa::path(
+    get,
+    path = "/sessions",
+    params(SessionPageRequest),
+    responses((status = 200, body = SessionPageResponse))
+)]
 pub async fn list(
     State(backend): State<Arc<dyn OrchBackend>>,
     Extension(user): Extension<OrchUser>,
@@ -23,6 +29,15 @@ pub async fn list(
     Ok(Json(backend.list_sessions(&user, query).await?))
 }
 
+#[utoipa::path(
+    get,
+    path = "/sessions/{id}/history",
+    params(
+        ("id" = String, Path, description = "Session ID"),
+        HistoryQuery
+    ),
+    responses((status = 200, body = SessionRecordPage))
+)]
 pub async fn history(
     State(backend): State<Arc<dyn OrchBackend>>,
     Extension(user): Extension<OrchUser>,
@@ -37,6 +52,12 @@ pub async fn history(
     ))
 }
 
+#[utoipa::path(
+    delete,
+    path = "/sessions/{id}",
+    params(("id" = String, Path, description = "Session ID")),
+    responses((status = 200, body = OkResponse))
+)]
 pub async fn delete(
     State(backend): State<Arc<dyn OrchBackend>>,
     Extension(user): Extension<OrchUser>,

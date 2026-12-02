@@ -4,7 +4,6 @@ use std::time::Duration;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use orch_client_core::dictation::DictationManager;
-use orch_client_core::http::OrchHttpClient;
 use orch_engine::error::{AppError, AppResult};
 use ringbuf::traits::{Consumer, Observer, Producer, Split};
 use ringbuf::HeapRb;
@@ -12,7 +11,7 @@ use rubato::{Resampler, SincFixedIn, SincInterpolationParameters, SincInterpolat
 use tauri::ipc::Channel;
 
 use crate::config::DICTATION_TARGET_SAMPLE_RATE;
-use crate::state::{map_core_err, require_token_str, TokenHandle};
+use crate::state::{require_token_str, TokenHandle};
 use crate::types::DictationEvent;
 
 const MAX_SECONDS: u32 = 60;
@@ -44,7 +43,8 @@ impl DictationHandle {
 }
 
 pub async fn start(
-    core: OrchHttpClient,
+    http: reqwest::Client,
+    gateway_url: String,
     token: TokenHandle,
     channel: Channel<DictationEvent>,
 ) -> AppResult<DictationHandle> {
@@ -60,7 +60,7 @@ pub async fn start(
     let cb_stop_signal = stop_signal.clone();
 
     manager
-        .start(&core, &tok, "en-US", move |ev| {
+        .start(&http, &gateway_url, &tok, "en-US", move |ev| {
             if matches!(ev, DictationEvent::Stopped | DictationEvent::Error { .. }) {
                 cb_recording.store(false, Ordering::SeqCst);
                 *cb_stop_signal.0.lock() = true;
@@ -71,7 +71,7 @@ pub async fn start(
             }
         })
         .await
-        .map_err(map_core_err)?;
+        .map_err(|e| AppError::other(e.message))?;
 
     {
         let recording = recording.clone();

@@ -1,6 +1,13 @@
 package com.orch.app.terminal
 
 import androidx.compose.runtime.Immutable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import com.orch.app.data.CoreBridge
 import com.orch.app.data.runCatchingSuspend
 import com.orch.app.data.toApiError
@@ -14,11 +21,21 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import uniffi.orch_client_core.VtSnapshot
+import uniffi.orch_client_core.VtTerminal
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 enum class TerminalStatus { Disconnected, Connecting, Connected, Exited }
 
 @Immutable
+data class TerminalRow(
+    val id: Long,
+    val content: AnnotatedString
+)
+
 data class TerminalUi(
     val workspace: String = "",
     val status: TerminalStatus = TerminalStatus.Disconnected,
@@ -36,45 +53,51 @@ class SandboxTerminal(private val core: CoreBridge) {
     private val _state = MutableStateFlow(TerminalUi())
     val state: StateFlow<TerminalUi> = _state.asStateFlow()
 
-    private val lock = Any()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val dirty = AtomicBoolean(false)
+    private val lock = Any()
+
+    private var vt = VtTerminal(DEFAULT_COLS.toUShort(), DEFAULT_ROWS.toUShort(), DEFAULT_SCROLLBACK.toUInt())
     private var renderJob: Job? = null
-    private var connectJob: Job? = null
-    private var renderPending = false
-    private val emulator = VtTerminalEmulator(DEFAULT_COLS, DEFAULT_ROWS)
     private var activeId: String? = null
     private var connectionGen = 0L
-    private var activeWorkspace = ""
-    private var currentCols = DEFAULT_COLS
-    private var currentRows = DEFAULT_ROWS
     private var revisionCounter = 0L
 
-    fun connect(workspace: String, cols: Int = currentCols, rows: Int = currentRows) {
-        val clampedCols = cols.coerceIn(VtTerminalEmulator.MIN_COLS, VtTerminalEmulator.MAX_COLS)
-        val clampedRows = rows.coerceIn(VtTerminalEmulator.MIN_ROWS, VtTerminalEmulator.MAX_ROWS)
-        val (gen, sessionId, prevId) = synchronized(lock) {
-            if (activeId != null && activeWorkspace == workspace &&
-                (_state.value.status == TerminalStatus.Connecting || _state.value.status == TerminalStatus.Connected)
+    fun connect(workspace: String, cols: Int, rows: Int) {
+        val clampedCols = cols.coerceIn(MIN_COLS, MAX_COLS)
+        val clampedRows = rows.coerceIn(MIN_ROWS, MAX_ROWS)
+
+        synchronized(lock) {
+            val current = _state.value
+            if (
+                current.workspace == workspace &&
+                (current.status == TerminalStatus.Connecting || current.status == TerminalStatus.Connected)
             ) {
                 return
             }
-            val oldId = activeId
-            connectJob?.cancel()
-            if (activeWorkspace != workspace) emulator.clear()
-            activeWorkspace = workspace
-            currentCols = clampedCols
-            currentRows = clampedRows
-            emulator.resize(clampedCols, clampedRows)
-            val nextGen = ++connectionGen
-            val nextId = "mobile-$nextGen"
-            activeId = nextId
-            Triple(nextGen, nextId, oldId)
+        }
+
+        val prevId: String?
+        val gen: Long
+        val sessionId = UUID.randomUUID().toString()
+        synchronized(lock) {
+            prevId = activeId
+            activeId = sessionId
+            connectionGen += 1
+            gen = connectionGen
+            vt = VtTerminal(clampedCols.toUShort(), clampedRows.toUShort(), DEFAULT_SCROLLBACK.toUInt())
+            dirty.set(false)
         }
         if (prevId != null) runCatching { core.terminalClose(prevId) }
 
-        _state.update { it.copy(workspace = workspace, status = TerminalStatus.Connecting, error = null) }
+        _state.update {
+            TerminalUi(
+                workspace = workspace,
+                status = TerminalStatus.Connecting
+            )
+        }
 
-        val job = scope.launch {
+        scope.launch {
             val res = runCatchingSuspend {
                 core.terminalOpen(
                     id = sessionId,
@@ -82,50 +105,59 @@ class SandboxTerminal(private val core: CoreBridge) {
                     cols = clampedCols,
                     rows = clampedRows,
                     onOpen = {
-                        val stale = synchronized(lock) { connectionGen != gen }
-                        if (stale) {
+                        val valid = synchronized(lock) { connectionGen == gen && activeId == sessionId }
+                        if (!valid) {
                             runCatching { core.terminalClose(sessionId) }
                         } else {
                             _state.update { it.copy(status = TerminalStatus.Connected, error = null) }
+                            startRenderLoop()
                         }
                     },
                     onData = { bytes ->
-                        val active = synchronized(lock) {
-                            if (connectionGen != gen) false else {
-                                emulator.feedBytes(bytes)
-                                renderPending = true
-                                true
+                        val valid = synchronized(lock) { connectionGen == gen }
+                        if (valid && bytes.isNotEmpty()) {
+                            synchronized(lock) {
+                                vt.feed(bytes)
+                                revisionCounter += 1
                             }
+                            dirty.set(true)
                         }
-                        if (active) scheduleRender()
                     },
                     onExit = {
-                        synchronized(lock) {
-                            if (connectionGen != gen) return@terminalOpen
-                            activeId = null
+                        val isCurrent = synchronized(lock) {
+                            if (connectionGen != gen) return@synchronized false
+                            if (activeId == sessionId) activeId = null
+                            true
                         }
+                        if (!isCurrent) return@terminalOpen
+                        stopRenderLoop()
+                        publishSnapshot(synchronized(lock) { vt.snapshot() })
                         _state.update { it.copy(status = TerminalStatus.Exited) }
                     },
                     onError = { message ->
-                        synchronized(lock) {
-                            if (connectionGen != gen) return@terminalOpen
+                        val isCurrent = synchronized(lock) {
+                            if (connectionGen != gen) return@synchronized false
+                            if (activeId == sessionId) activeId = null
+                            true
                         }
-                        _state.update { it.copy(error = message) }
+                        if (!isCurrent) return@terminalOpen
+                        stopRenderLoop()
+                        _state.update { it.copy(status = TerminalStatus.Disconnected, error = message) }
                     }
                 )
             }
             res.onFailure { err ->
-                synchronized(lock) {
-                    if (connectionGen != gen) return@launch
-                    activeId = null
+                val isCurrent = synchronized(lock) {
+                    if (connectionGen != gen) return@synchronized false
+                    if (activeId == sessionId) activeId = null
+                    true
                 }
+                if (!isCurrent) return@onFailure
+                stopRenderLoop()
                 _state.update {
                     it.copy(status = TerminalStatus.Disconnected, error = err.toApiError().message)
                 }
             }
-        }
-        synchronized(lock) {
-            if (connectionGen == gen) connectJob = job else job.cancel()
         }
     }
 
@@ -136,72 +168,90 @@ class SandboxTerminal(private val core: CoreBridge) {
     }
 
     fun resize(cols: Int, rows: Int) {
-        val c = cols.coerceIn(VtTerminalEmulator.MIN_COLS, VtTerminalEmulator.MAX_COLS)
-        val r = rows.coerceIn(VtTerminalEmulator.MIN_ROWS, VtTerminalEmulator.MAX_ROWS)
+        val c = cols.coerceIn(MIN_COLS, MAX_COLS)
+        val r = rows.coerceIn(MIN_ROWS, MAX_ROWS)
         val id = synchronized(lock) {
-            if (c == currentCols && r == currentRows) return
-            currentCols = c
-            currentRows = r
-            emulator.resize(c, r)
-            renderPending = true
+            vt.resize(c.toUShort(), r.toUShort())
+            revisionCounter += 1
+            dirty.set(true)
             activeId
         }
-        scheduleRender()
         if (id != null) runCatching { core.terminalResize(id, c, r) }
     }
 
     fun clearOutput() {
         val snap = synchronized(lock) {
-            renderJob?.cancel()
-            renderJob = null
-            renderPending = false
-            emulator.clear()
-            revisionCounter++
-            emulator.snapshot()
+            vt.clear()
+            revisionCounter += 1
+            dirty.set(false)
+            vt.snapshot()
         }
         publishSnapshot(snap)
     }
 
     fun disconnect() {
         val id = synchronized(lock) {
-            connectionGen++
-            connectJob?.cancel()
-            connectJob = null
-            val existing = activeId
+            connectionGen += 1
+            val prev = activeId
             activeId = null
-            existing
-        } ?: return
-        runCatching { core.terminalClose(id) }
+            prev
+        }
+        stopRenderLoop()
+        if (id != null) runCatching { core.terminalClose(id) }
         _state.update { it.copy(status = TerminalStatus.Disconnected) }
     }
 
-    private fun scheduleRender() {
-        synchronized(lock) {
-            if (renderJob?.isActive == true) return
-            renderJob = scope.launch {
+    private fun startRenderLoop() {
+        renderJob?.cancel()
+        renderJob = scope.launch {
+            while (isActive) {
                 delay(RENDER_INTERVAL_MS)
-                val snap = synchronized(lock) {
-                    renderPending = false
-                    revisionCounter++
-                    emulator.snapshot()
-                }
-                publishSnapshot(snap)
-                synchronized(lock) {
-                    renderJob = null
-                    if (renderPending) scheduleRender()
+                if (dirty.compareAndSet(true, false)) {
+                    val snap = synchronized(lock) { vt.snapshot() }
+                    publishSnapshot(snap)
                 }
             }
         }
     }
 
-    private fun publishSnapshot(snap: TerminalSnapshot) {
+    private fun stopRenderLoop() {
+        renderJob?.cancel()
+        renderJob = null
+    }
+
+    private fun publishSnapshot(snap: VtSnapshot) {
         val rev = synchronized(lock) { revisionCounter }
+        val rows = snap.rows.mapIndexed { idx, row ->
+            val content = buildAnnotatedString {
+                for (span in row.spans) {
+                    val rawFg = if (span.fg == 0u) DEFAULT_FG else Color(span.fg.toInt())
+                    val rawBg = if (span.bg == 0u) Color.Unspecified else Color(span.bg.toInt())
+                    val fg = if (span.inverse) {
+                        if (rawBg == Color.Unspecified) DEFAULT_BG else rawBg
+                    } else {
+                        rawFg
+                    }
+                    val bg = if (span.inverse) rawFg else rawBg
+                    val style = SpanStyle(
+                        color = fg,
+                        background = bg,
+                        fontWeight = if (span.bold) FontWeight.Bold else null,
+                        fontStyle = if (span.italic) FontStyle.Italic else null,
+                        textDecoration = if (span.underline) TextDecoration.Underline else null
+                    )
+                    pushStyle(style)
+                    append(span.text)
+                    pop()
+                }
+            }
+            TerminalRow(id = idx.toLong(), content = content)
+        }
+
         _state.update {
             it.copy(
-                title = snap.title,
-                rows = snap.rows,
-                cursorRowIndex = snap.cursorRowIndex,
-                cursorCol = snap.cursorCol,
+                rows = rows,
+                cursorRowIndex = snap.cursorRow.toInt(),
+                cursorCol = snap.cursorCol.toInt(),
                 cursorVisible = snap.cursorVisible,
                 isAltScreen = snap.isAltScreen,
                 revision = rev
@@ -215,8 +265,15 @@ class SandboxTerminal(private val core: CoreBridge) {
     }
 
     private companion object {
+        const val MIN_COLS = 20
+        const val MAX_COLS = 240
+        const val MIN_ROWS = 8
+        const val MAX_ROWS = 120
         const val DEFAULT_COLS = 80
         const val DEFAULT_ROWS = 24
+        const val DEFAULT_SCROLLBACK = 4000
         const val RENDER_INTERVAL_MS = 32L
+        val DEFAULT_FG = Color(0xFFF3F4F6)
+        val DEFAULT_BG = Color(0xFF0A0A0A)
     }
 }

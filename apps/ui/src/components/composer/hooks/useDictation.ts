@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Editor } from "@tiptap/react";
-import * as api from "../../../lib/api";
+import { native } from "../../../lib/native";
+import { errorMessage } from "../../../lib/transport";
 import { extractPromptFromDoc } from "../MentionNode";
 
 export function useDictation({
@@ -60,10 +61,10 @@ export function useDictation({
     if (!recordingRef.current) return;
     setRecording(false);
     try {
-      await api.stopDictation();
+      await native.stopDictation();
     } catch (e) {
       interimRangeRef.current = null;
-      setNotice(api.errorMessage(e));
+      setNotice(errorMessage(e));
     }
   }, [clearTimer, setNotice]);
 
@@ -71,7 +72,7 @@ export function useDictation({
     return () => {
       clearTimer();
       if (recordingRef.current) {
-        void api.stopDictation().catch(() => {});
+        void native.stopDictation().catch(() => {});
       }
     };
   }, [clearTimer]);
@@ -89,7 +90,7 @@ export function useDictation({
       void stopDictation();
     }, 60_000);
     try {
-      await api.startDictation((event) => {
+      await native.startDictation((event) => {
         if (event.type === "partial") {
           applyTranscript(event.text, false);
         } else if (event.type === "final") {
@@ -109,7 +110,7 @@ export function useDictation({
       clearTimer();
       setRecording(false);
       interimRangeRef.current = null;
-      setNotice(api.errorMessage(e));
+      setNotice(errorMessage(e));
     }
   }, [applyTranscript, clearTimer, setNotice, stopDictation]);
 

@@ -82,14 +82,14 @@ pub async fn execute_search(
     };
 
     let response = state
-        .http
+        .retrying_http
         .post(config::TAVILY_SEARCH_URL)
         .bearer_auth(&state.config.tavily_api_key)
         .json(&payload)
         .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
         .send()
         .await
-        .map_err(|error| ApiError::unreachable(SERVICE, error))?;
+        .map_err(|error| ApiError::unreachable_mw(SERVICE, error))?;
 
     let status = response.status();
     if !status.is_success() {

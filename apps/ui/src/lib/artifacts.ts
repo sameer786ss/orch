@@ -1,13 +1,13 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
-import { newId, type DocumentArtifactKind } from "./api";
-import { useWorkspaceStore } from "./workspace";
-import { toRelativeWorkspacePath, getExt } from "./utils";
+import type { DocumentArtifactKind } from "./native";
+import { newId } from "./transport";
+import { getExt, toRelativeWorkspacePath } from "./utils";
+import { useWorkspaceStore } from "./workspaces";
 
 function normalizeWorkspacePath(path: string): string {
   const current = useWorkspaceStore.getState().current;
-  const cloudRepoDir = current?.kind === "cloud" ? current.project.repoDir : undefined;
-  return toRelativeWorkspacePath(path, current?.path, cloudRepoDir);
+  return toRelativeWorkspacePath(path, current?.path, current?.repoDir);
 }
 
 export type ArtifactKind = "file" | "terminal" | DocumentArtifactKind;
@@ -51,8 +51,6 @@ interface ArtifactsActions {
   reset: () => void;
 }
 
-type ArtifactsStore = ArtifactsState & ArtifactsActions;
-
 const INITIAL_STATE: ArtifactsState = {
   tabs: [],
   activeId: null,
@@ -68,7 +66,7 @@ export function activeTabId(state: ArtifactsState): string | null {
 }
 
 export const useArtifactsStore = create(
-  immer<ArtifactsStore>((set) => ({
+  immer<ArtifactsState & ArtifactsActions>((set) => ({
     ...INITIAL_STATE,
 
     openFile: (rawPath: string) => {
@@ -98,41 +96,11 @@ export const useArtifactsStore = create(
       });
     },
 
-    dropWorkspaceTabs: () => {
-      set((s) => {
-        s.tabs = [];
-        s.activeId = null;
-        s.panelOpen = false;
-        s.maximized = false;
-        s.fileVersions = {};
-      });
-    },
-
     fileWritten: (rawPath: string) => {
       const path = normalizeWorkspacePath(rawPath);
-      const kind = resolveArtifactKind(path);
       set((s) => {
-        s.fileVersions[path] = (s.fileVersions[path] ?? 0) + 1;
         s.treeVersion += 1;
-        if (s.tabs.some((t) => t.path === path)) return;
-        const active = s.tabs.find((t) => t.id === s.activeId);
-        const userBusy = active?.kind === "terminal";
-        const preview = s.tabs.find((t) => t.preview);
-        if (preview) {
-          preview.path = path;
-          preview.kind = kind;
-          if (!userBusy) {
-            s.activeId = preview.id;
-            s.panelOpen = true;
-          }
-          return;
-        }
-        const tab: ArtifactTab = { id: newId(), kind, path, preview: true };
-        s.tabs.push(tab);
-        if (!userBusy) {
-          s.activeId = tab.id;
-          s.panelOpen = true;
-        }
+        s.fileVersions[path] = (s.fileVersions[path] ?? 0) + 1;
       });
     },
 
@@ -142,13 +110,25 @@ export const useArtifactsStore = create(
       });
     },
 
+    dropWorkspaceTabs: () => {
+      set((s) => {
+        s.tabs = [];
+        s.activeId = null;
+        s.panelOpen = false;
+        s.maximized = false;
+        s.treeVersion += 1;
+        s.fileVersions = {};
+      });
+    },
+
     closeTab: (id: string) => {
       set((s) => {
-        const index = s.tabs.findIndex((t) => t.id === id);
-        if (index === -1) return;
-        s.tabs.splice(index, 1);
+        const idx = s.tabs.findIndex((t) => t.id === id);
+        if (idx === -1) return;
+        s.tabs.splice(idx, 1);
         if (s.activeId === id) {
-          s.activeId = s.tabs[Math.max(0, index - 1)]?.id ?? null;
+          const next = s.tabs[Math.min(idx, s.tabs.length - 1)];
+          s.activeId = next ? next.id : null;
         }
         if (s.tabs.length === 0) {
           s.panelOpen = false;
@@ -160,8 +140,7 @@ export const useArtifactsStore = create(
     setActive: (id: string) => {
       set((s) => {
         s.activeId = id;
-        const tab = s.tabs.find((t) => t.id === id);
-        if (tab) tab.preview = false;
+        s.panelOpen = true;
       });
     },
 
@@ -175,15 +154,13 @@ export const useArtifactsStore = create(
     toggleMaximized: () => {
       set((s) => {
         s.maximized = !s.maximized;
-        if (s.maximized) s.panelOpen = true;
       });
     },
-
 
     reset: () => {
       set((s) => {
         Object.assign(s, INITIAL_STATE);
       });
     },
-  }))
+  })),
 );

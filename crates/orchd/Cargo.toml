@@ -9,7 +9,7 @@ default = []
 local = ["dep:orch-runtime-local"]
 
 [dependencies]
-orch-protocol = { workspace = true }
+orch-protocol = { workspace = true, features = ["openapi"] }
 orch-engine = { workspace = true }
 orch-runtime-local = { workspace = true, optional = true }
 async-trait = { workspace = true }
@@ -26,6 +26,8 @@ tokio-stream = { workspace = true, features = ["sync"] }
 tokio-util = { workspace = true, features = ["io"] }
 tower-http = { version = "0.6", features = ["cors"] }
 tracing = { workspace = true }
+utoipa = { workspace = true }
+utoipa-axum = { workspace = true }
 uuid = { workspace = true }
 
 [lints]

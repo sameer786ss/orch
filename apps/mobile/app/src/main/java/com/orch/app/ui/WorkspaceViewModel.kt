@@ -1,0 +1,372 @@
+package com.orch.app.ui
+
+import android.content.ContentResolver
+import android.net.Uri
+import com.orch.app.data.ApiError
+import com.orch.app.data.ArtifactLoader
+import com.orch.app.data.ArtifactState
+import com.orch.app.data.CoreBridge
+import com.orch.app.data.OrchPreferences
+import com.orch.app.data.runCatchingSuspend
+import com.orch.app.data.toApiError
+import com.orch.app.terminal.SandboxTerminal
+import com.orch.app.terminal.TerminalUi
+import io.sentry.Sentry
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import uniffi.orch_protocol.CloudFileEntry
+import uniffi.orch_protocol.CloudProjectDto
+import uniffi.orch_protocol.CloudTreeEntry
+import uniffi.orch_protocol.SessionSummary
+import java.io.File
+
+data class WorkspaceUi(
+    val projects: List<CloudProjectDto> = emptyList(),
+    val projectsFailed: Boolean = false,
+    val activeProjectId: String? = null,
+    val deletingProjectId: String? = null,
+    val projectBusy: Boolean = false,
+    val projectError: String? = null,
+    val sessions: List<SessionSummary> = emptyList(),
+    val sessionsFailed: Boolean = false,
+    val sessionsNextCursor: String? = null,
+    val loadingMoreSessions: Boolean = false
+)
+
+data class ArtifactUi(
+    val state: ArtifactState = ArtifactState.Hidden,
+    val saving: Boolean = false
+)
+
+data class FilesUi(
+    val currentPath: String = "",
+    val query: String = "",
+    val treeEntries: List<CloudTreeEntry> = emptyList(),
+    val treeTruncated: Boolean = false,
+    val searchEntries: List<CloudFileEntry> = emptyList(),
+    val loading: Boolean = true,
+    val error: String? = null
+)
+
+class WorkspaceViewModel(
+    private val scope: CoroutineScope,
+    private val core: CoreBridge,
+    private val preferences: OrchPreferences,
+    private val artifactLoader: ArtifactLoader,
+    private val resolver: ContentResolver,
+    private val workspaceState: MutableStateFlow<WorkspaceUi>,
+    private val currentWorkspaceUri: () -> String,
+    private val isChatProjectLocked: () -> Boolean,
+    private val onProjectChangedForChat: (CloudProjectDto?) -> Unit,
+    private val onStartNewChat: (String?) -> Unit,
+    private val reportError: (Throwable) -> Unit
+) {
+    private val _files = MutableStateFlow(FilesUi())
+    val files: StateFlow<FilesUi> = _files.asStateFlow()
+
+    private val _artifactUi = MutableStateFlow(ArtifactUi())
+    val artifactUi: StateFlow<ArtifactUi> = _artifactUi.asStateFlow()
+
+    private val _saveResults = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val saveResults: SharedFlow<String> = _saveResults.asSharedFlow()
+
+    private val terminal = SandboxTerminal(core)
+    val terminalState: StateFlow<TerminalUi> = terminal.state
+
+    private var filesJob: Job? = null
+    private var fileRefreshJob: Job? = null
+    private var artifactJob: Job? = null
+    private var projectsJob: Job? = null
+
+    fun applyBootProjects(remote: List<CloudProjectDto>) {
+        scope.launch { applyProjects(remote) }
+    }
+
+    suspend fun applyProjects(remote: List<CloudProjectDto>) {
+        val currentId = workspaceState.value.activeProjectId
+        val preferred = currentId ?: preferences.activeProjectId.first()
+        val next = resolveActiveProject(remote, preferred)
+        workspaceState.update { state ->
+            state.copy(
+                projects = remote,
+                projectsFailed = false,
+                activeProjectId = next?.id
+            )
+        }
+        if (next != null && currentId == null) {
+            activateProject(next)
+        } else if (!isChatProjectLocked()) {
+            onProjectChangedForChat(next)
+        }
+    }
+
+    fun refreshProjects() {
+        if (projectsJob?.isActive == true) return
+        projectsJob = scope.launch {
+            runCatchingSuspend { core.projects() }
+                .onSuccess { applyProjects(it) }
+                .onFailure {
+                    workspaceState.update { it.copy(projectsFailed = it.projects.isEmpty()) }
+                }
+        }
+    }
+
+    suspend fun loadProjects(): List<CloudProjectDto>? {
+        val remote = runCatchingSuspend { core.projects() }.getOrNull() ?: return null
+        workspaceState.update { it.copy(projects = remote, projectsFailed = false) }
+        return remote
+    }
+
+    fun findProjectForWorkspace(
+        workspacePath: String?,
+        list: List<CloudProjectDto> = workspaceState.value.projects
+    ): CloudProjectDto? {
+        val target = normalizeWorkspacePath(workspacePath)
+        if (target.isEmpty()) return null
+        return list.firstOrNull { normalizeWorkspacePath(it.workspace) == target }
+    }
+
+    private fun resolveActiveProject(
+        list: List<CloudProjectDto>,
+        preferredId: String?
+    ): CloudProjectDto? =
+        preferredId?.let { id -> list.firstOrNull { it.id == id } } ?: list.firstOrNull()
+
+    fun clearProjectError() {
+        workspaceState.update { it.copy(projectError = null) }
+    }
+
+    fun createProject(name: String, path: String?, repoUrl: String?, onSuccess: () -> Unit) {
+        val trimmedName = name.trim()
+        if (trimmedName.isEmpty() || workspaceState.value.projectBusy) return
+        workspaceState.update { it.copy(projectBusy = true, projectError = null) }
+        scope.launch {
+            runCatchingSuspend {
+                core.createProject(
+                    name = trimmedName,
+                    path = path?.trim()?.takeIf { it.isNotEmpty() },
+                    repoUrl = repoUrl?.trim()?.takeIf { it.isNotEmpty() }
+                )
+            }.onSuccess { created ->
+                workspaceState.update { state ->
+                    val withoutDup = state.projects.filterNot { it.id == created.id }
+                    state.copy(
+                        projects = listOf(created) + withoutDup,
+                        projectsFailed = false,
+                        activeProjectId = created.id,
+                        projectBusy = false,
+                        projectError = null
+                    )
+                }
+                scope.launch { preferences.setActiveProjectId(created.id) }
+                scope.launch { core.warmProject(created.id) }
+                onStartNewChat(created.id)
+                onSuccess()
+            }.onFailure { error ->
+                workspaceState.update {
+                    it.copy(projectBusy = false, projectError = error.toApiError().message)
+                }
+            }
+        }
+    }
+
+    fun selectProject(projectId: String?) {
+        val target = projectId?.let { id ->
+            workspaceState.value.projects.firstOrNull { it.id == id }
+        } ?: return
+        workspaceState.update { it.copy(activeProjectId = target.id) }
+        activateProject(target)
+        scope.launch { preferences.setActiveProjectId(target.id) }
+        scope.launch {
+            val page = runCatchingSuspend {
+                core.sessionsPage(workspace = target.workspace, limit = SessionsViewModel.SESSIONS_PAGE_SIZE, cursor = null)
+            }.getOrNull() ?: return@launch
+            workspaceState.update { state ->
+                val existing = state.sessions.mapTo(HashSet()) { it.id }
+                val merged = page.items.filter { existing.add(it.id) } + state.sessions
+                state.copy(sessions = merged)
+            }
+        }
+    }
+
+    fun deleteProject(projectId: String) {
+        if (workspaceState.value.deletingProjectId != null) return
+        workspaceState.update { it.copy(deletingProjectId = projectId, projectError = null) }
+        scope.launch {
+            runCatchingSuspend { core.deleteProject(projectId) }
+                .onSuccess {
+                    val remaining = workspaceState.value.projects.filterNot { it.id == projectId }
+                    val nextActive = if (workspaceState.value.activeProjectId == projectId) {
+                        remaining.firstOrNull()
+                    } else {
+                        workspaceState.value.projects.firstOrNull { it.id == workspaceState.value.activeProjectId }
+                    }
+                    workspaceState.update { state ->
+                        state.copy(
+                            projects = remaining,
+                            deletingProjectId = null,
+                            activeProjectId = nextActive?.id
+                        )
+                    }
+                    scope.launch { preferences.setActiveProjectId(nextActive?.id) }
+                    onProjectChangedForChat(nextActive)
+                }
+                .onFailure { error ->
+                    workspaceState.update { it.copy(deletingProjectId = null) }
+                    reportError(error)
+                }
+        }
+    }
+
+    private fun activateProject(project: CloudProjectDto) {
+        terminal.disconnect()
+        onProjectChangedForChat(project)
+        scope.launch { core.warmProject(project.id) }
+    }
+
+    fun browseFiles(
+        path: String = _files.value.currentPath,
+        query: String = _files.value.query
+    ) {
+        val workspace = currentWorkspaceUri()
+        filesJob?.cancel()
+        _files.update { it.copy(currentPath = path, query = query, loading = true, error = null) }
+        filesJob = scope.launch {
+            if (query.isNotBlank()) {
+                runCatchingSuspend { core.files(workspace, query.trim(), FILE_LIST_LIMIT) }
+                    .onSuccess { hits -> _files.update { it.copy(searchEntries = hits, loading = false, error = null) } }
+                    .onFailure { err ->
+                        _files.update { it.copy(searchEntries = emptyList(), loading = false, error = err.toApiError().message) }
+                    }
+            } else {
+                runCatchingSuspend { core.fileTree(workspace, path) }
+                    .onSuccess { listing ->
+                        _files.update {
+                            it.copy(
+                                treeEntries = listing.entries,
+                                treeTruncated = listing.truncated,
+                                searchEntries = emptyList(),
+                                loading = false,
+                                error = null
+                            )
+                        }
+                    }
+                    .onFailure { err ->
+                        _files.update {
+                            it.copy(treeEntries = emptyList(), treeTruncated = false, loading = false, error = err.toApiError().message)
+                        }
+                    }
+            }
+        }
+    }
+
+    fun browseUp() {
+        val current = _files.value.currentPath.trimEnd('/')
+        val parent = current.substringBeforeLast('/', "")
+        browseFiles(path = parent, query = "")
+    }
+
+    fun onFileWritten(path: String?) {
+        if (path.isNullOrBlank()) return
+        val current = _files.value
+        if (current.treeEntries.isEmpty() && current.searchEntries.isEmpty()) return
+        fileRefreshJob?.cancel()
+        fileRefreshJob = scope.launch {
+            delay(FILE_REFRESH_DEBOUNCE_MS)
+            val latest = _files.value
+            if (latest.treeEntries.isNotEmpty() || latest.searchEntries.isNotEmpty()) {
+                browseFiles(latest.currentPath, latest.query)
+            }
+        }
+    }
+
+    fun openFile(path: String) {
+        val workspace = currentWorkspaceUri()
+        val name = path.trimEnd('/').substringAfterLast('/').ifEmpty { "file" }
+        artifactJob?.cancel()
+        _artifactUi.update { it.copy(state = ArtifactState.Loading(name, path)) }
+        artifactJob = scope.launch {
+            val state = try {
+                artifactLoader.load(workspace, path)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Throwable) {
+                ArtifactState.Failed(name, path, failure.toApiError().message)
+            }
+            _artifactUi.update { it.copy(state = state) }
+        }
+    }
+
+    fun closeArtifact() {
+        artifactJob?.cancel()
+        _artifactUi.update { it.copy(state = ArtifactState.Hidden) }
+    }
+
+    fun saveArtifact(destination: Uri) {
+        val current = _artifactUi.value
+        val (path, name) = when (val state = current.state) {
+            is ArtifactState.Ready -> state.path to state.name
+            is ArtifactState.Failed -> state.path to state.name
+            else -> return
+        }
+        if (current.saving) return
+        val workspace = currentWorkspaceUri()
+        _artifactUi.update { it.copy(saving = true) }
+        scope.launch {
+            val message = try {
+                withContext(Dispatchers.IO) {
+                    val file = artifactLoader.download(workspace, path, name)
+                    val output = resolver.openOutputStream(destination, "wt")
+                        ?: throw ApiError(-1, "Unable to write the file.")
+                    output.use { sink -> file.inputStream().use { it.copyTo(sink) } }
+                }
+                "Saved $name"
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Throwable) {
+                Sentry.captureException(failure)
+                failure.toApiError().message
+            } finally {
+                _artifactUi.update { it.copy(saving = false) }
+            }
+            _saveResults.tryEmit(message)
+        }
+    }
+
+    suspend fun loadBlobFile(blobId: String): File? = artifactLoader.loadBlobFile(blobId)
+
+    fun connectTerminal(workspace: String, cols: Int, rows: Int) = terminal.connect(workspace, cols, rows)
+    fun sendTerminalInput(data: String) = terminal.sendInput(data)
+    fun resizeTerminal(cols: Int, rows: Int) = terminal.resize(cols, rows)
+    fun clearTerminal() = terminal.clearOutput()
+    fun disconnectTerminal() = terminal.disconnect()
+
+    fun shutdown() {
+        terminal.disconnect()
+        terminal.shutdown()
+        artifactLoader.clear()
+    }
+
+    private companion object {
+        const val FILE_REFRESH_DEBOUNCE_MS = 400L
+        const val FILE_LIST_LIMIT = 500
+    }
+}
+
+private fun normalizeWorkspacePath(workspacePath: String?): String {
+    val trimmed = workspacePath?.trim().orEmpty()
+    return if (trimmed.length > 1) trimmed.trimEnd('/') else trimmed
+}

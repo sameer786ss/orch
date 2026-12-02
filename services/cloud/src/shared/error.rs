@@ -75,6 +75,16 @@ impl ApiError {
         }
     }
 
+    pub fn unreachable_mw(service: &str, error: reqwest_middleware::Error) -> Self {
+        match error {
+            reqwest_middleware::Error::Reqwest(inner) => Self::unreachable(service, inner),
+            reqwest_middleware::Error::Middleware(inner) => {
+                tracing::warn!(service, %inner, "upstream request middleware failed");
+                Self::bad_gateway(format!("{service} is unreachable"))
+            }
+        }
+    }
+
     pub fn upstream_failure(service: &str, status: u16, detail: &str) -> Self {
         tracing::warn!(service, status, detail, "upstream returned an error");
         Self::upstream(status, format!("{service} returned an error"))

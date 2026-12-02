@@ -1,11 +1,11 @@
 import { LuChevronDown, LuCloud, LuFolder, LuFolderOpen, LuMessageSquare } from "react-icons/lu";
-import { IS_WEB } from "../../lib/platform";
-import { useWorkspaceStore, workspaceMode, type WorkspaceMeta } from "../../lib/workspace";
+import { IS_WEB } from "../../lib/env";
+import { useWorkspaceStore, workspaceMode, type WorkspaceRef } from "../../lib/workspaces";
 import { Button } from "../ui/Button";
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from "../ui/Menu";
 import { useNewProjectDialog } from "./NewProjectDialog";
 
-export function ProjectIcon({ project, open }: { project: WorkspaceMeta; open?: boolean }) {
+export function ProjectIcon({ project, open }: { project: WorkspaceRef; open?: boolean }) {
   if (workspaceMode(project) === "cloud") return <LuCloud />;
   return open ? <LuFolderOpen /> : <LuFolder />;
 }
@@ -37,8 +37,8 @@ export function OpenProjectItems() {
 
 export function ProjectMenu() {
   const current = useWorkspaceStore((s) => s.current);
-  const all = useWorkspaceStore((s) => s.all);
-  const switchTo = useWorkspaceStore((s) => s.switchTo);
+  const all = useWorkspaceStore((s) => s.projects);
+  const switchTo = useWorkspaceStore((s) => s.select);
   const selectGeneral = useWorkspaceStore((s) => s.selectGeneral);
   const locked = useWorkspaceStore((s) => s.busy);
 

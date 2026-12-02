@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { create } from "zustand";
 import { LuCloud, LuFolder, LuFolderOpen, LuFolderPlus } from "react-icons/lu";
-import { IS_WEB, platform } from "../../lib/platform";
-import { useWorkspaceStore } from "../../lib/workspace";
+import { IS_WEB } from "../../lib/env";
+import { native } from "../../lib/native";
+import { useWorkspaceStore } from "../../lib/workspaces";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 
@@ -40,8 +41,8 @@ function ModeChooser({ onSelect }: { onSelect: (mode: "local" | "cloud") => void
 }
 
 function LocalView({ onDone }: { onDone: () => void }) {
-  const pickAndOpen = useWorkspaceStore((s) => s.pickAndOpen);
-  const createLocalFolder = useWorkspaceStore((s) => s.createLocalFolder);
+  const pickAndOpen = useWorkspaceStore((s) => s.pickAndOpenLocal);
+  const createLocalFolder = useWorkspaceStore((s) => s.createLocal);
   const busy = useWorkspaceStore((s) => s.busy);
   const workspaceError = useWorkspaceStore((s) => s.error);
   const dismissError = useWorkspaceStore((s) => s.dismissError);
@@ -52,7 +53,7 @@ function LocalView({ onDone }: { onDone: () => void }) {
   const [localError, setLocalError] = useState<string | null>(null);
 
   const chooseParent = async () => {
-    const selected = await platform.pickDirectory();
+    const selected = await native.pickDirectory();
     if (selected) {
       setParentDir(selected);
       setLocalError(null);
@@ -175,7 +176,7 @@ function LocalView({ onDone }: { onDone: () => void }) {
 }
 
 function CloudView({ onDone }: { onDone: () => void }) {
-  const createCloudProject = useWorkspaceStore((s) => s.createCloudProject);
+  const createCloudProject = useWorkspaceStore((s) => s.createCloud);
   const busy = useWorkspaceStore((s) => s.busy);
   const workspaceError = useWorkspaceStore((s) => s.error);
   const dismissError = useWorkspaceStore((s) => s.dismissError);

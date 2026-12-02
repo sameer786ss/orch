@@ -63,7 +63,7 @@ impl Database {
     pub async fn reset_stale_runs(&self) {
         match sqlx::query(
             r#"
-            UPDATE orch_cloud_sessions
+            UPDATE sessions
             SET run_status = 'idle',
                 run_id = '',
                 cancel_requested = FALSE
@@ -96,7 +96,7 @@ impl Database {
         let now = now_ms();
         sqlx::query(
             r#"
-            INSERT INTO orch_pending_deletions (prefix, attempts, next_retry_at, created_at)
+            INSERT INTO pending_deletions (prefix, attempts, next_retry_at, created_at)
             SELECT elem, 0, $2, $2
             FROM UNNEST($1::TEXT[]) AS elem
             "#,
@@ -113,7 +113,7 @@ impl Database {
         sqlx::query_as(
             r#"
             SELECT id, prefix, attempts
-            FROM orch_pending_deletions
+            FROM pending_deletions
             WHERE next_retry_at <= $1
             ORDER BY next_retry_at ASC, id ASC
             LIMIT $2
@@ -127,7 +127,7 @@ impl Database {
     }
 
     pub async fn complete_pending_deletion(&self, id: i64) -> Result<(), String> {
-        sqlx::query("DELETE FROM orch_pending_deletions WHERE id = $1")
+        sqlx::query("DELETE FROM pending_deletions WHERE id = $1")
             .bind(id)
             .execute(&self.pool)
             .await
@@ -140,7 +140,7 @@ impl Database {
         let next_retry = now_ms().saturating_add(backoff_secs * 1000);
         sqlx::query(
             r#"
-            UPDATE orch_pending_deletions
+            UPDATE pending_deletions
             SET attempts = $2,
                 next_retry_at = $3
             WHERE id = $1

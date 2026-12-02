@@ -1,0 +1,15 @@
+{
+  "name": "orch-monorepo",
+  "private": true,
+  "packageManager": "pnpm@12.16.1",
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "lint": "turbo run lint",
+    "gen:api": "cargo run --manifest-path Cargo.toml -p orch-cloud-harness --bin export_openapi && cargo run --manifest-path Cargo.toml -p orch --bin export_bindings && pnpm --filter @orch/api-client gen"
+  },
+  "devDependencies": {
+    "turbo": "^2.5.4"
+  }
+}

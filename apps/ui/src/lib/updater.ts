@@ -1,15 +1,13 @@
 import { create } from "zustand";
-import { platform, type UpdaterStatusSnapshot } from "./platform";
+import { native, type UpdaterStatusSnapshot } from "./native";
 
 interface UpdaterActions {
   start: () => Promise<void>;
   apply: () => Promise<void>;
 }
 
-type UpdaterStore = UpdaterStatusSnapshot & UpdaterActions;
-
-export const useUpdaterStore = create<UpdaterStore>((set) => {
-  const impl = platform.updater;
+export const useUpdaterStore = create<UpdaterStatusSnapshot & UpdaterActions>((set) => {
+  const impl = native.updater;
   const initial: UpdaterStatusSnapshot = impl?.getSnapshot() ?? {
     status: "idle",
     version: "",
@@ -17,9 +15,7 @@ export const useUpdaterStore = create<UpdaterStore>((set) => {
     error: null,
   };
 
-  if (impl) {
-    impl.subscribe((snap) => set(snap));
-  }
+  if (impl) impl.subscribe((snap) => set(snap));
 
   return {
     ...initial,

@@ -5,7 +5,6 @@ use std::time::Duration;
 use async_trait::async_trait;
 use bytes::Bytes;
 use dashmap::DashMap;
-use futures::StreamExt;
 use orch_engine::command::{CommandRegistry, CommandResult, CommandStatus, CommandTaskStatus};
 use orch_engine::config as hconfig;
 use orch_engine::error::{AppError, AppResult};
@@ -21,10 +20,8 @@ use tokio::task::JoinHandle;
 
 use crate::config::{self, E2bConfig};
 use crate::db::Database;
-use crate::e2b_client::{
-    parse_process_event, ConnectFrame, ConnectFrameDecoder, E2bClient, EnvdProcessEvent,
-    SandboxConn,
-};
+use crate::e2b_client::proto::process::{process_event, StartResponse};
+use crate::e2b_client::{decode_process_event, E2bClient, SandboxConn};
 use crate::workspace::{workspace_doc_id, CloudWorkspace};
 
 #[derive(Default)]
@@ -89,66 +86,56 @@ impl CloudCommandManager {
                 .await;
 
             match stream_res {
-                Ok(resp) => {
-                    let mut stream = resp.bytes_stream();
-                    let mut decoder = ConnectFrameDecoder::default();
-                    let mut pid: Option<u64> = None;
+                Ok(mut stream) => {
+                    let mut pid: Option<u32> = None;
 
                     loop {
                         tokio::select! {
                             biased;
                             _ = cancel_token.cancelled() => {
                                 if let Some(p) = pid {
-                                    let _ = client.send_signal(&conn, p, "SIGNAL_SIGKILL").await;
+                                    let _ = client.kill_process(&conn, p).await;
                                 }
                                 handle.set_cancelled();
                                 break;
                             }
                             _ = tokio::time::sleep_until(deadline) => {
                                 if let Some(p) = pid {
-                                    let _ = client.send_signal(&conn, p, "SIGNAL_SIGKILL").await;
+                                    let _ = client.kill_process(&conn, p).await;
                                 }
                                 handle.set_timed_out(&format!("\ncommand timed out after {clamped_timeout}s\n"));
                                 break;
                             }
-                            next = stream.next() => match next {
-                                None => {
+                            next = stream.message() => match next {
+                                Ok(None) => {
                                     handle.set_failed_if_running("\nprocess stream ended without exit status\n");
                                     break;
                                 }
-                                Some(Err(err)) => {
+                                Err(err) => {
                                     handle.set_failed(&format!("\nstream error: {err}\n"));
                                     break;
                                 }
-                                Some(Ok(chunk)) => {
-                                    decoder.push(&chunk);
-                                    loop {
-                                        match decoder.next_frame() {
-                                            Ok(None) => break,
-                                            Ok(Some(ConnectFrame::EndStream(Some(err)))) => handle.set_failed_if_running(&format!("\n{err}\n")),
-                                            Ok(Some(ConnectFrame::EndStream(None))) => {}
-                                            Ok(Some(ConnectFrame::Message(val))) => {
-                                                if let Some(ev) = parse_process_event(&val) {
-                                                    match ev {
-                                                        EnvdProcessEvent::Start { pid: p } => pid = Some(p),
-                                                        EnvdProcessEvent::Data { stdout, stderr, .. } => {
-                                                            if let Some(o) = stdout { handle.push_stdout(&o); }
-                                                            if let Some(e) = stderr { handle.push_stderr(&e); }
-                                                        }
-                                                        EnvdProcessEvent::End { exit_code } => handle.set_completed(exit_code),
-                                                    }
-                                                }
-                                            }
-                                            Err(e) => {
-                                                handle.set_failed(&format!("\nframe decode error: {e}\n"));
+                                Ok(Some(StartResponse { event: Some(ev) })) => {
+                                    if let Some(ev) = decode_process_event(ev) {
+                                        match ev {
+                                            process_event::Event::Start(s) => pid = Some(s.pid),
+                                            process_event::Event::Data(d) => match d.output {
+                                                Some(process_event::data_event::Output::Stdout(o)) => handle.push_stdout(&o),
+                                                Some(process_event::data_event::Output::Stderr(e)) => handle.push_stderr(&e),
+                                                _ => {}
+                                            },
+                                            process_event::Event::End(end) => {
+                                                handle.set_completed(end.exit_code);
                                                 break;
                                             }
+                                            process_event::Event::Keepalive(_) => {}
                                         }
                                     }
                                     if !handle.is_running() {
                                         break;
                                     }
                                 }
+                                Ok(Some(_)) => {}
                             }
                         }
                     }
@@ -298,6 +285,7 @@ impl SandboxManager {
                 record.envd_access_token = resumed.access_token.clone();
                 record.updated_at = now_ms();
                 let _ = self.db.upsert_workspace(&record).await;
+                guard.repo_ready = record.repo_ready;
                 conn = Some(resumed);
             }
         }
@@ -307,6 +295,7 @@ impl SandboxManager {
             record.sandbox_id = created.sandbox_id.clone();
             record.domain = created.domain.clone();
             record.envd_access_token = created.access_token.clone();
+            record.repo_ready = false;
             record.updated_at = now_ms();
             self.db.upsert_workspace(&record).await?;
             guard.repo_ready = false;
@@ -317,6 +306,9 @@ impl SandboxManager {
         if !guard.repo_ready {
             self.ensure_workspace_ready(&conn, &record.repo_dir, &record.repo_url).await?;
             guard.repo_ready = true;
+            record.repo_ready = true;
+            record.updated_at = now_ms();
+            let _ = self.db.upsert_workspace(&record).await;
             self.file_index_cache.invalidate(&doc_id).await;
         }
 
@@ -633,7 +625,7 @@ impl SandboxManager {
         envs.insert("COLORTERM".to_string(), "truecolor".to_string());
         envs.insert("TERM_PROGRAM".to_string(), "Orch".to_string());
 
-        let resp = self
+        let mut stream = self
             .client
             .start_process_stream(
                 &lease.conn,
@@ -653,9 +645,7 @@ impl SandboxManager {
 
         tokio::spawn(async move {
             let _lease = lease;
-            let mut stream = resp.bytes_stream();
-            let mut decoder = ConnectFrameDecoder::default();
-            let mut pid: Option<u64> = None;
+            let mut pid: Option<u32> = None;
             let mut pending_inputs: Vec<Vec<u8>> = Vec::new();
             let mut pending_resize: Option<(u16, u16)> = None;
             let mut exited = false;
@@ -672,7 +662,7 @@ impl SandboxManager {
                     ctrl = cmd_rx.recv() => match ctrl {
                         Some(PtyControl::Input(bytes)) => {
                             if let Some(p) = pid {
-                                if client.send_input_pty(&conn, p, &bytes).await.is_err() {
+                                if client.send_input_pty(&conn, p, bytes).await.is_err() {
                                     break;
                                 }
                             } else if pending_inputs.len() < 64 {
@@ -688,59 +678,48 @@ impl SandboxManager {
                         }
                         Some(PtyControl::Kill) | None => break,
                     },
-                    item = stream.next() => match item {
-                        None | Some(Err(_)) => break,
-                        Some(Ok(chunk)) => {
-                            decoder.push(&chunk);
-                            loop {
-                                match decoder.next_frame() {
-                                    Ok(None) => break,
-                                    Ok(Some(ConnectFrame::EndStream(_))) | Err(_) => {
-                                        exited = true;
-                                        break;
-                                    }
-                                    Ok(Some(ConnectFrame::Message(val))) => {
-                                        if let Some(ev) = parse_process_event(&val) {
-                                            match ev {
-                                                EnvdProcessEvent::Start { pid: p } => {
-                                                    pid = Some(p);
-                                                    if let Some((c, r)) = pending_resize.take() {
-                                                        let _ = client.update_pty(&conn, p, c, r).await;
-                                                    }
-                                                    for bytes in pending_inputs.drain(..) {
-                                                        let _ = client.send_input_pty(&conn, p, &bytes).await;
-                                                    }
-                                                }
-                                                EnvdProcessEvent::Data { stdout, stderr, pty } => {
-                                                    for bytes in [pty, stdout, stderr].into_iter().flatten() {
-                                                        if !bytes.is_empty()
-                                                            && out_tx.send(Bytes::from(bytes)).await.is_err()
-                                                        {
-                                                            exited = true;
-                                                            break;
-                                                        }
-                                                    }
-                                                }
-                                                EnvdProcessEvent::End { .. } => {
-                                                    exited = true;
-                                                }
-                                            }
+                    item = stream.message() => match item {
+                        Ok(None) | Err(_) => break,
+                        Ok(Some(StartResponse { event: Some(ev) })) => {
+                            if let Some(ev) = decode_process_event(ev) {
+                                match ev {
+                                    process_event::Event::Start(s) => {
+                                        let p = s.pid;
+                                        pid = Some(p);
+                                        if let Some((c, r)) = pending_resize.take() {
+                                            let _ = client.update_pty(&conn, p, c, r).await;
+                                        }
+                                        for bytes in pending_inputs.drain(..) {
+                                            let _ = client.send_input_pty(&conn, p, bytes).await;
                                         }
                                     }
-                                }
-                                if exited {
-                                    break;
+                                    process_event::Event::Data(d) => {
+                                        let chunk = match d.output {
+                                            Some(process_event::data_event::Output::Pty(b))
+                                            | Some(process_event::data_event::Output::Stdout(b))
+                                            | Some(process_event::data_event::Output::Stderr(b)) => b,
+                                            None => Vec::new(),
+                                        };
+                                        if !chunk.is_empty() && out_tx.send(Bytes::from(chunk)).await.is_err() {
+                                            exited = true;
+                                        }
+                                    }
+                                    process_event::Event::End(_) => {
+                                        exited = true;
+                                    }
+                                    process_event::Event::Keepalive(_) => {}
                                 }
                             }
                             if exited {
                                 break;
                             }
                         }
+                        Ok(Some(_)) => {}
                     }
                 }
             }
             if let Some(p) = pid {
-                let _ = client.send_signal(&conn, p, "SIGNAL_SIGKILL").await;
+                let _ = client.kill_process(&conn, p).await;
             }
         });
 

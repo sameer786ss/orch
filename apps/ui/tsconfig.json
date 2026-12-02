@@ -12,9 +12,6 @@
     "isolatedModules": true,
     "noEmit": true,
     "jsx": "react-jsx",
-    "paths": {
-      "@orch/platform-shell": ["./src/lib/platform/desktopShell.ts"]
-    },
 
     "strict": true,
     "noUnusedLocals": true,

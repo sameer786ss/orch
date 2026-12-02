@@ -14,6 +14,8 @@ use orch_runtime_cloud::{
     spawn_deletion_sweeper, CloudBlobStore, Database, R2Storage, SandboxManager,
 };
 use orchd::UserEventHub;
+use reqwest_middleware::{ClientBuilder, ClientWithMiddleware};
+use reqwest_retry::{policies::ExponentialBackoff, RetryTransientMiddleware};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
@@ -29,6 +31,7 @@ const USER_AGENT: &str = concat!("OrchCloud/", env!("CARGO_PKG_VERSION"));
 pub struct ServerState {
     pub config: Arc<Config>,
     pub http: reqwest::Client,
+    pub retrying_http: ClientWithMiddleware,
     pub streaming_http: reqwest::Client,
     pub db: Database,
     pub storage: R2Storage,
@@ -65,6 +68,10 @@ impl ServerState {
             .tcp_nodelay(true)
             .build()
             .expect("failed to build streaming http client");
+        let retry_policy = ExponentialBackoff::builder().build_with_max_retries(2);
+        let retrying_http = ClientBuilder::new(http.clone())
+            .with(RetryTransientMiddleware::new_with_policy(retry_policy))
+            .build();
         let db = Database::connect(&config.database_url).await;
         db.reset_stale_runs().await;
 
@@ -87,6 +94,7 @@ impl ServerState {
         Self {
             config: Arc::new(config),
             http,
+            retrying_http,
             streaming_http,
             db,
             storage,

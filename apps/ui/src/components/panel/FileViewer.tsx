@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { LuCheck, LuCode, LuCopy, LuEye, LuRotateCw } from "react-icons/lu";
-import * as api from "../../lib/api";
-import { platform } from "../../lib/platform";
-import { getBasename, getExt, useCopy } from "../../lib/utils";
 import { useArtifactsStore } from "../../lib/artifacts";
+import { readBinaryFile, readTextFile } from "../../lib/files";
 import { useWorkspaceImageUrl } from "../../lib/images";
-import { useWorkspaceStore, workspaceMode } from "../../lib/workspace";
+import { native } from "../../lib/native";
+import { errorMessage } from "../../lib/transport";
+import { getBasename, getExt, useCopy } from "../../lib/utils";
+import { useWorkspaceStore, workspaceMode } from "../../lib/workspaces";
 import { FileIcon } from "../common/FileIcon";
 import { IconButton } from "../ui/Button";
 import { Markdown } from "../chat/Markdown";
@@ -72,7 +73,7 @@ function ImagePreview({ path, version }: { path: string; version: number }) {
 function MediaPreview({ path, kind }: { path: string; kind: "video" | "audio" }) {
   const mime = mimeFor(kind, path);
   const root = useWorkspaceStore((s) => s.current?.path ?? s.scratchPath);
-  const cloud = useWorkspaceStore((s) => (s.current ? workspaceMode(s.current) === "cloud" : s.mode === "cloud"));
+  const cloud = useWorkspaceStore((s) => workspaceMode(s.current) === "cloud");
   const [blobSrc, setBlobSrc] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -82,13 +83,13 @@ function MediaPreview({ path, kind }: { path: string; kind: "video" | "audio" })
     if (!cloud) return;
     let cancelled = false;
     let url: string | null = null;
-    api.readBinaryFile(path).then(
+    readBinaryFile(path).then(
       (bytes) => {
         if (cancelled) return;
         url = URL.createObjectURL(new Blob([bytes], { type: mime }));
         setBlobSrc(url);
       },
-      (e) => !cancelled && setError(api.errorMessage(e))
+      (e) => !cancelled && setError(errorMessage(e))
     );
     return () => {
       cancelled = true;
@@ -96,7 +97,7 @@ function MediaPreview({ path, kind }: { path: string; kind: "video" | "audio" })
     };
   }, [cloud, path, mime]);
 
-  const src = cloud ? blobSrc : platform.localFileUrl(resolveLocalPath(root, path));
+  const src = cloud ? blobSrc : native.localFileUrl(resolveLocalPath(root, path));
 
   return (
     <div className="media-view" data-kind={kind}>
@@ -127,7 +128,7 @@ interface LoadedFile {
 async function loadFile(path: string): Promise<LoadedFile> {
   const kind = classify(path);
   if (kind !== "text") return { path, kind, content: "", truncated: false };
-  const file = await api.readTextFile(path);
+  const file = await readTextFile(path);
   return { path, kind, content: file.content, truncated: file.truncated };
 }
 
@@ -158,7 +159,7 @@ export function FileViewer({ path }: { path: string }) {
       (e) => {
         if (cancelled) return;
         setFile(null);
-        setError(api.errorMessage(e));
+        setError(errorMessage(e));
         setLoading(false);
       }
     );

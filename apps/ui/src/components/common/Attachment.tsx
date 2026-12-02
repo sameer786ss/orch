@@ -1,7 +1,7 @@
 import { memo } from "react";
 import { LuX } from "react-icons/lu";
 import { useBlobImageUrl, useWorkspaceImageUrl } from "../../lib/images";
-import { platform } from "../../lib/platform";
+import { native } from "../../lib/native";
 import { FileIcon } from "./FileIcon";
 
 interface AttachmentProps {
@@ -29,7 +29,7 @@ export const Attachment = memo(function Attachment({
 }: AttachmentProps) {
   const blobSrc = useBlobImageUrl(isImage && blobId ? blobId : null);
   const localAssetSrc =
-    isImage && !blobSrc && !previewUrl && isLocalAbsolutePath(path) ? platform.localFileUrl(path) : null;
+    isImage && !blobSrc && !previewUrl && isLocalAbsolutePath(path) ? native.localFileUrl(path) : null;
   const workspaceSrc = useWorkspaceImageUrl(
     isImage && !blobSrc && !previewUrl && !localAssetSrc && path && !path.startsWith("web:") ? path : null
   );

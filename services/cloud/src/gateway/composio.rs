@@ -188,7 +188,7 @@ async fn call<T: DeserializeOwned>(
     timeout_secs: u64,
 ) -> ApiResult<T> {
     let mut request = state
-        .http
+        .retrying_http
         .request(method, format!("{}{path}", config::COMPOSIO_API_BASE))
         .header("x-api-key", &state.config.composio.api_key)
         .query(query)
@@ -199,7 +199,7 @@ async fn call<T: DeserializeOwned>(
     let response = request
         .send()
         .await
-        .map_err(|error| ApiError::unreachable(SERVICE, error))?;
+        .map_err(|error| ApiError::unreachable_mw(SERVICE, error))?;
     let status = response.status();
     if !status.is_success() {
         let detail = response.text().await.unwrap_or_default();

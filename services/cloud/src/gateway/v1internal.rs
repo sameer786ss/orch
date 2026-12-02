@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::convert::Infallible;
 use std::future::Future;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -7,8 +8,11 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use axum::body::Bytes;
 use axum::extract::State;
+use axum::http::header::HeaderName;
+use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
+use backon::{ExponentialBuilder, Retryable};
 use dashmap::DashMap;
 use eventsource_stream::Eventsource;
 use futures::StreamExt;
@@ -36,7 +40,6 @@ use crate::shared::auth::VerifiedUser;
 use crate::shared::config::{self, AntigravityConfig};
 use crate::shared::error::{ApiError, ApiResult};
 use crate::shared::extract::{ApiJson, ApiPath, ApiQuery};
-use crate::shared::sse;
 use crate::state::ServerState;
 
 const SERVICE: &str = "The model provider";
@@ -217,7 +220,9 @@ fn transform_data(
         .map_err(|error| format!("model provider event was not JSON: {error}"))?;
     let response = unwrap_envelope(envelope)?;
     read_usage(&response, usage);
-    Ok(Some(sse::data_only(&response)))
+    serde_json::to_string(&response)
+        .map(Some)
+        .map_err(|error| format!("failed to serialize model provider response: {error}"))
 }
 
 async fn send_attempt(
@@ -263,6 +268,11 @@ async fn send_attempt(
     .map_err(|error| ApiError::unreachable(SERVICE, error))
 }
 
+enum UpstreamAttemptErr {
+    RetryableStatus(reqwest::Response),
+    Api { err: ApiError, retryable: bool },
+}
+
 async fn send_v1internal(
     state: &ServerState,
     streaming: bool,
@@ -277,31 +287,45 @@ async fn send_v1internal(
         "request": request,
     });
 
-    let mut token_index = state.vertex_pool.current_index();
-    let mut attempt = 0u32;
-    let response = loop {
-        attempt += 1;
-        match send_attempt(state, token_index, streaming, verb, params, &envelope).await {
-            Ok(resp) if resp.status() == StatusCode::TOO_MANY_REQUESTS && attempt < 3 => {
-                state.vertex_pool.mark_unhealthy(token_index);
-                token_index = state.vertex_pool.advance_index();
-                tokio::time::sleep(Duration::from_millis(500 * u64::from(attempt))).await;
+    let token_index = AtomicUsize::new(state.vertex_pool.current_index());
+    let policy = ExponentialBuilder::default()
+        .with_min_delay(Duration::from_millis(300))
+        .with_max_times(2)
+        .with_jitter();
+
+    let result = (|| async {
+        let idx = token_index.load(Ordering::Relaxed);
+        match send_attempt(state, idx, streaming, verb, params, &envelope).await {
+            Ok(resp) if resp.status() == StatusCode::TOO_MANY_REQUESTS => {
+                state.vertex_pool.mark_unhealthy(idx);
+                token_index.store(state.vertex_pool.advance_index(), Ordering::Relaxed);
+                Err(UpstreamAttemptErr::RetryableStatus(resp))
             }
-            Ok(resp) if resp.status().is_server_error() && attempt < 3 => {
-                tokio::time::sleep(Duration::from_millis(300 * u64::from(attempt))).await;
+            Ok(resp) if resp.status().is_server_error() => {
+                Err(UpstreamAttemptErr::RetryableStatus(resp))
             }
-            Ok(resp) => break resp,
-            Err(err)
-                if attempt < 3
-                    && matches!(
-                        err.status,
-                        StatusCode::BAD_GATEWAY | StatusCode::GATEWAY_TIMEOUT
-                    ) =>
-            {
-                tokio::time::sleep(Duration::from_millis(300 * u64::from(attempt))).await;
+            Ok(resp) => Ok(resp),
+            Err(err) => {
+                let retryable = matches!(
+                    err.status,
+                    StatusCode::BAD_GATEWAY | StatusCode::GATEWAY_TIMEOUT
+                );
+                Err(UpstreamAttemptErr::Api { err, retryable })
             }
-            Err(err) => return Err(err),
         }
+    })
+    .retry(policy)
+    .sleep(tokio::time::sleep)
+    .when(|e| match e {
+        UpstreamAttemptErr::RetryableStatus(_) => true,
+        UpstreamAttemptErr::Api { retryable, .. } => *retryable,
+    })
+    .await;
+
+    let response = match result {
+        Ok(resp) => resp,
+        Err(UpstreamAttemptErr::RetryableStatus(resp)) => resp,
+        Err(UpstreamAttemptErr::Api { err, .. }) => return Err(err),
     };
 
     let status = response.status();
@@ -395,7 +419,7 @@ async fn relay_stream(
         && !client_disconnected
     {
         let error = json!({ "error": { "code": 502, "message": message, "status": "UNAVAILABLE" } });
-        let _ = tx.send(sse::data_only(&error)).await;
+        let _ = tx.send(error.to_string()).await;
     }
     drop(tx);
     if let Some(usage) = usage {
@@ -488,7 +512,16 @@ pub async fn generate(
 ) -> ApiResult<Response> {
     match dispatch_chat(&state, &user.id, &path, query, body).await? {
         VertexOutput::Json(reply) => Ok(Json(reply).into_response()),
-        VertexOutput::Sse(rx) => Ok(sse::sse_response(rx)),
+        VertexOutput::Sse(rx) => {
+            let stream = ReceiverStream::new(rx)
+                .map(|data| Ok::<_, Infallible>(Event::default().data(data)));
+            let sse = Sse::new(stream).keep_alive(
+                KeepAlive::new()
+                    .interval(Duration::from_secs(15))
+                    .text("heartbeat"),
+            );
+            Ok(([(HeaderName::from_static("x-accel-buffering"), "no")], sse).into_response())
+        }
     }
 }
 
@@ -554,8 +587,8 @@ impl HttpClientExt for V1InternalHttp {
                 }
                 Ok(VertexOutput::Sse(mut rx)) => {
                     let mut buf = Vec::new();
-                    while let Some(chunk) = rx.recv().await {
-                        buf.extend_from_slice(chunk.as_bytes());
+                    while let Some(data) = rx.recv().await {
+                        buf.extend_from_slice(format!("data: {data}\n\n").as_bytes());
                     }
                     let bytes = Bytes::from(buf);
                     let lazy: LazyBody = Box::pin(async move { Ok(bytes) });
@@ -594,8 +627,10 @@ impl HttpClientExt for V1InternalHttp {
             let query = parse_query_pairs(&parts.uri);
             match dispatch_chat(&state, &user_id, parts.uri.path(), query, body).await {
                 Ok(VertexOutput::Sse(rx)) => {
-                    let stream: BoxedStream =
-                        Box::pin(ReceiverStream::new(rx).map(|chunk| Ok(Bytes::from(chunk))));
+                    let stream: BoxedStream = Box::pin(
+                        ReceiverStream::new(rx)
+                            .map(|data| Ok(Bytes::from(format!("data: {data}\n\n")))),
+                    );
                     http::Response::builder()
                         .status(HttpStatusCode::OK)
                         .header(http_header::CONTENT_TYPE, "text/event-stream")

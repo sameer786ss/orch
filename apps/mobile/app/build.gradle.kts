@@ -19,7 +19,9 @@ android {
     versionCode = providers.environmentVariable("VERSION_CODE").orNull?.toIntOrNull() ?: 1_000_000
     versionName = providers.environmentVariable("VERSION_NAME").orNull ?: "1.0.0"
 
-    buildConfigField("String", "ORCH_API_BASE_URL", "\"https://orchapi.duckdns.org\"")
+    val gcpFunctionsUrl = providers.environmentVariable("GCP_FUNCTIONS_URL").orNull?.trim()?.takeIf { it.isNotEmpty() }
+      ?: "https://orchapi.duckdns.org"
+    buildConfigField("String", "GCP_FUNCTIONS_URL", "\"${gcpFunctionsUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
     buildConfigField("String", "ORCH_WEB_BASE_URL", "\"https://orch.live\"")
     buildConfigField("String", "ORCH_UPDATE_REPO", "\"sameer786ss/orch\"")
     buildConfigField("String", "ORCH_TERMS_URL", "\"https://orch.live/terms\"")
@@ -68,12 +70,6 @@ android {
   }
 }
 
-val rustlsVerifierVersion = providers.fileContents(layout.projectDirectory.file("../../../Cargo.lock"))
-  .asText.map { lockfile ->
-    val version = Regex("(?m)^name = \"rustls-platform-verifier-android\"\\r?\\nversion = \"([^\"]+)\"")
-    version.find(lockfile)?.groupValues?.get(1)
-      ?: error("rustls-platform-verifier-android is missing from Cargo.lock")
-  }
 
 dependencies {
   implementation(platform(libs.androidx.compose.bom))
@@ -93,7 +89,6 @@ dependencies {
   implementation(libs.kotlinx.serialization.json)
   implementation(libs.okhttp)
   implementation(libs.jna) { artifact { type = "aar" } }
-  implementation(rustlsVerifierVersion.map { "org.rustls:rustls-platform-verifier:$it" })
   implementation(libs.coil.compose)
   implementation(libs.coil.svg)
   implementation(libs.coil.network.okhttp)

@@ -12,16 +12,13 @@ use orch_engine::connectors::{
     ConnectorManager,
 };
 use orch_engine::error::{AppError, AppResult};
-use orch_engine::llm::parse_thinking_effort;
-use orch_engine::models::resolve_static_model;
-use orch_engine::session::is_safe_session_id;
+use orch_engine::models::ModelInfo;
 use orch_engine::traits::{LlmProvider, SessionStore, WorkspaceRuntime};
-use orch_engine::turn::{StartTurnParams, TurnCallbacks, TurnSupervisor};
-use orch_engine::util::now_ms;
-use orch_protocol::events::{BlobRef, SessionPageRequest, SessionPageResponse, SessionRecordPage};
+use orch_engine::turn::{ResolvedTurnRuntime, TurnRuntimeResolver, TurnSupervisor};
+use orch_protocol::events::{BlobRef, SessionPageRequest, SessionPageResponse};
 use orch_protocol::models::{
-    CloudChatStreamRequest, CloudDirListing, CloudFileContent, CloudFileListResponse,
-    CloudProjectDto, CreateProjectRequest,
+    CloudDirListing, CloudFileContent, CloudFileListResponse, CloudProjectDto,
+    CreateProjectRequest, StartTurnRequest,
 };
 use orch_runtime_local::{
     build_file_index, list_workspace_dir, read_binary_preview, read_text_preview,
@@ -31,8 +28,9 @@ use orch_runtime_local::{
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use crate::backend::{BinaryStream, OpenedTerminal, OrchBackend, OrchUser, TerminalSession};
+use crate::backend::{BinaryStream, OpenedTerminal, OrchUser, TerminalSession};
 use crate::events::UserEventHub;
+use crate::service::{OrchEnvironment, OrchService, PreparedTurn};
 
 struct LocalTerminalAdapter {
     pty: LocalPtySession,
@@ -53,96 +51,92 @@ impl TerminalSession for LocalTerminalAdapter {
     }
 }
 
-struct LocalTurnCallbacks {
-    user_events: UserEventHub,
-    file_index_cache: Cache<String, Arc<FileIndex>>,
-    workspace: String,
+struct LocalTurnResolver {
+    ws_path: Option<PathBuf>,
+    commands: CommandManager,
+    blobs: LocalBlobStore,
+    attachment_refs: Vec<BlobRef>,
+    llm: Arc<GatewayLlmProvider>,
     user_id: String,
+    platform: Option<String>,
+    catalog_cache: ConnectorCatalogCache,
+    accounts_cache: ConnectorAccountsCache,
 }
 
 #[async_trait]
-impl TurnCallbacks for LocalTurnCallbacks {
-    async fn on_file_written(&self, _path: &str) {
-        self.file_index_cache.invalidate(&self.workspace).await;
-    }
-
-    async fn on_session_changed(
-        &self,
-        session_id: &str,
-        running: bool,
-        title: Option<String>,
-        last_seq: i64,
-    ) {
-        self.user_events.emit_session_changed(
-            &self.user_id,
-            session_id.to_string(),
-            self.workspace.clone(),
-            running,
-            title,
-            last_seq,
-            now_ms(),
-        );
-    }
-
-    async fn on_title_generated(
-        &self,
-        session_id: &str,
-        title: String,
-        last_seq: i64,
-        running: bool,
-    ) {
-        self.user_events.emit_session_changed(
-            &self.user_id,
-            session_id.to_string(),
-            self.workspace.clone(),
-            running,
-            Some(title),
-            last_seq,
-            now_ms(),
-        );
+impl TurnRuntimeResolver for LocalTurnResolver {
+    async fn resolve(&self) -> AppResult<ResolvedTurnRuntime> {
+        let attachments = if self.attachment_refs.is_empty() {
+            Vec::new()
+        } else {
+            let stage_root = self.ws_path.clone().unwrap_or_else(std::env::temp_dir);
+            self.blobs
+                .resolve_attachments(&stage_root, &self.attachment_refs)
+                .await?
+        };
+        let connector_tools = if let Some(transport) = self.llm.composio_transport() {
+            let mgr = ConnectorManager::new_with_shared_caches(
+                transport,
+                self.user_id.clone(),
+                self.catalog_cache.clone(),
+                self.accounts_cache.clone(),
+            );
+            mgr.prepare_session(self.platform.as_deref().or(Some("desktop")))
+                .await
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let ops: Arc<dyn WorkspaceRuntime> = Arc::new(LocalWorkspaceRuntime::new(
+            self.ws_path.clone(),
+            self.commands.clone(),
+        ));
+        Ok(ResolvedTurnRuntime {
+            ops,
+            attachments,
+            connector_tools,
+            keep_alive: None,
+        })
     }
 }
 
-pub struct LocalOrchBackend {
+pub struct LocalEnv {
     pub memory: Arc<SqliteMemory>,
     pub blobs: LocalBlobStore,
     pub commands: CommandManager,
-    pub supervisor: TurnSupervisor,
     pub llm: Arc<GatewayLlmProvider>,
     pub user_events: UserEventHub,
     pub file_index_cache: Cache<String, Arc<FileIndex>>,
-    pub terminal_tickets: Cache<String, String>,
     pub connector_catalog_cache: ConnectorCatalogCache,
     pub connector_accounts_cache: ConnectorAccountsCache,
     pub shutdown: CancellationToken,
 }
 
-impl LocalOrchBackend {
-    pub fn new(
+pub type LocalOrchBackend = OrchService<LocalEnv>;
+
+impl LocalEnv {
+    pub fn new_service(
         memory: SqliteMemory,
         blobs: LocalBlobStore,
         llm: GatewayLlmProvider,
         shutdown: CancellationToken,
-    ) -> Self {
-        Self {
+    ) -> Arc<LocalOrchBackend> {
+        let supervisor = TurnSupervisor::new(shutdown.clone());
+        let env = Arc::new(Self {
             memory: Arc::new(memory),
             blobs,
             commands: CommandManager::new(),
-            supervisor: TurnSupervisor::new(shutdown.clone()),
             llm: Arc::new(llm),
             user_events: UserEventHub::new(),
             file_index_cache: Cache::builder()
                 .time_to_live(Duration::from_secs(30))
                 .max_capacity(64)
                 .build(),
-            terminal_tickets: Cache::builder()
-                .time_to_live(Duration::from_secs(30))
-                .max_capacity(128)
-                .build(),
             connector_catalog_cache: new_catalog_cache(),
             connector_accounts_cache: new_accounts_cache(),
             shutdown,
-        }
+        });
+        Arc::new(OrchService::new(env, supervisor))
     }
 
     fn resolve_workspace_dir(&self, workspace: &str) -> AppResult<PathBuf> {
@@ -173,13 +167,17 @@ impl LocalOrchBackend {
 }
 
 #[async_trait]
-impl OrchBackend for LocalOrchBackend {
+impl OrchEnvironment for LocalEnv {
     fn shutdown(&self) -> CancellationToken {
         self.shutdown.clone()
     }
 
     fn user_events(&self) -> &UserEventHub {
         &self.user_events
+    }
+
+    fn session_store(&self) -> Arc<dyn SessionStore> {
+        self.memory.clone()
     }
 
     async fn list_projects(&self, _user: &OrchUser) -> AppResult<Vec<CloudProjectDto>> {
@@ -194,7 +192,7 @@ impl OrchBackend for LocalOrchBackend {
 
     async fn create_project(
         &self,
-        user: &OrchUser,
+        _user: &OrchUser,
         req: CreateProjectRequest,
     ) -> AppResult<CloudProjectDto> {
         let raw_path = req
@@ -214,12 +212,15 @@ impl OrchBackend for LocalOrchBackend {
         } else {
             req.name.trim().to_string()
         };
-        let rec = self.memory.upsert_project(&name, raw_path).await?;
-        self.user_events.emit_projects_changed(&user.id);
-        Ok(CloudProjectDto::from(rec))
+        Ok(CloudProjectDto::from(self.memory.upsert_project(&name, raw_path).await?))
     }
 
-    async fn delete_project(&self, user: &OrchUser, project_id: &str) -> AppResult<()> {
+    async fn delete_project(
+        &self,
+        _user: &OrchUser,
+        project_id: &str,
+        supervisor: &TurnSupervisor,
+    ) -> AppResult<()> {
         let proj = self
             .memory
             .get_project(project_id)
@@ -230,11 +231,10 @@ impl OrchBackend for LocalOrchBackend {
             .delete_sessions_for_workspace(&proj.workspace)
             .await?;
         for sid in deleted_sessions {
-            self.supervisor.cancel(&sid);
+            supervisor.cancel(&sid);
         }
         self.memory.delete_project(project_id).await?;
         self.file_index_cache.invalidate(&proj.workspace).await;
-        self.user_events.emit_projects_changed(&user.id);
         Ok(())
     }
 
@@ -244,80 +244,28 @@ impl OrchBackend for LocalOrchBackend {
         req: SessionPageRequest,
     ) -> AppResult<SessionPageResponse> {
         let limit = req.limit.unwrap_or(50);
-        let mut page = self
-            .memory
+        self.memory
             .list_sessions_page(req.workspace.as_deref(), limit, req.cursor.as_deref())
-            .await?;
-        for s in &mut page.items {
-            s.running = self.supervisor.is_running(&s.id);
-        }
-        Ok(page)
+            .await
     }
 
-    async fn session_history(
-        &self,
-        _user: &OrchUser,
-        session_id: &str,
-        limit: usize,
-        before: Option<i64>,
-    ) -> AppResult<SessionRecordPage> {
-        if !is_safe_session_id(session_id) {
-            return Err(AppError::bad_request("Invalid sessionId"));
-        }
-        self.memory.get_history(session_id, limit, before).await
-    }
-
-    async fn stream_session(
-        &self,
-        _user: &OrchUser,
-        session_id: &str,
-        after_seq: i64,
-    ) -> AppResult<mpsc::Receiver<Bytes>> {
-        if !is_safe_session_id(session_id) {
-            return Err(AppError::bad_request("Invalid sessionId"));
-        }
-        let store: Arc<dyn SessionStore> = self.memory.clone();
-        Ok(self
-            .supervisor
-            .stream_session(store, session_id.to_string(), after_seq))
-    }
-
-    async fn delete_session(&self, user: &OrchUser, session_id: &str) -> AppResult<()> {
-        if !is_safe_session_id(session_id) {
-            return Err(AppError::bad_request("Invalid sessionId"));
-        }
-        self.supervisor.cancel(session_id);
-        let existing = self.memory.get_session(session_id).await?;
-        self.memory.delete_session(session_id).await?;
-        if let Some(s) = existing {
-            self.user_events.emit_session_deleted(
-                &user.id,
-                session_id.to_string(),
-                s.workspace_path.unwrap_or_default(),
-            );
-        }
+    async fn verify_session_owner(&self, _user: &OrchUser, _session_id: &str) -> AppResult<()> {
         Ok(())
     }
 
-    async fn start_chat(
+    async fn delete_session(&self, _user: &OrchUser, session_id: &str) -> AppResult<Option<String>> {
+        let existing = self.memory.get_session(session_id).await?;
+        self.memory.delete_session(session_id).await?;
+        Ok(existing.map(|s| s.workspace_path.unwrap_or_default()))
+    }
+
+    async fn prepare_turn(
         &self,
         user: &OrchUser,
-        req: CloudChatStreamRequest,
-    ) -> AppResult<mpsc::Receiver<Bytes>> {
-        if !is_safe_session_id(&req.session_id) {
-            return Err(AppError::bad_request("Invalid sessionId"));
-        }
-        let model = resolve_static_model(&req.model)
-            .map(|m| m.to_model_info())
-            .ok_or_else(|| AppError::bad_request(format!("Unsupported model: {}", req.model)))?;
-        let thinking_effort =
-            parse_thinking_effort(&req.thinking_effort, &model).map_err(AppError::bad_request)?;
-        if req.prompt.trim().is_empty() && req.attachments.is_empty() {
-            return Err(AppError::bad_request(
-                "a prompt or at least one attachment is required",
-            ));
-        }
-
+        session_id: &str,
+        req: &StartTurnRequest,
+        _model: &ModelInfo,
+    ) -> AppResult<PreparedTurn> {
         let ws_path = if req.workspace.trim().is_empty() {
             None
         } else {
@@ -328,82 +276,39 @@ impl OrchBackend for LocalOrchBackend {
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default();
 
-        if let Some(rx) = self.supervisor.check_or_attach_idempotent(
-            self.memory.clone(),
-            &req.session_id,
-            req.idempotency_key.as_deref(),
-        )? {
-            return Ok(rx);
-        }
+        let summary = self.memory.ensure_session(session_id, &ws_str).await?;
+        let initial_seq = self.memory.latest_seq(session_id).await?;
 
-        let summary = self.memory.ensure_session(&req.session_id, &ws_str).await?;
-        let initial_seq = self.memory.latest_seq(&req.session_id).await?;
-
-        let attachments = if req.attachments.is_empty() {
-            Vec::new()
-        } else {
-            let stage_root = ws_path
-                .clone()
-                .unwrap_or_else(std::env::temp_dir);
-            self.blobs.resolve_attachments(&stage_root, &req.attachments).await?
-        };
-
-        let connector_tools = if let Some(transport) = self.llm.composio_transport() {
-            let mgr = ConnectorManager::new_with_shared_caches(
-                transport,
-                user.id.clone(),
-                self.connector_catalog_cache.clone(),
-                self.connector_accounts_cache.clone(),
-            );
-            mgr.prepare_session(req.platform.as_deref().or(Some("desktop")))
-                .await
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-
-        let ops: Arc<dyn WorkspaceRuntime> = Arc::new(LocalWorkspaceRuntime::new(
-            ws_path.clone(),
-            self.commands.clone(),
-        ));
-        let store: Arc<dyn SessionStore> = self.memory.clone();
-        let callbacks: Arc<dyn TurnCallbacks> = Arc::new(LocalTurnCallbacks {
-            user_events: self.user_events.clone(),
-            file_index_cache: self.file_index_cache.clone(),
-            workspace: ws_str.clone(),
+        let runtime: Arc<dyn TurnRuntimeResolver> = Arc::new(LocalTurnResolver {
+            ws_path,
+            commands: self.commands.clone(),
+            blobs: self.blobs.clone(),
+            attachment_refs: req.attachments.clone(),
+            llm: self.llm.clone(),
             user_id: user.id.clone(),
+            platform: req.platform.clone(),
+            catalog_cache: self.connector_catalog_cache.clone(),
+            accounts_cache: self.connector_accounts_cache.clone(),
         });
 
-        self.supervisor
-            .start_turn(StartTurnParams {
-                session_id: req.session_id,
-                initial_seq,
-                existing_title: summary.title,
-                prompt: req.prompt.clone(),
-                effective_prompt: req.prompt,
-                attachments,
-                model,
-                thinking_effort,
-                idempotency_key: req.idempotency_key,
-                workspace_display: (!ws_str.is_empty()).then_some(ws_str),
-                environment_note: Some(format!(
-                    "Local Desktop Environment ({} / {})",
-                    std::env::consts::OS,
-                    std::env::consts::ARCH
-                )),
-                connector_tools,
-                ops,
-                store,
-                llm: self.llm.clone(),
-                callbacks,
-                keep_alive: None,
-            })
-            .await
+        Ok(PreparedTurn {
+            initial_seq,
+            existing_title: summary.title,
+            workspace_key: ws_str.clone(),
+            workspace_display: (!ws_str.is_empty()).then_some(ws_str),
+            environment_note: Some(format!(
+                "Local Desktop Environment ({} / {})",
+                std::env::consts::OS,
+                std::env::consts::ARCH
+            )),
+            runtime,
+            store: self.memory.clone(),
+            llm: self.llm.clone(),
+        })
     }
 
-    async fn cancel_chat(&self, _user: &OrchUser, session_id: &str) -> AppResult<()> {
-        self.supervisor.cancel(session_id);
-        Ok(())
+    async fn on_file_written(&self, workspace_key: &str) {
+        self.file_index_cache.invalidate(workspace_key).await;
     }
 
     async fn upload_blob(
@@ -490,29 +395,8 @@ impl OrchBackend for LocalOrchBackend {
         })
     }
 
-    async fn issue_terminal_ticket(&self, user: &OrchUser) -> AppResult<String> {
-        let ticket = uuid::Uuid::new_v4().simple().to_string();
-        self.terminal_tickets
-            .insert(ticket.clone(), user.id.clone())
-            .await;
-        Ok(ticket)
-    }
-
-    async fn redeem_terminal_ticket(
-        &self,
-        ticket: Option<&str>,
-        _headers: &HeaderMap,
-    ) -> AppResult<OrchUser> {
-        let tok = ticket
-            .map(str::trim)
-            .filter(|t| !t.is_empty())
-            .ok_or(AppError::Unauthorized)?;
-        let uid = self
-            .terminal_tickets
-            .remove(tok)
-            .await
-            .ok_or(AppError::Unauthorized)?;
-        Ok(OrchUser { id: uid })
+    async fn redeem_terminal_header(&self, _headers: &HeaderMap) -> AppResult<OrchUser> {
+        Err(AppError::Unauthorized)
     }
 
     async fn open_terminal(

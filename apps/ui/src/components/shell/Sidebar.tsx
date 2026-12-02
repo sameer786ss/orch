@@ -1,13 +1,13 @@
 import { memo, useEffect, useState } from "react";
 import { LuBlocks, LuEllipsis, LuMessageSquare, LuPlus, LuTrash2, LuX } from "react-icons/lu";
-import { formatRelativeTime } from "../../lib/api";
+import type { SessionSummary } from "@orch/api-client";
 import { useAuthStore } from "../../lib/auth";
 import { useConnectorsStore } from "../../lib/connectors";
-import type { SessionSummary } from "../../lib/generated";
-import { IS_WEB } from "../../lib/platform";
+import { IS_WEB } from "../../lib/env";
+import { formatRelativeTime } from "../../lib/native";
 import { useChatStore } from "../../lib/store";
 import { formatUsd } from "../../lib/utils";
-import { useWorkspaceStore, workspaceMode, type WorkspaceMeta } from "../../lib/workspace";
+import { useWorkspaceStore, workspaceMode, type WorkspaceRef } from "../../lib/workspaces";
 import { Avatar } from "../common/Avatar";
 import { Button, IconButton } from "../ui/Button";
 import { ConfirmDialog } from "../ui/Dialog";
@@ -83,12 +83,12 @@ function ProjectRow({
   locked,
   onRequestRemove,
 }: {
-  project: WorkspaceMeta;
+  project: WorkspaceRef;
   current: boolean;
   locked: boolean;
-  onRequestRemove: (project: WorkspaceMeta) => void;
+  onRequestRemove: (project: WorkspaceRef) => void;
 }) {
-  const switchTo = useWorkspaceStore((s) => s.switchTo);
+  const switchTo = useWorkspaceStore((s) => s.select);
   const busy = useWorkspaceStore((s) => s.busy);
 
   return (
@@ -141,7 +141,7 @@ function ConversationsAndProjects() {
   const deleteSession = useChatStore((s) => s.deleteSession);
   const view = useShell((s) => s.view);
   const current = useWorkspaceStore((s) => s.current);
-  const all = useWorkspaceStore((s) => s.all);
+  const all = useWorkspaceStore((s) => s.projects);
   const busy = useWorkspaceStore((s) => s.busy);
   const error = useWorkspaceStore((s) => s.error);
   const dismissError = useWorkspaceStore((s) => s.dismissError);
@@ -149,7 +149,7 @@ function ConversationsAndProjects() {
   const removeProject = useWorkspaceStore((s) => s.remove);
   const openProjectDialog = useNewProjectDialog((s) => s.setOpen);
   const [pendingSession, setPendingSession] = useState<SessionSummary | null>(null);
-  const [pendingProject, setPendingProject] = useState<WorkspaceMeta | null>(null);
+  const [pendingProject, setPendingProject] = useState<WorkspaceRef | null>(null);
   const [deleting, setDeleting] = useState(false);
 
   const locked = busy;

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PPTXViewer } from "pptxviewjs";
-import { errorMessage, readBinaryFile } from "../../../lib/api";
+import { readBinaryFile } from "../../../lib/files";
+import { errorMessage } from "../../../lib/transport";
 import { ViewerState, ViewerToolbar, useArrowKeys, useZoom } from "./ViewerToolbar";
 
 const SLIDE_WIDTH = 960;
