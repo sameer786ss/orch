@@ -11,6 +11,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
   NODE_OPTIONS: "--max-old-space-size=8192"
   GCP_FUNCTIONS_URL: ${{ secrets.GCP_FUNCTIONS_URL }}
@@ -23,7 +27,7 @@ env:
 jobs:
   create-release:
     name: Create Draft GitHub Release
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     steps:
       - name: Create draft release
         run: |
@@ -39,7 +43,7 @@ jobs:
 
   build-frontend:
     name: Build Desktop Frontend Once
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04-arm
     steps:
       - uses: actions/checkout@v7
 
@@ -52,30 +56,8 @@ jobs:
           node-version: 22
           cache: "pnpm"
 
-      - name: Install Linux Tauri build dependencies
-        run: |
-          set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev patchelf
-
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: "1.97.1"
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: ui-codegen
-          cache-all-crates: true
-
       - name: Stamp version
         run: node scripts/stamp-desktop-version.mjs "${{ inputs.version }}"
-
-      - name: Generate OpenAPI spec & Tauri Specta bindings from Rust
-        run: |
-          set -euo pipefail
-          mkdir -p apps/ui/dist
-          cargo run -p orch-cloud-harness --bin export_openapi
-          cargo run -p orch --bin export_bindings
 
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @orch/api-client gen
@@ -90,7 +72,7 @@ jobs:
 
   build-mac:
     name: Build & Upload macOS (${{ matrix.target }})
-    runs-on: macos-latest
+    runs-on: ${{ matrix.runner }}
     needs: [create-release, build-frontend]
     defaults:
       run:
@@ -100,20 +82,17 @@ jobs:
       matrix:
         include:
           - target: aarch64-apple-darwin
+            runner: macos-26
             artifact: Orch-macOS-arm64.dmg
           - target: x86_64-apple-darwin
+            runner: macos-26-intel
             artifact: Orch-macOS-x64.dmg
     steps:
       - uses: actions/checkout@v7
 
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10
-
       - uses: actions/setup-node@v6
         with:
           node-version: 22
-          cache: "pnpm"
 
       - uses: dtolnay/rust-toolchain@master
         with:
@@ -135,15 +114,12 @@ jobs:
           name: desktop-frontend-dist
           path: apps/ui/dist
 
-      - working-directory: .
-        run: pnpm install --frozen-lockfile
-
       - name: Build macOS (${{ matrix.target }})
         run: |
           set -euo pipefail
           printf '{"build":{"beforeBuildCommand":""}}\n' > src-tauri/tauri.ci.conf.json
           trap 'rm -f src-tauri/tauri.ci.conf.json' EXIT
-          pnpm exec tauri build --target ${{ matrix.target }} --config src-tauri/tauri.ci.conf.json -- --profile dist
+          npx --yes @tauri-apps/cli@2.13.0 build --target ${{ matrix.target }} --config src-tauri/tauri.ci.conf.json -- --profile dist
 
       - name: Prepare macOS Asset
         run: cp ../../target/${{ matrix.target }}/dist/bundle/dmg/*.dmg ${{ matrix.artifact }}
@@ -153,7 +129,7 @@ jobs:
 
   build-windows:
     name: Build & Upload Windows
-    runs-on: windows-latest
+    runs-on: windows-2025
     needs: [create-release, build-frontend]
     defaults:
       run:
@@ -161,14 +137,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10
-
       - uses: actions/setup-node@v6
         with:
           node-version: 22
-          cache: "pnpm"
 
       - name: Disable Windows Defender
         shell: powershell
@@ -193,15 +164,12 @@ jobs:
           name: desktop-frontend-dist
           path: apps/ui/dist
 
-      - working-directory: .
-        run: pnpm install --frozen-lockfile
-
       - name: Build Windows Setup Executable
         shell: powershell
         run: |
           Set-Content -Path src-tauri/tauri.ci.conf.json -Value '{"build":{"beforeBuildCommand":""}}'
           try {
-            pnpm exec tauri build --config src-tauri/tauri.ci.conf.json -- --profile dist
+            npx --yes @tauri-apps/cli@2.13.0 build --config src-tauri/tauri.ci.conf.json -- --profile dist
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } finally {
             Remove-Item -Force -ErrorAction SilentlyContinue src-tauri/tauri.ci.conf.json
@@ -243,7 +211,7 @@ jobs:
 
   publish-release:
     name: Verify Assets & Promote Release
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     needs: [build-mac, build-windows]
     steps:
       - name: Verify all release assets and promote atomically

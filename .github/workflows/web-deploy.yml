@@ -5,23 +5,16 @@ on:
     branches:
       - main
     paths:
-      - Cargo.toml
-      - Cargo.lock
-      - rust-toolchain.toml
       - package.json
       - pnpm-workspace.yaml
       - pnpm-lock.yaml
-      - crates/protocol/**
-      - crates/orchd/**
-      - services/cloud/**
-      - apps/desktop/src-tauri/**
       - packages/api-client/**
       - apps/ui/**
       - .github/workflows/web-deploy.yml
   workflow_dispatch:
 
 concurrency:
-  group: web-deploy
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -29,9 +22,9 @@ permissions:
 
 jobs:
   deploy:
-    name: Codegen & Deploy Web App
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    name: Build & Deploy Web App
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 15
     env:
       NODE_OPTIONS: "--max-old-space-size=8192"
       GCP_FUNCTIONS_URL: ${{ secrets.GCP_FUNCTIONS_URL }}
@@ -51,38 +44,14 @@ jobs:
           node-version: 22
           cache: "pnpm"
 
-      - name: Install Linux Tauri build dependencies
-        run: |
-          set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev patchelf
-
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: "1.97.1"
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: ui-codegen
-          cache-all-crates: true
-
-      - name: Generate OpenAPI spec & Tauri Specta bindings from Rust
-        run: |
-          set -euo pipefail
-          : "${GCP_FUNCTIONS_URL:?Missing GCP_FUNCTIONS_URL}"
-          mkdir -p apps/ui/dist
-          cargo run -p orch-cloud-harness --bin export_openapi
-          cargo run -p orch --bin export_bindings
-
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
-
-      - name: Generate OpenAPI TypeScript client
-        run: pnpm --filter @orch/api-client gen
 
       - name: Typecheck & build Web App
         run: |
           set -euo pipefail
+          : "${GCP_FUNCTIONS_URL:?Missing GCP_FUNCTIONS_URL}"
+          pnpm --filter @orch/api-client gen
           pnpm --filter orch-ui typecheck
           pnpm --filter orch-ui build:web
 
