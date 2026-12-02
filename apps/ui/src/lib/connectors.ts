@@ -40,7 +40,7 @@ export const useConnectorsStore = create<ConnectorsState & ConnectorsActions>()(
       }
       const connectedToolkits = new Set(
         (accountsRes.data?.accounts ?? [])
-          .filter((a) => a.status.toUpperCase() === "ACTIVE")
+          .filter((a) => (a.status ?? "").toUpperCase() === "ACTIVE")
           .map((a) => a.toolkit.toLowerCase()),
       );
       const connectors: ConnectorDto[] = catalogRes.data.map((c) => ({
@@ -50,7 +50,7 @@ export const useConnectorsStore = create<ConnectorsState & ConnectorsActions>()(
         category: c.category,
         iconUrl: c.iconUrl ?? null,
         connected: connectedToolkits.has(c.id.toLowerCase()),
-        toolCount: c.toolCount,
+        toolCount: c.toolCount ?? 0,
       }));
       set({ connectors, loaded: true, loadFailed: false });
     } catch (e) {

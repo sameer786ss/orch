@@ -158,24 +158,18 @@ export async function transportFetch(pathWithQuery: string, init?: RequestInit):
 }
 
 const cloudClient = createOrchClient(cloudFetch, GCP_FUNCTIONS_URL);
-const localClient = createOrchClient(localFetch, "");
 
-function clientFor(path: string) {
-  return targetForRequest(path) === "cloud" ? cloudClient.fetchClient : localClient.fetchClient;
+function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const { path } = normalizeUrlAndHeaders(input, init);
+  if (targetForRequest(path) === "cloud") {
+    const targetInput =
+      input instanceof Request ? new Request(`${GCP_FUNCTIONS_URL}${path}`, input) : `${GCP_FUNCTIONS_URL}${path}`;
+    return cloudFetch(targetInput, init);
+  }
+  return localFetch(input, init);
 }
 
-export const orchApi = {
-  GET: ((path: string, ...args: unknown[]) =>
-    (clientFor(path).GET as (...a: unknown[]) => Promise<unknown>)(path, ...args)) as typeof cloudClient.fetchClient.GET,
-  POST: ((path: string, ...args: unknown[]) =>
-    (clientFor(path).POST as (...a: unknown[]) => Promise<unknown>)(path, ...args)) as typeof cloudClient.fetchClient.POST,
-  PUT: ((path: string, ...args: unknown[]) =>
-    (clientFor(path).PUT as (...a: unknown[]) => Promise<unknown>)(path, ...args)) as typeof cloudClient.fetchClient.PUT,
-  PATCH: ((path: string, ...args: unknown[]) =>
-    (clientFor(path).PATCH as (...a: unknown[]) => Promise<unknown>)(path, ...args)) as typeof cloudClient.fetchClient.PATCH,
-  DELETE: ((path: string, ...args: unknown[]) =>
-    (clientFor(path).DELETE as (...a: unknown[]) => Promise<unknown>)(path, ...args)) as typeof cloudClient.fetchClient.DELETE,
-};
+export const orchApi = createOrchClient(apiFetch, "").fetchClient;
 
 export const $api = cloudClient.queryApi;
 export const queryClient = createQueryClient();

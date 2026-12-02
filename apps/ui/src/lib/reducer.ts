@@ -330,7 +330,7 @@ function liveItemToView(runId: string, idx: number, item: LiveTurnItem): Message
         id,
         active: item.active,
         durationSeconds: item.durationSeconds ?? null,
-        stopped: item.stopped,
+        stopped: Boolean(item.stopped),
       };
     case "reasoning":
       return {

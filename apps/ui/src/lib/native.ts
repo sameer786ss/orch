@@ -862,7 +862,10 @@ export const native = {
   },
 
   async stopDictation(): Promise<void> {
-    if (!IS_WEB) return commands.stopDictation();
+    if (!IS_WEB) {
+      await commands.stopDictation();
+      return;
+    }
     const cur = webDictation;
     if (!cur) return;
     webDictation = null;
