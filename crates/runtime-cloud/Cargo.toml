@@ -30,8 +30,6 @@ sha2 = { workspace = true }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "postgres", "derive", "migrate", "macros"] }
 tokio = { workspace = true, features = ["sync", "time", "rt"] }
 tokio-util = { workspace = true, features = ["io"] }
-tonic = { workspace = true }
-tonic-prost = { workspace = true }
 tracing = { workspace = true }
 uuid = { workspace = true }
 
