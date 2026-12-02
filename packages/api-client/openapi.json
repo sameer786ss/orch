@@ -1,0 +1,3968 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Orch Cloud API",
+    "description": "",
+    "license": {
+      "name": ""
+    },
+    "version": "4.0.0"
+  },
+  "paths": {
+    "/auth/exchange": {
+      "post": {
+        "tags": [
+          "crate::gateway::auth_handoff"
+        ],
+        "operationId": "post_auth_exchange",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthExchangeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthExchangeResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/handoff": {
+      "post": {
+        "tags": [
+          "crate::gateway::auth_handoff"
+        ],
+        "operationId": "post_auth_handoff",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthHandoffRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthHandoffResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/me": {
+      "get": {
+        "tags": [
+          "crate::gateway::auth_handoff"
+        ],
+        "operationId": "get_auth_me",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthUserDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/refresh": {
+      "post": {
+        "tags": [
+          "crate::gateway::auth_handoff"
+        ],
+        "operationId": "post_auth_refresh",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthRefreshRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthRefreshResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/bootstrap": {
+      "get": {
+        "tags": [
+          "crate::shared::bootstrap"
+        ],
+        "operationId": "get_bootstrap",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BootstrapResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/budget": {
+      "get": {
+        "tags": [
+          "crate::shared::budget"
+        ],
+        "operationId": "get_budget",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BudgetDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/cloud/blobs": {
+      "post": {
+        "operationId": "post_cloud_blobs",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "width",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "height",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BlobRef"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/cloud/blobs/{id}": {
+      "get": {
+        "operationId": "get_cloud_blobs__id_",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Blob ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Binary blob content",
+            "content": {
+              "application/octet-stream": {}
+            }
+          }
+        }
+      }
+    },
+    "/cloud/events": {
+      "get": {
+        "operationId": "get_cloud_events",
+        "responses": {
+          "200": {
+            "description": "User-scoped SSE event stream",
+            "content": {
+              "text/event-stream": {}
+            }
+          }
+        }
+      }
+    },
+    "/cloud/files/binary": {
+      "get": {
+        "operationId": "get_cloud_files_binary",
+        "parameters": [
+          {
+            "name": "workspace",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Binary file bytes",
+            "content": {
+              "application/octet-stream": {}
+            }
+          }
+        }
+      }
+    },
+    "/cloud/files/list": {
+      "get": {
+        "operationId": "get_cloud_files_list",
+        "parameters": [
+          {
+            "name": "workspace",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          },
+          {
+            "name": "query",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudFileListResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/cloud/files/text": {
+      "get": {
+        "operationId": "get_cloud_files_text",
+        "parameters": [
+          {
+            "name": "workspace",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudFileContent"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/cloud/files/tree": {
+      "get": {
+        "operationId": "get_cloud_files_tree",
+        "parameters": [
+          {
+            "name": "workspace",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudDirListing"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/cloud/projects": {
+      "get": {
+        "operationId": "get_cloud_projects",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CloudProjectDto"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "post_cloud_projects",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateProjectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudProjectDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/cloud/projects/{id}": {
+      "delete": {
+        "operationId": "delete_cloud_projects__id_",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/cloud/projects/{id}/warm": {
+      "post": {
+        "operationId": "post_cloud_projects__id__warm",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/cloud/sessions": {
+      "get": {
+        "operationId": "get_cloud_sessions",
+        "parameters": [
+          {
+            "name": "workspace",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionPageResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/cloud/sessions/{id}": {
+      "delete": {
+        "operationId": "delete_cloud_sessions__id_",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Session ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/cloud/sessions/{id}/cancel": {
+      "post": {
+        "operationId": "post_cloud_sessions__id__cancel",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Session ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/cloud/sessions/{id}/history": {
+      "get": {
+        "operationId": "get_cloud_sessions__id__history",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Session ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionRecordPage"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/cloud/sessions/{id}/stream": {
+      "get": {
+        "operationId": "get_cloud_sessions__id__stream",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Session ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "afterSeq",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Resumable SSE session stream",
+            "content": {
+              "text/event-stream": {}
+            }
+          }
+        }
+      }
+    },
+    "/cloud/sessions/{id}/turns": {
+      "post": {
+        "operationId": "post_cloud_sessions__id__turns",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Session ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartTurnRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StartTurnResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/cloud/terminal/ticket": {
+      "post": {
+        "operationId": "post_cloud_terminal_ticket",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TerminalTicketResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/composio/accounts": {
+      "get": {
+        "tags": [
+          "crate::gateway::composio"
+        ],
+        "operationId": "get_composio_accounts",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorAccountsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/composio/accounts/{id}": {
+      "delete": {
+        "tags": [
+          "crate::gateway::composio"
+        ],
+        "operationId": "delete_composio_accounts__id_",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Connected account ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/composio/catalog": {
+      "get": {
+        "tags": [
+          "crate::gateway::composio"
+        ],
+        "operationId": "get_composio_catalog",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ConnectorCatalogEntry"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/composio/connect": {
+      "post": {
+        "tags": [
+          "crate::gateway::composio"
+        ],
+        "operationId": "post_composio_connect",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectorConnectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RedirectUrlResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/composio/session": {
+      "post": {
+        "tags": [
+          "crate::gateway::composio"
+        ],
+        "operationId": "post_composio_session",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToolRouterSessionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolRouterSessionResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/composio/session/{id}/execute": {
+      "post": {
+        "tags": [
+          "crate::gateway::composio"
+        ],
+        "operationId": "post_composio_session__id__execute",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Tool Router session ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToolRouterExecuteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolRouterExecuteResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/models": {
+      "get": {
+        "tags": [
+          "crate::gateway::v1internal"
+        ],
+        "operationId": "get_models",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ModelInfo"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/summarize": {
+      "post": {
+        "tags": [
+          "crate::gateway::v1internal"
+        ],
+        "operationId": "post_summarize",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SummarizeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SummarizeResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tavily": {
+      "post": {
+        "tags": [
+          "crate::gateway::tavily"
+        ],
+        "operationId": "post_tavily",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SearchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Tavily search results"
+          }
+        }
+      }
+    },
+    "/title": {
+      "post": {
+        "tags": [
+          "crate::gateway::v1internal"
+        ],
+        "operationId": "post_title",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TitleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitleResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/transcribe/ticket": {
+      "post": {
+        "tags": [
+          "crate::gateway::transcribe"
+        ],
+        "operationId": "post_transcribe_ticket",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TranscribeTicketResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ActiveTurnSnapshot": {
+        "type": "object",
+        "required": [
+          "runId",
+          "rev",
+          "baseSeq",
+          "items"
+        ],
+        "properties": {
+          "baseSeq": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LiveTurnItem"
+            }
+          },
+          "notice": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rev": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "runId": {
+            "type": "string"
+          },
+          "usage": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TurnUsage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ActiveTurnView": {
+        "type": "object",
+        "required": [
+          "runId",
+          "rev",
+          "baseSeq",
+          "message"
+        ],
+        "properties": {
+          "baseSeq": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "message": {
+            "$ref": "#/components/schemas/ChatMessageView"
+          },
+          "rev": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "runId": {
+            "type": "string"
+          },
+          "usage": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TurnUsage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "AttachmentView": {
+        "type": "object",
+        "required": [
+          "name",
+          "isImage"
+        ],
+        "properties": {
+          "blobId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "height": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "isImage": {
+            "type": "boolean"
+          },
+          "lineRange": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mimeType": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sizeBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "width": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "AuthExchangeRequest": {
+        "type": "object",
+        "required": [
+          "code",
+          "codeVerifier"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "codeVerifier": {
+            "type": "string"
+          }
+        }
+      },
+      "AuthExchangeResponse": {
+        "type": "object",
+        "required": [
+          "idToken",
+          "refreshToken",
+          "user"
+        ],
+        "properties": {
+          "idToken": {
+            "type": "string"
+          },
+          "refreshToken": {
+            "type": "string"
+          },
+          "user": {
+            "$ref": "#/components/schemas/AuthUserDto"
+          }
+        }
+      },
+      "AuthHandoffRequest": {
+        "type": "object",
+        "required": [
+          "codeChallenge",
+          "refreshToken",
+          "user"
+        ],
+        "properties": {
+          "codeChallenge": {
+            "type": "string"
+          },
+          "refreshToken": {
+            "type": "string"
+          },
+          "user": {
+            "$ref": "#/components/schemas/AuthUserDto"
+          }
+        }
+      },
+      "AuthHandoffResponse": {
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          }
+        }
+      },
+      "AuthRefreshRequest": {
+        "type": "object",
+        "required": [
+          "refreshToken"
+        ],
+        "properties": {
+          "refreshToken": {
+            "type": "string"
+          }
+        }
+      },
+      "AuthRefreshResponse": {
+        "type": "object",
+        "required": [
+          "idToken",
+          "refreshToken"
+        ],
+        "properties": {
+          "idToken": {
+            "type": "string"
+          },
+          "refreshToken": {
+            "type": "string"
+          }
+        }
+      },
+      "AuthUserDto": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "displayName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "photoUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "BlobRef": {
+        "type": "object",
+        "required": [
+          "blobId",
+          "sha256",
+          "mimeType",
+          "sizeBytes",
+          "name"
+        ],
+        "properties": {
+          "blobId": {
+            "type": "string"
+          },
+          "height": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "mimeType": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "width": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "BootstrapResponse": {
+        "type": "object",
+        "required": [
+          "models",
+          "limits",
+          "budget",
+          "projects"
+        ],
+        "properties": {
+          "budget": {
+            "$ref": "#/components/schemas/BudgetDto"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/ClientLimits"
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelInfo"
+            }
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CloudProjectDto"
+            }
+          }
+        }
+      },
+      "BudgetDto": {
+        "type": "object",
+        "required": [
+          "costUsd",
+          "limitUsd",
+          "remaining",
+          "period",
+          "resetsOn",
+          "allowed"
+        ],
+        "properties": {
+          "allowed": {
+            "type": "boolean"
+          },
+          "costUsd": {
+            "type": "number",
+            "format": "double"
+          },
+          "limitUsd": {
+            "type": "number",
+            "format": "double"
+          },
+          "period": {
+            "type": "string"
+          },
+          "remaining": {
+            "type": "number",
+            "format": "double"
+          },
+          "resetsOn": {
+            "type": "string"
+          }
+        }
+      },
+      "ChatEvent": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "content",
+              "type"
+            ],
+            "properties": {
+              "content": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/HistoryUserPart"
+                }
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "user"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "workStart"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "durationSeconds",
+              "stopped",
+              "type"
+            ],
+            "properties": {
+              "durationSeconds": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "stopped": {
+                "type": "boolean"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "workStop"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "reasoningStart"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "text",
+              "type"
+            ],
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "reasoningDelta"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "durationSeconds",
+              "type"
+            ],
+            "properties": {
+              "durationSeconds": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "text": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "reasoningStop"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "text",
+              "type"
+            ],
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "textDelta"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "text": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "textStop"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "name",
+              "arguments",
+              "display",
+              "type"
+            ],
+            "properties": {
+              "arguments": {},
+              "display": {
+                "$ref": "#/components/schemas/ToolDisplayInfo"
+              },
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "toolStart"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "callId",
+              "isError",
+              "output",
+              "type"
+            ],
+            "properties": {
+              "callId": {
+                "type": "string"
+              },
+              "isError": {
+                "type": "boolean"
+              },
+              "output": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "toolResult"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "name",
+              "arguments",
+              "display",
+              "type"
+            ],
+            "properties": {
+              "arguments": {},
+              "display": {
+                "$ref": "#/components/schemas/ToolDisplayInfo"
+              },
+              "id": {
+                "type": "string"
+              },
+              "isError": {
+                "type": "boolean"
+              },
+              "name": {
+                "type": "string"
+              },
+              "output": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "toolCall"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "path",
+              "type"
+            ],
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "fileWritten"
+                ]
+              }
+            }
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TurnUsage"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "type"
+                ],
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "usage"
+                    ]
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "type": "object",
+            "required": [
+              "message",
+              "type"
+            ],
+            "properties": {
+              "message": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "notice"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "originalMessageCount",
+              "ts",
+              "contextTokens",
+              "type"
+            ],
+            "properties": {
+              "contextTokens": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "id": {
+                "type": "string"
+              },
+              "originalMessageCount": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "ts": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "compacted"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "cancelled"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "message",
+              "type"
+            ],
+            "properties": {
+              "code": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "error"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "done"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "ChatMessageView": {
+        "type": "object",
+        "required": [
+          "id",
+          "role",
+          "items",
+          "attachments",
+          "streaming"
+        ],
+        "properties": {
+          "attachments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttachmentView"
+            }
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MessageItemView"
+            }
+          },
+          "notice": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role": {
+            "$ref": "#/components/schemas/MessageRole"
+          },
+          "streaming": {
+            "type": "boolean"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ClientLimits": {
+        "type": "object",
+        "required": [
+          "maxAttachmentTotalBytes",
+          "maxAttachmentFileBytes",
+          "imageExtensions",
+          "documentExtensions"
+        ],
+        "properties": {
+          "documentExtensions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "imageExtensions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "maxAttachmentFileBytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "maxAttachmentTotalBytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "CloudDirListing": {
+        "type": "object",
+        "required": [
+          "entries",
+          "truncated"
+        ],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CloudTreeEntry"
+            }
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        }
+      },
+      "CloudFileContent": {
+        "type": "object",
+        "required": [
+          "path",
+          "content",
+          "truncated"
+        ],
+        "properties": {
+          "content": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        }
+      },
+      "CloudFileEntry": {
+        "type": "object",
+        "required": [
+          "path",
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        }
+      },
+      "CloudFileListResponse": {
+        "type": "object",
+        "required": [
+          "files",
+          "truncated"
+        ],
+        "properties": {
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CloudFileEntry"
+            }
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        }
+      },
+      "CloudProjectDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "workspace",
+          "repoDir",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "repoDir": {
+            "type": "string"
+          },
+          "repoUrl": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "workspace": {
+            "type": "string"
+          }
+        }
+      },
+      "CloudTreeEntry": {
+        "type": "object",
+        "required": [
+          "name",
+          "path",
+          "isDir"
+        ],
+        "properties": {
+          "isDir": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        }
+      },
+      "ConnectorAccountDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "toolkit"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "toolkit": {
+            "type": "string"
+          }
+        }
+      },
+      "ConnectorAccountsResponse": {
+        "type": "object",
+        "properties": {
+          "accounts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConnectorAccountDto"
+            }
+          }
+        }
+      },
+      "ConnectorCatalogEntry": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "description",
+          "category"
+        ],
+        "properties": {
+          "category": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "iconUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "toolCount": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "ConnectorConnectRequest": {
+        "type": "object",
+        "required": [
+          "toolkit"
+        ],
+        "properties": {
+          "platform": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "toolkit": {
+            "type": "string"
+          }
+        }
+      },
+      "ConnectorDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "description",
+          "category",
+          "connected",
+          "toolCount"
+        ],
+        "properties": {
+          "category": {
+            "type": "string"
+          },
+          "connected": {
+            "type": "boolean"
+          },
+          "description": {
+            "type": "string"
+          },
+          "iconUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "toolCount": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "CreateProjectRequest": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "repoUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "DictationEvent": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "text",
+              "type"
+            ],
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "partial"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "text",
+              "type"
+            ],
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "final"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "stopped"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "message",
+              "type"
+            ],
+            "properties": {
+              "message": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "error"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "HistoryUserPart": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "text",
+              "type"
+            ],
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "text"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "blobId",
+              "sha256",
+              "mimeType",
+              "sizeBytes",
+              "name",
+              "type"
+            ],
+            "properties": {
+              "blobId": {
+                "type": "string"
+              },
+              "height": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "minimum": 0
+              },
+              "mimeType": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string"
+              },
+              "sizeBytes": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "image"
+                ]
+              },
+              "width": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "minimum": 0
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "blobId",
+              "sha256",
+              "mimeType",
+              "sizeBytes",
+              "name",
+              "type"
+            ],
+            "properties": {
+              "blobId": {
+                "type": "string"
+              },
+              "mimeType": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "path": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "sha256": {
+                "type": "string"
+              },
+              "sizeBytes": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "document"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "path",
+              "name",
+              "type"
+            ],
+            "properties": {
+              "isMention": {
+                "type": "boolean"
+              },
+              "lineRange": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "workspaceFile"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "text",
+              "type"
+            ],
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "note"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "LiveTurnItem": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "active",
+              "type"
+            ],
+            "properties": {
+              "active": {
+                "type": "boolean"
+              },
+              "durationSeconds": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "minimum": 0
+              },
+              "stopped": {
+                "type": "boolean"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "work"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "text",
+              "active",
+              "type"
+            ],
+            "properties": {
+              "active": {
+                "type": "boolean"
+              },
+              "durationSeconds": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "minimum": 0
+              },
+              "text": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "reasoning"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "name",
+              "arguments",
+              "display",
+              "status",
+              "type"
+            ],
+            "properties": {
+              "arguments": {},
+              "display": {
+                "$ref": "#/components/schemas/ToolDisplayInfo"
+              },
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "output": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "status": {
+                "$ref": "#/components/schemas/ToolStatus"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "toolCall"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "text",
+              "active",
+              "type"
+            ],
+            "properties": {
+              "active": {
+                "type": "boolean"
+              },
+              "text": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "text"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "originalMessageCount",
+              "ts",
+              "type"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "originalMessageCount": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "ts": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "compacted"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "MessageItemView": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "active",
+              "stopped",
+              "type"
+            ],
+            "properties": {
+              "active": {
+                "type": "boolean"
+              },
+              "durationSeconds": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "minimum": 0
+              },
+              "id": {
+                "type": "string"
+              },
+              "stopped": {
+                "type": "boolean"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "work"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "text",
+              "active",
+              "type"
+            ],
+            "properties": {
+              "active": {
+                "type": "boolean"
+              },
+              "durationSeconds": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "minimum": 0
+              },
+              "id": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "reasoning"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "name",
+              "argumentsJson",
+              "display",
+              "status",
+              "type"
+            ],
+            "properties": {
+              "argumentsJson": {
+                "type": "string"
+              },
+              "display": {
+                "$ref": "#/components/schemas/ToolDisplayInfo"
+              },
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "output": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "status": {
+                "$ref": "#/components/schemas/ToolStatus"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "toolCall"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "text",
+              "active",
+              "type"
+            ],
+            "properties": {
+              "active": {
+                "type": "boolean"
+              },
+              "id": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "text"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "originalMessageCount",
+              "ts",
+              "type"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "originalMessageCount": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "ts": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "compacted"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "MessageRole": {
+        "type": "string",
+        "enum": [
+          "user",
+          "assistant"
+        ]
+      },
+      "ModelInfo": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "provider",
+          "contextWindow",
+          "maxTokens",
+          "capabilities"
+        ],
+        "properties": {
+          "badge": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "contextWindow": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "id": {
+            "type": "string"
+          },
+          "maxTokens": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "thinkingEfforts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "OkResponse": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RedirectUrlResponse": {
+        "type": "object",
+        "required": [
+          "redirectUrl"
+        ],
+        "properties": {
+          "redirectUrl": {
+            "type": "string"
+          }
+        }
+      },
+      "SearchRequest": {
+        "type": "object",
+        "required": [
+          "query"
+        ],
+        "properties": {
+          "domain": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "includeImages": {
+            "type": "boolean"
+          },
+          "maxResults": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "query": {
+            "type": "string"
+          },
+          "searchDepth": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "topic": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "SessionPageResponse": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionSummary"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "SessionPatch": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "sessionId",
+              "messages",
+              "hasMore",
+              "lastSeq",
+              "type"
+            ],
+            "properties": {
+              "activeTurn": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ActiveTurnView"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "earliestSeq": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64"
+              },
+              "hasMore": {
+                "type": "boolean"
+              },
+              "lastSeq": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "messages": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ChatMessageView"
+                }
+              },
+              "sessionId": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "sessionReset"
+                ]
+              },
+              "usage": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/TurnUsage"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "messages",
+              "hasMore",
+              "type"
+            ],
+            "properties": {
+              "earliestSeq": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64"
+              },
+              "hasMore": {
+                "type": "boolean"
+              },
+              "messages": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ChatMessageView"
+                }
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "historyPrepended"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "message": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ChatMessageView"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "optimisticUserSet"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "turn",
+              "type"
+            ],
+            "properties": {
+              "turn": {
+                "$ref": "#/components/schemas/ActiveTurnView"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "activeTurnUpdated"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "runId",
+              "rev",
+              "itemId",
+              "isReasoning",
+              "delta",
+              "type"
+            ],
+            "properties": {
+              "delta": {
+                "type": "string"
+              },
+              "isReasoning": {
+                "type": "boolean"
+              },
+              "itemId": {
+                "type": "string"
+              },
+              "rev": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "runId": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "activeTextAppended"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "messages",
+              "lastSeq",
+              "stillStreaming",
+              "type"
+            ],
+            "properties": {
+              "lastSeq": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "messages": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ChatMessageView"
+                }
+              },
+              "runId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "stillStreaming": {
+                "type": "boolean"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "turnCommitted"
+                ]
+              },
+              "usage": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/TurnUsage"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "path",
+              "type"
+            ],
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "fileInvalidated"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "message",
+              "type"
+            ],
+            "properties": {
+              "message": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "sessionError"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "SessionRecord": {
+        "type": "object",
+        "required": [
+          "seq",
+          "event"
+        ],
+        "properties": {
+          "event": {
+            "$ref": "#/components/schemas/ChatEvent"
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "SessionRecordPage": {
+        "type": "object",
+        "required": [
+          "records",
+          "hasMore"
+        ],
+        "properties": {
+          "earliestSeq": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "hasMore": {
+            "type": "boolean"
+          },
+          "records": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionRecord"
+            }
+          }
+        }
+      },
+      "SessionStreamEvent": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "record",
+              "type"
+            ],
+            "properties": {
+              "record": {
+                "$ref": "#/components/schemas/SessionRecord"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "entry"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "snapshot",
+              "type"
+            ],
+            "properties": {
+              "snapshot": {
+                "$ref": "#/components/schemas/ActiveTurnSnapshot"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "liveSnapshot"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "runId",
+              "rev",
+              "baseSeq",
+              "event",
+              "type"
+            ],
+            "properties": {
+              "baseSeq": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "event": {
+                "$ref": "#/components/schemas/ChatEvent"
+              },
+              "rev": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "runId": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "delta"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "runId",
+              "lastSeq",
+              "type"
+            ],
+            "properties": {
+              "lastSeq": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "runId": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "turnCommitted"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "lastSeq",
+              "running",
+              "type"
+            ],
+            "properties": {
+              "lastSeq": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "running": {
+                "type": "boolean"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "done"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "heartbeat"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "SessionSummary": {
+        "type": "object",
+        "required": [
+          "id",
+          "updatedAt",
+          "contextTokens",
+          "inputTokens",
+          "outputTokens",
+          "cachedTokens",
+          "reasoningTokens"
+        ],
+        "properties": {
+          "cachedTokens": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "contextTokens": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "string"
+          },
+          "inputTokens": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "outputTokens": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "reasoningTokens": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "running": {
+            "type": "boolean"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "workspacePath": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "SessionViewState": {
+        "type": "object",
+        "required": [
+          "sessionId",
+          "messages",
+          "hasMore",
+          "lastSeq",
+          "streaming"
+        ],
+        "properties": {
+          "activeTurn": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ActiveTurnView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "earliestSeq": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "hasMore": {
+            "type": "boolean"
+          },
+          "lastSeq": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChatMessageView"
+            }
+          },
+          "optimisticUser": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ChatMessageView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sessionId": {
+            "type": "string"
+          },
+          "streaming": {
+            "type": "boolean"
+          },
+          "usage": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TurnUsage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "StartTurnRequest": {
+        "type": "object",
+        "required": [
+          "prompt",
+          "model",
+          "workspace"
+        ],
+        "properties": {
+          "attachments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BlobRef"
+            }
+          },
+          "model": {
+            "type": "string"
+          },
+          "platform": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "thinkingEffort": {
+            "type": "string"
+          },
+          "workspace": {
+            "type": "string"
+          }
+        }
+      },
+      "StartTurnResponse": {
+        "type": "object",
+        "required": [
+          "runId",
+          "baseSeq"
+        ],
+        "properties": {
+          "baseSeq": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "runId": {
+            "type": "string"
+          }
+        }
+      },
+      "SummarizeRequest": {
+        "type": "object",
+        "required": [
+          "prompt"
+        ],
+        "properties": {
+          "maxTokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "system": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "SummarizeResponse": {
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        }
+      },
+      "TerminalTicketResponse": {
+        "type": "object",
+        "required": [
+          "ticket"
+        ],
+        "properties": {
+          "ticket": {
+            "type": "string"
+          }
+        }
+      },
+      "TitleRequest": {
+        "type": "object",
+        "required": [
+          "prompt"
+        ],
+        "properties": {
+          "prompt": {
+            "type": "string"
+          }
+        }
+      },
+      "TitleResponse": {
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "properties": {
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "ToolDisplayInfo": {
+        "type": "object",
+        "required": [
+          "label",
+          "activeLabel",
+          "icon",
+          "opensArtifact"
+        ],
+        "properties": {
+          "activeLabel": {
+            "type": "string"
+          },
+          "addedLines": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "connector": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "filename": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fullPath": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "icon": {
+            "$ref": "#/components/schemas/ToolIcon"
+          },
+          "label": {
+            "type": "string"
+          },
+          "lineRange": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "opensArtifact": {
+            "type": "boolean"
+          },
+          "removedLines": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "targetText": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ToolIcon": {
+        "type": "string",
+        "enum": [
+          "file",
+          "folder",
+          "terminal",
+          "search",
+          "globe",
+          "book",
+          "cpu",
+          "zapOff"
+        ]
+      },
+      "ToolRouterExecuteRequest": {
+        "type": "object",
+        "required": [
+          "toolSlug"
+        ],
+        "properties": {
+          "arguments": {
+            "type": "object",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "toolSlug": {
+            "type": "string"
+          }
+        }
+      },
+      "ToolRouterExecuteResponse": {
+        "type": "object",
+        "required": [
+          "data",
+          "successful"
+        ],
+        "properties": {
+          "data": {},
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "logId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "resultType": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "successful": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ToolRouterSessionRequest": {
+        "type": "object",
+        "properties": {
+          "platform": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ToolRouterSessionResponse": {
+        "type": "object",
+        "required": [
+          "sessionId"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string"
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ToolRouterToolDto"
+            }
+          }
+        }
+      },
+      "ToolRouterToolDto": {
+        "type": "object",
+        "required": [
+          "slug",
+          "inputParameters"
+        ],
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "inputParameters": {},
+          "name": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ToolStatus": {
+        "type": "string",
+        "enum": [
+          "running",
+          "done",
+          "error"
+        ]
+      },
+      "TranscribeTicketResponse": {
+        "type": "object",
+        "required": [
+          "ticket"
+        ],
+        "properties": {
+          "ticket": {
+            "type": "string"
+          }
+        }
+      },
+      "TurnUsage": {
+        "type": "object",
+        "required": [
+          "contextTokens",
+          "inputTokens",
+          "outputTokens",
+          "cachedTokens",
+          "reasoningTokens"
+        ],
+        "properties": {
+          "cachedTokens": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "contextTokens": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "inputTokens": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "outputTokens": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "reasoningTokens": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "UserDisplay": {
+        "type": "object",
+        "required": [
+          "id",
+          "displayName",
+          "initial"
+        ],
+        "properties": {
+          "avatarUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "initial": {
+            "type": "string"
+          }
+        }
+      },
+      "UserEvent": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "seq",
+              "sessionId",
+              "workspace",
+              "running",
+              "lastSeq",
+              "updatedAt",
+              "type"
+            ],
+            "properties": {
+              "lastSeq": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "running": {
+                "type": "boolean"
+              },
+              "seq": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "sessionId": {
+                "type": "string"
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "sessionChanged"
+                ]
+              },
+              "updatedAt": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "workspace": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "seq",
+              "sessionId",
+              "workspace",
+              "type"
+            ],
+            "properties": {
+              "seq": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "sessionId": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "sessionDeleted"
+                ]
+              },
+              "workspace": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "seq",
+              "type"
+            ],
+            "properties": {
+              "seq": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "projectsChanged"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "seq",
+              "type"
+            ],
+            "properties": {
+              "seq": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "budgetChanged"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "seq",
+              "reason",
+              "type"
+            ],
+            "properties": {
+              "reason": {
+                "type": "string"
+              },
+              "seq": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "resyncRequired"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "heartbeat"
+                ]
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}
