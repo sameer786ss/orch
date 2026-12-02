@@ -33,7 +33,7 @@ http               = { workspace = true }
 mime_guess         = { workspace = true }
 moka               = { workspace = true, features = ["future"] }
 reqwest            = { workspace = true, features = ["multipart", "form", "query", "stream"] }
-reqwest-middleware = { workspace = true }
+reqwest-middleware = { workspace = true, features = ["query", "json"] }
 reqwest-retry      = { workspace = true }
 ring               = "0.17"
 serde              = { workspace = true }
