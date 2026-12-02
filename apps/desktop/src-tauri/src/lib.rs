@@ -156,12 +156,17 @@ pub fn run() {
     )));
 
     let specta_handler = specta_builder.invoke_handler();
-    let raw_handler = tauri::generate_handler![
-        ipc::orch_fetch,
-        ipc::orch_stream,
-        ipc::start_dictation,
-        ipc::orch_terminal_open,
-    ];
+    let raw_handler = {
+        fn constrain<F: Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static>(f: F) -> F {
+            f
+        }
+        constrain(tauri::generate_handler![
+            ipc::orch_fetch,
+            ipc::orch_stream,
+            ipc::start_dictation,
+            ipc::orch_terminal_open,
+        ])
+    };
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {

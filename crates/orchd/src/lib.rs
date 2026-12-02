@@ -12,6 +12,7 @@ pub use events::UserEventHub;
 #[cfg(feature = "local")]
 pub use local_backend::{LocalEnv, LocalOrchBackend};
 pub use routes::{
-    openapi_doc, protected_openapi_routes, protected_routes, public_openapi_routes, public_routes,
+    local_routes, openapi_doc, protected_openapi_routes, protected_routes, public_openapi_routes,
+    public_routes,
 };
 pub use service::{OrchEnvironment, OrchService, PreparedTurn};
