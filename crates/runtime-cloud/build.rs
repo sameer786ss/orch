@@ -20,6 +20,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     tonic_prost_build::configure()
         .build_server(false)
         .build_client(true)
+        .build_transport(false)
         .file_descriptor_set_path(&descriptor_path)
         .skip_protoc_run()
         .compile_protos(&protos, &["proto"])?;

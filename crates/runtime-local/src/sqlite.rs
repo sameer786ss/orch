@@ -12,7 +12,7 @@ use orch_engine::traits::SessionStore;
 use orch_engine::util::now_ms;
 use orch_protocol::events::SessionPageResponse;
 use orch_protocol::models::CloudProjectDto;
-use sea_query::{Alias, Condition, Expr, ExprTrait, Order, Query, SqliteQueryBuilder};
+use sea_query::{Alias, Condition, Expr, Order, Query, SqliteQueryBuilder};
 use sea_query_sqlx::SqlxBinder;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::{Row, SqlitePool};
@@ -205,6 +205,7 @@ impl SqliteMemory {
         limit: usize,
         cursor: Option<&str>,
     ) -> AppResult<SessionPageResponse> {
+        use sea_query::ExprTrait;
         let take = limit.clamp(1, 200) as u64;
         let parsed_cursor = cursor.and_then(parse_cursor);
 

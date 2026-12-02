@@ -9,7 +9,7 @@ use orch_engine::traits::{LeaseAcquire, LeaseBeat, SessionStore};
 use orch_engine::util::now_ms;
 use orch_protocol::events::SessionPageResponse;
 use orch_protocol::models::CloudProjectDto;
-use sea_query::{Alias, Condition, Expr, ExprTrait, Order, PostgresQueryBuilder, Query};
+use sea_query::{Alias, Condition, Expr, Order, PostgresQueryBuilder, Query};
 use sea_query_sqlx::SqlxBinder;
 use sqlx::FromRow;
 
@@ -427,6 +427,7 @@ impl Database {
         limit: usize,
         cursor: Option<&str>,
     ) -> AppResult<SessionPageResponse> {
+        use sea_query::ExprTrait;
         let clamped_limit = limit.clamp(1, config::MAX_SESSIONS_LIMIT);
         let fetch_limit = (clamped_limit + 1) as u64;
         let parsed_cursor = cursor.and_then(decode_session_cursor);
