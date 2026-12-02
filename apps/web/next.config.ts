@@ -1,4 +1,7 @@
+import path from 'node:path'
 import type { NextConfig } from 'next'
+
+const monorepoRoot = path.resolve(import.meta.dirname, '../..')
 
 const isDev = process.env.NODE_ENV !== 'production'
 const cloudApiOrigin = process.env.NEXT_PUBLIC_CLOUD_API_URL?.trim()
@@ -42,7 +45,7 @@ const config: NextConfig = {
   compress: true,
   reactStrictMode: true,
   turbopack: {
-    root: import.meta.dirname,
+    root: monorepoRoot,
   },
   allowedDevOrigins: ['127.0.0.1', 'localhost', '*.app.github.dev'],
   images: {
