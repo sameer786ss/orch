@@ -574,8 +574,8 @@ class CoreBridge(
                         .put("sizeBytes", a.sizeBytes.toLong())
                         .put("name", a.name)
                         .apply {
-                            if (a.width != null) put("width", a.width.toLong())
-                            if (a.height != null) put("height", a.height.toLong())
+                            a.width?.let { put("width", it.toLong()) }
+                            a.height?.let { put("height", it.toLong()) }
                         }
                 )
             }

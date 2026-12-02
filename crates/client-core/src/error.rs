@@ -1,3 +1,4 @@
+#[cfg(feature = "ws")]
 use std::error::Error as _;
 
 use thiserror::Error;

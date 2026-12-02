@@ -2,6 +2,7 @@ package com.orch.app.data
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.serialization.json.Json
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.ConnectionPool
@@ -34,6 +35,10 @@ fun Throwable.toApiError(): ApiError = when (this) {
     is SocketTimeoutException -> ApiError(0, "Request timed out.")
     is IOException -> ApiError(0, message ?: "Connection lost.")
     else -> ApiError(-1, message ?: "Something went wrong.")
+}
+
+val OrchJson: Json = Json {
+    ignoreUnknownKeys = true
 }
 
 object OrchHttp {

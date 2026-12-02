@@ -366,6 +366,11 @@ class WorkspaceViewModel(
     }
 }
 
+fun isScratchWorkspace(workspacePath: String?): Boolean {
+    val trimmed = workspacePath?.trim().orEmpty()
+    return trimmed.isEmpty() || trimmed == CLOUD_SCRATCH_WORKSPACE
+}
+
 private fun normalizeWorkspacePath(workspacePath: String?): String {
     val trimmed = workspacePath?.trim().orEmpty()
     return if (trimmed.length > 1) trimmed.trimEnd('/') else trimmed
