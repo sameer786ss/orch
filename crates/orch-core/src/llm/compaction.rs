@@ -59,6 +59,7 @@ pub struct RunState {
     pub initial_len: usize,
     pub run_messages_synced: usize,
     pub user_msg_id: Option<MessageId>,
+    pub initial_seq: i64,
     pub base_seq: i64,
     pub overhead_tokens: u64,
     pub anchor: Option<Anchor>,
@@ -69,13 +70,14 @@ pub struct RunState {
 impl RunState {
     pub fn from_conversation(conversation: Conversation) -> Self {
         let len = conversation.messages().len();
-        let base_seq = last_seq_of(&conversation);
+        let initial_seq = last_seq_of(&conversation);
         Self {
             conversation,
             initial_len: len,
             run_messages_synced: 0,
             user_msg_id: None,
-            base_seq,
+            initial_seq,
+            base_seq: initial_seq,
             overhead_tokens: 0,
             anchor: None,
             compactions: 0,
@@ -218,7 +220,8 @@ impl ChatRun {
         state.base_seq = seq;
         self.deps.last_committed_seq.fetch_max(seq, Ordering::AcqRel);
         if let Some(ref live) = self.deps.live_run {
-            live.record_committed_seq(seq);
+            let (_, committed_msgs) = project_after(&state.conversation, state.initial_seq);
+            live.emit_committed(seq, committed_msgs);
         }
         Ok(seq)
     }
@@ -237,7 +240,7 @@ impl ChatRun {
 
     pub async fn finish(&self, prompt: &Message, mut result: RunResult) -> AppResult<FinishAck> {
         let mut state = self.shared.lock().await;
-        let pre_seq = state.base_seq;
+        let initial_seq = state.initial_seq;
         let mut next = state.conversation.clone();
         let mut synced = state.run_messages_synced;
 
@@ -305,7 +308,7 @@ impl ChatRun {
             let _ = self.deps.store.record_usage(&self.deps.session_id, u).await;
         }
         let run_released = self.deps.store.release_run(&self.deps.session_id, &self.deps.run_id).await.is_ok();
-        let (_, messages) = project_after(&state.conversation, pre_seq);
+        let (_, messages) = project_after(&state.conversation, initial_seq);
         if let Some(ref live) = self.deps.live_run {
             live.record_committed_seq(last_seq);
         }

@@ -52,6 +52,7 @@ pub async fn run_chat(agent: ChatAgent, run: &ChatRun, built: BuiltUserMessage) 
         .stream();
 
     let mut current_turn = 1usize;
+    let mut awaiting_next_turn = false;
     let mut partial_text = String::new();
     let mut final_messages: Option<Vec<Message>> = None;
     let mut pending_usage: Option<TurnUsage> = None;
@@ -107,6 +108,10 @@ pub async fn run_chat(agent: ChatAgent, run: &ChatRun, built: BuiltUserMessage) 
 
         match item {
             Ok(MultiTurnStreamItem::StreamAssistantItem(rig::streaming::Item::Event(event))) => {
+                if awaiting_next_turn {
+                    current_turn = current_turn.saturating_add(1);
+                    awaiting_next_turn = false;
+                }
                 match &event {
                     StreamEvent::Text { text, .. } => partial_text.push_str(text),
                     StreamEvent::End { content: AssistantContent::Text(t), .. } if !t.text.trim().is_empty() => {
@@ -124,10 +129,9 @@ pub async fn run_chat(agent: ChatAgent, run: &ChatRun, built: BuiltUserMessage) 
                     lr.on_tool_call(current_turn, &tool_call);
                 }
             }
-            Ok(MultiTurnStreamItem::ToolExecutionStarted { tool_call }) => {
-                pending_tools.insert(tool_call.id.to_string());
+            Ok(MultiTurnStreamItem::ToolExecutionCommitted { tool_call }) => {
                 if let Some(ref lr) = live {
-                    lr.on_tool_call(current_turn, &tool_call);
+                    lr.on_tool_committed(&tool_call);
                 }
             }
             Ok(MultiTurnStreamItem::ToolResult { tool_result }) => {
@@ -138,7 +142,7 @@ pub async fn run_chat(agent: ChatAgent, run: &ChatRun, built: BuiltUserMessage) 
             }
             Ok(MultiTurnStreamItem::CompletionCall(call)) => {
                 partial_text.clear();
-                current_turn = current_turn.saturating_add(1);
+                awaiting_next_turn = true;
                 last_finish_reason = call.finish_reason;
                 if let Some(turn) = turn_usage_from_rig(&call.usage) {
                     let merged = merge_usage(pending_usage, turn);

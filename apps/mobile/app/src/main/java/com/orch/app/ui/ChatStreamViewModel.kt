@@ -615,8 +615,10 @@ class ChatStreamViewModel(
                 }
                 lastSeq = maxOf(lastSeq, patch.lastSeq)
                 patch.usage?.contextTokens?.toLong()?.let { usageContextTokens = it }
-                optimisticUser = null
-                optimisticPreviewUris = emptyList()
+                if (!patch.stillStreaming || patch.messages.any { it.role == MessageRole.USER }) {
+                    optimisticUser = null
+                    optimisticPreviewUris = emptyList()
+                }
                 if (!patch.stillStreaming) {
                     activeTurn = null
                     activeTurnCancelled = false

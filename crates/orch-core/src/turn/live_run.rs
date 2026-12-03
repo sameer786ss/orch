@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
-use crate::wire::events::{SessionStreamEvent, ToolStatus, TurnUsage};
+use crate::wire::events::{SessionStreamEvent, ToolDisplayInfo, ToolStatus, TurnUsage};
 use crate::wire::views::{ActiveTurnView, ChatMessageView, MessageItemView, MessageRole};
 use rig::message::{AssistantContent, ToolCall, ToolResult};
 use rig::streaming::{PartKind, StreamEvent};
@@ -327,22 +327,30 @@ impl LiveRun {
         }
     }
 
-    pub fn on_tool_call(&self, turn_idx: usize, call: &ToolCall) {
-        let mut inner = self.lock();
-        let id = call.id.to_string();
-        if inner
-            .turn
-            .message
-            .items
-            .iter()
-            .any(|i| matches!(i, MessageItemView::ToolCall { id: eid, .. } if *eid == id))
-        {
-            return;
-        }
-        Self::ensure_work(&mut inner, turn_idx);
+    fn display_for_call(call: &ToolCall) -> (String, ToolDisplayInfo) {
         let arguments = Value::Object(call.function.arguments.clone());
         let name = call.function.name.to_string();
         let display = tool_display_info(&name, &arguments);
+        (name, display)
+    }
+
+    pub fn on_tool_call(&self, turn_idx: usize, call: &ToolCall) {
+        let mut inner = self.lock();
+        let id = call.id.to_string();
+        if inner.turn.message.items.iter().any(|i| {
+            matches!(
+                i,
+                MessageItemView::ToolCall {
+                    id: eid,
+                    status: ToolStatus::Running,
+                    ..
+                } if *eid == id
+            )
+        }) {
+            return;
+        }
+        Self::ensure_work(&mut inner, turn_idx);
+        let (name, display) = Self::display_for_call(call);
         inner.turn.message.items.push(MessageItemView::ToolCall {
             id,
             name,
@@ -351,6 +359,25 @@ impl LiveRun {
             status: ToolStatus::Running,
         });
         Self::emit_snapshot(&self.tx, &mut inner);
+    }
+
+    pub fn on_tool_committed(&self, call: &ToolCall) {
+        let mut inner = self.lock();
+        let id = call.id.to_string();
+        let (next_name, next_display) = Self::display_for_call(call);
+        if let Some(MessageItemView::ToolCall { name, display, .. }) = inner
+            .turn
+            .message
+            .items
+            .iter_mut()
+            .rev()
+            .find(|i| matches!(i, MessageItemView::ToolCall { id: eid, .. } if *eid == id))
+            && (*name != next_name || *display != next_display)
+        {
+            *name = next_name;
+            *display = next_display;
+            Self::emit_snapshot(&self.tx, &mut inner);
+        }
     }
 
     pub fn on_tool_result(&self, result: &ToolResult) {
@@ -429,6 +456,19 @@ impl LiveRun {
         let mut inner = self.lock();
         inner.committed_seq = Some(inner.committed_seq.map_or(seq, |prev| prev.max(seq)));
         inner.turn.base_seq = inner.turn.base_seq.max(seq);
+    }
+
+    pub fn emit_committed(&self, seq: i64, messages: Vec<ChatMessageView>) {
+        let mut inner = self.lock();
+        inner.committed_seq = Some(inner.committed_seq.map_or(seq, |prev| prev.max(seq)));
+        inner.turn.base_seq = inner.turn.base_seq.max(seq);
+        if !messages.is_empty() {
+            let _ = self.tx.send(LiveBroadcast::Event(SessionStreamEvent::Committed {
+                seq,
+                messages,
+                usage: None,
+            }));
+        }
     }
 
     pub fn mark_committed(
@@ -662,6 +702,9 @@ pub fn spawn_session_stream(
                         return;
                     }
                     Ok(LiveBroadcast::Event(ev)) => {
+                        if let SessionStreamEvent::Committed { seq, .. } = &ev {
+                            cursor = cursor.max(*seq);
+                        }
                         if tx.send(ev).await.is_err() {
                             return;
                         }

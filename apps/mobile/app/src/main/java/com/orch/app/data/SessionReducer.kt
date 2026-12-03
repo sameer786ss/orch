@@ -168,7 +168,6 @@ class SessionReducer {
                 val fresh = pushCommittedLocked(event.messages)
                 if (optimisticUser != null && fresh.any { it.role == MessageRole.USER }) {
                     optimisticUser = null
-                    patches.add(SessionPatch.OptimisticUserSet(message = null))
                 }
                 patches.add(
                     SessionPatch.TurnCommitted(
@@ -251,10 +250,7 @@ class SessionReducer {
                 lastSeq = maxOf(lastSeq, event.lastSeq)
                 event.usage?.let { usage = it }
                 val fresh = pushCommittedLocked(event.messages)
-                if (optimisticUser != null) {
-                    optimisticUser = null
-                    patches.add(SessionPatch.OptimisticUserSet(message = null))
-                }
+                optimisticUser = null
                 if (live?.runId == event.runId) {
                     live = null
                 }
@@ -275,11 +271,18 @@ class SessionReducer {
                 val current = live
                 if (!event.running && current != null) {
                     val err = event.error
-                    if (err != null && current.message.items.isNotEmpty()) {
-                        preserved = pushCommittedLocked(
-                            listOf(current.message.copy(streaming = false, error = err))
-                        )
+                    if (err != null) {
+                        val toKeep = buildList {
+                            optimisticUser?.let { add(it) }
+                            if (current.message.items.isNotEmpty()) {
+                                add(current.message.copy(streaming = false, error = err))
+                            }
+                        }
+                        if (toKeep.isNotEmpty()) {
+                            preserved = pushCommittedLocked(toKeep)
+                        }
                     }
+                    optimisticUser = null
                     live = null
                 }
                 event.error?.let {

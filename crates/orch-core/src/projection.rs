@@ -4,10 +4,10 @@ use crate::wire::events::{SessionRecordPage, ToolStatus};
 use crate::wire::views::{AttachmentView, ChatMessageView, MessageItemView, MessageRole};
 use rig::completion::Message;
 use rig::conversation::{
-    is_attachment_text, Aside, Author, Conversation, EntryRef, Halt, MessageId, TurnEnd,
+    is_attachment_text, Aside, Author, CallRef, Conversation, EntryRef, Halt, MessageId, TurnEnd,
     TurnRecord,
 };
-use rig::message::{AssistantContent, CallId, ToolResult, ToolResultContent, UserContent};
+use rig::message::{AssistantContent, CallId, StopReason, ToolResult, ToolResultContent, UserContent};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -70,26 +70,61 @@ pub fn set_compaction_aside(conv: &mut Conversation, after: MessageId, meta: &Co
     conv.add_aside(Aside::new(ORCH_COMPACTION_ASIDE, Author::rig(), val).after(Some(after)));
 }
 
-fn is_tool_result_only_user(msg: &Message) -> bool {
-    matches!(
-        msg,
-        Message::User { content }
-            if !content.is_empty() && content.iter().all(|c| matches!(c, UserContent::ToolResult(_)))
-    )
-}
-
-fn collect_tool_results(conv: &Conversation) -> HashMap<CallId, &ToolResult> {
+fn collect_tool_results(conv: &Conversation, summary_author: &Author) -> HashMap<CallRef, &ToolResult> {
+    let mut pending: Vec<(CallRef, &CallId)> = Vec::new();
     let mut map = HashMap::new();
     for entry in conv.entries() {
-        if let Message::User { content } = entry.message {
-            for part in content {
-                if let UserContent::ToolResult(tr) = part {
-                    map.insert(tr.call.clone(), tr);
+        if entry.author == Some(summary_author) {
+            continue;
+        }
+        if entry.is_stop_marker() {
+            pending.clear();
+            continue;
+        }
+        match entry.message {
+            Message::System { .. } => {}
+            Message::User { content } => {
+                for part in content {
+                    if let UserContent::ToolResult(tr) = part
+                        && let Some(pos) = pending.iter().position(|(_, id)| *id == &tr.call)
+                    {
+                        let (call_ref, _) = pending.remove(pos);
+                        map.insert(call_ref, tr);
+                    }
+                }
+                if entry.is_request() {
+                    pending.clear();
+                }
+            }
+            Message::Assistant(reply) => {
+                pending.clear();
+                if !reply.stop.as_ref().is_some_and(StopReason::is_failure) {
+                    for (call_ref, tc) in CallRef::calls(entry.id, reply) {
+                        pending.push((call_ref, &tc.id));
+                    }
                 }
             }
         }
     }
     map
+}
+
+fn chronological_seqs(conv: &Conversation, summary_author: &Author) -> HashMap<MessageId, i64> {
+    let entries: Vec<EntryRef<'_>> = conv.entries().collect();
+    let mut out = HashMap::with_capacity(entries.len());
+    let mut next_seq: Option<i64> = None;
+    for entry in entries.into_iter().rev() {
+        let seq = if entry.author == Some(summary_author) {
+            next_seq
+                .map(|n| n.saturating_sub(1).max(1))
+                .unwrap_or_else(|| entry_seq(entry.id))
+        } else {
+            entry_seq(entry.id)
+        };
+        next_seq = Some(seq);
+        out.insert(entry.id, seq);
+    }
+    out
 }
 
 fn index_asides(conv: &Conversation) -> (
@@ -142,8 +177,8 @@ fn finish_assistant(current: &mut Option<(i64, i64, ChatMessageView)>, out: &mut
 fn ensure_assistant<'a>(
     current: &'a mut Option<(i64, i64, ChatMessageView)>,
     entry: &EntryRef<'_>,
+    seq: i64,
 ) -> &'a mut (i64, i64, ChatMessageView) {
-    let seq = entry_seq(entry.id);
     current.get_or_insert_with(|| {
         (
             seq,
@@ -166,7 +201,8 @@ fn turn_outcomes_by_start(conv: &Conversation) -> HashMap<MessageId, TurnEnd> {
     let mut map = HashMap::new();
     for (_, TurnRecord { start, end, .. }) in conv.turns() {
         if let Some(end) = end {
-            map.insert(start, end);
+            let key = conv.request(start).map(|e| e.id).unwrap_or(start);
+            map.insert(key, end);
         }
     }
     map
@@ -236,7 +272,8 @@ fn apply_turn_end(
 
 pub fn project_conversation(conv: &Conversation) -> Vec<(i64, i64, ChatMessageView)> {
     let summary_author = rig_memory::summary_author();
-    let tool_results = collect_tool_results(conv);
+    let seqs = chronological_seqs(conv, &summary_author);
+    let tool_results = collect_tool_results(conv, &summary_author);
     let (attachment_metas, compaction_metas) = index_asides(conv);
     let turn_ends = turn_outcomes_by_start(conv);
 
@@ -245,9 +282,9 @@ pub fn project_conversation(conv: &Conversation) -> Vec<(i64, i64, ChatMessageVi
     let mut active_turn: Option<(MessageId, i64)> = None;
 
     for entry in conv.entries() {
-        let seq = entry_seq(entry.id);
+        let seq = seqs.get(&entry.id).copied().unwrap_or_else(|| entry_seq(entry.id));
         if entry.author == Some(&summary_author) {
-            let slot = ensure_assistant(&mut current, &entry);
+            let slot = ensure_assistant(&mut current, &entry, seq);
             slot.1 = seq;
             let meta = compaction_metas.get(&entry.id);
             slot.2.items.push(MessageItemView::Compacted {
@@ -262,7 +299,7 @@ pub fn project_conversation(conv: &Conversation) -> Vec<(i64, i64, ChatMessageVi
         }
         match entry.message {
             Message::System { .. } => {}
-            Message::User { .. } if is_tool_result_only_user(entry.message) => {
+            Message::User { .. } if !entry.is_request() => {
                 if let Some(slot) = current.as_mut() {
                     slot.1 = seq;
                 }
@@ -291,10 +328,11 @@ pub fn project_conversation(conv: &Conversation) -> Vec<(i64, i64, ChatMessageVi
                 active_turn = Some((entry.id, seq));
             }
             Message::Assistant(reply) => {
-                let slot = ensure_assistant(&mut current, &entry);
+                let slot = ensure_assistant(&mut current, &entry, seq);
                 slot.1 = seq;
                 let msg = &mut slot.2;
                 let mut idx = msg.items.len();
+                let mut call_index = 0u32;
                 for block in &reply.content {
                     match block {
                         AssistantContent::Reasoning(r) if !r.text.trim().is_empty() => {
@@ -307,10 +345,15 @@ pub fn project_conversation(conv: &Conversation) -> Vec<(i64, i64, ChatMessageVi
                             idx += 1;
                         }
                         AssistantContent::ToolCall(tc) => {
-                            let args = Value::Object(tc.function.arguments.clone());
+                            let call_ref = CallRef {
+                                reply: entry.id,
+                                index: call_index,
+                            };
+                            call_index += 1;
                             let name = tc.function.name.to_string();
+                            let args = Value::Object(tc.function.arguments.clone());
                             let display = tool_display_info(&name, &args);
-                            let (output, status) = match tool_results.get(&tc.id) {
+                            let (output, status) = match tool_results.get(&call_ref) {
                                 Some(tr) => (
                                     project_tool_output(&name, &tr.content),
                                     if tr.is_error { ToolStatus::Error } else { ToolStatus::Done },
