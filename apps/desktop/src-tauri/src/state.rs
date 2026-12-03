@@ -140,7 +140,7 @@ impl AppState {
         let (Some(root), Some(handle)) = (local_root, self.app_handle.load_full()) else {
             return;
         };
-        let file_cache = self.local_backend.env.file_index_cache.clone();
+        let file_cache = self.local_backend.file_index_cache.clone();
         let app = (*handle).clone();
         let watcher = new_debouncer(
             Duration::from_millis(500),
@@ -333,7 +333,7 @@ impl AppState {
             term.kill();
         }
         self.local_shutdown.cancel();
-        self.local_backend.env.commands.kill_all();
+        self.local_backend.supervisor.cancel_all();
         if let Some(handle) = self.dictation.lock().take() {
             handle.cancel();
         }
