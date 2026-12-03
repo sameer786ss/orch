@@ -266,7 +266,7 @@ impl LiveRun {
                 let id = self.item_id(turn_idx, part.index());
                 match content {
                     AssistantContent::Text(t) => {
-                        if let Some(MessageItemView::Text { text, active }) = inner
+                        if let Some(MessageItemView::Text { text, active, .. }) = inner
                             .turn
                             .message
                             .items
@@ -292,7 +292,12 @@ impl LiveRun {
                         let secs = started
                             .map(|s| s.elapsed().as_secs_f64().round().max(1.0) as u64)
                             .or(Some(1));
-                        if let Some(MessageItemView::Reasoning { text, active, duration_seconds }) = inner
+                        if let Some(MessageItemView::Reasoning {
+                            text,
+                            active,
+                            duration_seconds,
+                            ..
+                        }) = inner
                             .turn
                             .message
                             .items
@@ -637,7 +642,6 @@ pub fn spawn_session_stream(
                         {
                             return;
                         }
-                        cursor = final_seq;
                         let _ = tx
                             .send(SessionStreamEvent::Done {
                                 last_seq: final_seq,

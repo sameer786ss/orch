@@ -164,8 +164,10 @@ fn ensure_assistant<'a>(
 
 fn turn_outcomes_by_start(conv: &Conversation) -> HashMap<MessageId, TurnEnd> {
     let mut map = HashMap::new();
-    for (_, TurnRecord { start, end: Some(end), .. }) in conv.turns() {
-        map.insert(start, end);
+    for (_, TurnRecord { start, end, .. }) in conv.turns() {
+        if let Some(end) = end {
+            map.insert(start, end);
+        }
     }
     map
 }

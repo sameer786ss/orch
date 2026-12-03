@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use rig::agent::{Agent, AgentBuilder, AgentHook, HookContext, OutcomeAction, OutcomeEvent};
 use rig::completion::{CompletionRequest, Message, Reasoning};
 pub use rig::completion::{Effort, Usage};

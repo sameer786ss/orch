@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use async_trait::async_trait;
 use crate::wire::views::ChatMessageView;
 use rig::conversation::Conversation;

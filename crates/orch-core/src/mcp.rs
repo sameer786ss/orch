@@ -5,7 +5,7 @@ use std::sync::Arc;
 use futures::future::join_all;
 use http::{HeaderName, HeaderValue};
 use rig::tool::DynamicTool;
-use rig_rmcp::rmcp::model::{ClientCapabilities, ClientInfo, Implementation};
+use rig_rmcp::rmcp::model::{ClientCapabilities, ClientConfig, Implementation};
 use rig_rmcp::rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
 use rig_rmcp::rmcp::transport::StreamableHttpClientTransport;
 use rig_rmcp::rmcp::ServiceExt;
@@ -33,16 +33,11 @@ async fn connect_endpoint(
         config = config.custom_headers(endpoint.custom_headers);
     }
     let transport = StreamableHttpClientTransport::from_config(config);
-    let client_info = ClientInfo {
-        capabilities: ClientCapabilities::default(),
-        client_info: Implementation {
-            name: "orch".to_string(),
-            version: env!("CARGO_PKG_VERSION").to_string(),
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    let client = client_info
+    let client_config = ClientConfig::new(
+        ClientCapabilities::default(),
+        Implementation::new("orch", env!("CARGO_PKG_VERSION")),
+    );
+    let client = client_config
         .serve(transport)
         .await
         .map_err(|e| AppError::Connector(format!("MCP '{name}' connect failed: {e}")))?;

@@ -418,12 +418,15 @@ impl SessionHook {
         let compaction_id = format!("c-{}", uuid::Uuid::new_v4().simple());
         let ts = crate::util::now_ms();
         let prefix_count = summarized_prefix(&next_conv);
-        if prefix_count > 0
-            && let Some(summary_entry) = next_conv.entries().take(prefix_count).last()
-        {
+        let summary_id = if prefix_count > 0 {
+            next_conv.entries().take(prefix_count).last().map(|e| e.id)
+        } else {
+            None
+        };
+        if let Some(summary_id) = summary_id {
             set_compaction_aside(
                 &mut next_conv,
-                summary_entry.id,
+                summary_id,
                 &CompactionMetaAside {
                     id: compaction_id.clone(),
                     original_message_count: replaced as u64,
@@ -489,10 +492,10 @@ impl AgentHook for SessionHook {
 
     async fn on_model_turn_finished(&self, _ctx: &HookContext, event: ModelTurnFinished<'_>) -> ModelTurnAction {
         let mut state = self.shared.lock().await;
-        if let Some(last_entry) = state.conversation.entries().next_back() {
+        if let Some(through) = state.conversation.entries().next_back().map(|e| e.id) {
             state.anchor = Some(Anchor {
                 usage: event.usage.clone(),
-                through: last_entry.id,
+                through,
             });
         }
         ModelTurnAction::continue_run()

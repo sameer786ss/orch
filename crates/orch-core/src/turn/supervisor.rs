@@ -18,7 +18,7 @@ use crate::config;
 use crate::error::{AppError, AppResult};
 use crate::llm::{
     build_agent, build_user_message, generate_title, run_chat, AgentInputs, AttachmentRef,
-    ChatRun, Effort, RunOutcome, RunParams,
+    ChatRun, Effort, RunParams,
 };
 use crate::mcp::connect_mcp_endpoints;
 use crate::tools::ToolContext;
