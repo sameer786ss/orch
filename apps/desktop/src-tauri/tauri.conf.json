@@ -36,7 +36,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost https://asset.localhost http://127.0.0.1:* data: blob: https:; media-src 'self' asset: http://asset.localhost https://asset.localhost http://127.0.0.1:* data: blob:; connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:* https://orchapi.duckdns.org wss://orchapi.duckdns.org https://orch.live ipc: http://ipc.localhost; font-src 'self' data: blob:; frame-src 'none'; object-src 'self' blob:; worker-src 'self' blob:",
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost https://asset.localhost http://127.0.0.1:* data: blob: https:; media-src 'self' asset: http://asset.localhost https://asset.localhost http://127.0.0.1:* data: blob:; connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:* https://orchapi.duckdns.org wss://orchapi.duckdns.org https://orch.live https://*.sentry.io ipc: http://ipc.localhost; font-src 'self' data: blob:; frame-src 'none'; object-src 'self' blob:; worker-src 'self' blob:",
       "assetProtocol": {
         "enable": true,
         "scope": ["**"]

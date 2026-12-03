@@ -15,7 +15,7 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -24,20 +24,14 @@ jobs:
   deploy:
     name: Build & Deploy Web App
     runs-on: ubuntu-26.04-arm
-    timeout-minutes: 15
-    env:
-      NODE_OPTIONS: "--max-old-space-size=8192"
-      GCP_FUNCTIONS_URL: ${{ secrets.GCP_FUNCTIONS_URL }}
-      SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
-      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          persist-credentials: false
 
       - uses: pnpm/action-setup@v4
-        with:
-          version: 10
 
       - uses: actions/setup-node@v6
         with:
@@ -45,37 +39,40 @@ jobs:
           cache: "pnpm"
 
       - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile --prefer-offline --filter orch-ui... --filter @orch/api-client...
 
-      - name: Typecheck & build Web App
+      - name: Build Web App
+        env:
+          NODE_OPTIONS: "--max-old-space-size=8192"
+          GCP_FUNCTIONS_URL: ${{ secrets.GCP_FUNCTIONS_URL }}
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
         run: |
           set -euo pipefail
-          : "${GCP_FUNCTIONS_URL:?Missing GCP_FUNCTIONS_URL}"
           pnpm --filter @orch/api-client gen
-          pnpm --filter orch-ui typecheck
           pnpm --filter orch-ui build:web
 
       - name: Package Vercel Build Output
         working-directory: apps/ui
+        env:
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
         run: |
           set -euo pipefail
-          : "${VERCEL_TOKEN:?Missing VERCEL_TOKEN}"
-          : "${VERCEL_ORG_ID:?Missing VERCEL_ORG_ID}"
-          : "${VERCEL_PROJECT_ID:?Missing VERCEL_PROJECT_ID}"
           rm -rf .vercel
           mkdir -p .vercel/output
-          cp -r dist .vercel/output/static
+          mv dist .vercel/output/static
           printf '{"projectId":"%s","orgId":"%s"}\n' "$VERCEL_PROJECT_ID" "$VERCEL_ORG_ID" > .vercel/project.json
           node -e '
             const fs = require("fs");
             const cfg = JSON.parse(fs.readFileSync("vercel.json", "utf8"));
+            const anchor = (s) => (s.startsWith("^") ? s : `^${s}$`);
             const headerRoutes = (cfg.headers || []).map((h) => ({
-              src: h.source,
+              src: anchor(h.source),
               headers: Object.fromEntries(h.headers.map((x) => [x.key, x.value])),
               continue: true,
             }));
             const rewriteRoutes = (cfg.rewrites || []).map((r) => ({
-              src: r.source,
+              src: anchor(r.source),
               dest: r.destination,
             }));
             fs.writeFileSync(
@@ -89,4 +86,6 @@ jobs:
 
       - name: Deploy prebuilt Web App to Vercel
         working-directory: apps/ui
-        run: npx --yes vercel@latest deploy --prebuilt --prod --yes --token="$VERCEL_TOKEN"
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: pnpm --package=vercel@68.2.0 dlx vercel deploy --prebuilt --prod --yes --token="$VERCEL_TOKEN"

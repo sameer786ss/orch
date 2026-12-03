@@ -3,7 +3,7 @@ import { immer } from "zustand/middleware/immer";
 import type { CloudProjectDto } from "@orch/api-client";
 import { IS_WEB } from "./env";
 import { native } from "./native";
-import { errorMessage, orchApi, queryClient, setTransportTarget, type OrchTarget } from "./transport";
+import { apiFor, cloudApi, errorMessage, localApi, queryClient, type OrchTarget } from "./transport";
 
 export const LOCAL_SCRATCH = "local://scratch";
 export const CLOUD_SCRATCH = "cloud://scratch";
@@ -59,6 +59,7 @@ interface WorkspaceActions {
   reset: () => void;
   dismissError: () => void;
   activePath: () => string;
+  activeTarget: () => OrchTarget;
 }
 
 const INITIAL_STATE: WorkspaceState = {
@@ -87,8 +88,7 @@ function saveActiveId(id: string | null): void {
 }
 
 async function fetchProjectsFor(target: OrchTarget): Promise<CloudProjectDto[]> {
-  setTransportTarget(target);
-  const { data, error } = await orchApi.GET("/cloud/projects");
+  const { data, error } = await apiFor(target).GET("/cloud/projects");
   if (error || !data) throw new Error(errorMessage(error ?? "Failed to load projects"));
   return data;
 }
@@ -107,14 +107,12 @@ export const useWorkspaceStore = create(
     const triggerWarm = (ws: WorkspaceRef | null) => {
       if (!ws || ws.kind !== "cloud" || warmedId === ws.id) return;
       warmedId = ws.id;
-      setTransportTarget("cloud");
-      void orchApi.POST("/cloud/projects/{id}/warm", { params: { path: { id: ws.id } } }).catch(() => {});
+      void cloudApi.POST("/cloud/projects/{id}/warm", { params: { path: { id: ws.id } } }).catch(() => {});
     };
 
     const activateProject = async (target: WorkspaceRef | null, scratchPath: string) => {
       if (!target) {
         if (!IS_WEB) await native.resolveLocalDir(scratchPath).catch(() => scratchPath);
-        setTransportTarget(IS_WEB ? "cloud" : "local");
         saveActiveId(null);
         set((s) => {
           s.current = null;
@@ -127,7 +125,6 @@ export const useWorkspaceStore = create(
         const resolved = await native.resolveLocalDir(target.path);
         target = { ...target, path: resolved };
       }
-      setTransportTarget(target.kind);
       saveActiveId(target.id);
       set((s) => {
         s.current = target;
@@ -151,15 +148,16 @@ export const useWorkspaceStore = create(
             const scratchPath = IS_WEB
               ? CLOUD_SCRATCH
               : await native.resolveLocalDir(LOCAL_SCRATCH).catch(() => LOCAL_SCRATCH);
+            const [localDtos, cloudDtos] = await Promise.all([
+              !IS_WEB ? fetchProjectsFor("local").catch(() => [] as CloudProjectDto[]) : Promise.resolve([] as CloudProjectDto[]),
+              initialCloudProjects
+                ? Promise.resolve(initialCloudProjects)
+                : fetchProjectsFor("cloud").catch(() => [] as CloudProjectDto[]),
+            ]);
             const list: WorkspaceRef[] = [];
-            if (!IS_WEB) {
-              const localDtos = await fetchProjectsFor("local").catch(() => [] as CloudProjectDto[]);
-              for (const p of localDtos) {
-                if (p.workspace !== scratchPath) list.push(projectToWorkspace(p));
-              }
+            for (const p of localDtos) {
+              if (p.workspace !== scratchPath) list.push(projectToWorkspace(p));
             }
-            const cloudDtos =
-              initialCloudProjects ?? (await fetchProjectsFor("cloud").catch(() => [] as CloudProjectDto[]));
             for (const p of cloudDtos) {
               if (!list.some((x) => x.id === p.id)) list.push(projectToWorkspace(p));
             }
@@ -190,19 +188,18 @@ export const useWorkspaceStore = create(
         try {
           const scratchPath = get().scratchPath;
           const prevCurrent = get().current;
+          const [localDtos, cloudDtos] = await Promise.all([
+            !IS_WEB ? fetchProjectsFor("local").catch(() => [] as CloudProjectDto[]) : Promise.resolve([] as CloudProjectDto[]),
+            fetchProjectsFor("cloud").catch(() => [] as CloudProjectDto[]),
+          ]);
           const list: WorkspaceRef[] = [];
-          if (!IS_WEB) {
-            const localDtos = await fetchProjectsFor("local").catch(() => [] as CloudProjectDto[]);
-            for (const p of localDtos) {
-              if (p.workspace !== scratchPath) list.push(projectToWorkspace(p));
-            }
+          for (const p of localDtos) {
+            if (p.workspace !== scratchPath) list.push(projectToWorkspace(p));
           }
-          const cloudDtos = await fetchProjectsFor("cloud").catch(() => [] as CloudProjectDto[]);
           for (const p of cloudDtos) {
             if (!list.some((x) => x.id === p.id)) list.push(projectToWorkspace(p));
           }
           const nextCurrent = prevCurrent ? (list.find((p) => p.id === prevCurrent.id) ?? null) : null;
-          setTransportTarget(workspaceMode(nextCurrent));
           set((s) => {
             s.projects = list;
             s.current = nextCurrent;
@@ -260,8 +257,7 @@ export const useWorkspaceStore = create(
             await activateProject(existing, get().scratchPath);
             return true;
           }
-          setTransportTarget("local");
-          const { data, error } = await orchApi.POST("/cloud/projects", {
+          const { data, error } = await localApi.POST("/cloud/projects", {
             body: { name: folderLabel(resolved), path: resolved, repoUrl: null },
           });
           if (error || !data) throw new Error(errorMessage(error ?? "Failed to open local workspace"));
@@ -288,8 +284,7 @@ export const useWorkspaceStore = create(
         });
         try {
           const createdPath = await native.createLocalWorkspace(parentDir, folderName, initGit);
-          setTransportTarget("local");
-          const { data, error } = await orchApi.POST("/cloud/projects", {
+          const { data, error } = await localApi.POST("/cloud/projects", {
             body: { name: folderLabel(createdPath), path: createdPath, repoUrl: null },
           });
           if (error || !data) throw new Error(errorMessage(error ?? "Failed to create local workspace"));
@@ -314,8 +309,7 @@ export const useWorkspaceStore = create(
           s.error = null;
         });
         try {
-          setTransportTarget("cloud");
-          const { data, error } = await orchApi.POST("/cloud/projects", {
+          const { data, error } = await cloudApi.POST("/cloud/projects", {
             body: { name: name.trim(), path, repoUrl },
           });
           if (error || !data) throw new Error(errorMessage(error ?? "Failed to create cloud project"));
@@ -326,7 +320,6 @@ export const useWorkspaceStore = create(
           await activateProject(ws, get().scratchPath);
           return true;
         } catch (e) {
-          setTransportTarget(workspaceMode(get().current));
           set((s) => {
             s.busy = false;
             s.error = errorMessage(e);
@@ -338,12 +331,10 @@ export const useWorkspaceStore = create(
       remove: async (id) => {
         const target = get().projects.find((p) => p.id === id);
         if (!target) return;
-        setTransportTarget(target.kind);
-        const { error } = await orchApi.DELETE("/cloud/projects/{id}", {
+        const { error } = await apiFor(target.kind).DELETE("/cloud/projects/{id}", {
           params: { path: { id } },
         });
         if (error) {
-          setTransportTarget(workspaceMode(get().current));
           throw new Error(errorMessage(error));
         }
         set((s) => {
@@ -351,8 +342,6 @@ export const useWorkspaceStore = create(
         });
         if (get().current?.id === id) {
           await activateProject(null, get().scratchPath);
-        } else {
-          setTransportTarget(workspaceMode(get().current));
         }
       },
 
@@ -361,7 +350,6 @@ export const useWorkspaceStore = create(
       reset: () => {
         warmedId = null;
         initPromise = null;
-        setTransportTarget(IS_WEB ? "cloud" : "local");
         set((s) => Object.assign(s, INITIAL_STATE));
       },
 
@@ -371,6 +359,7 @@ export const useWorkspaceStore = create(
         }),
 
       activePath: () => get().current?.path ?? get().scratchPath,
+      activeTarget: () => workspaceMode(get().current),
     };
   }),
 );

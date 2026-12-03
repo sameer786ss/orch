@@ -20,12 +20,14 @@ import { IS_WEB } from "./env";
 import { native, type PlatformAttachmentInput } from "./native";
 import { SessionStreamReducer, type SessionPatch } from "./reducer";
 import {
+  apiFor,
+  cloudApi,
   errorMessage,
   newId,
   openSseStream,
-  orchApi,
   queryClient,
   transportFetch,
+  type OrchTarget,
 } from "./transport";
 import { useWorkspaceStore } from "./workspaces";
 
@@ -238,7 +240,10 @@ function guessMime(name: string): string {
   return map[ext] ?? "application/octet-stream";
 }
 
-async function uploadAttachments(items: PlatformAttachmentInput[]): Promise<{ refs: BlobRef[]; views: AttachmentView[] }> {
+async function uploadAttachments(
+  items: PlatformAttachmentInput[],
+  target: OrchTarget,
+): Promise<{ refs: BlobRef[]; views: AttachmentView[] }> {
   const refs: BlobRef[] = [];
   const views: AttachmentView[] = [];
   for (const item of items) {
@@ -255,7 +260,7 @@ async function uploadAttachments(items: PlatformAttachmentInput[]): Promise<{ re
     const qs = new URLSearchParams({ name: item.name });
     const bodyCopy = new Uint8Array(bytes.byteLength);
     bodyCopy.set(bytes);
-    const resp = await transportFetch(`/cloud/blobs?${qs.toString()}`, {
+    const resp = await transportFetch(target, `/cloud/blobs?${qs.toString()}`, {
       method: "POST",
       headers: { "Content-Type": mime },
       body: bodyCopy.buffer,
@@ -282,6 +287,7 @@ export const useChatStore = create(
   immer<ChatState & ChatActions>((set, get) => {
     const reducer = new SessionStreamReducer();
     let stopStream: (() => void) | null = null;
+    let streamingTarget: OrchTarget | null = null;
     let sessionEpoch = 0;
     let initEpoch = 0;
     let isInitializing = false;
@@ -337,7 +343,7 @@ export const useChatStore = create(
       stopStream = null;
     };
 
-    const subscribeSession = (sid: string, epoch: number): Promise<void> =>
+    const subscribeSession = (sid: string, target: OrchTarget, epoch: number): Promise<void> =>
       new Promise((resolve, reject) => {
         closeActiveStream();
         let settled = false;
@@ -351,6 +357,7 @@ export const useChatStore = create(
         };
 
         const cancel = openSseStream({
+          target,
           path: `/cloud/sessions/${encodeURIComponent(sid)}/stream?afterSeq=${reducer.lastSeq}`,
           streamKey: "session",
           afterSeq: reducer.lastSeq,
@@ -366,7 +373,7 @@ export const useChatStore = create(
               finish();
             } else if (outcome.needsResync && reducer.lastSeq >= 0) {
               cancel();
-              void subscribeSession(sid, epoch).then(resolve, reject);
+              void subscribeSession(sid, target, epoch).then(resolve, reject);
             }
           },
           onError: (msg, fatal) => {
@@ -400,18 +407,20 @@ export const useChatStore = create(
         isInitializing = true;
         const epoch = initEpoch;
         try {
-          const wsPath = useWorkspaceStore.getState().activePath();
+          const ws = useWorkspaceStore.getState();
+          const wsPath = ws.activePath();
+          const wsTarget = ws.activeTarget();
           const needBoot = get().models.length === 0 || get().limits === null;
           const emptyPage: SessionPageResponse = { items: [], nextCursor: null };
           const [sessionsRes, bootRes] = await Promise.all([
             wsPath
-              ? orchApi
+              ? apiFor(wsTarget)
                   .GET("/cloud/sessions", { params: { query: { workspace: wsPath, limit: SESSIONS_PAGE_SIZE } } })
                   .then((r) => r.data ?? emptyPage)
                   .catch(() => emptyPage)
               : Promise.resolve(emptyPage),
             needBoot
-              ? orchApi.GET("/bootstrap").then((r) => r.data ?? null).catch(() => null)
+              ? cloudApi.GET("/bootstrap").then((r) => r.data ?? null).catch(() => null)
               : Promise.resolve(null),
           ]);
           const savedModel = native.getUserPref("selectedModel");
@@ -451,13 +460,16 @@ export const useChatStore = create(
       reloadForWorkspace: async () => {
         sessionEpoch += 1;
         closeActiveStream();
+        streamingTarget = null;
         reducer.reset();
-        const wsPath = useWorkspaceStore.getState().activePath();
+        const ws = useWorkspaceStore.getState();
+        const wsPath = ws.activePath();
+        const wsTarget = ws.activeTarget();
         const freshId = newId();
         useArtifactsStore.getState().dropWorkspaceTabs();
         const emptyPage: SessionPageResponse = { items: [], nextCursor: null };
         const page = wsPath
-          ? await orchApi
+          ? await apiFor(wsTarget)
               .GET("/cloud/sessions", { params: { query: { workspace: wsPath, limit: SESSIONS_PAGE_SIZE } } })
               .then((r) => r.data ?? emptyPage)
               .catch(() => emptyPage)
@@ -475,10 +487,12 @@ export const useChatStore = create(
       reset: () => {
         const running = get().streamingSessionId;
         if (running) {
-          void orchApi.POST("/cloud/sessions/{id}/cancel", { params: { path: { id: running } } }).catch(() => {});
+          const cancelTarget = streamingTarget ?? useWorkspaceStore.getState().activeTarget();
+          void apiFor(cancelTarget).POST("/cloud/sessions/{id}/cancel", { params: { path: { id: running } } }).catch(() => {});
         }
         sessionEpoch += 1;
         closeActiveStream();
+        streamingTarget = null;
         reducer.reset();
         initEpoch += 1;
         isInitializing = false;
@@ -490,6 +504,7 @@ export const useChatStore = create(
       newChat: () => {
         sessionEpoch += 1;
         closeActiveStream();
+        streamingTarget = null;
         reducer.reset();
         const freshId = newId();
         persistWebSession(useWorkspaceStore.getState().activePath(), null);
@@ -504,7 +519,10 @@ export const useChatStore = create(
         if (get().currentSessionId === id) return;
         const myEpoch = ++sessionEpoch;
         closeActiveStream();
-        persistWebSession(useWorkspaceStore.getState().activePath(), id);
+        streamingTarget = null;
+        const ws = useWorkspaceStore.getState();
+        const wsTarget = ws.activeTarget();
+        persistWebSession(ws.activePath(), id);
         const target = get().sessions.find((s) => s.id === id);
         set((s) => {
           showSession(s, id, target ? usageFrom(target) : ZERO_USAGE);
@@ -512,7 +530,7 @@ export const useChatStore = create(
           s.streamingSessionId = null;
         });
         try {
-          const { data, error } = await orchApi.GET("/cloud/sessions/{id}/history", {
+          const { data, error } = await apiFor(wsTarget).GET("/cloud/sessions/{id}/history", {
             params: { path: { id }, query: { limit: 50 } },
           });
           if (myEpoch !== sessionEpoch) return;
@@ -536,11 +554,12 @@ export const useChatStore = create(
         if (!state.hasMoreMessages || state.loadingEarlierMessages || reducer.earliestSeq == null) return;
         const id = state.currentSessionId;
         const before = reducer.earliestSeq;
+        const wsTarget = useWorkspaceStore.getState().activeTarget();
         set((s) => {
           s.loadingEarlierMessages = true;
         });
         try {
-          const { data, error } = await orchApi.GET("/cloud/sessions/{id}/history", {
+          const { data, error } = await apiFor(wsTarget).GET("/cloud/sessions/{id}/history", {
             params: { path: { id }, query: { limit: 50, before } },
           });
           if (error || !data) throw new Error(errorMessage(error ?? "Failed to load earlier history"));
@@ -562,13 +581,15 @@ export const useChatStore = create(
 
       loadMoreSessions: async () => {
         const { sessionsNextCursor, loadingMoreSessions } = get();
-        const wsPath = useWorkspaceStore.getState().activePath();
+        const ws = useWorkspaceStore.getState();
+        const wsPath = ws.activePath();
+        const wsTarget = ws.activeTarget();
         if (!wsPath || !sessionsNextCursor || loadingMoreSessions) return;
         set((s) => {
           s.loadingMoreSessions = true;
         });
         try {
-          const { data } = await orchApi.GET("/cloud/sessions", {
+          const { data } = await apiFor(wsTarget).GET("/cloud/sessions", {
             params: { query: { workspace: wsPath, limit: SESSIONS_PAGE_SIZE, cursor: sessionsNextCursor } },
           });
           if (!data || useWorkspaceStore.getState().activePath() !== wsPath) {
@@ -593,10 +614,11 @@ export const useChatStore = create(
       },
 
       deleteSession: async (id) => {
+        const wsTarget = useWorkspaceStore.getState().activeTarget();
         if (get().streaming && (get().streamingSessionId === id || get().currentSessionId === id)) {
-          await orchApi.POST("/cloud/sessions/{id}/cancel", { params: { path: { id } } }).catch(() => {});
+          await apiFor(wsTarget).POST("/cloud/sessions/{id}/cancel", { params: { path: { id } } }).catch(() => {});
         }
-        const { error } = await orchApi.DELETE("/cloud/sessions/{id}", { params: { path: { id } } });
+        const { error } = await apiFor(wsTarget).DELETE("/cloud/sessions/{id}", { params: { path: { id } } });
         if (error) {
           set((s) => {
             s.error = errorMessage(error);
@@ -630,10 +652,13 @@ export const useChatStore = create(
           return false;
         }
         const sessionId = currentSessionId;
-        const workspace = useWorkspaceStore.getState().activePath();
+        const ws = useWorkspaceStore.getState();
+        const workspace = ws.activePath();
+        const wsTarget = ws.activeTarget();
         const idempotencyKey = newId();
         const myEpoch = ++sessionEpoch;
         closeActiveStream();
+        streamingTarget = wsTarget;
         persistWebSession(workspace, sessionId);
 
         set((s) => {
@@ -644,12 +669,12 @@ export const useChatStore = create(
         });
 
         try {
-          const uploaded = attachments.length > 0 ? await uploadAttachments(attachments) : { refs: [], views: [] };
+          const uploaded = attachments.length > 0 ? await uploadAttachments(attachments, wsTarget) : { refs: [], views: [] };
           for (const patch of reducer.beginOptimisticTurn(idempotencyKey, text, uploaded.views)) {
             dispatchPatch(sessionId, patch);
           }
 
-          const { data, error, response } = await orchApi.POST("/cloud/sessions/{id}/turns", {
+          const { data, error, response } = await apiFor(wsTarget).POST("/cloud/sessions/{id}/turns", {
             params: { path: { id: sessionId } },
             headers: { "Idempotency-Key": idempotencyKey },
             body: {
@@ -669,7 +694,7 @@ export const useChatStore = create(
             throw new Error(errorMessage(error ?? `Turn request failed (HTTP ${response.status})`));
           }
 
-          await subscribeSession(sessionId, myEpoch);
+          await subscribeSession(sessionId, wsTarget, myEpoch);
           void get().refreshBudget();
           void queryClient.invalidateQueries({ queryKey: ["get", "/cloud/sessions"] });
           return true;
@@ -680,6 +705,7 @@ export const useChatStore = create(
           });
           return false;
         } finally {
+          if (get().streamingSessionId === sessionId) streamingTarget = null;
           set((s) => {
             if (s.streamingSessionId === sessionId) s.streamingSessionId = null;
             if (s.currentSessionId === sessionId) {
@@ -693,6 +719,8 @@ export const useChatStore = create(
       followCloudSession: async (id) => {
         if (get().streaming || get().currentSessionId !== id) return;
         const myEpoch = ++sessionEpoch;
+        const wsTarget = useWorkspaceStore.getState().activeTarget();
+        streamingTarget = wsTarget;
         set((s) => {
           if (s.currentSessionId !== id) return;
           s.error = null;
@@ -700,7 +728,7 @@ export const useChatStore = create(
           s.streamingSessionId = id;
         });
         try {
-          await subscribeSession(id, myEpoch);
+          await subscribeSession(id, wsTarget, myEpoch);
           void get().refreshBudget();
         } catch (e) {
           const message = errorMessage(e);
@@ -708,6 +736,7 @@ export const useChatStore = create(
             if (s.currentSessionId === id && message !== "cancelled") s.error = message;
           });
         } finally {
+          if (get().streamingSessionId === id) streamingTarget = null;
           set((s) => {
             if (s.streamingSessionId === id) s.streamingSessionId = null;
             if (s.currentSessionId === id) {
@@ -752,7 +781,8 @@ export const useChatStore = create(
         const existing = state.sessions.find((s) => s.id === state.currentSessionId);
         if (!existing) return;
         try {
-          const { data } = await orchApi.GET("/cloud/sessions/{id}/history", {
+          const wsTarget = useWorkspaceStore.getState().activeTarget();
+          const { data } = await apiFor(wsTarget).GET("/cloud/sessions/{id}/history", {
             params: { path: { id: existing.id }, query: { limit: 50 } },
           });
           if (!data) return;
@@ -765,8 +795,9 @@ export const useChatStore = create(
       },
 
       cancel: () => {
-        const target = get().streamingSessionId ?? get().currentSessionId;
-        void orchApi.POST("/cloud/sessions/{id}/cancel", { params: { path: { id: target } } }).catch(() => {});
+        const targetSessionId = get().streamingSessionId ?? get().currentSessionId;
+        const cancelTarget = streamingTarget ?? useWorkspaceStore.getState().activeTarget();
+        void apiFor(cancelTarget).POST("/cloud/sessions/{id}/cancel", { params: { path: { id: targetSessionId } } }).catch(() => {});
       },
 
       setSelectedModel: (id) => {
@@ -791,9 +822,11 @@ export const useChatStore = create(
 
       refreshSessions: async () => {
         try {
-          const wsPath = useWorkspaceStore.getState().activePath();
+          const ws = useWorkspaceStore.getState();
+          const wsPath = ws.activePath();
+          const wsTarget = ws.activeTarget();
           if (!wsPath) return;
-          const { data } = await orchApi.GET("/cloud/sessions", {
+          const { data } = await apiFor(wsTarget).GET("/cloud/sessions", {
             params: { query: { workspace: wsPath, limit: SESSIONS_PAGE_SIZE } },
           });
           if (!data || useWorkspaceStore.getState().activePath() !== wsPath) return;
@@ -811,7 +844,7 @@ export const useChatStore = create(
 
       refreshBudget: async () => {
         try {
-          const { data } = await orchApi.GET("/budget");
+          const { data } = await cloudApi.GET("/budget");
           if (data) set((s) => { s.budget = data; });
         } catch {
         }

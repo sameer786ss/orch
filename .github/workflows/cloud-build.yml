@@ -28,56 +28,69 @@ jobs:
   deploy:
     name: Build & Deploy Cloud Harness
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+      CARGO_PROFILE_RELEASE_STRIP: "symbols"
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: "clang"
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: "-C link-arg=-fuse-ld=mold -C target-feature=+crt-static"
+      DEBIAN_FRONTEND: "noninteractive"
     steps:
-      - name: Free disk space
-        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-
-      - uses: actions/checkout@v7
-
-      - name: Install musl build tools
+      - name: Free disk space in background & install musl-tools + mold
         run: |
           set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends musl-tools clang mold
+          nohup sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL >/dev/null 2>&1 &
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            -o Dpkg::Use-Pty=0 \
+            -o Dpkg::Options::="--force-confdef" \
+            -o Dpkg::Options::="--force-confold" \
+            musl-tools mold
+
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.97.1"
           targets: x86_64-unknown-linux-musl
+          components: ""
 
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: cloud-build
           cache-all-crates: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build orch-cloud-harness
-        run: cargo build --release --package orch-cloud-harness --target x86_64-unknown-linux-musl
+        run: cargo build --release --package orch-cloud-harness --bin orch-cloud-harness --target x86_64-unknown-linux-musl
 
-      - name: Deploy to VM via SSH
+      - name: Deploy to VM via single compressed SSH pipe
         env:
           VM_HOST: ${{ secrets.VM_HOST }}
           VM_USER: ${{ secrets.VM_USER }}
           VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
         run: |
           set -euo pipefail
-          : "${VM_HOST:?Missing VM_HOST}"
-          : "${VM_USER:?Missing VM_USER}"
-          : "${VM_SSH_KEY:?Missing VM_SSH_KEY}"
-
           install -m 700 -d "$HOME/.ssh"
           printf '%s\n' "$VM_SSH_KEY" > "$HOME/.ssh/deploy_key"
           chmod 600 "$HOME/.ssh/deploy_key"
-          trap 'rm -f "$HOME/.ssh/deploy_key"' EXIT
+          ssh-keyscan -T 10 -H "$VM_HOST" > "$HOME/.ssh/known_hosts" 2>/dev/null
+          chmod 600 "$HOME/.ssh/known_hosts"
+          test -s "$HOME/.ssh/known_hosts"
+          trap 'rm -f "$HOME/.ssh/deploy_key" "$HOME/.ssh/known_hosts"' EXIT
 
-          SSH_OPTS="-i $HOME/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15"
+          SSH_OPTS="-i $HOME/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o ConnectTimeout=15"
           TARGET="${VM_USER}@${VM_HOST}"
           BIN="target/x86_64-unknown-linux-musl/release/orch-cloud-harness"
           test -s "$BIN"
 
-          scp $SSH_OPTS "$BIN" "${TARGET}:/tmp/orch-cloud-harness"
-          ssh $SSH_OPTS "$TARGET" '
+          gzip -c "$BIN" | ssh $SSH_OPTS "$TARGET" '
             set -euo pipefail
+            gunzip -c > /tmp/orch-cloud-harness
             test -s /tmp/orch-cloud-harness
             sudo install -o root -g root -m 755 /tmp/orch-cloud-harness /opt/orch/orch-cloud-harness.new
             sudo mv /opt/orch/orch-cloud-harness.new /opt/orch/orch-cloud-harness

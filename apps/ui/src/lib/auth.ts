@@ -6,7 +6,7 @@ import { useConnectorsStore } from "./connectors";
 import { IS_WEB } from "./env";
 import { native } from "./native";
 import { useChatStore } from "./store";
-import { errorMessage, orchApi } from "./transport";
+import { cloudApi, errorMessage } from "./transport";
 import { useWorkspaceStore } from "./workspaces";
 
 export type AuthStatus = "loading" | "signedOut" | "signedIn";
@@ -43,7 +43,7 @@ function applySignedOut(s: AuthState, error: string | null) {
 }
 
 async function bootstrapWorkspace() {
-  const { data } = await orchApi.GET("/bootstrap").catch(() => ({ data: null }));
+  const { data } = await cloudApi.GET("/bootstrap").catch(() => ({ data: null }));
   if (data) useChatStore.getState().hydrateBootstrap(data);
   await useWorkspaceStore.getState().initialize(data?.projects ?? null);
 }

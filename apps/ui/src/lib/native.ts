@@ -19,7 +19,7 @@ import {
 import { commands } from "./bindings";
 import { GCP_FUNCTIONS_URL, IS_WEB, SENTRY_DSN, WEB_SIGNIN_BASE_URL } from "./env";
 import { startPcm16Capture, type PcmCaptureHandle } from "./pcmAudioWorklet";
-import { orchApi, registerWebTokenGetter, type OrchTarget } from "./transport";
+import { cloudApi, registerWebTokenGetter, type OrchTarget } from "./transport";
 import { getBasename, IS_MAC } from "./utils";
 
 export type DocumentArtifactKind = "pdf" | "docx" | "xlsx" | "pptx";
@@ -721,7 +721,7 @@ export const native = {
       channel.onmessage = onEvent;
       return invoke("orch_terminal_open", { id, workspace, cols, rows, onEvent: channel });
     }
-    const { data, error } = await orchApi.POST("/cloud/terminal/ticket");
+    const { data, error } = await cloudApi.POST("/cloud/terminal/ticket");
     if (error || !data) throw new Error("Failed to acquire terminal ticket");
     const wsUrl = new URL(`${toWsBase(GCP_FUNCTIONS_URL)}/cloud/terminal`);
     wsUrl.searchParams.set("workspace", workspace);
@@ -802,7 +802,7 @@ export const native = {
       return invoke("start_dictation", { onEvent: channel });
     }
     if (webDictation) return;
-    const { data, error } = await orchApi.POST("/transcribe/ticket");
+    const { data, error } = await cloudApi.POST("/transcribe/ticket");
     if (error || !data) throw new Error("Failed to acquire dictation ticket");
     const wsUrl = new URL(`${toWsBase(GCP_FUNCTIONS_URL)}/transcribe/stream`);
     wsUrl.searchParams.set("ticket", data.ticket);

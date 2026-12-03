@@ -18,12 +18,26 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: "0"
+      GRADLE_OPTS: "-Xmx8g -XX:+UseParallelGC -XX:MaxMetaspaceSize=1g -Dkotlin.daemon.jvm.options=-Xmx4g"
     steps:
-      - name: Free disk space
-        run: sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+      - name: Free disk space in background & configure NDK r30 + JDK 21
+        run: |
+          nohup sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL >/dev/null 2>&1 &
+          if [[ -n "${JAVA_HOME_21_X64:-}" ]]; then
+            echo "JAVA_HOME=${JAVA_HOME_21_X64}" >> "$GITHUB_ENV"
+            echo "${JAVA_HOME_21_X64}/bin" >> "$GITHUB_PATH"
+          fi
+          if [[ -n "${ANDROID_NDK_LATEST_HOME:-}" ]]; then
+            echo "ANDROID_NDK_HOME=${ANDROID_NDK_LATEST_HOME}" >> "$GITHUB_ENV"
+          fi
 
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@master
         with:
@@ -33,6 +47,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ". -> target"
+          shared-key: app-release
           cache-all-crates: true
 
       - name: Install cargo-ndk
@@ -43,18 +58,15 @@ jobs:
       - name: Build Rust client-core (arm64-v8a) & UniFFI Kotlin bindings
         run: bash scripts/build-android-core.sh
 
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: 21
-
       - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: 9.3.1
+          cache-read-only: false
 
       - name: Build signed arm64-v8a release APK
         working-directory: apps/mobile
         env:
+          GCP_FUNCTIONS_URL: ${{ secrets.GCP_FUNCTIONS_URL }}
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
@@ -63,25 +75,15 @@ jobs:
         run: |
           set -euo pipefail
           version="${{ inputs.version }}"
-          if [[ ! "$version" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
-            echo "Invalid version '$version' (expected X.Y.Z)" >&2
-            exit 1
-          fi
-          : "${RELEASE_KEYSTORE_BASE64:?Missing RELEASE_KEYSTORE_BASE64}"
-          : "${STORE_PASSWORD:?Missing RELEASE_KEYSTORE_PASSWORD}"
-          : "${KEY_ALIAS:?Missing RELEASE_KEY_ALIAS}"
-          : "${KEY_PASSWORD:?Missing RELEASE_KEY_PASSWORD}"
+          IFS='.' read -r major minor patch <<< "$version"
           tag="app-v${version}"
-          major="${BASH_REMATCH[1]}"
-          minor="${BASH_REMATCH[2]}"
-          patch="${BASH_REMATCH[3]}"
           export VERSION_NAME="$version"
           export VERSION_CODE=$(( major * 1000000 + minor * 1000 + patch ))
           echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
           export KEYSTORE_PATH="$RUNNER_TEMP/release.jks"
           trap 'rm -f "$RUNNER_TEMP/release.jks"' EXIT
 
-          gradle :app:assembleRelease --no-watch-fs
+          gradle :app:assembleRelease --no-daemon --parallel --build-cache --configuration-cache --no-watch-fs
 
           src="app/build/outputs/apk/release/app-release.apk"
           test -s "$src"
@@ -90,7 +92,10 @@ jobs:
           BUILD_TOOLS_DIR="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -maxdepth 1 -mindepth 1 | sort -V | tail -n1)"
           "$BUILD_TOOLS_DIR/zipalign" -c -P 16 4 Orch-arm64-v8a.apk
 
-          NDK_OBJDUMP="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/ndk" -name llvm-objdump | sort -V | tail -n1)"
+          NDK_OBJDUMP="${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objdump"
+          if [[ ! -x "$NDK_OBJDUMP" ]]; then
+            NDK_OBJDUMP="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/ndk" -name llvm-objdump | sort -V | tail -n1)"
+          fi
           if [[ -n "$NDK_OBJDUMP" ]]; then
             TMP_SO_DIR="$RUNNER_TEMP/apk_so_check"
             rm -rf "$TMP_SO_DIR"

@@ -2,7 +2,7 @@ import { create } from "zustand";
 import type { ConnectorDto } from "@orch/api-client";
 import { IS_WEB } from "./env";
 import { native } from "./native";
-import { errorMessage, orchApi } from "./transport";
+import { cloudApi, errorMessage } from "./transport";
 
 interface ConnectorsState {
   connectors: ConnectorDto[];
@@ -31,8 +31,8 @@ export const useConnectorsStore = create<ConnectorsState & ConnectorsActions>()(
     const seq = ++refreshSeq;
     try {
       const [catalogRes, accountsRes] = await Promise.all([
-        orchApi.GET("/composio/catalog"),
-        orchApi.GET("/composio/accounts"),
+        cloudApi.GET("/composio/catalog"),
+        cloudApi.GET("/composio/accounts"),
       ]);
       if (seq !== refreshSeq) return;
       if (!catalogRes.data) {
@@ -60,7 +60,7 @@ export const useConnectorsStore = create<ConnectorsState & ConnectorsActions>()(
   },
 
   connect: async (connectorId: string) => {
-    const { data, error } = await orchApi.POST("/composio/connect", {
+    const { data, error } = await cloudApi.POST("/composio/connect", {
       body: { toolkit: connectorId, platform: IS_WEB ? "web" : "desktop" },
     });
     if (error || !data) throw new Error(errorMessage(error ?? "Failed to start connector OAuth"));
@@ -68,13 +68,13 @@ export const useConnectorsStore = create<ConnectorsState & ConnectorsActions>()(
   },
 
   disconnect: async (connectorId: string) => {
-    const { data } = await orchApi.GET("/composio/accounts");
+    const { data } = await cloudApi.GET("/composio/accounts");
     const matching = (data?.accounts ?? []).filter(
       (a) => a.toolkit.toLowerCase() === connectorId.toLowerCase() || a.id === connectorId,
     );
     await Promise.all(
       matching.map((acc) =>
-        orchApi.DELETE("/composio/accounts/{id}", { params: { path: { id: acc.id } } }),
+        cloudApi.DELETE("/composio/accounts/{id}", { params: { path: { id: acc.id } } }),
       ),
     );
     await get().refresh();

@@ -5,16 +5,6 @@ import { GCP_FUNCTIONS_URL, IS_WEB } from "./env";
 
 export type OrchTarget = "local" | "cloud";
 
-let currentTarget: OrchTarget = IS_WEB ? "cloud" : "local";
-
-export function getTransportTarget(): OrchTarget {
-  return IS_WEB ? "cloud" : currentTarget;
-}
-
-export function setTransportTarget(target: OrchTarget): void {
-  currentTarget = IS_WEB ? "cloud" : target;
-}
-
 type TokenGetter = (forceRefresh?: boolean) => Promise<string>;
 let webTokenGetter: TokenGetter | null = null;
 
@@ -41,14 +31,6 @@ export function errorMessage(e: unknown): string {
   }
 }
 
-function targetForRequest(pathWithQuery: string): OrchTarget {
-  if (IS_WEB) return "cloud";
-  const path = pathWithQuery.split("?")[0] ?? pathWithQuery;
-  if (path === "/bootstrap" || path === "/budget" || path.startsWith("/composio") || path.startsWith("/transcribe") || path.startsWith("/auth")) {
-    return "cloud";
-  }
-  return getTransportTarget();
-}
 
 function normalizeUrlAndHeaders(
   input: RequestInfo | URL,
@@ -126,56 +108,90 @@ async function localFetch(input: RequestInfo | URL, init?: RequestInit): Promise
   return unpackFetchResponse(buffer);
 }
 
-async function cloudFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-  const retryClone = input instanceof Request && !(input.body instanceof ReadableStream) ? input.clone() : null;
-  if (!webTokenGetter) {
-    return globalThis.fetch(input, init);
+async function readReplayableBody(
+  input: RequestInfo | URL,
+  init: RequestInit | undefined,
+  method: string,
+): Promise<BodyInit | null | undefined> {
+  if (method === "GET" || method === "HEAD") return undefined;
+  if (init?.body !== undefined) {
+    if (typeof ReadableStream !== "undefined" && init.body instanceof ReadableStream) {
+      return new Response(init.body).arrayBuffer();
+    }
+    return init.body;
   }
+  if (input instanceof Request && input.body !== null) {
+    return input.arrayBuffer();
+  }
+  return undefined;
+}
+
+async function cloudFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+  const method = (init?.method || (input instanceof Request ? input.method : "GET")).toUpperCase();
+  const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+  const body = await readReplayableBody(input, init, method);
+
+  const restInit: RequestInit = init ? { ...init } : {};
+  delete restInit.headers;
+  delete restInit.body;
+
   const buildHeaders = async (forceRefresh: boolean): Promise<Headers> => {
-    const tok = await webTokenGetter!(forceRefresh);
     const headers = new Headers(input instanceof Request ? input.headers : undefined);
     if (init?.headers) {
       new Headers(init.headers).forEach((v, k) => headers.set(k, v));
     }
-    headers.set("Authorization", `Bearer ${tok}`);
+    if (webTokenGetter) {
+      const tok = await webTokenGetter(forceRefresh);
+      headers.set("Authorization", `Bearer ${tok}`);
+    }
     return headers;
   };
 
-  let headers = await buildHeaders(false);
-  let resp = await globalThis.fetch(input, { ...init, headers });
-  if (resp.status === 401 && !(init?.body instanceof ReadableStream)) {
-    headers = await buildHeaders(true);
-    resp = await globalThis.fetch(retryClone ?? input, { ...init, headers });
+  const makeInit = (headers: Headers): RequestInit => {
+    const reqInit: RequestInit = {
+      ...restInit,
+      method,
+      headers,
+      signal,
+    };
+    if (body !== undefined) reqInit.body = body;
+    return reqInit;
+  };
+
+  let resp = await globalThis.fetch(url, makeInit(await buildHeaders(false)));
+  if (resp.status === 401 && webTokenGetter) {
+    resp = await globalThis.fetch(url, makeInit(await buildHeaders(true)));
   }
   return resp;
 }
 
-export async function transportFetch(pathWithQuery: string, init?: RequestInit): Promise<Response> {
-  if (targetForRequest(pathWithQuery) === "cloud") {
+const cloudClient = createOrchClient(cloudFetch, GCP_FUNCTIONS_URL);
+const localClient = createOrchClient(localFetch, "");
+
+export const cloudApi = cloudClient.fetchClient;
+export const localApi = localClient.fetchClient;
+
+export function apiFor(target: OrchTarget) {
+  return IS_WEB || target === "cloud" ? cloudApi : localApi;
+}
+
+export function transportFetch(
+  target: OrchTarget,
+  pathWithQuery: string,
+  init?: RequestInit,
+): Promise<Response> {
+  if (IS_WEB || target === "cloud") {
     return cloudFetch(`${GCP_FUNCTIONS_URL}${pathWithQuery}`, init);
   }
   return localFetch(pathWithQuery, init);
 }
 
-const cloudClient = createOrchClient(cloudFetch, GCP_FUNCTIONS_URL);
-
-function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-  const { path } = normalizeUrlAndHeaders(input, init);
-  if (targetForRequest(path) === "cloud") {
-    const targetInput =
-      input instanceof Request ? new Request(`${GCP_FUNCTIONS_URL}${path}`, input) : `${GCP_FUNCTIONS_URL}${path}`;
-    return cloudFetch(targetInput, init);
-  }
-  return localFetch(input, init);
-}
-
-export const orchApi = createOrchClient(apiFetch, "").fetchClient;
-
 export const $api = cloudClient.queryApi;
 export const queryClient = createQueryClient();
 
 export interface SseStreamOptions {
-  target?: OrchTarget;
+  target: OrchTarget;
   path: string;
   streamKey: string;
   afterSeq?: number;
@@ -190,7 +206,7 @@ type DesktopStreamMessage =
   | { kind: "closed" };
 
 export function openSseStream(opts: SseStreamOptions): () => void {
-  const target = IS_WEB ? "cloud" : (opts.target ?? targetForRequest(opts.path));
+  const target: OrchTarget = IS_WEB ? "cloud" : opts.target;
 
   if (!IS_WEB && target === "local") {
     let cancelled = false;

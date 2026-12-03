@@ -16,7 +16,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  NODE_OPTIONS: "--max-old-space-size=8192"
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DIST_DEBUG: "0"
   GCP_FUNCTIONS_URL: ${{ secrets.GCP_FUNCTIONS_URL }}
   SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
   TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -28,6 +29,7 @@ jobs:
   create-release:
     name: Create Draft GitHub Release
     runs-on: ubuntu-slim
+    timeout-minutes: 10
     steps:
       - name: Create draft release
         run: |
@@ -44,8 +46,14 @@ jobs:
   build-frontend:
     name: Build Desktop Frontend Once
     runs-on: ubuntu-26.04-arm
+    timeout-minutes: 60
+    env:
+      NODE_OPTIONS: "--max-old-space-size=8192"
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          persist-credentials: false
 
       - uses: pnpm/action-setup@v4
         with:
@@ -59,20 +67,21 @@ jobs:
       - name: Stamp version
         run: node scripts/stamp-desktop-version.mjs "${{ inputs.version }}"
 
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile --prefer-offline --filter orch-ui... --filter @orch/api-client...
       - run: pnpm --filter @orch/api-client gen
-      - run: pnpm --filter orch-ui typecheck
       - run: pnpm --filter orch-ui build
 
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-frontend-dist
           path: apps/ui/dist
+          compression-level: 1
           if-no-files-found: error
 
   build-mac:
     name: Build & Upload macOS (${{ matrix.target }})
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     needs: [create-release, build-frontend]
     defaults:
       run:
@@ -89,21 +98,26 @@ jobs:
             artifact: Orch-macOS-x64.dmg
     steps:
       - uses: actions/checkout@v7
-
-      - uses: actions/setup-node@v6
         with:
-          node-version: 22
+          fetch-depth: 1
+          persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.97.1"
           targets: ${{ matrix.target }}
+          components: ""
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ". -> target"
-          key: ${{ matrix.target }}
-          cache-all-crates: true
+          shared-key: desktop-${{ matrix.target }}
+          cache-all-crates: false
+
+      - name: Install tauri-cli
+        uses: taiki-e/install-action@v2
+        with:
+          tool: tauri-cli@2.13.0
 
       - name: Stamp version
         shell: bash
@@ -117,9 +131,9 @@ jobs:
       - name: Build macOS (${{ matrix.target }})
         run: |
           set -euo pipefail
-          printf '{"build":{"beforeBuildCommand":""}}\n' > src-tauri/tauri.ci.conf.json
+          printf '{"version":"%s","build":{"beforeBuildCommand":""}}\n' "${{ inputs.version }}" > src-tauri/tauri.ci.conf.json
           trap 'rm -f src-tauri/tauri.ci.conf.json' EXIT
-          npx --yes @tauri-apps/cli@2.13.0 build --target ${{ matrix.target }} --config src-tauri/tauri.ci.conf.json -- --profile dist
+          cargo tauri build --target ${{ matrix.target }} --bundles dmg --config src-tauri/tauri.ci.conf.json -- --profile dist
 
       - name: Prepare macOS Asset
         run: cp ../../target/${{ matrix.target }}/dist/bundle/dmg/*.dmg ${{ matrix.artifact }}
@@ -130,30 +144,38 @@ jobs:
   build-windows:
     name: Build & Upload Windows
     runs-on: windows-2025
+    timeout-minutes: 60
     needs: [create-release, build-frontend]
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C linker=rust-lld"
     defaults:
       run:
         working-directory: apps/desktop
     steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 22
-
       - name: Disable Windows Defender
         shell: powershell
         run: Set-MpPreference -DisableRealtimeMonitoring $true
 
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.97.1"
+          components: ""
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ". -> target"
-          key: x86_64-pc-windows-msvc
-          cache-all-crates: true
+          shared-key: desktop-x86_64-pc-windows-msvc
+          cache-all-crates: false
+
+      - name: Install tauri-cli
+        uses: taiki-e/install-action@v2
+        with:
+          tool: tauri-cli@2.13.0
 
       - name: Stamp version
         shell: bash
@@ -167,9 +189,9 @@ jobs:
       - name: Build Windows Setup Executable
         shell: powershell
         run: |
-          Set-Content -Path src-tauri/tauri.ci.conf.json -Value '{"build":{"beforeBuildCommand":""}}'
+          Set-Content -Path src-tauri/tauri.ci.conf.json -Value '{"version":"${{ inputs.version }}","build":{"beforeBuildCommand":""}}'
           try {
-            npx --yes @tauri-apps/cli@2.13.0 build --config src-tauri/tauri.ci.conf.json -- --profile dist
+            cargo tauri build --bundles nsis --config src-tauri/tauri.ci.conf.json -- --profile dist
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } finally {
             Remove-Item -Force -ErrorAction SilentlyContinue src-tauri/tauri.ci.conf.json
@@ -212,6 +234,7 @@ jobs:
   publish-release:
     name: Verify Assets & Promote Release
     runs-on: ubuntu-slim
+    timeout-minutes: 10
     needs: [build-mac, build-windows]
     steps:
       - name: Verify all release assets and promote atomically

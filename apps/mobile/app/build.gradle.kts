@@ -20,7 +20,7 @@ android {
     versionName = providers.environmentVariable("VERSION_NAME").orNull ?: "1.0.0"
 
     val gcpFunctionsUrl = providers.environmentVariable("GCP_FUNCTIONS_URL").orNull?.trim()?.takeIf { it.isNotEmpty() }
-      ?: "https://orchapi.duckdns.org"
+      ?: error("GCP_FUNCTIONS_URL is not set")
     buildConfigField("String", "GCP_FUNCTIONS_URL", "\"${gcpFunctionsUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
     buildConfigField("String", "ORCH_WEB_BASE_URL", "\"https://orch.live\"")
     buildConfigField("String", "ORCH_UPDATE_REPO", "\"sameer786ss/orch\"")
