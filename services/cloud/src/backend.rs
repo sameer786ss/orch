@@ -5,6 +5,7 @@ use async_trait::async_trait;
 use axum::body::Body;
 use axum::http::HeaderMap;
 use bytes::Bytes;
+use orch_core::config::CLOUD_SCRATCH_WORKSPACE;
 use orch_core::error::{AppError, AppResult};
 use orch_core::llm::{build_client_with_http, AttachmentRef, ChatClient};
 use orch_core::mcp::McpEndpoint;
@@ -220,7 +221,7 @@ impl OrchEnvironment for CloudEnv {
         let workspaces = self.state.db.list_workspaces(&user.id).await?;
         Ok(workspaces
             .into_iter()
-            .filter(|ws| !ws.workspace_uri.eq_ignore_ascii_case(hconfig::CLOUD_SCRATCH_WORKSPACE))
+            .filter(|ws| !ws.workspace_uri.eq_ignore_ascii_case(CLOUD_SCRATCH_WORKSPACE))
             .map(CloudProjectDto::from)
             .collect())
     }
@@ -258,7 +259,7 @@ impl OrchEnvironment for CloudEnv {
         if rec.user_id != user.id {
             return Err(AppError::forbidden("Project does not belong to user"));
         }
-        if rec.workspace_uri.eq_ignore_ascii_case(hconfig::CLOUD_SCRATCH_WORKSPACE) {
+        if rec.workspace_uri.eq_ignore_ascii_case(CLOUD_SCRATCH_WORKSPACE) {
             return Err(AppError::bad_request("Cannot delete the scratch workspace"));
         }
         let session_ids = self

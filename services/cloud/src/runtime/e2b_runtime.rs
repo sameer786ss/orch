@@ -183,7 +183,6 @@ impl SandboxManager {
             record.repo_ready = true;
             record.updated_at = now_ms();
             let _ = self.db.upsert_workspace(&record).await;
-            self.file_index_cache.invalidate(&doc_id).await;
         }
 
         guard.conn = Some(conn.clone());
@@ -215,7 +214,6 @@ impl SandboxManager {
             active_sandbox_id = conn.sandbox_id;
         }
         guard.repo_ready = false;
-        self.file_index_cache.invalidate(doc_id).await;
         let res = if !active_sandbox_id.is_empty() {
             self.client.delete_sandbox(&active_sandbox_id).await
         } else {
@@ -335,7 +333,7 @@ impl SandboxManager {
         let base = PathBuf::from(&cloud_ws.repo_dir);
         let root = Root {
             workspace: Arc::new(E2bWorkspace {
-                target: SandboxTarget::Ready(lease.clone()),
+                target: SandboxTarget::Ready(Arc::new(lease.clone())),
                 repo_dir: cloud_ws.repo_dir.clone(),
                 rt: tokio::runtime::Handle::current(),
             }),

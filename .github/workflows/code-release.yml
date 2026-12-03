@@ -110,7 +110,7 @@ jobs:
 
   build-mac:
     name: Build & Upload macOS (Universal)
-    runs-on: avrea-macos-27-16-vcpu
+    runs-on: xcode-27
     timeout-minutes: 60
     needs: [create-release, build-frontend]
     defaults:
@@ -161,7 +161,7 @@ jobs:
 
   build-windows:
     name: Build & Upload Windows
-    runs-on: avrea-windows-2025-16-vcpu
+    runs-on: windows-2025-vs2026
     timeout-minutes: 60
     needs: [create-release, build-frontend]
     env:

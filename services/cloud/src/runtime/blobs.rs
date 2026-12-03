@@ -168,7 +168,7 @@ impl CloudBlobStore {
             .flatten();
             if still_referenced.is_none()
                 && let Ok(mut tx) = self.db.pool.begin().await
-                && self.db.enqueue_pending_deletions_tx(&mut tx, &[r2_key]).await.is_ok()
+                && Database::enqueue_pending_deletions_tx(&mut tx, &[r2_key]).await.is_ok()
             {
                 let _ = tx.commit().await;
             }
