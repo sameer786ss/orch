@@ -926,7 +926,7 @@
     "/models": {
       "get": {
         "tags": [
-          "crate::gateway::v1internal"
+          "crate::gateway::openai"
         ],
         "operationId": "get_models",
         "responses": {
@@ -948,7 +948,7 @@
     "/summarize": {
       "post": {
         "tags": [
-          "crate::gateway::v1internal"
+          "crate::gateway::utility"
         ],
         "operationId": "post_summarize",
         "requestBody": {
@@ -1000,7 +1000,7 @@
     "/title": {
       "post": {
         "tags": [
-          "crate::gateway::v1internal"
+          "crate::gateway::utility"
         ],
         "operationId": "post_title",
         "requestBody": {

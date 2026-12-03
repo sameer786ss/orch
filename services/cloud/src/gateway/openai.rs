@@ -156,13 +156,13 @@ fn parse_usage(obj: &Value) -> Option<Usage> {
     let reasoning_tokens = obj
         .pointer("/output_tokens_details/reasoning_tokens")
         .and_then(Value::as_u64);
-    Some(Usage {
-        input_tokens,
-        output_tokens,
-        cached_input_tokens,
-        reasoning_tokens,
-        ..Default::default()
-    })
+    Some(
+        Usage::new()
+            .input_tokens(input_tokens)
+            .output_tokens(output_tokens)
+            .cached_input_tokens(cached_input_tokens)
+            .reasoning_tokens(reasoning_tokens),
+    )
 }
 
 fn read_usage(payload: &Value, usage: &mut Option<Usage>) {
