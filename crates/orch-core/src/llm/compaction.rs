@@ -492,7 +492,8 @@ impl AgentHook for SessionHook {
 
     async fn on_model_turn_finished(&self, _ctx: &HookContext, event: ModelTurnFinished<'_>) -> ModelTurnAction {
         let mut state = self.shared.lock().await;
-        if let Some(through) = state.conversation.entries().next_back().map(|e| e.id) {
+        let through = state.conversation.entries().next_back().map(|e| e.id);
+        if let Some(through) = through {
             state.anchor = Some(Anchor {
                 usage: event.usage.clone(),
                 through,
