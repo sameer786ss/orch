@@ -90,6 +90,7 @@ class WorkspaceViewModel(
     private var fileRefreshJob: Job? = null
     private var artifactJob: Job? = null
     private var projectsJob: Job? = null
+    private var generalSelected: Boolean = false
 
     fun applyBootProjects(remote: List<CloudProjectDto>) {
         scope.launch { applyProjects(remote) }
@@ -142,8 +143,10 @@ class WorkspaceViewModel(
     private fun resolveActiveProject(
         list: List<CloudProjectDto>,
         preferredId: String?
-    ): CloudProjectDto? =
-        preferredId?.let { id -> list.firstOrNull { it.id == id } } ?: list.firstOrNull()
+    ): CloudProjectDto? {
+        if (generalSelected) return null
+        return preferredId?.let { id -> list.firstOrNull { it.id == id } } ?: list.firstOrNull()
+    }
 
     fun clearProjectError() {
         workspaceState.update { it.copy(projectError = null) }
@@ -161,6 +164,7 @@ class WorkspaceViewModel(
                     repoUrl = repoUrl?.trim()?.takeIf { it.isNotEmpty() }
                 )
             }.onSuccess { created ->
+                generalSelected = false
                 workspaceState.update { state ->
                     val withoutDup = state.projects.filterNot { it.id == created.id }
                     state.copy(
@@ -184,15 +188,27 @@ class WorkspaceViewModel(
     }
 
     fun selectProject(projectId: String?) {
-        val target = projectId?.let { id ->
-            workspaceState.value.projects.firstOrNull { it.id == id }
-        } ?: return
+        if (projectId == null) {
+            generalSelected = true
+            workspaceState.update { it.copy(activeProjectId = null) }
+            terminal.disconnect()
+            onProjectChangedForChat(null)
+            scope.launch { preferences.setActiveProjectId(null) }
+            refreshWorkspaceSessions("cloud://scratch")
+            return
+        }
+        val target = workspaceState.value.projects.firstOrNull { it.id == projectId } ?: return
+        generalSelected = false
         workspaceState.update { it.copy(activeProjectId = target.id) }
         activateProject(target)
         scope.launch { preferences.setActiveProjectId(target.id) }
+        refreshWorkspaceSessions(target.workspace)
+    }
+
+    private fun refreshWorkspaceSessions(workspace: String) {
         scope.launch {
             val page = runCatchingSuspend {
-                core.sessionsPage(workspace = target.workspace, limit = SessionsViewModel.SESSIONS_PAGE_SIZE, cursor = null)
+                core.sessionsPage(workspace = workspace, limit = SessionsViewModel.SESSIONS_PAGE_SIZE, cursor = null)
             }.getOrNull() ?: return@launch
             workspaceState.update { state ->
                 val existing = state.sessions.mapTo(HashSet()) { it.id }

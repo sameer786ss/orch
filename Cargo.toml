@@ -1,11 +1,8 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/protocol",
-    "crates/engine",
-    "crates/runtime-local",
-    "crates/runtime-cloud",
-    "crates/orchd",
+    "crates/orch-core",
+    "crates/orch-local",
     "crates/client-core",
     "services/cloud",
     "apps/desktop/src-tauri",
@@ -30,7 +27,6 @@ eventsource-stream = "0.2.3"
 futures            = "0.3"
 hex                = "0.4"
 http               = "1"
-lz4_flex           = "0.14"
 mime_guess         = "2"
 moka               = "0.12"
 parking_lot        = "0.13"
@@ -40,9 +36,13 @@ protox             = "0.10"
 reqwest            = { version = "0.13", default-features = false, features = ["json", "stream", "rustls"] }
 reqwest-middleware = "0.5"
 reqwest-retry      = "0.9"
+rig                = { version = "0.47.2", default-features = false, features = ["agent", "derive", "reqwest", "rustls", "reqwest-middleware-rustls", "rmcp"] }
+rig-core           = { version = "0.47.2", default-features = false }
+rig-memory         = { version = "0.47.2", default-features = false }
+rig-rmcp           = "0.47.2"
+rig-tools          = { version = "0.47.2", default-features = false }
+rmcp               = { version = "3", default-features = false, features = ["client", "transport-streamable-http-client-reqwest", "reqwest"] }
 rustls             = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-sea-query          = "1.0"
-sea-query-sqlx     = "0.8.1"
 serde              = { version = "1", features = ["derive"] }
 serde_json         = "1"
 sha2               = "0.10"
@@ -63,11 +63,8 @@ utoipa-axum        = "0.3"
 uuid               = { version = "1", features = ["v4"] }
 vt100              = "0.18"
 windows            = "0.62.2"
-orch-protocol      = { path = "crates/protocol" }
-orch-engine        = { path = "crates/engine" }
-orch-runtime-local = { path = "crates/runtime-local" }
-orch-runtime-cloud = { path = "crates/runtime-cloud" }
-orchd              = { path = "crates/orchd" }
+orch-core          = { path = "crates/orch-core" }
+orch-local         = { path = "crates/orch-local" }
 orch-client-core   = { path = "crates/client-core" }
 
 [profile.release]

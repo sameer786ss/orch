@@ -1,6 +1,5 @@
 package com.orch.app.ui.sheets
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -292,33 +291,13 @@ fun ModelSheet(
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    text = model.name,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                                model.badge?.takeIf { it.isNotBlank() }?.let { badge ->
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                                        shape = MaterialTheme.shapes.extraSmall,
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
-                                    ) {
-                                        Text(
-                                            text = badge,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                }
-                            }
+                            Text(
+                                text = model.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                             if (model.contextWindow > 0uL) {
                                 Text(
                                     text = "${formatContext(model.contextWindow.toLong())} context",

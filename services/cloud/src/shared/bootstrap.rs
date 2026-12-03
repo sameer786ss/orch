@@ -1,9 +1,9 @@
 use axum::extract::State;
 use axum::{Extension, Json};
-use orch_engine::config as harness_config;
-use orch_engine::media::RASTER_EXTENSIONS;
-use orch_engine::models::models_dto;
-use orch_protocol::models::{BootstrapResponse, ClientLimits, CloudProjectDto};
+use orch_core::config as harness_config;
+use orch_core::media::RASTER_EXTENSIONS;
+use orch_core::models::models_dto;
+use orch_core::wire::models::{BootstrapResponse, ClientLimits, CloudProjectDto};
 
 use crate::shared::auth::VerifiedUser;
 use crate::shared::error::ApiResult;

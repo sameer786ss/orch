@@ -9,10 +9,11 @@ use axum::{Extension, Router};
 use notify::RecursiveMode;
 use notify_debouncer_mini::{new_debouncer, DebounceEventResult, Debouncer};
 use orch_client_core::auth::PkceChallenge;
-use orch_engine::error::{AppError, AppResult};
-use orch_engine::util::now_secs;
-use orch_runtime_local::{GatewayLlmProvider, LocalBlobStore, SqliteMemory};
-use orchd::{LocalEnv, LocalOrchBackend, OrchBackend, OrchUser, TerminalSession};
+use orch_core::error::{AppError, AppResult};
+use orch_core::util::now_secs;
+use orch_local::{GatewayLlmProvider, LocalBlobStore, SqliteMemory};
+use orch_core::server::{OrchBackend, OrchUser, TerminalSession};
+use orch_local::{LocalEnv, LocalOrchBackend};
 use parking_lot::Mutex;
 use secrecy::{ExposeSecret, SecretString};
 use tauri::{Emitter, Manager};
@@ -22,7 +23,7 @@ use crate::auth;
 use crate::config;
 use crate::dictation::DictationHandle;
 
-pub use orch_runtime_local::TokenHandle;
+pub use orch_local::TokenHandle;
 
 pub fn require_token_handle(token: &TokenHandle) -> AppResult<SecretString> {
     token
@@ -85,9 +86,15 @@ impl AppState {
         let blobs = LocalBlobStore::new(blobs_dir);
         let llm = GatewayLlmProvider::new(gateway_url.clone(), token.clone());
         let local_shutdown = CancellationToken::new();
-        let local_backend = LocalEnv::new_service(memory, blobs, llm, local_shutdown.clone());
+        let local_backend = LocalEnv::new_service(
+            memory,
+            blobs,
+            llm,
+            raw_scratch_dir,
+            local_shutdown.clone(),
+        );
         let backend_dyn: Arc<dyn OrchBackend> = local_backend.clone();
-        let local_routes = orchd::local_routes(backend_dyn)
+        let local_routes = orch_core::server::local_routes(backend_dyn)
             .layer(Extension(OrchUser {
                 id: "local".to_string(),
             }));

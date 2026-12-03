@@ -4,7 +4,7 @@ use axum::http::HeaderMap;
 use axum::{Extension, Json};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
-use orch_protocol::models::{
+use orch_core::wire::models::{
     AuthExchangeRequest, AuthExchangeResponse, AuthHandoffRequest, AuthHandoffResponse,
     AuthRefreshRequest, AuthRefreshResponse, AuthUserDto,
 };

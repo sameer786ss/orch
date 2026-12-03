@@ -5,14 +5,12 @@ use std::time::Duration;
 use bytes::Bytes;
 use http::header::{HeaderName, HeaderValue};
 use http::Method;
-use orch_engine::error::AppError;
-use orch_protocol::events::{SessionStreamEvent, UserEvent};
-use orchd::{OrchBackend, OrchUser};
+use orch_core::error::AppError;
+use orch_core::server::{OrchBackend, OrchUser};
 use secrecy::ExposeSecret;
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeBody, Request, Response};
 use tauri::{AppHandle, State};
-use tokio::sync::broadcast::error::RecvError;
 use tokio_util::sync::CancellationToken;
 use tower::ServiceExt;
 
@@ -154,11 +152,7 @@ pub async fn orch_fetch(
     };
 
     let _ = state.ensure_fresh_token().await;
-    let local_path = if path.starts_with("/cloud/") || path == "/cloud" {
-        path
-    } else {
-        format!("/cloud{path}")
-    };
+    let local_path = normalize_local_path(&path);
     let mut builder = axum::http::Request::builder()
         .method(method)
         .uri(&local_path);
@@ -196,22 +190,12 @@ pub async fn orch_fetch(
     pack_fetch_response(status, resp_headers, &out_bytes)
 }
 
-fn parse_local_session_stream_path(path: &str) -> Option<(String, i64)> {
-    let (route_path, query_str) = path.split_once('?').unwrap_or((path, ""));
-    let stripped = route_path
-        .strip_prefix("/cloud/sessions/")
-        .or_else(|| route_path.strip_prefix("/sessions/"))?;
-    let session_id = stripped.strip_suffix("/stream")?.trim().to_string();
-    if session_id.is_empty() {
-        return None;
+fn normalize_local_path(path: &str) -> String {
+    if path.starts_with("/cloud/") || path == "/cloud" {
+        path.to_string()
+    } else {
+        format!("/cloud{path}")
     }
-    let query_seq = query_str
-        .split('&')
-        .filter_map(|pair| pair.split_once('='))
-        .find(|(k, _)| *k == "afterSeq" || *k == "after_seq")
-        .and_then(|(_, v)| v.parse::<i64>().ok())
-        .unwrap_or(0);
-    Some((session_id, query_seq.max(0)))
 }
 
 fn emit_stream_event(
@@ -242,6 +226,36 @@ fn emit_stream_closed(channel: &Channel<serde_json::Value>) {
     let _ = channel.send(serde_json::json!({ "kind": "closed" }));
 }
 
+fn dispatch_sse_block(
+    on_event: &Channel<serde_json::Value>,
+    event_name: &mut String,
+    event_id: &mut String,
+    data_lines: &mut Vec<String>,
+) -> bool {
+    if data_lines.is_empty() {
+        *event_name = String::from("message");
+        event_id.clear();
+        return false;
+    }
+    let raw = data_lines.join("\n");
+    let trimmed = raw.trim();
+    let name = std::mem::replace(event_name, String::from("message"));
+    let id = std::mem::take(event_id);
+    data_lines.clear();
+    if trimmed.is_empty() || name == "heartbeat" {
+        return false;
+    }
+    let Ok(data) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+        return false;
+    };
+    if data.get("type").and_then(|v| v.as_str()) == Some("heartbeat") {
+        return false;
+    }
+    let is_done = name == "done" || data.get("type").and_then(|v| v.as_str()) == Some("done");
+    let sent = emit_stream_event(on_event, &name, (!id.is_empty()).then_some(id), data);
+    !sent || is_done
+}
+
 #[tauri::command]
 pub async fn orch_stream(
     state: State<'_, AppState>,
@@ -254,111 +268,117 @@ pub async fn orch_stream(
     if target != "local" {
         return Err("Cloud SSE streams must use direct fetch in the UI".to_string());
     }
+    if !path.starts_with('/') {
+        return Err("stream path must begin with '/'".to_string());
+    }
     let cancel = CancellationToken::new();
     if let Some(prev) = state.active_streams.lock().insert(stream_key.clone(), cancel.clone()) {
         prev.cancel();
     }
 
-    let is_user_events = path == "/cloud/events" || path == "/events";
-    if is_user_events {
-        let hub = state.local_backend.user_events().clone();
-        let mut rx = hub.subscribe("local");
-        tauri::async_runtime::spawn(async move {
-            loop {
-                tokio::select! {
-                    biased;
-                    _ = cancel.cancelled() => break,
-                    msg = rx.recv() => match msg {
-                        Ok(event) => {
-                            if matches!(event, UserEvent::Heartbeat) {
-                                continue;
+    let router = state.local_router.clone();
+    let local_path = normalize_local_path(&path);
+    let initial_seq = after_seq.unwrap_or(0).max(0);
+    tauri::async_runtime::spawn(async move {
+        let mut builder = axum::http::Request::builder()
+            .method(Method::GET)
+            .uri(&local_path)
+            .header(http::header::ACCEPT, "text/event-stream");
+        if initial_seq > 0 {
+            builder = builder.header("last-event-id", initial_seq.to_string());
+        }
+        let Ok(axum_req) = builder.body(axum::body::Body::empty()) else {
+            emit_stream_error(&on_event, "Failed to build local stream request".to_string(), true);
+            emit_stream_closed(&on_event);
+            return;
+        };
+        let resp = match router.oneshot(axum_req).await {
+            Ok(r) => r,
+            Err(err) => {
+                emit_stream_error(&on_event, format!("Local stream error: {err}"), true);
+                emit_stream_closed(&on_event);
+                return;
+            }
+        };
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let body = axum::body::to_bytes(resp.into_body(), 64 * 1024)
+                .await
+                .unwrap_or_default();
+            let text = String::from_utf8_lossy(&body);
+            let msg = serde_json::from_slice::<serde_json::Value>(&body)
+                .ok()
+                .and_then(|v| v.get("error").and_then(|e| e.as_str()).map(str::to_string))
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| {
+                    if text.trim().is_empty() {
+                        format!("HTTP {status}")
+                    } else {
+                        text.trim().to_string()
+                    }
+                });
+            emit_stream_error(&on_event, msg, true);
+            emit_stream_closed(&on_event);
+            return;
+        }
+
+        let mut stream = resp.into_body().into_data_stream();
+        let mut pending = Vec::<u8>::new();
+        let mut buffer = String::new();
+        let mut event_name = String::from("message");
+        let mut event_id = String::new();
+        let mut data_lines: Vec<String> = Vec::new();
+        let mut done = false;
+
+        while !done {
+            tokio::select! {
+                biased;
+                _ = cancel.cancelled() => break,
+                chunk = futures::StreamExt::next(&mut stream) => match chunk {
+                    Some(Ok(bytes)) => {
+                        let text = push_utf8_chunk(&mut pending, &bytes);
+                        buffer.push_str(&text);
+                        while let Some(pos) = buffer.find('\n') {
+                            let mut line = buffer[..pos].to_string();
+                            buffer.drain(..=pos);
+                            if line.ends_with('\r') {
+                                line.pop();
                             }
-                            let seq = event.seq().map(|s| s.to_string());
-                            let name = event.event_name();
-                            if let Ok(data) = serde_json::to_value(&event) {
-                                if !emit_stream_event(&on_event, name, seq, data) {
+                            if line.is_empty() {
+                                if dispatch_sse_block(
+                                    &on_event,
+                                    &mut event_name,
+                                    &mut event_id,
+                                    &mut data_lines,
+                                ) {
+                                    done = true;
                                     break;
                                 }
+                            } else if line.starts_with(':') {
+                                continue;
+                            } else if let Some(rest) = line.strip_prefix("event:") {
+                                event_name = rest.trim().to_string();
+                            } else if let Some(rest) = line.strip_prefix("id:") {
+                                event_id = rest.trim().to_string();
+                            } else if let Some(rest) = line.strip_prefix("data:") {
+                                data_lines.push(rest.trim_start().to_string());
                             }
                         }
-                        Err(RecvError::Lagged(_)) => {
-                            let resync = UserEvent::ResyncRequired {
-                                seq: hub.next_seq(),
-                                reason: "event stream lagged".to_string(),
-                            };
-                            if let Ok(data) = serde_json::to_value(&resync) {
-                                let _ = emit_stream_event(
-                                    &on_event,
-                                    resync.event_name(),
-                                    resync.seq().map(|s| s.to_string()),
-                                    data,
-                                );
-                            }
-                        }
-                        Err(RecvError::Closed) => break,
                     }
-                }
-            }
-            hub.cleanup_if_empty("local");
-            emit_stream_closed(&on_event);
-        });
-        return Ok(());
-    }
-
-    let Some((session_id, query_seq)) = parse_local_session_stream_path(&path) else {
-        return Err(format!("Unsupported local stream path: {path}"));
-    };
-    let initial_cursor = after_seq.unwrap_or(query_seq).max(0);
-    let backend = state.local_backend.clone();
-    tauri::async_runtime::spawn(async move {
-        let mut cursor = initial_cursor;
-        loop {
-            if cancel.is_cancelled() {
-                break;
-            }
-            let mut rx = match backend.stream_session(&local_user(), &session_id, cursor).await {
-                Ok(rx) => rx,
-                Err(err) => {
-                    emit_stream_error(&on_event, err.to_string(), true);
-                    break;
-                }
-            };
-            let mut terminal_done = false;
-            loop {
-                tokio::select! {
-                    biased;
-                    _ = cancel.cancelled() => {
-                        terminal_done = true;
+                    Some(Err(err)) => {
+                        emit_stream_error(&on_event, format!("Local stream read error: {err}"), false);
                         break;
                     }
-                    item = rx.recv() => match item {
-                        Some(ev) => {
-                            if matches!(ev, SessionStreamEvent::Heartbeat) {
-                                continue;
-                            }
-                            if let Some(seq) = ev.seq() {
-                                cursor = cursor.max(seq);
-                            }
-                            let is_done = matches!(ev, SessionStreamEvent::Done { .. });
-                            let name = ev.event_name();
-                            let id = ev.seq().map(|s| s.to_string());
-                            if let Ok(data) = serde_json::to_value(&ev) {
-                                if !emit_stream_event(&on_event, name, id, data) {
-                                    terminal_done = true;
-                                    break;
-                                }
-                            }
-                            if is_done {
-                                terminal_done = true;
-                                break;
-                            }
-                        }
-                        None => break,
+                    None => {
+                        let _ = dispatch_sse_block(
+                            &on_event,
+                            &mut event_name,
+                            &mut event_id,
+                            &mut data_lines,
+                        );
+                        break;
                     }
                 }
-            }
-            if terminal_done {
-                break;
             }
         }
         emit_stream_closed(&on_event);

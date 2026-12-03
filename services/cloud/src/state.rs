@@ -1,28 +1,26 @@
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use dashmap::DashMap;
-use jsonwebtoken::DecodingKey;
 use moka::future::Cache;
-use orch_engine::connectors::{
-    new_accounts_cache, new_catalog_cache, ConnectorAccountsCache, ConnectorCatalogCache,
+use crate::gateway::composio::{
+    new_accounts_cache, new_catalog_cache, new_mcp_session_cache, ComposioMcpSessionCache,
+    ConnectorAccountsCache, ConnectorCatalogCache,
 };
-use orch_engine::turn::TurnSupervisor;
-use orch_runtime_cloud::{
+use orch_core::turn::TurnSupervisor;
+use crate::runtime::{
     spawn_deletion_sweeper, CloudBlobStore, Database, R2Storage, SandboxManager,
 };
-use orchd::UserEventHub;
+use orch_core::server::UserEventHub;
 use reqwest_middleware::{ClientBuilder, ClientWithMiddleware};
 use reqwest_retry::{policies::ExponentialBackoff, RetryTransientMiddleware};
-use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
 use crate::gateway::auth_handoff::PendingAuthHandoff;
 use crate::gateway::openai::VertexTokenProvider;
 use crate::gateway::utility::UtilityKeyPool;
-use crate::shared::auth::CachedUser;
+use crate::shared::auth::{new_firebase_config, FirebaseConfig};
 use crate::shared::budget::BudgetStatus;
 use crate::shared::config::{self, Config};
 
@@ -37,14 +35,13 @@ pub struct ServerState {
     pub db: Database,
     pub storage: R2Storage,
     pub blobs: CloudBlobStore,
-    pub auth_cache: Cache<[u8; 32], CachedUser>,
-    pub auth_key_cache: Cache<(), Arc<HashMap<String, Arc<DecodingKey>>>>,
-    pub auth_key_refresh_lock: Arc<Mutex<()>>,
+    pub firebase: FirebaseConfig,
     pub auth_handoffs: Cache<String, PendingAuthHandoff>,
     pub budget_cache: Cache<String, BudgetStatus>,
     pub budget_epoch: Arc<DashMap<String, u64>>,
     pub connector_catalog_cache: ConnectorCatalogCache,
     pub connector_accounts_cache: ConnectorAccountsCache,
+    pub composio_mcp_sessions: ComposioMcpSessionCache,
     pub vertex_tokens: VertexTokenProvider,
     pub utility_keys: UtilityKeyPool,
     pub sandbox_manager: SandboxManager,
@@ -82,10 +79,12 @@ impl ServerState {
         let shutdown = CancellationToken::new();
         spawn_deletion_sweeper(db.clone(), storage.clone(), shutdown.clone());
 
+        let firebase = new_firebase_config(&config.project_id);
         let vertex_tokens = VertexTokenProvider::new(&config.vertex, http.clone());
         let utility_keys = UtilityKeyPool::new(&config.utility);
         let connector_catalog_cache = new_catalog_cache();
         let connector_accounts_cache = new_accounts_cache();
+        let composio_mcp_sessions = new_mcp_session_cache();
         let sandbox_manager = SandboxManager::new(
             config.e2b.clone(),
             http.clone(),
@@ -102,26 +101,19 @@ impl ServerState {
             db,
             storage,
             blobs,
-            auth_cache: Cache::builder()
-                .time_to_live(Duration::from_secs(config::AUTH_CACHE_TTL_SECS))
-                .max_capacity(config::AUTH_CACHE_CAPACITY)
-                .build(),
-            auth_key_cache: Cache::builder()
-                .time_to_live(Duration::from_secs(3600))
-                .max_capacity(1)
-                .build(),
-            auth_key_refresh_lock: Arc::new(Mutex::new(())),
+            firebase,
             auth_handoffs: Cache::builder()
                 .time_to_live(Duration::from_secs(120))
                 .max_capacity(2048)
                 .build(),
             budget_cache: Cache::builder()
                 .time_to_live(Duration::from_secs(config::BUDGET_CACHE_TTL_SECS))
-                .max_capacity(config::AUTH_CACHE_CAPACITY)
+                .max_capacity(config::BUDGET_CACHE_CAPACITY)
                 .build(),
             budget_epoch: Arc::new(DashMap::new()),
             connector_catalog_cache,
             connector_accounts_cache,
+            composio_mcp_sessions,
             vertex_tokens,
             utility_keys,
             sandbox_manager,

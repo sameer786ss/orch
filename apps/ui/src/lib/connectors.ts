@@ -52,7 +52,11 @@ export const useConnectorsStore = create<ConnectorsState & ConnectorsActions>()(
         connected: connectedToolkits.has(c.id.toLowerCase()),
         toolCount: c.toolCount ?? 0,
       }));
-      set({ connectors, loaded: true, loadFailed: false });
+      set({
+        connectors,
+        loaded: true,
+        loadFailed: false,
+      });
     } catch (e) {
       if (seq !== refreshSeq) return;
       set({ loaded: true, loadFailed: true, error: errorMessage(e) });

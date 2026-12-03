@@ -115,9 +115,9 @@ impl From<String> for ApiError {
     }
 }
 
-impl From<orch_engine::error::AppError> for ApiError {
-    fn from(err: orch_engine::error::AppError) -> Self {
-        use orch_engine::error::AppError;
+impl From<orch_core::error::AppError> for ApiError {
+    fn from(err: orch_core::error::AppError) -> Self {
+        use orch_core::error::AppError;
         match err {
             AppError::Unauthorized | AppError::NoToken | AppError::AuthExpired => {
                 Self::unauthorized()

@@ -1,0 +1,77 @@
+[package]
+name = "orch-core"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+openapi = ["dep:utoipa"]
+runtime = [
+    "openapi",
+    "dep:async-trait",
+    "dep:axum",
+    "dep:base64",
+    "dep:bytes",
+    "dep:dashmap",
+    "dep:futures",
+    "dep:hex",
+    "dep:http",
+    "dep:mime_guess",
+    "dep:moka",
+    "dep:nucleo-matcher",
+    "dep:reqwest",
+    "dep:reqwest-middleware",
+    "dep:reqwest-retry",
+    "dep:rig",
+    "dep:rig-core",
+    "dep:rig-memory",
+    "dep:rig-rmcp",
+    "dep:rig-tools",
+    "dep:rmcp",
+    "dep:sha2",
+    "dep:thiserror",
+    "dep:tokio",
+    "dep:tokio-stream",
+    "dep:tokio-util",
+    "dep:tracing",
+    "dep:utoipa-axum",
+    "dep:uuid",
+]
+
+[dependencies]
+serde              = { workspace = true }
+serde_json         = { workspace = true }
+utoipa             = { workspace = true, optional = true }
+
+async-trait        = { workspace = true, optional = true }
+axum               = { version = "0.8", features = ["json", "macros", "ws"], optional = true }
+base64             = { workspace = true, optional = true }
+bytes              = { workspace = true, optional = true }
+dashmap            = { workspace = true, optional = true }
+futures            = { workspace = true, optional = true }
+hex                = { workspace = true, optional = true }
+http               = { workspace = true, optional = true }
+mime_guess         = { workspace = true, optional = true }
+moka               = { workspace = true, features = ["future"], optional = true }
+nucleo-matcher     = { version = "0.3", optional = true }
+reqwest            = { workspace = true, optional = true }
+reqwest-middleware = { version = "0.5.2", features = ["json"], optional = true }
+reqwest-retry      = { version = "0.9.1", optional = true }
+rig                = { workspace = true, optional = true }
+rig-core           = { workspace = true, optional = true }
+rig-memory         = { workspace = true, optional = true }
+rig-rmcp           = { workspace = true, optional = true }
+rig-tools          = { workspace = true, optional = true }
+rmcp               = { workspace = true, optional = true }
+sha2               = { workspace = true, optional = true }
+thiserror          = { workspace = true, optional = true }
+tokio              = { workspace = true, features = ["net", "rt", "sync", "time"], optional = true }
+tokio-stream       = { workspace = true, features = ["sync"], optional = true }
+tokio-util         = { workspace = true, features = ["io"], optional = true }
+tracing            = { workspace = true, optional = true }
+utoipa-axum        = { workspace = true, optional = true }
+uuid               = { workspace = true, optional = true }

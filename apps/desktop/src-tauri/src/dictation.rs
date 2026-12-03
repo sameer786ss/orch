@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use orch_client_core::dictation::DictationManager;
-use orch_engine::error::{AppError, AppResult};
+use orch_core::error::{AppError, AppResult};
 use ringbuf::traits::{Consumer, Observer, Producer, Split};
 use ringbuf::HeapRb;
 use rubato::{Resampler, SincFixedIn, SincInterpolationParameters, SincInterpolationType, WindowFunction};

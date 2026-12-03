@@ -306,15 +306,17 @@ export function openSseStream(opts: SseStreamOptions): () => void {
           eventId = "";
           dataLines = [];
           if (!raw || name === "heartbeat") return;
-          const parsedId = Number.parseInt(id, 10);
-          if (!Number.isNaN(parsedId)) cursor = Math.max(cursor, parsedId);
           try {
             const data = JSON.parse(raw) as Record<string, unknown>;
             if (data.type === "heartbeat") return;
-            if (typeof data.seq === "number") cursor = Math.max(cursor, data.seq);
             opts.onEvent(name, data, id || null);
+            const parsedId = Number.parseInt(id, 10);
+            if (!Number.isNaN(parsedId)) cursor = Math.max(cursor, parsedId);
+            if (typeof data.seq === "number") cursor = Math.max(cursor, data.seq);
+            if (typeof data.lastSeq === "number") cursor = Math.max(cursor, data.lastSeq);
             if (data.type === "done") finished = true;
-          } catch {
+          } catch (err) {
+            opts.onError?.(err instanceof Error ? err.message : "Failed to decode stream event", false);
           }
         };
 

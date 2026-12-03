@@ -1,8 +1,9 @@
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use futures::{SinkExt, StreamExt};
-use orch_protocol::events::DictationEvent;
-use orch_protocol::models::TranscribeTicketResponse;
+use orch_core::wire::events::DictationEvent;
+use orch_core::wire::models::TranscribeTicketResponse;
 use parking_lot::Mutex;
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
@@ -10,15 +11,21 @@ use url::Url;
 
 use crate::error::{ClientError, ClientResult};
 
-enum DictationCmd {
-    Pcm(Vec<u8>),
+enum DictationControl {
     Stop,
     Cancel,
 }
 
+struct ActiveDictation {
+    gen: u64,
+    pcm_tx: mpsc::Sender<Vec<u8>>,
+    ctrl_tx: mpsc::UnboundedSender<DictationControl>,
+}
+
 #[derive(Default)]
 pub struct DictationManager {
-    active: Arc<Mutex<Option<mpsc::Sender<DictationCmd>>>>,
+    next_gen: AtomicU64,
+    active: Arc<Mutex<Option<ActiveDictation>>>,
 }
 
 impl DictationManager {
@@ -38,6 +45,7 @@ impl DictationManager {
         F: Fn(DictationEvent) + Send + Sync + 'static,
     {
         self.cancel();
+        let my_gen = self.next_gen.fetch_add(1, Ordering::AcqRel) + 1;
         let base = gateway_base_url.trim_end_matches('/');
         let ticket_resp = http
             .post(format!("{base}/transcribe/ticket"))
@@ -48,7 +56,18 @@ impl DictationManager {
         if !ticket_resp.status().is_success() {
             let status = ticket_resp.status().as_u16();
             let body = ticket_resp.text().await.unwrap_or_default();
-            return Err(ClientError::http(status, None, body));
+            let parsed = serde_json::from_str::<serde_json::Value>(&body).ok();
+            let code = parsed
+                .as_ref()
+                .and_then(|v| v.get("code").and_then(serde_json::Value::as_str))
+                .map(str::to_string);
+            let message = parsed
+                .as_ref()
+                .and_then(|v| v.get("error").and_then(serde_json::Value::as_str))
+                .map(str::to_string)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(body);
+            return Err(ClientError::http(status, code, message));
         }
         let ticket = ticket_resp
             .json::<TranscribeTicketResponse>()
@@ -69,12 +88,28 @@ impl DictationManager {
             .append_pair("ticket", &ticket)
             .append_pair("lang", lang);
 
-        let (ws_stream, _) = tokio_tungstenite::connect_async(ws_url.as_str())
+        let (mut ws_stream, _) = tokio_tungstenite::connect_async(ws_url.as_str())
             .await
             .map_err(|e| ClientError::network(format!("dictation websocket failed: {e}")))?;
 
-        let (tx, mut rx) = mpsc::channel::<DictationCmd>(128);
-        *self.active.lock() = Some(tx);
+        let (pcm_tx, mut pcm_rx) = mpsc::channel::<Vec<u8>>(128);
+        let (ctrl_tx, mut ctrl_rx) = mpsc::unbounded_channel::<DictationControl>();
+        {
+            let mut slot = self.active.lock();
+            if self.next_gen.load(Ordering::Acquire) != my_gen {
+                drop(slot);
+                let _ = ws_stream.close(None).await;
+                return Err(ClientError::other("Dictation session cancelled"));
+            }
+            if let Some(prev) = slot.take() {
+                let _ = prev.ctrl_tx.send(DictationControl::Cancel);
+            }
+            *slot = Some(ActiveDictation {
+                gen: my_gen,
+                pcm_tx,
+                ctrl_tx,
+            });
+        }
 
         let active = self.active.clone();
         tokio::spawn(async move {
@@ -87,22 +122,26 @@ impl DictationManager {
             loop {
                 tokio::select! {
                     biased;
-                    cmd = rx.recv(), if !stopping => match cmd {
-                        Some(DictationCmd::Pcm(bytes)) => {
-                            if !bytes.is_empty() && write.send(Message::Binary(bytes.into())).await.is_err() {
-                                break;
-                            }
-                        }
-                        Some(DictationCmd::Stop) => {
+                    ctrl = ctrl_rx.recv() => match ctrl {
+                        Some(DictationControl::Stop) if !stopping => {
                             stopping = true;
                             flush_timer.as_mut().reset(tokio::time::Instant::now() + std::time::Duration::from_secs(3));
                             let _ = write.send(Message::Text(r#"{"type":"stop"}"#.into())).await;
                         }
-                        Some(DictationCmd::Cancel) | None => {
+                        Some(DictationControl::Stop) => {}
+                        Some(DictationControl::Cancel) | None => {
                             ended = true;
                             let _ = write.close().await;
                             break;
                         }
+                    },
+                    pcm = pcm_rx.recv(), if !stopping => match pcm {
+                        Some(bytes) => {
+                            if !bytes.is_empty() && write.send(Message::Binary(bytes.into())).await.is_err() {
+                                break;
+                            }
+                        }
+                        None => break,
                     },
                     _ = &mut flush_timer, if stopping => {
                         break;
@@ -134,26 +173,30 @@ impl DictationManager {
             if !ended {
                 on_event(DictationEvent::Stopped);
             }
-            let _ = active.lock().take();
+            let mut slot = active.lock();
+            if slot.as_ref().is_some_and(|a| a.gen == my_gen) {
+                slot.take();
+            }
         });
         Ok(())
     }
 
     pub fn push_pcm(&self, pcm16: Vec<u8>) {
-        if let Some(tx) = self.active.lock().as_ref() {
-            let _ = tx.try_send(DictationCmd::Pcm(pcm16));
+        if let Some(a) = self.active.lock().as_ref() {
+            let _ = a.pcm_tx.try_send(pcm16);
         }
     }
 
     pub fn stop(&self) {
-        if let Some(tx) = self.active.lock().as_ref() {
-            let _ = tx.try_send(DictationCmd::Stop);
+        if let Some(a) = self.active.lock().as_ref() {
+            let _ = a.ctrl_tx.send(DictationControl::Stop);
         }
     }
 
     pub fn cancel(&self) {
-        if let Some(tx) = self.active.lock().take() {
-            let _ = tx.try_send(DictationCmd::Cancel);
+        self.next_gen.fetch_add(1, Ordering::AcqRel);
+        if let Some(a) = self.active.lock().take() {
+            let _ = a.ctrl_tx.send(DictationControl::Cancel);
         }
     }
 }

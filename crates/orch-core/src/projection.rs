@@ -1,0 +1,409 @@
+use std::collections::HashMap;
+
+use crate::wire::events::{SessionRecordPage, ToolStatus};
+use crate::wire::views::{AttachmentView, ChatMessageView, MessageItemView, MessageRole};
+use rig::completion::Message;
+use rig::conversation::{
+    is_attachment_text, Aside, Author, Conversation, EntryRef, Halt, MessageId, TurnEnd,
+    TurnRecord,
+};
+use rig::message::{AssistantContent, CallId, ToolResult, ToolResultContent, UserContent};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::config;
+use crate::tools::tool_display_info;
+use crate::util::clip_middle;
+
+fn render_tool_result<'a>(content: impl IntoIterator<Item = &'a ToolResultContent>) -> String {
+    content
+        .into_iter()
+        .filter_map(|part| match part {
+            ToolResultContent::Text(t) => Some(t.text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+pub fn project_tool_output<'a>(
+    name: &str,
+    content: impl IntoIterator<Item = &'a ToolResultContent>,
+) -> Option<String> {
+    if name != "shell" {
+        return None;
+    }
+    Some(clip_middle(
+        &render_tool_result(content),
+        config::MAX_VIEW_TOOL_OUTPUT_CHARS,
+    ))
+}
+
+pub const ORCH_ATTACHMENTS_ASIDE: &str = "orch.attachments";
+pub const ORCH_COMPACTION_ASIDE: &str = "orch.compaction";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CompactionMetaAside {
+    pub id: String,
+    pub original_message_count: u64,
+    pub ts: i64,
+    pub context_tokens: u64,
+}
+
+pub fn entry_seq(id: MessageId) -> i64 {
+    (id.get() + 1) as i64
+}
+
+pub fn last_seq_of(conv: &Conversation) -> i64 {
+    conv.entries().next_back().map(|e| entry_seq(e.id)).unwrap_or(0)
+}
+
+pub fn set_attachments_aside(conv: &mut Conversation, after: MessageId, attachments: &[AttachmentView]) {
+    if attachments.is_empty() {
+        return;
+    }
+    let val = serde_json::to_value(attachments).unwrap_or_default();
+    conv.add_aside(Aside::new(ORCH_ATTACHMENTS_ASIDE, Author::rig(), val).after(Some(after)));
+}
+
+pub fn set_compaction_aside(conv: &mut Conversation, after: MessageId, meta: &CompactionMetaAside) {
+    let val = serde_json::to_value(meta).unwrap_or_default();
+    conv.add_aside(Aside::new(ORCH_COMPACTION_ASIDE, Author::rig(), val).after(Some(after)));
+}
+
+fn is_tool_result_only_user(msg: &Message) -> bool {
+    matches!(
+        msg,
+        Message::User { content }
+            if !content.is_empty() && content.iter().all(|c| matches!(c, UserContent::ToolResult(_)))
+    )
+}
+
+fn collect_tool_results(conv: &Conversation) -> HashMap<CallId, &ToolResult> {
+    let mut map = HashMap::new();
+    for entry in conv.entries() {
+        if let Message::User { content } = entry.message {
+            for part in content {
+                if let UserContent::ToolResult(tr) = part {
+                    map.insert(tr.call.clone(), tr);
+                }
+            }
+        }
+    }
+    map
+}
+
+fn index_asides(conv: &Conversation) -> (
+    HashMap<MessageId, Vec<AttachmentView>>,
+    HashMap<MessageId, CompactionMetaAside>,
+) {
+    let mut attachments = HashMap::new();
+    let mut compactions = HashMap::new();
+    for (_, aside) in conv.asides() {
+        let Some(after) = aside.after else { continue };
+        if let Some(a) = aside.read::<Vec<AttachmentView>>(ORCH_ATTACHMENTS_ASIDE) {
+            attachments.insert(after, a);
+        } else if let Some(c) = aside.read::<CompactionMetaAside>(ORCH_COMPACTION_ASIDE) {
+            compactions.insert(after, c);
+        }
+    }
+    (attachments, compactions)
+}
+
+fn extract_user_text(msg: &Message) -> String {
+    let Message::User { content } = msg else { return String::new() };
+    content
+        .iter()
+        .filter_map(|p| match p {
+            UserContent::Text(t) if !is_attachment_text(&t.text) => Some(t.text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn finish_assistant(current: &mut Option<(i64, i64, ChatMessageView)>, out: &mut Vec<(i64, i64, ChatMessageView)>) {
+    let Some((first, last, mut msg)) = current.take() else { return };
+    if !msg.items.is_empty() || msg.error.is_some() || msg.notice.is_some() {
+        for item in &mut msg.items {
+            match item {
+                MessageItemView::Text { active, .. }
+                | MessageItemView::Reasoning { active, .. }
+                | MessageItemView::Work { active, .. } => *active = false,
+                MessageItemView::ToolCall { status, .. } if *status == ToolStatus::Running => {
+                    *status = ToolStatus::Done;
+                }
+                _ => {}
+            }
+        }
+        out.push((first, last, msg));
+    }
+}
+
+fn ensure_assistant<'a>(
+    current: &'a mut Option<(i64, i64, ChatMessageView)>,
+    entry: &EntryRef<'_>,
+) -> &'a mut (i64, i64, ChatMessageView) {
+    let seq = entry_seq(entry.id);
+    current.get_or_insert_with(|| {
+        (
+            seq,
+            seq,
+            ChatMessageView {
+                id: format!("m{}", entry.id.get()),
+                role: MessageRole::Assistant,
+                text: None,
+                items: Vec::new(),
+                attachments: Vec::new(),
+                streaming: false,
+                error: None,
+                notice: None,
+            },
+        )
+    })
+}
+
+fn turn_outcomes_by_start(conv: &Conversation) -> HashMap<MessageId, TurnEnd> {
+    let mut map = HashMap::new();
+    for (_, TurnRecord { start, end: Some(end), .. }) in conv.turns() {
+        map.insert(start, end);
+    }
+    map
+}
+
+fn apply_turn_end(
+    end: Option<TurnEnd>,
+    turn_id: MessageId,
+    turn_seq: i64,
+    current: &mut Option<(i64, i64, ChatMessageView)>,
+    out: &mut Vec<(i64, i64, ChatMessageView)>,
+) {
+    match end {
+        Some(TurnEnd::Failed { why }) => {
+            if let Some((_, _, msg)) = current.as_mut() {
+                msg.error = Some(why);
+            } else {
+                out.push((
+                    turn_seq,
+                    turn_seq,
+                    ChatMessageView {
+                        id: format!("m{}-err", turn_id.get()),
+                        role: MessageRole::Assistant,
+                        text: None,
+                        items: Vec::new(),
+                        attachments: Vec::new(),
+                        streaming: false,
+                        error: Some(why),
+                        notice: None,
+                    },
+                ));
+            }
+        }
+        Some(TurnEnd::Stopped { .. }) => {
+            if let Some((_, _, msg)) = current.as_mut() {
+                msg.items.push(MessageItemView::Work {
+                    id: format!("{}-stopped", msg.id),
+                    active: false,
+                    duration_seconds: None,
+                    stopped: true,
+                });
+            } else {
+                out.push((
+                    turn_seq,
+                    turn_seq,
+                    ChatMessageView {
+                        id: format!("m{}-stop", turn_id.get()),
+                        role: MessageRole::Assistant,
+                        text: None,
+                        items: vec![MessageItemView::Work {
+                            id: format!("m{}-stopped", turn_id.get()),
+                            active: false,
+                            duration_seconds: None,
+                            stopped: true,
+                        }],
+                        attachments: Vec::new(),
+                        streaming: false,
+                        error: None,
+                        notice: None,
+                    },
+                ));
+            }
+        }
+        _ => {}
+    }
+}
+
+pub fn project_conversation(conv: &Conversation) -> Vec<(i64, i64, ChatMessageView)> {
+    let summary_author = rig_memory::summary_author();
+    let tool_results = collect_tool_results(conv);
+    let (attachment_metas, compaction_metas) = index_asides(conv);
+    let turn_ends = turn_outcomes_by_start(conv);
+
+    let mut out = Vec::new();
+    let mut current: Option<(i64, i64, ChatMessageView)> = None;
+    let mut active_turn: Option<(MessageId, i64)> = None;
+
+    for entry in conv.entries() {
+        let seq = entry_seq(entry.id);
+        if entry.author == Some(&summary_author) {
+            let slot = ensure_assistant(&mut current, &entry);
+            slot.1 = seq;
+            let meta = compaction_metas.get(&entry.id);
+            slot.2.items.push(MessageItemView::Compacted {
+                id: meta.map(|m| m.id.clone()).unwrap_or_else(|| format!("cmp-{}", entry.id.get())),
+                original_message_count: meta.map_or(0, |m| m.original_message_count),
+                ts: meta.map_or(entry.made as i64, |m| m.ts),
+            });
+            continue;
+        }
+        if entry.is_stop_marker() {
+            continue;
+        }
+        match entry.message {
+            Message::System { .. } => {}
+            Message::User { .. } if is_tool_result_only_user(entry.message) => {
+                if let Some(slot) = current.as_mut() {
+                    slot.1 = seq;
+                }
+            }
+            Message::User { .. } => {
+                if let Some((prev_id, prev_seq)) = active_turn.take() {
+                    apply_turn_end(turn_ends.get(&prev_id).cloned(), prev_id, prev_seq, &mut current, &mut out);
+                }
+                finish_assistant(&mut current, &mut out);
+                let text = extract_user_text(entry.message);
+                let attachments = attachment_metas.get(&entry.id).cloned().unwrap_or_default();
+                out.push((
+                    seq,
+                    seq,
+                    ChatMessageView {
+                        id: format!("m{}", entry.id.get()),
+                        role: MessageRole::User,
+                        text: Some(text),
+                        items: Vec::new(),
+                        attachments,
+                        streaming: false,
+                        error: None,
+                        notice: None,
+                    },
+                ));
+                active_turn = Some((entry.id, seq));
+            }
+            Message::Assistant(reply) => {
+                let slot = ensure_assistant(&mut current, &entry);
+                slot.1 = seq;
+                let msg = &mut slot.2;
+                let mut idx = msg.items.len();
+                for block in &reply.content {
+                    match block {
+                        AssistantContent::Reasoning(r) if !r.text.trim().is_empty() => {
+                            msg.items.push(MessageItemView::Reasoning {
+                                id: format!("{}-{idx}", msg.id),
+                                text: r.text.clone(),
+                                active: false,
+                                duration_seconds: None,
+                            });
+                            idx += 1;
+                        }
+                        AssistantContent::ToolCall(tc) => {
+                            let args = Value::Object(tc.function.arguments.clone());
+                            let name = tc.function.name.to_string();
+                            let display = tool_display_info(&name, &args);
+                            let (output, status) = match tool_results.get(&tc.id) {
+                                Some(tr) => (
+                                    project_tool_output(&name, &tr.content),
+                                    if tr.is_error { ToolStatus::Error } else { ToolStatus::Done },
+                                ),
+                                None => (None, ToolStatus::Error),
+                            };
+                            msg.items.push(MessageItemView::ToolCall {
+                                id: tc.id.to_string(),
+                                name,
+                                display,
+                                output,
+                                status,
+                            });
+                            idx += 1;
+                        }
+                        AssistantContent::Text(t) if !t.text.trim().is_empty() => {
+                            msg.items.push(MessageItemView::Text {
+                                id: format!("{}-{idx}", msg.id),
+                                text: t.text.clone(),
+                                active: false,
+                            });
+                            idx += 1;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some((turn_id, turn_seq)) = active_turn.take() {
+        apply_turn_end(turn_ends.get(&turn_id).cloned(), turn_id, turn_seq, &mut current, &mut out);
+    } else if current.is_none()
+        && let Some((_, TurnRecord { end: Some(TurnEnd::Failed { why }), .. })) = conv.turns().next_back()
+    {
+        out.push((
+            0,
+            0,
+            ChatMessageView {
+                id: "m-err".to_string(),
+                role: MessageRole::Assistant,
+                text: None,
+                items: Vec::new(),
+                attachments: Vec::new(),
+                streaming: false,
+                error: Some(why),
+                notice: None,
+            },
+        ));
+    }
+
+    if conv.halted() == Some(Halt::Stopped)
+        && let Some((_, _, msg)) = current.as_mut()
+        && !msg.items.iter().any(|i| matches!(i, MessageItemView::Work { stopped: true, .. }))
+    {
+        msg.items.push(MessageItemView::Work {
+            id: format!("{}-stopped", msg.id),
+            active: false,
+            duration_seconds: None,
+            stopped: true,
+        });
+    }
+
+    finish_assistant(&mut current, &mut out);
+    out
+}
+
+pub fn project_page(conv: &Conversation, limit: usize, before: Option<i64>) -> SessionRecordPage {
+    let last_seq = last_seq_of(conv);
+    let projected = project_conversation(conv);
+    let eligible: Vec<(i64, i64, ChatMessageView)> = match before {
+        Some(b) => projected.into_iter().filter(|(_, last, _)| *last < b).collect(),
+        None => projected,
+    };
+    let take = limit.max(1);
+    let total = eligible.len();
+    let start = total.saturating_sub(take);
+    let has_more = start > 0;
+    let slice = eligible.into_iter().skip(start).collect::<Vec<_>>();
+    let earliest_seq = slice.first().map(|(first, _, _)| *first);
+    let messages = slice.into_iter().map(|(_, _, m)| m).collect();
+    SessionRecordPage {
+        messages,
+        has_more,
+        earliest_seq,
+        last_seq,
+    }
+}
+
+pub fn project_after(conv: &Conversation, after_seq: i64) -> (i64, Vec<ChatMessageView>) {
+    let last_seq = last_seq_of(conv);
+    let messages = project_conversation(conv)
+        .into_iter()
+        .filter(|(_, last, _)| *last > after_seq)
+        .map(|(_, _, m)| m)
+        .collect();
+    (last_seq, messages)
+}

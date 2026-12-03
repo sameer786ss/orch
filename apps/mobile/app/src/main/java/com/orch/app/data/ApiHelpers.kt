@@ -4,6 +4,9 @@ import com.orch.app.protocol.ApiErrorEnvelope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.ConnectionPool
@@ -79,10 +82,15 @@ object OrchHttp {
         if (body.isBlank()) return ApiError(status, fallback)
         return runCatching {
             val env = OrchJson.decodeFromString<ApiErrorEnvelope>(body)
-            val msg = env.error?.message?.takeIf { it.isNotBlank() }
+            val errObj = env.error as? JsonObject
+            val errStr = (env.error as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+            val objMsg = (errObj?.get("message") as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+            val objCode = (errObj?.get("code") as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+            val msg = objMsg?.takeIf { it.isNotBlank() }
+                ?: errStr?.takeIf { it.isNotBlank() }
                 ?: env.message?.takeIf { it.isNotBlank() }
                 ?: body.take(240)
-            val code = env.error?.code?.takeIf { it.isNotBlank() }
+            val code = objCode?.takeIf { it.isNotBlank() }
                 ?: env.code?.takeIf { it.isNotBlank() }
             ApiError(status, msg, code)
         }.getOrElse { ApiError(status, body.take(240).ifBlank { fallback }) }

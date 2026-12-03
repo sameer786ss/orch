@@ -1,0 +1,717 @@
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Instant;
+
+use crate::wire::events::{SessionStreamEvent, ToolStatus, TurnUsage};
+use crate::wire::views::{ActiveTurnView, ChatMessageView, MessageItemView, MessageRole};
+use rig::message::{AssistantContent, ToolCall, ToolResult};
+use rig::streaming::{PartKind, StreamEvent};
+use serde_json::Value;
+use tokio::sync::{broadcast, mpsc, watch};
+use tokio_util::sync::CancellationToken;
+
+use crate::config;
+use crate::projection::project_tool_output;
+use crate::tools::tool_display_info;
+use crate::traits::SessionStore;
+
+const LIVE_BROADCAST_CAPACITY: usize = 512;
+
+#[derive(Clone)]
+pub enum LiveBroadcast {
+    Event(SessionStreamEvent),
+    TurnCommitted {
+        run_id: String,
+        last_seq: i64,
+        messages: Vec<ChatMessageView>,
+        usage: Option<TurnUsage>,
+    },
+    SaveFailed(String),
+}
+
+struct LiveState {
+    turn: ActiveTurnView,
+    work_started_at: Option<Instant>,
+    part_started_at: HashMap<String, Instant>,
+    finished: bool,
+    save_failed: bool,
+    save_error: Option<String>,
+    committed_seq: Option<i64>,
+}
+
+pub struct LiveRun {
+    pub user_id: String,
+    pub run_id: String,
+    pub idempotency_key: Option<String>,
+    pub cancel: CancellationToken,
+    inner: Mutex<LiveState>,
+    tx: broadcast::Sender<LiveBroadcast>,
+    done: watch::Sender<bool>,
+}
+
+impl LiveRun {
+    pub fn new(
+        user_id: String,
+        run_id: String,
+        base_seq: i64,
+        idempotency_key: Option<String>,
+    ) -> Arc<Self> {
+        let (tx, _) = broadcast::channel(LIVE_BROADCAST_CAPACITY);
+        let (done, _) = watch::channel(false);
+        Arc::new(Self {
+            user_id,
+            run_id: run_id.clone(),
+            idempotency_key,
+            cancel: CancellationToken::new(),
+            inner: Mutex::new(LiveState {
+                turn: ActiveTurnView {
+                    run_id: run_id.clone(),
+                    rev: 0,
+                    base_seq,
+                    message: ChatMessageView {
+                        id: run_id,
+                        role: MessageRole::Assistant,
+                        text: None,
+                        items: Vec::new(),
+                        attachments: Vec::new(),
+                        streaming: true,
+                        error: None,
+                        notice: None,
+                    },
+                    usage: None,
+                },
+                work_started_at: None,
+                part_started_at: HashMap::new(),
+                finished: false,
+                save_failed: false,
+                save_error: None,
+                committed_seq: None,
+            }),
+            tx,
+            done,
+        })
+    }
+
+    fn lock(&self) -> MutexGuard<'_, LiveState> {
+        self.inner.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    pub fn base_seq(&self) -> i64 {
+        self.lock().turn.base_seq
+    }
+
+    pub fn set_base_seq(&self, base_seq: i64) {
+        self.lock().turn.base_seq = base_seq;
+    }
+
+    fn item_id(&self, turn_idx: usize, part_idx: usize) -> String {
+        format!("{}-{turn_idx}-{part_idx}", self.run_id)
+    }
+
+    fn emit_snapshot(tx: &broadcast::Sender<LiveBroadcast>, inner: &mut LiveState) {
+        inner.turn.rev = inner.turn.rev.saturating_add(1);
+        let _ = tx.send(LiveBroadcast::Event(SessionStreamEvent::ActiveTurn {
+            turn: inner.turn.clone(),
+        }));
+    }
+
+    fn ensure_work(inner: &mut LiveState, turn_idx: usize) {
+        if inner.work_started_at.is_none() {
+            inner.work_started_at = Some(Instant::now());
+            let work_id = format!("{}-work-{turn_idx}-{}", inner.turn.run_id, inner.turn.message.items.len());
+            inner.turn.message.items.push(MessageItemView::Work {
+                id: work_id,
+                active: true,
+                duration_seconds: None,
+                stopped: false,
+            });
+        }
+    }
+
+    fn close_work(inner: &mut LiveState, stopped: bool) {
+        let Some(started) = inner.work_started_at.take() else { return };
+        let secs = started.elapsed().as_secs_f64().round().max(1.0) as u64;
+        if let Some(MessageItemView::Work { active, duration_seconds, stopped: st, .. }) = inner
+            .turn
+            .message
+            .items
+            .iter_mut()
+            .rev()
+            .find(|i| matches!(i, MessageItemView::Work { active: true, .. }))
+        {
+            *active = false;
+            *duration_seconds = Some(secs);
+            *st = stopped;
+        }
+    }
+
+    fn deactivate_open_items(inner: &mut LiveState, interrupted: bool) {
+        Self::close_work(inner, interrupted);
+        for item in &mut inner.turn.message.items {
+            match item {
+                MessageItemView::Text { active, .. } | MessageItemView::Reasoning { active, .. } if *active => {
+                    *active = false;
+                }
+                MessageItemView::ToolCall { status, .. } if *status == ToolStatus::Running => {
+                    *status = if interrupted { ToolStatus::Error } else { ToolStatus::Done };
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub fn on_stream_event(&self, turn_idx: usize, event: StreamEvent) {
+        let mut inner = self.lock();
+        match event {
+            StreamEvent::Start { part, kind: PartKind::Reasoning, .. } => {
+                let id = self.item_id(turn_idx, part.index());
+                if !inner.turn.message.items.iter().any(|i| matches!(i, MessageItemView::Reasoning { id: eid, .. } if *eid == id)) {
+                    Self::ensure_work(&mut inner, turn_idx);
+                    inner.part_started_at.insert(id.clone(), Instant::now());
+                    inner.turn.message.items.push(MessageItemView::Reasoning {
+                        id,
+                        text: String::new(),
+                        active: true,
+                        duration_seconds: None,
+                    });
+                    Self::emit_snapshot(&self.tx, &mut inner);
+                }
+            }
+            StreamEvent::Start { part, kind: PartKind::Text, .. } => {
+                let id = self.item_id(turn_idx, part.index());
+                Self::close_work(&mut inner, false);
+                if !inner.turn.message.items.iter().any(|i| matches!(i, MessageItemView::Text { id: eid, .. } if *eid == id)) {
+                    inner.turn.message.items.push(MessageItemView::Text {
+                        id,
+                        text: String::new(),
+                        active: true,
+                    });
+                    Self::emit_snapshot(&self.tx, &mut inner);
+                }
+            }
+            StreamEvent::Reasoning { part, text } => {
+                if text.is_empty() {
+                    return;
+                }
+                let id = self.item_id(turn_idx, part.index());
+                Self::ensure_work(&mut inner, turn_idx);
+                if let Some(MessageItemView::Reasoning { text: buf, .. }) = inner
+                    .turn
+                    .message
+                    .items
+                    .iter_mut()
+                    .find(|i| matches!(i, MessageItemView::Reasoning { id: eid, .. } if *eid == id))
+                {
+                    buf.push_str(&text);
+                } else {
+                    inner.part_started_at.insert(id.clone(), Instant::now());
+                    inner.turn.message.items.push(MessageItemView::Reasoning {
+                        id: id.clone(),
+                        text: text.clone(),
+                        active: true,
+                        duration_seconds: None,
+                    });
+                }
+                inner.turn.rev = inner.turn.rev.saturating_add(1);
+                let _ = self.tx.send(LiveBroadcast::Event(SessionStreamEvent::Append {
+                    run_id: self.run_id.clone(),
+                    rev: inner.turn.rev,
+                    base_seq: inner.turn.base_seq,
+                    item_id: id,
+                    is_reasoning: true,
+                    delta: text,
+                }));
+            }
+            StreamEvent::Text { part, text } => {
+                if text.is_empty() {
+                    return;
+                }
+                let id = self.item_id(turn_idx, part.index());
+                let closed_work = inner.work_started_at.is_some();
+                Self::close_work(&mut inner, false);
+                let existed = inner
+                    .turn
+                    .message
+                    .items
+                    .iter_mut()
+                    .find(|i| matches!(i, MessageItemView::Text { id: eid, .. } if *eid == id));
+                if let Some(MessageItemView::Text { text: buf, .. }) = existed {
+                    buf.push_str(&text);
+                    if closed_work {
+                        Self::emit_snapshot(&self.tx, &mut inner);
+                        return;
+                    }
+                } else {
+                    inner.turn.message.items.push(MessageItemView::Text {
+                        id: id.clone(),
+                        text: text.clone(),
+                        active: true,
+                    });
+                    if closed_work {
+                        Self::emit_snapshot(&self.tx, &mut inner);
+                        return;
+                    }
+                }
+                inner.turn.rev = inner.turn.rev.saturating_add(1);
+                let _ = self.tx.send(LiveBroadcast::Event(SessionStreamEvent::Append {
+                    run_id: self.run_id.clone(),
+                    rev: inner.turn.rev,
+                    base_seq: inner.turn.base_seq,
+                    item_id: id,
+                    is_reasoning: false,
+                    delta: text,
+                }));
+            }
+            StreamEvent::End { part, content } => {
+                let id = self.item_id(turn_idx, part.index());
+                match content {
+                    AssistantContent::Text(t) => {
+                        if let Some(MessageItemView::Text { text, active }) = inner
+                            .turn
+                            .message
+                            .items
+                            .iter_mut()
+                            .find(|i| matches!(i, MessageItemView::Text { id: eid, .. } if *eid == id))
+                        {
+                            if !t.text.trim().is_empty() {
+                                *text = t.text;
+                            }
+                            *active = false;
+                        } else if !t.text.trim().is_empty() {
+                            Self::close_work(&mut inner, false);
+                            inner.turn.message.items.push(MessageItemView::Text {
+                                id,
+                                text: t.text,
+                                active: false,
+                            });
+                        }
+                        Self::emit_snapshot(&self.tx, &mut inner);
+                    }
+                    AssistantContent::Reasoning(r) => {
+                        let started = inner.part_started_at.remove(&id);
+                        let secs = started
+                            .map(|s| s.elapsed().as_secs_f64().round().max(1.0) as u64)
+                            .or(Some(1));
+                        if let Some(MessageItemView::Reasoning { text, active, duration_seconds }) = inner
+                            .turn
+                            .message
+                            .items
+                            .iter_mut()
+                            .find(|i| matches!(i, MessageItemView::Reasoning { id: eid, .. } if *eid == id))
+                        {
+                            if !r.redacted && !r.text.trim().is_empty() {
+                                *text = r.text;
+                            }
+                            *active = false;
+                            *duration_seconds = secs;
+                        } else if !r.redacted && !r.text.trim().is_empty() {
+                            Self::ensure_work(&mut inner, turn_idx);
+                            inner.turn.message.items.push(MessageItemView::Reasoning {
+                                id,
+                                text: r.text,
+                                active: false,
+                                duration_seconds: secs,
+                            });
+                        }
+                        Self::emit_snapshot(&self.tx, &mut inner);
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn on_tool_call(&self, turn_idx: usize, call: &ToolCall) {
+        let mut inner = self.lock();
+        let id = call.id.to_string();
+        if inner
+            .turn
+            .message
+            .items
+            .iter()
+            .any(|i| matches!(i, MessageItemView::ToolCall { id: eid, .. } if *eid == id))
+        {
+            return;
+        }
+        Self::ensure_work(&mut inner, turn_idx);
+        let arguments = Value::Object(call.function.arguments.clone());
+        let name = call.function.name.to_string();
+        let display = tool_display_info(&name, &arguments);
+        inner.turn.message.items.push(MessageItemView::ToolCall {
+            id,
+            name,
+            display,
+            output: None,
+            status: ToolStatus::Running,
+        });
+        Self::emit_snapshot(&self.tx, &mut inner);
+    }
+
+    pub fn on_tool_result(&self, result: &ToolResult) {
+        let mut inner = self.lock();
+        let call_id = result.call.to_string();
+        if let Some(MessageItemView::ToolCall { name, output, status, .. }) = inner
+            .turn
+            .message
+            .items
+            .iter_mut()
+            .rev()
+            .find(|i| matches!(i, MessageItemView::ToolCall { id, .. } if *id == call_id))
+        {
+            *output = project_tool_output(name, &result.content);
+            *status = if result.is_error { ToolStatus::Error } else { ToolStatus::Done };
+            Self::emit_snapshot(&self.tx, &mut inner);
+        }
+    }
+
+    pub fn on_model_retried(&self, turn_idx: usize) {
+        let mut inner = self.lock();
+        let prefix = format!("{}-{turn_idx}-", self.run_id);
+        inner.turn.message.items.retain(|i| match i {
+            MessageItemView::Text { id, .. } | MessageItemView::Reasoning { id, .. } => {
+                !id.starts_with(&prefix)
+            }
+            _ => true,
+        });
+        Self::emit_snapshot(&self.tx, &mut inner);
+    }
+
+    pub fn on_usage(&self, usage: TurnUsage) {
+        let mut inner = self.lock();
+        inner.turn.usage = Some(usage);
+        Self::emit_snapshot(&self.tx, &mut inner);
+    }
+
+    pub fn on_compacted(&self, id: String, original_message_count: u64, ts: i64) {
+        let mut inner = self.lock();
+        Self::deactivate_open_items(&mut inner, false);
+        inner.turn.message.items.push(MessageItemView::Compacted {
+            id,
+            original_message_count,
+            ts,
+        });
+        inner.turn.message.notice = None;
+        Self::emit_snapshot(&self.tx, &mut inner);
+    }
+
+    pub fn set_notice(&self, notice: Option<String>) {
+        let mut inner = self.lock();
+        let next = notice.filter(|s| !s.trim().is_empty());
+        if inner.turn.message.notice != next {
+            inner.turn.message.notice = next;
+            Self::emit_snapshot(&self.tx, &mut inner);
+        }
+    }
+
+    pub fn push_file_invalidated(&self, path: String) {
+        let _ = self.tx.send(LiveBroadcast::Event(SessionStreamEvent::FileInvalidated {
+            path,
+        }));
+    }
+
+    pub fn on_run_ended_uncommitted(&self, interrupted: bool, error: Option<String>) {
+        let mut inner = self.lock();
+        Self::deactivate_open_items(&mut inner, interrupted);
+        inner.turn.message.streaming = false;
+        if error.is_some() {
+            inner.turn.message.error = error;
+        }
+        Self::emit_snapshot(&self.tx, &mut inner);
+    }
+
+    pub fn record_committed_seq(&self, seq: i64) {
+        let mut inner = self.lock();
+        inner.committed_seq = Some(inner.committed_seq.map_or(seq, |prev| prev.max(seq)));
+        inner.turn.base_seq = inner.turn.base_seq.max(seq);
+    }
+
+    pub fn mark_committed(
+        &self,
+        last_seq: i64,
+        messages: Vec<ChatMessageView>,
+        usage: Option<TurnUsage>,
+    ) {
+        {
+            let mut inner = self.lock();
+            inner.committed_seq = Some(last_seq);
+            inner.turn.message.streaming = false;
+            inner.finished = true;
+            let _ = self.tx.send(LiveBroadcast::TurnCommitted {
+                run_id: self.run_id.clone(),
+                last_seq,
+                messages,
+                usage,
+            });
+        }
+        let _ = self.done.send_replace(true);
+    }
+
+    pub fn mark_save_failed(&self, error: String) {
+        {
+            let mut inner = self.lock();
+            Self::deactivate_open_items(&mut inner, true);
+            inner.turn.message.streaming = false;
+            inner.turn.message.error = Some(error.clone());
+            inner.save_failed = true;
+            inner.save_error = Some(error.clone());
+            inner.finished = true;
+            Self::emit_snapshot(&self.tx, &mut inner);
+            let _ = self.tx.send(LiveBroadcast::SaveFailed(error));
+        }
+        let _ = self.done.send_replace(true);
+    }
+
+    pub fn finish(&self) {
+        self.lock().finished = true;
+        let _ = self.done.send_replace(true);
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.lock().finished
+    }
+
+    pub fn snapshot_and_subscribe(
+        &self,
+    ) -> (
+        ActiveTurnView,
+        bool,
+        bool,
+        Option<String>,
+        Option<i64>,
+        broadcast::Receiver<LiveBroadcast>,
+    ) {
+        let inner = self.lock();
+        (
+            inner.turn.clone(),
+            inner.finished,
+            inner.save_failed,
+            inner.save_error.clone(),
+            inner.committed_seq,
+            self.tx.subscribe(),
+        )
+    }
+
+    pub fn current_state(&self) -> (ActiveTurnView, bool, bool, Option<String>, Option<i64>) {
+        let inner = self.lock();
+        (
+            inner.turn.clone(),
+            inner.finished,
+            inner.save_failed,
+            inner.save_error.clone(),
+            inner.committed_seq,
+        )
+    }
+
+    pub async fn wait_finished(&self) {
+        let mut watcher = self.done.subscribe();
+        while !self.is_finished() {
+            if watcher.changed().await.is_err() {
+                return;
+            }
+        }
+    }
+}
+
+enum EmitOutcome {
+    Complete,
+    Closed,
+    StoreError,
+}
+
+async fn emit_committed_after(
+    store: &dyn SessionStore,
+    session_id: &str,
+    cursor: &mut i64,
+    tx: &mpsc::Sender<SessionStreamEvent>,
+) -> EmitOutcome {
+    if tx.is_closed() {
+        return EmitOutcome::Closed;
+    }
+    let (latest_seq, messages) = match store.get_messages_after(session_id, *cursor).await {
+        Ok(res) => res,
+        Err(error) => {
+            tracing::error!(session = %session_id, %error, "failed reading committed messages");
+            return EmitOutcome::StoreError;
+        }
+    };
+    if !messages.is_empty() && latest_seq > *cursor {
+        if tx
+            .send(SessionStreamEvent::Committed {
+                seq: latest_seq,
+                messages,
+                usage: None,
+            })
+            .await
+            .is_err()
+        {
+            return EmitOutcome::Closed;
+        }
+        *cursor = latest_seq;
+    }
+    EmitOutcome::Complete
+}
+
+pub fn spawn_session_stream(
+    store: Arc<dyn SessionStore>,
+    live: Option<Arc<LiveRun>>,
+    shutdown: CancellationToken,
+    session_id: String,
+    after_seq: i64,
+) -> mpsc::Receiver<SessionStreamEvent> {
+    let (tx, rx) = mpsc::channel(config::SUBSCRIBER_CHANNEL_CAPACITY);
+    tokio::spawn(async move {
+        let mut cursor = after_seq.max(0);
+        let Some(run) = live else {
+            if !matches!(
+                emit_committed_after(store.as_ref(), &session_id, &mut cursor, &tx).await,
+                EmitOutcome::Complete
+            ) {
+                return;
+            }
+            let _ = tx
+                .send(SessionStreamEvent::Done {
+                    last_seq: cursor,
+                    running: false,
+                    error: None,
+                })
+                .await;
+            return;
+        };
+        let (turn, finished, save_failed, save_error, committed_seq, mut sub) =
+            run.snapshot_and_subscribe();
+        if finished {
+            if !save_failed {
+                let _ = emit_committed_after(store.as_ref(), &session_id, &mut cursor, &tx).await;
+            } else {
+                let _ = tx.send(SessionStreamEvent::ActiveTurn { turn }).await;
+            }
+            let final_seq = if save_failed {
+                cursor
+            } else {
+                committed_seq.unwrap_or(cursor).max(cursor)
+            };
+            let _ = tx
+                .send(SessionStreamEvent::Done {
+                    last_seq: final_seq,
+                    running: false,
+                    error: save_error,
+                })
+                .await;
+            return;
+        }
+        if !matches!(
+            emit_committed_after(store.as_ref(), &session_id, &mut cursor, &tx).await,
+            EmitOutcome::Complete
+        ) {
+            return;
+        }
+        if tx.send(SessionStreamEvent::ActiveTurn { turn }).await.is_err() {
+            return;
+        }
+
+        loop {
+            tokio::select! {
+                _ = shutdown.cancelled() => {
+                    let _ = tx
+                        .send(SessionStreamEvent::Done {
+                            last_seq: cursor,
+                            running: !run.is_finished(),
+                            error: None,
+                        })
+                        .await;
+                    return;
+                }
+                recv = sub.recv() => match recv {
+                    Ok(LiveBroadcast::TurnCommitted { run_id, last_seq, messages, usage }) => {
+                        let final_seq = last_seq.max(cursor);
+                        if tx
+                            .send(SessionStreamEvent::TurnCommitted {
+                                run_id,
+                                last_seq: final_seq,
+                                messages,
+                                usage,
+                            })
+                            .await
+                            .is_err()
+                        {
+                            return;
+                        }
+                        cursor = final_seq;
+                        let _ = tx
+                            .send(SessionStreamEvent::Done {
+                                last_seq: final_seq,
+                                running: false,
+                                error: None,
+                            })
+                            .await;
+                        return;
+                    }
+                    Ok(LiveBroadcast::SaveFailed(error)) => {
+                        let _ = tx
+                            .send(SessionStreamEvent::Done {
+                                last_seq: cursor,
+                                running: false,
+                                error: Some(error),
+                            })
+                            .await;
+                        return;
+                    }
+                    Ok(LiveBroadcast::Event(ev)) => {
+                        if tx.send(ev).await.is_err() {
+                            return;
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        let (fresh, is_finished, is_save_failed, err, committed_seq) =
+                            run.current_state();
+                        if is_finished {
+                            if !is_save_failed {
+                                if !matches!(
+                                    emit_committed_after(store.as_ref(), &session_id, &mut cursor, &tx).await,
+                                    EmitOutcome::Complete
+                                ) {
+                                    return;
+                                }
+                            } else {
+                                let _ = tx.send(SessionStreamEvent::ActiveTurn { turn: fresh }).await;
+                            }
+                            let final_seq = if is_save_failed {
+                                cursor
+                            } else {
+                                committed_seq.unwrap_or(cursor).max(cursor)
+                            };
+                            let _ = tx
+                                .send(SessionStreamEvent::Done {
+                                    last_seq: final_seq,
+                                    running: false,
+                                    error: err,
+                                })
+                                .await;
+                            return;
+                        }
+                        if !matches!(
+                            emit_committed_after(store.as_ref(), &session_id, &mut cursor, &tx).await,
+                            EmitOutcome::Complete
+                        ) {
+                            return;
+                        }
+                        if tx.send(SessionStreamEvent::ActiveTurn { turn: fresh }).await.is_err() {
+                            return;
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Closed) => break,
+                },
+            }
+        }
+        let _ = emit_committed_after(store.as_ref(), &session_id, &mut cursor, &tx).await;
+        let _ = tx
+            .send(SessionStreamEvent::Done {
+                last_seq: cursor,
+                running: false,
+                error: None,
+            })
+            .await;
+    });
+    rx
+}

@@ -95,7 +95,7 @@ fun ChatRowView(
     when (row) {
         is UserRow -> UserBubble(row, loadBlob, onOpenFile)
         is WorkRow -> WorkBlock(row, connectorIcons, onOpenFile)
-        is TextRow -> ChatMarkdown(row.text, streaming = row.live)
+        is TextRow -> ChatMarkdown(row.text, incremental = row.live)
         is PendingRow -> StatusLabel(row.label)
         is CompactionRow -> CompactionNotice(row)
         is NoticeRow -> OrchBanner(text = row.text, isError = row.isError)
@@ -376,7 +376,7 @@ private fun ThinkingBlock(item: MessageItemView.Reasoning) {
                     text = item.text.trim(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     compact = true,
-                    streaming = item.active
+                    incremental = item.active
                 )
             }
         }

@@ -1,0 +1,184 @@
+use std::sync::Arc;
+
+use rig::agent::{Agent, AgentBuilder, AgentHook, HookContext, OutcomeAction, OutcomeEvent};
+use rig::completion::{CompletionRequest, Message, Reasoning};
+pub use rig::completion::{Effort, Usage};
+use rig::operation::Completion;
+use rig::providers::openai::extension::{OpenAiOptions, ReasoningSummary};
+use rig::rig_reqwest::ReqwestMiddlewareClient;
+use rig::tool::{tool_definition, DynamicTool};
+use rig::DynModel;
+use rig_memory::{summary_text, HeuristicTokenCounter};
+
+use crate::config;
+use crate::error::{AppError, AppResult};
+use crate::llm::prompt::build_preamble;
+use crate::models::ModelInfo;
+use crate::tools::ToolContext;
+use crate::util::clip_middle;
+
+pub type ChatClient = rig::providers::openai::OpenAI;
+pub type ChatAgent = Agent;
+
+pub fn build_client_with_middleware<M>(base_url: impl Into<String>, auth: M) -> ChatClient
+where
+    M: reqwest_middleware::Middleware + Send + Sync + 'static,
+{
+    let client = reqwest_middleware::ClientBuilder::new(crate::util::streaming_http_client())
+        .with(crate::util::retry_middleware())
+        .with(auth)
+        .build();
+    rig::providers::openai::OpenAIConfig::new("")
+        .with_base_url(base_url)
+        .connect(ReqwestMiddlewareClient::from(client))
+}
+
+pub fn build_client_with_http<H>(base_url: impl Into<String>, http: H) -> ChatClient
+where
+    H: rig::http_client::HttpClientExt + Clone + 'static,
+{
+    rig::providers::openai::OpenAIConfig::new("")
+        .with_base_url(base_url)
+        .connect(http)
+}
+
+pub fn parse_thinking_effort(effort: &str, model: &ModelInfo) -> Result<Effort, String> {
+    let trimmed = effort.trim();
+    let selected = if trimmed.is_empty() { model.default_thinking_effort() } else { trimmed };
+    if !model.thinking_efforts.iter().any(|a| a.eq_ignore_ascii_case(selected)) {
+        return Err(format!(
+            "Unsupported thinking effort '{}' for model '{}'; supported values: {}",
+            trimmed,
+            model.id,
+            model.thinking_efforts.join(", ")
+        ));
+    }
+    match selected.to_ascii_lowercase().as_str() {
+        "minimal" => Ok(Effort::Minimal),
+        "low" => Ok(Effort::Low),
+        "medium" => Ok(Effort::Medium),
+        "high" => Ok(Effort::High),
+        "xhigh" => Ok(Effort::XHigh),
+        "max" => Ok(Effort::Max),
+        other => Err(format!("Unsupported thinking effort '{other}' for model '{}'", model.id)),
+    }
+}
+
+pub struct AgentInputs<'a> {
+    pub client: &'a ChatClient,
+    pub model: &'a ModelInfo,
+    pub tools: &'a ToolContext,
+    pub workspace: Option<&'a str>,
+    pub environment_note: Option<&'a str>,
+    pub connector_tools: Vec<DynamicTool>,
+    pub thinking_effort: Effort,
+}
+
+pub struct BuiltAgent {
+    pub agent: ChatAgent,
+    pub overhead_tokens: u64,
+}
+
+pub async fn build_agent(inputs: AgentInputs<'_>) -> BuiltAgent {
+    let ctx = inputs.tools;
+    let has_workspace = inputs.workspace.is_some() && ctx.base.is_some();
+    let preamble = build_preamble(
+        inputs.workspace,
+        inputs.environment_note,
+        !inputs.connector_tools.is_empty(),
+    );
+
+    let counter = HeuristicTokenCounter::default();
+    let mut overhead_tokens = counter.count(&Message::System { content: preamble.clone() }) as u64;
+    for dt in &inputs.connector_tools {
+        overhead_tokens = overhead_tokens.saturating_add(counter.count_tool(&dt.definition()) as u64);
+    }
+
+    let model = inputs.client.completion(inputs.model.id.as_str());
+    let mut builder = AgentBuilder::new(model)
+        .preamble(preamble)
+        .reasoning(Reasoning::Effort(inputs.thinking_effort))
+        .provider_option(
+            OpenAiOptions::new()
+                .store(false)
+                .reasoning_summary(ReasoningSummary::Auto),
+        )
+        .dynamic_tools(inputs.connector_tools)
+        .add_hook(OutputClip);
+
+    if has_workspace {
+        let read = ctx.read();
+        let write = ctx.write();
+        let edit = ctx.edit();
+        let delete = ctx.delete();
+        let list = ctx.list();
+        let search = ctx.search();
+        let shell = ctx.shell();
+        for def in [
+            tool_definition(&read),
+            tool_definition(&write),
+            tool_definition(&edit),
+            tool_definition(&delete),
+            tool_definition(&list),
+            tool_definition(&search),
+            tool_definition(&shell),
+        ] {
+            overhead_tokens = overhead_tokens.saturating_add(counter.count_tool(&def) as u64);
+        }
+        builder = builder
+            .tool(read)
+            .tool(write)
+            .tool(edit)
+            .tool(delete)
+            .tool(list)
+            .tool(search)
+            .tool(shell);
+    }
+    if let Some(max_tokens) = crate::models::resolve_static_model(&inputs.model.id)
+        .map(|m| m.max_tokens)
+        .filter(|&n| n > 0)
+    {
+        builder = builder.max_tokens(max_tokens);
+    }
+    BuiltAgent {
+        agent: builder.build(),
+        overhead_tokens,
+    }
+}
+
+pub async fn generate_title(model: &DynModel<Completion>, prompt: &str) -> AppResult<String> {
+    let clipped = crate::util::truncate_chars(prompt.trim(), 1500);
+    let request = CompletionRequest::new(Message::user(clipped))
+        .preamble(
+            "Generate a concise 3-6 word title for this conversation based on the user message. \
+             Output only the title with no quotes, punctuation, or explanation."
+                .to_string(),
+        )
+        .max_tokens(64);
+    let response = model
+        .call(request)
+        .await
+        .map_err(|e| AppError::bad_gateway(format!("title request failed: {e}")))?;
+    let raw = summary_text(&response, "title")
+        .map_err(|e| AppError::bad_gateway(e.to_string()))?;
+    Ok(rig_memory::title_of(&raw))
+}
+
+pub struct OutputClip;
+
+impl AgentHook for OutputClip {
+    async fn on_outcome(&self, _ctx: &HookContext, event: OutcomeEvent<'_>) -> OutcomeAction {
+        if let Some(result) = event.tool_result()
+            && (result.output().as_text().is_some() || result.output().as_json().is_some())
+        {
+            let rendered = result.output().render();
+            if rendered.chars().count() > config::MAX_TOOL_OUTPUT_CHARS {
+                return OutcomeAction::rewrite_tool_result(
+                    &event,
+                    clip_middle(&rendered, config::MAX_TOOL_OUTPUT_CHARS),
+                );
+            }
+        }
+        OutcomeAction::proceed()
+    }
+}

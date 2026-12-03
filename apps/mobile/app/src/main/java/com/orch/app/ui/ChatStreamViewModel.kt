@@ -102,6 +102,7 @@ class ChatStreamViewModel(
     private var limits: ClientLimits? = null
 
     private val committedMessages = ArrayList<ChatMessageView>()
+    private val committedRowPrefixes = HashMap<String, String>()
     private var committedRows: List<ChatRow> = emptyList()
     private var optimisticUser: ChatMessageView? = null
     private var optimisticPreviewUris: List<String?> = emptyList()
@@ -298,7 +299,7 @@ class ChatStreamViewModel(
             emitNotice("Models are still loading.")
             return false
         }
-        if (pending.any { it.isImage } && !model.capabilities.contains("images")) {
+        if (pending.any { it.isImage } && !model.supportsImages) {
             emitNotice("${model.name} does not support image attachments.")
             return false
         }
@@ -534,6 +535,7 @@ class ChatStreamViewModel(
         when (patch) {
             is SessionPatch.SessionReset -> {
                 committedMessages.clear()
+                committedRowPrefixes.clear()
                 committedMessages.addAll(patch.messages)
                 committedRows = committedMessages.flatMap { rowsOf(it) }
                 optimisticUser = null
@@ -584,11 +586,31 @@ class ChatStreamViewModel(
             is SessionPatch.TurnCommitted -> {
                 pendingUploadRunId = null
                 if (patch.messages.isNotEmpty()) {
+                    val liveUserPrefix = optimisticUser?.id
+                    val liveAssistantPrefix = activeTurn?.message?.id
                     val existingIds = committedMessages.mapTo(HashSet()) { it.id }
                     val fresh = patch.messages.filter { existingIds.add(it.id) }
                     if (fresh.isNotEmpty()) {
+                        var usedUserPrefix = false
+                        var usedAssistantPrefix = false
+                        val mappedRows = fresh.flatMap { msg ->
+                            val prefix = when {
+                                msg.role == MessageRole.USER && liveUserPrefix != null && !usedUserPrefix -> {
+                                    usedUserPrefix = true
+                                    committedRowPrefixes[msg.id] = liveUserPrefix
+                                    liveUserPrefix
+                                }
+                                msg.role == MessageRole.ASSISTANT && liveAssistantPrefix != null && !usedAssistantPrefix -> {
+                                    usedAssistantPrefix = true
+                                    committedRowPrefixes[msg.id] = liveAssistantPrefix
+                                    liveAssistantPrefix
+                                }
+                                else -> committedRowPrefixes[msg.id] ?: msg.id
+                            }
+                            rowsOf(msg, rowPrefix = prefix)
+                        }
                         committedMessages.addAll(fresh)
-                        committedRows = committedRows + fresh.flatMap { rowsOf(it) }
+                        committedRows = committedRows + mappedRows
                     }
                 }
                 lastSeq = maxOf(lastSeq, patch.lastSeq)
@@ -741,7 +763,7 @@ class ChatStreamViewModel(
 
     private companion object {
         const val HISTORY_LIMIT = 200
-        const val PUBLISH_INTERVAL_MS = 32L
+        const val PUBLISH_INTERVAL_MS = 16L
         const val CANCEL_TIMEOUT_MS = 4000L
     }
 }

@@ -1,18 +1,18 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use async_trait::async_trait;
+use axum::body::Bytes;
 use axum::extract::State;
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method};
+use axum::response::Response;
 use axum::{Extension, Json};
-use orch_protocol::models::{
-    ConnectorAccountDto, ConnectorAccountsResponse, ConnectorConnectRequest, OkResponse,
-    RedirectUrlResponse, ToolRouterExecuteRequest, ToolRouterExecuteResponse,
-    ToolRouterSessionRequest, ToolRouterSessionResponse, ToolRouterToolDto,
+use moka::future::Cache;
+use orch_core::wire::models::{
+    ConnectorAccountDto, ConnectorAccountsResponse, ConnectorCatalogEntry,
+    ConnectorConnectRequest, OkResponse, RedirectUrlResponse,
 };
-use orch_engine::connector_tools::client::{
-    AccountWire, ComposioError, ComposioTransport, ConnectorCatalogEntry, ExecuteWire, SessionWire,
-};
-use reqwest::Method;
+use reqwest::Method as ReqMethod;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -26,16 +26,46 @@ use crate::state::ServerState;
 const SERVICE: &str = "The connector service";
 const LIST_TIMEOUT_SECS: u64 = 20;
 const SESSION_TIMEOUT_SECS: u64 = 30;
-const EXECUTE_TIMEOUT_SECS: u64 = 120;
 const PAGE_LIMIT: &str = "100";
 const CATALOG_LIMIT: &str = "1000";
-const MAX_SESSION_TOOL_PAGES: usize = 10;
+const CATALOG_TTL_SECS: u64 = 300;
+const ACCOUNTS_TTL_SECS: u64 = 30;
+const MCP_SESSION_TTL_SECS: u64 = 7200;
+
+pub type ConnectorCatalogCache = Cache<(), Arc<Vec<ConnectorCatalogEntry>>>;
+pub type ConnectorAccountsCache = Cache<String, Arc<Vec<ConnectorAccountDto>>>;
+pub type ComposioMcpSessionCache = Cache<String, CachedMcpSession>;
+
+#[derive(Clone)]
+pub struct CachedMcpSession {
+    pub user_id: String,
+    pub url: String,
+    pub headers: HashMap<String, String>,
+}
+
+pub fn new_catalog_cache() -> ConnectorCatalogCache {
+    Cache::builder()
+        .time_to_live(Duration::from_secs(CATALOG_TTL_SECS))
+        .build()
+}
+
+pub fn new_accounts_cache() -> ConnectorAccountsCache {
+    Cache::builder()
+        .max_capacity(4_096)
+        .time_to_live(Duration::from_secs(ACCOUNTS_TTL_SECS))
+        .build()
+}
+
+pub fn new_mcp_session_cache() -> ComposioMcpSessionCache {
+    Cache::builder()
+        .max_capacity(4_096)
+        .time_to_live(Duration::from_secs(MCP_SESSION_TTL_SECS))
+        .build()
+}
 
 #[derive(Deserialize)]
 struct Page<T> {
     items: Vec<T>,
-    #[serde(default)]
-    next_cursor: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -87,68 +117,18 @@ struct ToolkitWire {
 }
 
 #[derive(Deserialize)]
+struct RawSessionMcp {
+    #[serde(default)]
+    url: String,
+    #[serde(default)]
+    headers: HashMap<String, String>,
+}
+
+#[derive(Deserialize)]
 struct RawSessionCreate {
     session_id: String,
-}
-
-#[derive(Deserialize)]
-struct RawSessionTool {
-    slug: String,
     #[serde(default)]
-    name: Option<String>,
-    #[serde(default)]
-    description: Option<String>,
-    #[serde(default)]
-    tags: Vec<String>,
-    #[serde(alias = "input_schema")]
-    input_parameters: Value,
-}
-
-impl From<RawSessionTool> for ToolRouterToolDto {
-    fn from(raw: RawSessionTool) -> Self {
-        Self {
-            slug: raw.slug,
-            name: raw.name.unwrap_or_default(),
-            description: raw.description.unwrap_or_default(),
-            tags: raw.tags,
-            input_parameters: raw.input_parameters,
-        }
-    }
-}
-
-#[derive(Deserialize)]
-struct RawSessionExecuteResult {
-    #[serde(default)]
-    data: Value,
-    #[serde(default)]
-    error: Value,
-    #[serde(default)]
-    result_type: Option<String>,
-    #[serde(default)]
-    log_id: Option<String>,
-    #[serde(default)]
-    successful: Option<bool>,
-}
-
-impl From<RawSessionExecuteResult> for ToolRouterExecuteResponse {
-    fn from(raw: RawSessionExecuteResult) -> Self {
-        let error = match raw.error {
-            Value::Null => None,
-            Value::String(message) if message.trim().is_empty() => None,
-            Value::String(message) => Some(message),
-            other => Some(other.to_string()),
-        };
-        let successful = raw
-            .successful
-            .unwrap_or_else(|| raw.result_type.as_deref() == Some("completed"));
-        Self {
-            data: raw.data,
-            error,
-            result_type: raw.result_type,
-            log_id: raw.log_id,
-            successful,
-        }
-    }
+    mcp: Option<RawSessionMcp>,
 }
 
 #[derive(Deserialize)]
@@ -181,7 +161,7 @@ fn failure(status: u16, detail: &str) -> ApiError {
 
 async fn call<T: DeserializeOwned>(
     state: &ServerState,
-    method: Method,
+    method: ReqMethod,
     path: &str,
     query: &[(&str, String)],
     body: Option<Value>,
@@ -242,7 +222,7 @@ async fn catalog_entries(state: &ServerState) -> ApiResult<Vec<ConnectorCatalogE
         .try_get_with((), async move {
             let page: Page<ToolkitWire> = call(
                 &state_bg,
-                Method::GET,
+                ReqMethod::GET,
                 "/toolkits",
                 &[
                     ("type", "native".to_string()),
@@ -293,7 +273,10 @@ async fn catalog_entries(state: &ServerState) -> ApiResult<Vec<ConnectorCatalogE
             Ok::<_, ApiError>(Arc::new(entries))
         })
         .await
-        .map_err(|err| Arc::try_unwrap(err).unwrap_or_else(|e| ApiError::upstream(e.status.as_u16(), e.message())))?;
+        .map_err(|err| {
+            Arc::try_unwrap(err)
+                .unwrap_or_else(|e| ApiError::upstream(e.status.as_u16(), e.message()))
+        })?;
     Ok((*cached).clone())
 }
 
@@ -312,7 +295,7 @@ async fn fetch_active_accounts(
 ) -> ApiResult<Vec<ConnectedAccount>> {
     let page: Page<ConnectedAccount> = call(
         state,
-        Method::GET,
+        ReqMethod::GET,
         "/connected_accounts",
         &[
             ("user_ids", user_id.to_string()),
@@ -333,16 +316,16 @@ async fn fetch_active_accounts(
 async fn cached_active_accounts(
     state: &ServerState,
     user_id: &str,
-) -> ApiResult<Arc<Vec<AccountWire>>> {
+) -> ApiResult<Arc<Vec<ConnectorAccountDto>>> {
     let state_bg = state.clone();
     let uid = user_id.to_string();
     state
         .connector_accounts_cache
         .try_get_with(user_id.to_string(), async move {
-            let accounts: Vec<AccountWire> = fetch_active_accounts(&state_bg, &uid)
+            let accounts: Vec<ConnectorAccountDto> = fetch_active_accounts(&state_bg, &uid)
                 .await?
                 .into_iter()
-                .map(|account| AccountWire {
+                .map(|account| ConnectorAccountDto {
                     id: account.id,
                     toolkit: account.toolkit.slug,
                     status: account.status,
@@ -367,15 +350,9 @@ pub async fn accounts(
     Extension(user): Extension<VerifiedUser>,
 ) -> ApiResult<Json<ConnectorAccountsResponse>> {
     let cached = cached_active_accounts(&state, &user.id).await?;
-    let accounts: Vec<ConnectorAccountDto> = cached
-        .iter()
-        .map(|account| ConnectorAccountDto {
-            id: account.id.clone(),
-            toolkit: account.toolkit.clone(),
-            status: account.status.clone(),
-        })
-        .collect();
-    Ok(Json(ConnectorAccountsResponse { accounts }))
+    Ok(Json(ConnectorAccountsResponse {
+        accounts: (*cached).clone(),
+    }))
 }
 
 fn callback_url_for_platform(base: &str, platform: Option<&str>) -> String {
@@ -413,11 +390,11 @@ pub async fn connect(
     }
     let callback_url =
         callback_url_for_platform(&state.config.composio.callback_url, request.platform.as_deref());
-    let session_id = create_raw_session(&state, &user.id, &callback_url).await?;
+    let created = create_raw_session(&state, &user.id, &callback_url).await?;
     let link: Link = call(
         &state,
-        Method::POST,
-        &format!("/tool_router/session/{session_id}/link"),
+        ReqMethod::POST,
+        &format!("/tool_router/session/{}/link", created.session_id),
         &[],
         Some(json!({
             "toolkit": toolkit,
@@ -443,16 +420,12 @@ pub async fn disconnect(
     Extension(user): Extension<VerifiedUser>,
     ApiPath(account_id): ApiPath<String>,
 ) -> ApiResult<Json<OkResponse>> {
-    if account_id.is_empty()
-        || !account_id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
-    {
+    if !is_safe_identifier(&account_id) {
         return Err(ApiError::bad_request("Invalid account id").with_code("BAD_ACCOUNT"));
     }
     let owned: Page<ConnectedAccount> = call(
         &state,
-        Method::GET,
+        ReqMethod::GET,
         "/connected_accounts",
         &[
             ("user_ids", user.id.clone()),
@@ -467,7 +440,7 @@ pub async fn disconnect(
     }
     let _: Value = call(
         &state,
-        Method::DELETE,
+        ReqMethod::DELETE,
         &format!("/connected_accounts/{account_id}"),
         &[],
         None,
@@ -482,10 +455,10 @@ async fn create_raw_session(
     state: &ServerState,
     user_id: &str,
     callback_url: &str,
-) -> ApiResult<String> {
+) -> ApiResult<RawSessionCreate> {
     let created: RawSessionCreate = call(
         state,
-        Method::POST,
+        ReqMethod::POST,
         "/tool_router/session",
         &[],
         Some(json!({
@@ -510,178 +483,78 @@ async fn create_raw_session(
             "The connector service returned an invalid session identifier.",
         ));
     }
-    Ok(created.session_id)
+    Ok(created)
 }
 
-async fn create_tool_router_session(
+pub async fn create_mcp_session_raw(
     state: &ServerState,
     user_id: &str,
     platform: Option<&str>,
-) -> ApiResult<ToolRouterSessionResponse> {
+) -> ApiResult<(String, String, HashMap<String, String>)> {
     let callback_url =
         callback_url_for_platform(&state.config.composio.callback_url, platform);
-    let session_id = create_raw_session(state, user_id, &callback_url).await?;
-    let mut tools = Vec::new();
-    let mut cursor: Option<String> = None;
-    for _ in 0..MAX_SESSION_TOOL_PAGES {
-        let mut query = vec![("limit", PAGE_LIMIT.to_string())];
-        if let Some(next) = cursor.take() {
-            query.push(("cursor", next));
-        }
-        let page: Page<RawSessionTool> = call(
-            state,
-            Method::GET,
-            &format!("/tool_router/session/{session_id}/tools"),
-            &query,
-            None,
-            SESSION_TIMEOUT_SECS,
-        )
-        .await?;
-        tools.extend(page.items.into_iter().map(Into::into));
-        match page.next_cursor.filter(|c| !c.trim().is_empty()) {
-            Some(next) => cursor = Some(next),
-            None => break,
-        }
+    let created = create_raw_session(state, user_id, &callback_url).await?;
+    let mcp = created.mcp.ok_or_else(|| {
+        ApiError::bad_gateway("The connector service did not return an MCP endpoint.")
+    })?;
+    let url = mcp.url.trim().to_string();
+    if url.is_empty() {
+        return Err(ApiError::bad_gateway(
+            "The connector service returned an empty MCP endpoint URL.",
+        ));
     }
-    Ok(ToolRouterSessionResponse {
-        session_id,
-        tools,
-    })
+    let mut headers = mcp.headers;
+    if !headers.keys().any(|k| k.eq_ignore_ascii_case("x-api-key")) {
+        headers.insert(
+            "x-api-key".to_string(),
+            state.config.composio.api_key.clone(),
+        );
+    }
+    Ok((created.session_id, url, headers))
 }
 
-#[utoipa::path(
-    post,
-    path = "/composio/session",
-    request_body = ToolRouterSessionRequest,
-    responses((status = 200, body = ToolRouterSessionResponse))
-)]
-pub async fn create_session(
-    State(state): State<ServerState>,
-    Extension(user): Extension<VerifiedUser>,
-    ApiJson(request): ApiJson<ToolRouterSessionRequest>,
-) -> ApiResult<Json<ToolRouterSessionResponse>> {
-    let session =
-        create_tool_router_session(&state, &user.id, request.platform.as_deref()).await?;
-    Ok(Json(session))
-}
-
-async fn execute_tool_router_tool(
-    state: &ServerState,
-    user_id: &str,
-    session_id: &str,
-    tool_slug: &str,
-    arguments: Value,
-) -> ApiResult<ToolRouterExecuteResponse> {
-    if !is_safe_identifier(session_id) {
-        return Err(ApiError::bad_request("Invalid session id").with_code("BAD_SESSION"));
-    }
-    if !is_safe_identifier(tool_slug) {
-        return Err(ApiError::bad_request("Invalid tool slug").with_code("BAD_SLUG"));
-    }
-    let result: RawSessionExecuteResult = call(
-        state,
-        Method::POST,
-        &format!("/tool_router/session/{session_id}/execute"),
-        &[],
-        Some(json!({
-            "tool_slug": tool_slug,
-            "arguments": arguments,
-        })),
-        EXECUTE_TIMEOUT_SECS,
-    )
-    .await?;
-    if tool_slug == "COMPOSIO_MANAGE_CONNECTIONS" {
-        state.connector_accounts_cache.invalidate(user_id).await;
-    }
-    Ok(result.into())
-}
-
-#[utoipa::path(
-    post,
-    path = "/composio/session/{id}/execute",
-    params(("id" = String, Path, description = "Tool Router session ID")),
-    request_body = ToolRouterExecuteRequest,
-    responses((status = 200, body = ToolRouterExecuteResponse))
-)]
-pub async fn execute_session_tool(
+pub async fn mcp_proxy(
     State(state): State<ServerState>,
     Extension(user): Extension<VerifiedUser>,
     ApiPath(session_id): ApiPath<String>,
-    ApiJson(request): ApiJson<ToolRouterExecuteRequest>,
-) -> ApiResult<Json<ToolRouterExecuteResponse>> {
-    let res = execute_tool_router_tool(
-        &state,
-        &user.id,
-        &session_id,
-        &request.tool_slug,
-        Value::Object(request.arguments),
+    method: Method,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult<Response> {
+    if !is_safe_identifier(&session_id) {
+        return Err(ApiError::bad_request("Invalid session id").with_code("BAD_SESSION"));
+    }
+    let cached = state
+        .composio_mcp_sessions
+        .get(&session_id)
+        .await
+        .filter(|entry| entry.user_id == user.id)
+        .ok_or_else(|| ApiError::not_found("Unknown MCP session"))?;
+    let called_tool = if method == Method::POST {
+        super::jsonrpc_tool_call_name(&body)
+    } else {
+        None
+    };
+    let mut extra = Vec::with_capacity(cached.headers.len());
+    for (k, v) in &cached.headers {
+        let name = HeaderName::from_bytes(k.as_bytes())
+            .map_err(|_| ApiError::bad_gateway("Invalid MCP header name"))?;
+        let val = HeaderValue::from_str(v)
+            .map_err(|_| ApiError::bad_gateway("Invalid MCP header value"))?;
+        extra.push((name, val));
+    }
+    let resp = super::proxy_mcp(
+        &state.streaming_http,
+        SERVICE,
+        &cached.url,
+        extra,
+        method,
+        &headers,
+        body,
     )
     .await?;
-    Ok(Json(res))
-}
-
-fn map_api_err(err: ApiError) -> ComposioError {
-    let code = err
-        .body
-        .get("code")
-        .and_then(Value::as_str)
-        .map(str::to_string);
-    ComposioError::Rejected {
-        status: err.status.as_u16(),
-        code,
-        message: err.message().to_string(),
+    if called_tool.as_deref() == Some("COMPOSIO_MANAGE_CONNECTIONS") && resp.status().is_success() {
+        state.connector_accounts_cache.invalidate(&user.id).await;
     }
-}
-
-#[derive(Clone)]
-pub struct InProcessComposioTransport {
-    pub state: ServerState,
-    pub user_id: String,
-}
-
-#[async_trait]
-impl ComposioTransport for InProcessComposioTransport {
-    async fn catalog(&self) -> Result<Vec<ConnectorCatalogEntry>, ComposioError> {
-        catalog_entries(&self.state).await.map_err(map_api_err)
-    }
-
-    async fn accounts(&self) -> Result<Vec<AccountWire>, ComposioError> {
-        let cached = cached_active_accounts(&self.state, &self.user_id)
-            .await
-            .map_err(map_api_err)?;
-        Ok((*cached).clone())
-    }
-
-    async fn connect(&self, _toolkit: &str) -> Result<String, ComposioError> {
-        Err(ComposioError::Rejected {
-            status: 400,
-            code: Some("LOCAL_ONLY".to_string()),
-            message: "Connector linking must be performed from the client.".to_string(),
-        })
-    }
-
-    async fn disconnect(&self, _account_id: &str) -> Result<(), ComposioError> {
-        Err(ComposioError::Rejected {
-            status: 400,
-            code: Some("LOCAL_ONLY".to_string()),
-            message: "Connector unlinking must be performed from the client.".to_string(),
-        })
-    }
-
-    async fn create_session(&self, platform: Option<&str>) -> Result<SessionWire, ComposioError> {
-        create_tool_router_session(&self.state, &self.user_id, platform)
-            .await
-            .map_err(map_api_err)
-    }
-
-    async fn execute_session_tool(
-        &self,
-        session_id: &str,
-        tool_slug: &str,
-        arguments: Value,
-    ) -> Result<ExecuteWire, ComposioError> {
-        execute_tool_router_tool(&self.state, &self.user_id, session_id, tool_slug, arguments)
-            .await
-            .map_err(map_api_err)
-    }
+    Ok(resp)
 }

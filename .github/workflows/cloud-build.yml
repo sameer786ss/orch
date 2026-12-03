@@ -1,20 +1,6 @@
 name: Cloud Build
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - Cargo.toml
-      - Cargo.lock
-      - rust-toolchain.toml
-      - .cargo/**
-      - crates/protocol/**
-      - crates/engine/**
-      - crates/runtime-cloud/**
-      - crates/orchd/**
-      - services/cloud/**
-      - .github/workflows/cloud-build.yml
   workflow_dispatch:
 
 concurrency:

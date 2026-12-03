@@ -71,10 +71,11 @@ fun buildRows(messages: List<ChatMessageView>): List<ChatRow> = messages.flatMap
 fun rowsOf(
     message: ChatMessageView,
     cancelled: Boolean = false,
-    previewUris: List<String?> = emptyList()
+    previewUris: List<String?> = emptyList(),
+    rowPrefix: String = message.id
 ): List<ChatRow> {
     if (message.role == MessageRole.USER) {
-        return listOf(UserRow(message.id, message.text.orEmpty(), message.attachments, previewUris))
+        return listOf(UserRow(rowPrefix, message.text.orEmpty(), message.attachments, previewUris))
     }
 
     val rows = ArrayList<ChatRow>()
@@ -84,12 +85,15 @@ fun rowsOf(
     var openWorkDuration: Long? = null
     var openWorkStopped = false
     var openWorkActive = false
+    var workOrdinal = 0
+    var compactionOrdinal = 0
+    var textOrdinal = 0
 
     fun flushWork() {
-        val workId = openWorkId ?: return
+        openWorkId ?: return
         if (openWorkItems.isNotEmpty() || openWorkActive) {
             rows += WorkRow(
-                key = "${message.id}:w:$workId",
+                key = "$rowPrefix:w:${workOrdinal++}",
                 items = openWorkItems,
                 durationSeconds = openWorkDuration,
                 stopped = openWorkStopped,
@@ -125,7 +129,7 @@ fun rowsOf(
             is MessageItemView.Compacted -> {
                 flushWork()
                 rows += CompactionRow(
-                    key = "${message.id}:k:${item.id}",
+                    key = "$rowPrefix:k:${compactionOrdinal++}",
                     originalMessageCount = item.originalMessageCount.toInt()
                 )
                 index++
@@ -138,7 +142,7 @@ fun rowsOf(
                 val text = run.joinToString("\n\n") { it.text.trim('\n') }
                 val live = message.streaming && (end == items.size || run.last().active)
                 if (text.isNotBlank()) {
-                    rows += TextRow("${message.id}:t:${run.first().id}", text, live)
+                    rows += TextRow("$rowPrefix:t:${textOrdinal++}", text, live)
                 }
                 index = end
             }
@@ -149,16 +153,16 @@ fun rowsOf(
     val note = message.notice
     if (message.streaming) {
         if (!note.isNullOrBlank()) {
-            rows += PendingRow("${message.id}:n", note)
+            rows += PendingRow("$rowPrefix:n", note)
         } else if (rows.isEmpty()) {
-            rows += PendingRow("${message.id}:p", "Thinking")
+            rows += PendingRow("$rowPrefix:p", "Thinking")
         }
     }
-    message.error?.let { rows += NoticeRow("${message.id}:e", it, isError = true) }
-    if (cancelled) rows += NoticeRow("${message.id}:x", "Stopped", isError = false)
+    message.error?.let { rows += NoticeRow("$rowPrefix:e", it, isError = true) }
+    if (cancelled) rows += NoticeRow("$rowPrefix:x", "Stopped", isError = false)
     if (!message.streaming) {
         val copy = rows.filterIsInstance<TextRow>().joinToString("\n\n") { it.text.trim() }
-        if (copy.isNotBlank()) rows += CopyRow("${message.id}:c", copy)
+        if (copy.isNotBlank()) rows += CopyRow("$rowPrefix:c", copy)
     }
     return rows
 }

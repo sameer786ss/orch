@@ -19,7 +19,7 @@ workspace = true
 [features]
 default = ["ws"]
 ws = [
-    "dep:orch-protocol",
+    "dep:orch-core",
     "dep:base64",
     "dep:futures",
     "dep:getrandom",
@@ -36,7 +36,7 @@ uniffi = ["dep:uniffi"]
 bindgen = ["uniffi", "uniffi/cli"]
 
 [dependencies]
-orch-protocol     = { workspace = true, optional = true }
+orch-core         = { workspace = true, optional = true }
 base64            = { workspace = true, optional = true }
 futures           = { workspace = true, optional = true }
 getrandom         = { version = "0.2", optional = true }

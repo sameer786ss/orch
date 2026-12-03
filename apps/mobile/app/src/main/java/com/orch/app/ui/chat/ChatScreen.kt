@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -75,6 +76,7 @@ import com.orch.app.ui.components.OrchCenteredSpinner
 import com.orch.app.ui.components.OrchEmptyMessage
 import com.orch.app.ui.components.OrchPrimaryButton
 import com.orch.app.ui.theme.OrchDimens
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import com.orch.app.protocol.CloudProjectDto
 import com.orch.app.protocol.DictationEvent
@@ -352,7 +354,7 @@ private fun MessageList(
                 lastSeenPromptKey = newestPromptKey
                 autoFollow = true
                 val lastIdx = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
-                listState.animateScrollToItem(lastIdx, Int.MAX_VALUE)
+                listState.animateScrollToItem(lastIdx)
             }
         }
 
@@ -360,17 +362,17 @@ private fun MessageList(
             if (!autoFollow) return@LaunchedEffect
             snapshotFlow {
                 val info = listState.layoutInfo
-                val lastVisible = info.visibleItemsInfo.lastOrNull()
-                val bottomEdge = lastVisible?.let { it.offset + it.size } ?: 0
-                val flags = (if (listState.canScrollForward) 1L else 0L) or
-                    (if (listState.isScrollInProgress) 2L else 0L)
-                (info.totalItemsCount.toLong() shl 34) xor
-                    ((bottomEdge.toLong() and 0xFFFFFFFFL) shl 2) xor
-                    flags
-            }.collect {
-                if (autoFollow && !listState.isScrollInProgress && listState.canScrollForward) {
-                    val lastIdx = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
-                    listState.scrollToItem(lastIdx, Int.MAX_VALUE)
+                val last = info.visibleItemsInfo.lastOrNull() ?: return@snapshotFlow null
+                val targetBottom = info.viewportEndOffset - info.afterContentPadding
+                val overflow = (last.offset + last.size) - targetBottom
+                Triple(info.totalItemsCount, last.index, overflow)
+            }.distinctUntilChanged().collect { snap ->
+                if (!autoFollow || listState.isScrollInProgress || snap == null) return@collect
+                val (total, lastVisibleIndex, overflow) = snap
+                if (lastVisibleIndex < total - 1) {
+                    listState.scrollToItem((total - 1).coerceAtLeast(0))
+                } else if (overflow > 0) {
+                    listState.scrollBy(overflow.toFloat())
                 }
             }
         }
@@ -423,7 +425,7 @@ private fun MessageList(
                         autoFollow = true
                         scope.launch {
                             val lastIdx = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
-                            listState.animateScrollToItem(lastIdx, Int.MAX_VALUE)
+                            listState.animateScrollToItem(lastIdx)
                         }
                     },
                     shape = CircleShape,

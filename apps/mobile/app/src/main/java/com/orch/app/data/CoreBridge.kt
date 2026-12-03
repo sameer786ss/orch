@@ -496,19 +496,21 @@ class CoreBridge(
 
                 var hitDone = false
                 streamSse(url = url, lastEventId = lastEventId) { id, data ->
-                    if (id != null) {
-                        lastEventId = id
-                        id.toLongOrNull()?.let { if (it > afterSeq) afterSeq = it }
-                    }
                     if (data.isBlank()) return@streamSse true
-                    backoffMs = INITIAL_BACKOFF_MS
-                    retries = 0
 
                     val event = OrchJson.decodeFromString<SessionStreamEvent>(data)
                     if (event is SessionStreamEvent.Heartbeat) return@streamSse true
 
                     val outcome = reducer.applyStreamEvent(event)
                     for (patch in outcome.patches) onPatch(patch)
+
+                    backoffMs = INITIAL_BACKOFF_MS
+                    retries = 0
+                    if (id != null) {
+                        lastEventId = id
+                        id.toLongOrNull()?.let { if (it > afterSeq) afterSeq = it }
+                    }
+                    afterSeq = maxOf(afterSeq, reducer.lastSeq())
 
                     if (outcome.needsResync) {
                         val reloaded = loadSession(sessionId, limit = 120)
@@ -523,7 +525,6 @@ class CoreBridge(
                     true
                 }
 
-                for (p in reducer.flushPending()) onPatch(p)
                 afterSeq = reducer.lastSeq()
                 if (hitDone) {
                     finished = true

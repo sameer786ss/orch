@@ -3,29 +3,23 @@ use std::sync::OnceLock;
 use axum::body::{Body, Bytes};
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::Response;
-use orch_protocol::events::{
-    ActiveTurnSnapshot, BlobRef, ChatEvent, DictationEvent, HistoryUserPart, LiveTurnItem,
-    SessionPageResponse, SessionRecord, SessionRecordPage, SessionStreamEvent, SessionSummary,
-    ToolDisplayInfo, ToolIcon, ToolStatus, TurnUsage, UserEvent,
+use orch_core::wire::events::{
+    BlobRef, DictationEvent, SessionPageResponse, SessionRecordPage, SessionStreamEvent,
+    SessionSummary, ToolDisplayInfo, ToolIcon, ToolStatus, TurnUsage, UserEvent,
 };
-use orch_protocol::models::{
+use orch_core::wire::models::{
     AuthExchangeRequest, AuthExchangeResponse, AuthHandoffRequest, AuthHandoffResponse,
     AuthRefreshRequest, AuthRefreshResponse, AuthUserDto, BootstrapResponse, BudgetDto,
     ClientLimits, CloudDirListing, CloudFileContent, CloudFileEntry, CloudFileListResponse,
     CloudProjectDto, CloudTreeEntry, ConnectorAccountDto, ConnectorAccountsResponse,
-    ConnectorCatalogEntry, ConnectorConnectRequest, ConnectorDto, CreateProjectRequest, ModelInfo,
-    OkResponse, RedirectUrlResponse, StartTurnRequest, StartTurnResponse, TerminalTicketResponse,
-    ToolRouterExecuteRequest, ToolRouterExecuteResponse, ToolRouterSessionRequest,
-    ToolRouterSessionResponse, ToolRouterToolDto, TranscribeTicketResponse, UserDisplay,
+    ConnectorCatalogEntry, ConnectorConnectRequest, ConnectorDto, CreateProjectRequest,
+    ModelInfo, OkResponse, RedirectUrlResponse, StartTurnRequest, StartTurnResponse,
+    TerminalTicketResponse, TranscribeTicketResponse, UserDisplay,
 };
-use orch_protocol::views::{
-    ActiveTurnView, AttachmentView, ChatMessageView, MessageItemView, MessageRole, SessionPatch,
-    SessionViewState,
+use orch_core::wire::views::{
+    ActiveTurnView, AttachmentView, ChatMessageView, MessageItemView, MessageRole,
 };
 use utoipa::OpenApi;
-
-use crate::gateway::tavily::SearchRequest;
-use crate::gateway::utility::{SummarizeRequest, SummarizeResponse, TitleRequest, TitleResponse};
 
 #[derive(OpenApi)]
 #[openapi(
@@ -38,16 +32,11 @@ use crate::gateway::utility::{SummarizeRequest, SummarizeResponse, TitleRequest,
         crate::gateway::auth_handoff::refresh_token,
         crate::gateway::auth_handoff::get_me,
         crate::gateway::openai::list_models,
-        crate::gateway::utility::handle_title,
-        crate::gateway::utility::handle_summarize,
-        crate::gateway::tavily::handle,
         crate::gateway::transcribe::issue_ticket,
         crate::gateway::composio::catalog,
         crate::gateway::composio::accounts,
         crate::gateway::composio::connect,
         crate::gateway::composio::disconnect,
-        crate::gateway::composio::create_session,
-        crate::gateway::composio::execute_session_tool,
     ),
     components(schemas(
         AuthUserDto,
@@ -82,18 +71,6 @@ use crate::gateway::utility::{SummarizeRequest, SummarizeResponse, TitleRequest,
         MessageItemView,
         ChatMessageView,
         ActiveTurnView,
-        SessionViewState,
-        SessionPatch,
-        ToolRouterSessionRequest,
-        ToolRouterToolDto,
-        ToolRouterSessionResponse,
-        ToolRouterExecuteRequest,
-        ToolRouterExecuteResponse,
-        TitleRequest,
-        TitleResponse,
-        SummarizeRequest,
-        SummarizeResponse,
-        SearchRequest,
         CloudFileEntry,
         CloudFileListResponse,
         CloudTreeEntry,
@@ -102,15 +79,10 @@ use crate::gateway::utility::{SummarizeRequest, SummarizeResponse, TitleRequest,
         ToolIcon,
         ToolDisplayInfo,
         TurnUsage,
-        HistoryUserPart,
-        ChatEvent,
-        SessionRecord,
         SessionRecordPage,
         SessionSummary,
         SessionPageResponse,
         ToolStatus,
-        LiveTurnItem,
-        ActiveTurnSnapshot,
         SessionStreamEvent,
         UserEvent,
     ))
@@ -119,11 +91,11 @@ pub struct ApiDoc;
 
 pub fn build_openapi() -> utoipa::openapi::OpenApi {
     let mut doc = ApiDoc::openapi();
-    let orchd_doc = orchd::openapi_doc();
-    for (path, item) in orchd_doc.paths.paths {
+    let core_doc = orch_core::server::openapi_doc();
+    for (path, item) in core_doc.paths.paths {
         doc.paths.paths.insert(format!("/cloud{path}"), item);
     }
-    if let Some(comp) = orchd_doc.components {
+    if let Some(comp) = core_doc.components {
         let target = doc.components.get_or_insert_with(Default::default);
         target.schemas.extend(comp.schemas);
         target.responses.extend(comp.responses);

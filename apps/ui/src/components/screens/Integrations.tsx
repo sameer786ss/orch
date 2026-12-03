@@ -135,6 +135,7 @@ export function Integrations() {
       ...categories.map((id) => ({ id, label: titleCase(id), count: connectors.filter((c) => c.category === id).length })),
     ];
   }, [connectors]);
+
   const visible = useMemo(
     () =>
       filter === "all"
@@ -196,10 +197,14 @@ export function Integrations() {
         {visible.map((c) => (
           <ConnectorCard key={c.id} connector={c} pending={pending} onConnect={connect} onDisconnect={disconnect} />
         ))}
-        {visible.length === 0 && <p className="empty">No integrations in this category</p>}
+        {visible.length === 0 && (
+          <p className="empty">
+            {filter === "all" ? "No integrations available" : "No integrations in this category"}
+          </p>
+        )}
       </div>
       <div className="foot integrations-foot">
-        Connected accounts are available automatically in every conversation, and the agent can prompt you to connect new apps anytime.
+        Connected accounts are available automatically in every conversation.
       </div>
     </>
   );

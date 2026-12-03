@@ -5,7 +5,7 @@ use orch_client_core::auth::{
     build_signin_url, exchange_handoff_code, fetch_gateway_user, generate_pkce, jwt_expiry_secs,
     refresh_gateway_token, PkceChallenge,
 };
-use orch_engine::error::{AppError, AppResult};
+use orch_core::error::{AppError, AppResult};
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 
@@ -84,7 +84,7 @@ pub fn start_pkce_signin() -> AppResult<(String, PkceChallenge)> {
 }
 
 pub async fn get_user(id_token: &str) -> AppResult<UserProfile> {
-    let http = orch_engine::util::http_client();
+    let http = orch_core::util::http_client();
     let user = fetch_gateway_user(&http, config::gcp_functions_url(), id_token)
         .await
         .map_err(|err| match err.status {
@@ -104,7 +104,7 @@ pub async fn get_user(id_token: &str) -> AppResult<UserProfile> {
 }
 
 pub async fn refresh_session(refresh_token: &str) -> AppResult<AuthSession> {
-    let http = orch_engine::util::http_client();
+    let http = orch_core::util::http_client();
     let res = refresh_gateway_token(&http, config::gcp_functions_url(), refresh_token)
         .await
         .map_err(|err| {
@@ -218,7 +218,7 @@ struct AuthCallbackParams {
 }
 
 fn parse_auth_callback(raw: &str) -> AuthCallbackParams {
-    let normalized = match orch_engine::util::strip_prefix_ignore_ascii_case(raw, "orch://") {
+    let normalized = match orch_core::util::strip_prefix_ignore_ascii_case(raw, "orch://") {
         Some(rest) => format!("http://localhost/{rest}"),
         None => raw.to_string(),
     };
@@ -259,7 +259,7 @@ pub async fn handle_auth_callback(
         .code
         .ok_or_else(|| "No authorization code found in sign-in callback".to_string())?;
 
-    let http = orch_engine::util::http_client();
+    let http = orch_core::util::http_client();
     let res = exchange_handoff_code(&http, config::gcp_functions_url(), &code, &pkce.code_verifier)
         .await
         .map_err(|e| e.to_string())?;

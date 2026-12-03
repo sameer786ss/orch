@@ -1,4 +1,4 @@
-use orch_runtime_cloud::{E2bConfig, R2Config};
+use crate::runtime::{E2bConfig, R2Config};
 
 pub struct Config {
     pub port: u16,
@@ -112,27 +112,19 @@ impl Config {
     }
 }
 
-pub const GOOGLE_CERTS_URL: &str =
-    "https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com";
 pub const GCP_METADATA_TOKEN_URL: &str =
     "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token";
 pub const FIREBASE_SECURETOKEN_URL: &str = "https://securetoken.googleapis.com/v1/token";
 pub const FIREBASE_ACCOUNTS_LOOKUP_URL: &str =
     "https://identitytoolkit.googleapis.com/v1/accounts:lookup";
-pub const TAVILY_SEARCH_URL: &str = "https://api.tavily.com/search";
+pub const TAVILY_MCP_URL: &str = "https://mcp.tavily.com/mcp";
 pub const COMPOSIO_API_BASE: &str = "https://backend.composio.dev/api/v3.1";
 
 pub const UTILITY_MODEL: &str = "gemini-3.5-flash-lite";
-pub const UTILITY_INPUT_PER_MTOK_USD: f64 = 0.25;
-pub const UTILITY_OUTPUT_PER_MTOK_USD: f64 = 1.50;
-pub const TAVILY_SEARCH_COST_USD: f64 = 0.005;
-pub const TRANSCRIBE_MIN_COST_USD: f64 = 0.0001;
 
 pub const DEFAULT_BUDGET_LIMIT_USD: f64 = 20.0;
 pub const BUDGET_CACHE_TTL_SECS: u64 = 30;
-
-pub const AUTH_CACHE_TTL_SECS: u64 = 300;
-pub const AUTH_CACHE_CAPACITY: u64 = 2000;
+pub const BUDGET_CACHE_CAPACITY: u64 = 2000;
 
 pub const HTTP_CONNECT_TIMEOUT_SECS: u64 = 15;
 pub const HTTP_REQUEST_TIMEOUT_SECS: u64 = 120;
@@ -141,11 +133,6 @@ pub const SHUTDOWN_GRACE_SECS: u64 = 25;
 
 pub const DEFAULT_BODY_LIMIT_BYTES: usize = 1024 * 1024;
 pub const LARGE_BODY_LIMIT_BYTES: usize = 64 * 1024 * 1024;
-
-pub const TITLE_PROMPT: &str = "Generate a concise, 3 to 6 word title summarizing this user prompt. Do not use quotes or punctuation.\n\nUser prompt: ";
-pub const TITLE_PROMPT_MAX_CHARS: usize = 2000;
-pub const TITLE_MAX_OUTPUT_TOKENS: u64 = 64;
-pub const SUMMARIZE_DEFAULT_MAX_TOKENS: u64 = 8000;
 
 pub const STREAM_IDLE_TIMEOUT_SECS: u64 = 1800;
 pub const MAX_STREAM_BUFFER_BYTES: usize = 32 * 1024 * 1024;

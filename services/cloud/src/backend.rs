@@ -1,41 +1,38 @@
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use axum::body::Body;
 use axum::http::HeaderMap;
 use bytes::Bytes;
-use futures::StreamExt;
-use orch_engine::config as hconfig;
-use orch_engine::connector_tools::client::ComposioTransport;
-use orch_engine::connectors::ConnectorManager;
-use orch_engine::error::{AppError, AppResult};
-use orch_engine::llm::{build_client_with_http, ChatClient};
-use orch_engine::media;
-use orch_engine::models::ModelInfo;
-use orch_engine::persistence::AttachmentRef;
-use orch_engine::traits::{
-    LlmProvider, SessionStore, SummarizerBackend, WebSearchBackend, WorkspaceRuntime,
-};
-use orch_engine::turn::{ResolvedTurnRuntime, TurnRuntimeResolver, TurnSupervisor};
-use orch_engine::util::safe_file_name;
-use orch_protocol::events::{BlobRef, SessionPageRequest, SessionPageResponse};
-use orch_protocol::models::{
-    CloudDirListing, CloudFileContent, CloudFileListResponse, CloudProjectDto,
-    CreateProjectRequest, StartTurnRequest,
-};
-use orch_runtime_cloud::{
+use orch_core::error::{AppError, AppResult};
+use orch_core::llm::{build_client_with_http, AttachmentRef, ChatClient};
+use orch_core::mcp::McpEndpoint;
+use orch_core::media;
+use orch_core::models::ModelInfo;
+use orch_core::traits::{LlmProvider, RemoteShell, SessionStore};
+use rig::operation::Completion;
+use rig::DynModel;
+use rig_tools::workspace::Workspace;
+use orch_core::turn::{ResolvedTurnRuntime, TurnRuntimeResolver, TurnSupervisor};
+use orch_core::util::safe_file_name;
+use orch_core::wire::events::{BlobRef, SessionPageRequest, SessionPageResponse};
+use orch_core::wire::models::{CloudDirListing, CloudProjectDto, CreateProjectRequest, StartTurnRequest};
+use crate::runtime::{
     config as cloud_cfg, workspace, CloudBlobStore, CloudSessionStore, CloudWorkspace,
-    CloudWorkspaceRuntime, E2bPtySession, SandboxLease,
+    E2bPtySession, E2bRemoteShell, E2bWorkspace, LazySandbox, SandboxTarget, StagedUpload,
 };
-use orchd::{BinaryStream, OpenedTerminal, OrchEnvironment, OrchService, OrchUser, PreparedTurn, TerminalSession};
+use orch_core::server::{
+    BinaryStream, OpenedTerminal, OrchEnvironment, OrchService, OrchUser, PreparedTurn,
+    TerminalSession, WorkspaceHandle,
+};
 use tokio::sync::mpsc;
 use tokio_util::io::ReaderStream;
 use tokio_util::sync::CancellationToken;
 
-use crate::gateway::composio::InProcessComposioTransport;
-use crate::gateway::tavily::InProcessWebSearchBackend;
+use crate::gateway;
 use crate::gateway::openai::OpenAiHttp;
-use crate::gateway::utility::{generate_title, InProcessSummarizerBackend};
+use crate::gateway::utility::UtilityHttp;
 use crate::shared::auth;
 use crate::state::ServerState;
 
@@ -75,49 +72,34 @@ impl LlmProvider for CloudLlmProvider {
         ))
     }
 
-    fn summarizer(&self) -> Arc<dyn SummarizerBackend> {
-        Arc::new(InProcessSummarizerBackend {
-            state: self.state.clone(),
-            user_id: self.user_id.clone(),
-        })
+    fn summary_model(&self) -> AppResult<DynModel<Completion>> {
+        Ok(build_client_with_http(
+            "http://inprocess",
+            UtilityHttp {
+                state: self.state.clone(),
+            },
+        )
+        .chat("utility")
+        .into())
     }
 
-    fn web_search(&self) -> Arc<dyn WebSearchBackend> {
-        Arc::new(InProcessWebSearchBackend {
-            state: self.state.clone(),
-            user_id: self.user_id.clone(),
-        })
-    }
-
-    fn composio_transport(&self) -> Option<Arc<dyn ComposioTransport>> {
-        Some(Arc::new(InProcessComposioTransport {
-            state: self.state.clone(),
-            user_id: self.user_id.clone(),
-        }))
-    }
-
-    async fn generate_title(&self, prompt: &str) -> AppResult<String> {
-        generate_title(&self.state, &self.user_id, prompt)
-            .await
-            .map_err(|e| AppError::Gateway {
-                status: e.status.as_u16(),
-                body: e.message().to_string(),
-            })
+    async fn mcp_endpoints(&self, platform: Option<&str>) -> AppResult<Vec<McpEndpoint>> {
+        gateway::mcp::resolve_direct_mcp_endpoints(&self.state, &self.user_id, platform).await
     }
 }
 
-async fn stage_attachments(
+async fn prepare_attachments(
     blobs: &CloudBlobStore,
     user_id: &str,
-    lease: &SandboxLease,
     refs: &[BlobRef],
-) -> AppResult<Vec<AttachmentRef>> {
+) -> AppResult<(Vec<AttachmentRef>, Vec<StagedUpload>)> {
     if refs.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     }
     let loaded = blobs.load_user_blobs(user_id, refs).await?;
-    let client = &lease.manager.client;
-    futures::future::try_join_all(loaded.into_iter().map(|(blob, bytes)| async move {
+    let mut attachments = Vec::with_capacity(loaded.len());
+    let mut staged = Vec::with_capacity(loaded.len());
+    for (blob, bytes) in loaded {
         let safe_name = safe_file_name(&blob.name);
         let staged_path = format!(
             "{}/{}_{}",
@@ -125,10 +107,9 @@ async fn stage_attachments(
             &blob.blob_id[..8.min(blob.blob_id.len())],
             safe_name
         );
-        client.write_bytes(&lease.conn, &staged_path, &bytes).await?;
         let is_image = media::is_image_mime(&blob.mime_type) || media::is_image_ext(&blob.name);
-        Ok(AttachmentRef {
-            path: staged_path,
+        attachments.push(AttachmentRef {
+            path: staged_path.clone(),
             name: blob.name,
             is_image,
             blob_id: Some(blob.blob_id),
@@ -138,61 +119,50 @@ async fn stage_attachments(
             width: blob.width,
             height: blob.height,
             raw_bytes: Some(bytes.to_vec()),
-        })
-    }))
-    .await
+        });
+        staged.push(StagedUpload {
+            path: staged_path,
+            bytes,
+        });
+    }
+    Ok((attachments, staged))
 }
 
 struct CloudTurnResolver {
     state: ServerState,
     user_id: String,
     cw: CloudWorkspace,
-    doc_id: String,
     attachment_refs: Vec<BlobRef>,
-    platform: Option<String>,
-    llm: Arc<dyn LlmProvider>,
 }
 
 #[async_trait]
 impl TurnRuntimeResolver for CloudTurnResolver {
     async fn resolve(&self) -> AppResult<ResolvedTurnRuntime> {
-        let connectors_fut = async {
-            if let Some(transport) = self.llm.composio_transport() {
-                let mgr = ConnectorManager::new_with_shared_caches(
-                    transport,
-                    self.user_id.clone(),
-                    self.state.connector_catalog_cache.clone(),
-                    self.state.connector_accounts_cache.clone(),
-                );
-                Ok::<_, AppError>(
-                    mgr.prepare_session(self.platform.as_deref().or(Some("web")))
-                        .await
-                        .unwrap_or_default(),
-                )
-            } else {
-                Ok(Vec::new())
-            }
-        };
-
-        let (lease_raw, connector_tools) = tokio::try_join!(
-            self.state.sandbox_manager.acquire(&self.user_id, &self.cw),
-            connectors_fut,
-        )?;
-        let lease = Arc::new(lease_raw);
-        let attachments =
-            stage_attachments(&self.state.blobs, &self.user_id, &lease, &self.attachment_refs)
-                .await?;
-        let ops: Arc<dyn WorkspaceRuntime> = Arc::new(CloudWorkspaceRuntime {
-            lease: lease.clone(),
+        let (attachments, staged) =
+            prepare_attachments(&self.state.blobs, &self.user_id, &self.attachment_refs).await?;
+        let lazy = Arc::new(LazySandbox::new(
+            self.state.sandbox_manager.clone(),
+            self.user_id.clone(),
+            self.cw.clone(),
+            staged,
+        ));
+        let target = SandboxTarget::Lazy(lazy.clone());
+        let workspace: Arc<dyn Workspace> = Arc::new(E2bWorkspace {
+            target: target.clone(),
             repo_dir: self.cw.repo_dir.clone(),
-            workspace_doc_id: self.doc_id.clone(),
+            rt: tokio::runtime::Handle::current(),
+        });
+        let remote_shell: Arc<dyn RemoteShell> = Arc::new(E2bRemoteShell {
+            target,
+            default_cwd: self.cw.repo_dir.clone(),
         });
 
         Ok(ResolvedTurnRuntime {
-            ops,
+            workspace,
+            root: Some(PathBuf::from(&self.cw.repo_dir)),
+            remote_shell: Some(remote_shell),
             attachments,
-            connector_tools,
-            keep_alive: Some(lease),
+            keep_alive: Some(lazy),
         })
     }
 }
@@ -214,7 +184,7 @@ impl CloudEnv {
         &self,
         user_id: &str,
         session_id: &str,
-    ) -> AppResult<orch_runtime_cloud::CloudSessionRecord> {
+    ) -> AppResult<crate::runtime::CloudSessionRecord> {
         let rec = self
             .state
             .db
@@ -238,7 +208,7 @@ impl OrchEnvironment for CloudEnv {
         self.state.shutdown.clone()
     }
 
-    fn user_events(&self) -> &orchd::UserEventHub {
+    fn user_events(&self) -> &orch_core::server::UserEventHub {
         &self.state.user_events
     }
 
@@ -297,7 +267,8 @@ impl OrchEnvironment for CloudEnv {
             .list_all_session_ids_for_workspace(&user.id, &rec.workspace_uri)
             .await?;
         for sid in &session_ids {
-            supervisor.cancel(sid);
+            supervisor.cancel(&user.id, sid);
+            supervisor.evict(&user.id, sid);
             let _ = self.state.db.request_cancel(sid).await;
         }
         self.state
@@ -376,7 +347,7 @@ impl OrchEnvironment for CloudEnv {
         user: &OrchUser,
         session_id: &str,
         req: &StartTurnRequest,
-        model: &ModelInfo,
+        _model: &ModelInfo,
     ) -> AppResult<PreparedTurn> {
         let cw = workspace::normalize(&req.workspace)?;
         let budget_fut = async {
@@ -390,48 +361,41 @@ impl OrchEnvironment for CloudEnv {
         };
         let (_, (session_rec, _)) = tokio::try_join!(
             budget_fut,
-            self.state
-                .db
-                .ensure_session(session_id, &cw.uri, &user.id, &cw.repo_url, &model.id),
+            self.state.db.ensure_session(session_id, &cw.uri, &user.id),
         )?;
 
         let llm: Arc<dyn LlmProvider> = Arc::new(CloudLlmProvider {
             state: self.state.clone(),
             user_id: user.id.clone(),
         });
-        let doc_id = workspace::workspace_doc_id(&user.id, &cw.uri);
         let runtime: Arc<dyn TurnRuntimeResolver> = Arc::new(CloudTurnResolver {
             state: self.state.clone(),
             user_id: user.id.clone(),
             cw: cw.clone(),
-            doc_id: doc_id.clone(),
             attachment_refs: req.attachments.clone(),
-            platform: req.platform.clone(),
-            llm: llm.clone(),
         });
 
+        let store = self.session_store();
+        let initial_seq = store.latest_seq(session_id).await?;
+
         Ok(PreparedTurn {
-            initial_seq: session_rec.last_seq(),
+            initial_seq,
             existing_title: (!session_rec.title.is_empty()).then_some(session_rec.title.clone()),
             workspace_key: cw.uri,
             workspace_display: Some(cw.repo_dir),
-            environment_note: Some("Cloud Linux Workspace".to_string()),
+            environment_note: Some(if cw.is_scratch {
+                "Cloud Scratch Workspace (reusable across general chats)".to_string()
+            } else {
+                "Cloud Linux Workspace".to_string()
+            }),
             runtime,
-            store: self.session_store(),
+            store,
             llm,
         })
     }
 
     async fn request_cancel(&self, _user: &OrchUser, session_id: &str) -> AppResult<()> {
         self.state.db.request_cancel(session_id).await
-    }
-
-    async fn on_file_written(&self, workspace_key: &str) {
-        self.state
-            .sandbox_manager
-            .file_index_cache
-            .invalidate(workspace_key)
-            .await;
     }
 
     async fn upload_blob(
@@ -465,19 +429,20 @@ impl OrchEnvironment for CloudEnv {
         })
     }
 
-    async fn list_files(
-        &self,
-        user: &OrchUser,
-        workspace: &str,
-        query: Option<&str>,
-        limit: usize,
-    ) -> AppResult<CloudFileListResponse> {
+    async fn open_workspace(&self, user: &OrchUser, workspace: &str) -> AppResult<WorkspaceHandle> {
         let cw = workspace::normalize(workspace)?;
-        let lease = self.state.sandbox_manager.acquire(&user.id, &cw).await?;
-        self.state
-            .sandbox_manager
-            .list_files(&user.id, &lease, &cw, query, limit)
-            .await
+        let lease = Arc::new(self.state.sandbox_manager.acquire(&user.id, &cw).await?);
+        let ws: Arc<dyn Workspace> = Arc::new(E2bWorkspace {
+            target: SandboxTarget::Ready(lease.clone()),
+            repo_dir: cw.repo_dir.clone(),
+            rt: tokio::runtime::Handle::current(),
+        });
+        Ok(WorkspaceHandle {
+            key: cw.uri,
+            root: PathBuf::from(&cw.repo_dir),
+            workspace: ws,
+            keep_alive: Some(lease),
+        })
     }
 
     async fn list_tree(
@@ -492,51 +457,6 @@ impl OrchEnvironment for CloudEnv {
             .sandbox_manager
             .list_tree(&lease, &cw, subpath)
             .await
-    }
-
-    async fn read_text(
-        &self,
-        user: &OrchUser,
-        workspace: &str,
-        path: &str,
-    ) -> AppResult<CloudFileContent> {
-        let cw = workspace::normalize(workspace)?;
-        let lease = self.state.sandbox_manager.acquire(&user.id, &cw).await?;
-        self.state
-            .sandbox_manager
-            .read_text_preview(&lease, &cw, path)
-            .await
-    }
-
-    async fn read_binary(
-        &self,
-        user: &OrchUser,
-        workspace: &str,
-        path: &str,
-    ) -> AppResult<BinaryStream> {
-        let cw = workspace::normalize(workspace)?;
-        let lease = self.state.sandbox_manager.acquire(&user.id, &cw).await?;
-        let (resp, mime, size) = self
-            .state
-            .sandbox_manager
-            .read_binary_preview(&lease, &cw, path)
-            .await?;
-        let stream = futures::stream::unfold(
-            (resp.bytes_stream(), lease),
-            |(mut inner, lease)| async move {
-                inner
-                    .next()
-                    .await
-                    .map(|chunk| (chunk.map_err(|err| std::io::Error::other(err.to_string())), (inner, lease)))
-            },
-        );
-        Ok(BinaryStream {
-            body: Body::from_stream(stream),
-            content_type: mime,
-            content_length: Some(size),
-            etag: None,
-            cache_control: Some("private, max-age=30".to_string()),
-        })
     }
 
     async fn redeem_terminal_header(&self, headers: &HeaderMap) -> AppResult<OrchUser> {

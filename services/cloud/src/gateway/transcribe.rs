@@ -7,8 +7,8 @@ use axum::http::HeaderMap;
 use axum::response::IntoResponse;
 use axum::{Extension, Json};
 use futures::{SinkExt, StreamExt};
-use orch_protocol::events::DictationEvent;
-use orch_protocol::models::TranscribeTicketResponse;
+use orch_core::wire::events::DictationEvent;
+use orch_core::wire::models::TranscribeTicketResponse;
 use serde::Deserialize;
 use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -24,8 +24,6 @@ const ASSEMBLYAI_SPEECH_MODEL: &str = "universal-streaming-english";
 const ASSEMBLYAI_SAMPLE_RATE: u32 = 16_000;
 const ASSEMBLYAI_HARD_TIMEOUT_MS: u64 = 60_000;
 const ASSEMBLYAI_TERMINATION_WAIT_MS: u64 = 2_000;
-const ASSEMBLYAI_PRICE_PER_HOUR_USD: f64 = 0.15;
-const PCM_BYTES_PER_SEC: f64 = 32_000.0;
 const MAX_STREAM_AUDIO_BYTES: usize = 4 * 1024 * 1024;
 const AAI_CHUNK_BYTES: usize = 3_200;
 const AAI_MIN_CHUNK_BYTES: usize = 1_600;
@@ -54,8 +52,6 @@ struct AssemblyAiMsg {
     #[serde(default)]
     end_of_turn: Option<bool>,
     transcript: Option<String>,
-    audio_duration_seconds: Option<f64>,
-    session_duration_seconds: Option<f64>,
     error: Option<String>,
 }
 
@@ -74,7 +70,6 @@ pub async fn issue_ticket(
     State(state): State<ServerState>,
     Extension(user): Extension<VerifiedUser>,
 ) -> ApiResult<Json<TranscribeTicketResponse>> {
-    state.require_budget(&user.id).await?;
     let ticket = Uuid::new_v4().simple().to_string();
     state
         .transcribe_tickets
@@ -89,7 +84,7 @@ pub async fn stream_ws(
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> ApiResult<impl IntoResponse> {
-    let user_id = if let Some(ticket) = query.ticket.as_deref().filter(|t| !t.trim().is_empty()) {
+    let _user_id = if let Some(ticket) = query.ticket.as_deref().filter(|t| !t.trim().is_empty()) {
         state
             .transcribe_tickets
             .remove(ticket)
@@ -98,12 +93,11 @@ pub async fn stream_ws(
     } else {
         auth::verify_headers(&state, &headers).await?.id
     };
-    state.require_budget(&user_id).await?;
     let _ = query.lang;
 
     Ok(ws
         .max_message_size(512 * 1024)
-        .on_upgrade(move |socket| run_session(state, user_id, socket)))
+        .on_upgrade(move |socket| run_session(state, socket)))
 }
 
 async fn send_event(
@@ -149,7 +143,7 @@ where
     ok
 }
 
-async fn run_session(state: ServerState, user_id: String, socket: WebSocket) {
+async fn run_session(state: ServerState, socket: WebSocket) {
     let (mut ws_tx, mut ws_rx) = socket.split();
 
     let mut req = match assemblyai_ws_url().into_client_request() {
@@ -221,7 +215,6 @@ async fn run_session(state: ServerState, user_id: String, socket: WebSocket) {
     let mut began = false;
     let mut terminating = false;
     let mut total_bytes: usize = 0;
-    let mut reported_secs: Option<f64> = None;
     let mut pcm_buf: Vec<u8> = Vec::with_capacity(AAI_CHUNK_BYTES * 2);
 
     let hard_timer = tokio::time::sleep(Duration::from_millis(ASSEMBLYAI_HARD_TIMEOUT_MS));
@@ -356,9 +349,6 @@ async fn run_session(state: ServerState, user_id: String, socket: WebSocket) {
                             }
                         }
                         Some("Termination") => {
-                            reported_secs = parsed
-                                .session_duration_seconds
-                                .or(parsed.audio_duration_seconds);
                             let _ = send_event(&mut ws_tx, &DictationEvent::Stopped).await;
                             break;
                         }
@@ -415,13 +405,4 @@ async fn run_session(state: ServerState, user_id: String, socket: WebSocket) {
 
     let _ = aai_tx.close().await;
     close_client(&mut ws_tx).await;
-
-    let secs = reported_secs
-        .filter(|s| *s > 0.0)
-        .unwrap_or_else(|| (total_bytes as f64) / PCM_BYTES_PER_SEC);
-    if secs > 0.0 {
-        let cost = (secs * (ASSEMBLYAI_PRICE_PER_HOUR_USD / 3600.0))
-            .max(config::TRANSCRIBE_MIN_COST_USD);
-        state.record_cost(&user_id, cost).await;
-    }
 }

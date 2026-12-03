@@ -126,6 +126,25 @@ impl VtTerminal {
         *guard = vt100::Parser::new(rows, cols, self.scrollback);
     }
 
+    pub fn set_scrollback(&self, offset: u32) -> u32 {
+        let mut guard = self.parser.lock();
+        guard.screen_mut().set_scrollback(offset as usize);
+        guard.screen().scrollback() as u32
+    }
+
+    pub fn scrollback_offset(&self) -> u32 {
+        self.parser.lock().screen().scrollback() as u32
+    }
+
+    pub fn max_scrollback(&self) -> u32 {
+        let mut guard = self.parser.lock();
+        let prev = guard.screen().scrollback();
+        guard.screen_mut().set_scrollback(usize::MAX);
+        let max = guard.screen().scrollback();
+        guard.screen_mut().set_scrollback(prev);
+        max as u32
+    }
+
     pub fn snapshot(&self) -> VtSnapshot {
         let guard = self.parser.lock();
         let screen = guard.screen();

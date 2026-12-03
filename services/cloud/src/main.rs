@@ -45,7 +45,7 @@ async fn readyz(State(state): State<ServerState>) -> impl IntoResponse {
 }
 
 fn api_routes(state: &ServerState) -> Router {
-    let cloud_backend: Arc<dyn orchd::OrchBackend> = CloudEnv::new_service(state.clone());
+    let cloud_backend: Arc<dyn orch_core::server::OrchBackend> = CloudEnv::new_service(state.clone());
 
     let public = Router::new()
         .route("/healthz", get(healthz))
@@ -53,16 +53,17 @@ fn api_routes(state: &ServerState) -> Router {
         .route("/openapi.json", get(openapi::spec))
         .merge(gateway::public_routes())
         .with_state(state.clone())
-        .nest("/cloud", orchd::public_routes(cloud_backend.clone()));
+        .nest("/cloud", orch_core::server::public_routes(cloud_backend.clone()));
 
     let protected = gateway::protected_routes()
         .route("/bootstrap", get(bootstrap::handle))
         .route("/budget", get(budget::handle))
         .with_state(state.clone())
-        .nest("/cloud", orchd::protected_routes(cloud_backend))
+        .nest("/cloud", orch_core::server::protected_routes(cloud_backend))
+        .route_layer(middleware::from_fn(auth::attach_user))
         .route_layer(middleware::from_fn_with_state(
-            state.clone(),
-            auth::require_user,
+            state.firebase.clone(),
+            auth::firebase_auth_middleware,
         ));
 
     public.merge(protected)

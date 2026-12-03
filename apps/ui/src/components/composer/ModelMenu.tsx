@@ -21,11 +21,6 @@ export function ModelMenu() {
         {models.map((model) => (
           <MenuItem key={model.id} selected={model.id === selected?.id} onSelect={() => setModel(model.id)}>
             <span className="row-label">{model.name}</span>
-            {model.badge && (
-              <span className="row-end">
-                <span className="badge">{model.badge}</span>
-              </span>
-            )}
           </MenuItem>
         ))}
       </MenuContent>

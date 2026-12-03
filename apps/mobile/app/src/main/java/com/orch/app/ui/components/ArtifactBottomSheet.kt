@@ -488,7 +488,7 @@ private fun TextViewer(content: ArtifactContent.Text) {
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = OrchDimens.ScreenPadding, vertical = 12.dp)
             ) {
-                ChatMarkdown(content.text, streaming = false)
+                ChatMarkdown(content.text)
             }
         } else {
             CodeView(content.text)

@@ -10,14 +10,8 @@ internal fun encodeJsonElement(element: JsonElement): String =
     OrchJson.encodeToString(JsonElement.serializer(), element)
 
 @Serializable
-data class ApiErrorDetail(
-    val message: String? = null,
-    val code: String? = null
-)
-
-@Serializable
 data class ApiErrorEnvelope(
-    val error: ApiErrorDetail? = null,
+    val error: JsonElement? = null,
     val message: String? = null,
     val code: String? = null
 )
@@ -58,11 +52,8 @@ data class AuthRefreshResponse(
 data class ModelInfo(
     val id: String,
     val name: String,
-    val provider: String,
     val contextWindow: ULong,
-    val maxTokens: ULong,
-    val capabilities: List<String> = emptyList(),
-    val badge: String? = null,
+    val supportsImages: Boolean = true,
     val thinkingEfforts: List<String> = emptyList()
 )
 
@@ -288,267 +279,57 @@ data class TurnUsage(
 )
 
 @Serializable
-sealed class HistoryUserPart {
-    @Serializable
-    @SerialName("text")
-    data class Text(val text: String) : HistoryUserPart()
-
-    @Serializable
-    @SerialName("image")
-    data class Image(
-        val blobId: String,
-        val sha256: String,
-        val mimeType: String,
-        val sizeBytes: ULong,
-        val width: UInt? = null,
-        val height: UInt? = null,
-        val name: String
-    ) : HistoryUserPart()
-
-    @Serializable
-    @SerialName("document")
-    data class Document(
-        val blobId: String,
-        val sha256: String,
-        val mimeType: String,
-        val sizeBytes: ULong,
-        val name: String,
-        val path: String? = null
-    ) : HistoryUserPart()
-
-    @Serializable
-    @SerialName("workspaceFile")
-    data class WorkspaceFile(
-        val path: String,
-        val name: String,
-        val lineRange: String? = null,
-        val isMention: Boolean = false
-    ) : HistoryUserPart()
-
-    @Serializable
-    @SerialName("note")
-    data class Note(val text: String) : HistoryUserPart()
-}
-
-@Serializable
-sealed class ChatEvent {
-    @Serializable
-    @SerialName("user")
-    data class User(val content: List<HistoryUserPart>) : ChatEvent()
-
-    @Serializable
-    @SerialName("workStart")
-    data object WorkStart : ChatEvent()
-
-    @Serializable
-    @SerialName("workStop")
-    data class WorkStop(
-        val durationSeconds: ULong,
-        val stopped: Boolean = false
-    ) : ChatEvent()
-
-    @Serializable
-    @SerialName("reasoningStart")
-    data object ReasoningStart : ChatEvent()
-
-    @Serializable
-    @SerialName("reasoningDelta")
-    data class ReasoningDelta(val text: String) : ChatEvent()
-
-    @Serializable
-    @SerialName("reasoningStop")
-    data class ReasoningStop(
-        val durationSeconds: ULong,
-        val text: String? = null
-    ) : ChatEvent()
-
-    @Serializable
-    @SerialName("textDelta")
-    data class TextDelta(val text: String) : ChatEvent()
-
-    @Serializable
-    @SerialName("textStop")
-    data class TextStop(val text: String? = null) : ChatEvent()
-
-    @Serializable
-    @SerialName("toolStart")
-    data class ToolStart(
-        val id: String,
-        val name: String,
-        val arguments: JsonElement = JsonObject(emptyMap()),
-        val display: ToolDisplayInfo
-    ) : ChatEvent()
-
-    @Serializable
-    @SerialName("toolResult")
-    data class ToolResult(
-        val callId: String,
-        val isError: Boolean,
-        val output: String
-    ) : ChatEvent()
-
-    @Serializable
-    @SerialName("toolCall")
-    data class ToolCall(
-        val id: String,
-        val name: String,
-        val arguments: JsonElement = JsonObject(emptyMap()),
-        val display: ToolDisplayInfo,
-        val output: String? = null,
-        val isError: Boolean = false
-    ) : ChatEvent()
-
-    @Serializable
-    @SerialName("fileWritten")
-    data class FileWritten(val path: String) : ChatEvent()
-
-    @Serializable
-    @SerialName("usage")
-    data class Usage(
-        val contextTokens: ULong = 0uL,
-        val inputTokens: ULong = 0uL,
-        val outputTokens: ULong = 0uL,
-        val cachedTokens: ULong = 0uL,
-        val reasoningTokens: ULong = 0uL
-    ) : ChatEvent() {
-        fun toTurnUsage() = TurnUsage(
-            contextTokens = contextTokens,
-            inputTokens = inputTokens,
-            outputTokens = outputTokens,
-            cachedTokens = cachedTokens,
-            reasoningTokens = reasoningTokens
-        )
-    }
-
-    @Serializable
-    @SerialName("notice")
-    data class Notice(val message: String) : ChatEvent()
-
-    @Serializable
-    @SerialName("compacted")
-    data class Compacted(
-        val id: String,
-        val originalMessageCount: ULong,
-        val ts: Long,
-        val contextTokens: ULong
-    ) : ChatEvent()
-
-    @Serializable
-    @SerialName("cancelled")
-    data object Cancelled : ChatEvent()
-
-    @Serializable
-    @SerialName("error")
-    data class Error(
-        val message: String,
-        val code: String? = null
-    ) : ChatEvent()
-
-    @Serializable
-    @SerialName("done")
-    data object Done : ChatEvent()
-}
-
-@Serializable
-data class SessionRecord(
-    val seq: Long,
-    val event: ChatEvent
-)
-
-@Serializable
 data class SessionRecordPage(
-    val records: List<SessionRecord>,
+    val messages: List<ChatMessageView>,
     val hasMore: Boolean,
-    val earliestSeq: Long? = null
-)
-
-@Serializable
-sealed class LiveTurnItem {
-    @Serializable
-    @SerialName("work")
-    data class Work(
-        val active: Boolean,
-        val durationSeconds: ULong? = null,
-        val stopped: Boolean = false
-    ) : LiveTurnItem()
-
-    @Serializable
-    @SerialName("reasoning")
-    data class Reasoning(
-        val text: String,
-        val active: Boolean,
-        val durationSeconds: ULong? = null
-    ) : LiveTurnItem()
-
-    @Serializable
-    @SerialName("toolCall")
-    data class ToolCall(
-        val id: String,
-        val name: String,
-        val arguments: JsonElement = JsonObject(emptyMap()),
-        val display: ToolDisplayInfo,
-        val output: String? = null,
-        val status: ToolStatus
-    ) : LiveTurnItem()
-
-    @Serializable
-    @SerialName("text")
-    data class Text(
-        val text: String,
-        val active: Boolean
-    ) : LiveTurnItem()
-
-    @Serializable
-    @SerialName("compacted")
-    data class Compacted(
-        val id: String,
-        val originalMessageCount: ULong,
-        val ts: Long
-    ) : LiveTurnItem()
-}
-
-@Serializable
-data class ActiveTurnSnapshot(
-    val runId: String,
-    val rev: ULong,
-    val baseSeq: Long,
-    val items: List<LiveTurnItem> = emptyList(),
-    val notice: String? = null,
-    val error: String? = null,
-    val usage: TurnUsage? = null
+    val earliestSeq: Long? = null,
+    val lastSeq: Long = 0L
 )
 
 @Serializable
 sealed class SessionStreamEvent {
     @Serializable
-    @SerialName("entry")
-    data class Entry(val record: SessionRecord) : SessionStreamEvent()
+    @SerialName("committed")
+    data class Committed(
+        val seq: Long,
+        val messages: List<ChatMessageView>,
+        val usage: TurnUsage? = null
+    ) : SessionStreamEvent()
 
     @Serializable
-    @SerialName("liveSnapshot")
-    data class LiveSnapshot(val snapshot: ActiveTurnSnapshot) : SessionStreamEvent()
+    @SerialName("activeTurn")
+    data class ActiveTurn(val turn: ActiveTurnView) : SessionStreamEvent()
 
     @Serializable
-    @SerialName("delta")
-    data class Delta(
+    @SerialName("append")
+    data class Append(
         val runId: String,
         val rev: ULong,
         val baseSeq: Long,
-        val event: ChatEvent
+        val itemId: String,
+        val isReasoning: Boolean,
+        val delta: String
     ) : SessionStreamEvent()
+
+    @Serializable
+    @SerialName("fileInvalidated")
+    data class FileInvalidated(val path: String) : SessionStreamEvent()
 
     @Serializable
     @SerialName("turnCommitted")
     data class TurnCommitted(
         val runId: String,
-        val lastSeq: Long
+        val lastSeq: Long,
+        val messages: List<ChatMessageView>,
+        val usage: TurnUsage? = null
     ) : SessionStreamEvent()
 
     @Serializable
     @SerialName("done")
     data class Done(
         val lastSeq: Long,
-        val running: Boolean
+        val running: Boolean,
+        val error: String? = null
     ) : SessionStreamEvent()
 
     @Serializable
@@ -614,6 +395,7 @@ sealed class DictationEvent {
     data class Error(val message: String = "Dictation error") : DictationEvent()
 }
 
+@Serializable
 data class AttachmentView(
     val name: String,
     val path: String? = null,
@@ -626,36 +408,46 @@ data class AttachmentView(
     val isImage: Boolean
 )
 
+@Serializable
 sealed class MessageItemView {
+    @Serializable
+    @SerialName("work")
     data class Work(
         val id: String,
         val active: Boolean,
-        val durationSeconds: ULong?,
-        val stopped: Boolean
+        val durationSeconds: ULong? = null,
+        val stopped: Boolean = false
     ) : MessageItemView()
 
+    @Serializable
+    @SerialName("reasoning")
     data class Reasoning(
         val id: String,
         val text: String,
         val active: Boolean,
-        val durationSeconds: ULong?
+        val durationSeconds: ULong? = null
     ) : MessageItemView()
 
+    @Serializable
+    @SerialName("toolCall")
     data class ToolCall(
         val id: String,
         val name: String,
-        val argumentsJson: String,
         val display: ToolDisplayInfo,
-        val output: String?,
+        val output: String? = null,
         val status: ToolStatus
     ) : MessageItemView()
 
+    @Serializable
+    @SerialName("text")
     data class Text(
         val id: String,
         val text: String,
         val active: Boolean
     ) : MessageItemView()
 
+    @Serializable
+    @SerialName("compacted")
     data class Compacted(
         val id: String,
         val originalMessageCount: ULong,
@@ -663,23 +455,25 @@ sealed class MessageItemView {
     ) : MessageItemView()
 }
 
+@Serializable
 data class ChatMessageView(
     val id: String,
     val role: MessageRole,
-    val text: String?,
-    val items: List<MessageItemView>,
-    val attachments: List<AttachmentView>,
-    val streaming: Boolean,
-    val error: String?,
-    val notice: String?
+    val text: String? = null,
+    val items: List<MessageItemView> = emptyList(),
+    val attachments: List<AttachmentView> = emptyList(),
+    val streaming: Boolean = false,
+    val error: String? = null,
+    val notice: String? = null
 )
 
+@Serializable
 data class ActiveTurnView(
     val runId: String,
     val rev: ULong,
     val baseSeq: Long,
     val message: ChatMessageView,
-    val usage: TurnUsage?
+    val usage: TurnUsage? = null
 )
 
 sealed class SessionPatch {

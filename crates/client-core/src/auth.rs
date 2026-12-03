@@ -1,7 +1,7 @@
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 #[cfg(feature = "ws")]
-use orch_protocol::models::{
+use orch_core::wire::models::{
     AuthExchangeRequest, AuthExchangeResponse, AuthRefreshRequest, AuthRefreshResponse, AuthUserDto,
 };
 use serde::Deserialize;
@@ -60,15 +60,24 @@ async fn parse_gateway_json<T: serde::de::DeserializeOwned>(resp: reqwest::Respo
     if !resp.status().is_success() {
         let status = resp.status().as_u16();
         let body = resp.text().await.unwrap_or_default();
-        return Err(ClientError::http(
-            status,
-            None,
-            if body.trim().is_empty() {
-                format!("HTTP {status}")
-            } else {
-                body
-            },
-        ));
+        let parsed = serde_json::from_str::<serde_json::Value>(&body).ok();
+        let code = parsed
+            .as_ref()
+            .and_then(|v| v.get("code").and_then(serde_json::Value::as_str))
+            .map(str::to_string);
+        let message = parsed
+            .as_ref()
+            .and_then(|v| v.get("error").and_then(serde_json::Value::as_str))
+            .map(str::to_string)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| {
+                if body.trim().is_empty() {
+                    format!("HTTP {status}")
+                } else {
+                    body
+                }
+            });
+        return Err(ClientError::http(status, code, message));
     }
     resp.json().await.map_err(ClientError::network)
 }

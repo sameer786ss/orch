@@ -18,7 +18,6 @@ import type {
 import { useArtifactsStore } from "./artifacts";
 import { IS_WEB } from "./env";
 import { native, type PlatformAttachmentInput } from "./native";
-import { SessionStreamReducer, type SessionPatch } from "./reducer";
 import {
   apiFor,
   cloudApi,
@@ -50,84 +49,103 @@ function usageFrom(s: SessionSummary): TurnUsage {
   };
 }
 
+type AppendDelta = Extract<SessionStreamEvent, { type: "append" }>;
+
 function showSession(s: ChatState, id: string, usage: TurnUsage) {
   s.currentSessionId = id;
   s.messages = [];
   s.optimisticUser = null;
   s.activeTurn = null;
   s.hasMoreMessages = false;
+  s.earliestSeq = null;
   s.lastSeq = 0;
   s.sessionTokens = usage;
   s.error = null;
 }
 
-function applySessionPatch(s: ChatState, sessionId: string, patch: SessionPatch) {
-  if (patch.type === "historyPrepended") {
-    if (s.currentSessionId === sessionId) {
-      if (patch.messages.length > 0) s.messages = [...patch.messages, ...s.messages];
-      s.hasMoreMessages = patch.hasMore;
+function appendUniqueMessages(target: ChatMessageView[], incoming: ChatMessageView[]) {
+  if (incoming.length === 0) return;
+  const seen = new Set(target.map((m) => m.id));
+  for (const msg of incoming) {
+    if (!seen.has(msg.id)) {
+      seen.add(msg.id);
+      target.push(msg);
     }
-    return;
   }
-  if (patch.type === "sessionReset") {
-    if (patch.sessionId && patch.sessionId !== s.currentSessionId) return;
-    s.messages = patch.messages;
-    s.hasMoreMessages = patch.hasMore;
-    s.lastSeq = patch.lastSeq;
-    s.activeTurn = patch.activeTurn;
-    s.streaming = Boolean(patch.activeTurn);
-    if (patch.usage) s.sessionTokens = patch.usage;
-    s.optimisticUser = null;
-    s.error = null;
-    return;
-  }
+}
+
+function applyAppend(s: ChatState, sessionId: string, ev: AppendDelta) {
   if (s.currentSessionId !== sessionId) return;
-  switch (patch.type) {
-    case "optimisticUserSet":
-      s.optimisticUser = patch.message ?? null;
-      break;
-    case "activeTurnUpdated":
-      s.activeTurn = patch.turn;
-      s.streaming = true;
-      if (patch.turn.usage) s.sessionTokens = patch.turn.usage;
-      break;
-    case "activeTextAppended": {
-      const turn = s.activeTurn;
-      if (!turn || turn.runId !== patch.runId) break;
-      turn.rev = patch.rev;
-      const items = turn.message.items;
-      const target = items.find((item) => item.id === patch.itemId);
-      if (target && (target.type === "text" || target.type === "reasoning")) {
-        target.text += patch.delta;
-      } else if (patch.isReasoning) {
-        items.push({
-          type: "reasoning",
-          id: patch.itemId,
-          text: patch.delta,
-          active: true,
-          durationSeconds: null,
-        });
-      } else {
-        items.push({
-          type: "text",
-          id: patch.itemId,
-          text: patch.delta,
-          active: true,
-        });
+  const turn = s.activeTurn;
+  if (!turn || turn.runId !== ev.runId || ev.rev <= turn.rev) return;
+  turn.rev = ev.rev;
+  const items = turn.message.items;
+  const target = items.find((item) => item.id === ev.itemId);
+  if (target && (target.type === "text" || target.type === "reasoning")) {
+    target.text += ev.delta;
+  } else if (ev.isReasoning) {
+    items.push({
+      type: "reasoning",
+      id: ev.itemId,
+      text: ev.delta,
+      active: true,
+      durationSeconds: null,
+    });
+  } else {
+    items.push({
+      type: "text",
+      id: ev.itemId,
+      text: ev.delta,
+      active: true,
+    });
+  }
+}
+
+function applySessionEvent(s: ChatState, sessionId: string, ev: SessionStreamEvent) {
+  if (s.currentSessionId !== sessionId) return;
+  switch (ev.type) {
+    case "committed":
+      if (ev.seq > s.lastSeq) {
+        appendUniqueMessages(s.messages, ev.messages);
+        s.lastSeq = ev.seq;
       }
-      break;
-    }
-    case "turnCommitted":
-      if (patch.messages.length > 0) s.messages.push(...patch.messages);
       s.optimisticUser = null;
-      s.lastSeq = Math.max(s.lastSeq, patch.lastSeq);
-      if (patch.usage) s.sessionTokens = patch.usage;
-      if (!patch.stillStreaming) s.activeTurn = null;
-      s.streaming = patch.stillStreaming;
+      if (ev.usage) s.sessionTokens = ev.usage;
       break;
-    case "sessionError":
-      s.error = patch.message;
-      if (s.activeTurn) s.activeTurn.message.error = patch.message;
+    case "activeTurn":
+      s.activeTurn = ev.turn;
+      s.streaming = true;
+      if (ev.turn.usage) s.sessionTokens = ev.turn.usage;
+      break;
+    case "append":
+      applyAppend(s, sessionId, ev);
+      break;
+    case "turnCommitted":
+      if (ev.lastSeq > s.lastSeq) {
+        appendUniqueMessages(s.messages, ev.messages);
+        s.lastSeq = ev.lastSeq;
+      }
+      s.optimisticUser = null;
+      if (ev.usage) s.sessionTokens = ev.usage;
+      if (s.activeTurn?.runId === ev.runId) s.activeTurn = null;
+      break;
+    case "done":
+      s.lastSeq = Math.max(s.lastSeq, ev.lastSeq);
+      s.streaming = ev.running;
+      if (ev.error) {
+        s.error = ev.error;
+        if (s.optimisticUser) {
+          s.messages.push(s.optimisticUser);
+          s.optimisticUser = null;
+        }
+        if (s.activeTurn) {
+          const orphan = s.activeTurn.message;
+          if (orphan.items.length > 0 || (orphan.text && orphan.text.length > 0)) {
+            s.messages.push({ ...orphan, streaming: false, error: ev.error });
+          }
+        }
+      }
+      if (!ev.running) s.activeTurn = null;
       break;
   }
 }
@@ -141,6 +159,7 @@ interface ChatState {
   optimisticUser: ChatMessageView | null;
   activeTurn: ActiveTurnView | null;
   hasMoreMessages: boolean;
+  earliestSeq: number | null;
   lastSeq: number;
   loadingEarlierMessages: boolean;
   streaming: boolean;
@@ -186,6 +205,7 @@ const INITIAL_STATE: ChatState = {
   optimisticUser: null,
   activeTurn: null,
   hasMoreMessages: false,
+  earliestSeq: null,
   lastSeq: 0,
   loadingEarlierMessages: false,
   streaming: false,
@@ -285,13 +305,12 @@ async function uploadAttachments(
 
 export const useChatStore = create(
   immer<ChatState & ChatActions>((set, get) => {
-    const reducer = new SessionStreamReducer();
     let stopStream: (() => void) | null = null;
     let streamingTarget: OrchTarget | null = null;
     let sessionEpoch = 0;
     let initEpoch = 0;
     let isInitializing = false;
-    let pendingDelta: Extract<SessionPatch, { type: "activeTextAppended" }> | null = null;
+    let pendingDelta: AppendDelta | null = null;
     let pendingSessionId: string | null = null;
     let rafId: number | null = null;
 
@@ -301,40 +320,11 @@ export const useChatStore = create(
         rafId = null;
       }
       if (!pendingDelta || !pendingSessionId) return;
-      const patch = pendingDelta;
+      const ev = pendingDelta;
       const sid = pendingSessionId;
       pendingDelta = null;
       pendingSessionId = null;
-      set((s) => applySessionPatch(s, sid, patch));
-    };
-
-    const dispatchPatch = (sid: string, patch: SessionPatch) => {
-      if (patch.type === "fileInvalidated") {
-        useArtifactsStore.getState().fileWritten(patch.path);
-        return;
-      }
-      if (patch.type === "activeTextAppended") {
-        if (
-          pendingDelta &&
-          pendingSessionId === sid &&
-          pendingDelta.runId === patch.runId &&
-          pendingDelta.itemId === patch.itemId &&
-          pendingDelta.isReasoning === patch.isReasoning
-        ) {
-          pendingDelta.rev = patch.rev;
-          pendingDelta.delta += patch.delta;
-        } else {
-          flushRafDelta();
-          pendingDelta = { ...patch };
-          pendingSessionId = sid;
-        }
-        if (rafId === null) {
-          rafId = requestAnimationFrame(() => flushRafDelta());
-        }
-        return;
-      }
-      flushRafDelta();
-      set((s) => applySessionPatch(s, sid, patch));
+      set((s) => applyAppend(s, sid, ev));
     };
 
     const closeActiveStream = () => {
@@ -356,24 +346,58 @@ export const useChatStore = create(
           else resolve();
         };
 
+        const initialAfterSeq = get().currentSessionId === sid ? get().lastSeq : 0;
         const cancel = openSseStream({
           target,
-          path: `/cloud/sessions/${encodeURIComponent(sid)}/stream?afterSeq=${reducer.lastSeq}`,
+          path: `/cloud/sessions/${encodeURIComponent(sid)}/stream?afterSeq=${initialAfterSeq}`,
           streamKey: "session",
-          afterSeq: reducer.lastSeq,
+          afterSeq: initialAfterSeq,
           onEvent: (_name, raw) => {
             if (epoch !== sessionEpoch) return;
             const ev = raw as SessionStreamEvent;
-            const outcome = reducer.applyStreamEvent(ev);
-            for (const patch of outcome.patches) {
-              dispatchPatch(sid, patch);
+            if (ev.type === "heartbeat") return;
+            if (ev.type === "fileInvalidated") {
+              useArtifactsStore.getState().fileWritten(ev.path);
+              return;
             }
+            if (ev.type === "append") {
+              const activeTurn = get().activeTurn;
+              const currentRev =
+                pendingDelta && pendingSessionId === sid && pendingDelta.runId === ev.runId
+                  ? pendingDelta.rev
+                  : activeTurn && activeTurn.runId === ev.runId
+                    ? activeTurn.rev
+                    : null;
+              if (currentRev === null || ev.rev > currentRev + 1) {
+                cancel();
+                void subscribeSession(sid, target, epoch).then(resolve, reject);
+                return;
+              }
+              if (ev.rev <= currentRev) return;
+              if (
+                pendingDelta &&
+                pendingSessionId === sid &&
+                pendingDelta.runId === ev.runId &&
+                pendingDelta.itemId === ev.itemId &&
+                pendingDelta.isReasoning === ev.isReasoning
+              ) {
+                pendingDelta.rev = ev.rev;
+                pendingDelta.delta += ev.delta;
+              } else {
+                flushRafDelta();
+                pendingDelta = { ...ev };
+                pendingSessionId = sid;
+              }
+              if (rafId === null) {
+                rafId = requestAnimationFrame(() => flushRafDelta());
+              }
+              return;
+            }
+            flushRafDelta();
+            set((s) => applySessionEvent(s, sid, ev));
             if (ev.type === "done" && !ev.running) {
               cancel();
               finish();
-            } else if (outcome.needsResync && reducer.lastSeq >= 0) {
-              cancel();
-              void subscribeSession(sid, target, epoch).then(resolve, reject);
             }
           },
           onError: (msg, fatal) => {
@@ -461,7 +485,6 @@ export const useChatStore = create(
         sessionEpoch += 1;
         closeActiveStream();
         streamingTarget = null;
-        reducer.reset();
         const ws = useWorkspaceStore.getState();
         const wsPath = ws.activePath();
         const wsTarget = ws.activeTarget();
@@ -493,7 +516,6 @@ export const useChatStore = create(
         sessionEpoch += 1;
         closeActiveStream();
         streamingTarget = null;
-        reducer.reset();
         initEpoch += 1;
         isInitializing = false;
         set((s) => {
@@ -505,7 +527,6 @@ export const useChatStore = create(
         sessionEpoch += 1;
         closeActiveStream();
         streamingTarget = null;
-        reducer.reset();
         const freshId = newId();
         persistWebSession(useWorkspaceStore.getState().activePath(), null);
         set((s) => {
@@ -535,8 +556,17 @@ export const useChatStore = create(
           });
           if (myEpoch !== sessionEpoch) return;
           if (error || !data) throw new Error(errorMessage(error ?? "Failed to load session history"));
-          const patch = reducer.loadPage(id, data.records, data.hasMore, data.earliestSeq ?? null);
-          dispatchPatch(id, patch);
+          set((s) => {
+            if (s.currentSessionId !== id) return;
+            s.messages = data.messages;
+            s.hasMoreMessages = data.hasMore;
+            s.earliestSeq = data.earliestSeq ?? null;
+            s.lastSeq = data.lastSeq;
+            s.activeTurn = null;
+            s.streaming = false;
+            s.optimisticUser = null;
+            s.error = null;
+          });
           if (get().sessions.find((sess) => sess.id === id)?.running || Boolean(get().activeTurn)) {
             void get().followCloudSession(id);
           }
@@ -551,9 +581,9 @@ export const useChatStore = create(
 
       loadEarlierMessages: async () => {
         const state = get();
-        if (!state.hasMoreMessages || state.loadingEarlierMessages || reducer.earliestSeq == null) return;
+        if (!state.hasMoreMessages || state.loadingEarlierMessages || state.earliestSeq == null) return;
         const id = state.currentSessionId;
-        const before = reducer.earliestSeq;
+        const before = state.earliestSeq;
         const wsTarget = useWorkspaceStore.getState().activeTarget();
         set((s) => {
           s.loadingEarlierMessages = true;
@@ -563,11 +593,16 @@ export const useChatStore = create(
             params: { path: { id }, query: { limit: 50, before } },
           });
           if (error || !data) throw new Error(errorMessage(error ?? "Failed to load earlier history"));
-          const patch = reducer.prependPage(data.records, data.hasMore, data.earliestSeq ?? null);
           set((s) => {
             if (s.currentSessionId !== id) return;
             s.loadingEarlierMessages = false;
-            applySessionPatch(s, id, patch);
+            if (data.messages.length > 0) {
+              const seen = new Set(s.messages.map((m) => m.id));
+              const older = data.messages.filter((m) => !seen.has(m.id));
+              if (older.length > 0) s.messages = [...older, ...s.messages];
+            }
+            s.hasMoreMessages = data.hasMore;
+            s.earliestSeq = data.earliestSeq ?? null;
           });
         } catch (e) {
           set((s) => {
@@ -628,7 +663,6 @@ export const useChatStore = create(
         if (get().currentSessionId === id) {
           sessionEpoch += 1;
           closeActiveStream();
-          reducer.reset();
           persistWebSession(useWorkspaceStore.getState().activePath(), null);
         }
         set((s) => {
@@ -670,9 +704,35 @@ export const useChatStore = create(
 
         try {
           const uploaded = attachments.length > 0 ? await uploadAttachments(attachments, wsTarget) : { refs: [], views: [] };
-          for (const patch of reducer.beginOptimisticTurn(idempotencyKey, text, uploaded.views)) {
-            dispatchPatch(sessionId, patch);
-          }
+          set((s) => {
+            if (s.currentSessionId !== sessionId) return;
+            s.optimisticUser = {
+              id: idempotencyKey,
+              role: "user",
+              text: text || null,
+              items: [],
+              attachments: uploaded.views,
+              streaming: false,
+              error: null,
+              notice: null,
+            };
+            s.activeTurn = {
+              runId: idempotencyKey,
+              rev: 0,
+              baseSeq: s.lastSeq,
+              message: {
+                id: `${idempotencyKey}-assistant`,
+                role: "assistant",
+                text: null,
+                items: [],
+                attachments: [],
+                streaming: true,
+                error: null,
+                notice: null,
+              },
+              usage: null,
+            };
+          });
 
           const { data, error, response } = await apiFor(wsTarget).POST("/cloud/sessions/{id}/turns", {
             params: { path: { id: sessionId } },
@@ -688,9 +748,12 @@ export const useChatStore = create(
           });
 
           if (!response.ok || error || !data) {
-            for (const patch of reducer.abortOptimisticTurn()) {
-              dispatchPatch(sessionId, patch);
-            }
+            set((s) => {
+              if (s.currentSessionId !== sessionId) return;
+              s.optimisticUser = null;
+              s.activeTurn = null;
+              s.streaming = false;
+            });
             throw new Error(errorMessage(error ?? `Turn request failed (HTTP ${response.status})`));
           }
 
@@ -754,7 +817,6 @@ export const useChatStore = create(
           if (get().currentSessionId === event.sessionId) {
             sessionEpoch += 1;
             closeActiveStream();
-            reducer.reset();
           }
           set((s) => {
             s.sessions = s.sessions.filter((sess) => sess.id !== event.sessionId);
@@ -786,7 +848,17 @@ export const useChatStore = create(
             params: { path: { id: existing.id }, query: { limit: 50 } },
           });
           if (!data) return;
-          dispatchPatch(existing.id, reducer.loadPage(existing.id, data.records, data.hasMore, data.earliestSeq ?? null));
+          set((s) => {
+            if (s.currentSessionId !== existing.id) return;
+            s.messages = data.messages;
+            s.hasMoreMessages = data.hasMore;
+            s.earliestSeq = data.earliestSeq ?? null;
+            s.lastSeq = data.lastSeq;
+            s.activeTurn = null;
+            s.streaming = false;
+            s.optimisticUser = null;
+            s.error = null;
+          });
           if (existing.running || Boolean(get().activeTurn)) {
             void get().followCloudSession(existing.id);
           }

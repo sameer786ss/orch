@@ -7,8 +7,8 @@ pub mod platform;
 pub mod state;
 pub mod types;
 
-use orch_engine::util::strip_prefix_ignore_ascii_case;
-use orch_runtime_local::warm_login_shell_path;
+use orch_core::util::strip_prefix_ignore_ascii_case;
+use orch_local::warm_login_shell_path;
 use state::AppState;
 use tauri::{Emitter, Manager};
 

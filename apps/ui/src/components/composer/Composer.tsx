@@ -32,7 +32,7 @@ export function Composer({ home }: { home: boolean }) {
   const newChat = useChatStore((s) => s.newChat);
   const usage = useChatStore((s) => s.sessionTokens);
   const sendEnabled = true;
-  const imagesSupported = selectedModel?.capabilities.includes("images") ?? false;
+  const imagesSupported = selectedModel?.supportsImages ?? false;
   const [notice, setNotice] = useState<string | null>(null);
   const [hasContent, setHasContent] = useState(false);
 

@@ -1,4 +1,4 @@
-pub use orch_protocol::events::DictationEvent;
+pub use orch_core::wire::events::DictationEvent;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]

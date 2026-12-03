@@ -30,10 +30,8 @@ default = []
 bindings = []
 
 [dependencies]
-orch-engine        = { workspace = true }
-orch-protocol      = { workspace = true }
-orch-runtime-local = { workspace = true }
-orchd              = { workspace = true, features = ["local"] }
+orch-core          = { workspace = true, features = ["runtime"] }
+orch-local         = { workspace = true }
 orch-client-core   = { workspace = true }
 arc-swap           = "1.9.3"
 axum               = { workspace = true }
