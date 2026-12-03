@@ -70,7 +70,10 @@ pub fn set_compaction_aside(conv: &mut Conversation, after: MessageId, meta: &Co
     conv.add_aside(Aside::new(ORCH_COMPACTION_ASIDE, Author::rig(), val).after(Some(after)));
 }
 
-fn collect_tool_results(conv: &Conversation, summary_author: &Author) -> HashMap<CallRef, &ToolResult> {
+fn collect_tool_results<'a>(
+    conv: &'a Conversation,
+    summary_author: &Author,
+) -> HashMap<CallRef, &'a ToolResult> {
     let mut pending: Vec<(CallRef, &CallId)> = Vec::new();
     let mut map = HashMap::new();
     for entry in conv.entries() {
