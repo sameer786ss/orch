@@ -17,7 +17,7 @@ enum DictationControl {
 }
 
 struct ActiveDictation {
-    gen: u64,
+    generation: u64,
     pcm_tx: mpsc::Sender<Vec<u8>>,
     ctrl_tx: mpsc::UnboundedSender<DictationControl>,
 }
@@ -105,7 +105,7 @@ impl DictationManager {
                 let _ = prev.ctrl_tx.send(DictationControl::Cancel);
             }
             *slot = Some(ActiveDictation {
-                gen: my_gen,
+                generation: my_gen,
                 pcm_tx,
                 ctrl_tx,
             });
@@ -174,7 +174,7 @@ impl DictationManager {
                 on_event(DictationEvent::Stopped);
             }
             let mut slot = active.lock();
-            if slot.as_ref().is_some_and(|a| a.gen == my_gen) {
+            if slot.as_ref().is_some_and(|a| a.generation == my_gen) {
                 slot.take();
             }
         });
