@@ -113,13 +113,9 @@ export default function HomePage() {
             ))}
           </CardContent>
           <CardFooter className="flex flex-wrap gap-2.5 bg-transparent pt-2 pb-5">
-            <Button nativeButton={false} render={<a href={DOWNLOAD_LINKS.macArm64} />}>
+            <Button nativeButton={false} render={<a href={DOWNLOAD_LINKS.macUniversal} />}>
               <AppleIcon />
-              <span>macOS (Apple Silicon)</span>
-            </Button>
-            <Button variant="outline" nativeButton={false} render={<a href={DOWNLOAD_LINKS.macX64} />}>
-              <AppleIcon />
-              <span>macOS (Intel)</span>
+              <span>macOS (Universal)</span>
             </Button>
             <Button variant="outline" nativeButton={false} render={<a href={DOWNLOAD_LINKS.windowsExe} />}>
               <WindowsIcon />

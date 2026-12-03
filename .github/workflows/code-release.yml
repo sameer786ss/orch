@@ -77,23 +77,13 @@ jobs:
           if-no-files-found: error
 
   build-mac:
-    name: Build & Upload macOS (${{ matrix.target }})
-    runs-on: ${{ matrix.runner }}
+    name: Build & Upload macOS (Universal)
+    runs-on: macos-26
     timeout-minutes: 60
     needs: [create-release, build-frontend]
     defaults:
       run:
         working-directory: apps/desktop
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: aarch64-apple-darwin
-            runner: macos-26
-            artifact: Orch-macOS-arm64.dmg
-          - target: x86_64-apple-darwin
-            runner: macos-26-intel
-            artifact: Orch-macOS-x64.dmg
     steps:
       - uses: actions/checkout@v7
         with:
@@ -103,12 +93,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.100.0"
+          targets: x86_64-apple-darwin
           components: ""
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ". -> target"
-          shared-key: desktop-${{ matrix.target }}
+          shared-key: desktop-universal-apple-darwin
           cache-all-crates: false
 
       - name: Install tauri-cli
@@ -125,18 +116,18 @@ jobs:
           name: desktop-frontend-dist
           path: apps/ui/dist
 
-      - name: Build macOS (${{ matrix.target }})
+      - name: Build macOS (Universal)
         run: |
           set -euo pipefail
-          printf '{"version":"%s","build":{"beforeBuildCommand":""}}\n' "${{ inputs.version }}" > src-tauri/tauri.ci.conf.json
+          printf '{"version":"%s","build":{"beforeBuildCommand":""},"bundle":{"createUpdaterArtifacts":false}}\n' "${{ inputs.version }}" > src-tauri/tauri.ci.conf.json
           trap 'rm -f src-tauri/tauri.ci.conf.json' EXIT
-          cargo tauri build --target ${{ matrix.target }} --bundles dmg --config src-tauri/tauri.ci.conf.json -- --profile dist
+          cargo tauri build --target universal-apple-darwin --bundles dmg --config src-tauri/tauri.ci.conf.json -- --profile dist
 
       - name: Prepare macOS Asset
-        run: cp ../../target/${{ matrix.target }}/dist/bundle/dmg/*.dmg ${{ matrix.artifact }}
+        run: cp ../../target/universal-apple-darwin/dist/bundle/dmg/*.dmg Orch-macOS.dmg
 
       - name: Upload macOS Asset to Draft Release
-        run: gh release upload "code-v${{ inputs.version }}" "${{ matrix.artifact }}" --clobber
+        run: gh release upload "code-v${{ inputs.version }}" Orch-macOS.dmg --clobber
 
   build-windows:
     name: Build & Upload Windows
@@ -207,9 +198,8 @@ jobs:
             notes     = "Automated release $tag. See the GitHub release page for details."
             pub_date  = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
             macos     = [ordered]@{
-              arm64 = "https://github.com/${{ github.repository }}/releases/download/$tag/Orch-macOS-arm64.dmg"
-              x64   = "https://github.com/${{ github.repository }}/releases/download/$tag/Orch-macOS-x64.dmg"
-              page  = "https://orch.live/orch-code"
+              universal = "https://github.com/${{ github.repository }}/releases/download/$tag/Orch-macOS.dmg"
+              page      = "https://orch.live/orch-code"
             }
             platforms = [ordered]@{
               "windows-x86_64" = [ordered]@{
@@ -235,10 +225,13 @@ jobs:
           set -euo pipefail
           tag="code-v${{ inputs.version }}"
           assets="$(gh release view "$tag" --json assets --jq '.assets[].name')"
-          for required in Orch-macOS-arm64.dmg Orch-macOS-x64.dmg Orch-Windows-Setup.exe code-latest.json; do
-            if ! printf '%s\n' "$assets" | grep -Fxq "$required"; then
-              echo "Missing required release asset: $required" >&2
-              exit 1
-            fi
+          for required in Orch-macOS.dmg Orch-Windows-Setup.exe code-latest.json; do
+            case $'\n'"$assets"$'\n' in
+              *$'\n'"$required"$'\n'*) ;;
+              *)
+                echo "Missing required release asset: $required" >&2
+                exit 1
+                ;;
+            esac
           done
           gh release edit "$tag" --draft=false --latest

@@ -30,11 +30,8 @@ export function SiteFooter() {
 
           <nav aria-label="Direct platform downloads" className="flex flex-col gap-2 text-sm">
             <span className="font-semibold text-foreground">Downloads</span>
-            <a href={DOWNLOAD_LINKS.macArm64} className="text-muted-foreground transition-colors hover:text-foreground">
-              macOS (Apple Silicon)
-            </a>
-            <a href={DOWNLOAD_LINKS.macX64} className="text-muted-foreground transition-colors hover:text-foreground">
-              macOS (Intel x64)
+            <a href={DOWNLOAD_LINKS.macUniversal} className="text-muted-foreground transition-colors hover:text-foreground">
+              macOS (Universal DMG)
             </a>
             <a href={DOWNLOAD_LINKS.windowsExe} className="text-muted-foreground transition-colors hover:text-foreground">
               Windows (x64 Setup)

@@ -639,21 +639,15 @@ pub async fn check_macos_update(app: AppHandle) -> Result<Option<MacOsUpdateInfo
         .filter(|s| !s.is_empty())
         .map(ToOwned::to_owned)
         .unwrap_or_else(|| format!("code-v{clean_ver}"));
-    let arch_key = if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" };
-    let default_dmg = if cfg!(target_arch = "aarch64") {
-        "Orch-macOS-arm64.dmg"
-    } else {
-        "Orch-macOS-x64.dmg"
-    };
     let download_url = body
         .get("macos")
-        .and_then(|m| m.get(arch_key))
+        .and_then(|m| m.get("universal"))
         .and_then(|v| v.as_str())
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(ToOwned::to_owned)
         .unwrap_or_else(|| {
-            format!("https://github.com/sameer786ss/orch/releases/download/{tag}/{default_dmg}")
+            format!("https://github.com/sameer786ss/orch/releases/download/{tag}/Orch-macOS.dmg")
         });
     Ok(Some(MacOsUpdateInfo {
         version: clean_ver,

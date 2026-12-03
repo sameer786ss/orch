@@ -1,13 +1,12 @@
 export const DOWNLOAD_LINKS = {
   cloudWeb: 'https://code.orch.live',
-  macArm64: 'https://github.com/sameer786ss/orch/releases/latest/download/Orch-macOS-arm64.dmg',
-  macX64: 'https://github.com/sameer786ss/orch/releases/latest/download/Orch-macOS-x64.dmg',
+  macUniversal: 'https://github.com/sameer786ss/orch/releases/latest/download/Orch-macOS.dmg',
   windowsExe: 'https://github.com/sameer786ss/orch/releases/latest/download/Orch-Windows-Setup.exe',
   androidApk: '/download/android',
   githubReleases: 'https://github.com/sameer786ss/orch/releases',
 } as const
 
-export type PlatformId = 'macos-arm64' | 'macos-x64' | 'windows-x64' | 'android-arm64'
+export type PlatformId = 'macos-universal' | 'windows-x64' | 'android-arm64'
 
 export interface PlatformDownload {
   id: PlatformId
@@ -23,25 +22,15 @@ export interface PlatformDownload {
 
 export const PLATFORM_DOWNLOADS: readonly PlatformDownload[] = [
   {
-    id: 'macos-arm64',
+    id: 'macos-universal',
     platform: 'apple',
-    name: 'macOS Apple Silicon',
-    subtitle: 'Orch Desktop for M1, M2, M3 & M4 Macs',
-    arch: 'ARM64 · Universal DMG',
-    artifact: 'Orch-macOS-arm64.dmg',
-    requirement: 'macOS 13.0+ (Ventura or newer)',
-    href: DOWNLOAD_LINKS.macArm64,
+    name: 'macOS',
+    subtitle: 'Orch Desktop for Apple Silicon & Intel Macs',
+    arch: 'Universal · Disk Image',
+    artifact: 'Orch-macOS.dmg',
+    requirement: 'macOS 13.0+ (Apple Silicon & Intel)',
+    href: DOWNLOAD_LINKS.macUniversal,
     primary: true,
-  },
-  {
-    id: 'macos-x64',
-    platform: 'apple',
-    name: 'macOS Intel',
-    subtitle: 'Orch Desktop for Intel-based Macs',
-    arch: 'x86_64 · Disk Image',
-    artifact: 'Orch-macOS-x64.dmg',
-    requirement: 'macOS 13.0+ (64-bit Intel)',
-    href: DOWNLOAD_LINKS.macX64,
   },
   {
     id: 'windows-x64',

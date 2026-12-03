@@ -84,13 +84,9 @@ export function SiteHeader() {
             <DropdownMenuContent align="end" className="w-64 min-w-64">
               <DropdownMenuGroup>
                 <DropdownMenuLabel>Desktop</DropdownMenuLabel>
-                <DropdownMenuItem render={<a href={DOWNLOAD_LINKS.macArm64} />}>
+                <DropdownMenuItem render={<a href={DOWNLOAD_LINKS.macUniversal} />}>
                   <AppleIcon />
-                  <span>macOS (Apple Silicon)</span>
-                </DropdownMenuItem>
-                <DropdownMenuItem render={<a href={DOWNLOAD_LINKS.macX64} />}>
-                  <AppleIcon />
-                  <span>macOS (Intel)</span>
+                  <span>macOS (Universal)</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem render={<a href={DOWNLOAD_LINKS.windowsExe} />}>
                   <WindowsIcon />
@@ -154,9 +150,9 @@ export function SiteHeader() {
                   <span>Open Orch Web</span>
                   <ArrowUpRight className="size-4" />
                 </Button>
-                <Button nativeButton={false} render={<a href={DOWNLOAD_LINKS.macArm64} />}>
+                <Button nativeButton={false} render={<a href={DOWNLOAD_LINKS.macUniversal} />}>
                   <AppleIcon />
-                  <span>macOS (Apple Silicon)</span>
+                  <span>macOS (Universal)</span>
                 </Button>
                 <Button variant="outline" nativeButton={false} render={<a href={DOWNLOAD_LINKS.windowsExe} />}>
                   <WindowsIcon />

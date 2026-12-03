@@ -160,8 +160,7 @@ export function buildSiteGraphJsonLd() {
         operatingSystem: 'macOS (Apple Silicon ARM64, Intel x64), Windows 10/11 (x64), Android (ARM64)',
         url: `${SITE_URL}/orch-code`,
         downloadUrl: [
-          DOWNLOAD_LINKS.macArm64,
-          DOWNLOAD_LINKS.macX64,
+          DOWNLOAD_LINKS.macUniversal,
           DOWNLOAD_LINKS.windowsExe,
           `${SITE_URL}${DOWNLOAD_LINKS.androidApk}`,
         ],
