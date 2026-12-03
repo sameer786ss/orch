@@ -5,7 +5,6 @@ use std::sync::Arc;
 use futures::future::join_all;
 use http::{HeaderName, HeaderValue};
 use rig::tool::DynamicTool;
-use rig_rmcp::rmcp::model::{ClientCapabilities, ClientConfig, Implementation};
 use rig_rmcp::rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
 use rig_rmcp::rmcp::transport::StreamableHttpClientTransport;
 use rig_rmcp::rmcp::ServiceExt;
@@ -33,10 +32,7 @@ async fn connect_endpoint(
         config = config.custom_headers(endpoint.custom_headers);
     }
     let transport = StreamableHttpClientTransport::from_config(config);
-    let client_config = ClientConfig::new(
-        ClientCapabilities::default(),
-        Implementation::new("orch", env!("CARGO_PKG_VERSION")),
-    );
+    let client_config = rig_rmcp::client_config("orch", env!("CARGO_PKG_VERSION"));
     let client = client_config
         .serve(transport)
         .await

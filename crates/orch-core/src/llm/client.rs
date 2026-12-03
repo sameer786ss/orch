@@ -4,9 +4,10 @@ pub use rig::completion::{Effort, Usage};
 use rig::operation::Completion;
 use rig::providers::openai::extension::{OpenAiOptions, ReasoningSummary};
 use rig::rig_reqwest::ReqwestMiddlewareClient;
-use rig::tool::{tool_definition, DynamicTool};
+use rig::tool::{tool_definition, DynamicTool, Tool};
 use rig::DynModel;
 use rig_memory::{summary_text, HeuristicTokenCounter};
+use rig_tools::{Delete, Edit, List, Read, Search, Shell, Write};
 
 use crate::config;
 use crate::error::{AppError, AppResult};
@@ -162,10 +163,23 @@ pub async fn generate_title(model: &DynModel<Completion>, prompt: &str) -> AppRe
     Ok(rig_memory::title_of(&raw))
 }
 
+const BUILTIN_TOOLS: &[&str] = &[
+    Read::NAME,
+    Write::NAME,
+    Edit::NAME,
+    Delete::NAME,
+    List::NAME,
+    Search::NAME,
+    Shell::NAME,
+];
+
 pub struct OutputClip;
 
 impl AgentHook for OutputClip {
     async fn on_outcome(&self, _ctx: &HookContext, event: OutcomeEvent<'_>) -> OutcomeAction {
+        if event.tool_name().is_some_and(|name| BUILTIN_TOOLS.contains(&name)) {
+            return OutcomeAction::proceed();
+        }
         if let Some(result) = event.tool_result()
             && (result.output().as_text().is_some() || result.output().as_json().is_some())
         {
