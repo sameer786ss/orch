@@ -78,7 +78,7 @@ jobs:
 
   build-mac:
     name: Build & Upload macOS (Universal)
-    runs-on: macos-26
+    runs-on: avrea-macos-27-16-vcpu
     timeout-minutes: 60
     needs: [create-release, build-frontend]
     defaults:
@@ -98,8 +98,6 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: ". -> target"
-          shared-key: desktop-universal-apple-darwin
           cache-all-crates: false
 
       - name: Install tauri-cli
@@ -131,7 +129,7 @@ jobs:
 
   build-windows:
     name: Build & Upload Windows
-    runs-on: windows-2025
+    runs-on: avrea-windows-2025-16-vcpu
     timeout-minutes: 60
     needs: [create-release, build-frontend]
     env:
@@ -152,8 +150,6 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: ". -> target"
-          shared-key: desktop-x86_64-pc-windows-msvc
           cache-all-crates: false
 
       - name: Install tauri-cli

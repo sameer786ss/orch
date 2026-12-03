@@ -61,7 +61,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: cloud-build
-          cache-all-crates: true
+          cache-all-crates: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build orch-cloud-harness

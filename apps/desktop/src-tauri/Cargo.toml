@@ -6,10 +6,20 @@ description = "Orch Desktop Application"
 authors = ["Orch"]
 edition.workspace = true
 rust-version.workspace = true
+autobins = false
 
 [lib]
 name = "orch_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "orch"
+path = "src/main.rs"
+
+[[bin]]
+name = "export_bindings"
+path = "src/bin/export_bindings.rs"
+required-features = ["bindings"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -17,6 +27,7 @@ dotenvy = "0.15"
 
 [features]
 default = []
+bindings = []
 
 [dependencies]
 orch-engine        = { workspace = true }

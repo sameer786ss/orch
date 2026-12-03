@@ -17,10 +17,11 @@ permissions:
 
 jobs:
   release:
-    runs-on: ubuntu-26.04
+    runs-on: avrea-ubuntu-26.04-32-vcpu
     timeout-minutes: 60
     env:
       CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "64"
       GRADLE_OPTS: "-Xmx8g -XX:+UseParallelGC -XX:MaxMetaspaceSize=1g -Dkotlin.daemon.jvm.options=-Xmx4g"
     steps:
       - name: Configure NDK r30 + JDK 21
@@ -47,9 +48,8 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: ". -> target"
           shared-key: app-release
-          cache-all-crates: true
+          cache-all-crates: false
 
       - name: Install cargo-ndk
         uses: taiki-e/install-action@v2
