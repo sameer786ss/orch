@@ -23,15 +23,15 @@ jobs:
       CARGO_INCREMENTAL: "0"
       GRADLE_OPTS: "-Xmx8g -XX:+UseParallelGC -XX:MaxMetaspaceSize=1g -Dkotlin.daemon.jvm.options=-Xmx4g"
     steps:
-      - name: Free disk space in background & configure NDK r30 + JDK 21
+      - name: Configure NDK r30 + JDK 21
         run: |
-          nohup sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL >/dev/null 2>&1 &
           if [[ -n "${JAVA_HOME_21_X64:-}" ]]; then
             echo "JAVA_HOME=${JAVA_HOME_21_X64}" >> "$GITHUB_ENV"
             echo "${JAVA_HOME_21_X64}/bin" >> "$GITHUB_PATH"
           fi
           if [[ -n "${ANDROID_NDK_LATEST_HOME:-}" ]]; then
             echo "ANDROID_NDK_HOME=${ANDROID_NDK_LATEST_HOME}" >> "$GITHUB_ENV"
+            echo "ANDROID_NDK_ROOT=${ANDROID_NDK_LATEST_HOME}" >> "$GITHUB_ENV"
           fi
 
       - uses: actions/checkout@v7
@@ -41,8 +41,9 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: "1.97.1"
+          toolchain: "1.100.0"
           targets: aarch64-linux-android
+          components: ""
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -60,7 +61,6 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v6
         with:
-          gradle-version: 9.3.1
           cache-read-only: false
 
       - name: Build signed arm64-v8a release APK
@@ -150,11 +150,3 @@ jobs:
             fi
           done
           gh release edit "$tag" --draft=false --latest=false
-          if ! gh release view app-latest >/dev/null 2>&1; then
-            gh release create app-latest \
-              --target "$GITHUB_SHA" \
-              --title "Orch Mobile Latest" \
-              --notes "" \
-              --latest=false
-          fi
-          gh release upload app-latest Orch-arm64-v8a.apk app-latest.json --clobber

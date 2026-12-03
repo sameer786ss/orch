@@ -7,6 +7,7 @@ mkdir -p "$JNI_DIR" "$KT_DIR"
 export CARGO_INCREMENTAL=0
 if [[ -n "${ANDROID_NDK_LATEST_HOME:-}" ]]; then
   export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+  export ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME"
 fi
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="${CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS:-} -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384"
 cargo ndk --platform 24 -t arm64-v8a -o "$JNI_DIR" \
@@ -16,5 +17,6 @@ test -s "$ANDROID_SO"
 cargo run --manifest-path "$ROOT/Cargo.toml" -p orch-client-core --no-default-features --features bindgen --bin uniffi-bindgen -- \
   generate --library "$ANDROID_SO" \
   --language kotlin \
+  --no-format \
   --out-dir "$KT_DIR"
 test -f "$KT_DIR/uniffi/orch_client_core/orch_client_core.kt"

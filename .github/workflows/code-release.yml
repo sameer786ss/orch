@@ -55,9 +55,7 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10
+      - uses: pnpm/action-setup@v6
 
       - uses: actions/setup-node@v6
         with:
@@ -71,7 +69,7 @@ jobs:
       - run: pnpm --filter @orch/api-client gen
       - run: pnpm --filter orch-ui build
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: desktop-frontend-dist
           path: apps/ui/dist
@@ -104,8 +102,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: "1.97.1"
-          targets: ${{ matrix.target }}
+          toolchain: "1.100.0"
           components: ""
 
       - uses: Swatinem/rust-cache@v2
@@ -123,7 +120,7 @@ jobs:
         shell: bash
         run: node ../../scripts/stamp-desktop-version.mjs "${{ inputs.version }}"
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: desktop-frontend-dist
           path: apps/ui/dist
@@ -152,10 +149,6 @@ jobs:
       run:
         working-directory: apps/desktop
     steps:
-      - name: Disable Windows Defender
-        shell: powershell
-        run: Set-MpPreference -DisableRealtimeMonitoring $true
-
       - uses: actions/checkout@v7
         with:
           fetch-depth: 1
@@ -163,7 +156,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: "1.97.1"
+          toolchain: "1.100.0"
           components: ""
 
       - uses: Swatinem/rust-cache@v2
@@ -181,7 +174,7 @@ jobs:
         shell: bash
         run: node ../../scripts/stamp-desktop-version.mjs "${{ inputs.version }}"
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: desktop-frontend-dist
           path: apps/ui/dist

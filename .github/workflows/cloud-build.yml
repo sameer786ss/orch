@@ -37,10 +37,9 @@ jobs:
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: "-C link-arg=-fuse-ld=mold -C target-feature=+crt-static"
       DEBIAN_FRONTEND: "noninteractive"
     steps:
-      - name: Free disk space in background & install musl-tools + mold
+      - name: Install musl-tools + mold
         run: |
           set -euo pipefail
-          nohup sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL >/dev/null 2>&1 &
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends \
             -o Dpkg::Use-Pty=0 \
@@ -55,7 +54,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: "1.97.1"
+          toolchain: "1.100.0"
           targets: x86_64-unknown-linux-musl
           components: ""
 

@@ -68,8 +68,7 @@ class AppUpdater(private val context: Context) {
     }
 
     suspend fun latest(): UpdateInfo? = withContext(Dispatchers.IO) {
-        val body = fetchManifestBody("app-latest")
-            ?: fetchLatestAppTag()?.let(::fetchManifestBody)
+        val body = fetchLatestAppTag()?.let(::fetchManifestBody)
             ?: return@withContext null
         val manifest = runCatching { OrchJson.decodeFromString<ReleaseManifest>(body) }.getOrNull()
             ?: return@withContext null
