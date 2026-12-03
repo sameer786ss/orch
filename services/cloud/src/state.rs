@@ -20,7 +20,8 @@ use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
 use crate::gateway::auth_handoff::PendingAuthHandoff;
-use crate::gateway::v1internal::VertexTokenPool;
+use crate::gateway::openai::VertexTokenProvider;
+use crate::gateway::utility::UtilityKeyPool;
 use crate::shared::auth::CachedUser;
 use crate::shared::budget::BudgetStatus;
 use crate::shared::config::{self, Config};
@@ -44,7 +45,8 @@ pub struct ServerState {
     pub budget_epoch: Arc<DashMap<String, u64>>,
     pub connector_catalog_cache: ConnectorCatalogCache,
     pub connector_accounts_cache: ConnectorAccountsCache,
-    pub vertex_pool: VertexTokenPool,
+    pub vertex_tokens: VertexTokenProvider,
+    pub utility_keys: UtilityKeyPool,
     pub sandbox_manager: SandboxManager,
     pub supervisor: TurnSupervisor,
     pub terminal_tickets: Cache<String, String>,
@@ -80,7 +82,8 @@ impl ServerState {
         let shutdown = CancellationToken::new();
         spawn_deletion_sweeper(db.clone(), storage.clone(), shutdown.clone());
 
-        let vertex_pool = VertexTokenPool::new(&config.antigravity, http.clone());
+        let vertex_tokens = VertexTokenProvider::new(&config.vertex, http.clone());
+        let utility_keys = UtilityKeyPool::new(&config.utility);
         let connector_catalog_cache = new_catalog_cache();
         let connector_accounts_cache = new_accounts_cache();
         let sandbox_manager = SandboxManager::new(
@@ -119,7 +122,8 @@ impl ServerState {
             budget_epoch: Arc::new(DashMap::new()),
             connector_catalog_cache,
             connector_accounts_cache,
-            vertex_pool,
+            vertex_tokens,
+            utility_keys,
             sandbox_manager,
             supervisor,
             terminal_tickets: Cache::builder()

@@ -34,7 +34,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::gateway::composio::InProcessComposioTransport;
 use crate::gateway::tavily::InProcessWebSearchBackend;
-use crate::gateway::v1internal::{generate_title, InProcessSummarizerBackend, V1InternalHttp};
+use crate::gateway::openai::OpenAiHttp;
+use crate::gateway::utility::{generate_title, InProcessSummarizerBackend};
 use crate::shared::auth;
 use crate::state::ServerState;
 
@@ -67,7 +68,7 @@ impl LlmProvider for CloudLlmProvider {
     fn chat_client(&self) -> AppResult<ChatClient> {
         Ok(build_client_with_http(
             "http://inprocess",
-            V1InternalHttp {
+            OpenAiHttp {
                 state: self.state.clone(),
                 user_id: self.user_id.clone(),
             },

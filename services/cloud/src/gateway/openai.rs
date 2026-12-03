@@ -1,11 +1,9 @@
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::future::Future;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use async_trait::async_trait;
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::header::HeaderName;
@@ -13,7 +11,6 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use backon::{ExponentialBuilder, Retryable};
-use dashmap::DashMap;
 use eventsource_stream::Eventsource;
 use futures::StreamExt;
 use http::{
@@ -21,39 +18,33 @@ use http::{
 };
 use moka::future::Cache;
 use moka::Expiry;
-use orch_engine::error::{AppError, AppResult};
+use orch_engine::llm::Usage;
 use orch_engine::models::{
-    resolve_static_model, vertex_models_dto, ModelInfo, ModelRates, StaticModelInfo,
+    models_dto, resolve_static_model, ModelInfo, ModelRates, StaticModelInfo,
 };
-use orch_engine::traits::SummarizerBackend;
 use reqwest::{header, StatusCode};
 use rig_http::http_client::{
     BoxedStream, Error as RigHttpError, HttpClientExt, LazyBody, MultipartForm,
     Result as RigHttpResult, StreamingResponse,
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 
 use crate::shared::auth::VerifiedUser;
-use crate::shared::config::{self, AntigravityConfig};
+use crate::shared::config::{self, VertexConfig};
 use crate::shared::error::{ApiError, ApiResult};
 use crate::shared::extract::{ApiJson, ApiPath, ApiQuery};
 use crate::state::ServerState;
 
 const SERVICE: &str = "The model provider";
-const TOKEN_REFRESH_TIMEOUT_SECS: u64 = 15;
+const TOKEN_TIMEOUT_SECS: u64 = 10;
 const TOKEN_EXPIRY_MARGIN_SECS: u64 = 300;
 const TOKEN_MIN_TTL_SECS: u64 = 60;
 const STREAM_CHANNEL_CAPACITY: usize = 128;
 
-const UTILITY_RATES: ModelRates = ModelRates {
-    input_per_mtok: config::UTILITY_INPUT_PER_MTOK_USD,
-    output_per_mtok: config::UTILITY_OUTPUT_PER_MTOK_USD,
-};
-
-fn cost_usd(usage: &orch_engine::llm::Usage, rates: ModelRates) -> f64 {
+fn cost_usd(usage: &Usage, rates: ModelRates) -> f64 {
     rates.cost_usd(
         usage.input_tokens.unwrap_or(0),
         usage.output_tokens.unwrap_or(0),
@@ -68,96 +59,55 @@ struct CachedToken {
 
 struct TokenExpiry;
 
-impl Expiry<String, CachedToken> for TokenExpiry {
-    fn expire_after_create(
-        &self,
-        _key: &String,
-        value: &CachedToken,
-        _created_at: Instant,
-    ) -> Option<Duration> {
+impl Expiry<(), CachedToken> for TokenExpiry {
+    fn expire_after_create(&self, _key: &(), value: &CachedToken, _created_at: Instant) -> Option<Duration> {
         Some(value.ttl)
     }
 }
 
 #[derive(Deserialize)]
-struct TokenResponse {
+struct MetadataTokenResponse {
     access_token: String,
     expires_in: u64,
 }
 
 #[derive(Clone)]
-pub struct VertexTokenPool {
-    refresh_tokens: Arc<[String]>,
-    index: Arc<AtomicUsize>,
-    cache: Cache<String, CachedToken>,
-    unhealthy_until: Arc<DashMap<usize, Instant>>,
+pub struct VertexTokenProvider {
+    static_token: Option<Arc<str>>,
+    cache: Cache<(), CachedToken>,
     http: reqwest::Client,
-    client_id: Arc<str>,
-    client_secret: Arc<str>,
 }
 
-impl VertexTokenPool {
-    pub fn new(config: &AntigravityConfig, http: reqwest::Client) -> Self {
+impl VertexTokenProvider {
+    pub fn new(config: &VertexConfig, http: reqwest::Client) -> Self {
         Self {
-            refresh_tokens: config.refresh_tokens.clone().into(),
-            index: Arc::new(AtomicUsize::new(0)),
+            static_token: config.access_token.as_deref().map(Arc::from),
             cache: Cache::builder()
-                .max_capacity(config.refresh_tokens.len() as u64)
+                .max_capacity(1)
                 .expire_after(TokenExpiry)
                 .build(),
-            unhealthy_until: Arc::new(DashMap::new()),
             http,
-            client_id: config.client_id.as_str().into(),
-            client_secret: config.client_secret.as_str().into(),
         }
     }
 
-    fn current_index(&self) -> usize {
-        let start = self.index.load(Ordering::Relaxed) % self.refresh_tokens.len();
-        (0..self.refresh_tokens.len())
-            .map(|offset| (start + offset) % self.refresh_tokens.len())
-            .find(|index| {
-                self.unhealthy_until
-                    .get(index)
-                    .is_none_or(|until| *until <= Instant::now())
-            })
-            .unwrap_or(start)
-    }
-
-    fn advance_index(&self) -> usize {
-        self.index.fetch_add(1, Ordering::Relaxed) + 1
-    }
-
-    fn mark_unhealthy(&self, index: usize) {
-        self.unhealthy_until.insert(
-            index % self.refresh_tokens.len(),
-            Instant::now() + Duration::from_secs(30),
-        );
-    }
-
-    async fn refresh(&self, refresh_token: &str) -> Result<CachedToken, String> {
+    async fn fetch_metadata_token(&self) -> Result<CachedToken, String> {
         let response = self
             .http
-            .post(config::GOOGLE_TOKEN_URL)
-            .form(&[
-                ("client_id", &*self.client_id),
-                ("client_secret", &*self.client_secret),
-                ("grant_type", "refresh_token"),
-                ("refresh_token", refresh_token),
-            ])
-            .timeout(Duration::from_secs(TOKEN_REFRESH_TIMEOUT_SECS))
+            .get(config::GCP_METADATA_TOKEN_URL)
+            .header("Metadata-Flavor", "Google")
+            .timeout(Duration::from_secs(TOKEN_TIMEOUT_SECS))
             .send()
             .await
-            .map_err(|error| format!("token refresh request failed: {}", error.without_url()))?;
+            .map_err(|error| format!("metadata token request failed: {}", error.without_url()))?;
         let status = response.status();
         if !status.is_success() {
-            let detail = response.text().await.unwrap_or_default();
-            return Err(format!("token refresh failed with HTTP {status}: {detail}"));
+            let body = response.text().await.unwrap_or_default();
+            return Err(format!("metadata token request returned {status}: {body}"));
         }
-        let token: TokenResponse = response
+        let token: MetadataTokenResponse = response
             .json()
             .await
-            .map_err(|error| format!("token refresh response was invalid: {}", error.without_url()))?;
+            .map_err(|error| format!("metadata token response was invalid: {}", error.without_url()))?;
         Ok(CachedToken {
             access_token: token.access_token,
             ttl: Duration::from_secs(
@@ -169,10 +119,12 @@ impl VertexTokenPool {
         })
     }
 
-    async fn access_token(&self, index: usize) -> ApiResult<String> {
-        let refresh_token = &self.refresh_tokens[index % self.refresh_tokens.len()];
+    async fn access_token(&self) -> ApiResult<String> {
+        if let Some(ref token) = self.static_token {
+            return Ok(token.to_string());
+        }
         self.cache
-            .try_get_with(refresh_token.clone(), self.refresh(refresh_token))
+            .try_get_with((), self.fetch_metadata_token())
             .await
             .map(|cached| cached.access_token)
             .map_err(|error| {
@@ -189,64 +141,66 @@ impl VertexTokenPool {
     responses((status = 200, body = [ModelInfo]))
 )]
 pub async fn list_models() -> Json<Vec<ModelInfo>> {
-    Json(vertex_models_dto())
+    Json(models_dto())
 }
 
-fn unwrap_envelope(mut envelope: Value) -> Result<Value, String> {
-    if let Some(response) = envelope.get_mut("response").map(Value::take) {
-        return Ok(response);
+fn parse_usage(obj: &Value) -> Option<Usage> {
+    let input_tokens = obj.get("input_tokens").and_then(Value::as_u64);
+    let output_tokens = obj.get("output_tokens").and_then(Value::as_u64);
+    if input_tokens.is_none() && output_tokens.is_none() {
+        return None;
     }
-    if envelope.get("error").is_some() {
-        return Ok(envelope);
-    }
-    Err("model provider event has no response".to_string())
+    let cached_input_tokens = obj
+        .pointer("/input_tokens_details/cached_tokens")
+        .and_then(Value::as_u64);
+    let reasoning_tokens = obj
+        .pointer("/output_tokens_details/reasoning_tokens")
+        .and_then(Value::as_u64);
+    Some(Usage {
+        input_tokens,
+        output_tokens,
+        cached_input_tokens,
+        reasoning_tokens,
+        ..Default::default()
+    })
 }
 
-fn read_usage(response: &Value, usage: &mut Option<orch_engine::llm::Usage>) {
-    if let Some(meta) = response.get("usageMetadata") {
-        *usage = Some(orch_engine::llm::gemini_usage_of(meta));
+fn read_usage(payload: &Value, usage: &mut Option<Usage>) {
+    let node = payload
+        .get("usage")
+        .or_else(|| payload.pointer("/response/usage"));
+    if let Some(obj) = node
+        && let Some(parsed) = parse_usage(obj)
+    {
+        *usage = Some(parsed);
     }
 }
 
-fn transform_data(
-    data: &str,
-    usage: &mut Option<orch_engine::llm::Usage>,
-) -> Result<Option<String>, String> {
-    let trimmed = data.trim();
-    if trimmed.is_empty() {
-        return Ok(None);
-    }
-    let envelope: Value = serde_json::from_str(trimmed)
-        .map_err(|error| format!("model provider event was not JSON: {error}"))?;
-    let response = unwrap_envelope(envelope)?;
-    read_usage(&response, usage);
-    serde_json::to_string(&response)
-        .map(Some)
-        .map_err(|error| format!("failed to serialize model provider response: {error}"))
+fn upstream_url(config: &VertexConfig, path: &str) -> String {
+    let trimmed = path.trim_start_matches('/');
+    format!(
+        "https://aiplatform.googleapis.com/v1/projects/{}/locations/global/publishers/meta/v1/{}",
+        config.project_id, trimmed
+    )
 }
 
 async fn send_attempt(
     state: &ServerState,
-    token_index: usize,
+    url: &str,
     streaming: bool,
-    verb: &str,
     params: &[(String, String)],
-    envelope: &Value,
+    body: &Value,
 ) -> ApiResult<reqwest::Response> {
-    let token = state.vertex_pool.access_token(token_index).await?;
+    let token = state.vertex_tokens.access_token().await?;
     let client = if streaming {
         &state.streaming_http
     } else {
         &state.http
     };
     let request = client
-        .post(format!(
-            "{}/v1internal:{verb}",
-            state.config.antigravity.endpoint
-        ))
+        .post(url)
         .query(params)
         .bearer_auth(token)
-        .header(header::USER_AGENT, config::VERTEX_USER_AGENT)
         .header(
             header::ACCEPT,
             if streaming {
@@ -255,7 +209,7 @@ async fn send_attempt(
                 "application/json"
             },
         )
-        .json(envelope)
+        .json(body)
         .send();
     tokio::time::timeout(
         Duration::from_secs(config::UPSTREAM_OPEN_TIMEOUT_SECS),
@@ -273,35 +227,22 @@ enum UpstreamAttemptErr {
     Api { err: ApiError, retryable: bool },
 }
 
-async fn send_v1internal(
+async fn send_vertex_openai(
     state: &ServerState,
+    path: &str,
     streaming: bool,
-    model_id: &str,
-    verb: &str,
     params: &[(String, String)],
-    request: Value,
+    body: &Value,
 ) -> ApiResult<reqwest::Response> {
-    let envelope = json!({
-        "project": state.config.antigravity.project_id,
-        "model": model_id,
-        "request": request,
-    });
-
-    let token_index = AtomicUsize::new(state.vertex_pool.current_index());
+    let url = upstream_url(&state.config.vertex, path);
     let policy = ExponentialBuilder::default()
         .with_min_delay(Duration::from_millis(300))
         .with_max_times(2)
         .with_jitter();
 
     let result = (|| async {
-        let idx = token_index.load(Ordering::Relaxed);
-        match send_attempt(state, idx, streaming, verb, params, &envelope).await {
-            Ok(resp) if resp.status() == StatusCode::TOO_MANY_REQUESTS => {
-                state.vertex_pool.mark_unhealthy(idx);
-                token_index.store(state.vertex_pool.advance_index(), Ordering::Relaxed);
-                Err(UpstreamAttemptErr::RetryableStatus(resp))
-            }
-            Ok(resp) if resp.status().is_server_error() => {
+        match send_attempt(state, &url, streaming, params, body).await {
+            Ok(resp) if resp.status() == StatusCode::TOO_MANY_REQUESTS || resp.status().is_server_error() => {
                 Err(UpstreamAttemptErr::RetryableStatus(resp))
             }
             Ok(resp) => Ok(resp),
@@ -363,15 +304,35 @@ fn extract_context_overflow_message(detail: &str) -> Option<String> {
     is_overflow.then(|| msg.to_string())
 }
 
+pub struct SseFrame {
+    pub event: Option<String>,
+    pub data: String,
+}
+
+impl SseFrame {
+    fn to_wire_bytes(&self) -> Bytes {
+        let mut out = String::new();
+        if let Some(ref name) = self.event {
+            out.push_str("event: ");
+            out.push_str(name);
+            out.push('\n');
+        }
+        out.push_str("data: ");
+        out.push_str(&self.data);
+        out.push_str("\n\n");
+        Bytes::from(out)
+    }
+}
+
 async fn relay_stream(
     state: ServerState,
     user_id: String,
     model: &'static StaticModelInfo,
     response: reqwest::Response,
-    tx: mpsc::Sender<String>,
+    tx: mpsc::Sender<SseFrame>,
 ) {
     let mut stream = response.bytes_stream().eventsource();
-    let mut usage: Option<orch_engine::llm::Usage> = None;
+    let mut usage: Option<Usage> = None;
     let mut client_disconnected = false;
     let idle_limit = Duration::from_secs(config::STREAM_IDLE_TIMEOUT_SECS);
 
@@ -394,18 +355,19 @@ async fn relay_stream(
                         if event.data.len() > config::MAX_STREAM_BUFFER_BYTES {
                             break 'stream Some("The model provider sent an oversized event.");
                         }
-                        match transform_data(&event.data, &mut usage) {
-                            Ok(Some(output)) => {
-                                if tx.send(output).await.is_err() {
-                                    client_disconnected = true;
-                                    break 'stream None;
-                                }
+                        let trimmed = event.data.trim();
+                        if !trimmed.is_empty() && trimmed != "[DONE]" {
+                            if let Ok(parsed) = serde_json::from_str::<Value>(trimmed) {
+                                read_usage(&parsed, &mut usage);
                             }
-                            Ok(None) => {}
-                            Err(error) => {
-                                tracing::error!(%error, "invalid model provider stream event");
-                                break 'stream Some("The model provider sent an invalid event.");
-                            }
+                        }
+                        let frame = SseFrame {
+                            event: (!event.event.is_empty()).then_some(event.event),
+                            data: event.data,
+                        };
+                        if tx.send(frame).await.is_err() {
+                            client_disconnected = true;
+                            break 'stream None;
                         }
                     }
                 }
@@ -419,7 +381,12 @@ async fn relay_stream(
         && !client_disconnected
     {
         let error = json!({ "error": { "code": 502, "message": message, "status": "UNAVAILABLE" } });
-        let _ = tx.send(error.to_string()).await;
+        let _ = tx
+            .send(SseFrame {
+                event: Some("error".to_string()),
+                data: error.to_string(),
+            })
+            .await;
     }
     drop(tx);
     if let Some(usage) = usage {
@@ -429,9 +396,9 @@ async fn relay_stream(
     }
 }
 
-pub enum VertexOutput {
+pub enum OpenAiOutput {
     Json(Value),
-    Sse(mpsc::Receiver<String>),
+    Sse(mpsc::Receiver<SseFrame>),
 }
 
 pub async fn dispatch_chat(
@@ -440,45 +407,33 @@ pub async fn dispatch_chat(
     path: &str,
     query: HashMap<String, String>,
     body: Value,
-) -> ApiResult<VertexOutput> {
-    let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
-    let [.., "models", target] = segments.as_slice() else {
-        return Err(
-            ApiError::bad_request("Expected models/{model}:{method}").with_code("BAD_REQUEST")
-        );
-    };
-    let (model_id, verb) = target.split_once(':').ok_or_else(|| {
-        ApiError::bad_request("Expected models/{model}:{method}").with_code("BAD_REQUEST")
-    })?;
+) -> ApiResult<OpenAiOutput> {
+    let trimmed_path = path.trim_start_matches('/');
+    if trimmed_path.is_empty() {
+        return Err(ApiError::bad_request("Missing model endpoint path").with_code("BAD_REQUEST"));
+    }
+    let model_id = body
+        .get("model")
+        .and_then(Value::as_str)
+        .ok_or_else(|| ApiError::bad_request("Missing model in request body").with_code("BAD_REQUEST"))?;
     let model = resolve_static_model(model_id).ok_or_else(|| {
         ApiError::bad_request(format!("Unsupported model: {model_id}")).with_code("BAD_REQUEST")
     })?;
-    let streaming = match verb {
-        "generateContent" => false,
-        "streamGenerateContent" => true,
-        _ => {
-            return Err(
-                ApiError::bad_request(format!("Unsupported method: {verb}"))
-                    .with_code("BAD_REQUEST"),
-            );
-        }
-    };
+    let streaming = body
+        .get("stream")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+
     state.require_budget(user_id).await?;
 
-    let mut params: Vec<(String, String)> =
-        query.into_iter().filter(|(key, _)| key != "key").collect();
-    if streaming && !params.iter().any(|(key, _)| key == "alt") {
-        params.push(("alt".to_string(), "sse".to_string()));
-    }
-
-    let response = send_v1internal(state, streaming, model.id, verb, &params, body).await?;
+    let params: Vec<(String, String)> = query.into_iter().collect();
+    let response = send_vertex_openai(state, trimmed_path, streaming, &params, &body).await?;
 
     if !streaming {
-        let envelope: Value = response
+        let reply: Value = response
             .json()
             .await
             .map_err(|error| ApiError::unreachable(SERVICE, error))?;
-        let reply = unwrap_envelope(envelope).map_err(ApiError::bad_gateway)?;
         let mut usage = None;
         read_usage(&reply, &mut usage);
         if let Some(usage) = usage {
@@ -489,7 +444,7 @@ pub async fn dispatch_chat(
                 bg_state.record_cost(&bg_user, cost).await;
             });
         }
-        return Ok(VertexOutput::Json(reply));
+        return Ok(OpenAiOutput::Json(reply));
     }
 
     let (tx, rx) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
@@ -500,7 +455,7 @@ pub async fn dispatch_chat(
         response,
         tx,
     ));
-    Ok(VertexOutput::Sse(rx))
+    Ok(OpenAiOutput::Sse(rx))
 }
 
 pub async fn generate(
@@ -511,10 +466,15 @@ pub async fn generate(
     ApiJson(body): ApiJson<Value>,
 ) -> ApiResult<Response> {
     match dispatch_chat(&state, &user.id, &path, query, body).await? {
-        VertexOutput::Json(reply) => Ok(Json(reply).into_response()),
-        VertexOutput::Sse(rx) => {
-            let stream = ReceiverStream::new(rx)
-                .map(|data| Ok::<_, Infallible>(Event::default().data(data)));
+        OpenAiOutput::Json(reply) => Ok(Json(reply).into_response()),
+        OpenAiOutput::Sse(rx) => {
+            let stream = ReceiverStream::new(rx).map(|frame| {
+                let mut event = Event::default().data(frame.data);
+                if let Some(name) = frame.event {
+                    event = event.event(name);
+                }
+                Ok::<_, Infallible>(event)
+            });
             let sse = Sse::new(stream).keep_alive(
                 KeepAlive::new()
                     .interval(Duration::from_secs(15))
@@ -558,12 +518,12 @@ fn parse_request_body(bytes: &[u8]) -> RigHttpResult<Value> {
 }
 
 #[derive(Clone)]
-pub struct V1InternalHttp {
+pub struct OpenAiHttp {
     pub state: ServerState,
     pub user_id: String,
 }
 
-impl HttpClientExt for V1InternalHttp {
+impl HttpClientExt for OpenAiHttp {
     fn send(
         &self,
         req: Request<Bytes>,
@@ -576,7 +536,7 @@ impl HttpClientExt for V1InternalHttp {
             let body = parse_request_body(&body_bytes)?;
             let query = parse_query_pairs(&parts.uri);
             match dispatch_chat(&state, &user_id, parts.uri.path(), query, body).await {
-                Ok(VertexOutput::Json(reply)) => {
+                Ok(OpenAiOutput::Json(reply)) => {
                     let bytes = Bytes::from(serde_json::to_vec(&reply).unwrap_or_default());
                     let lazy: LazyBody = Box::pin(async move { Ok(bytes) });
                     http::Response::builder()
@@ -585,10 +545,10 @@ impl HttpClientExt for V1InternalHttp {
                         .body(lazy)
                         .map_err(RigHttpError::Protocol)
                 }
-                Ok(VertexOutput::Sse(mut rx)) => {
+                Ok(OpenAiOutput::Sse(mut rx)) => {
                     let mut buf = Vec::new();
-                    while let Some(data) = rx.recv().await {
-                        buf.extend_from_slice(format!("data: {data}\n\n").as_bytes());
+                    while let Some(frame) = rx.recv().await {
+                        buf.extend_from_slice(&frame.to_wire_bytes());
                     }
                     let bytes = Bytes::from(buf);
                     let lazy: LazyBody = Box::pin(async move { Ok(bytes) });
@@ -626,18 +586,16 @@ impl HttpClientExt for V1InternalHttp {
             let body = parse_request_body(&body_bytes)?;
             let query = parse_query_pairs(&parts.uri);
             match dispatch_chat(&state, &user_id, parts.uri.path(), query, body).await {
-                Ok(VertexOutput::Sse(rx)) => {
-                    let stream: BoxedStream = Box::pin(
-                        ReceiverStream::new(rx)
-                            .map(|data| Ok(Bytes::from(format!("data: {data}\n\n")))),
-                    );
+                Ok(OpenAiOutput::Sse(rx)) => {
+                    let stream: BoxedStream =
+                        Box::pin(ReceiverStream::new(rx).map(|frame| Ok(frame.to_wire_bytes())));
                     http::Response::builder()
                         .status(HttpStatusCode::OK)
                         .header(http_header::CONTENT_TYPE, "text/event-stream")
                         .body(stream)
                         .map_err(RigHttpError::Protocol)
                 }
-                Ok(VertexOutput::Json(reply)) => {
+                Ok(OpenAiOutput::Json(reply)) => {
                     let bytes = Bytes::from(serde_json::to_vec(&reply).unwrap_or_default());
                     let stream: BoxedStream =
                         Box::pin(futures::stream::once(async move { Ok(bytes) }));
@@ -650,184 +608,5 @@ impl HttpClientExt for V1InternalHttp {
                 Err(api_err) => Err(non_success_rig_error(api_err)),
             }
         }
-    }
-}
-
-pub async fn generate_text(
-    state: &ServerState,
-    user_id: &str,
-    system: Option<&str>,
-    prompt: &str,
-    max_tokens: u64,
-    temperature: f64,
-) -> ApiResult<String> {
-    state.require_budget(user_id).await?;
-
-    let mut body = json!({
-        "contents": [{ "role": "user", "parts": [{ "text": prompt }] }],
-        "generationConfig": { "maxOutputTokens": max_tokens, "temperature": temperature },
-    });
-    if let Some(system) = system {
-        body["systemInstruction"] = json!({ "parts": [{ "text": system }] });
-    }
-
-    let response = send_v1internal(
-        state,
-        false,
-        config::UTILITY_MODEL,
-        "generateContent",
-        &[],
-        body,
-    )
-    .await?;
-
-    let envelope: Value = response
-        .json()
-        .await
-        .map_err(|error| ApiError::unreachable(SERVICE, error))?;
-    let parsed = unwrap_envelope(envelope).map_err(ApiError::bad_gateway)?;
-
-    let mut usage = None;
-    read_usage(&parsed, &mut usage);
-    if let Some(usage) = usage {
-        let cost = cost_usd(&usage, UTILITY_RATES);
-        let bg_state = state.clone();
-        let bg_user = user_id.to_string();
-        tokio::spawn(async move {
-            bg_state.record_cost(&bg_user, cost).await;
-        });
-    }
-
-    let text: String = parsed
-        .pointer("/candidates/0/content/parts")
-        .and_then(Value::as_array)
-        .map(|parts| {
-            parts
-                .iter()
-                .filter(|part| part.get("thought").and_then(Value::as_bool) != Some(true))
-                .filter_map(|part| part.get("text").and_then(Value::as_str))
-                .collect()
-        })
-        .unwrap_or_default();
-    if text.trim().is_empty() {
-        return Err(ApiError::bad_gateway(format!("{SERVICE} returned no text")));
-    }
-    Ok(text)
-}
-
-pub async fn generate_title(
-    state: &ServerState,
-    user_id: &str,
-    prompt: &str,
-) -> ApiResult<String> {
-    let excerpt: String = prompt
-        .chars()
-        .take(config::TITLE_PROMPT_MAX_CHARS)
-        .collect();
-    let raw = generate_text(
-        state,
-        user_id,
-        None,
-        &format!("{}{excerpt}", config::TITLE_PROMPT),
-        config::TITLE_MAX_OUTPUT_TOKENS,
-        0.3,
-    )
-    .await?;
-    Ok(raw.trim().trim_matches(['"', '\'']).to_string())
-}
-
-#[derive(Deserialize, utoipa::ToSchema)]
-pub struct TitleRequest {
-    pub prompt: String,
-}
-
-#[derive(Serialize, utoipa::ToSchema)]
-pub struct TitleResponse {
-    pub title: String,
-}
-
-#[utoipa::path(
-    post,
-    path = "/title",
-    request_body = TitleRequest,
-    responses((status = 200, body = TitleResponse))
-)]
-pub async fn handle_title(
-    State(state): State<ServerState>,
-    Extension(user): Extension<VerifiedUser>,
-    ApiJson(request): ApiJson<TitleRequest>,
-) -> ApiResult<Json<TitleResponse>> {
-    if request.prompt.trim().is_empty() {
-        return Err(ApiError::bad_request("prompt is required"));
-    }
-    let title = generate_title(&state, &user.id, &request.prompt).await?;
-    Ok(Json(TitleResponse { title }))
-}
-
-#[derive(Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct SummarizeRequest {
-    pub prompt: String,
-    pub system: Option<String>,
-    pub max_tokens: Option<u64>,
-}
-
-#[derive(Serialize, utoipa::ToSchema)]
-pub struct SummarizeResponse {
-    pub text: String,
-}
-
-#[utoipa::path(
-    post,
-    path = "/summarize",
-    request_body = SummarizeRequest,
-    responses((status = 200, body = SummarizeResponse))
-)]
-pub async fn handle_summarize(
-    State(state): State<ServerState>,
-    Extension(user): Extension<VerifiedUser>,
-    ApiJson(request): ApiJson<SummarizeRequest>,
-) -> ApiResult<Json<SummarizeResponse>> {
-    if request.prompt.trim().is_empty() {
-        return Err(ApiError::bad_request("prompt is required"));
-    }
-    let system = request
-        .system
-        .as_deref()
-        .filter(|system| !system.trim().is_empty());
-    let max_tokens = request
-        .max_tokens
-        .unwrap_or(config::SUMMARIZE_DEFAULT_MAX_TOKENS)
-        .clamp(512, 16_000);
-    let text = generate_text(&state, &user.id, system, &request.prompt, max_tokens, 0.2).await?;
-    Ok(Json(SummarizeResponse {
-        text: text.trim().to_string(),
-    }))
-}
-
-#[derive(Clone)]
-pub struct InProcessSummarizerBackend {
-    pub state: ServerState,
-    pub user_id: String,
-}
-
-#[async_trait]
-impl SummarizerBackend for InProcessSummarizerBackend {
-    async fn summarize(&self, system: &str, prompt: &str, max_tokens: u64) -> AppResult<String> {
-        let sys = (!system.trim().is_empty()).then_some(system);
-        generate_text(
-            &self.state,
-            &self.user_id,
-            sys,
-            prompt,
-            max_tokens.clamp(512, 16_000),
-            0.2,
-        )
-        .await
-        .map(|t| t.trim().to_string())
-        .map_err(|e| AppError::Gateway {
-            status: e.status.as_u16(),
-            body: e.message().to_string(),
-        })
     }
 }

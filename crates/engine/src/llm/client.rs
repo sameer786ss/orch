@@ -3,8 +3,7 @@ use std::sync::Arc;
 use rig::agent::{Agent, AgentBuilder, AgentHook, HookContext, OutcomeAction, OutcomeEvent};
 pub use rig::completion::{Effort, Usage};
 use rig::completion::Reasoning;
-pub use rig::providers::gemini::completion::usage_of as gemini_usage_of;
-use rig::providers::gemini::extension::GeminiOptions;
+use rig::providers::openai::extension::{OpenAiOptions, ReasoningSummary};
 use rig::rig_reqwest::ReqwestMiddlewareClient;
 use rig::tool::DynamicTool;
 
@@ -14,7 +13,7 @@ use crate::models::ModelInfo;
 use crate::tools::ToolContext;
 use crate::util::clip_middle;
 
-pub type ChatClient = rig::providers::gemini::Gemini;
+pub type ChatClient = rig::providers::openai::OpenAI;
 pub type ChatAgent = Agent;
 
 pub fn build_client_with_middleware<M>(base_url: impl Into<String>, auth: M) -> ChatClient
@@ -25,7 +24,7 @@ where
         .with(crate::util::retry_middleware())
         .with(auth)
         .build();
-    rig::providers::gemini::GeminiConfig::new("")
+    rig::providers::openai::OpenAIConfig::new("")
         .with_base_url(base_url)
         .connect(ReqwestMiddlewareClient::from(client))
 }
@@ -34,7 +33,7 @@ pub fn build_client_with_http<H>(base_url: impl Into<String>, http: H) -> ChatCl
 where
     H: rig::http_client::HttpClientExt + Clone + 'static,
 {
-    rig::providers::gemini::GeminiConfig::new("")
+    rig::providers::openai::OpenAIConfig::new("")
         .with_base_url(base_url)
         .connect(http)
 }
@@ -51,9 +50,12 @@ pub fn parse_thinking_effort(effort: &str, model: &ModelInfo) -> Result<Effort, 
         ));
     }
     match selected.to_ascii_lowercase().as_str() {
+        "minimal" => Ok(Effort::Minimal),
         "low" => Ok(Effort::Low),
         "medium" => Ok(Effort::Medium),
         "high" => Ok(Effort::High),
+        "xhigh" => Ok(Effort::XHigh),
+        "max" => Ok(Effort::Max),
         other => Err(format!("Unsupported thinking effort '{other}' for model '{}'", model.id)),
     }
 }
@@ -83,14 +85,15 @@ pub async fn build_agent(inputs: AgentInputs<'_>) -> ChatAgent {
         !inputs.connector_tools.is_empty(),
     );
     let ctx = inputs.tools;
-    let model = inputs
-        .client
-        .completion(inputs.model.id.as_str())
-        .thought_replay(rig::providers::gemini::completion::ThoughtReplay::All);
+    let model = inputs.client.completion(inputs.model.id.as_str());
     let mut builder = AgentBuilder::new(model)
         .preamble(preamble)
         .reasoning(Reasoning::Effort(inputs.thinking_effort))
-        .provider_option(GeminiOptions::new().include_thoughts(true))
+        .provider_option(
+            OpenAiOptions::new()
+                .store(false)
+                .reasoning_summary(ReasoningSummary::Auto),
+        )
         .tool(ctx.list_dir())
         .tool(ctx.view_file())
         .tool(ctx.read_skill())

@@ -25,7 +25,7 @@ use orch_protocol::views::{
 use utoipa::OpenApi;
 
 use crate::gateway::tavily::SearchRequest;
-use crate::gateway::v1internal::{SummarizeRequest, SummarizeResponse, TitleRequest, TitleResponse};
+use crate::gateway::utility::{SummarizeRequest, SummarizeResponse, TitleRequest, TitleResponse};
 
 #[derive(OpenApi)]
 #[openapi(
@@ -37,9 +37,9 @@ use crate::gateway::v1internal::{SummarizeRequest, SummarizeResponse, TitleReque
         crate::gateway::auth_handoff::exchange_handoff,
         crate::gateway::auth_handoff::refresh_token,
         crate::gateway::auth_handoff::get_me,
-        crate::gateway::v1internal::list_models,
-        crate::gateway::v1internal::handle_title,
-        crate::gateway::v1internal::handle_summarize,
+        crate::gateway::openai::list_models,
+        crate::gateway::utility::handle_title,
+        crate::gateway::utility::handle_summarize,
         crate::gateway::tavily::handle,
         crate::gateway::transcribe::issue_ticket,
         crate::gateway::composio::catalog,

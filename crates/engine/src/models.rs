@@ -42,13 +42,13 @@ impl StaticModelInfo {
 }
 
 const CAPABILITIES: &[&str] = &["tools", "streaming", "thinking", "images"];
-const THINKING_EFFORTS: &[&str] = &["low", "medium", "high"];
+const THINKING_EFFORTS: &[&str] = &["minimal", "low", "medium", "high", "xhigh", "max"];
 
-pub static VERTEX_MODELS: [StaticModelInfo; 1] = [StaticModelInfo {
-    id: "gemini-4-hydrogen-sonar",
+pub static MODELS: [StaticModelInfo; 1] = [StaticModelInfo {
+    id: "muse-ember-1.0",
     name: "Swift",
-    provider: "vertex",
-    context_window: 1_000_000,
+    provider: "openai",
+    context_window: 200_000,
     max_tokens: 65_536,
     capabilities: CAPABILITIES,
     badge: Some("Value"),
@@ -60,9 +60,9 @@ pub static VERTEX_MODELS: [StaticModelInfo; 1] = [StaticModelInfo {
 }];
 
 pub fn resolve_static_model(id: &str) -> Option<&'static StaticModelInfo> {
-    VERTEX_MODELS.iter().find(|m| m.id == id)
+    MODELS.iter().find(|m| m.id == id)
 }
 
-pub fn vertex_models_dto() -> Vec<ModelInfo> {
-    VERTEX_MODELS.iter().map(StaticModelInfo::to_model_info).collect()
+pub fn models_dto() -> Vec<ModelInfo> {
+    MODELS.iter().map(StaticModelInfo::to_model_info).collect()
 }

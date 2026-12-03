@@ -182,7 +182,7 @@ pub struct RunParams<'a> {
 }
 
 fn model_spec(model: &ModelInfo) -> Option<ModelSpec> {
-    let provider = ProviderId::catalog(rig::providers::gemini::PROVIDER_NAME)?;
+    let provider = ProviderId::catalog(rig::providers::openai::PROVIDER_NAME)?;
     let mut spec = ModelSpec::new(provider, model.id.clone()).with_tools(true);
     spec.input.image = model.supports_images();
     if model.context_window > 0 {

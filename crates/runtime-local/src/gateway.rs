@@ -258,7 +258,7 @@ impl LlmProvider for GatewayLlmProvider {
     fn chat_client(&self) -> AppResult<ChatClient> {
         let _ = require_token(&self.token)?;
         Ok(build_client_with_middleware(
-            format!("{}/vertex", self.gateway_url),
+            format!("{}/openai", self.gateway_url),
             AuthMiddleware::new(self.token.clone()),
         ))
     }

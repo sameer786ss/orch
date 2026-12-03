@@ -2,7 +2,7 @@ use axum::extract::State;
 use axum::{Extension, Json};
 use orch_engine::config as harness_config;
 use orch_engine::media::RASTER_EXTENSIONS;
-use orch_engine::models::vertex_models_dto;
+use orch_engine::models::models_dto;
 use orch_protocol::models::{BootstrapResponse, ClientLimits, CloudProjectDto};
 
 use crate::shared::auth::VerifiedUser;
@@ -36,7 +36,7 @@ pub async fn handle(
         .map(CloudProjectDto::from)
         .collect();
     Ok(Json(BootstrapResponse {
-        models: vertex_models_dto(),
+        models: models_dto(),
         limits: client_limits(),
         budget,
         projects,

@@ -7,8 +7,8 @@ pub mod runner;
 
 pub use attachments::{build_user_message, collect_mentioned_paths, BuiltUserMessage};
 pub use client::{
-    build_agent, build_client_with_http, build_client_with_middleware, gemini_usage_of,
-    parse_thinking_effort, AgentInputs, ChatAgent, ChatClient, Effort, OutputClip, Usage,
+    build_agent, build_client_with_http, build_client_with_middleware, parse_thinking_effort,
+    AgentInputs, ChatAgent, ChatClient, Effort, OutputClip, Usage,
 };
 pub use compaction::{
     ChatRun, FinishAck, RunCursor, RunDeps, RunOutcome, RunParams, RunResult, SessionHook,

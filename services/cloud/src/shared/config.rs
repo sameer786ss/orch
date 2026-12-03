@@ -1,5 +1,4 @@
 use orch_runtime_cloud::{E2bConfig, R2Config};
-use serde::de::DeserializeOwned;
 
 pub struct Config {
     pub port: u16,
@@ -10,16 +9,19 @@ pub struct Config {
     pub assemblyai_api_key: String,
     pub e2b: E2bConfig,
     pub r2: R2Config,
-    pub antigravity: AntigravityConfig,
+    pub vertex: VertexConfig,
     pub composio: ComposioConfig,
+    pub utility: UtilityConfig,
 }
 
-pub struct AntigravityConfig {
-    pub client_id: String,
-    pub client_secret: String,
-    pub endpoint: String,
+pub struct UtilityConfig {
+    pub api_keys: Vec<String>,
+    pub base_url: String,
+}
+
+pub struct VertexConfig {
     pub project_id: String,
-    pub refresh_tokens: Vec<String>,
+    pub access_token: Option<String>,
 }
 
 pub struct ComposioConfig {
@@ -41,18 +43,33 @@ fn optional_var(key: &str, default: &str) -> String {
     }
 }
 
-fn json_var<T: DeserializeOwned>(key: &str) -> T {
-    serde_json::from_str(&var(key))
-        .unwrap_or_else(|error| panic!("{key} must be valid JSON: {error}"))
+fn api_keys_var(plural: &str, singular: &str) -> Vec<String> {
+    let raw = std::env::var(plural)
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .or_else(|| std::env::var(singular).ok().filter(|v| !v.trim().is_empty()))
+        .unwrap_or_else(|| panic!("{plural} or {singular} must be set"));
+    let trimmed = raw.trim();
+    let keys: Vec<String> = if trimmed.starts_with('[') {
+        serde_json::from_str(trimmed)
+            .unwrap_or_else(|error| panic!("{plural}/{singular} must be valid JSON: {error}"))
+    } else {
+        trimmed
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    assert!(
+        !keys.is_empty(),
+        "{plural} or {singular} must contain at least one API key"
+    );
+    keys
 }
 
 impl Config {
     pub fn from_env() -> Self {
-        let refresh_tokens: Vec<String> = json_var("ANTIGRAVITY_REFRESH_TOKENS");
-        assert!(
-            !refresh_tokens.is_empty(),
-            "ANTIGRAVITY_REFRESH_TOKENS must contain at least one token"
-        );
         Self {
             port: var("PORT").parse().expect("PORT must be a valid port number"),
             project_id: var("VERTEX_PROJECT_ID"),
@@ -71,16 +88,25 @@ impl Config {
                 secret_access_key: var("R2_SECRET_ACCESS_KEY"),
                 bucket: var("R2_BUCKET"),
             },
-            antigravity: AntigravityConfig {
-                client_id: var("ANTIGRAVITY_CLIENT_ID"),
-                client_secret: var("ANTIGRAVITY_CLIENT_SECRET"),
-                endpoint: var("ANTIGRAVITY_ENDPOINT").trim_end_matches('/').to_string(),
-                project_id: var("ANTIGRAVITY_PROJECT_ID"),
-                refresh_tokens,
+            vertex: VertexConfig {
+                project_id: var("VERTEX_PROJECT_ID"),
+                access_token: std::env::var("VERTEX_ACCESS_TOKEN")
+                    .ok()
+                    .map(|v| v.trim().to_string())
+                    .filter(|v| !v.is_empty()),
             },
             composio: ComposioConfig {
                 api_key: var("COMPOSIO_API_KEY"),
                 callback_url: var("COMPOSIO_CALLBACK_URL"),
+            },
+            utility: UtilityConfig {
+                api_keys: api_keys_var("GEMINI_API_KEYS", "GEMINI_API_KEY"),
+                base_url: optional_var(
+                    "GEMINI_OPENAI_BASE_URL",
+                    "https://generativelanguage.googleapis.com/v1beta/openai",
+                )
+                .trim_end_matches('/')
+                .to_string(),
             },
         }
     }
@@ -88,7 +114,8 @@ impl Config {
 
 pub const GOOGLE_CERTS_URL: &str =
     "https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com";
-pub const GOOGLE_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
+pub const GCP_METADATA_TOKEN_URL: &str =
+    "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token";
 pub const FIREBASE_SECURETOKEN_URL: &str = "https://securetoken.googleapis.com/v1/token";
 pub const FIREBASE_ACCOUNTS_LOOKUP_URL: &str =
     "https://identitytoolkit.googleapis.com/v1/accounts:lookup";
@@ -100,8 +127,6 @@ pub const UTILITY_INPUT_PER_MTOK_USD: f64 = 0.25;
 pub const UTILITY_OUTPUT_PER_MTOK_USD: f64 = 1.50;
 pub const TAVILY_SEARCH_COST_USD: f64 = 0.005;
 pub const TRANSCRIBE_MIN_COST_USD: f64 = 0.0001;
-
-pub const VERTEX_USER_AGENT: &str = "antigravity/2.28.2 darwin/arm64";
 
 pub const DEFAULT_BUDGET_LIMIT_USD: f64 = 20.0;
 pub const BUDGET_CACHE_TTL_SECS: u64 = 30;

@@ -25,7 +25,9 @@ impl ModelInfo {
     }
     pub fn default_thinking_effort(&self) -> &str {
         self.thinking_efforts
-            .first()
+            .iter()
+            .find(|e| e.eq_ignore_ascii_case("low"))
+            .or_else(|| self.thinking_efforts.first())
             .map(String::as_str)
             .unwrap_or("low")
     }
