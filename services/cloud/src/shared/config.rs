@@ -10,6 +10,7 @@ pub struct Config {
     pub e2b: E2bConfig,
     pub r2: R2Config,
     pub vertex: VertexConfig,
+    pub nvidia: NvidiaConfig,
     pub composio: ComposioConfig,
     pub utility: UtilityConfig,
 }
@@ -22,6 +23,10 @@ pub struct UtilityConfig {
 pub struct VertexConfig {
     pub project_id: String,
     pub access_token: Option<String>,
+}
+
+pub struct NvidiaConfig {
+    pub api_key: String,
 }
 
 pub struct ComposioConfig {
@@ -95,6 +100,9 @@ impl Config {
                     .map(|v| v.trim().to_string())
                     .filter(|v| !v.is_empty()),
             },
+            nvidia: NvidiaConfig {
+                api_key: var("NVIDIA_API_KEY"),
+            },
             composio: ComposioConfig {
                 api_key: var("COMPOSIO_API_KEY"),
                 callback_url: var("COMPOSIO_CALLBACK_URL"),
@@ -119,6 +127,7 @@ pub const FIREBASE_ACCOUNTS_LOOKUP_URL: &str =
     "https://identitytoolkit.googleapis.com/v1/accounts:lookup";
 pub const TAVILY_MCP_URL: &str = "https://mcp.tavily.com/mcp";
 pub const COMPOSIO_API_BASE: &str = "https://backend.composio.dev/api/v3.1";
+pub const NVIDIA_OPENAI_BASE: &str = "https://integrate.api.nvidia.com/v1";
 
 pub const UTILITY_MODEL: &str = "gemini-3.5-flash-lite";
 

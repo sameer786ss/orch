@@ -137,6 +137,10 @@ impl OrchEnvironment for LocalEnv {
         self.memory.clone()
     }
 
+    async fn resolve_model(&self, model_id: &str) -> AppResult<ModelInfo> {
+        self.llm.resolve_model(model_id).await
+    }
+
     async fn list_projects(&self, _user: &OrchUser) -> AppResult<Vec<CloudProjectDto>> {
         Ok(self
             .memory

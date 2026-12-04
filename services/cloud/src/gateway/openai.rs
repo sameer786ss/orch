@@ -19,9 +19,8 @@ use http::{
 use moka::future::Cache;
 use moka::Expiry;
 use orch_core::llm::Usage;
-use orch_core::models::{
-    models_dto, resolve_static_model, ModelInfo, ModelRates, StaticModelInfo,
-};
+use orch_core::models::{ModelInfo, ModelRates};
+use crate::models::{resolve_server_model, server_models_dto, ModelProvider, ServerModelInfo};
 use reqwest::{header, StatusCode};
 use rig_http::http_client::{
     BoxedStream, Error as RigHttpError, HttpClientExt, LazyBody, MultipartForm,
@@ -141,20 +140,20 @@ impl VertexTokenProvider {
     responses((status = 200, body = [ModelInfo]))
 )]
 pub async fn list_models() -> Json<Vec<ModelInfo>> {
-    Json(models_dto())
+    Json(server_models_dto())
 }
 
 fn parse_usage(obj: &Value) -> Option<Usage> {
-    let input_tokens = obj.get("input_tokens").and_then(Value::as_u64);
-    let output_tokens = obj.get("output_tokens").and_then(Value::as_u64);
+    let input_tokens = obj.get("prompt_tokens").and_then(Value::as_u64);
+    let output_tokens = obj.get("completion_tokens").and_then(Value::as_u64);
     if input_tokens.is_none() && output_tokens.is_none() {
         return None;
     }
     let cached_input_tokens = obj
-        .pointer("/input_tokens_details/cached_tokens")
+        .pointer("/prompt_tokens_details/cached_tokens")
         .and_then(Value::as_u64);
     let reasoning_tokens = obj
-        .pointer("/output_tokens_details/reasoning_tokens")
+        .pointer("/completion_tokens_details/reasoning_tokens")
         .and_then(Value::as_u64);
     Some(
         Usage::new()
@@ -166,32 +165,51 @@ fn parse_usage(obj: &Value) -> Option<Usage> {
 }
 
 fn read_usage(payload: &Value, usage: &mut Option<Usage>) {
-    let node = payload
-        .get("usage")
-        .or_else(|| payload.pointer("/response/usage"));
-    if let Some(obj) = node
+    if let Some(obj) = payload.get("usage")
         && let Some(parsed) = parse_usage(obj)
     {
         *usage = Some(parsed);
     }
 }
 
-fn upstream_url(config: &VertexConfig, path: &str) -> String {
+fn vertex_upstream_url(config: &VertexConfig, path: &str) -> String {
     let trimmed = path.trim_start_matches('/');
     format!(
-        "https://aiplatform.googleapis.com/v1/projects/{}/locations/global/publishers/meta/v1/{}",
-        config.project_id, trimmed
+        "https://aiplatform.googleapis.com/v1/projects/{}/locations/global/endpoints/openapi/{trimmed}",
+        config.project_id
     )
+}
+
+fn nvidia_upstream_url(path: &str) -> String {
+    let trimmed = path.trim_start_matches('/');
+    format!("{}/{trimmed}", config::NVIDIA_OPENAI_BASE)
+}
+
+async fn upstream_target(
+    state: &ServerState,
+    provider: ModelProvider,
+    path: &str,
+) -> ApiResult<(String, String)> {
+    match provider {
+        ModelProvider::Vertex => {
+            let token = state.vertex_tokens.access_token().await?;
+            Ok((vertex_upstream_url(&state.config.vertex, path), token))
+        }
+        ModelProvider::Nvidia => Ok((
+            nvidia_upstream_url(path),
+            state.config.nvidia.api_key.clone(),
+        )),
+    }
 }
 
 async fn send_attempt(
     state: &ServerState,
     url: &str,
+    token: &str,
     streaming: bool,
     params: &[(String, String)],
     body: &Value,
 ) -> ApiResult<reqwest::Response> {
-    let token = state.vertex_tokens.access_token().await?;
     let client = if streaming {
         &state.streaming_http
     } else {
@@ -227,21 +245,22 @@ enum UpstreamAttemptErr {
     Api { err: ApiError, retryable: bool },
 }
 
-async fn send_vertex_openai(
+async fn send_upstream_openai(
     state: &ServerState,
+    provider: ModelProvider,
     path: &str,
     streaming: bool,
     params: &[(String, String)],
     body: &Value,
 ) -> ApiResult<reqwest::Response> {
-    let url = upstream_url(&state.config.vertex, path);
+    let (url, token) = upstream_target(state, provider, path).await?;
     let policy = ExponentialBuilder::default()
         .with_min_delay(Duration::from_millis(300))
         .with_max_times(2)
         .with_jitter();
 
     let result = (|| async {
-        match send_attempt(state, &url, streaming, params, body).await {
+        match send_attempt(state, &url, &token, streaming, params, body).await {
             Ok(resp) if resp.status() == StatusCode::TOO_MANY_REQUESTS || resp.status().is_server_error() => {
                 Err(UpstreamAttemptErr::RetryableStatus(resp))
             }
@@ -327,7 +346,7 @@ impl SseFrame {
 async fn relay_stream(
     state: ServerState,
     user_id: String,
-    model: &'static StaticModelInfo,
+    model: &'static ServerModelInfo,
     response: reqwest::Response,
     tx: mpsc::Sender<SseFrame>,
 ) {
@@ -412,11 +431,17 @@ pub async fn dispatch_chat(
     if trimmed_path.is_empty() {
         return Err(ApiError::bad_request("Missing model endpoint path").with_code("BAD_REQUEST"));
     }
+    if trimmed_path == "responses" || trimmed_path.starts_with("responses/") {
+        return Err(
+            ApiError::bad_request("Only Chat Completions (/chat/completions) is supported")
+                .with_code("BAD_REQUEST"),
+        );
+    }
     let model_id = body
         .get("model")
         .and_then(Value::as_str)
         .ok_or_else(|| ApiError::bad_request("Missing model in request body").with_code("BAD_REQUEST"))?;
-    let model = resolve_static_model(model_id).ok_or_else(|| {
+    let model = resolve_server_model(model_id).ok_or_else(|| {
         ApiError::bad_request(format!("Unsupported model: {model_id}")).with_code("BAD_REQUEST")
     })?;
     let streaming = body
@@ -427,7 +452,15 @@ pub async fn dispatch_chat(
     state.require_budget(user_id).await?;
 
     let params: Vec<(String, String)> = query.into_iter().collect();
-    let response = send_vertex_openai(state, trimmed_path, streaming, &params, &body).await?;
+    let response = send_upstream_openai(
+        state,
+        model.provider,
+        trimmed_path,
+        streaming,
+        &params,
+        &body,
+    )
+    .await?;
 
     if !streaming {
         let reply: Value = response

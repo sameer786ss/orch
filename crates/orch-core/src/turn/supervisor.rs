@@ -439,6 +439,7 @@ impl TurnSupervisor {
             );
             let built_agent = build_agent(AgentInputs {
                 client: &client,
+                session_id: &session_id,
                 model: &params.model,
                 tools: &tools_ctx,
                 workspace: params.workspace_display.as_deref(),

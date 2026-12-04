@@ -1,17 +1,19 @@
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use arc_swap::ArcSwapOption;
 use async_trait::async_trait;
 use orch_core::error::{AppError, AppResult};
 use orch_core::llm::{build_client_with_middleware, ChatClient};
 use orch_core::mcp::McpEndpoint;
+use orch_core::models::{resolve_static_model, ModelInfo};
 use orch_core::traits::LlmProvider;
 use rig::operation::Completion;
 use rig::DynModel;
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
+use tokio::sync::RwLock;
 
 pub type TokenHandle = Arc<ArcSwapOption<SecretString>>;
 
@@ -73,11 +75,14 @@ struct McpEndpointEntry {
     url: String,
 }
 
+const MODELS_CACHE_TTL: Duration = Duration::from_secs(60);
+
 #[derive(Clone)]
 pub struct GatewayLlmProvider {
     http: reqwest::Client,
     gateway_url: String,
     token: TokenHandle,
+    models_cache: Arc<RwLock<Option<(Instant, Vec<ModelInfo>)>>>,
 }
 
 impl GatewayLlmProvider {
@@ -86,6 +91,7 @@ impl GatewayLlmProvider {
             http: orch_core::util::http_client(),
             gateway_url: gateway_url.trim_end_matches('/').to_string(),
             token,
+            models_cache: Arc::new(RwLock::new(None)),
         }
     }
 
@@ -95,6 +101,46 @@ impl GatewayLlmProvider {
 
     pub fn token_handle(&self) -> &TokenHandle {
         &self.token
+    }
+
+    pub async fn resolve_model(&self, model_id: &str) -> AppResult<ModelInfo> {
+        {
+            let guard = self.models_cache.read().await;
+            if let Some((fetched_at, models)) = guard.as_ref()
+                && fetched_at.elapsed() < MODELS_CACHE_TTL
+                && let Some(model) = models.iter().find(|m| m.id == model_id)
+            {
+                return Ok(model.clone());
+            }
+        }
+
+        let resp = self
+            .http
+            .get(format!("{}/models", self.gateway_url))
+            .timeout(Duration::from_secs(10))
+            .send()
+            .await;
+
+        if let Ok(resp) = resp
+            && resp.status().is_success()
+            && let Ok(models) = resp.json::<Vec<ModelInfo>>().await
+        {
+            let found = models.iter().find(|m| m.id == model_id).cloned();
+            *self.models_cache.write().await = Some((Instant::now(), models));
+            return found.ok_or_else(|| {
+                AppError::bad_request(format!("Unsupported model: {model_id}"))
+            });
+        }
+
+        if let Some((_, models)) = self.models_cache.read().await.as_ref()
+            && let Some(model) = models.iter().find(|m| m.id == model_id)
+        {
+            return Ok(model.clone());
+        }
+
+        resolve_static_model(model_id)
+            .map(orch_core::models::StaticModelInfo::to_model_info)
+            .ok_or_else(|| AppError::bad_request(format!("Unsupported model: {model_id}")))
     }
 }
 
@@ -153,7 +199,7 @@ impl LlmProvider for GatewayLlmProvider {
                     } else {
                         entry.url
                     },
-                    auth_header: is_gateway.then(|| format!("Bearer {tok}")),
+                    auth_header: is_gateway.then(|| tok.clone()),
                     custom_headers: HashMap::new(),
                 }
             })

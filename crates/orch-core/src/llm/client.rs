@@ -1,8 +1,10 @@
+use std::time::Duration;
+
 use rig::agent::{Agent, AgentBuilder, AgentHook, HookContext, OutcomeAction, OutcomeEvent};
-use rig::completion::{CompletionRequest, Message, Reasoning};
+use rig::catalog::ModelFacts;
+use rig::completion::{CompletionRequest, GenerationOptions, Message, OnUnsupported, Reasoning};
 pub use rig::completion::{Effort, Usage};
 use rig::operation::Completion;
-use rig::providers::openai::extension::{OpenAiOptions, ReasoningSummary};
 use rig::rig_reqwest::ReqwestMiddlewareClient;
 use rig::tool::{tool_definition, DynamicTool, Tool};
 use rig::DynModel;
@@ -53,18 +55,16 @@ pub fn parse_thinking_effort(effort: &str, model: &ModelInfo) -> Result<Effort, 
         ));
     }
     match selected.to_ascii_lowercase().as_str() {
-        "minimal" => Ok(Effort::Minimal),
         "low" => Ok(Effort::Low),
         "medium" => Ok(Effort::Medium),
         "high" => Ok(Effort::High),
-        "xhigh" => Ok(Effort::XHigh),
-        "max" => Ok(Effort::Max),
         other => Err(format!("Unsupported thinking effort '{other}' for model '{}'", model.id)),
     }
 }
 
 pub struct AgentInputs<'a> {
     pub client: &'a ChatClient,
+    pub session_id: &'a str,
     pub model: &'a ModelInfo,
     pub tools: &'a ToolContext,
     pub workspace: Option<&'a str>,
@@ -93,15 +93,22 @@ pub async fn build_agent(inputs: AgentInputs<'_>) -> BuiltAgent {
         overhead_tokens = overhead_tokens.saturating_add(counter.count_tool(&dt.definition()) as u64);
     }
 
-    let model = inputs.client.completion(inputs.model.id.as_str());
+    let mut model = inputs
+        .client
+        .chat(inputs.model.id.as_str())
+        .with_idle_timeout(Some(Duration::from_secs(config::STREAM_CHUNK_TIMEOUT_SECS)));
+    if let Some(spec) = crate::models::model_spec_from_info(inputs.model) {
+        model.wire = model.wire.with_facts(ModelFacts::new(spec));
+    }
+    let options = GenerationOptions::new()
+        .reasoning(Reasoning::Effort(inputs.thinking_effort))
+        .parallel_tool_calls(true)
+        .cache_key(inputs.session_id)
+        .on_unsupported(OnUnsupported::Ignore);
     let mut builder = AgentBuilder::new(model)
         .preamble(preamble)
-        .reasoning(Reasoning::Effort(inputs.thinking_effort))
-        .provider_option(
-            OpenAiOptions::new()
-                .store(false)
-                .reasoning_summary(ReasoningSummary::Auto),
-        )
+        .options(options)
+        .accept_unknown_finish_reasons(true)
         .dynamic_tools(inputs.connector_tools)
         .add_hook(OutputClip);
 

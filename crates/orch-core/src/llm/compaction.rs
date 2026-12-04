@@ -185,7 +185,7 @@ impl ChatRun {
             summary_model: params.summary_model,
             callbacks: params.callbacks,
             live_run: params.live_run,
-            spec: crate::models::model_spec(&params.model.id),
+            spec: crate::models::model_spec_from_info(params.model),
             compaction_trigger: config::compaction_trigger_tokens(params.model.context_window),
             cancel: params.cancel,
             last_committed_seq: AtomicI64::new(base_seq),

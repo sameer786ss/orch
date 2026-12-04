@@ -85,7 +85,7 @@ pub(crate) async fn resolve_direct_mcp_endpoints(
         endpoints.push(McpEndpoint {
             name: "tavily".to_string(),
             url: config::TAVILY_MCP_URL.to_string(),
-            auth_header: Some(format!("Bearer {}", state.config.tavily_api_key)),
+            auth_header: Some(state.config.tavily_api_key.clone()),
             custom_headers: HashMap::new(),
         });
     }

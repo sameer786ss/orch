@@ -70,6 +70,12 @@ pub trait OrchEnvironment: Send + Sync + 'static {
     async fn verify_session_owner(&self, user: &OrchUser, session_id: &str) -> AppResult<()>;
     async fn delete_session(&self, user: &OrchUser, session_id: &str) -> AppResult<Option<String>>;
 
+    async fn resolve_model(&self, model_id: &str) -> AppResult<ModelInfo> {
+        resolve_static_model(model_id)
+            .map(crate::models::StaticModelInfo::to_model_info)
+            .ok_or_else(|| AppError::bad_request(format!("Unsupported model: {model_id}")))
+    }
+
     async fn prepare_turn(
         &self,
         user: &OrchUser,
@@ -291,9 +297,7 @@ impl<E: OrchEnvironment> OrchBackend for OrchService<E> {
         if !is_safe_session_id(session_id) {
             return Err(AppError::bad_request("Invalid sessionId"));
         }
-        let model = resolve_static_model(&req.model)
-            .map(|m| m.to_model_info())
-            .ok_or_else(|| AppError::bad_request(format!("Unsupported model: {}", req.model)))?;
+        let model = self.env.resolve_model(&req.model).await?;
         let thinking_effort =
             parse_thinking_effort(&req.thinking_effort, &model).map_err(AppError::bad_request)?;
         if req.prompt.trim().is_empty() && req.attachments.is_empty() {

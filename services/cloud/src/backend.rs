@@ -217,6 +217,12 @@ impl OrchEnvironment for CloudEnv {
         Arc::new(CloudSessionStore::new(self.state.db.clone()))
     }
 
+    async fn resolve_model(&self, model_id: &str) -> AppResult<ModelInfo> {
+        crate::models::resolve_server_model(model_id)
+            .map(crate::models::ServerModelInfo::to_model_info)
+            .ok_or_else(|| AppError::bad_request(format!("Unsupported model: {model_id}")))
+    }
+
     async fn list_projects(&self, user: &OrchUser) -> AppResult<Vec<CloudProjectDto>> {
         let workspaces = self.state.db.list_workspaces(&user.id).await?;
         Ok(workspaces

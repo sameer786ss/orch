@@ -60,7 +60,6 @@ pub async fn run_chat(agent: ChatAgent, run: &ChatRun, built: BuiltUserMessage) 
     let mut saw_final_response = false;
     let mut last_finish_reason: Option<FinishReason> = None;
     let mut pending_tools: HashSet<String> = HashSet::new();
-    let chunk_timeout = Duration::from_secs(config::STREAM_CHUNK_TIMEOUT_SECS);
     let tool_timeout = Duration::from_secs(config::TOOL_EXECUTION_TIMEOUT_SECS);
     let mut last_activity = tokio::time::Instant::now();
 
@@ -85,17 +84,14 @@ pub async fn run_chat(agent: ChatAgent, run: &ChatRun, built: BuiltUserMessage) 
     }
 
     loop {
-        let wait = if pending_tools.is_empty() { chunk_timeout } else { tool_timeout };
         let item = tokio::select! {
             biased;
             _ = cancel.cancelled() => finish!(RunOutcome::Cancelled),
-            _ = tokio::time::sleep_until(last_activity + wait) => {
-                let message = if pending_tools.is_empty() {
-                    format!("stream timed out: no data received from the model for {}s", config::STREAM_CHUNK_TIMEOUT_SECS)
-                } else {
-                    format!("tool execution timed out after {}s", config::TOOL_EXECUTION_TIMEOUT_SECS)
-                };
-                finish!(RunOutcome::Failed(message));
+            _ = tokio::time::sleep_until(last_activity + tool_timeout), if !pending_tools.is_empty() => {
+                finish!(RunOutcome::Failed(format!(
+                    "tool execution timed out after {}s",
+                    config::TOOL_EXECUTION_TIMEOUT_SECS
+                )));
             }
             next = stream.next() => match next {
                 Some(item) => {
