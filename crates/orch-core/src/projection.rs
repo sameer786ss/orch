@@ -211,6 +211,40 @@ fn turn_outcomes_by_start(conv: &Conversation) -> HashMap<MessageId, TurnEnd> {
     map
 }
 
+fn ensure_work_item(msg: &mut ChatMessageView, work_active: &mut bool) {
+    if !*work_active {
+        let work_id = format!("{}-work-{}", msg.id, msg.items.len());
+        msg.items.push(MessageItemView::Work {
+            id: work_id,
+            active: false,
+            duration_seconds: None,
+            stopped: false,
+        });
+        *work_active = true;
+    }
+}
+
+fn mark_work_stopped(msg: &mut ChatMessageView) {
+    if let Some(MessageItemView::Work { stopped, .. }) = msg
+        .items
+        .iter_mut()
+        .rev()
+        .find(|i| matches!(i, MessageItemView::Work { .. }))
+    {
+        *stopped = true;
+    } else {
+        msg.items.insert(
+            0,
+            MessageItemView::Work {
+                id: format!("{}-stopped", msg.id),
+                active: false,
+                duration_seconds: None,
+                stopped: true,
+            },
+        );
+    }
+}
+
 fn apply_turn_end(
     end: Option<TurnEnd>,
     turn_id: MessageId,
@@ -241,12 +275,7 @@ fn apply_turn_end(
         }
         Some(TurnEnd::Stopped { .. }) => {
             if let Some((_, _, msg)) = current.as_mut() {
-                msg.items.push(MessageItemView::Work {
-                    id: format!("{}-stopped", msg.id),
-                    active: false,
-                    duration_seconds: None,
-                    stopped: true,
-                });
+                mark_work_stopped(msg);
             } else {
                 out.push((
                     turn_seq,
@@ -283,12 +312,14 @@ pub fn project_conversation(conv: &Conversation) -> Vec<(i64, i64, ChatMessageVi
     let mut out = Vec::new();
     let mut current: Option<(i64, i64, ChatMessageView)> = None;
     let mut active_turn: Option<(MessageId, i64)> = None;
+    let mut work_open = false;
 
     for entry in conv.entries() {
         let seq = seqs.get(&entry.id).copied().unwrap_or_else(|| entry_seq(entry.id));
         if entry.author == Some(&summary_author) {
             let slot = ensure_assistant(&mut current, &entry, seq);
             slot.1 = seq;
+            work_open = false;
             let meta = compaction_metas.get(&entry.id);
             slot.2.items.push(MessageItemView::Compacted {
                 id: meta.map(|m| m.id.clone()).unwrap_or_else(|| format!("cmp-{}", entry.id.get())),
@@ -312,6 +343,7 @@ pub fn project_conversation(conv: &Conversation) -> Vec<(i64, i64, ChatMessageVi
                     apply_turn_end(turn_ends.get(&prev_id).cloned(), prev_id, prev_seq, &mut current, &mut out);
                 }
                 finish_assistant(&mut current, &mut out);
+                work_open = false;
                 let text = extract_user_text(entry.message);
                 let attachments = attachment_metas.get(&entry.id).cloned().unwrap_or_default();
                 out.push((
@@ -339,6 +371,7 @@ pub fn project_conversation(conv: &Conversation) -> Vec<(i64, i64, ChatMessageVi
                 for block in &reply.content {
                     match block {
                         AssistantContent::Reasoning(r) if !r.text.trim().is_empty() => {
+                            ensure_work_item(msg, &mut work_open);
                             msg.items.push(MessageItemView::Reasoning {
                                 id: format!("{}-{idx}", msg.id),
                                 text: r.text.clone(),
@@ -363,6 +396,7 @@ pub fn project_conversation(conv: &Conversation) -> Vec<(i64, i64, ChatMessageVi
                                 ),
                                 None => (None, ToolStatus::Error),
                             };
+                            ensure_work_item(msg, &mut work_open);
                             msg.items.push(MessageItemView::ToolCall {
                                 id: tc.id.to_string(),
                                 name,
@@ -373,6 +407,7 @@ pub fn project_conversation(conv: &Conversation) -> Vec<(i64, i64, ChatMessageVi
                             idx += 1;
                         }
                         AssistantContent::Text(t) if !t.text.trim().is_empty() => {
+                            work_open = false;
                             msg.items.push(MessageItemView::Text {
                                 id: format!("{}-{idx}", msg.id),
                                 text: t.text.clone(),
@@ -410,14 +445,8 @@ pub fn project_conversation(conv: &Conversation) -> Vec<(i64, i64, ChatMessageVi
 
     if conv.halted() == Some(Halt::Stopped)
         && let Some((_, _, msg)) = current.as_mut()
-        && !msg.items.iter().any(|i| matches!(i, MessageItemView::Work { stopped: true, .. }))
     {
-        msg.items.push(MessageItemView::Work {
-            id: format!("{}-stopped", msg.id),
-            active: false,
-            duration_seconds: None,
-            stopped: true,
-        });
+        mark_work_stopped(msg);
     }
 
     finish_assistant(&mut current, &mut out);

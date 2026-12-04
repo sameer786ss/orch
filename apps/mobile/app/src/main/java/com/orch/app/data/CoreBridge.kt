@@ -467,6 +467,7 @@ class CoreBridge(
             extraHeaders = mapOf("Idempotency-Key" to idempotencyKey)
         )
         val accepted = OrchJson.decodeFromString<StartTurnResponse>(rawResp)
+        reducer.bindAcceptedTurn(accepted.runId, accepted.baseSeq)?.let(onPatch)
         val afterSeq = accepted.baseSeq
         stopSessionStream()
         val job = scope.launch {
@@ -513,8 +514,7 @@ class CoreBridge(
                     afterSeq = maxOf(afterSeq, reducer.lastSeq())
 
                     if (outcome.needsResync) {
-                        val reloaded = loadSession(sessionId, limit = 120)
-                        onPatch(reloaded)
+                        lastEventId = null
                         afterSeq = reducer.lastSeq()
                         return@streamSse false
                     }

@@ -112,6 +112,17 @@ class SessionReducer {
         )
     }
 
+    fun bindAcceptedTurn(runId: String, baseSeq: Long): SessionPatch? = synchronized(lock) {
+        val current = live ?: return@synchronized null
+        val updated = current.copy(
+            runId = runId,
+            baseSeq = maxOf(current.baseSeq, baseSeq),
+            message = current.message.copy(id = runId)
+        )
+        live = updated
+        SessionPatch.ActiveTurnUpdated(turn = updated)
+    }
+
     fun abortOptimisticTurn(): List<SessionPatch> = synchronized(lock) {
         optimisticUser = null
         live = null
@@ -201,30 +212,14 @@ class SessionReducer {
                 val nextBaseSeq = maxOf(current.baseSeq, event.baseSeq)
                 val items = current.message.items.toMutableList()
                 val idx = items.indexOfFirst { it.id == event.itemId }
-                if (idx >= 0) {
-                    val prev = items[idx]
-                    items[idx] = when (prev) {
-                        is MessageItemView.Text -> prev.copy(text = prev.text + event.delta)
-                        is MessageItemView.Reasoning -> prev.copy(text = prev.text + event.delta)
-                        else -> prev
-                    }
-                } else if (event.isReasoning) {
-                    items.add(
-                        MessageItemView.Reasoning(
-                            id = event.itemId,
-                            text = event.delta,
-                            active = true,
-                            durationSeconds = null
-                        )
-                    )
-                } else {
-                    items.add(
-                        MessageItemView.Text(
-                            id = event.itemId,
-                            text = event.delta,
-                            active = true
-                        )
-                    )
+                if (idx < 0) {
+                    return ApplyOutcome(emptyList(), needsResync = true)
+                }
+                val prev = items[idx]
+                items[idx] = when (prev) {
+                    is MessageItemView.Text -> prev.copy(text = prev.text + event.delta)
+                    is MessageItemView.Reasoning -> prev.copy(text = prev.text + event.delta)
+                    else -> prev
                 }
                 live = current.copy(
                     rev = nextRev,

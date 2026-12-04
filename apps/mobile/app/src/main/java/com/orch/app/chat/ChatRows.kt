@@ -91,7 +91,7 @@ fun rowsOf(
 
     fun flushWork() {
         openWorkId ?: return
-        if (openWorkItems.isNotEmpty() || openWorkActive) {
+        if (openWorkItems.isNotEmpty() || openWorkActive || openWorkStopped) {
             rows += WorkRow(
                 key = "$rowPrefix:w:${workOrdinal++}",
                 items = openWorkItems,

@@ -115,9 +115,9 @@ impl LiveRun {
         }));
     }
 
-    fn ensure_work(inner: &mut LiveState, turn_idx: usize) {
+    fn ensure_work(inner: &mut LiveState, turn_idx: usize, started_at: Option<Instant>) {
         if inner.work_started_at.is_none() {
-            inner.work_started_at = Some(Instant::now());
+            inner.work_started_at = Some(started_at.unwrap_or_else(Instant::now));
             let work_id = format!("{}-work-{turn_idx}-{}", inner.turn.run_id, inner.turn.message.items.len());
             inner.turn.message.items.push(MessageItemView::Work {
                 id: work_id,
@@ -129,9 +129,34 @@ impl LiveRun {
     }
 
     fn close_work(inner: &mut LiveState, stopped: bool) {
-        let Some(started) = inner.work_started_at.take() else { return };
+        let Some(started) = inner.work_started_at.take() else {
+            if stopped
+                && !inner
+                    .turn
+                    .message
+                    .items
+                    .iter()
+                    .any(|i| matches!(i, MessageItemView::Work { .. }))
+            {
+                inner.turn.message.items.insert(
+                    0,
+                    MessageItemView::Work {
+                        id: format!("{}-stopped", inner.turn.run_id),
+                        active: false,
+                        duration_seconds: None,
+                        stopped: true,
+                    },
+                );
+            }
+            return;
+        };
         let secs = started.elapsed().as_secs_f64().round().max(1.0) as u64;
-        if let Some(MessageItemView::Work { active, duration_seconds, stopped: st, .. }) = inner
+        if let Some(MessageItemView::Work {
+            active,
+            duration_seconds,
+            stopped: st,
+            ..
+        }) = inner
             .turn
             .message
             .items
@@ -165,36 +190,14 @@ impl LiveRun {
         match event {
             StreamEvent::Start { part, kind: PartKind::Reasoning, .. } => {
                 let id = self.item_id(turn_idx, part.index());
-                if !inner.turn.message.items.iter().any(|i| matches!(i, MessageItemView::Reasoning { id: eid, .. } if *eid == id)) {
-                    Self::ensure_work(&mut inner, turn_idx);
-                    inner.part_started_at.insert(id.clone(), Instant::now());
-                    inner.turn.message.items.push(MessageItemView::Reasoning {
-                        id,
-                        text: String::new(),
-                        active: true,
-                        duration_seconds: None,
-                    });
-                    Self::emit_snapshot(&self.tx, &mut inner);
-                }
+                inner.part_started_at.entry(id).or_insert_with(Instant::now);
             }
-            StreamEvent::Start { part, kind: PartKind::Text, .. } => {
-                let id = self.item_id(turn_idx, part.index());
-                Self::close_work(&mut inner, false);
-                if !inner.turn.message.items.iter().any(|i| matches!(i, MessageItemView::Text { id: eid, .. } if *eid == id)) {
-                    inner.turn.message.items.push(MessageItemView::Text {
-                        id,
-                        text: String::new(),
-                        active: true,
-                    });
-                    Self::emit_snapshot(&self.tx, &mut inner);
-                }
-            }
+            StreamEvent::Start { kind: PartKind::Text, .. } => {}
             StreamEvent::Reasoning { part, text } => {
                 if text.is_empty() {
                     return;
                 }
                 let id = self.item_id(turn_idx, part.index());
-                Self::ensure_work(&mut inner, turn_idx);
                 if let Some(MessageItemView::Reasoning { text: buf, .. }) = inner
                     .turn
                     .message
@@ -203,80 +206,96 @@ impl LiveRun {
                     .find(|i| matches!(i, MessageItemView::Reasoning { id: eid, .. } if *eid == id))
                 {
                     buf.push_str(&text);
+                    inner.turn.rev = inner.turn.rev.saturating_add(1);
+                    let _ = self.tx.send(LiveBroadcast::Event(SessionStreamEvent::Append {
+                        run_id: self.run_id.clone(),
+                        rev: inner.turn.rev,
+                        base_seq: inner.turn.base_seq,
+                        item_id: id,
+                        is_reasoning: true,
+                        delta: text,
+                    }));
                 } else {
-                    inner.part_started_at.insert(id.clone(), Instant::now());
+                    if text.trim().is_empty() {
+                        return;
+                    }
+                    let started = *inner.part_started_at.entry(id.clone()).or_insert_with(Instant::now);
+                    Self::ensure_work(&mut inner, turn_idx, Some(started));
                     inner.turn.message.items.push(MessageItemView::Reasoning {
-                        id: id.clone(),
-                        text: text.clone(),
+                        id,
+                        text,
                         active: true,
                         duration_seconds: None,
                     });
+                    Self::emit_snapshot(&self.tx, &mut inner);
                 }
-                inner.turn.rev = inner.turn.rev.saturating_add(1);
-                let _ = self.tx.send(LiveBroadcast::Event(SessionStreamEvent::Append {
-                    run_id: self.run_id.clone(),
-                    rev: inner.turn.rev,
-                    base_seq: inner.turn.base_seq,
-                    item_id: id,
-                    is_reasoning: true,
-                    delta: text,
-                }));
             }
             StreamEvent::Text { part, text } => {
                 if text.is_empty() {
                     return;
                 }
                 let id = self.item_id(turn_idx, part.index());
-                let closed_work = inner.work_started_at.is_some();
-                Self::close_work(&mut inner, false);
-                let existed = inner
+                if let Some(pos) = inner
                     .turn
                     .message
                     .items
-                    .iter_mut()
-                    .find(|i| matches!(i, MessageItemView::Text { id: eid, .. } if *eid == id));
-                if let Some(MessageItemView::Text { text: buf, .. }) = existed {
-                    buf.push_str(&text);
+                    .iter()
+                    .position(|i| matches!(i, MessageItemView::Text { id: eid, .. } if *eid == id))
+                {
+                    let closed_work = inner.work_started_at.is_some();
+                    Self::close_work(&mut inner, false);
+                    if let Some(MessageItemView::Text { text: buf, .. }) =
+                        inner.turn.message.items.get_mut(pos)
+                    {
+                        buf.push_str(&text);
+                    }
                     if closed_work {
                         Self::emit_snapshot(&self.tx, &mut inner);
                         return;
                     }
+                    inner.turn.rev = inner.turn.rev.saturating_add(1);
+                    let _ = self.tx.send(LiveBroadcast::Event(SessionStreamEvent::Append {
+                        run_id: self.run_id.clone(),
+                        rev: inner.turn.rev,
+                        base_seq: inner.turn.base_seq,
+                        item_id: id,
+                        is_reasoning: false,
+                        delta: text,
+                    }));
                 } else {
+                    if text.trim().is_empty() {
+                        return;
+                    }
+                    Self::close_work(&mut inner, false);
                     inner.turn.message.items.push(MessageItemView::Text {
-                        id: id.clone(),
-                        text: text.clone(),
+                        id,
+                        text,
                         active: true,
                     });
-                    if closed_work {
-                        Self::emit_snapshot(&self.tx, &mut inner);
-                        return;
-                    }
+                    Self::emit_snapshot(&self.tx, &mut inner);
                 }
-                inner.turn.rev = inner.turn.rev.saturating_add(1);
-                let _ = self.tx.send(LiveBroadcast::Event(SessionStreamEvent::Append {
-                    run_id: self.run_id.clone(),
-                    rev: inner.turn.rev,
-                    base_seq: inner.turn.base_seq,
-                    item_id: id,
-                    is_reasoning: false,
-                    delta: text,
-                }));
             }
             StreamEvent::End { part, content } => {
                 let id = self.item_id(turn_idx, part.index());
                 match content {
                     AssistantContent::Text(t) => {
-                        if let Some(MessageItemView::Text { text, active, .. }) = inner
+                        if let Some(pos) = inner
                             .turn
                             .message
                             .items
-                            .iter_mut()
-                            .find(|i| matches!(i, MessageItemView::Text { id: eid, .. } if *eid == id))
+                            .iter()
+                            .position(|i| matches!(i, MessageItemView::Text { id: eid, .. } if *eid == id))
                         {
                             if !t.text.trim().is_empty() {
-                                *text = t.text;
+                                if let Some(MessageItemView::Text { text, active, .. }) =
+                                    inner.turn.message.items.get_mut(pos)
+                                {
+                                    *text = t.text;
+                                    *active = false;
+                                }
+                            } else {
+                                inner.turn.message.items.remove(pos);
                             }
-                            *active = false;
                         } else if !t.text.trim().is_empty() {
                             Self::close_work(&mut inner, false);
                             inner.turn.message.items.push(MessageItemView::Text {
@@ -292,25 +311,30 @@ impl LiveRun {
                         let secs = started
                             .map(|s| s.elapsed().as_secs_f64().round().max(1.0) as u64)
                             .or(Some(1));
-                        if let Some(MessageItemView::Reasoning {
-                            text,
-                            active,
-                            duration_seconds,
-                            ..
-                        }) = inner
+                        if let Some(pos) = inner
                             .turn
                             .message
                             .items
-                            .iter_mut()
-                            .find(|i| matches!(i, MessageItemView::Reasoning { id: eid, .. } if *eid == id))
+                            .iter()
+                            .position(|i| matches!(i, MessageItemView::Reasoning { id: eid, .. } if *eid == id))
                         {
                             if !r.redacted && !r.text.trim().is_empty() {
-                                *text = r.text;
+                                if let Some(MessageItemView::Reasoning {
+                                    text,
+                                    active,
+                                    duration_seconds,
+                                    ..
+                                }) = inner.turn.message.items.get_mut(pos)
+                                {
+                                    *text = r.text;
+                                    *active = false;
+                                    *duration_seconds = secs;
+                                }
+                            } else {
+                                inner.turn.message.items.remove(pos);
                             }
-                            *active = false;
-                            *duration_seconds = secs;
                         } else if !r.redacted && !r.text.trim().is_empty() {
-                            Self::ensure_work(&mut inner, turn_idx);
+                            Self::ensure_work(&mut inner, turn_idx, started);
                             inner.turn.message.items.push(MessageItemView::Reasoning {
                                 id,
                                 text: r.text,
@@ -349,7 +373,7 @@ impl LiveRun {
         }) {
             return;
         }
-        Self::ensure_work(&mut inner, turn_idx);
+        Self::ensure_work(&mut inner, turn_idx, None);
         let (name, display) = Self::display_for_call(call);
         inner.turn.message.items.push(MessageItemView::ToolCall {
             id,
@@ -400,12 +424,23 @@ impl LiveRun {
     pub fn on_model_retried(&self, turn_idx: usize) {
         let mut inner = self.lock();
         let prefix = format!("{}-{turn_idx}-", self.run_id);
+        let work_prefix = format!("{}-work-{turn_idx}-", self.run_id);
         inner.turn.message.items.retain(|i| match i {
             MessageItemView::Text { id, .. } | MessageItemView::Reasoning { id, .. } => {
                 !id.starts_with(&prefix)
             }
+            MessageItemView::Work { id, .. } => !id.starts_with(&work_prefix),
             _ => true,
         });
+        if !inner
+            .turn
+            .message
+            .items
+            .iter()
+            .any(|i| matches!(i, MessageItemView::Work { active: true, .. }))
+        {
+            inner.work_started_at = None;
+        }
         Self::emit_snapshot(&self.tx, &mut inner);
     }
 

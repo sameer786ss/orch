@@ -645,32 +645,17 @@ class ChatStreamViewModel(
         if (delta.isEmpty()) return items
         if (isReasoning) {
             val idx = items.indexOfLast { it is MessageItemView.Reasoning && it.id == itemId }
-            return if (idx >= 0) {
-                val prev = items[idx] as MessageItemView.Reasoning
-                items.toMutableList().apply {
-                    this[idx] = prev.copy(text = prev.text + delta, active = true)
-                }
-            } else {
-                items + MessageItemView.Reasoning(
-                    id = itemId,
-                    text = delta,
-                    active = true,
-                    durationSeconds = null
-                )
+            if (idx < 0) return items
+            val prev = items[idx] as MessageItemView.Reasoning
+            return items.toMutableList().apply {
+                this[idx] = prev.copy(text = prev.text + delta, active = true)
             }
         }
         val idx = items.indexOfLast { it is MessageItemView.Text && it.id == itemId }
-        return if (idx >= 0) {
-            val prev = items[idx] as MessageItemView.Text
-            items.toMutableList().apply {
-                this[idx] = prev.copy(text = prev.text + delta, active = true)
-            }
-        } else {
-            items + MessageItemView.Text(
-                id = itemId,
-                text = delta,
-                active = true
-            )
+        if (idx < 0) return items
+        val prev = items[idx] as MessageItemView.Text
+        return items.toMutableList().apply {
+            this[idx] = prev.copy(text = prev.text + delta, active = true)
         }
     }
 

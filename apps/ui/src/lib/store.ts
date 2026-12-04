@@ -79,25 +79,9 @@ function applyAppend(s: ChatState, sessionId: string, ev: AppendDelta) {
   const turn = s.activeTurn;
   if (!turn || turn.runId !== ev.runId || ev.rev <= turn.rev) return;
   turn.rev = ev.rev;
-  const items = turn.message.items;
-  const target = items.find((item) => item.id === ev.itemId);
+  const target = turn.message.items.find((item) => item.id === ev.itemId);
   if (target && (target.type === "text" || target.type === "reasoning")) {
     target.text += ev.delta;
-  } else if (ev.isReasoning) {
-    items.push({
-      type: "reasoning",
-      id: ev.itemId,
-      text: ev.delta,
-      active: true,
-      durationSeconds: null,
-    });
-  } else {
-    items.push({
-      type: "text",
-      id: ev.itemId,
-      text: ev.delta,
-      active: true,
-    });
   }
 }
 
@@ -756,6 +740,13 @@ export const useChatStore = create(
             });
             throw new Error(errorMessage(error ?? `Turn request failed (HTTP ${response.status})`));
           }
+
+          set((s) => {
+            if (s.currentSessionId !== sessionId || !s.activeTurn) return;
+            s.activeTurn.runId = data.runId;
+            s.activeTurn.baseSeq = data.baseSeq;
+            s.activeTurn.message.id = data.runId;
+          });
 
           await subscribeSession(sessionId, wsTarget, myEpoch);
           void get().refreshBudget();

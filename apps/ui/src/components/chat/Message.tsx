@@ -57,16 +57,6 @@ function buildSegments(items: MessageItemView[]): Segment[] {
       else segments.push({ kind: "text", id: item.id, text: item.text });
     } else if (last?.kind === "work") {
       last.items.push(item);
-    } else {
-      const active = item.type === "reasoning" ? item.active : item.status === "running";
-      const run: WorkRunItem = {
-        type: "work",
-        id: `orphan-${item.id}`,
-        active,
-        durationSeconds: null,
-        stopped: false,
-      };
-      segments.push({ kind: "work", id: run.id, run, items: [item] });
     }
   }
   return segments;
@@ -313,7 +303,7 @@ function AssistantMessage({ message }: { message: ChatMessageView }) {
   const streaming = Boolean(message.streaming);
   const lastSegment = segments[segments.length - 1];
   const runActive = lastSegment?.kind === "work" && lastSegment.run.active;
-  const pending = !message.notice && streaming && !runActive && message.items[message.items.length - 1]?.type !== "text";
+  const pending = !message.notice && streaming && !runActive && segments.length === 0;
 
   return (
     <div className="msg-bot">
