@@ -183,10 +183,11 @@ async function refreshWebTokenLocked(): Promise<string> {
   cachedIdToken = parsed.idToken;
   cachedTokenExp = jwtExpiry(parsed.idToken) ?? 0;
   if (parsed.refreshToken && parsed.refreshToken !== webRefreshToken) {
-    webRefreshToken = parsed.refreshToken;
+    const nextRefreshToken = parsed.refreshToken;
+    webRefreshToken = nextRefreshToken;
     if (webUser) {
       await saveStoredAuth({
-        refreshToken: webRefreshToken,
+        refreshToken: nextRefreshToken,
         user: {
           id: webUser.id,
           email: webUser.email,

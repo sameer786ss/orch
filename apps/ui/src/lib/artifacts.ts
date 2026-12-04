@@ -74,7 +74,6 @@ export const useArtifactsStore = create(
       set((s) => {
         const existing = s.tabs.find((t) => t.kind === kind && t.path === path);
         if (existing) {
-          existing.preview = false;
           s.activeId = existing.id;
           s.panelOpen = true;
           return;

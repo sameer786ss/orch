@@ -2,7 +2,7 @@
 
 fn main() {
     use tracing_subscriber::prelude::*;
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
     let dsn = orch_lib::config::sentry_dsn();
     let _guard = if !dsn.is_empty() {
