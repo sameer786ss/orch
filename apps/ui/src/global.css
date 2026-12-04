@@ -101,13 +101,6 @@
   --menu-min-w: 176px;
   --menu-max-w: 300px;
   --menu-max-h: 340px;
-  --space-a: var(--accent);
-  --space-b: var(--syn-function);
-  --space-star: color-mix(in srgb, var(--fg-hi) 70%, transparent);
-  --space-bg:
-    radial-gradient(120% 90% at 100% 0%, color-mix(in srgb, var(--space-b) 22%, transparent), transparent 60%),
-    radial-gradient(110% 90% at 0% 100%, color-mix(in srgb, var(--space-a) 20%, transparent), transparent 60%),
-    var(--bg);
   --focus: 0 0 0 2px var(--ring);
 }
 
@@ -155,7 +148,6 @@ h1, h2, h3 { font-weight: 600; }
 
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes pop { from { opacity: 0; transform: scale(0.96); } }
-@keyframes twinkle { from { opacity: 0.3; } to { opacity: 1; } }
 @keyframes shimmer { from { background-position: 100% 0; } to { background-position: 0% 0; } }
 
 .truncate { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -232,31 +224,6 @@ h1, h2, h3 { font-weight: 600; }
 .slider-input::-webkit-slider-runnable-track { height: var(--track); border-radius: var(--r-full); background: linear-gradient(to right, var(--fg-2) var(--fill), var(--line-3) var(--fill)); }
 .slider-input::-webkit-slider-thumb { -webkit-appearance: none; width: var(--thumb); height: var(--thumb); margin-top: calc((var(--track) - var(--thumb)) / 2); border: none; border-radius: 50%; background: var(--fg-hi); }
 .slider-input:focus-visible::-webkit-slider-thumb { box-shadow: var(--focus); }
-.menu-space { position: relative; min-width: 200px; background: var(--space-bg); border-color: var(--line-3); }
-.menu-space::before {
-  content: ""; position: absolute; inset: 0; pointer-events: none; animation: twinkle 2.4s ease-in-out infinite alternate;
-  background-image:
-    radial-gradient(1px 1px at 12% 22%, var(--space-star), transparent),
-    radial-gradient(1px 1px at 34% 78%, var(--space-star), transparent),
-    radial-gradient(1.5px 1.5px at 58% 16%, var(--space-star), transparent),
-    radial-gradient(1px 1px at 76% 64%, var(--space-star), transparent),
-    radial-gradient(1.5px 1.5px at 90% 30%, var(--space-star), transparent),
-    radial-gradient(1px 1px at 22% 50%, var(--space-star), transparent),
-    radial-gradient(1px 1px at 66% 90%, var(--space-star), transparent);
-}
-.menu-space > * { position: relative; }
-.menu-space .menu-control-head > :last-child { background: linear-gradient(90deg, var(--space-a), var(--space-b)); -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-fill-color: transparent; }
-.menu-space .slider-input::-webkit-slider-runnable-track {
-  background:
-    linear-gradient(to right, transparent var(--fill), var(--line-3) var(--fill)) 0 0 / 100% 100%,
-    linear-gradient(90deg, var(--space-a), var(--space-b), var(--fg-hi), var(--space-b), var(--space-a)) 100% 0 / 300% 100%;
-  animation: shimmer 2.4s linear infinite;
-}
-.menu-space .slider-input::-webkit-slider-thumb { background: var(--fg-hi); box-shadow: 0 0 var(--s2) var(--space-b); }
-.menu-space .menu-control[data-highlighted] .slider-input::-webkit-slider-thumb { box-shadow: 0 0 var(--s2) var(--space-b), var(--focus); }
-@media (prefers-reduced-motion: reduce) {
-  .menu-space::before, .menu-space .slider-input::-webkit-slider-runnable-track { animation: none; }
-}
 .slider-marks { display: flex; justify-content: space-between; color: var(--fg-3); font-size: var(--fs-xs); }
 
 .tooltip {

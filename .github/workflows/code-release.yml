@@ -43,76 +43,13 @@ jobs:
             --title "Orch Desktop v${version}" \
             --notes ""
 
-  build-frontend:
-    name: Build Desktop Frontend Once
-    runs-on: ubuntu-26.04-arm
-    timeout-minutes: 60
-    env:
-      NODE_OPTIONS: "--max-old-space-size=8192"
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 1
-          persist-credentials: false
-
-      - name: Install Linux dependencies for Rust codegen
-        env:
-          DEBIAN_FRONTEND: "noninteractive"
-        run: |
-          set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends \
-            -o Dpkg::Use-Pty=0 \
-            -o Dpkg::Options::="--force-confdef" \
-            -o Dpkg::Options::="--force-confold" \
-            build-essential pkg-config libssl-dev libasound2-dev \
-            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
-
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: "1.100.0"
-          components: ""
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: frontend-codegen
-          cache-all-crates: false
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
-      - uses: pnpm/action-setup@v6
-
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 22
-          cache: "pnpm"
-
-      - name: Stamp version
-        run: node scripts/stamp-desktop-version.mjs "${{ inputs.version }}"
-
-      - run: pnpm install --frozen-lockfile --prefer-offline --filter orch-ui... --filter @orch/api-client...
-
-      - name: Generate OpenAPI schema, Tauri bindings, and API client types
-        run: |
-          set -euo pipefail
-          mkdir -p apps/ui/dist
-          cargo run --manifest-path Cargo.toml -p orch-cloud-harness --bin export_openapi
-          cargo run --manifest-path Cargo.toml -p orch --features bindings --bin export_bindings
-          pnpm --filter @orch/api-client gen
-
-      - run: pnpm --filter orch-ui build
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: desktop-frontend-dist
-          path: apps/ui/dist
-          compression-level: 1
-          if-no-files-found: error
-
   build-mac:
     name: Build & Upload macOS (Universal)
     runs-on: xcode-27
     timeout-minutes: 60
-    needs: [create-release, build-frontend]
+    needs: [create-release]
+    env:
+      NODE_OPTIONS: "--max-old-space-size=8192"
     defaults:
       run:
         working-directory: apps/desktop
@@ -137,14 +74,32 @@ jobs:
         with:
           tool: tauri-cli@2.13.0
 
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: "pnpm"
+
       - name: Stamp version
         shell: bash
         run: node ../../scripts/stamp-desktop-version.mjs "${{ inputs.version }}"
 
-      - uses: actions/download-artifact@v8
-        with:
-          name: desktop-frontend-dist
-          path: apps/ui/dist
+      - name: Install workspace dependencies
+        working-directory: .
+        shell: bash
+        run: pnpm install --frozen-lockfile --prefer-offline --filter orch-ui... --filter @orch/api-client...
+
+      - name: Build frontend and bindings
+        working-directory: .
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p apps/ui/dist
+          cargo run --manifest-path Cargo.toml -p orch-cloud-harness --bin export_openapi
+          cargo run --manifest-path Cargo.toml -p orch --features bindings --bin export_bindings
+          pnpm --filter @orch/api-client gen
+          pnpm --filter orch-ui build
 
       - name: Build macOS (Universal)
         run: |
@@ -163,9 +118,10 @@ jobs:
     name: Build & Upload Windows
     runs-on: windows-2025-vs2026
     timeout-minutes: 60
-    needs: [create-release, build-frontend]
+    needs: [create-release]
     env:
       CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C linker=rust-lld"
+      NODE_OPTIONS: "--max-old-space-size=8192"
     defaults:
       run:
         working-directory: apps/desktop
@@ -189,14 +145,32 @@ jobs:
         with:
           tool: tauri-cli@2.13.0
 
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: "pnpm"
+
       - name: Stamp version
         shell: bash
         run: node ../../scripts/stamp-desktop-version.mjs "${{ inputs.version }}"
 
-      - uses: actions/download-artifact@v8
-        with:
-          name: desktop-frontend-dist
-          path: apps/ui/dist
+      - name: Install workspace dependencies
+        working-directory: .
+        shell: bash
+        run: pnpm install --frozen-lockfile --prefer-offline --filter orch-ui... --filter @orch/api-client...
+
+      - name: Build frontend and bindings
+        working-directory: .
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p apps/ui/dist
+          cargo run --manifest-path Cargo.toml -p orch-cloud-harness --bin export_openapi
+          cargo run --manifest-path Cargo.toml -p orch --features bindings --bin export_bindings
+          pnpm --filter @orch/api-client gen
+          pnpm --filter orch-ui build
 
       - name: Build Windows Setup Executable
         shell: powershell

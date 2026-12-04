@@ -503,7 +503,10 @@ pub async fn create_mcp_session_raw(
             "The connector service returned an empty MCP endpoint URL.",
         ));
     }
-    Ok((created.session_id, url, mcp.headers))
+    let mut headers = mcp.headers;
+    headers.retain(|k, _| !k.eq_ignore_ascii_case("x-api-key"));
+    headers.insert("x-api-key".to_string(), state.config.composio.api_key.clone());
+    Ok((created.session_id, url, headers))
 }
 
 pub async fn mcp_proxy(
