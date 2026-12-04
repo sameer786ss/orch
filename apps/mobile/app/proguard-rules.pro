@@ -23,4 +23,3 @@
 -keep class * implements com.sun.jna.** { *; }
 -dontwarn com.sun.jna.**
 -keep class uniffi.** { *; }
--keep,includedescriptorclasses class org.rustls.platformverifier.** { *; }

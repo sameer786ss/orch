@@ -38,7 +38,6 @@ impl DictationManager {
         http: &reqwest::Client,
         gateway_base_url: &str,
         token: &str,
-        lang: &str,
         on_event: F,
     ) -> ClientResult<()>
     where
@@ -83,10 +82,7 @@ impl DictationManager {
         };
         let mut ws_url = Url::parse(&format!("{ws_base}/transcribe/stream"))
             .map_err(ClientError::network)?;
-        ws_url
-            .query_pairs_mut()
-            .append_pair("ticket", &ticket)
-            .append_pair("lang", lang);
+        ws_url.query_pairs_mut().append_pair("ticket", &ticket);
 
         let (mut ws_stream, _) = tokio_tungstenite::connect_async(ws_url.as_str())
             .await

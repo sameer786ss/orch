@@ -46,7 +46,6 @@ pub struct ServerState {
     pub utility_keys: UtilityKeyPool,
     pub sandbox_manager: SandboxManager,
     pub supervisor: TurnSupervisor,
-    pub terminal_tickets: Cache<String, String>,
     pub transcribe_tickets: Cache<String, String>,
     pub user_events: UserEventHub,
     pub draining: Arc<AtomicBool>,
@@ -80,7 +79,7 @@ impl ServerState {
         spawn_deletion_sweeper(db.clone(), storage.clone(), shutdown.clone());
 
         let firebase = new_firebase_config(&config.project_id);
-        let vertex_tokens = VertexTokenProvider::new(&config.vertex, http.clone());
+        let vertex_tokens = VertexTokenProvider::new(http.clone());
         let utility_keys = UtilityKeyPool::new(&config.utility);
         let connector_catalog_cache = new_catalog_cache();
         let connector_accounts_cache = new_accounts_cache();
@@ -118,10 +117,6 @@ impl ServerState {
             utility_keys,
             sandbox_manager,
             supervisor,
-            terminal_tickets: Cache::builder()
-                .time_to_live(Duration::from_secs(30))
-                .max_capacity(4096)
-                .build(),
             transcribe_tickets: Cache::builder()
                 .time_to_live(Duration::from_secs(30))
                 .max_capacity(4096)

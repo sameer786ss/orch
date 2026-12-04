@@ -269,30 +269,6 @@ pub struct CloudFileContent {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
-pub struct UserDisplay {
-    pub id: String,
-    pub email: Option<String>,
-    pub display_name: String,
-    pub avatar_url: Option<String>,
-    pub initial: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct ConnectorDto {
-    pub id: String,
-    pub name: String,
-    pub description: String,
-    pub category: String,
-    pub icon_url: Option<String>,
-    pub connected: bool,
-    pub tool_count: u32,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[serde(rename_all = "camelCase")]
 pub struct TerminalTicketResponse {
     pub ticket: String,
 }

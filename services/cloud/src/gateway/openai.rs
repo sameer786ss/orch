@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::future::Future;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
@@ -19,8 +18,8 @@ use http::{
 use moka::future::Cache;
 use moka::Expiry;
 use orch_core::llm::Usage;
-use orch_core::models::{ModelInfo, ModelRates};
-use crate::models::{resolve_server_model, server_models_dto, ModelProvider, ServerModelInfo};
+use orch_core::models::ModelInfo;
+use crate::models::{resolve_server_model, server_models_dto, ModelProvider, ModelRates, ServerModelInfo};
 use reqwest::{header, StatusCode};
 use rig_http::http_client::{
     BoxedStream, Error as RigHttpError, HttpClientExt, LazyBody, MultipartForm,
@@ -72,15 +71,13 @@ struct MetadataTokenResponse {
 
 #[derive(Clone)]
 pub struct VertexTokenProvider {
-    static_token: Option<Arc<str>>,
     cache: Cache<(), CachedToken>,
     http: reqwest::Client,
 }
 
 impl VertexTokenProvider {
-    pub fn new(config: &VertexConfig, http: reqwest::Client) -> Self {
+    pub fn new(http: reqwest::Client) -> Self {
         Self {
-            static_token: config.access_token.as_deref().map(Arc::from),
             cache: Cache::builder()
                 .max_capacity(1)
                 .expire_after(TokenExpiry)
@@ -119,9 +116,6 @@ impl VertexTokenProvider {
     }
 
     async fn access_token(&self) -> ApiResult<String> {
-        if let Some(ref token) = self.static_token {
-            return Ok(token.to_string());
-        }
         self.cache
             .try_get_with((), self.fetch_metadata_token())
             .await

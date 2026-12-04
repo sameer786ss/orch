@@ -38,8 +38,6 @@ impl From<LocalProjectRecord> for CloudProjectDto {
     }
 }
 
-pub type LocalSessionPage = SessionPageResponse;
-
 #[derive(Clone)]
 pub struct SqliteMemory {
     conn: Connection,
@@ -125,22 +123,6 @@ impl SqliteMemory {
                 c.query_row(
                     "SELECT id, name, workspace_uri, updated_at FROM projects WHERE id = ?1",
                     [&id],
-                    row_to_project,
-                )
-                .optional()
-                .map_err(Into::into)
-            })
-            .await
-            .map_err(db_err)
-    }
-
-    pub async fn get_project_by_workspace(&self, workspace: &str) -> AppResult<Option<LocalProjectRecord>> {
-        let ws = workspace.to_string();
-        self.conn
-            .call(move |c| {
-                c.query_row(
-                    "SELECT id, name, workspace_uri, updated_at FROM projects WHERE workspace_uri = ?1",
-                    [&ws],
                     row_to_project,
                 )
                 .optional()

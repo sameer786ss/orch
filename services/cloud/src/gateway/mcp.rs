@@ -48,12 +48,10 @@ pub async fn list_endpoints(
         name: "composio".to_string(),
         url: format!("/composio/mcp/{session_id}"),
     });
-    if !state.config.tavily_api_key.is_empty() {
-        endpoints.push(McpEndpointDto {
-            name: "tavily".to_string(),
-            url: "/tavily/mcp".to_string(),
-        });
-    }
+    endpoints.push(McpEndpointDto {
+        name: "tavily".to_string(),
+        url: "/tavily/mcp".to_string(),
+    });
     Ok(Json(endpoints))
 }
 
@@ -81,13 +79,11 @@ pub(crate) async fn resolve_direct_mcp_endpoints(
         auth_header: None,
         custom_headers: composio_headers,
     });
-    if !state.config.tavily_api_key.is_empty() {
-        endpoints.push(McpEndpoint {
-            name: "tavily".to_string(),
-            url: config::TAVILY_MCP_URL.to_string(),
-            auth_header: Some(state.config.tavily_api_key.clone()),
-            custom_headers: HashMap::new(),
-        });
-    }
+    endpoints.push(McpEndpoint {
+        name: "tavily".to_string(),
+        url: config::TAVILY_MCP_URL.to_string(),
+        auth_header: Some(state.config.tavily_api_key.clone()),
+        custom_headers: HashMap::new(),
+    });
     Ok(endpoints)
 }

@@ -8,7 +8,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
-import type { AuthExchangeResponse, AuthRefreshResponse, AuthUserDto, DictationEvent, UserDisplay } from "@orch/api-client";
+import type { AuthExchangeResponse, AuthRefreshResponse, AuthUserDto, DictationEvent } from "@orch/api-client";
 import {
   clearStoredAuth,
   consumePendingPkce,
@@ -23,6 +23,14 @@ import { cloudApi, registerWebTokenGetter, type OrchTarget } from "./transport";
 import { getBasename, IS_MAC } from "./utils";
 
 export type DocumentArtifactKind = "pdf" | "docx" | "xlsx" | "pptx";
+
+export interface UserDisplay {
+  id: string;
+  email: string | null;
+  displayName: string;
+  avatarUrl: string | null;
+  initial: string;
+}
 
 export interface PlatformAttachmentInput {
   path: string;
@@ -572,10 +580,6 @@ export const native = {
     return listen("workspace-files-changed", () => cb());
   },
 
-  getCurrentUserId(): string | null {
-    return IS_WEB ? (webUser?.id ?? null) : desktopUserId;
-  },
-
   async getAuthUser(): Promise<UserDisplay | null> {
     if (IS_WEB) {
       if (!authReadyPromise) authReadyPromise = hydrateWebAuth();
@@ -806,7 +810,6 @@ export const native = {
     if (error || !data) throw new Error("Failed to acquire dictation ticket");
     const wsUrl = new URL(`${toWsBase(GCP_FUNCTIONS_URL)}/transcribe/stream`);
     wsUrl.searchParams.set("ticket", data.ticket);
-    wsUrl.searchParams.set("lang", "en-US");
     const ws = new WebSocket(wsUrl.toString());
     ws.binaryType = "arraybuffer";
     ws.onmessage = (ev) => {

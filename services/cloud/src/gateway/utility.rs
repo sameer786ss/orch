@@ -26,7 +26,6 @@ const SERVICE: &str = "The model provider";
 #[derive(Clone)]
 pub struct UtilityKeyPool {
     api_keys: Arc<[String]>,
-    base_url: Arc<str>,
     index: Arc<AtomicUsize>,
 }
 
@@ -34,7 +33,6 @@ impl UtilityKeyPool {
     pub fn new(config: &UtilityConfig) -> Self {
         Self {
             api_keys: config.api_keys.clone().into(),
-            base_url: config.base_url.as_str().into(),
             index: Arc::new(AtomicUsize::new(0)),
         }
     }
@@ -52,7 +50,7 @@ impl UtilityKeyPool {
     }
 
     fn endpoint(&self, suffix: &str) -> String {
-        let base = self.base_url.trim_end_matches('/');
+        let base = config::GEMINI_OPENAI_BASE;
         let path = suffix.trim_start_matches('/');
         if path.is_empty() {
             format!("{base}/chat/completions")

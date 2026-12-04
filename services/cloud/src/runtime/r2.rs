@@ -12,10 +12,6 @@ use tokio_util::sync::CancellationToken;
 use crate::runtime::config::{self, R2Config};
 use crate::runtime::db::Database;
 
-pub fn prefix_for_session(session_id: &str) -> String {
-    format!("sessions/{session_id}/")
-}
-
 pub fn spawn_deletion_sweeper(
     db: Database,
     storage: R2Storage,

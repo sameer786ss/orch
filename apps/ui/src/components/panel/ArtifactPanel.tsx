@@ -51,7 +51,6 @@ function Tabs() {
             tabIndex={0}
             title={tab.path ?? name}
             aria-selected={tab.id === active}
-            data-preview={tab.preview || undefined}
             onClick={() => setActive(tab.id)}
             onAuxClick={(e) => e.button === 1 && closeTab(tab.id)}
             onKeyDown={(e) => {

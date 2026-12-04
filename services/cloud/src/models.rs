@@ -1,4 +1,20 @@
-use orch_core::models::{ModelInfo, ModelRates, THINKING_EFFORTS};
+use orch_core::models::ModelInfo;
+
+const THINKING_EFFORTS: &[&str] = &["low", "medium", "high"];
+
+#[derive(Debug, Clone, Copy)]
+pub struct ModelRates {
+    pub input_per_mtok: f64,
+    pub output_per_mtok: f64,
+}
+
+impl ModelRates {
+    pub fn cost_usd(self, input_tokens: u64, output_tokens: u64) -> f64 {
+        (input_tokens as f64 * self.input_per_mtok
+            + output_tokens as f64 * self.output_per_mtok)
+            / 1_000_000.0
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelProvider {

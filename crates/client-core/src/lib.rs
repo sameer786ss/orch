@@ -1,4 +1,3 @@
-#[cfg(feature = "ws")]
 pub mod auth;
 #[cfg(feature = "ws")]
 pub mod dictation;

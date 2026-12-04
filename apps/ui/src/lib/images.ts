@@ -1,30 +1,10 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState } from "react";
 import { IS_WEB } from "./env";
 import { native } from "./native";
 import { transportFetch, type OrchTarget } from "./transport";
 import { useWorkspaceStore, workspaceMode } from "./workspaces";
 
 const mediaUrlCache = new Map<string, string>();
-const listeners = new Set<() => void>();
-let cacheEpoch = 0;
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-}
-
-function getEpoch(): number {
-  return cacheEpoch;
-}
-
-export function clearImageCache(): void {
-  cacheEpoch += 1;
-  for (const url of mediaUrlCache.values()) {
-    URL.revokeObjectURL(url);
-  }
-  mediaUrlCache.clear();
-  for (const fn of listeners) fn();
-}
 
 async function fetchObjectUrl(target: OrchTarget, cacheKey: string, url: string): Promise<string | null> {
   const existing = mediaUrlCache.get(cacheKey);
@@ -70,14 +50,13 @@ export function useBlobImageUrl(blobId: string | null | undefined): string | nul
 }
 
 export function useWorkspaceImageUrl(path: string | null | undefined, version = 0): string | null {
-  const epoch = useSyncExternalStore(subscribe, getEpoch, getEpoch);
   const current = useWorkspaceStore((s) => s.current);
   const target = workspaceMode(current);
   const wsPath = current?.path ?? "";
   const isLocal = !IS_WEB && current?.kind === "local";
   const localDirect =
-    isLocal && path ? `${native.localFileUrl(path.startsWith("/") ? path : `${wsPath.replace(/[\\/]+$/, "")}/${path.replace(/^\/+/, "")}`)}?v=${version}&e=${epoch}` : null;
-  const cacheKey = path ? `ws:${wsPath}:${path}:${version}:${epoch}` : "";
+    isLocal && path ? `${native.localFileUrl(path.startsWith("/") ? path : `${wsPath.replace(/[\\/]+$/, "")}/${path.replace(/^\/+/, "")}`)}?v=${version}` : null;
+  const cacheKey = path ? `ws:${wsPath}:${path}:${version}` : "";
   const [url, setUrl] = useState<string | null>(() => localDirect ?? (cacheKey ? mediaUrlCache.get(cacheKey) ?? null : null));
 
   useEffect(() => {

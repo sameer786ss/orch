@@ -264,7 +264,7 @@ impl E2bClient {
             .get("domain")
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
-            .unwrap_or(&self.config.domain)
+            .unwrap_or(config::E2B_DOMAIN)
             .to_string();
         let access_token = body
             .get("envdAccessToken")
@@ -304,7 +304,7 @@ impl E2bClient {
             .get("domain")
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
-            .unwrap_or(&self.config.domain)
+            .unwrap_or(config::E2B_DOMAIN)
             .to_string();
         let access_token = body
             .get("envdAccessToken")

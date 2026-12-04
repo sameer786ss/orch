@@ -26,7 +26,6 @@ export interface ArtifactTab {
   kind: ArtifactKind;
   path?: string;
   label?: string;
-  preview?: boolean;
 }
 
 interface ArtifactsState {

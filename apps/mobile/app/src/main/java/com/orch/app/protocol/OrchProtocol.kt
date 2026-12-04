@@ -1,13 +1,8 @@
 package com.orch.app.protocol
 
-import com.orch.app.data.OrchJson
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
-
-internal fun encodeJsonElement(element: JsonElement): String =
-    OrchJson.encodeToString(JsonElement.serializer(), element)
 
 @Serializable
 data class ApiErrorEnvelope(

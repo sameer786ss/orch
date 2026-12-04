@@ -2,7 +2,6 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use axum::body::Body;
-use axum::http::HeaderMap;
 use bytes::Bytes;
 use crate::error::AppResult;
 use crate::wire::events::{
@@ -110,7 +109,7 @@ pub trait OrchBackend: Send + Sync + 'static {
     async fn read_binary(&self, user: &OrchUser, workspace: &str, path: &str) -> AppResult<BinaryStream>;
 
     async fn issue_terminal_ticket(&self, user: &OrchUser) -> AppResult<String>;
-    async fn redeem_terminal_ticket(&self, ticket: Option<&str>, headers: &HeaderMap) -> AppResult<OrchUser>;
+    async fn redeem_terminal_ticket(&self, ticket: Option<&str>) -> AppResult<OrchUser>;
     async fn open_terminal(
         &self,
         user: &OrchUser,

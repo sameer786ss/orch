@@ -32,32 +32,21 @@ import com.orch.app.protocol.AuthExchangeRequest
 import com.orch.app.protocol.AuthExchangeResponse
 import com.orch.app.protocol.AuthRefreshRequest
 import com.orch.app.protocol.AuthRefreshResponse
-import kotlinx.serialization.Serializable
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import uniffi.orch_client_core.PkceChallenge
+import uniffi.orch_client_core.buildSigninUrl
+import uniffi.orch_client_core.generatePkce
+import uniffi.orch_client_core.jwtExpirySecs
 import java.io.IOException
 import java.security.KeyStore
-import java.security.MessageDigest
-import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 private val Context.authDataStore: DataStore<Preferences> by preferencesDataStore("orch_auth")
-
-private data class PkceChallenge(
-    val codeVerifier: String,
-    val codeChallenge: String,
-    val state: String
-)
-
-@Serializable
-private data class JwtPayload(
-    val exp: Long? = null
-)
 
 data class AuthUser(
     val id: String,
@@ -95,14 +84,8 @@ class AuthManager private constructor(context: Context) {
                 if (it is IOException) emit(emptyPreferences()) else throw it
             }.first()
             val uid = prefs[KEY_UID]
-            val rawRefresh = prefs[KEY_REFRESH_TOKEN]
-            val refresh = rawRefresh?.let(::decryptToken)
+            val refresh = prefs[KEY_REFRESH_TOKEN]?.let(::decryptToken)
             if (!uid.isNullOrBlank() && !refresh.isNullOrBlank()) {
-                if (!rawRefresh.startsWith(ENC_PREFIX)) {
-                    encryptToken(refresh)?.let { enc ->
-                        store.edit { it[KEY_REFRESH_TOKEN] = enc }
-                    }
-                }
                 _user.value = AuthUser(
                     id = uid,
                     email = prefs[KEY_EMAIL],
@@ -205,8 +188,9 @@ class AuthManager private constructor(context: Context) {
         }
         cachedIdToken = refreshed.idToken
         if (refreshed.refreshToken.isNotBlank() && refreshed.refreshToken != refreshToken) {
-            val stored = encryptToken(refreshed.refreshToken) ?: refreshed.refreshToken
-            store.edit { it[KEY_REFRESH_TOKEN] = stored }
+            encryptToken(refreshed.refreshToken)?.let { stored ->
+                store.edit { it[KEY_REFRESH_TOKEN] = stored }
+            }
         }
         refreshed.idToken
     }
@@ -262,7 +246,7 @@ class AuthManager private constructor(context: Context) {
     }
 
     private suspend fun persistSession(refreshToken: String, user: AuthUser) {
-        val storedToken = encryptToken(refreshToken) ?: refreshToken
+        val storedToken = encryptToken(refreshToken) ?: return
         store.edit { prefs ->
             prefs[KEY_REFRESH_TOKEN] = storedToken
             prefs[KEY_UID] = user.id
@@ -285,45 +269,6 @@ class AuthManager private constructor(context: Context) {
         val now = System.currentTimeMillis() / 1000L
         return exp - now > REFRESH_SKEW_SECS
     }
-
-    private fun generatePkce(): PkceChallenge {
-        val rng = SecureRandom()
-        val verifierBytes = ByteArray(32).also(rng::nextBytes)
-        val stateBytes = ByteArray(16).also(rng::nextBytes)
-        val flags = Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
-        val codeVerifier = Base64.encodeToString(verifierBytes, flags)
-        val digest = MessageDigest.getInstance("SHA-256")
-            .digest(codeVerifier.toByteArray(Charsets.US_ASCII))
-        return PkceChallenge(
-            codeVerifier = codeVerifier,
-            codeChallenge = Base64.encodeToString(digest, flags),
-            state = Base64.encodeToString(stateBytes, flags)
-        )
-    }
-
-    private fun buildSigninUrl(
-        webBase: String,
-        platform: String,
-        redirectUri: String,
-        codeChallenge: String,
-        state: String
-    ): String {
-        val base = webBase.trimEnd('/')
-        return "$base/signin".toHttpUrl().newBuilder()
-            .addQueryParameter("platform", platform)
-            .addQueryParameter("redirect_uri", redirectUri)
-            .addQueryParameter("code_challenge", codeChallenge)
-            .addQueryParameter("state", state)
-            .build()
-            .toString()
-    }
-
-    private fun jwtExpirySecs(token: String): Long? = runCatching {
-        val parts = token.split('.')
-        if (parts.size < 2) return null
-        val decoded = Base64.decode(parts[1], Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
-        OrchJson.decodeFromString<JwtPayload>(String(decoded, Charsets.UTF_8)).exp
-    }.getOrNull()
 
     private fun getOrCreateSecretKey(): SecretKey {
         val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
@@ -351,7 +296,7 @@ class AuthManager private constructor(context: Context) {
     }.getOrNull()
 
     private fun decryptToken(stored: String): String? {
-        if (!stored.startsWith(ENC_PREFIX)) return stored
+        if (!stored.startsWith(ENC_PREFIX)) return null
         return runCatching {
             val payload = stored.removePrefix(ENC_PREFIX)
             val sep = payload.indexOf(':')

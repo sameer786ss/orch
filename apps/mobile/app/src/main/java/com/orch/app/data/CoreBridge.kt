@@ -149,7 +149,7 @@ class CoreBridge(
     suspend fun budget(): BudgetDto =
         OrchJson.decodeFromString(getJson("/budget"))
 
-    suspend fun dictationStart(language: String, onEvent: (DictationEvent) -> Unit) {
+    suspend fun dictationStart(onEvent: (DictationEvent) -> Unit) {
         dictationCancel()
         val (_, rawTicket) = postJson("/transcribe/ticket", "{}")
         val ticket = OrchJson.decodeFromString<TranscribeTicketResponse>(rawTicket).ticket
@@ -157,7 +157,6 @@ class CoreBridge(
             .toHttpUrl()
             .newBuilder()
             .addQueryParameter("ticket", ticket)
-            .addQueryParameter("lang", language)
             .build()
 
         val gen: Long

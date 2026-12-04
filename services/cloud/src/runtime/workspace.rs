@@ -1,8 +1,10 @@
-use orch_core::config::{CLOUD_SCRATCH_WORKSPACE, CLOUD_WORKSPACE_PREFIX};
+use orch_core::config::CLOUD_SCRATCH_WORKSPACE;
 use orch_core::error::{AppError, AppResult};
 use orch_core::util::sha256_hex;
 
 use crate::runtime::config;
+
+const CLOUD_WORKSPACE_PREFIX: &str = "cloud://";
 
 #[derive(Debug, Clone)]
 pub struct CloudWorkspace {

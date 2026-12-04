@@ -10,4 +10,4 @@ pub use blobs::LocalBlobStore;
 pub use env::{login_shell_path, warm_login_shell_path};
 pub use gateway::{AuthMiddleware, GatewayLlmProvider, TokenHandle};
 pub use pty::{spawn_local_pty, LocalPtySession};
-pub use sqlite::{LocalProjectRecord, LocalSessionPage, SqliteMemory};
+pub use sqlite::{LocalProjectRecord, SqliteMemory};

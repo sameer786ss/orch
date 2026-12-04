@@ -60,7 +60,7 @@ pub async fn start(
     let cb_stop_signal = stop_signal.clone();
 
     manager
-        .start(&http, &gateway_url, &tok, "en-US", move |ev| {
+        .start(&http, &gateway_url, &tok, move |ev| {
             if matches!(ev, DictationEvent::Stopped | DictationEvent::Error { .. }) {
                 cb_recording.store(false, Ordering::SeqCst);
                 *cb_stop_signal.0.lock() = true;
@@ -71,7 +71,7 @@ pub async fn start(
             }
         })
         .await
-        .map_err(|e| AppError::other(e.message))?;
+        .map_err(|e| AppError::other(e.to_string()))?;
 
     {
         let recording = recording.clone();

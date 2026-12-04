@@ -3,12 +3,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use axum::http::HeaderMap;
 use bytes::Bytes;
 use moka::future::Cache;
 use crate::error::{AppError, AppResult};
 use crate::llm::parse_thinking_effort;
-use crate::models::{resolve_static_model, ModelInfo};
+use crate::models::ModelInfo;
 use crate::traits::{LlmProvider, SessionStore};
 use crate::turn::{StartTurnParams, TurnCallbacks, TurnRuntimeResolver, TurnSupervisor};
 use crate::util::{is_safe_session_id, now_ms};
@@ -70,11 +69,7 @@ pub trait OrchEnvironment: Send + Sync + 'static {
     async fn verify_session_owner(&self, user: &OrchUser, session_id: &str) -> AppResult<()>;
     async fn delete_session(&self, user: &OrchUser, session_id: &str) -> AppResult<Option<String>>;
 
-    async fn resolve_model(&self, model_id: &str) -> AppResult<ModelInfo> {
-        resolve_static_model(model_id)
-            .map(crate::models::StaticModelInfo::to_model_info)
-            .ok_or_else(|| AppError::bad_request(format!("Unsupported model: {model_id}")))
-    }
+    async fn resolve_model(&self, model_id: &str) -> AppResult<ModelInfo>;
 
     async fn prepare_turn(
         &self,
@@ -106,7 +101,6 @@ pub trait OrchEnvironment: Send + Sync + 'static {
         subpath: Option<&str>,
     ) -> AppResult<CloudDirListing>;
 
-    async fn redeem_terminal_header(&self, headers: &HeaderMap) -> AppResult<OrchUser>;
     async fn open_terminal(
         &self,
         user: &OrchUser,
@@ -417,17 +411,13 @@ impl<E: OrchEnvironment> OrchBackend for OrchService<E> {
         Ok(ticket)
     }
 
-    async fn redeem_terminal_ticket(
-        &self,
-        ticket: Option<&str>,
-        headers: &HeaderMap,
-    ) -> AppResult<OrchUser> {
+    async fn redeem_terminal_ticket(&self, ticket: Option<&str>) -> AppResult<OrchUser> {
         if let Some(tok) = ticket.map(str::trim).filter(|t| !t.is_empty())
             && let Some(uid) = self.terminal_tickets.remove(tok).await
         {
             return Ok(OrchUser { id: uid });
         }
-        self.env.redeem_terminal_header(headers).await
+        Err(AppError::Unauthorized)
     }
 
     async fn open_terminal(

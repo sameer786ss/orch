@@ -23,10 +23,6 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
-pub fn fast_hash_hex(input: &str) -> String {
-    sha256_hex(input.as_bytes())
-}
-
 pub fn http_client() -> reqwest::Client {
     static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
         reqwest::Client::builder()
@@ -74,15 +70,6 @@ pub fn retry_middleware() -> reqwest_retry::RetryTransientMiddleware<
 > {
     let policy = reqwest_retry::policies::ExponentialBackoff::builder().build_with_max_retries(3);
     reqwest_retry::RetryTransientMiddleware::new_with_policy_and_strategy(policy, NoRateLimitRetry)
-}
-
-pub fn retry_http_client() -> reqwest_middleware::ClientWithMiddleware {
-    static CLIENT: LazyLock<reqwest_middleware::ClientWithMiddleware> = LazyLock::new(|| {
-        reqwest_middleware::ClientBuilder::new(http_client())
-            .with(retry_middleware())
-            .build()
-    });
-    CLIENT.clone()
 }
 
 pub fn basename(path: &str) -> String {

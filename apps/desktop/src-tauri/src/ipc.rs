@@ -152,10 +152,9 @@ pub async fn orch_fetch(
     };
 
     let _ = state.ensure_fresh_token().await;
-    let local_path = normalize_local_path(&path);
     let mut builder = axum::http::Request::builder()
         .method(method)
-        .uri(&local_path);
+        .uri(&path);
     for (k, v) in &forwarded_headers {
         let lower = k.to_ascii_lowercase();
         if matches!(lower.as_str(), "host" | "content-length" | "authorization") {
@@ -188,14 +187,6 @@ pub async fn orch_fetch(
         .await
         .map_err(|e| format!("failed to read local response body: {e}"))?;
     pack_fetch_response(status, resp_headers, &out_bytes)
-}
-
-fn normalize_local_path(path: &str) -> String {
-    if path.starts_with("/cloud/") || path == "/cloud" {
-        path.to_string()
-    } else {
-        format!("/cloud{path}")
-    }
 }
 
 fn emit_stream_event(
@@ -277,12 +268,11 @@ pub async fn orch_stream(
     }
 
     let router = state.local_router.clone();
-    let local_path = normalize_local_path(&path);
     let initial_seq = after_seq.unwrap_or(0).max(0);
     tauri::async_runtime::spawn(async move {
         let mut builder = axum::http::Request::builder()
             .method(Method::GET)
-            .uri(&local_path)
+            .uri(&path)
             .header(http::header::ACCEPT, "text/event-stream");
         if initial_seq > 0 {
             builder = builder.header("last-event-id", initial_seq.to_string());

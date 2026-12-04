@@ -4,8 +4,6 @@ use thiserror::Error;
 pub enum AppError {
     #[error("not authenticated: no access token set")]
     NoToken,
-    #[error("no workspace folder set")]
-    NoWorkspace,
     #[error("path escapes the workspace root: {0}")]
     PathEscapesWorkspace(String),
     #[error("authentication session expired")]
@@ -26,8 +24,6 @@ pub enum AppError {
     NotFound(String),
     #[error("bad request: {0}")]
     BadRequest(String),
-    #[error("{0} is not connected. Connect it in Integrations and try again.")]
-    ConnectorNotConnected(String),
     #[error("{0}")]
     Connector(String),
     #[error("unauthorized")]

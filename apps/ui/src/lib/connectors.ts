@@ -1,8 +1,17 @@
 import { create } from "zustand";
-import type { ConnectorDto } from "@orch/api-client";
 import { IS_WEB } from "./env";
 import { native } from "./native";
 import { cloudApi, errorMessage } from "./transport";
+
+export interface ConnectorDto {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  iconUrl: string | null;
+  connected: boolean;
+  toolCount: number;
+}
 
 interface ConnectorsState {
   connectors: ConnectorDto[];

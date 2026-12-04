@@ -4,16 +4,38 @@ use std::error::Error as _;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
-#[error("{message}")]
-pub struct ClientError {
-    pub status: Option<u16>,
-    pub code: Option<String>,
-    pub message: String,
+#[cfg_attr(feature = "uniffi", derive(uniffi::Error))]
+#[cfg_attr(feature = "uniffi", uniffi(flat_error))]
+pub enum ClientError {
+    #[error("{message}")]
+    Http {
+        status: u16,
+        code: Option<String>,
+        message: String,
+    },
+    #[error("{0}")]
+    Network(String),
+    #[error("{0}")]
+    Other(String),
 }
 
 impl ClientError {
+    pub fn status(&self) -> Option<u16> {
+        match self {
+            Self::Http { status, .. } => Some(*status),
+            _ => None,
+        }
+    }
+
+    pub fn message(&self) -> &str {
+        match self {
+            Self::Http { message, .. } => message,
+            Self::Network(msg) | Self::Other(msg) => msg,
+        }
+    }
+
     pub fn network(err: impl std::fmt::Display) -> Self {
-        Self { status: None, code: None, message: err.to_string() }
+        Self::Network(err.to_string())
     }
 
     #[cfg(feature = "ws")]
@@ -32,19 +54,15 @@ impl ClientError {
     }
 
     pub fn http(status: u16, code: Option<String>, message: String) -> Self {
-        Self { status: Some(status), code, message }
+        Self::Http {
+            status,
+            code,
+            message,
+        }
     }
 
     pub fn other(message: impl Into<String>) -> Self {
-        Self { status: None, code: None, message: message.into() }
-    }
-
-    pub fn is_auth(&self) -> bool {
-        matches!(self.status, Some(401 | 403))
-    }
-
-    pub fn is_conflict(&self) -> bool {
-        self.status == Some(409) || self.code.as_deref() == Some("RUN_ACTIVE")
+        Self::Other(message.into())
     }
 }
 

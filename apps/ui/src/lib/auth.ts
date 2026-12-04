@@ -1,10 +1,9 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
-import type { UserDisplay } from "@orch/api-client";
 import { useArtifactsStore } from "./artifacts";
 import { useConnectorsStore } from "./connectors";
 import { IS_WEB } from "./env";
-import { native } from "./native";
+import { native, type UserDisplay } from "./native";
 import { useChatStore } from "./store";
 import { cloudApi, errorMessage } from "./transport";
 import { useWorkspaceStore } from "./workspaces";

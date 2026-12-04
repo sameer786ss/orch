@@ -5,7 +5,7 @@ import { useConnectorsStore } from "./connectors";
 import { IS_WEB } from "./env";
 import { native } from "./native";
 import { useChatStore } from "./store";
-import { openSseStream, queryClient } from "./transport";
+import { openSseStream } from "./transport";
 import { useWorkspaceStore } from "./workspaces";
 
 export function useCloudEvents() {
@@ -25,7 +25,6 @@ export function useCloudEvents() {
         case "sessionChanged":
         case "sessionDeleted":
           useChatStore.getState().handleCloudEvent(payload);
-          void queryClient.invalidateQueries({ queryKey: ["get", "/cloud/sessions"] });
           break;
         case "resyncRequired":
           void useWorkspaceStore.getState().refreshProjects();

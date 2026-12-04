@@ -3,7 +3,6 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use axum::body::Body;
-use axum::http::HeaderMap;
 use bytes::Bytes;
 use orch_core::config::{MAX_DIR_ENTRIES, SKIP_DIRS};
 use orch_core::error::{AppError, AppResult};
@@ -335,10 +334,6 @@ impl OrchEnvironment for LocalEnv {
         }
         entries.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
         Ok(CloudDirListing { entries, truncated })
-    }
-
-    async fn redeem_terminal_header(&self, _headers: &HeaderMap) -> AppResult<OrchUser> {
-        Err(AppError::Unauthorized)
     }
 
     async fn open_terminal(

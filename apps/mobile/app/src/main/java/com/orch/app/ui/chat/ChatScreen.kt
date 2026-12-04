@@ -29,8 +29,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.rounded.Menu
 import com.orch.app.ui.icons.OrchIcons
 import androidx.compose.material3.Icon
@@ -71,10 +69,8 @@ import com.orch.app.chat.EarlierRow
 import com.orch.app.chat.UserRow
 import com.orch.app.ui.ChatUi
 import com.orch.app.ui.PendingAttachment
-import com.orch.app.ui.components.OrchBanner
 import com.orch.app.ui.components.OrchCenteredSpinner
 import com.orch.app.ui.components.OrchEmptyMessage
-import com.orch.app.ui.components.OrchPrimaryButton
 import com.orch.app.ui.theme.OrchDimens
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch

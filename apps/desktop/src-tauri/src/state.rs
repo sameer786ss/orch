@@ -287,9 +287,7 @@ impl AppState {
             }
         }
         self.set_secret_token(Some(session.access_token.clone()));
-        if let Some(user) = session.user.as_ref() {
-            self.set_authenticated_user(&user.id);
-        } else if let Some(uid) = auth::jwt_user_id(session.access_token.expose_secret()) {
+        if let Some(uid) = auth::jwt_user_id(session.access_token.expose_secret()) {
             self.set_authenticated_user(&uid);
         } else if let Some(cached) = auth::load_cached_user_async(self.data_dir.clone()).await {
             self.set_authenticated_user(&cached.id);

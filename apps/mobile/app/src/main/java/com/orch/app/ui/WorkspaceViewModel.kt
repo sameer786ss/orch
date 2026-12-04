@@ -92,10 +92,6 @@ class WorkspaceViewModel(
     private var projectsJob: Job? = null
     private var generalSelected: Boolean = false
 
-    fun applyBootProjects(remote: List<CloudProjectDto>) {
-        scope.launch { applyProjects(remote) }
-    }
-
     suspend fun applyProjects(remote: List<CloudProjectDto>) {
         val currentId = workspaceState.value.activeProjectId
         val preferred = currentId ?: preferences.activeProjectId.first()

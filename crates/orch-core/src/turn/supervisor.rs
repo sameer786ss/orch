@@ -32,10 +32,6 @@ pub trait TurnCallbacks: Send + Sync {
     async fn on_title_generated(&self, _session_id: &str, _title: String, _last_seq: i64, _running: bool) {}
 }
 
-pub struct NoopCallbacks;
-#[async_trait]
-impl TurnCallbacks for NoopCallbacks {}
-
 pub struct ResolvedTurnRuntime {
     pub workspace: Arc<dyn Workspace>,
     pub root: Option<PathBuf>,

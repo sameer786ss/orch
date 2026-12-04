@@ -3,7 +3,7 @@ import { immer } from "zustand/middleware/immer";
 import type { CloudProjectDto } from "@orch/api-client";
 import { IS_WEB } from "./env";
 import { native } from "./native";
-import { apiFor, cloudApi, errorMessage, localApi, queryClient, type OrchTarget } from "./transport";
+import { apiFor, cloudApi, errorMessage, localApi, type OrchTarget } from "./transport";
 
 export const LOCAL_SCRATCH = "local://scratch";
 export const CLOUD_SCRATCH = "cloud://scratch";
@@ -204,7 +204,6 @@ export const useWorkspaceStore = create(
             s.projects = list;
             s.current = nextCurrent;
           });
-          void queryClient.invalidateQueries({ queryKey: ["get", "/cloud/projects"] });
         } catch {
         }
       },

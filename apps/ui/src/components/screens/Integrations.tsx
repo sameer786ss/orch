@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { LuX } from "react-icons/lu";
-import type { ConnectorDto } from "@orch/api-client";
-import { useConnectorsStore } from "../../lib/connectors";
+import { useConnectorsStore, type ConnectorDto } from "../../lib/connectors";
 import { errorMessage } from "../../lib/transport";
 import { ConnectorIcon } from "../common/ConnectorIcon";
 import { Button, IconButton } from "../ui/Button";

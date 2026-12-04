@@ -17,12 +17,10 @@ pub struct Config {
 
 pub struct UtilityConfig {
     pub api_keys: Vec<String>,
-    pub base_url: String,
 }
 
 pub struct VertexConfig {
     pub project_id: String,
-    pub access_token: Option<String>,
 }
 
 pub struct NvidiaConfig {
@@ -41,43 +39,24 @@ fn var(key: &str) -> String {
     }
 }
 
-fn optional_var(key: &str, default: &str) -> String {
-    match std::env::var(key) {
-        Ok(value) if !value.trim().is_empty() => value.trim().to_string(),
-        _ => default.to_string(),
-    }
-}
-
-fn api_keys_var(plural: &str, singular: &str) -> Vec<String> {
-    let raw = std::env::var(plural)
-        .ok()
-        .filter(|v| !v.trim().is_empty())
-        .or_else(|| std::env::var(singular).ok().filter(|v| !v.trim().is_empty()))
-        .unwrap_or_else(|| panic!("{plural} or {singular} must be set"));
-    let trimmed = raw.trim();
-    let keys: Vec<String> = if trimmed.starts_with('[') {
-        serde_json::from_str(trimmed)
-            .unwrap_or_else(|error| panic!("{plural}/{singular} must be valid JSON: {error}"))
-    } else {
-        trimmed
-            .split(',')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .collect()
-    };
-    assert!(
-        !keys.is_empty(),
-        "{plural} or {singular} must contain at least one API key"
-    );
+fn api_keys_var(key: &str) -> Vec<String> {
+    let raw = var(key);
+    let keys: Vec<String> = raw
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect();
+    assert!(!keys.is_empty(), "{key} must contain at least one API key");
     keys
 }
 
 impl Config {
     pub fn from_env() -> Self {
+        let project_id = var("VERTEX_PROJECT_ID");
         Self {
             port: var("PORT").parse().expect("PORT must be a valid port number"),
-            project_id: var("VERTEX_PROJECT_ID"),
+            project_id: project_id.clone(),
             firebase_api_key: var("FIREBASE_API_KEY"),
             database_url: var("DATABASE_URL"),
             tavily_api_key: var("TAVILY_API_KEY"),
@@ -85,7 +64,6 @@ impl Config {
             e2b: E2bConfig {
                 api_key: var("E2B_API_KEY"),
                 template_id: var("E2B_TEMPLATE_ID"),
-                domain: optional_var("E2B_DOMAIN", "e2b.app"),
             },
             r2: R2Config {
                 endpoint: var("R2_ENDPOINT").trim_end_matches('/').to_string(),
@@ -93,13 +71,7 @@ impl Config {
                 secret_access_key: var("R2_SECRET_ACCESS_KEY"),
                 bucket: var("R2_BUCKET"),
             },
-            vertex: VertexConfig {
-                project_id: var("VERTEX_PROJECT_ID"),
-                access_token: std::env::var("VERTEX_ACCESS_TOKEN")
-                    .ok()
-                    .map(|v| v.trim().to_string())
-                    .filter(|v| !v.is_empty()),
-            },
+            vertex: VertexConfig { project_id },
             nvidia: NvidiaConfig {
                 api_key: var("NVIDIA_API_KEY"),
             },
@@ -108,13 +80,7 @@ impl Config {
                 callback_url: var("COMPOSIO_CALLBACK_URL"),
             },
             utility: UtilityConfig {
-                api_keys: api_keys_var("GEMINI_API_KEYS", "GEMINI_API_KEY"),
-                base_url: optional_var(
-                    "GEMINI_OPENAI_BASE_URL",
-                    "https://generativelanguage.googleapis.com/v1beta/openai",
-                )
-                .trim_end_matches('/')
-                .to_string(),
+                api_keys: api_keys_var("GEMINI_API_KEYS"),
             },
         }
     }
@@ -128,6 +94,7 @@ pub const FIREBASE_ACCOUNTS_LOOKUP_URL: &str =
 pub const TAVILY_MCP_URL: &str = "https://mcp.tavily.com/mcp";
 pub const COMPOSIO_API_BASE: &str = "https://backend.composio.dev/api/v3.1";
 pub const NVIDIA_OPENAI_BASE: &str = "https://integrate.api.nvidia.com/v1";
+pub const GEMINI_OPENAI_BASE: &str = "https://generativelanguage.googleapis.com/v1beta/openai";
 
 pub const UTILITY_MODEL: &str = "gemini-3.5-flash-lite";
 

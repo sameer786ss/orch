@@ -24,7 +24,6 @@ import {
   errorMessage,
   newId,
   openSseStream,
-  queryClient,
   transportFetch,
   type OrchTarget,
 } from "./transport";
@@ -750,7 +749,6 @@ export const useChatStore = create(
 
           await subscribeSession(sessionId, wsTarget, myEpoch);
           void get().refreshBudget();
-          void queryClient.invalidateQueries({ queryKey: ["get", "/cloud/sessions"] });
           return true;
         } catch (e) {
           const message = errorMessage(e);

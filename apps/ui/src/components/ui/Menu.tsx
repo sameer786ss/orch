@@ -1,13 +1,11 @@
 import type { ComponentProps, ReactNode } from "react";
 import * as Primitive from "@radix-ui/react-dropdown-menu";
-import { LuChevronRight } from "react-icons/lu";
 import { OverlayPresence } from "./overlay";
 
 export function Menu(props: ComponentProps<typeof Primitive.Root>) {
   return <Primitive.Root modal={false} {...props} />;
 }
 export const MenuTrigger = Primitive.Trigger;
-export const MenuSub = Primitive.Sub;
 
 const cls = (base: string, extra?: string) => (extra ? `${base} ${extra}` : base);
 
@@ -43,41 +41,6 @@ export function MenuItem({
     <Primitive.Item className={cls("row", className)} data-selected={selected || undefined} {...props}>
       {children}
     </Primitive.Item>
-  );
-}
-
-export function MenuSubTrigger({
-  className,
-  children,
-  meta,
-  selected,
-  ...props
-}: ComponentProps<typeof Primitive.SubTrigger> & { meta?: ReactNode; selected?: boolean }) {
-  return (
-    <Primitive.SubTrigger className={cls("row", className)} data-selected={selected || undefined} {...props}>
-      {children}
-      <span className="row-end">
-        {meta}
-        <LuChevronRight className="chevron" />
-      </span>
-    </Primitive.SubTrigger>
-  );
-}
-
-export function MenuSubContent({ className, children, ...props }: ComponentProps<typeof Primitive.SubContent>) {
-  return (
-    <Primitive.Portal>
-      <Primitive.SubContent
-        className={cls("menu", className)}
-        sideOffset={4}
-        alignOffset={-5}
-        collisionPadding={8}
-        {...props}
-      >
-        <OverlayPresence />
-        {children}
-      </Primitive.SubContent>
-    </Primitive.Portal>
   );
 }
 

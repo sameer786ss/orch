@@ -421,7 +421,7 @@ class ChatStreamViewModel(
     }
 
     suspend fun startDictation(onEvent: (DictationEvent) -> Unit): Result<Unit> =
-        runCatchingSuspend { core.dictationStart("en-US", onEvent) }
+        runCatchingSuspend { core.dictationStart(onEvent) }
 
     fun pushDictationPcm(pcm16: ByteArray) = core.dictationPushPcm(pcm16)
     fun stopDictation() = core.dictationStop()

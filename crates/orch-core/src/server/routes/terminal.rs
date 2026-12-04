@@ -3,7 +3,6 @@ use std::time::{Duration, Instant};
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Query, State};
-use axum::http::HeaderMap;
 use axum::response::Response;
 use axum::{Extension, Json};
 use futures::{SinkExt, StreamExt};
@@ -52,16 +51,13 @@ pub async fn issue_ticket(
 
 pub async fn ws_handler(
     State(backend): State<Arc<dyn OrchBackend>>,
-    headers: HeaderMap,
     Query(query): Query<TerminalQuery>,
     ws: WebSocketUpgrade,
 ) -> OrchdResult<Response> {
     if backend.is_draining() {
         return Err(OrchdError::unavailable("Server is restarting, please reconnect"));
     }
-    let user = backend
-        .redeem_terminal_ticket(query.ticket.as_deref(), &headers)
-        .await?;
+    let user = backend.redeem_terminal_ticket(query.ticket.as_deref()).await?;
     let cols = query.cols.unwrap_or(80).clamp(10, 500);
     let rows = query.rows.unwrap_or(24).clamp(4, 200);
     let opened = backend

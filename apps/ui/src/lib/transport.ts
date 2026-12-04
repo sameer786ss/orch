@@ -1,5 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { createOrchClient, createQueryClient } from "@orch/api-client";
+import { createOrchClient } from "@orch/api-client";
 import { commands } from "./bindings";
 import { GCP_FUNCTIONS_URL, IS_WEB } from "./env";
 
@@ -166,11 +166,8 @@ async function cloudFetch(input: RequestInfo | URL, init?: RequestInit): Promise
   return resp;
 }
 
-const cloudClient = createOrchClient(cloudFetch, GCP_FUNCTIONS_URL);
-const localClient = createOrchClient(localFetch, "");
-
-export const cloudApi = cloudClient.fetchClient;
-export const localApi = localClient.fetchClient;
+export const cloudApi = createOrchClient(cloudFetch, GCP_FUNCTIONS_URL);
+export const localApi = createOrchClient(localFetch, "");
 
 export function apiFor(target: OrchTarget) {
   return IS_WEB || target === "cloud" ? cloudApi : localApi;
@@ -186,9 +183,6 @@ export function transportFetch(
   }
   return localFetch(pathWithQuery, init);
 }
-
-export const $api = cloudClient.queryApi;
-export const queryClient = createQueryClient();
 
 export interface SseStreamOptions {
   target: OrchTarget;

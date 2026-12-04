@@ -10,8 +10,8 @@ use url::Url;
 
 use crate::error::{ClientError, ClientResult};
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct PkceChallenge {
     pub code_verifier: String,
     pub code_challenge: String,
@@ -23,6 +23,7 @@ struct JwtPayload {
     exp: Option<i64>,
 }
 
+#[cfg_attr(feature = "uniffi", uniffi::export)]
 pub fn generate_pkce() -> ClientResult<PkceChallenge> {
     let mut verifier_bytes = [0u8; 32];
     let mut state_bytes = [0u8; 16];
@@ -38,20 +39,21 @@ pub fn generate_pkce() -> ClientResult<PkceChallenge> {
     })
 }
 
+#[cfg_attr(feature = "uniffi", uniffi::export)]
 pub fn build_signin_url(
-    web_base: &str,
-    platform: &str,
-    redirect_uri: &str,
-    code_challenge: &str,
-    state: &str,
+    web_base: String,
+    platform: String,
+    redirect_uri: String,
+    code_challenge: String,
+    state: String,
 ) -> ClientResult<String> {
     let base = web_base.trim_end_matches('/');
     let mut url = Url::parse(&format!("{base}/signin")).map_err(ClientError::network)?;
     url.query_pairs_mut()
-        .append_pair("platform", platform)
-        .append_pair("redirect_uri", redirect_uri)
-        .append_pair("code_challenge", code_challenge)
-        .append_pair("state", state);
+        .append_pair("platform", &platform)
+        .append_pair("redirect_uri", &redirect_uri)
+        .append_pair("code_challenge", &code_challenge)
+        .append_pair("state", &state);
     Ok(url.to_string())
 }
 
@@ -136,7 +138,8 @@ pub async fn fetch_gateway_user(
     parse_gateway_json(resp).await
 }
 
-pub fn jwt_expiry_secs(token: &str) -> Option<i64> {
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+pub fn jwt_expiry_secs(token: String) -> Option<i64> {
     let payload = token.split('.').nth(1)?;
     let decoded = URL_SAFE_NO_PAD.decode(payload).ok()?;
     serde_json::from_slice::<JwtPayload>(&decoded).ok()?.exp

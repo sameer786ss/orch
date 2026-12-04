@@ -5,7 +5,6 @@ import com.orch.app.protocol.AttachmentView
 import com.orch.app.protocol.ChatMessageView
 import com.orch.app.protocol.MessageItemView
 import com.orch.app.protocol.MessageRole
-import com.orch.app.protocol.ToolStatus
 
 @Immutable
 sealed interface ChatRow {
@@ -65,8 +64,6 @@ data class CopyRow(
 data class EarlierRow(val loading: Boolean, val failed: Boolean) : ChatRow {
     override val key: String = "earlier"
 }
-
-fun buildRows(messages: List<ChatMessageView>): List<ChatRow> = messages.flatMap { rowsOf(it) }
 
 fun rowsOf(
     message: ChatMessageView,

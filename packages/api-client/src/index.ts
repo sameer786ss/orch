@@ -1,6 +1,4 @@
 import createFetchClient from "openapi-fetch";
-import createReactQueryClient from "openapi-react-query";
-import { QueryClient } from "@tanstack/react-query";
 import type { components, paths } from "./schema";
 
 export type { components, paths };
@@ -9,7 +7,6 @@ export type Schemas = components["schemas"];
 
 export type OkResponse = Schemas["OkResponse"];
 export type RedirectUrlResponse = Schemas["RedirectUrlResponse"];
-export type UserDisplay = Schemas["UserDisplay"];
 export type AuthUserDto = Schemas["AuthUserDto"];
 export type AuthExchangeResponse = Schemas["AuthExchangeResponse"];
 export type AuthRefreshRequest = Schemas["AuthRefreshRequest"];
@@ -22,7 +19,6 @@ export type CreateProjectRequest = Schemas["CreateProjectRequest"];
 export type BootstrapResponse = Schemas["BootstrapResponse"];
 export type ConnectorCatalogEntry = Schemas["ConnectorCatalogEntry"];
 export type ConnectorAccountDto = Schemas["ConnectorAccountDto"];
-export type ConnectorDto = Schemas["ConnectorDto"];
 export type ConnectorConnectRequest = Schemas["ConnectorConnectRequest"];
 export type TranscribeTicketResponse = Schemas["TranscribeTicketResponse"];
 export type TerminalTicketResponse = Schemas["TerminalTicketResponse"];
@@ -51,22 +47,8 @@ export type ChatMessageView = Schemas["ChatMessageView"];
 export type ActiveTurnView = Schemas["ActiveTurnView"];
 
 export function createOrchClient(fetchImpl: typeof globalThis.fetch, baseUrl = "") {
-  const fetchClient = createFetchClient<paths>({
+  return createFetchClient<paths>({
     baseUrl,
     fetch: fetchImpl,
-  });
-  const queryApi = createReactQueryClient(fetchClient);
-  return { fetchClient, queryApi };
-}
-
-export function createQueryClient() {
-  return new QueryClient({
-    defaultOptions: {
-      queries: {
-        retry: 1,
-        staleTime: 10_000,
-        refetchOnWindowFocus: false,
-      },
-    },
   });
 }

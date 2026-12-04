@@ -59,17 +59,6 @@ pub fn encode_native_image_for_user(bytes: &[u8], ext: &str) -> AppResult<(Strin
     Ok((base64::engine::general_purpose::STANDARD.encode(bytes), media))
 }
 
-pub fn encode_native_image_for_tool(bytes: &[u8], ext: &str) -> AppResult<(String, ImageMediaType)> {
-    let media = detect_image_media_type(bytes, ext)
-        .filter(|m| matches!(m, ImageMediaType::PNG | ImageMediaType::JPEG | ImageMediaType::WEBP))
-        .ok_or_else(|| {
-            AppError::other(format!(
-                "unsupported image format '{ext}' for tool image response (supported: png, jpg, webp)"
-            ))
-        })?;
-    Ok((base64::engine::general_purpose::STANDARD.encode(bytes), media))
-}
-
 pub fn image_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     if bytes.len() >= 24 && &bytes[0..8] == b"\x89PNG\r\n\x1a\n" && &bytes[12..16] == b"IHDR" {
         let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);

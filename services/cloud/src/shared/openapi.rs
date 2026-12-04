@@ -12,9 +12,9 @@ use orch_core::wire::models::{
     AuthRefreshRequest, AuthRefreshResponse, AuthUserDto, BootstrapResponse, BudgetDto,
     ClientLimits, CloudDirListing, CloudFileContent, CloudFileEntry, CloudFileListResponse,
     CloudProjectDto, CloudTreeEntry, ConnectorAccountDto, ConnectorAccountsResponse,
-    ConnectorCatalogEntry, ConnectorConnectRequest, ConnectorDto, CreateProjectRequest,
+    ConnectorCatalogEntry, ConnectorConnectRequest, CreateProjectRequest,
     ModelInfo, OkResponse, RedirectUrlResponse, StartTurnRequest, StartTurnResponse,
-    TerminalTicketResponse, TranscribeTicketResponse, UserDisplay,
+    TerminalTicketResponse, TranscribeTicketResponse,
 };
 use orch_core::wire::views::{
     ActiveTurnView, AttachmentView, ChatMessageView, MessageItemView, MessageRole,
@@ -64,8 +64,6 @@ use utoipa::OpenApi;
         ConnectorAccountDto,
         ConnectorAccountsResponse,
         ConnectorConnectRequest,
-        ConnectorDto,
-        UserDisplay,
         MessageRole,
         AttachmentView,
         MessageItemView,

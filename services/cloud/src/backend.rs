@@ -3,7 +3,6 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use axum::body::Body;
-use axum::http::HeaderMap;
 use bytes::Bytes;
 use orch_core::config::CLOUD_SCRATCH_WORKSPACE;
 use orch_core::error::{AppError, AppResult};
@@ -34,7 +33,6 @@ use tokio_util::sync::CancellationToken;
 use crate::gateway;
 use crate::gateway::openai::OpenAiHttp;
 use crate::gateway::utility::UtilityHttp;
-use crate::shared::auth;
 use crate::state::ServerState;
 
 struct E2bTerminalAdapter {
@@ -464,13 +462,6 @@ impl OrchEnvironment for CloudEnv {
             .sandbox_manager
             .list_tree(&lease, &cw, subpath)
             .await
-    }
-
-    async fn redeem_terminal_header(&self, headers: &HeaderMap) -> AppResult<OrchUser> {
-        let verified = auth::verify_headers(&self.state, headers)
-            .await
-            .map_err(|_| AppError::Unauthorized)?;
-        Ok(OrchUser { id: verified.id })
     }
 
     async fn open_terminal(

@@ -10,11 +10,9 @@ arc-swap = "1"
 async-trait = { workspace = true }
 axum = { version = "0.8", features = ["json"] }
 bytes = { workspace = true }
-dashmap = { workspace = true }
 envvars = "0.1"
 hex = { workspace = true }
 http = { workspace = true }
-moka = { workspace = true, features = ["sync"] }
 parking_lot = { workspace = true }
 portable-pty = "0.8"
 reqwest = { workspace = true }

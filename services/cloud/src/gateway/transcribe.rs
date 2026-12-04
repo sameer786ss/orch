@@ -3,7 +3,6 @@ use std::time::Duration;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Query, State};
-use axum::http::HeaderMap;
 use axum::response::IntoResponse;
 use axum::{Extension, Json};
 use futures::{SinkExt, StreamExt};
@@ -15,7 +14,7 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::Message as WsMsg;
 use uuid::Uuid;
 
-use crate::shared::auth::{self, VerifiedUser};
+use crate::shared::auth::VerifiedUser;
 use crate::shared::config;
 use crate::shared::error::{ApiError, ApiResult};
 use crate::state::ServerState;
@@ -32,8 +31,6 @@ const AAI_MIN_CHUNK_BYTES: usize = 1_600;
 pub struct StreamQuery {
     #[serde(default)]
     pub ticket: Option<String>,
-    #[serde(default)]
-    pub lang: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -81,19 +78,19 @@ pub async fn issue_ticket(
 pub async fn stream_ws(
     State(state): State<ServerState>,
     Query(query): Query<StreamQuery>,
-    headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> ApiResult<impl IntoResponse> {
-    let _user_id = if let Some(ticket) = query.ticket.as_deref().filter(|t| !t.trim().is_empty()) {
-        state
-            .transcribe_tickets
-            .remove(ticket)
-            .await
-            .ok_or_else(ApiError::unauthorized)?
-    } else {
-        auth::verify_headers(&state, &headers).await?.id
-    };
-    let _ = query.lang;
+    let ticket = query
+        .ticket
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .ok_or_else(ApiError::unauthorized)?;
+    state
+        .transcribe_tickets
+        .remove(ticket)
+        .await
+        .ok_or_else(ApiError::unauthorized)?;
 
     Ok(ws
         .max_message_size(512 * 1024)

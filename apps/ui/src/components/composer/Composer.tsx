@@ -31,7 +31,6 @@ export function Composer({ home }: { home: boolean }) {
   const selectedModel = useChatStore((s) => s.selectedModel);
   const newChat = useChatStore((s) => s.newChat);
   const usage = useChatStore((s) => s.sessionTokens);
-  const sendEnabled = true;
   const imagesSupported = selectedModel?.supportsImages ?? false;
   const [notice, setNotice] = useState<string | null>(null);
   const [hasContent, setHasContent] = useState(false);
@@ -134,7 +133,7 @@ export function Composer({ home }: { home: boolean }) {
   commandRef.current = runCommand;
 
   const doSend = useCallback(async () => {
-    if (!editor || !sendEnabled) return;
+    if (!editor) return;
     const text = extractPromptFromDoc(editor.state.doc).trim();
     if (!text && attachments.length === 0) return;
     const pending = attachments;
@@ -147,7 +146,7 @@ export function Composer({ home }: { home: boolean }) {
       editor.commands.setContent(saved);
       setAttachments(pending);
     }
-  }, [editor, sendEnabled, attachments, clearAttachments, suggestions, send, setAttachments]);
+  }, [editor, attachments, clearAttachments, suggestions, send, setAttachments]);
   sendRef.current = doSend;
 
   const canSend = hasContent || attachments.length > 0;
@@ -247,19 +246,17 @@ export function Composer({ home }: { home: boolean }) {
               <LuSquare />
             </IconButton>
           ) : (
-            sendEnabled && (
-              <IconButton
-                label="Send"
-                tip="Send (Enter)"
-                side="top"
-                variant="primary"
-                className="composer-send"
-                disabled={!canSend}
-                onClick={() => void doSend()}
-              >
-                <LuArrowUp />
-              </IconButton>
-            )
+            <IconButton
+              label="Send"
+              tip="Send (Enter)"
+              side="top"
+              variant="primary"
+              className="composer-send"
+              disabled={!canSend}
+              onClick={() => void doSend()}
+            >
+              <LuArrowUp />
+            </IconButton>
           )}
         </div>
       </div>

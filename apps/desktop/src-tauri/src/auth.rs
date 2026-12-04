@@ -62,7 +62,6 @@ pub fn user_display_from_profile(p: &UserProfile) -> UserDisplay {
 pub struct AuthSession {
     pub access_token: SecretString,
     pub refresh_token: Option<SecretString>,
-    pub user: Option<UserProfile>,
 }
 
 pub struct CompletedSignIn {
@@ -73,11 +72,11 @@ pub struct CompletedSignIn {
 pub fn start_pkce_signin() -> AppResult<(String, PkceChallenge)> {
     let pkce = generate_pkce().map_err(|e| AppError::other(e.to_string()))?;
     let url = build_signin_url(
-        config::WEB_BASE_URL,
-        "desktop",
-        config::AUTH_CALLBACK_URI,
-        &pkce.code_challenge,
-        &pkce.state,
+        config::WEB_BASE_URL.to_string(),
+        "desktop".to_string(),
+        config::AUTH_CALLBACK_URI.to_string(),
+        pkce.code_challenge.clone(),
+        pkce.state.clone(),
     )
     .map_err(|e| AppError::other(e.to_string()))?;
     Ok((url, pkce))
@@ -87,12 +86,12 @@ pub async fn get_user(id_token: &str) -> AppResult<UserProfile> {
     let http = orch_core::util::http_client();
     let user = fetch_gateway_user(&http, config::gcp_functions_url(), id_token)
         .await
-        .map_err(|err| match err.status {
+        .map_err(|err| match err.status() {
             Some(status) => AppError::Gateway {
                 status,
-                body: err.message,
+                body: err.message().to_string(),
             },
-            None => AppError::Network(err.message),
+            None => AppError::Network(err.message().to_string()),
         })?;
 
     Ok(UserProfile {
@@ -108,20 +107,20 @@ pub async fn refresh_session(refresh_token: &str) -> AppResult<AuthSession> {
     let res = refresh_gateway_token(&http, config::gcp_functions_url(), refresh_token)
         .await
         .map_err(|err| {
-            if err.status == Some(401)
-                || (err.status == Some(400)
+            if err.status() == Some(401)
+                || (err.status() == Some(400)
                     && ["INVALID_REFRESH_TOKEN", "TOKEN_EXPIRED", "USER_DISABLED", "USER_NOT_FOUND"]
                         .iter()
-                        .any(|code| err.message.contains(code)))
+                        .any(|code| err.message().contains(code)))
             {
                 return AppError::AuthExpired;
             }
-            match err.status {
+            match err.status() {
                 Some(status) => AppError::Gateway {
                     status,
-                    body: err.message,
+                    body: err.message().to_string(),
                 },
-                None => AppError::Network(err.message),
+                None => AppError::Network(err.message().to_string()),
             }
         })?;
 
@@ -132,7 +131,6 @@ pub async fn refresh_session(refresh_token: &str) -> AppResult<AuthSession> {
     Ok(AuthSession {
         access_token: SecretString::from(res.id_token),
         refresh_token: new_refresh,
-        user: None,
     })
 }
 
@@ -194,7 +192,7 @@ pub async fn clear_cached_user_async(data_dir: PathBuf) {
 }
 
 pub fn jwt_expiry(token: &str) -> Option<i64> {
-    jwt_expiry_secs(token)
+    jwt_expiry_secs(token.to_string())
 }
 
 pub fn jwt_user_id(token: &str) -> Option<String> {

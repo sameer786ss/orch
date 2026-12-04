@@ -140,12 +140,7 @@ pub async fn build_agent(inputs: AgentInputs<'_>) -> BuiltAgent {
             .tool(search)
             .tool(shell);
     }
-    if let Some(max_tokens) = crate::models::resolve_static_model(&inputs.model.id)
-        .map(|m| m.max_tokens)
-        .filter(|&n| n > 0)
-    {
-        builder = builder.max_tokens(max_tokens);
-    }
+    builder = builder.max_tokens(crate::models::DEFAULT_MAX_OUTPUT_TOKENS);
     BuiltAgent {
         agent: builder.build(),
         overhead_tokens,

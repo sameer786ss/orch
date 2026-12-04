@@ -12,9 +12,7 @@ pub const MAX_ROWS: u16 = 120;
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct VtSpan {
     pub text: String,
-    /// ARGB packed color (`0` = default terminal foreground).
     pub fg: u32,
-    /// ARGB packed color (`0` = default terminal background).
     pub bg: u32,
     pub bold: bool,
     pub italic: bool,
@@ -130,10 +128,6 @@ impl VtTerminal {
         let mut guard = self.parser.lock();
         guard.screen_mut().set_scrollback(offset as usize);
         guard.screen().scrollback() as u32
-    }
-
-    pub fn scrollback_offset(&self) -> u32 {
-        self.parser.lock().screen().scrollback() as u32
     }
 
     pub fn max_scrollback(&self) -> u32 {

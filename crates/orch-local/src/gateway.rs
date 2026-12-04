@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use orch_core::error::{AppError, AppResult};
 use orch_core::llm::{build_client_with_middleware, ChatClient};
 use orch_core::mcp::McpEndpoint;
-use orch_core::models::{resolve_static_model, ModelInfo};
+use orch_core::models::ModelInfo;
 use orch_core::traits::LlmProvider;
 use rig::operation::Completion;
 use rig::DynModel;
@@ -16,14 +16,6 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::RwLock;
 
 pub type TokenHandle = Arc<ArcSwapOption<SecretString>>;
-
-pub fn new_token_handle() -> TokenHandle {
-    Arc::new(ArcSwapOption::empty())
-}
-
-pub fn set_token(handle: &TokenHandle, token: Option<String>) {
-    handle.store(token.filter(|t| !t.is_empty()).map(|t| Arc::new(SecretString::from(t))));
-}
 
 pub fn require_token(handle: &TokenHandle) -> AppResult<String> {
     handle
@@ -95,14 +87,6 @@ impl GatewayLlmProvider {
         }
     }
 
-    pub fn gateway_url(&self) -> &str {
-        &self.gateway_url
-    }
-
-    pub fn token_handle(&self) -> &TokenHandle {
-        &self.token
-    }
-
     pub async fn resolve_model(&self, model_id: &str) -> AppResult<ModelInfo> {
         {
             let guard = self.models_cache.read().await;
@@ -138,9 +122,9 @@ impl GatewayLlmProvider {
             return Ok(model.clone());
         }
 
-        resolve_static_model(model_id)
-            .map(orch_core::models::StaticModelInfo::to_model_info)
-            .ok_or_else(|| AppError::bad_request(format!("Unsupported model: {model_id}")))
+        Err(AppError::bad_gateway(format!(
+            "Failed to fetch model catalog from gateway for '{model_id}'"
+        )))
     }
 }
 
