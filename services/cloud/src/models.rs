@@ -45,12 +45,12 @@ impl ServerModelInfo {
     }
 }
 
-pub static SERVER_MODELS: [ServerModelInfo; 5] = [
+pub static SERVER_MODELS: [ServerModelInfo; 6] = [
     ServerModelInfo {
         id: "deepseek-ai/deepseek-v4.1-flash-1017-maas",
         name: "DeepSeek V4.1 Flash",
         provider: ModelProvider::Vertex,
-        context_window: 200_000,
+        context_window: 1_048_576,
         supports_images: false,
         thinking_efforts: THINKING_EFFORTS,
         rates: ModelRates {
@@ -71,11 +71,11 @@ pub static SERVER_MODELS: [ServerModelInfo; 5] = [
         },
     },
     ServerModelInfo {
-        id: "moonshotai/kimi-k3.1-pro",
-        name: "Kimi K3.1 Pro",
+        id: "nvidia/nemotron-3.5-lightning-30b-a3b",
+        name: "Nemotron 3.5 Lightning",
         provider: ModelProvider::Nvidia,
         context_window: 1_048_576,
-        supports_images: true,
+        supports_images: false,
         thinking_efforts: THINKING_EFFORTS,
         rates: ModelRates {
             input_per_mtok: 5.0,
@@ -83,11 +83,23 @@ pub static SERVER_MODELS: [ServerModelInfo; 5] = [
         },
     },
     ServerModelInfo {
-        id: "minimaxai/minimax-m3.1-flash",
-        name: "MiniMax M3.1 Flash",
+        id: "nvidia/nemotron-3-ultra-550b-a55b",
+        name: "Nemotron 3 Ultra",
         provider: ModelProvider::Nvidia,
-        context_window: 262_144,
+        context_window: 1_048_576,
         supports_images: false,
+        thinking_efforts: THINKING_EFFORTS,
+        rates: ModelRates {
+            input_per_mtok: 5.0,
+            output_per_mtok: 15.0,
+        },
+    },
+    ServerModelInfo {
+        id: "moonshotai/kimi-k3.1-pro",
+        name: "Kimi K3.1 Pro",
+        provider: ModelProvider::Nvidia,
+        context_window: 1_048_576,
+        supports_images: true,
         thinking_efforts: THINKING_EFFORTS,
         rates: ModelRates {
             input_per_mtok: 5.0,
