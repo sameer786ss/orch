@@ -45,19 +45,19 @@ impl ServerModelInfo {
     }
 }
 
-pub static SERVER_MODELS: [ServerModelInfo; 6] = [
-    ServerModelInfo {
-        id: "deepseek-ai/deepseek-v4.1-flash-1017-maas",
-        name: "DeepSeek V4.1 Flash",
-        provider: ModelProvider::Vertex,
-        context_window: 1_048_576,
-        supports_images: false,
-        thinking_efforts: THINKING_EFFORTS,
-        rates: ModelRates {
-            input_per_mtok: 15.0,
-            output_per_mtok: 25.0,
-        },
-    },
+pub static SERVER_MODELS: [ServerModelInfo; 5] = [
+    // ServerModelInfo {
+    //     id: "deepseek-ai/deepseek-v4.1-flash-1017-maas",
+    //     name: "DeepSeek V4.1 Flash",
+    //     provider: ModelProvider::Vertex,
+    //     context_window: 1_048_576,
+    //     supports_images: false,
+    //     thinking_efforts: THINKING_EFFORTS,
+    //     rates: ModelRates {
+    //         input_per_mtok: 2.0,
+    //         output_per_mtok: 8.0,
+    //     },
+    // },
     ServerModelInfo {
         id: "nvidia/nemotron-3.5-super-vl-120b-a12b",
         name: "Nemotron 3.5 Super VL",
@@ -66,8 +66,8 @@ pub static SERVER_MODELS: [ServerModelInfo; 6] = [
         supports_images: true,
         thinking_efforts: THINKING_EFFORTS,
         rates: ModelRates {
-            input_per_mtok: 5.0,
-            output_per_mtok: 15.0,
+            input_per_mtok: 2.0,
+            output_per_mtok: 8.0,
         },
     },
     ServerModelInfo {
@@ -78,8 +78,8 @@ pub static SERVER_MODELS: [ServerModelInfo; 6] = [
         supports_images: false,
         thinking_efforts: THINKING_EFFORTS,
         rates: ModelRates {
-            input_per_mtok: 5.0,
-            output_per_mtok: 15.0,
+            input_per_mtok: 2.0,
+            output_per_mtok: 8.0,
         },
     },
     ServerModelInfo {
@@ -90,8 +90,8 @@ pub static SERVER_MODELS: [ServerModelInfo; 6] = [
         supports_images: false,
         thinking_efforts: THINKING_EFFORTS,
         rates: ModelRates {
-            input_per_mtok: 5.0,
-            output_per_mtok: 15.0,
+            input_per_mtok: 2.0,
+            output_per_mtok: 8.0,
         },
     },
     ServerModelInfo {
@@ -102,8 +102,8 @@ pub static SERVER_MODELS: [ServerModelInfo; 6] = [
         supports_images: true,
         thinking_efforts: THINKING_EFFORTS,
         rates: ModelRates {
-            input_per_mtok: 5.0,
-            output_per_mtok: 15.0,
+            input_per_mtok: 2.0,
+            output_per_mtok: 8.0,
         },
     },
     ServerModelInfo {
@@ -114,8 +114,8 @@ pub static SERVER_MODELS: [ServerModelInfo; 6] = [
         supports_images: true,
         thinking_efforts: THINKING_EFFORTS,
         rates: ModelRates {
-            input_per_mtok: 5.0,
-            output_per_mtok: 15.0,
+            input_per_mtok: 2.0,
+            output_per_mtok: 8.0,
         },
     },
 ];
