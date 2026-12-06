@@ -7407,6 +7407,7 @@ dependencies = [
  "futures",
  "http 1.6.0",
  "keyring",
+ "mimalloc",
  "mime_guess",
  "notify",
  "notify-debouncer-mini",
