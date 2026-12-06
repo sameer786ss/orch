@@ -4,40 +4,28 @@ fn main() {
     use tracing_subscriber::prelude::*;
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
-    let dsn = orch_lib::config::sentry_dsn();
-    let _guard = if !dsn.is_empty() {
-        Some(sentry::init((
-            dsn,
-            sentry::ClientOptions {
-                release: sentry::release_name!(),
-                environment: Some(if cfg!(debug_assertions) {
-                    std::borrow::Cow::Borrowed("development")
-                } else {
-                    std::borrow::Cow::Borrowed("production")
-                }),
-                auto_session_tracking: true,
-                attach_stacktrace: true,
-                send_default_pii: false,
-                traces_sample_rate: 0.2,
-                in_app_include: vec!["orch", "orch_lib", "orch_core", "orch_local"],
-                ..Default::default()
-            },
-        )))
-    } else {
-        None
-    };
+    let _guard = sentry::init((
+        orch_lib::config::sentry_dsn(),
+        sentry::ClientOptions {
+            release: sentry::release_name!(),
+            environment: Some(if cfg!(debug_assertions) {
+                std::borrow::Cow::Borrowed("development")
+            } else {
+                std::borrow::Cow::Borrowed("production")
+            }),
+            auto_session_tracking: true,
+            attach_stacktrace: true,
+            send_default_pii: false,
+            traces_sample_rate: 0.2,
+            in_app_include: vec!["orch", "orch_lib", "orch_core", "orch_local", "orch_client_core"],
+            ..Default::default()
+        },
+    ));
 
-    let fmt_layer = tracing_subscriber::fmt::layer().with_ansi(cfg!(debug_assertions));
-    if _guard.is_some() {
-        tracing_subscriber::registry()
-            .with(fmt_layer)
-            .with(sentry_tracing::layer())
-            .init();
-    } else {
-        tracing_subscriber::registry()
-            .with(fmt_layer)
-            .init();
-    }
+    tracing_subscriber::registry()
+        .with(tracing_subscriber::fmt::layer().with_ansi(cfg!(debug_assertions)))
+        .with(sentry_tracing::layer())
+        .init();
 
     orch_lib::run();
 }

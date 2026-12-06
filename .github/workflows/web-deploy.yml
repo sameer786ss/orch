@@ -62,6 +62,7 @@ jobs:
           NODE_OPTIONS: "--max-old-space-size=8192"
           GCP_FUNCTIONS_URL: ${{ secrets.GCP_FUNCTIONS_URL }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+          SENTRY_DSN_UI: ${{ secrets.SENTRY_DSN_UI }}
         run: |
           set -euo pipefail
           mkdir -p apps/ui/dist

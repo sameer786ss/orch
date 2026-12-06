@@ -51,6 +51,8 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build orch-cloud-harness
+        env:
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
         run: cargo build --release --package orch-cloud-harness --bin orch-cloud-harness --target x86_64-unknown-linux-musl
 
       - name: Deploy to VM via single compressed SSH pipe

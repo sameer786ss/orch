@@ -7499,6 +7499,8 @@ dependencies = [
  "rig-tools",
  "ring",
  "rustls 0.23.48",
+ "sentry",
+ "sentry-tracing",
  "serde",
  "serde_json",
  "sha2 0.10.9",

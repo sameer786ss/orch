@@ -1,4 +1,3 @@
-import * as Sentry from "@sentry/react";
 import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Menu, PredefinedMenuItem } from "@tauri-apps/api/menu";
@@ -17,7 +16,7 @@ import {
   saveStoredAuth,
 } from "./authStore";
 import { commands } from "./bindings";
-import { GCP_FUNCTIONS_URL, IS_WEB, SENTRY_DSN, WEB_SIGNIN_BASE_URL } from "./env";
+import { GCP_FUNCTIONS_URL, IS_WEB, WEB_SIGNIN_BASE_URL } from "./env";
 import { startPcm16Capture, type PcmCaptureHandle } from "./pcmAudioWorklet";
 import { cloudApi, registerWebTokenGetter, type OrchTarget } from "./transport";
 import { getBasename, IS_MAC } from "./utils";
@@ -478,9 +477,6 @@ export const native = {
   initApp(): boolean {
     if (IS_WEB) {
       if (consumeOAuthReturn()) return false;
-      if (SENTRY_DSN) {
-        Sentry.init({ dsn: SENTRY_DSN, environment: import.meta.env.MODE });
-      }
       if (typeof BroadcastChannel !== "undefined") {
         const bc = new BroadcastChannel(OAUTH_CHANNEL);
         bc.onmessage = (ev) => {
@@ -512,16 +508,6 @@ export const native = {
       return true;
     }
 
-    if (import.meta.env.PROD) {
-      window.addEventListener("error", (ev) => {
-        const err = ev.error instanceof Error ? ev.error : null;
-        void commands.reportError(err?.stack || ev.message || "Unknown error", err?.name || "WindowError").catch(() => {});
-      });
-      window.addEventListener("unhandledrejection", (ev) => {
-        const err = ev.reason instanceof Error ? ev.reason : null;
-        void commands.reportError(err?.stack || err?.message || String(ev.reason), err?.name || "UnhandledRejection").catch(() => {});
-      });
-    }
     initDesktopContextMenus();
     return true;
   },
@@ -892,14 +878,6 @@ export const native = {
   async openExternal(url: string): Promise<void> {
     if (IS_WEB) window.open(url, "_blank", "noopener,noreferrer");
     else await openUrl(url);
-  },
-
-  async reportError(message: string, kind?: string): Promise<void> {
-    if (IS_WEB) {
-      if (SENTRY_DSN) Sentry.captureMessage(kind ? `[${kind}] ${message}` : message, "error");
-    } else {
-      await commands.reportError(message, kind ?? null);
-    }
   },
 
   getUserPref(key: string, scoped = false): string | null {

@@ -1,5 +1,4 @@
-const REQUIRED_HTTPS: &[&str] = &["GCP_FUNCTIONS_URL"];
-const OPTIONAL_VARS: &[&str] = &["SENTRY_DSN"];
+const REQUIRED_HTTPS: &[&str] = &["GCP_FUNCTIONS_URL", "SENTRY_DSN"];
 
 fn main() {
     load_dotenv_for_compile();
@@ -29,13 +28,6 @@ fn load_dotenv_for_compile() {
         if !value.starts_with("https://") {
             panic!("{key} must be an https:// URL, got: {value}");
         }
-        println!("cargo:rustc-env={key}={value}");
-        println!("cargo:rerun-if-env-changed={key}");
-    }
-
-    for key in OPTIONAL_VARS {
-        let value = std::env::var(key).unwrap_or_default();
-        let value = value.trim().to_string();
         println!("cargo:rustc-env={key}={value}");
         println!("cargo:rerun-if-env-changed={key}");
     }

@@ -99,11 +99,42 @@ async fn shutdown_signal(state: ServerState) {
     }
 }
 
-#[tokio::main]
-async fn main() {
-    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-    tracing_subscriber::fmt().with_ansi(false).init();
+fn main() {
+    use tracing_subscriber::prelude::*;
 
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+
+    let _guard = sentry::init((
+        env!("SENTRY_DSN"),
+        sentry::ClientOptions {
+            release: sentry::release_name!(),
+            environment: Some(if cfg!(debug_assertions) {
+                std::borrow::Cow::Borrowed("development")
+            } else {
+                std::borrow::Cow::Borrowed("production")
+            }),
+            auto_session_tracking: true,
+            attach_stacktrace: true,
+            send_default_pii: false,
+            traces_sample_rate: 0.2,
+            in_app_include: vec!["orch_cloud_harness", "orch_cloud_lib", "orch_core"],
+            ..Default::default()
+        },
+    ));
+
+    tracing_subscriber::registry()
+        .with(tracing_subscriber::fmt::layer().with_ansi(false))
+        .with(sentry_tracing::layer())
+        .init();
+
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("failed to build Tokio runtime")
+        .block_on(run_server());
+}
+
+async fn run_server() {
     let config = Config::from_env();
     let port = config.port;
     let state = ServerState::new(config).await;

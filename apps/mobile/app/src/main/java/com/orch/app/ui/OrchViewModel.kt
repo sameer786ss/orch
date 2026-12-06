@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.orch.app.data.ApiError
 import com.orch.app.data.ArtifactLoader
 import com.orch.app.data.AuthManager
 import com.orch.app.data.CoreBridge
@@ -13,6 +14,8 @@ import com.orch.app.data.OrchPreferences
 import com.orch.app.data.runCatchingSuspend
 import com.orch.app.data.toApiError
 import com.orch.app.terminal.TerminalUi
+import io.sentry.Sentry
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,6 +29,7 @@ import com.orch.app.protocol.BudgetDto
 import com.orch.app.protocol.DictationEvent
 import com.orch.app.protocol.UserEvent
 import java.io.File
+import java.net.UnknownHostException
 
 class OrchViewModel(
     application: Application,
@@ -113,7 +117,14 @@ class OrchViewModel(
         _notices.tryEmit(message)
     }
 
+    private fun captureUnexpected(error: Throwable) {
+        if (error !is CancellationException && error !is UnknownHostException && error !is ApiError) {
+            Sentry.captureException(error)
+        }
+    }
+
     private fun report(error: Throwable) {
+        captureUnexpected(error)
         notice(error.toApiError().message)
     }
 
@@ -121,7 +132,9 @@ class OrchViewModel(
         viewModelScope.launch {
             val savedModelIdDeferred = async { preferences.modelId.first().takeIf { it.isNotBlank() } }
             val savedEffortDeferred = async { preferences.thinkingEffort.first() }
-            val boot = runCatchingSuspend { core.bootstrap() }.getOrNull() ?: return@launch
+            val boot = runCatchingSuspend { core.bootstrap() }
+                .onFailure(::captureUnexpected)
+                .getOrNull() ?: return@launch
 
             chatController.setLimits(boot.limits)
             _budget.value = boot.budget

@@ -8,6 +8,13 @@ use prost::Message;
 fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=proto/filesystem/filesystem.proto");
     println!("cargo:rerun-if-changed=proto/process/process.proto");
+    println!("cargo:rerun-if-env-changed=SENTRY_DSN");
+    let sentry_dsn = env::var("SENTRY_DSN")
+        .map(|v| v.trim().to_string())
+        .ok()
+        .filter(|v| !v.is_empty())
+        .expect("SENTRY_DSN must be set");
+    println!("cargo:rustc-env=SENTRY_DSN={sentry_dsn}");
 
     let protos = [
         "proto/filesystem/filesystem.proto",

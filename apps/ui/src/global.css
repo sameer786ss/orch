@@ -462,7 +462,7 @@ button.disclosure:hover { color: var(--fg-2); }
 .prose .media span { padding: 0 6px var(--s1); color: var(--fg-2); font-size: var(--fs-sm); }
 
 .code, .prose [data-streamdown="code-block"] { position: relative; width: 100%; max-width: 100%; margin: 10px 0; overflow: hidden; border-radius: var(--r-md); background: var(--bg); border: 1px solid var(--line-2); content-visibility: visible !important; }
-.code-head, .prose [data-streamdown="code-block-header"] { display: flex; align-items: center; justify-content: space-between; min-height: var(--h-lg); padding: 0 72px 0 var(--s3); background: var(--surface); border-bottom: 1px solid var(--line); color: var(--fg-3); font-family: var(--mono); font-size: var(--fs-sm); line-height: 1; }
+.code-head, .prose [data-streamdown="code-block-header"] { display: flex; align-items: center; justify-content: space-between; min-height: var(--h-lg); padding: 0 40px 0 var(--s3); background: var(--surface); border-bottom: 1px solid var(--line); color: var(--fg-3); font-family: var(--mono); font-size: var(--fs-sm); line-height: 1; }
 .prose [data-streamdown="code-block-header"] > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .prose [data-streamdown="code-block"] > :has([data-streamdown="code-block-actions"]) { position: absolute; top: 0; right: var(--s1); z-index: 1; display: flex; align-items: center; height: var(--h-lg); }
 .prose [data-streamdown="code-block-actions"] { display: inline-flex; align-items: center; gap: 2px; padding: 0; border: none; background: transparent; }

@@ -4,6 +4,7 @@ import { useArtifactsStore } from "./artifacts";
 import { useConnectorsStore } from "./connectors";
 import { IS_WEB } from "./env";
 import { native, type UserDisplay } from "./native";
+import { setSentryUser } from "./sentry";
 import { useChatStore } from "./store";
 import { cloudApi, errorMessage } from "./transport";
 import { useWorkspaceStore } from "./workspaces";
@@ -35,6 +36,7 @@ function clearWorkspaceState() {
 }
 
 function applySignedOut(s: AuthState, error: string | null) {
+  setSentryUser(null);
   s.status = "signedOut";
   s.user = null;
   s.signingIn = false;
@@ -82,6 +84,7 @@ export const useAuthStore = create(
               cancelTimeout();
               if (payload.user) {
                 clearWorkspaceState();
+                setSentryUser(payload.user.id);
                 set((s) => {
                   s.status = "signedIn";
                   s.user = payload.user;
@@ -127,6 +130,7 @@ export const useAuthStore = create(
           }
 
           if (user) {
+            setSentryUser(user.id);
             set((s) => {
               s.status = "signedIn";
               s.user = user;

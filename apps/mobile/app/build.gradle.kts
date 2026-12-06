@@ -26,7 +26,8 @@ android {
     buildConfigField("String", "ORCH_UPDATE_REPO", "\"sameer786ss/orch\"")
     buildConfigField("String", "ORCH_TERMS_URL", "\"https://orch.live/terms\"")
     buildConfigField("String", "ORCH_PRIVACY_URL", "\"https://orch.live/privacy\"")
-    val sentryDsn = providers.environmentVariable("SENTRY_DSN_MOB").orNull?.trim().orEmpty()
+    val sentryDsn = providers.environmentVariable("SENTRY_DSN_MOB").orNull?.trim()?.takeIf { it.isNotEmpty() }
+      ?: error("SENTRY_DSN_MOB is not set")
     buildConfigField("String", "SENTRY_DSN", "\"${sentryDsn.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
 
     ndk {

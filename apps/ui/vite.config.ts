@@ -7,7 +7,7 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [react()],
-    envPrefix: ["VITE_", "GCP_FUNCTIONS_URL", "SENTRY_DSN"],
+    envPrefix: ["VITE_", "GCP_FUNCTIONS_URL", "SENTRY_DSN_UI"],
     define: {
       __ORCH_IS_WEB__: JSON.stringify(isWeb),
     },

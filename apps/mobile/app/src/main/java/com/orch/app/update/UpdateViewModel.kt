@@ -89,7 +89,10 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
         state.value = UpdateState.Installing(ready.info, ready.file)
         viewModelScope.launch {
             runCatchingSuspend { withContext(Dispatchers.IO) { updater.install(ready.file) } }
-                .onFailure { state.value = UpdateState.Failed(ready.info, it.message ?: "The update could not be started.") }
+                .onFailure {
+                    Sentry.captureException(it)
+                    state.value = UpdateState.Failed(ready.info, it.message ?: "The update could not be started.")
+                }
         }
     }
 

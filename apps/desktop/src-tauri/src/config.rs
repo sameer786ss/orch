@@ -28,7 +28,5 @@ pub fn gcp_functions_url() -> &'static str {
 }
 
 pub fn sentry_dsn() -> &'static str {
-    static DSN: LazyLock<String> =
-        LazyLock::new(|| resolve_env("SENTRY_DSN", option_env!("SENTRY_DSN"), false));
-    DSN.as_str()
+    env!("SENTRY_DSN")
 }

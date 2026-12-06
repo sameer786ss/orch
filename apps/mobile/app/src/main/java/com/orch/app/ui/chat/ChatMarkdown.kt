@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -60,6 +61,7 @@ import com.mikepenz.markdown.compose.elements.MarkdownCodeFence
 import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.m3.markdownColor
 import com.mikepenz.markdown.m3.markdownTypography
+import com.mikepenz.markdown.model.markdownPadding
 import com.mikepenz.markdown.model.rememberMarkdownState
 import com.mikepenz.markdown.model.rememberStreamingMarkdownState
 import com.orch.app.ui.components.highlightCodeBlock
@@ -168,7 +170,18 @@ fun ChatMarkdown(
         textLink = linkStyles,
         table = styles.table
     )
-    val components = remember {
+    val padding = markdownPadding(
+        block = if (compact) 6.dp else 10.dp,
+        list = if (compact) 4.dp else 6.dp,
+        listItemTop = if (compact) 2.dp else 3.dp,
+        listItemBottom = if (compact) 2.dp else 3.dp,
+        listIndent = 14.dp,
+        blockQuote = PaddingValues(vertical = if (compact) 4.dp else 6.dp),
+        blockQuoteText = PaddingValues(vertical = 2.dp),
+        blockQuoteBar = PaddingValues.Absolute(left = 4.dp, top = 2.dp, right = 10.dp, bottom = 2.dp)
+    )
+    val components = remember(compact) {
+        val blockVerticalGap = if (compact) 4.dp else 6.dp
         markdownComponents(
             codeFence = { model ->
                 MarkdownCodeFence(
@@ -176,7 +189,12 @@ fun ChatMarkdown(
                     node = model.node,
                     style = model.typography.code
                 ) { code, language, style ->
-                    ChatCodeBlockCard(code = code, language = language, style = style)
+                    ChatCodeBlockCard(
+                        code = code,
+                        language = language,
+                        style = style,
+                        verticalPadding = blockVerticalGap
+                    )
                 }
             },
             codeBlock = { model ->
@@ -185,14 +203,20 @@ fun ChatMarkdown(
                     node = model.node,
                     style = model.typography.code
                 ) { code, language, style ->
-                    ChatCodeBlockCard(code = code, language = language, style = style)
+                    ChatCodeBlockCard(
+                        code = code,
+                        language = language,
+                        style = style,
+                        verticalPadding = blockVerticalGap
+                    )
                 }
             },
             table = { model ->
                 ChatMarkdownTable(
                     content = model.content,
                     node = model.node,
-                    style = model.typography.table
+                    style = model.typography.table,
+                    verticalPadding = blockVerticalGap
                 )
             }
         )
@@ -220,6 +244,7 @@ fun ChatMarkdown(
             streamingMarkdownState = streamingState,
             colors = colors,
             typography = typography,
+            padding = padding,
             components = components,
             modifier = modifier.fillMaxWidth()
         )
@@ -229,6 +254,7 @@ fun ChatMarkdown(
             markdownState = state,
             colors = colors,
             typography = typography,
+            padding = padding,
             components = components,
             modifier = modifier.fillMaxWidth()
         )
@@ -239,7 +265,8 @@ fun ChatMarkdown(
 private fun ChatCodeBlockCard(
     code: String,
     language: String?,
-    style: TextStyle
+    style: TextStyle,
+    verticalPadding: Dp = 6.dp
 ) {
     val trimmedCode = remember(code) { code.trimEnd('\n', '\r') }
     val highlighted = remember(trimmedCode, language) {
@@ -262,7 +289,7 @@ private fun ChatCodeBlockCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp)
+            .padding(vertical = verticalPadding)
             .clip(MaterialTheme.shapes.medium)
             .border(1.dp, MaterialTheme.colorScheme.outline, MaterialTheme.shapes.medium)
             .background(MaterialTheme.colorScheme.surfaceVariant)
@@ -379,7 +406,8 @@ private fun trimAnnotatedString(source: AnnotatedString): AnnotatedString {
 private fun ChatMarkdownTable(
     content: String,
     node: ASTNode,
-    style: TextStyle
+    style: TextStyle,
+    verticalPadding: Dp = 6.dp
 ) {
     val parsed = remember(content, node) { parseTableNode(content, node) }
     if (parsed.columnCount == 0) return
@@ -406,7 +434,7 @@ private fun ChatMarkdownTable(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp)
+            .padding(vertical = verticalPadding)
     ) {
         val verticalDividersWidth = 1.dp * (parsed.columnCount - 1).coerceAtLeast(0)
         val availableWidth = (maxWidth - 2.dp - verticalDividersWidth).coerceAtLeast(0.dp)

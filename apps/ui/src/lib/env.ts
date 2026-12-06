@@ -6,4 +6,4 @@ export const GCP_FUNCTIONS_URL = (import.meta.env.GCP_FUNCTIONS_URL || "")
 
 export const WEB_SIGNIN_BASE_URL = "https://orch.live";
 
-export const SENTRY_DSN = (import.meta.env.SENTRY_DSN || "").trim();
+export const SENTRY_DSN_UI = import.meta.env.SENTRY_DSN_UI.trim();

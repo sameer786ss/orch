@@ -1,4 +1,4 @@
-import { useEffect, type ErrorInfo, type ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { ErrorBoundary, type FallbackProps } from "react-error-boundary";
 import { useAuthStore } from "./lib/auth";
 import { IS_WEB } from "./lib/env";
@@ -104,16 +104,9 @@ function Root() {
   );
 }
 
-function onBoundaryError(error: unknown, info: ErrorInfo) {
-  if (!import.meta.env.PROD) return;
-  const err = error instanceof Error ? error : new Error(String(error));
-  const detail = [err.stack || err.message, info.componentStack].filter(Boolean).join("\n");
-  void native.reportError(detail, err.name).catch(() => {});
-}
-
 export default function App() {
   return (
-    <ErrorBoundary FallbackComponent={Fatal} onError={onBoundaryError}>
+    <ErrorBoundary FallbackComponent={Fatal}>
       <TooltipProvider delayDuration={400} skipDelayDuration={150} disableHoverableContent>
         <Root />
       </TooltipProvider>

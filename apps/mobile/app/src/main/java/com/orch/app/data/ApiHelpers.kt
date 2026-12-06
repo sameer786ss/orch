@@ -7,6 +7,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import io.sentry.okhttp.SentryOkHttpEventListener
+import io.sentry.okhttp.SentryOkHttpInterceptor
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.ConnectionPool
@@ -53,6 +55,8 @@ object OrchHttp {
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)
+        .eventListener(SentryOkHttpEventListener())
+        .addInterceptor(SentryOkHttpInterceptor(captureFailedRequests = true))
         .build()
 
     val streamingClient: OkHttpClient = client.newBuilder()
