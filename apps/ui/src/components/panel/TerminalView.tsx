@@ -46,7 +46,7 @@ export function TerminalView({ id }: { id: string }) {
     let pendingResize: { cols: number; rows: number } | null = null;
 
     const term = new Terminal({
-      fontSize: 13,
+      fontSize: 14,
       fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--mono").trim(),
       lineHeight: 1.35,
       cursorBlink: false,

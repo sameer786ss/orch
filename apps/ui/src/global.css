@@ -49,35 +49,32 @@
   --font: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "Adwaita Sans", "Inter", "Cantarell", system-ui, sans-serif;
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, "Cascadia Code", "Adwaita Mono", "JetBrains Mono", Consolas, monospace;
 
-  /* Base relative type ramp (default: macOS HIG 13pt / 0.8125rem base) */
-  --fs-xs: 0.6875rem;   /* 11px */
-  --fs-sm: 0.75rem;     /* 12px */
-  --fs-md: 0.8125rem;   /* 13px */
-  --fs-lg: 0.875rem;    /* 14px */
-  --fs-xl: 1.125rem;    /* 18px */
-  --fs-2xl: 1.375rem;   /* 22px */
-  --lh: 1.125rem;       /* 18px */
+  --fs-xs: 0.75rem;
+  --fs-sm: 0.8125rem;
+  --fs-md: 0.875rem;
+  --fs-lg: 0.9375rem;
+  --fs-xl: 1.25rem;
+  --fs-2xl: 1.5rem;
+  --lh: 1.25rem;
   --lh-read: 1.6;
-  --lh-code: 1.25rem;   /* 20px */
+  --lh-code: 1.375rem;
 
-  /* Base spacing grid (4px / 8px) */
   --s1: 4px;
   --s2: 8px;
   --s3: 12px;
   --s4: 16px;
   --s5: 24px;
 
-  /* Base control & bar heights (macOS regular 28px) */
   --h-xs: 24px;
-  --h-sm: 24px;
-  --h-md: 28px;
-  --h-lg: 32px;
+  --h-sm: 28px;
+  --h-md: 32px;
+  --h-lg: 36px;
   --h-xl: 40px;
-  --bar-h: 36px;
+  --bar-h: 38px;
   --titlebar-h: 36px;
-  --row-h: 28px;
+  --row-h: 32px;
   --indent: 14px;
-  --side-w: 248px;
+  --side-w: 256px;
 
   --icon-xs: 12px;
   --icon-sm: 14px;
@@ -93,7 +90,7 @@
   --r-xl: 14px;
   --r-full: 999px;
 
-  --chat-w: 660px;
+  --chat-w: 680px;
   --chat-pad: 16px;
   --page-w: 960px;
   --chat-tail: 120px;
@@ -102,68 +99,17 @@
   --overlay-2: #1c1c1c;
   --shadow-pop: 0 2px 6px rgba(0, 0, 0, 0.4), 0 10px 28px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.04);
   --shadow-menu: 0 6px 16px rgba(0, 0, 0, 0.4);
-  --menu-min-w: 184px;
+  --menu-min-w: 192px;
   --menu-max-w: 320px;
   --menu-max-h: 360px;
 }
 
-/* Microsoft Fluent 2 (Windows 11) HIG Token Overrides */
-:root[data-platform="windows"] {
-  --fs-xs: 0.75rem;     /* 12px Caption */
-  --fs-sm: 0.8125rem;   /* 13px */
-  --fs-md: 0.875rem;    /* 14px Body */
-  --fs-lg: 0.9375rem;   /* 15px */
-  --fs-xl: 1.25rem;     /* 20px Subtitle */
-  --fs-2xl: 1.5rem;     /* 24px Title */
-  --lh: 1.25rem;        /* 20px Fluent Body line-height */
-  --h-xs: 24px;
-  --h-sm: 28px;
-  --h-md: 32px;         /* Fluent 2 Standard Control Height */
-  --h-lg: 36px;
-  --h-xl: 40px;
-  --row-h: 32px;
-  --bar-h: 38px;
-  --titlebar-h: 36px;
-  --side-w: 256px;
-}
-
-/* GNOME Libadwaita HIG (Linux) Token Overrides */
-:root[data-platform="linux"] {
-  --fs-xs: 0.75rem;     /* 12px Caption */
-  --fs-sm: 0.8125rem;   /* 13px */
-  --fs-md: 0.9375rem;   /* 15px (11pt Adwaita Sans Body) */
-  --fs-lg: 1rem;        /* 16px */
-  --fs-xl: 1.25rem;     /* 20px Title 3 */
-  --fs-2xl: 1.5rem;     /* 24px Title 2 */
-  --lh: 1.375rem;       /* 22px */
-  /* GNOME 6px base spacing grid */
-  --s1: 6px;
-  --s2: 12px;
-  --s3: 12px;
-  --s4: 18px;
-  --s5: 24px;
-  --h-xs: 26px;
-  --h-sm: 30px;
-  --h-md: 34px;         /* Libadwaita Standard Button Height */
-  --h-lg: 38px;
-  --h-xl: 44px;
-  --row-h: 36px;
-  --bar-h: 46px;        /* GNOME Header Bar Height */
-  --titlebar-h: 46px;
-  --side-w: 264px;
-  --r-sm: 6px;
-  --r-md: 9px;
-  --r-lg: 12px;
-  --r-xl: 15px;
-}
-
-/* Coarse Pointer / Touch HIG Adaptation (44px+ hit targets, 16px inputs) */
 @media (pointer: coarse) {
   :root {
     --fs-xs: 0.75rem;
     --fs-sm: 0.8125rem;
     --fs-md: 0.9375rem;
-    --fs-lg: 1rem;      /* 16px prevents mobile browser zoom on input focus */
+    --fs-lg: 1rem;
     --lh: 1.375rem;
     --h-xs: 32px;
     --h-sm: 36px;
