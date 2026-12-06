@@ -1,5 +1,5 @@
 import type { ComponentProps, ReactNode } from "react";
-import * as Primitive from "@radix-ui/react-dropdown-menu";
+import { DropdownMenu as Primitive } from "radix-ui";
 import { OverlayPresence } from "./overlay";
 
 export function Menu(props: ComponentProps<typeof Primitive.Root>) {

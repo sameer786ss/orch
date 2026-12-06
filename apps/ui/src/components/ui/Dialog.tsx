@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import * as DialogPrimitive from "@radix-ui/react-dialog";
+import { AlertDialog as AlertDialogPrimitive, Dialog as DialogPrimitive } from "radix-ui";
 import { LuX } from "react-icons/lu";
 import { Button, IconButton } from "./Button";
 import { OverlayPresence } from "./overlay";
@@ -86,26 +86,50 @@ export function ConfirmDialog({
   onConfirm,
 }: ConfirmDialogProps) {
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => !pending && onOpenChange(next)}
-      title={title}
-      size="sm"
-      showClose={!pending}
-      preventDismiss={pending}
-    >
-      <div className="dialog-body">
-        <p className="dialog-copy">{description}</p>
-      </div>
-      <div className="dialog-foot">
-        <Button variant="subtle" disabled={pending} onClick={() => onOpenChange(false)}>
-          {cancelLabel}
-        </Button>
-        <Button variant={variant} disabled={pending} onClick={() => void onConfirm()}>
-          {pending && <span className="spinner" />}
-          <span>{confirmLabel}</span>
-        </Button>
-      </div>
-    </Dialog>
+    <AlertDialogPrimitive.Root open={open} onOpenChange={(next) => !pending && onOpenChange(next)}>
+      <AlertDialogPrimitive.Portal>
+        <AlertDialogPrimitive.Overlay className="scrim" />
+        <AlertDialogPrimitive.Content
+          className="dialog"
+          data-size="sm"
+          onEscapeKeyDown={pending ? (e) => e.preventDefault() : undefined}
+        >
+          <OverlayPresence />
+          <div className="dialog-head">
+            <AlertDialogPrimitive.Title>{title}</AlertDialogPrimitive.Title>
+            {!pending && (
+              <AlertDialogPrimitive.Cancel asChild>
+                <IconButton label="Close" size="sm">
+                  <LuX />
+                </IconButton>
+              </AlertDialogPrimitive.Cancel>
+            )}
+          </div>
+          <div className="dialog-body">
+            <AlertDialogPrimitive.Description className="dialog-copy">{description}</AlertDialogPrimitive.Description>
+          </div>
+          <div className="dialog-foot">
+            <AlertDialogPrimitive.Cancel asChild>
+              <Button variant="subtle" disabled={pending}>
+                {cancelLabel}
+              </Button>
+            </AlertDialogPrimitive.Cancel>
+            <AlertDialogPrimitive.Action asChild>
+              <Button
+                variant={variant}
+                disabled={pending}
+                onClick={(e) => {
+                  e.preventDefault();
+                  void onConfirm();
+                }}
+              >
+                {pending && <span className="spinner" />}
+                <span>{confirmLabel}</span>
+              </Button>
+            </AlertDialogPrimitive.Action>
+          </div>
+        </AlertDialogPrimitive.Content>
+      </AlertDialogPrimitive.Portal>
+    </AlertDialogPrimitive.Root>
   );
 }

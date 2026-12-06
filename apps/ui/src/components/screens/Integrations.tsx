@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Tabs as TabsPrimitive } from "radix-ui";
 import { LuX } from "react-icons/lu";
 import { useConnectorsStore, type ConnectorDto } from "../../lib/connectors";
 import { errorMessage } from "../../lib/transport";
@@ -154,11 +155,10 @@ export function Integrations() {
   }
 
   return (
-    <>
+    <TabsPrimitive.Root value={filter} onValueChange={setFilter} className="view">
       <div className="toolbar integrations-bar">
-        <div
+        <TabsPrimitive.List
           className="tabs"
-          role="tablist"
           aria-label="Filter integrations"
           onWheel={(e) => {
             if (e.deltaY !== 0 && e.deltaX === 0) {
@@ -167,22 +167,19 @@ export function Integrations() {
           }}
         >
           {filters.map((f) => (
-            <button
+            <TabsPrimitive.Trigger
               key={f.id}
-              type="button"
+              value={f.id}
               className="tab"
-              role="tab"
-              aria-selected={filter === f.id}
-              onClick={(e) => {
-                setFilter(f.id);
+              onFocus={(e) => {
                 e.currentTarget.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
               }}
             >
               {f.label}
               <span className="badge">{f.count}</span>
-            </button>
+            </TabsPrimitive.Trigger>
           ))}
-        </div>
+        </TabsPrimitive.List>
       </div>
       <div className="list" data-grid="">
         {error && (
@@ -205,6 +202,6 @@ export function Integrations() {
       <div className="foot integrations-foot">
         Connected accounts are available automatically in every conversation.
       </div>
-    </>
+    </TabsPrimitive.Root>
   );
 }

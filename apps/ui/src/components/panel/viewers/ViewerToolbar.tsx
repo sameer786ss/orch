@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { Toolbar as ToolbarPrimitive } from "radix-ui";
 import { LuChevronLeft, LuChevronRight, LuMinus, LuPlus, LuTriangleAlert } from "react-icons/lu";
 import { IconButton } from "../../ui/Button";
 import { Crumbs } from "../Crumbs";
@@ -23,7 +24,7 @@ export function useArrowKeys(enabled: boolean, prev: () => void, next: () => voi
     if (!enabled) return;
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      if (!target || target.closest("input, textarea, [contenteditable]")) return;
+      if (!target || target.closest("input, textarea, [contenteditable], [role='toolbar']")) return;
       if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
         e.preventDefault();
         prev();
@@ -40,15 +41,19 @@ export function useArrowKeys(enabled: boolean, prev: () => void, next: () => voi
 function ZoomControls({ zoom, zoomIn, zoomOut, reset, canZoomIn, canZoomOut }: Zoom) {
   return (
     <div className="toolbar-group" role="group" aria-label="Zoom">
-      <IconButton label="Zoom out" size="sm" disabled={!canZoomOut} onClick={zoomOut}>
-        <LuMinus />
-      </IconButton>
-      <button type="button" className="toolbar-value" title="Reset zoom" onClick={reset}>
+      <ToolbarPrimitive.Button asChild>
+        <IconButton label="Zoom out" size="sm" disabled={!canZoomOut} onClick={zoomOut}>
+          <LuMinus />
+        </IconButton>
+      </ToolbarPrimitive.Button>
+      <ToolbarPrimitive.Button type="button" className="toolbar-value" title="Reset zoom" onClick={reset}>
         {Math.round(zoom * 100)}%
-      </button>
-      <IconButton label="Zoom in" size="sm" disabled={!canZoomIn} onClick={zoomIn}>
-        <LuPlus />
-      </IconButton>
+      </ToolbarPrimitive.Button>
+      <ToolbarPrimitive.Button asChild>
+        <IconButton label="Zoom in" size="sm" disabled={!canZoomIn} onClick={zoomIn}>
+          <LuPlus />
+        </IconButton>
+      </ToolbarPrimitive.Button>
     </div>
   );
 }
@@ -71,13 +76,20 @@ function PageControls({ page, total, onPrev, onNext, onGoto }: Pages) {
 
   return (
     <div className="toolbar-group" role="group" aria-label="Pages">
-      <IconButton label="Previous" size="sm" disabled={page <= 1} onClick={onPrev}>
-        <LuChevronLeft />
-      </IconButton>
+      <ToolbarPrimitive.Button asChild>
+        <IconButton label="Previous" size="sm" disabled={page <= 1} onClick={onPrev}>
+          <LuChevronLeft />
+        </IconButton>
+      </ToolbarPrimitive.Button>
       {draft === null ? (
-        <button type="button" className="toolbar-value" title="Go to page" onClick={() => setDraft(String(page))}>
+        <ToolbarPrimitive.Button
+          type="button"
+          className="toolbar-value"
+          title="Go to page"
+          onClick={() => setDraft(String(page))}
+        >
           {page} / {total}
-        </button>
+        </ToolbarPrimitive.Button>
       ) : (
         <input
           className="toolbar-value"
@@ -95,9 +107,11 @@ function PageControls({ page, total, onPrev, onNext, onGoto }: Pages) {
           }}
         />
       )}
-      <IconButton label="Next" size="sm" disabled={page >= total} onClick={onNext}>
-        <LuChevronRight />
-      </IconButton>
+      <ToolbarPrimitive.Button asChild>
+        <IconButton label="Next" size="sm" disabled={page >= total} onClick={onNext}>
+          <LuChevronRight />
+        </IconButton>
+      </ToolbarPrimitive.Button>
     </div>
   );
 }
@@ -111,12 +125,12 @@ interface ViewerToolbarProps {
 
 export function ViewerToolbar({ path, meta, zoom, pages }: ViewerToolbarProps) {
   return (
-    <div className="toolbar">
+    <ToolbarPrimitive.Root className="toolbar" aria-label="Viewer controls">
       <Crumbs path={path} />
       {meta && <span className="toolbar-meta">{meta}</span>}
       {pages && pages.total > 1 && <PageControls {...pages} />}
       {zoom && <ZoomControls {...zoom} />}
-    </div>
+    </ToolbarPrimitive.Root>
   );
 }
 

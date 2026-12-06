@@ -1,4 +1,5 @@
 import { memo, useEffect, useState } from "react";
+import { Progress as ProgressPrimitive } from "radix-ui";
 import { LuBlocks, LuEllipsis, LuMessageSquare, LuPlus, LuTrash2, LuX } from "react-icons/lu";
 import type { SessionSummary } from "@orch/api-client";
 import { useAuthStore } from "../../lib/auth";
@@ -52,28 +53,28 @@ const SessionRow = memo(function SessionRow({
           showChat();
         }}
       >
-          <span className="row-label">{title}</span>
-        </button>
-        <span className="row-meta">{formatRelativeTime(session.updatedAt)}</span>
-        <span className="row-actions">
-          <Menu>
-            <MenuTrigger asChild>
-              <Button icon size="sm" aria-label="Conversation options">
-                <LuEllipsis />
-              </Button>
-            </MenuTrigger>
-            <MenuContent align="start" side="right">
-              <MenuItem data-danger="" onSelect={() => onRequestDelete(session)}>
-                <LuTrash2 />
-                <span className="row-label">
-                  Delete conversation
-                  <span className="menu-hint">This can't be undone</span>
-                </span>
-              </MenuItem>
-            </MenuContent>
-          </Menu>
-        </span>
-      </div>
+        <span className="row-label">{title}</span>
+      </button>
+      <span className="row-meta">{formatRelativeTime(session.updatedAt)}</span>
+      <span className="row-actions">
+        <Menu>
+          <MenuTrigger asChild>
+            <Button icon size="sm" aria-label="Conversation options">
+              <LuEllipsis />
+            </Button>
+          </MenuTrigger>
+          <MenuContent align="start" side="right">
+            <MenuItem data-danger="" onSelect={() => onRequestDelete(session)}>
+              <LuTrash2 />
+              <span className="row-label">
+                Delete conversation
+                <span className="menu-hint">This can't be undone</span>
+              </span>
+            </MenuItem>
+          </MenuContent>
+        </Menu>
+      </span>
+    </div>
   );
 });
 
@@ -329,9 +330,9 @@ function Usage() {
             {budget.limitUsd > 0 ? `${formatUsd(budget.costUsd)} / ${formatUsd(budget.limitUsd)}` : formatUsd(budget.costUsd)}
           </span>
         </div>
-        <div className="usage-track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)}>
-          <div className="usage-fill" style={{ transform: `scaleX(${pct / 100})` }} />
-        </div>
+        <ProgressPrimitive.Root className="usage-track" value={Math.round(pct)} max={100}>
+          <ProgressPrimitive.Indicator className="usage-fill" style={{ transform: `scaleX(${pct / 100})` }} />
+        </ProgressPrimitive.Root>
         {!budget.allowed && <span className="usage-blocked">Usage limit reached</span>}
       </div>
     </Tooltip>
@@ -404,4 +405,3 @@ export function Sidebar() {
     </aside>
   );
 }
-

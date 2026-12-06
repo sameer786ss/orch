@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { create } from "zustand";
-import { LuCloud, LuFolder, LuFolderOpen, LuFolderPlus } from "react-icons/lu";
+import { Checkbox as CheckboxPrimitive, Label as LabelPrimitive, Tabs as TabsPrimitive } from "radix-ui";
+import { LuCheck, LuCloud, LuFolder, LuFolderOpen, LuFolderPlus } from "react-icons/lu";
 import { IS_WEB } from "../../lib/env";
 import { native } from "../../lib/native";
 import { useWorkspaceStore } from "../../lib/workspaces";
@@ -87,30 +88,18 @@ function LocalView({ onDone }: { onDone: () => void }) {
   const shownError = localError || workspaceError;
 
   return (
-    <>
+    <TabsPrimitive.Root value={tab} onValueChange={(v) => setTab(v as "open" | "create")}>
       <div className="dialog-bar">
-        <div className="segmented" role="tablist">
-          <button
-            type="button"
-            role="tab"
-            className="seg-btn"
-            data-active={tab === "open"}
-            onClick={() => setTab("open")}
-          >
+        <TabsPrimitive.List className="segmented" aria-label="Local project mode">
+          <TabsPrimitive.Trigger value="open" className="seg-btn" data-active={tab === "open"}>
             <LuFolder />
             <span>Open folder</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            className="seg-btn"
-            data-active={tab === "create"}
-            onClick={() => setTab("create")}
-          >
+          </TabsPrimitive.Trigger>
+          <TabsPrimitive.Trigger value="create" className="seg-btn" data-active={tab === "create"}>
             <LuFolderPlus />
             <span>Create folder</span>
-          </button>
-        </div>
+          </TabsPrimitive.Trigger>
+        </TabsPrimitive.List>
       </div>
 
       {tab === "open" ? (
@@ -126,7 +115,7 @@ function LocalView({ onDone }: { onDone: () => void }) {
       ) : (
         <form className="form-stack" onSubmit={(e) => void handleCreate(e)}>
           {shownError && <div className="alert">{shownError}</div>}
-          <label className="form-field">
+          <LabelPrimitive.Root className="form-field">
             <span className="form-label">Location</span>
             <div className="form-path">
               <input
@@ -140,8 +129,8 @@ function LocalView({ onDone }: { onDone: () => void }) {
                 Browse…
               </Button>
             </div>
-          </label>
-          <label className="form-field">
+          </LabelPrimitive.Root>
+          <LabelPrimitive.Root className="form-field">
             <span className="form-label">Folder name</span>
             <input
               className="field"
@@ -154,15 +143,19 @@ function LocalView({ onDone }: { onDone: () => void }) {
               spellCheck={false}
               autoFocus
             />
-          </label>
-          <label className="form-check">
-            <input
-              type="checkbox"
+          </LabelPrimitive.Root>
+          <LabelPrimitive.Root className="form-check">
+            <CheckboxPrimitive.Root
+              className="checkbox"
               checked={initGit}
-              onChange={(e) => setInitGit(e.target.checked)}
-            />
+              onCheckedChange={(checked) => setInitGit(checked === true)}
+            >
+              <CheckboxPrimitive.Indicator className="checkbox-indicator">
+                <LuCheck />
+              </CheckboxPrimitive.Indicator>
+            </CheckboxPrimitive.Root>
             <span>Initialize Git repository</span>
-          </label>
+          </LabelPrimitive.Root>
           <div className="form-actions">
             <Button type="submit" variant="primary" size="lg" disabled={busy || !parentDir || !folderName.trim()}>
               {busy && <span className="spinner" />}
@@ -171,7 +164,7 @@ function LocalView({ onDone }: { onDone: () => void }) {
           </div>
         </form>
       )}
-    </>
+    </TabsPrimitive.Root>
   );
 }
 
@@ -205,7 +198,7 @@ function CloudView({ onDone }: { onDone: () => void }) {
   return (
     <form className="form-stack" onSubmit={(e) => void handleCreate(e)}>
       {shownError && <div className="alert">{shownError}</div>}
-      <label className="form-field">
+      <LabelPrimitive.Root className="form-field">
         <span className="form-label">Project name</span>
         <input
           className="field"
@@ -218,8 +211,8 @@ function CloudView({ onDone }: { onDone: () => void }) {
           spellCheck={false}
           autoFocus
         />
-      </label>
-      <label className="form-field">
+      </LabelPrimitive.Root>
+      <LabelPrimitive.Root className="form-field">
         <span className="form-label">Workspace folder path (optional)</span>
         <input
           className="field"
@@ -228,8 +221,8 @@ function CloudView({ onDone }: { onDone: () => void }) {
           placeholder="Optional custom folder path"
           spellCheck={false}
         />
-      </label>
-      <label className="form-field">
+      </LabelPrimitive.Root>
+      <LabelPrimitive.Root className="form-field">
         <span className="form-label">Git repository URL to clone (optional)</span>
         <input
           className="field"
@@ -238,7 +231,7 @@ function CloudView({ onDone }: { onDone: () => void }) {
           placeholder="https://github.com/owner/repo.git"
           spellCheck={false}
         />
-      </label>
+      </LabelPrimitive.Root>
       <div className="form-actions">
         <Button type="submit" variant="primary" size="lg" disabled={busy || !name.trim()}>
           {busy && <span className="spinner" />}
@@ -272,28 +265,20 @@ export function NewProjectDialog() {
   return (
     <Dialog open={open} onOpenChange={(next) => setOpen(next)} title={title}>
       {!IS_WEB && mode !== "mode" && (
-        <div className="dialog-bar">
-          <div className="segmented">
-            <button
-              type="button"
-              className="seg-btn"
-              data-active={mode === "local"}
-              onClick={() => setOpen(true, "local")}
-            >
-              <LuFolder />
-              <span>Local</span>
-            </button>
-            <button
-              type="button"
-              className="seg-btn"
-              data-active={mode === "cloud"}
-              onClick={() => setOpen(true, "cloud")}
-            >
-              <LuCloud />
-              <span>Cloud</span>
-            </button>
+        <TabsPrimitive.Root value={mode} onValueChange={(v) => setOpen(true, v as "local" | "cloud")}>
+          <div className="dialog-bar">
+            <TabsPrimitive.List className="segmented" aria-label="Project environment">
+              <TabsPrimitive.Trigger value="local" className="seg-btn" data-active={mode === "local"}>
+                <LuFolder />
+                <span>Local</span>
+              </TabsPrimitive.Trigger>
+              <TabsPrimitive.Trigger value="cloud" className="seg-btn" data-active={mode === "cloud"}>
+                <LuCloud />
+                <span>Cloud</span>
+              </TabsPrimitive.Trigger>
+            </TabsPrimitive.List>
           </div>
-        </div>
+        </TabsPrimitive.Root>
       )}
       {mode === "mode" && <ModeChooser onSelect={(selected) => setOpen(true, selected)} />}
       {mode === "local" && <LocalView onDone={() => setOpen(false)} />}
@@ -301,4 +286,3 @@ export function NewProjectDialog() {
     </Dialog>
   );
 }
-

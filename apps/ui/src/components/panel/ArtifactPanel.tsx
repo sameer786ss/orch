@@ -1,4 +1,5 @@
 import { lazy, Suspense, useRef } from "react";
+import { Tabs as TabsPrimitive } from "radix-ui";
 import { LuFolderTree, LuMaximize2, LuMinimize2, LuPlus, LuTerminal, LuX } from "react-icons/lu";
 import { activeTabId, useArtifactsStore, type ArtifactTab } from "../../lib/artifacts";
 import { getBasename } from "../../lib/utils";
@@ -40,64 +41,58 @@ function Tabs() {
   const setFinderOpen = useFileFinder((s) => s.setOpen);
 
   return (
-    <div className="tabs" role="tablist">
-      {tabs.map((tab) => {
-        const name = tabName(tab);
-        return (
-          <div
-            key={tab.id}
-            className="tab"
-            role="tab"
-            tabIndex={0}
-            title={tab.path ?? name}
-            aria-selected={tab.id === active}
-            onClick={() => setActive(tab.id)}
-            onAuxClick={(e) => e.button === 1 && closeTab(tab.id)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                setActive(tab.id);
-              }
-            }}
-          >
-            <span className="tab-icon">
-              <TabIcon tab={tab} />
-              <button
-                type="button"
-                className="tab-close"
-                aria-label={`Close ${name}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  closeTab(tab.id);
-                }}
+    <TabsPrimitive.Root value={active ?? ""} onValueChange={setActive} asChild>
+      <TabsPrimitive.List className="tabs" aria-label="Open artifacts">
+        {tabs.map((tab) => {
+          const name = tabName(tab);
+          return (
+            <TabsPrimitive.Trigger key={tab.id} value={tab.id} asChild>
+              <div
+                className="tab"
+                title={tab.path ?? name}
+                onAuxClick={(e) => e.button === 1 && closeTab(tab.id)}
               >
-                <LuX />
-              </button>
-            </span>
-            <span className="truncate tab-name">{name}</span>
-          </div>
-        );
-      })}
-      <Menu>
-        <Tooltip content="New tab" side="bottom">
-          <MenuTrigger asChild>
-            <Button icon size="sm" aria-label="New tab">
-              <LuPlus />
-            </Button>
-          </MenuTrigger>
-        </Tooltip>
-        <MenuContent align="start">
-          <MenuItem onSelect={openTerminal}>
-            <LuTerminal />
-            <span className="row-label">Terminal</span>
-          </MenuItem>
-          <MenuItem onSelect={() => setFinderOpen(true)}>
-            <LuFolderTree />
-            <span className="row-label">Files</span>
-          </MenuItem>
-        </MenuContent>
-      </Menu>
-    </div>
+                <span className="tab-icon">
+                  <TabIcon tab={tab} />
+                  <button
+                    type="button"
+                    className="tab-close"
+                    aria-label={`Close ${name}`}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      closeTab(tab.id);
+                    }}
+                  >
+                    <LuX />
+                  </button>
+                </span>
+                <span className="truncate tab-name">{name}</span>
+              </div>
+            </TabsPrimitive.Trigger>
+          );
+        })}
+        <Menu>
+          <Tooltip content="New tab" side="bottom">
+            <MenuTrigger asChild>
+              <Button icon size="sm" aria-label="New tab">
+                <LuPlus />
+              </Button>
+            </MenuTrigger>
+          </Tooltip>
+          <MenuContent align="start">
+            <MenuItem onSelect={openTerminal}>
+              <LuTerminal />
+              <span className="row-label">Terminal</span>
+            </MenuItem>
+            <MenuItem onSelect={() => setFinderOpen(true)}>
+              <LuFolderTree />
+              <span className="row-label">Files</span>
+            </MenuItem>
+          </MenuContent>
+        </Menu>
+      </TabsPrimitive.List>
+    </TabsPrimitive.Root>
   );
 }
 

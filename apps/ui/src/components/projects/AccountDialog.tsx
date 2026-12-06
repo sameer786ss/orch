@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { Progress as ProgressPrimitive } from "radix-ui";
 import { LuLogOut } from "react-icons/lu";
 import { useAuthStore } from "../../lib/auth";
 import { useChatStore } from "../../lib/store";
@@ -18,6 +19,7 @@ export function AccountDialog() {
   const user = useAuthStore((s) => s.user);
   const signOut = useAuthStore((s) => s.signOut);
   const budget = useChatStore((s) => s.budget);
+  const ratio = budget && budget.limitUsd > 0 ? Math.min(1, Math.max(0, budget.costUsd / budget.limitUsd)) : 0;
 
   return (
     <Dialog open={open} onOpenChange={setOpen} title="Account">
@@ -40,14 +42,9 @@ export function AccountDialog() {
                   : formatUsd(budget.costUsd)}
               </span>
             </div>
-            <div className="usage-track">
-              <div
-                className="usage-fill"
-                style={{
-                  transform: `scaleX(${budget.limitUsd > 0 ? Math.min(1, Math.max(0, budget.costUsd / budget.limitUsd)) : 0})`,
-                }}
-              />
-            </div>
+            <ProgressPrimitive.Root className="usage-track" value={Math.round(ratio * 100)} max={100}>
+              <ProgressPrimitive.Indicator className="usage-fill" style={{ transform: `scaleX(${ratio})` }} />
+            </ProgressPrimitive.Root>
             {budget.resetsOn && <span className="usage-reset">Resets {budget.resetsOn}</span>}
           </div>
         )}
@@ -67,4 +64,3 @@ export function AccountDialog() {
     </Dialog>
   );
 }
-

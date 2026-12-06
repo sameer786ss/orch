@@ -1,6 +1,7 @@
-import type { ComponentProps, CSSProperties } from "react";
+import type { ComponentProps } from "react";
+import { Slider as SliderPrimitive } from "radix-ui";
 
-interface SliderProps extends Omit<ComponentProps<"input">, "type" | "value" | "onChange" | "min" | "max" | "step"> {
+interface SliderProps extends Omit<ComponentProps<typeof SliderPrimitive.Root>, "value" | "defaultValue" | "onValueChange"> {
   value: number;
   min?: number;
   max?: number;
@@ -10,20 +11,22 @@ interface SliderProps extends Omit<ComponentProps<"input">, "type" | "value" | "
 }
 
 export function Slider({ value, min = 0, max = 100, step = 1, marks, onValueChange, className, ...props }: SliderProps) {
-  const fill = max > min ? ((value - min) / (max - min)) * 100 : 0;
   return (
     <div className={className ? `slider ${className}` : "slider"}>
-      <input
-        type="range"
+      <SliderPrimitive.Root
         className="slider-input"
         min={min}
         max={max}
         step={step}
-        value={value}
-        style={{ "--fill": `${fill}%` } as CSSProperties}
-        onChange={(e) => onValueChange(Number(e.target.value))}
+        value={[value]}
+        onValueChange={([next]) => next !== undefined && onValueChange(next)}
         {...props}
-      />
+      >
+        <SliderPrimitive.Track className="slider-track">
+          <SliderPrimitive.Range className="slider-range" />
+        </SliderPrimitive.Track>
+        <SliderPrimitive.Thumb className="slider-thumb" />
+      </SliderPrimitive.Root>
       {marks && (
         <div className="slider-marks" aria-hidden="true">
           {marks.map((mark) => (

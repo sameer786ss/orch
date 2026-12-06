@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
+import { Collapsible as CollapsiblePrimitive } from "radix-ui";
 import {
   LuBookOpen,
   LuCheck,
@@ -97,7 +98,9 @@ const Divider = memo(function Divider({ item }: { item: CompactedItem }) {
   const time = new Date(item.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   return (
     <Tooltip content={`${item.originalMessageCount} earlier messages were summarised to free up context`}>
-      <div className="msg-divider">Context compacted · {time}</div>
+      <div className="msg-divider" role="separator">
+        Context compacted · {time}
+      </div>
     </Tooltip>
   );
 });
@@ -135,30 +138,43 @@ function ToolTarget({ tool }: { tool: ToolCallItem }) {
 const ToolStep = memo(function ToolStep({ tool }: { tool: ToolCallItem }) {
   const [open, setOpen] = useState(false);
   const output = tool.output?.trim() ?? "";
-  const toggle = output ? () => setOpen((v) => !v) : undefined;
+
+  if (!output) {
+    return (
+      <div className="step" data-status={tool.status}>
+        <div className="step-head">
+          <span>{tool.display.label || tool.name}</span>
+          <ToolTarget tool={tool} />
+          {tool.status === "error" && <LuTriangleAlert aria-label="Tool call failed" />}
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div className="step" data-status={tool.status}>
-      <div
-        className="step-head"
-        role={toggle ? "button" : undefined}
-        tabIndex={toggle ? 0 : undefined}
-        aria-expanded={toggle ? open : undefined}
-        onClick={toggle}
-        onKeyDown={(e) => {
-          if (toggle && (e.key === "Enter" || e.key === " ")) {
-            e.preventDefault();
-            toggle();
-          }
-        }}
-      >
-        <span>{tool.display.label || tool.name}</span>
-        <ToolTarget tool={tool} />
-        {tool.status === "error" && <LuTriangleAlert aria-label="Tool call failed" />}
-        {toggle && <LuChevronRight className="step-chevron chevron" />}
-      </div>
-      {open && output && <pre className="step-output selectable">{output}</pre>}
-    </div>
+    <CollapsiblePrimitive.Root open={open} onOpenChange={setOpen} className="step" data-status={tool.status}>
+      <CollapsiblePrimitive.Trigger asChild>
+        <div
+          className="step-head"
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              setOpen((v) => !v);
+            }
+          }}
+        >
+          <span>{tool.display.label || tool.name}</span>
+          <ToolTarget tool={tool} />
+          {tool.status === "error" && <LuTriangleAlert aria-label="Tool call failed" />}
+          <LuChevronRight className="step-chevron chevron" />
+        </div>
+      </CollapsiblePrimitive.Trigger>
+      <CollapsiblePrimitive.Content asChild>
+        <pre className="step-output selectable">{output}</pre>
+      </CollapsiblePrimitive.Content>
+    </CollapsiblePrimitive.Root>
   );
 });
 
@@ -189,30 +205,22 @@ const ThinkingStep = memo(function ThinkingStep({ item }: { item: ReasoningItem 
   const label = item.active ? `Thinking for ${elapsed}s` : elapsed > 0 ? `Thought for ${elapsed}s` : "Thought process";
 
   return (
-    <div className="step">
-      <button
-        type="button"
-        className="disclosure"
-        data-live={item.active || undefined}
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-      >
+    <CollapsiblePrimitive.Root open={open} onOpenChange={setOpen} className="step">
+      <CollapsiblePrimitive.Trigger type="button" className="disclosure" data-live={item.active || undefined}>
         <span>{label}</span>
         <LuChevronRight className="chevron" />
-      </button>
-      {open && (
-        <div
-          ref={bodyRef}
-          className="thinking"
-          onScroll={(e) => {
-            const el = e.currentTarget;
-            pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 36;
-          }}
-        >
-          <Markdown>{item.text.trim()}</Markdown>
-        </div>
-      )}
-    </div>
+      </CollapsiblePrimitive.Trigger>
+      <CollapsiblePrimitive.Content
+        ref={bodyRef}
+        className="thinking"
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 36;
+        }}
+      >
+        <Markdown>{item.text.trim()}</Markdown>
+      </CollapsiblePrimitive.Content>
+    </CollapsiblePrimitive.Root>
   );
 });
 
@@ -228,32 +236,28 @@ const WorkRun = memo(function WorkRun({ run, items }: { run: WorkRunItem; items:
         ? `Worked for ${formatDuration(run.durationSeconds)}`
         : "Worked";
 
-  return (
-    <div className="step">
-      {items.length > 0 ? (
-        <button
-          type="button"
-          className="disclosure"
-          data-live={live || undefined}
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-        >
-          <span className="truncate">{label}</span>
-          <LuChevronRight className="chevron" />
-        </button>
-      ) : (
+  if (items.length === 0) {
+    return (
+      <div className="step">
         <div className="disclosure" data-live={live || undefined} role="status">
           <span className="truncate">{label}</span>
         </div>
-      )}
-      {open && (
-        <div className="steps">
-          {items.map((item) =>
-            item.type === "reasoning" ? <ThinkingStep key={item.id} item={item} /> : <ToolStep key={item.id} tool={item} />
-          )}
-        </div>
-      )}
-    </div>
+      </div>
+    );
+  }
+
+  return (
+    <CollapsiblePrimitive.Root open={open} onOpenChange={setOpen} className="step">
+      <CollapsiblePrimitive.Trigger type="button" className="disclosure" data-live={live || undefined}>
+        <span className="truncate">{label}</span>
+        <LuChevronRight className="chevron" />
+      </CollapsiblePrimitive.Trigger>
+      <CollapsiblePrimitive.Content className="steps">
+        {items.map((item) =>
+          item.type === "reasoning" ? <ThinkingStep key={item.id} item={item} /> : <ToolStep key={item.id} tool={item} />
+        )}
+      </CollapsiblePrimitive.Content>
+    </CollapsiblePrimitive.Root>
   );
 });
 

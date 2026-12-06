@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import ExcelJS from "exceljs";
+import { Tabs as TabsPrimitive } from "radix-ui";
 import { readBinaryFile } from "../../../lib/files";
 import { errorMessage } from "../../../lib/transport";
 import { Button } from "../../ui/Button";
@@ -220,23 +221,24 @@ export function XlsxViewer({ path }: { path: string }) {
         </div>
       )}
       {sheets && sheets.length > 1 && (
-        <div className="sheet-tabs" role="tablist" aria-label="Sheets">
-          {sheets.map((s, i) => (
-            <Button
-              key={`${s.name}-${i}`}
-              size="sm"
-              role="tab"
-              aria-selected={i === active}
-              active={i === active}
-              onClick={() => {
-                setActive(i);
-                if (scrollRef.current) scrollRef.current.scrollTop = 0;
-              }}
-            >
-              {s.name}
-            </Button>
-          ))}
-        </div>
+        <TabsPrimitive.Root
+          value={String(active)}
+          onValueChange={(v) => {
+            setActive(Number(v));
+            if (scrollRef.current) scrollRef.current.scrollTop = 0;
+          }}
+          asChild
+        >
+          <TabsPrimitive.List className="sheet-tabs" aria-label="Sheets">
+            {sheets.map((s, i) => (
+              <TabsPrimitive.Trigger key={`${s.name}-${i}`} value={String(i)} asChild>
+                <Button size="sm" active={i === active}>
+                  {s.name}
+                </Button>
+              </TabsPrimitive.Trigger>
+            ))}
+          </TabsPrimitive.List>
+        </TabsPrimitive.Root>
       )}
     </>
   );
