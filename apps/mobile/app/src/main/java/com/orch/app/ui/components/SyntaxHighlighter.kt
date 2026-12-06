@@ -98,6 +98,50 @@ fun highlightCodeLines(text: String, fileName: String): List<AnnotatedString> {
     }
 }
 
+fun highlightCodeBlock(text: String, language: String?): AnnotatedString {
+    val fileName = languageToFileName(language)
+    val lines = highlightCodeLines(text, fileName)
+    return buildAnnotatedString {
+        lines.forEachIndexed { index, line ->
+            if (index > 0) append('\n')
+            append(line)
+        }
+    }
+}
+
+private fun languageToFileName(language: String?): String = when (language?.trim()?.lowercase().orEmpty()) {
+    "kotlin", "kt", "kts" -> "code.kt"
+    "java" -> "code.java"
+    "rust", "rs" -> "code.rs"
+    "typescript", "ts", "tsx" -> "code.ts"
+    "javascript", "js", "jsx", "mjs", "cjs" -> "code.js"
+    "python", "py" -> "code.py"
+    "go", "golang" -> "code.go"
+    "c", "h" -> "code.c"
+    "cpp", "c++", "cc", "cxx", "hpp" -> "code.cpp"
+    "csharp", "cs", "c#" -> "code.cs"
+    "swift" -> "code.swift"
+    "ruby", "rb" -> "code.rb"
+    "php" -> "code.php"
+    "sql", "postgres", "postgresql", "mysql", "sqlite" -> "code.sql"
+    "sh", "bash", "zsh", "shell", "console" -> "code.sh"
+    "json", "jsonc", "json5" -> "code.json"
+    "yaml", "yml" -> "code.yaml"
+    "toml" -> "code.toml"
+    "xml", "svg" -> "code.xml"
+    "html", "htm" -> "code.html"
+    "css", "scss", "sass", "less" -> "code.css"
+    "dockerfile", "docker" -> "dockerfile"
+    "makefile", "make" -> "makefile"
+    "diff", "patch" -> "code.diff"
+    "env", "dotenv" -> ".env"
+    "ini", "conf", "properties" -> "code.ini"
+    "graphql", "gql" -> "code.graphql"
+    "terraform", "tf", "hcl" -> "code.tf"
+    "" -> ""
+    else -> "code.${language!!.trim().lowercase()}"
+}
+
 private fun highlightSingleLine(
     line: String,
     ext: String,

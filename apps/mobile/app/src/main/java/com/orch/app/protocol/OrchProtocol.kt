@@ -410,7 +410,6 @@ sealed class MessageItemView {
     data class Work(
         val id: String,
         val active: Boolean,
-        val durationSeconds: ULong? = null,
         val stopped: Boolean = false
     ) : MessageItemView()
 
@@ -419,8 +418,7 @@ sealed class MessageItemView {
     data class Reasoning(
         val id: String,
         val text: String,
-        val active: Boolean,
-        val durationSeconds: ULong? = null
+        val active: Boolean
     ) : MessageItemView()
 
     @Serializable

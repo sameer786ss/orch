@@ -217,7 +217,6 @@ fn ensure_work_item(msg: &mut ChatMessageView, work_active: &mut bool) {
         msg.items.push(MessageItemView::Work {
             id: work_id,
             active: false,
-            duration_seconds: None,
             stopped: false,
         });
         *work_active = true;
@@ -238,7 +237,6 @@ fn mark_work_stopped(msg: &mut ChatMessageView) {
             MessageItemView::Work {
                 id: format!("{}-stopped", msg.id),
                 active: false,
-                duration_seconds: None,
                 stopped: true,
             },
         );
@@ -287,7 +285,6 @@ fn apply_turn_end(
                         items: vec![MessageItemView::Work {
                             id: format!("m{}-stopped", turn_id.get()),
                             active: false,
-                            duration_seconds: None,
                             stopped: true,
                         }],
                         attachments: Vec::new(),
@@ -376,7 +373,6 @@ pub fn project_conversation(conv: &Conversation) -> Vec<(i64, i64, ChatMessageVi
                                 id: format!("{}-{idx}", msg.id),
                                 text: r.text.clone(),
                                 active: false,
-                                duration_seconds: None,
                             });
                             idx += 1;
                         }

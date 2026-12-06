@@ -31,7 +31,7 @@ type Segment =
   | { kind: "text"; id: string; text: string }
   | { kind: "compacted"; id: string; item: CompactedItem };
 
-const PENDING_RUN: WorkRunItem = { type: "work", id: "pending", active: true, durationSeconds: null, stopped: false };
+const PENDING_RUN: WorkRunItem = { type: "work", id: "pending", active: true, stopped: false };
 
 function buildSegments(items: MessageItemView[]): Segment[] {
   const segments: Segment[] = [];
@@ -64,13 +64,6 @@ function liveStatus(items: StepItem[]): string {
     if (item.type === "toolCall" && item.status === "running") return runningText(item);
   }
   return "Working";
-}
-
-function formatDuration(totalSeconds: number): string {
-  const s = Math.max(1, Math.round(totalSeconds));
-  if (s < 60) return `${s}s`;
-  const m = Math.floor(s / 60);
-  return s % 60 ? `${m}m ${s % 60}s` : `${m}m`;
 }
 
 function useAutoOpen(live: boolean) {
@@ -169,29 +162,15 @@ const ToolStep = memo(function ToolStep({ tool }: { tool: ToolCallItem }) {
 
 const ThinkingStep = memo(function ThinkingStep({ item }: { item: ReasoningItem }) {
   const [open, setOpen] = useAutoOpen(item.active);
-  const startedAt = useRef<number>(Date.now());
-  const [elapsed, setElapsed] = useState(() => item.durationSeconds ?? 0);
   const bodyRef = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
-
-  useEffect(() => {
-    if (!item.active) {
-      if (item.durationSeconds != null) setElapsed(item.durationSeconds);
-      return;
-    }
-    startedAt.current = Date.now();
-    const tick = () => setElapsed(Math.max(1, Math.round((Date.now() - startedAt.current) / 1000)));
-    tick();
-    const id = setInterval(tick, 1000);
-    return () => clearInterval(id);
-  }, [item.active, item.durationSeconds]);
 
   useEffect(() => {
     const el = bodyRef.current;
     if (item.active && open && el && pinned.current) el.scrollTop = el.scrollHeight;
   }, [item.text, item.active, open]);
 
-  const label = item.active ? `Thinking for ${elapsed}s` : elapsed > 0 ? `Thought for ${elapsed}s` : "Thought process";
+  const label = item.active ? "Thinking" : "Thought process";
 
   return (
     <CollapsiblePrimitive.Root open={open} onOpenChange={setOpen} className="step">
@@ -221,9 +200,7 @@ const WorkRun = memo(function WorkRun({ run, items }: { run: WorkRunItem; items:
     ? liveStatus(items)
     : run.stopped
       ? "Stopped"
-      : run.durationSeconds
-        ? `Worked for ${formatDuration(run.durationSeconds)}`
-        : "Worked";
+      : "Worked";
 
   if (items.length === 0) {
     return (

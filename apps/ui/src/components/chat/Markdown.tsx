@@ -180,7 +180,7 @@ export const Markdown = memo(function Markdown({
         codeBlockMaxHeight={0}
         tableMaxHeight={0}
         shikiTheme={["github-dark", "github-dark"]}
-        controls={{ code: true, table: true }}
+        controls={{ code: true, table: false }}
         animated={streaming ? { animation: "fadeIn", duration: 150, sep: "word" } : false}
       >
         {children}

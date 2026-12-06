@@ -445,25 +445,35 @@ button.disclosure:hover { color: var(--fg-2); }
 .prose .katex { font-size: 1.05em; }
 .prose .katex-display { overflow-x: auto; overflow-y: hidden; padding: var(--s1) 0; }
 .prose .katex-error { color: var(--danger); font-family: var(--mono); font-size: var(--fs-sm); }
-.prose .table { overflow-x: auto; overflow-y: hidden; border: 1px solid var(--line-2); border-radius: var(--r-md); }
-.prose table { width: 100%; border-collapse: collapse; font-size: var(--fs-md); line-height: 18px; }
-.prose :is(th, td) { padding: 6px var(--s3); border-bottom: 1px solid var(--line); text-align: left; }
-.prose th { background: var(--hover); color: var(--fg-2); font-weight: 600; }
-.prose tr:last-child td { border-bottom: none; }
+.prose .table { width: 100%; max-width: 100%; margin: 10px 0; overflow-x: auto; overflow-y: hidden; border: 1px solid var(--line-2); border-radius: var(--r-md); background: var(--bg); -webkit-overflow-scrolling: touch; }
+.prose table { width: 100%; border-collapse: collapse; border-spacing: 0; font-size: var(--fs-md); line-height: 1.45; font-variant-numeric: tabular-nums; word-break: normal; overflow-wrap: break-word; }
+.prose :where(th, td) { text-align: left; }
+.prose :is(th, td) { padding: 8px var(--s3); border-bottom: 1px solid var(--line); vertical-align: top; }
+.prose :is(th, td) + :is(th, td) { border-left: 1px solid var(--line); }
+.prose :is(th, td)[align="center"] { text-align: center; }
+.prose :is(th, td)[align="right"] { text-align: right; }
+.prose th { background: var(--surface); color: var(--fg-hi); font-size: var(--fs-sm); font-weight: 600; vertical-align: middle; white-space: nowrap; border-bottom-color: var(--line-2); }
+.prose td { color: var(--fg); min-width: 96px; }
+.prose :is(th, td) code { font-size: 0.88em; white-space: break-spaces; }
+.prose tbody tr:hover td { background: var(--hover); }
+.prose tbody tr:last-child td { border-bottom: none; }
 .prose .media { display: inline-flex; flex-direction: column; gap: 6px; max-width: 360px; padding: var(--s1); border-radius: var(--r-lg); border: 1px solid var(--line-2); background: var(--raised); vertical-align: middle; }
 .prose .media img { display: block; max-width: 100%; max-height: 260px; border-radius: var(--r-md); object-fit: contain; }
 .prose .media span { padding: 0 6px var(--s1); color: var(--fg-2); font-size: var(--fs-sm); }
 
-.code, .prose [data-streamdown="code-block"] { position: relative; overflow: hidden; border-radius: var(--r-md); background: var(--bg); border: 1px solid var(--line-2); content-visibility: visible !important; }
-.code-head, .prose [data-streamdown="code-block-header"] { display: flex; align-items: center; justify-content: space-between; height: var(--h-lg); padding: 0 var(--s1) 0 var(--s3); border-bottom: 1px solid var(--line); color: var(--fg-3); font-family: var(--mono); font-size: var(--fs-sm); }
-.prose [data-streamdown="code-block"] > :has([data-streamdown="code-block-actions"]) { position: absolute; top: 0; right: var(--s1); display: flex; align-items: center; height: var(--h-lg); }
-.prose [data-streamdown="code-block-actions"] { display: inline-flex; align-items: center; gap: 2px; }
+.code, .prose [data-streamdown="code-block"] { position: relative; width: 100%; max-width: 100%; margin: 10px 0; overflow: hidden; border-radius: var(--r-md); background: var(--bg); border: 1px solid var(--line-2); content-visibility: visible !important; }
+.code-head, .prose [data-streamdown="code-block-header"] { display: flex; align-items: center; justify-content: space-between; min-height: var(--h-lg); padding: 0 72px 0 var(--s3); background: var(--surface); border-bottom: 1px solid var(--line); color: var(--fg-3); font-family: var(--mono); font-size: var(--fs-sm); line-height: 1; }
+.prose [data-streamdown="code-block-header"] > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prose [data-streamdown="code-block"] > :has([data-streamdown="code-block-actions"]) { position: absolute; top: 0; right: var(--s1); z-index: 1; display: flex; align-items: center; height: var(--h-lg); }
+.prose [data-streamdown="code-block-actions"] { display: inline-flex; align-items: center; gap: 2px; padding: 0; border: none; background: transparent; }
 .prose [data-streamdown="code-block-actions"] button { --i: var(--icon-sm); display: inline-flex; align-items: center; justify-content: center; width: var(--h-sm); height: var(--h-sm); border-radius: var(--r-sm); color: var(--fg-3); }
 .prose [data-streamdown="code-block-actions"] button:hover:not(:disabled) { background: var(--hover); color: var(--fg-hi); }
-.prose [data-streamdown="code-block-body"], .prose [data-streamdown="table-wrapper"] { max-height: none !important; overflow-x: auto; overflow-y: hidden !important; }
-.code pre, .prose [data-streamdown="code-block-body"] pre, .prose [data-streamdown="raw-code-block"] { padding: 10px var(--s3); overflow-x: auto; overflow-y: hidden; color: var(--fg); font-family: var(--mono); font-size: var(--fs-md); line-height: var(--lh-code); tab-size: 2; white-space: pre; }
-.prose [data-streamdown="code-block-body"] code { display: block; font: inherit; }
-.prose [data-streamdown="code-block-body"] code > span { display: block; min-height: var(--lh-code); }
+.prose [data-streamdown="code-block-body"] { max-height: none !important; overflow: hidden !important; padding: 0; border: none; border-radius: 0; background: transparent; }
+.prose [data-streamdown="table-wrapper"] { max-height: none !important; overflow-x: auto; overflow-y: hidden !important; }
+.prose [data-streamdown="raw-code-block"] { margin: 10px 0; border-radius: var(--r-md); background: var(--bg); border: 1px solid var(--line-2); }
+.code pre, .prose [data-streamdown="code-block-body"] pre, .prose [data-streamdown="raw-code-block"] { margin: 0; padding: 12px var(--s3); overflow: hidden; background: transparent; color: var(--fg); font-family: var(--mono); font-size: var(--fs-md); line-height: var(--lh-code); tab-size: 2; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
+.prose [data-streamdown="code-block-body"] code { display: block; width: 100%; font: inherit; white-space: inherit; overflow-wrap: inherit; }
+.prose [data-streamdown="code-block-body"] code > span { display: block; min-height: var(--lh-code); white-space: pre-wrap; overflow-wrap: anywhere; }
 .prose [data-streamdown="code-block-body"] code span { color: var(--sdm-c, inherit); background-color: var(--sdm-tbg, transparent); }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 

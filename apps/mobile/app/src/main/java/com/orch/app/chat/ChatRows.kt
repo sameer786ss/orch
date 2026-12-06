@@ -23,7 +23,6 @@ data class UserRow(
 data class WorkRow(
     override val key: String,
     val items: List<MessageItemView>,
-    val durationSeconds: Long?,
     val stopped: Boolean,
     val live: Boolean
 ) : ChatRow
@@ -79,7 +78,6 @@ fun rowsOf(
     val items = message.items
     var openWorkId: String? = null
     var openWorkItems = ArrayList<MessageItemView>()
-    var openWorkDuration: Long? = null
     var openWorkStopped = false
     var openWorkActive = false
     var workOrdinal = 0
@@ -92,14 +90,12 @@ fun rowsOf(
             rows += WorkRow(
                 key = "$rowPrefix:w:${workOrdinal++}",
                 items = openWorkItems,
-                durationSeconds = openWorkDuration,
                 stopped = openWorkStopped,
                 live = message.streaming && openWorkActive
             )
         }
         openWorkId = null
         openWorkItems = ArrayList()
-        openWorkDuration = null
         openWorkStopped = false
         openWorkActive = false
     }
@@ -110,7 +106,6 @@ fun rowsOf(
             is MessageItemView.Work -> {
                 flushWork()
                 openWorkId = item.id
-                openWorkDuration = item.durationSeconds?.toLong()
                 openWorkStopped = item.stopped
                 openWorkActive = item.active
                 index++

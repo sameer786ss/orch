@@ -1,11 +1,9 @@
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Instant;
 
 use crate::wire::events::{SessionStreamEvent, ToolDisplayInfo, ToolStatus, TurnUsage};
 use crate::wire::views::{ActiveTurnView, ChatMessageView, MessageItemView, MessageRole};
 use rig::message::{AssistantContent, ToolCall, ToolResult};
-use rig::streaming::{PartKind, StreamEvent};
+use rig::streaming::StreamEvent;
 use serde_json::Value;
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio_util::sync::CancellationToken;
@@ -31,8 +29,7 @@ pub enum LiveBroadcast {
 
 struct LiveState {
     turn: ActiveTurnView,
-    work_started_at: Option<Instant>,
-    part_started_at: HashMap<String, Instant>,
+    work_open: bool,
     finished: bool,
     save_failed: bool,
     save_error: Option<String>,
@@ -80,8 +77,7 @@ impl LiveRun {
                     },
                     usage: None,
                 },
-                work_started_at: None,
-                part_started_at: HashMap::new(),
+                work_open: false,
                 finished: false,
                 save_failed: false,
                 save_error: None,
@@ -115,21 +111,20 @@ impl LiveRun {
         }));
     }
 
-    fn ensure_work(inner: &mut LiveState, turn_idx: usize, started_at: Option<Instant>) {
-        if inner.work_started_at.is_none() {
-            inner.work_started_at = Some(started_at.unwrap_or_else(Instant::now));
+    fn ensure_work(inner: &mut LiveState, turn_idx: usize) {
+        if !inner.work_open {
+            inner.work_open = true;
             let work_id = format!("{}-work-{turn_idx}-{}", inner.turn.run_id, inner.turn.message.items.len());
             inner.turn.message.items.push(MessageItemView::Work {
                 id: work_id,
                 active: true,
-                duration_seconds: None,
                 stopped: false,
             });
         }
     }
 
     fn close_work(inner: &mut LiveState, stopped: bool) {
-        let Some(started) = inner.work_started_at.take() else {
+        if !inner.work_open {
             if stopped
                 && !inner
                     .turn
@@ -143,17 +138,15 @@ impl LiveRun {
                     MessageItemView::Work {
                         id: format!("{}-stopped", inner.turn.run_id),
                         active: false,
-                        duration_seconds: None,
                         stopped: true,
                     },
                 );
             }
             return;
-        };
-        let secs = started.elapsed().as_secs_f64().round().max(1.0) as u64;
+        }
+        inner.work_open = false;
         if let Some(MessageItemView::Work {
             active,
-            duration_seconds,
             stopped: st,
             ..
         }) = inner
@@ -165,7 +158,6 @@ impl LiveRun {
             .find(|i| matches!(i, MessageItemView::Work { active: true, .. }))
         {
             *active = false;
-            *duration_seconds = Some(secs);
             *st = stopped;
         }
     }
@@ -188,11 +180,6 @@ impl LiveRun {
     pub fn on_stream_event(&self, turn_idx: usize, event: StreamEvent) {
         let mut inner = self.lock();
         match event {
-            StreamEvent::Start { part, kind: PartKind::Reasoning, .. } => {
-                let id = self.item_id(turn_idx, part.index());
-                inner.part_started_at.entry(id).or_insert_with(Instant::now);
-            }
-            StreamEvent::Start { kind: PartKind::Text, .. } => {}
             StreamEvent::Reasoning { part, text } => {
                 if text.is_empty() {
                     return;
@@ -219,13 +206,11 @@ impl LiveRun {
                     if text.trim().is_empty() {
                         return;
                     }
-                    let started = *inner.part_started_at.entry(id.clone()).or_insert_with(Instant::now);
-                    Self::ensure_work(&mut inner, turn_idx, Some(started));
+                    Self::ensure_work(&mut inner, turn_idx);
                     inner.turn.message.items.push(MessageItemView::Reasoning {
                         id,
                         text,
                         active: true,
-                        duration_seconds: None,
                     });
                     Self::emit_snapshot(&self.tx, &mut inner);
                 }
@@ -242,7 +227,7 @@ impl LiveRun {
                     .iter()
                     .position(|i| matches!(i, MessageItemView::Text { id: eid, .. } if *eid == id))
                 {
-                    let closed_work = inner.work_started_at.is_some();
+                    let closed_work = inner.work_open;
                     Self::close_work(&mut inner, false);
                     if let Some(MessageItemView::Text { text: buf, .. }) =
                         inner.turn.message.items.get_mut(pos)
@@ -307,10 +292,6 @@ impl LiveRun {
                         Self::emit_snapshot(&self.tx, &mut inner);
                     }
                     AssistantContent::Reasoning(r) => {
-                        let started = inner.part_started_at.remove(&id);
-                        let secs = started
-                            .map(|s| s.elapsed().as_secs_f64().round().max(1.0) as u64)
-                            .or(Some(1));
                         if let Some(pos) = inner
                             .turn
                             .message
@@ -322,24 +303,21 @@ impl LiveRun {
                                 if let Some(MessageItemView::Reasoning {
                                     text,
                                     active,
-                                    duration_seconds,
                                     ..
                                 }) = inner.turn.message.items.get_mut(pos)
                                 {
                                     *text = r.text;
                                     *active = false;
-                                    *duration_seconds = secs;
                                 }
                             } else {
                                 inner.turn.message.items.remove(pos);
                             }
                         } else if !r.redacted && !r.text.trim().is_empty() {
-                            Self::ensure_work(&mut inner, turn_idx, started);
+                            Self::ensure_work(&mut inner, turn_idx);
                             inner.turn.message.items.push(MessageItemView::Reasoning {
                                 id,
                                 text: r.text,
                                 active: false,
-                                duration_seconds: secs,
                             });
                         }
                         Self::emit_snapshot(&self.tx, &mut inner);
@@ -373,7 +351,7 @@ impl LiveRun {
         }) {
             return;
         }
-        Self::ensure_work(&mut inner, turn_idx, None);
+        Self::ensure_work(&mut inner, turn_idx);
         let (name, display) = Self::display_for_call(call);
         inner.turn.message.items.push(MessageItemView::ToolCall {
             id,
@@ -439,7 +417,7 @@ impl LiveRun {
             .iter()
             .any(|i| matches!(i, MessageItemView::Work { active: true, .. }))
         {
-            inner.work_started_at = None;
+            inner.work_open = false;
         }
         Self::emit_snapshot(&self.tx, &mut inner);
     }

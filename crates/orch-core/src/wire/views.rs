@@ -39,16 +39,12 @@ pub enum MessageItemView {
     Work {
         id: String,
         active: bool,
-        #[serde(rename = "durationSeconds")]
-        duration_seconds: Option<u64>,
         stopped: bool,
     },
     Reasoning {
         id: String,
         text: String,
         active: bool,
-        #[serde(rename = "durationSeconds")]
-        duration_seconds: Option<u64>,
     },
     ToolCall {
         id: String,

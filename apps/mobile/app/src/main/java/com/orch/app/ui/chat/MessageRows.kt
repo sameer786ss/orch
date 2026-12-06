@@ -226,23 +226,11 @@ private fun AttachmentChip(
     }
 }
 
-private fun formatDuration(seconds: Long): String = when {
-    seconds < 60 -> "${seconds}s"
-    else -> {
-        val m = seconds / 60
-        val s = seconds % 60
-        if (s == 0L) "${m}m" else "${m}m ${s}s"
-    }
-}
-
 @Composable
 private fun WorkBlock(row: WorkRow, connectorIcons: Map<String, String>, onOpenFile: (String) -> Unit) {
     var toggled by rememberSaveable(row.key, row.live) { mutableStateOf<Boolean?>(null) }
     val open = toggled ?: row.live
-    val title = remember(row.durationSeconds, row.stopped) {
-        val base = row.durationSeconds?.takeIf { it > 0 }?.let { "Worked for ${formatDuration(it)}" } ?: "Worked"
-        if (row.stopped) "$base · Stopped" else base
-    }
+    val title = if (row.stopped) "Worked · Stopped" else "Worked"
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -332,12 +320,7 @@ private fun StatusLabel(text: String) {
 private fun ThinkingBlock(item: MessageItemView.Reasoning) {
     var toggled by rememberSaveable(item.id, item.active) { mutableStateOf<Boolean?>(null) }
     val open = toggled ?: item.active
-    val durationSec = item.durationSeconds?.toLong()
-    val label = when {
-        item.active -> "Thinking"
-        durationSec != null && durationSec > 0 -> "Thought for ${formatDuration(durationSec)}"
-        else -> "Thought"
-    }
+    val label = if (item.active) "Thinking" else "Thought"
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
