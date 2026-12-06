@@ -56,3 +56,18 @@ fn model_spec_with_limits(
     }
     Some(spec)
 }
+
+pub fn utility_model_spec(id: &str) -> Option<ModelSpec> {
+    let provider = ProviderId::catalog(rig::providers::gemini::PROVIDER_NAME)?;
+    Some(
+        ModelSpec::new(provider, id.to_string())
+            .with_context_window(1_048_576)
+            .with_max_output_tokens(DEFAULT_MAX_OUTPUT_TOKENS as u32)
+            .with_reasoning(ReasoningSupport::Listed {
+                levels: vec![Effort::Minimal, Effort::Low, Effort::Medium, Effort::High],
+                budget: None,
+                can_disable: false,
+                default: Some(Effort::Minimal),
+            }),
+    )
+}

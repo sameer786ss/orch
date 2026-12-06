@@ -55,18 +55,32 @@ fn api_routes(state: &ServerState) -> Router {
         .with_state(state.clone())
         .nest("/cloud", orch_core::server::public_routes(cloud_backend.clone()));
 
-    let protected = gateway::protected_routes()
-        .route("/bootstrap", get(bootstrap::handle))
-        .route("/budget", get(budget::handle))
+    let unverified_auth = Router::new()
+        .route(
+            "/auth/abandon",
+            axum::routing::post(gateway::auth_handoff::abandon_unverified),
+        )
         .with_state(state.clone())
-        .nest("/cloud", orch_core::server::protected_routes(cloud_backend))
-        .route_layer(middleware::from_fn(auth::attach_user))
         .route_layer(middleware::from_fn_with_state(
             state.firebase.clone(),
             auth::firebase_auth_middleware,
         ));
 
-    public.merge(protected)
+    let protected = gateway::protected_routes()
+        .route("/bootstrap", get(bootstrap::handle))
+        .route("/budget", get(budget::handle))
+        .with_state(state.clone())
+        .nest("/cloud", orch_core::server::protected_routes(cloud_backend))
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::attach_user,
+        ))
+        .route_layer(middleware::from_fn_with_state(
+            state.firebase.clone(),
+            auth::firebase_auth_middleware,
+        ));
+
+    public.merge(unverified_auth).merge(protected)
 }
 
 async fn not_found(uri: Uri) -> ApiError {

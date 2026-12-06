@@ -8,7 +8,7 @@ use axum::extract::{Path as AxumPath, State};
 use axum::response::{IntoResponse, Response};
 use axum::Extension;
 use backon::{ExponentialBuilder, Retryable};
-use http::{header as http_header, Request, StatusCode as HttpStatusCode};
+use http::{header as http_header, HeaderMap, HeaderValue, Request, StatusCode as HttpStatusCode};
 use reqwest::StatusCode;
 use rig_http::http_client::{
     BoxedStream, Error as RigHttpError, HttpClientExt, LazyBody, MultipartForm,
@@ -22,6 +22,7 @@ use crate::shared::error::{ApiError, ApiResult};
 use crate::state::ServerState;
 
 const SERVICE: &str = "The model provider";
+const API_KEY_HEADER: &str = "x-goog-api-key";
 
 #[derive(Clone)]
 pub struct UtilityKeyPool {
@@ -49,14 +50,12 @@ impl UtilityKeyPool {
         &self.api_keys[index % self.api_keys.len()]
     }
 
-    fn endpoint(&self, suffix: &str) -> String {
-        let base = config::GEMINI_OPENAI_BASE;
-        let path = suffix.trim_start_matches('/');
-        if path.is_empty() {
-            format!("{base}/chat/completions")
-        } else {
-            format!("{base}/{path}")
-        }
+    fn endpoint(&self) -> String {
+        format!(
+            "{}/v1beta/models/{}:generateContent",
+            config::GEMINI_API_BASE,
+            config::UTILITY_MODEL
+        )
     }
 }
 
@@ -75,7 +74,7 @@ async fn send_attempt(
     let request = state
         .http
         .post(url)
-        .bearer_auth(pool.key(key_index))
+        .header(API_KEY_HEADER, pool.key(key_index))
         .json(body)
         .send();
     tokio::time::timeout(
@@ -89,19 +88,12 @@ async fn send_attempt(
     .map_err(|error| ApiError::unreachable(SERVICE, error))
 }
 
-async fn forward_chat_completions(
-    state: &ServerState,
-    path: &str,
-    mut body: Value,
-) -> ApiResult<Bytes> {
-    let Some(obj) = body.as_object_mut() else {
+async fn forward_generate_content(state: &ServerState, body: Value) -> ApiResult<Bytes> {
+    if !body.is_object() {
         return Err(ApiError::bad_request("Request body must be a JSON object"));
-    };
-    obj.insert("model".to_string(), Value::String(config::UTILITY_MODEL.to_string()));
-    obj.insert("stream".to_string(), Value::Bool(false));
+    }
 
-    let suffix = path.strip_prefix("/utility").unwrap_or(path);
-    let url = state.utility_keys.endpoint(suffix);
+    let url = state.utility_keys.endpoint();
     let key_index = AtomicUsize::new(state.utility_keys.current_index());
     let policy = ExponentialBuilder::default()
         .with_min_delay(Duration::from_millis(300))
@@ -155,15 +147,27 @@ async fn forward_chat_completions(
     Ok(bytes)
 }
 
+fn non_success_rig_error(err: ApiError) -> RigHttpError {
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        http_header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
+    let body = serde_json::to_string(&Value::Object(err.body)).unwrap_or_default();
+    let status =
+        HttpStatusCode::from_u16(err.status.as_u16()).unwrap_or(HttpStatusCode::BAD_GATEWAY);
+    RigHttpError::non_success_with_details(status, headers, body)
+}
+
 pub async fn handle_proxy(
     State(state): State<ServerState>,
     Extension(_user): Extension<VerifiedUser>,
-    AxumPath(path): AxumPath<String>,
+    AxumPath(_path): AxumPath<String>,
     body_bytes: Bytes,
 ) -> ApiResult<Response> {
     let body: Value = serde_json::from_slice(&body_bytes)
         .map_err(|_| ApiError::bad_request("Request body must be valid JSON"))?;
-    let bytes = forward_chat_completions(&state, &path, body).await?;
+    let bytes = forward_generate_content(&state, body).await?;
     Ok(([(http_header::CONTENT_TYPE, "application/json")], bytes).into_response())
 }
 
@@ -178,11 +182,11 @@ impl HttpClientExt for UtilityHttp {
         req: Request<Bytes>,
     ) -> impl Future<Output = RigHttpResult<http::Response<LazyBody>>> + Send + 'static {
         let state = self.state.clone();
-        let (parts, body_bytes) = req.into_parts();
+        let (_parts, body_bytes) = req.into_parts();
         async move {
             let body: Value = serde_json::from_slice(&body_bytes)
                 .map_err(|e| RigHttpError::permanent(std::io::Error::other(e)))?;
-            match forward_chat_completions(&state, parts.uri.path(), body).await {
+            match forward_generate_content(&state, body).await {
                 Ok(bytes) => {
                     let lazy: LazyBody = Box::pin(async move { Ok(bytes) });
                     http::Response::builder()
@@ -191,9 +195,7 @@ impl HttpClientExt for UtilityHttp {
                         .body(lazy)
                         .map_err(RigHttpError::Protocol)
                 }
-                Err(api_err) => Err(RigHttpError::permanent(std::io::Error::other(
-                    api_err.message().to_string(),
-                ))),
+                Err(api_err) => Err(non_success_rig_error(api_err)),
             }
         }
     }
@@ -214,11 +216,11 @@ impl HttpClientExt for UtilityHttp {
         req: Request<Bytes>,
     ) -> impl Future<Output = RigHttpResult<StreamingResponse>> + Send {
         let state = self.state.clone();
-        let (parts, body_bytes) = req.into_parts();
+        let (_parts, body_bytes) = req.into_parts();
         async move {
             let body: Value = serde_json::from_slice(&body_bytes)
                 .map_err(|e| RigHttpError::permanent(std::io::Error::other(e)))?;
-            match forward_chat_completions(&state, parts.uri.path(), body).await {
+            match forward_generate_content(&state, body).await {
                 Ok(bytes) => {
                     let stream: BoxedStream =
                         Box::pin(futures::stream::once(async move { Ok(bytes) }));
@@ -228,9 +230,7 @@ impl HttpClientExt for UtilityHttp {
                         .body(stream)
                         .map_err(RigHttpError::Protocol)
                 }
-                Err(api_err) => Err(RigHttpError::permanent(std::io::Error::other(
-                    api_err.message().to_string(),
-                ))),
+                Err(api_err) => Err(non_success_rig_error(api_err)),
             }
         }
     }

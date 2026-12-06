@@ -1,9 +1,9 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
-import { AlertCircle, ArrowRight, CheckCircle2, Loader2 } from 'lucide-react'
+import { AlertCircle, ArrowRight, CheckCircle2, Loader2, Phone, ShieldCheck } from 'lucide-react'
 import { BrandLogo } from '@/components/brand-logo'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -15,9 +15,34 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
-import { createAuthHandoff, signInWithGoogle, validateRedirectUri } from '@/lib/firebase'
+import { Input } from '@/components/ui/input'
+import { PhoneNumberInput } from '@/components/ui/phone-input'
+import {
+  DEFAULT_COUNTRY_ISO,
+  detectBrowserCountryIso,
+  findCountryByIso,
+} from '@/lib/countries'
+import {
+  abandonUnverifiedUserKeepalive,
+  buildSignedInSession,
+  confirmPhoneLinkCode,
+  createAuthHandoff,
+  createPhoneRecaptcha,
+  deleteUnverifiedUser,
+  formatAuthError,
+  isCredentialAlreadyInUse,
+  normalizePhoneE164,
+  sendPhoneLinkCode,
+  signInWithGoogleUser,
+  signOutFirebase,
+  validateRedirectUri,
+  type ConfirmationResult,
+  type RecaptchaVerifier,
+  type User,
+} from '@/lib/firebase'
 
 type PlatformLabel = 'Orch Web' | 'Orch Desktop' | 'Orch Mobile'
+type SignInStep = 'google' | 'phone' | 'otp' | 'done'
 
 function resolvePlatformLabel(raw: string | null): PlatformLabel {
   const value = raw?.trim().toLowerCase()
@@ -34,31 +59,233 @@ export function SignInClient() {
   const state = params.get('state')?.trim() || ''
   const hasValidRequest = Boolean(redirectUri && codeChallenge.length >= 43 && state.length >= 8)
 
-  const [status, setStatus] = useState<'idle' | 'working' | 'done' | 'error'>('idle')
+  const [step, setStep] = useState<SignInStep>('google')
+  const [busy, setBusy] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [callbackUrl, setCallbackUrl] = useState<string | null>(null)
 
-  const handleSignIn = async () => {
-    if (!hasValidRequest || !redirectUri) return
-    setStatus('working')
-    setErrorMessage(null)
-    try {
-      const session = await signInWithGoogle()
-      const code = await createAuthHandoff(session, codeChallenge)
-      const sep = redirectUri.includes('?') ? '&' : '?'
-      const target = `${redirectUri}${sep}code=${encodeURIComponent(code)}&state=${encodeURIComponent(state)}`
-      setCallbackUrl(target)
-      setStatus('done')
-      if (redirectUri.startsWith('http://') || redirectUri.startsWith('https://')) {
-        window.location.replace(target)
-      } else {
-        window.location.href = target
+  const [pendingUser, setPendingUser] = useState<User | null>(null)
+  const [countryIso, setCountryIso] = useState(DEFAULT_COUNTRY_ISO)
+  const [nationalNumber, setNationalNumber] = useState('')
+  const [verifiedPhoneTarget, setVerifiedPhoneTarget] = useState('')
+  const [otpInput, setOtpInput] = useState('')
+  const [confirmation, setConfirmation] = useState<ConfirmationResult | null>(null)
+
+  const recaptchaContainerRef = useRef<HTMLDivElement | null>(null)
+  const recaptchaRef = useRef<RecaptchaVerifier | null>(null)
+  const pendingAbandonTokenRef = useRef<string | null>(null)
+
+  const clearRecaptcha = () => {
+    if (recaptchaRef.current) {
+      try {
+        recaptchaRef.current.clear()
+      } catch {
+        // Ignore already-cleared widget
       }
-    } catch (err) {
-      setStatus('error')
-      setErrorMessage(err instanceof Error ? err.message : 'Unable to complete sign-in.')
+      recaptchaRef.current = null
+    }
+    if (recaptchaContainerRef.current) {
+      recaptchaContainerRef.current.replaceChildren()
     }
   }
+
+  useEffect(() => {
+    setCountryIso(detectBrowserCountryIso())
+    const onPageHide = () => {
+      const token = pendingAbandonTokenRef.current
+      if (token) {
+        pendingAbandonTokenRef.current = null
+        abandonUnverifiedUserKeepalive(token)
+      }
+    }
+    window.addEventListener('pagehide', onPageHide)
+    return () => {
+      window.removeEventListener('pagehide', onPageHide)
+      clearRecaptcha()
+    }
+  }, [])
+
+  const completeHandoff = async (user: User) => {
+    if (!redirectUri) return
+    const session = await buildSignedInSession(user)
+    const code = await createAuthHandoff(session, codeChallenge)
+    pendingAbandonTokenRef.current = null
+    setPendingUser(null)
+    setConfirmation(null)
+    clearRecaptcha()
+
+    const sep = redirectUri.includes('?') ? '&' : '?'
+    const target = `${redirectUri}${sep}code=${encodeURIComponent(code)}&state=${encodeURIComponent(state)}`
+    setCallbackUrl(target)
+    setStep('done')
+    if (redirectUri.startsWith('http://') || redirectUri.startsWith('https://')) {
+      window.location.replace(target)
+    } else {
+      window.location.href = target
+    }
+  }
+
+  const resetAndDeletePending = async (userToDelete: User | null, nextError: string | null) => {
+    pendingAbandonTokenRef.current = null
+    clearRecaptcha()
+    setConfirmation(null)
+    setNationalNumber('')
+    setOtpInput('')
+    setVerifiedPhoneTarget('')
+    setPendingUser(null)
+    if (userToDelete) {
+      try {
+        await deleteUnverifiedUser(userToDelete)
+      } catch {
+        await signOutFirebase()
+      }
+    } else {
+      await signOutFirebase()
+    }
+    setStep('google')
+    setErrorMessage(nextError)
+  }
+
+  const handleGoogleSignIn = async () => {
+    if (!hasValidRequest || !redirectUri || busy) return
+    setBusy(true)
+    setErrorMessage(null)
+    try {
+      const { user, hasLinkedPhone } = await signInWithGoogleUser()
+      if (hasLinkedPhone) {
+        await completeHandoff(user)
+        return
+      }
+      const unverifiedToken = await user.getIdToken()
+      pendingAbandonTokenRef.current = unverifiedToken
+      setPendingUser(user)
+      setNationalNumber('')
+      setOtpInput('')
+      setConfirmation(null)
+      setStep('phone')
+    } catch (err) {
+      await signOutFirebase()
+      setErrorMessage(formatAuthError(err))
+      setStep('google')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleSendCode = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!pendingUser || busy) return
+    const country = findCountryByIso(countryIso)
+    const normalized = normalizePhoneE164(`${country.dialCode}${nationalNumber}`)
+    if (!normalized) {
+      setErrorMessage('Enter a valid phone number for the selected country.')
+      return
+    }
+    const container = recaptchaContainerRef.current
+    if (!container) {
+      setErrorMessage('Verification container is not ready. Reload the page and try again.')
+      return
+    }
+
+    setBusy(true)
+    setErrorMessage(null)
+    clearRecaptcha()
+    try {
+      const verifier = createPhoneRecaptcha(container)
+      recaptchaRef.current = verifier
+      const result = await sendPhoneLinkCode(pendingUser, normalized, verifier)
+      setConfirmation(result)
+      setVerifiedPhoneTarget(normalized)
+      setOtpInput('')
+      setStep('otp')
+    } catch (err) {
+      if (isCredentialAlreadyInUse(err)) {
+        await resetAndDeletePending(pendingUser, formatAuthError(err))
+      } else {
+        clearRecaptcha()
+        setErrorMessage(formatAuthError(err))
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleVerifyOtp = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!pendingUser || !confirmation || busy) return
+    const cleanedCode = otpInput.replace(/\D/g, '')
+    if (cleanedCode.length !== 6) {
+      setErrorMessage('Enter the 6-digit verification code sent by SMS.')
+      return
+    }
+
+    setBusy(true)
+    setErrorMessage(null)
+    try {
+      const linkedUser = await confirmPhoneLinkCode(confirmation, cleanedCode)
+      try {
+        await completeHandoff(linkedUser)
+      } catch (handoffErr) {
+        // Backend rejects duplicate phone hashes (and deletes the Firebase user server-side)
+        pendingAbandonTokenRef.current = null
+        clearRecaptcha()
+        setConfirmation(null)
+        setPendingUser(null)
+        setNationalNumber('')
+        setOtpInput('')
+        setVerifiedPhoneTarget('')
+        await signOutFirebase()
+        setStep('google')
+        setErrorMessage(formatAuthError(handoffErr))
+      }
+    } catch (err) {
+      if (isCredentialAlreadyInUse(err)) {
+        await resetAndDeletePending(pendingUser, formatAuthError(err))
+      } else {
+        setErrorMessage(formatAuthError(err))
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleCancelPhoneStep = async () => {
+    if (busy) return
+    setBusy(true)
+    try {
+      await resetAndDeletePending(pendingUser, null)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleChangePhone = () => {
+    if (busy) return
+    clearRecaptcha()
+    setConfirmation(null)
+    setOtpInput('')
+    setErrorMessage(null)
+    setStep('phone')
+  }
+
+  const title =
+    step === 'done'
+      ? `Returning to ${platform}`
+      : step === 'phone'
+        ? 'Verify your phone number'
+        : step === 'otp'
+          ? 'Enter verification code'
+          : `Sign in to ${platform}`
+
+  const description = !hasValidRequest
+    ? 'Start sign-in directly from Orch Web, Orch Desktop, or Orch Mobile.'
+    : step === 'done'
+      ? `Your account is verified. Redirecting back to ${platform}.`
+      : step === 'phone'
+        ? `Signed in as ${pendingUser?.email ?? 'your Google account'}. Link your phone number once to finish creating your account — future sign-ins only need Google.`
+        : step === 'otp'
+          ? `Enter the 6-digit SMS code sent to ${verifiedPhoneTarget}.`
+          : `Continue with your Google account to sign in to ${platform}.`
 
   return (
     <main aria-live="polite" className="mx-auto flex min-h-[65vh] max-w-md items-center px-4 py-12 sm:px-6">
@@ -66,20 +293,15 @@ export function SignInClient() {
         <CardHeader className="space-y-3">
           <div className="flex items-center gap-3">
             <BrandLogo className="size-8" />
-            {status === 'done' && <CheckCircle2 className="size-4 text-primary" />}
+            {step === 'done' && <CheckCircle2 className="size-4 text-primary" />}
+            {(step === 'phone' || step === 'otp') && <ShieldCheck className="size-4 text-primary" />}
           </div>
-          <CardTitle className="text-2xl">
-            {status === 'done' ? `Returning to ${platform}` : `Sign in to ${platform}`}
-          </CardTitle>
-          <CardDescription>
-            {hasValidRequest
-              ? `Continue with your Google account to sign in to ${platform}.`
-              : 'Start sign-in directly from Orch Web, Orch Desktop, or Orch Mobile.'}
-          </CardDescription>
+          <CardTitle className="text-2xl">{title}</CardTitle>
+          <CardDescription>{description}</CardDescription>
         </CardHeader>
 
         <CardContent className="space-y-4">
-          {status === 'error' && errorMessage && (
+          {errorMessage && (
             <Alert variant="destructive">
               <AlertCircle className="size-4" />
               <AlertTitle>Sign-in failed</AlertTitle>
@@ -88,36 +310,146 @@ export function SignInClient() {
           )}
 
           {hasValidRequest ? (
-            status !== 'done' ? (
-              <Button
-                size="lg"
-                className="w-full"
-                disabled={status === 'working'}
-                onClick={handleSignIn}
-              >
-                {status === 'working' ? (
-                  <>
-                    <Loader2 className="size-4 animate-spin" />
-                    <span>Signing in…</span>
-                  </>
-                ) : (
-                  <>
-                    <span>Continue with Google</span>
-                    <ArrowRight className="size-4" />
-                  </>
-                )}
-              </Button>
-            ) : callbackUrl ? (
-              <Button
-                size="lg"
-                className="w-full"
-                nativeButton={false}
-                render={<a href={callbackUrl} />}
-              >
-                <span>Open {platform}</span>
-                <ArrowRight className="size-4" />
-              </Button>
-            ) : null
+            <>
+              {step === 'google' && (
+                <Button
+                  size="lg"
+                  className="w-full"
+                  disabled={busy}
+                  onClick={handleGoogleSignIn}
+                >
+                  {busy ? (
+                    <>
+                      <Loader2 className="size-4 animate-spin" />
+                      <span>Signing in…</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>Continue with Google</span>
+                      <ArrowRight className="size-4" />
+                    </>
+                  )}
+                </Button>
+              )}
+
+              {step === 'phone' && (
+                <form className="space-y-3" onSubmit={handleSendCode}>
+                  <div className="space-y-1.5">
+                    <label htmlFor="orch-phone-input" className="text-xs font-medium text-foreground">
+                      Phone number
+                    </label>
+                    <PhoneNumberInput
+                      id="orch-phone-input"
+                      countryIso={countryIso}
+                      onCountryChange={setCountryIso}
+                      nationalNumber={nationalNumber}
+                      onNationalNumberChange={setNationalNumber}
+                      autoFocus
+                      required
+                      disabled={busy}
+                      placeholder="Phone number"
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      Each phone number can only be linked to one Orch account. Canceling removes the unverified sign-in.
+                    </p>
+                  </div>
+                  <Button type="submit" size="lg" className="w-full" disabled={busy}>
+                    {busy ? (
+                      <>
+                        <Loader2 className="size-4 animate-spin" />
+                        <span>Sending code…</span>
+                      </>
+                    ) : (
+                      <>
+                        <Phone className="size-4" />
+                        <span>Send verification code</span>
+                      </>
+                    )}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="w-full"
+                    disabled={busy}
+                    onClick={handleCancelPhoneStep}
+                  >
+                    Cancel sign-in
+                  </Button>
+                </form>
+              )}
+
+              {step === 'otp' && (
+                <form className="space-y-3" onSubmit={handleVerifyOtp}>
+                  <div className="space-y-1.5">
+                    <label htmlFor="orch-otp-input" className="text-xs font-medium text-foreground">
+                      6-digit SMS code
+                    </label>
+                    <Input
+                      id="orch-otp-input"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      autoFocus
+                      required
+                      maxLength={6}
+                      disabled={busy}
+                      placeholder="123456"
+                      value={otpInput}
+                      onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      className="h-11 px-3.5 text-center font-mono text-lg tracking-[0.35em]"
+                    />
+                  </div>
+                  <Button type="submit" size="lg" className="w-full" disabled={busy}>
+                    {busy ? (
+                      <>
+                        <Loader2 className="size-4 animate-spin" />
+                        <span>Verifying…</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>Verify &amp; complete sign-in</span>
+                        <ArrowRight className="size-4" />
+                      </>
+                    )}
+                  </Button>
+                  <div className="flex items-center justify-between gap-2">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={busy}
+                      onClick={handleChangePhone}
+                    >
+                      Change number
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={busy}
+                      onClick={handleCancelPhoneStep}
+                    >
+                      Cancel sign-in
+                    </Button>
+                  </div>
+                </form>
+              )}
+
+              {step === 'done' && callbackUrl && (
+                <Button
+                  size="lg"
+                  className="w-full"
+                  nativeButton={false}
+                  render={<a href={callbackUrl} />}
+                >
+                  <span>Open {platform}</span>
+                  <ArrowRight className="size-4" />
+                </Button>
+              )}
+
+              <div ref={recaptchaContainerRef} />
+            </>
           ) : (
             <Button
               size="lg"

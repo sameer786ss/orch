@@ -48,15 +48,17 @@ async fn connect_endpoint(
             .map_err(|e| AppError::Connector(format!("MCP '{name}' invalid tool: {e}")))?;
         tools.push(converted);
     }
+    tools.sort_by(|a, b| a.definition().name.cmp(&b.definition().name));
     Ok((tools, Arc::new(conn)))
 }
 
 pub async fn connect_mcp_endpoints(
-    endpoints: Vec<McpEndpoint>,
+    mut endpoints: Vec<McpEndpoint>,
 ) -> AppResult<(Vec<DynamicTool>, Vec<Arc<dyn Any + Send + Sync>>)> {
     if endpoints.is_empty() {
         return Ok((Vec::new(), Vec::new()));
     }
+    endpoints.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.url.cmp(&b.url)));
     let results = join_all(endpoints.into_iter().map(connect_endpoint)).await;
     let mut tools = Vec::new();
     let mut handles = Vec::new();
@@ -65,5 +67,6 @@ pub async fn connect_mcp_endpoints(
         tools.extend(ep_tools);
         handles.push(conn);
     }
+    tools.sort_by(|a, b| a.definition().name.cmp(&b.definition().name));
     Ok((tools, handles))
 }

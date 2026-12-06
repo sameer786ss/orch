@@ -36,6 +36,7 @@ pub struct ServerState {
     pub storage: R2Storage,
     pub blobs: CloudBlobStore,
     pub firebase: FirebaseConfig,
+    pub verified_users_cache: Cache<String, String>,
     pub auth_handoffs: Cache<String, PendingAuthHandoff>,
     pub budget_cache: Cache<String, BudgetStatus>,
     pub budget_epoch: Arc<DashMap<String, u64>>,
@@ -101,6 +102,10 @@ impl ServerState {
             storage,
             blobs,
             firebase,
+            verified_users_cache: Cache::builder()
+                .time_to_live(Duration::from_secs(config::VERIFIED_USER_CACHE_TTL_SECS))
+                .max_capacity(config::VERIFIED_USER_CACHE_CAPACITY)
+                .build(),
             auth_handoffs: Cache::builder()
                 .time_to_live(Duration::from_secs(120))
                 .max_capacity(2048)

@@ -6,7 +6,9 @@ use axum::body::Body;
 use bytes::Bytes;
 use orch_core::config::CLOUD_SCRATCH_WORKSPACE;
 use orch_core::error::{AppError, AppResult};
-use orch_core::llm::{build_client_with_http, AttachmentRef, ChatClient};
+use orch_core::llm::{
+    build_client_with_http, build_gemini_client_with_http, AttachmentRef, ChatClient,
+};
 use orch_core::mcp::McpEndpoint;
 use orch_core::media;
 use orch_core::models::ModelInfo;
@@ -72,13 +74,13 @@ impl LlmProvider for CloudLlmProvider {
     }
 
     fn summary_model(&self) -> AppResult<DynModel<Completion>> {
-        Ok(build_client_with_http(
+        Ok(build_gemini_client_with_http(
             "http://inprocess",
             UtilityHttp {
                 state: self.state.clone(),
             },
         )
-        .chat("utility")
+        .completion(crate::shared::config::UTILITY_MODEL)
         .into())
     }
 

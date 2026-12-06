@@ -19,6 +19,7 @@ use crate::tools::ToolContext;
 use crate::util::clip_middle;
 
 pub type ChatClient = rig::providers::openai::OpenAI;
+pub type UtilityClient = rig::providers::gemini::Gemini;
 pub type ChatAgent = Agent;
 
 pub fn build_client_with_middleware<M>(base_url: impl Into<String>, auth: M) -> ChatClient
@@ -39,6 +40,31 @@ where
     H: rig::http_client::HttpClientExt + Clone + 'static,
 {
     rig::providers::openai::OpenAIConfig::new("")
+        .with_base_url(base_url)
+        .connect(http)
+}
+
+pub fn build_gemini_client_with_middleware<M>(
+    base_url: impl Into<String>,
+    auth: M,
+) -> UtilityClient
+where
+    M: reqwest_middleware::Middleware + Send + Sync + 'static,
+{
+    let client = reqwest_middleware::ClientBuilder::new(crate::util::http_client())
+        .with(crate::util::retry_middleware())
+        .with(auth)
+        .build();
+    rig::providers::gemini::GeminiConfig::new("")
+        .with_base_url(base_url)
+        .connect(ReqwestMiddlewareClient::from(client))
+}
+
+pub fn build_gemini_client_with_http<H>(base_url: impl Into<String>, http: H) -> UtilityClient
+where
+    H: rig::http_client::HttpClientExt + Clone + 'static,
+{
+    rig::providers::gemini::GeminiConfig::new("")
         .with_base_url(base_url)
         .connect(http)
 }
@@ -81,17 +107,24 @@ pub struct BuiltAgent {
 pub async fn build_agent(inputs: AgentInputs<'_>) -> BuiltAgent {
     let ctx = inputs.tools;
     let has_workspace = inputs.workspace.is_some() && ctx.base.is_some();
+
+    let mut connector_tools = inputs.connector_tools;
+    connector_tools.sort_by(|a, b| a.definition().name.cmp(&b.definition().name));
+    let connector_tool_names: Vec<String> = connector_tools
+        .iter()
+        .map(|dt| dt.definition().name)
+        .collect();
+    let connector_name_refs: Vec<&str> = connector_tool_names.iter().map(String::as_str).collect();
+
+    let active_workspace = has_workspace.then_some(inputs.workspace).flatten();
     let preamble = build_preamble(
-        inputs.workspace,
+        active_workspace,
         inputs.environment_note,
-        !inputs.connector_tools.is_empty(),
+        &connector_name_refs,
     );
 
     let counter = HeuristicTokenCounter::default();
     let mut overhead_tokens = counter.count(&Message::System { content: preamble.clone() }) as u64;
-    for dt in &inputs.connector_tools {
-        overhead_tokens = overhead_tokens.saturating_add(counter.count_tool(&dt.definition()) as u64);
-    }
 
     let mut model = inputs
         .client
@@ -109,9 +142,10 @@ pub async fn build_agent(inputs: AgentInputs<'_>) -> BuiltAgent {
         .preamble(preamble)
         .options(options)
         .accept_unknown_finish_reasons(true)
-        .dynamic_tools(inputs.connector_tools)
         .add_hook(OutputClip);
 
+    // Register static built-in tools FIRST in fixed canonical order so their schema prefix
+    // stays byte-identical across turns and sessions even when dynamic MCP tools change.
     if has_workspace {
         let read = ctx.read();
         let write = ctx.write();
@@ -140,6 +174,15 @@ pub async fn build_agent(inputs: AgentInputs<'_>) -> BuiltAgent {
             .tool(search)
             .tool(shell);
     }
+
+    // Register canonically sorted dynamic MCP tools AFTER built-in tools.
+    for dt in &connector_tools {
+        overhead_tokens = overhead_tokens.saturating_add(counter.count_tool(&dt.definition()) as u64);
+    }
+    if !connector_tools.is_empty() {
+        builder = builder.dynamic_tools(connector_tools);
+    }
+
     builder = builder.max_tokens(crate::models::DEFAULT_MAX_OUTPUT_TOKENS);
     BuiltAgent {
         agent: builder.build(),
@@ -155,7 +198,8 @@ pub async fn generate_title(model: &DynModel<Completion>, prompt: &str) -> AppRe
              Output only the title with no quotes, punctuation, or explanation."
                 .to_string(),
         )
-        .max_tokens(64);
+        .options(GenerationOptions::new().reasoning(Reasoning::Effort(Effort::Minimal)))
+        .max_tokens(128);
     let response = model
         .call(request)
         .await

@@ -212,7 +212,7 @@ impl AppState {
         });
     }
 
-    pub async fn complete_sign_in(&self, id_token: SecretString, profile: &auth::UserProfile) {
+    pub async fn complete_sign_in(&self, id_token: SecretString, profile: &auth::AuthUser) {
         self.set_secret_token(Some(id_token));
         self.set_authenticated_user(&profile.id);
         auth::save_cached_user_async(self.data_dir.clone(), profile.clone()).await;

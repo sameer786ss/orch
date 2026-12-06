@@ -91,16 +91,20 @@ pub const GCP_METADATA_TOKEN_URL: &str =
 pub const FIREBASE_SECURETOKEN_URL: &str = "https://securetoken.googleapis.com/v1/token";
 pub const FIREBASE_ACCOUNTS_LOOKUP_URL: &str =
     "https://identitytoolkit.googleapis.com/v1/accounts:lookup";
+pub const FIREBASE_ACCOUNTS_DELETE_URL: &str =
+    "https://identitytoolkit.googleapis.com/v1/accounts:delete";
 pub const TAVILY_MCP_URL: &str = "https://mcp.tavily.com/mcp";
 pub const COMPOSIO_API_BASE: &str = "https://backend.composio.dev/api/v3.1";
 pub const NVIDIA_OPENAI_BASE: &str = "https://integrate.api.nvidia.com/v1";
-pub const GEMINI_OPENAI_BASE: &str = "https://generativelanguage.googleapis.com/v1beta/openai";
+pub const GEMINI_API_BASE: &str = "https://generativelanguage.googleapis.com";
 
-pub const UTILITY_MODEL: &str = "gemini-3.5-flash-lite";
+pub use orch_core::config::UTILITY_MODEL;
 
 pub const DEFAULT_BUDGET_LIMIT_USD: f64 = 20.0;
 pub const BUDGET_CACHE_TTL_SECS: u64 = 30;
 pub const BUDGET_CACHE_CAPACITY: u64 = 2000;
+pub const VERIFIED_USER_CACHE_TTL_SECS: u64 = 300;
+pub const VERIFIED_USER_CACHE_CAPACITY: u64 = 4096;
 
 pub const HTTP_CONNECT_TIMEOUT_SECS: u64 = 15;
 pub const HTTP_REQUEST_TIMEOUT_SECS: u64 = 120;

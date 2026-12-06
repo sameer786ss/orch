@@ -1,18 +1,19 @@
 use axum::extract::State;
-use axum::http::header::AUTHORIZATION;
 use axum::http::HeaderMap;
 use axum::{Extension, Json};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use orch_core::wire::models::{
     AuthExchangeRequest, AuthExchangeResponse, AuthHandoffRequest, AuthHandoffResponse,
-    AuthRefreshRequest, AuthRefreshResponse, AuthUserDto,
+    AuthRefreshRequest, AuthRefreshResponse, AuthUserDto, OkResponse,
 };
 use ring::digest::{digest, SHA256};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::Deserialize;
 
-use crate::shared::auth::VerifiedUser;
+use crate::shared::auth::{
+    delete_firebase_user, extract_bearer, extract_linked_phone, FirebaseClaims, VerifiedUser,
+};
 use crate::shared::config;
 use crate::shared::error::{ApiError, ApiResult};
 use crate::state::ServerState;
@@ -70,17 +71,6 @@ struct FirebaseAccount {
 #[derive(Deserialize)]
 struct AccountsLookupResponse {
     users: Option<Vec<FirebaseAccount>>,
-}
-
-fn extract_bearer(headers: &HeaderMap) -> ApiResult<String> {
-    headers
-        .get(AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .map(str::trim)
-        .filter(|t| !t.is_empty())
-        .map(str::to_string)
-        .ok_or_else(ApiError::unauthorized)
 }
 
 #[utoipa::path(
@@ -264,4 +254,46 @@ pub async fn get_me(
         display_name: user.display_name,
         photo_url: user.photo_url,
     }))
+}
+
+#[utoipa::path(
+    post,
+    path = "/auth/abandon",
+    responses((status = 200, body = OkResponse))
+)]
+pub async fn abandon_unverified(
+    State(state): State<ServerState>,
+    Extension(claims): Extension<FirebaseClaims>,
+    headers: HeaderMap,
+) -> ApiResult<Json<OkResponse>> {
+    let uid = claims.user_id.trim();
+    if uid.is_empty() {
+        return Err(ApiError::unauthorized());
+    }
+    if extract_linked_phone(&claims).is_some() {
+        return Err(ApiError::forbidden(
+            "Verified accounts cannot be deleted through sign-in abandon.",
+        ));
+    }
+    let already_verified: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM verified_users WHERE user_id = $1)",
+    )
+    .bind(uid)
+    .fetch_one(&state.db.pool)
+    .await
+    .map_err(|e| ApiError::internal(format!("verified user check failed: {e}")))?;
+    if already_verified {
+        return Err(ApiError::forbidden(
+            "Verified accounts cannot be deleted through sign-in abandon.",
+        ));
+    }
+
+    let id_token = extract_bearer(&headers)?;
+    delete_firebase_user(&state.http, &state.config.firebase_api_key, &id_token)
+        .await
+        .map_err(|error| {
+            tracing::warn!(user = %uid, %error, "failed to delete abandoned Firebase user");
+            ApiError::bad_gateway("Unable to clean up unverified account")
+        })?;
+    Ok(Json(OkResponse { ok: true }))
 }

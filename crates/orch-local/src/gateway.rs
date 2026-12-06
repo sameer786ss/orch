@@ -5,7 +5,9 @@ use std::time::{Duration, Instant};
 use arc_swap::ArcSwapOption;
 use async_trait::async_trait;
 use orch_core::error::{AppError, AppResult};
-use orch_core::llm::{build_client_with_middleware, ChatClient};
+use orch_core::llm::{
+    build_client_with_middleware, build_gemini_client_with_middleware, ChatClient,
+};
 use orch_core::mcp::McpEndpoint;
 use orch_core::models::ModelInfo;
 use orch_core::traits::LlmProvider;
@@ -140,11 +142,11 @@ impl LlmProvider for GatewayLlmProvider {
 
     fn summary_model(&self) -> AppResult<DynModel<Completion>> {
         let _ = require_token(&self.token)?;
-        Ok(build_client_with_middleware(
+        Ok(build_gemini_client_with_middleware(
             format!("{}/utility", self.gateway_url),
             AuthMiddleware::new(self.token.clone()),
         )
-        .chat("utility")
+        .completion(orch_core::config::UTILITY_MODEL)
         .into())
     }
 

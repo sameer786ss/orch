@@ -87,7 +87,7 @@ async fn handle_sign_in_callback(app: &tauri::AppHandle, raw_url: &str) {
             let _ = app.emit(
                 "auth-changed",
                 serde_json::json!({
-                    "user": auth::user_display_from_profile(&completed.profile),
+                    "user": completed.profile,
                     "error": null
                 }),
             );

@@ -88,9 +88,9 @@ function applySessionEvent(s: ChatState, sessionId: string, ev: SessionStreamEve
   if (s.currentSessionId !== sessionId) return;
   switch (ev.type) {
     case "committed":
-      if (ev.seq > s.lastSeq) {
+      if (ev.seq >= s.lastSeq) {
         appendUniqueMessages(s.messages, ev.messages);
-        s.lastSeq = ev.seq;
+        s.lastSeq = Math.max(s.lastSeq, ev.seq);
       }
       s.optimisticUser = null;
       if (ev.usage) s.sessionTokens = ev.usage;
@@ -104,9 +104,9 @@ function applySessionEvent(s: ChatState, sessionId: string, ev: SessionStreamEve
       applyAppend(s, sessionId, ev);
       break;
     case "turnCommitted":
-      if (ev.lastSeq > s.lastSeq) {
+      if (ev.lastSeq >= s.lastSeq) {
         appendUniqueMessages(s.messages, ev.messages);
-        s.lastSeq = ev.lastSeq;
+        s.lastSeq = Math.max(s.lastSeq, ev.lastSeq);
       }
       s.optimisticUser = null;
       if (ev.usage) s.sessionTokens = ev.usage;
@@ -118,14 +118,12 @@ function applySessionEvent(s: ChatState, sessionId: string, ev: SessionStreamEve
       if (ev.error) {
         s.error = ev.error;
         if (s.optimisticUser) {
-          s.messages.push(s.optimisticUser);
+          appendUniqueMessages(s.messages, [s.optimisticUser]);
           s.optimisticUser = null;
         }
         if (s.activeTurn) {
           const orphan = s.activeTurn.message;
-          if (orphan.items.length > 0 || (orphan.text && orphan.text.length > 0)) {
-            s.messages.push({ ...orphan, streaming: false, error: ev.error });
-          }
+          appendUniqueMessages(s.messages, [{ ...orphan, streaming: false, error: ev.error }]);
         }
       }
       if (!ev.running) s.activeTurn = null;

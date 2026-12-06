@@ -7,7 +7,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
-import type { AuthExchangeResponse, AuthRefreshResponse, AuthUserDto, DictationEvent } from "@orch/api-client";
+import type { AuthUserDto, DictationEvent } from "@orch/api-client";
 import {
   clearStoredAuth,
   consumePendingPkce,
@@ -18,7 +18,7 @@ import {
 import { commands } from "./bindings";
 import { GCP_FUNCTIONS_URL, IS_WEB, WEB_SIGNIN_BASE_URL } from "./env";
 import { startPcm16Capture, type PcmCaptureHandle } from "./pcmAudioWorklet";
-import { cloudApi, registerWebTokenGetter, type OrchTarget } from "./transport";
+import { cloudApi, publicCloudApi, registerWebTokenGetter, type OrchTarget } from "./transport";
 import { getBasename, IS_MAC } from "./utils";
 
 export type DocumentArtifactKind = "pdf" | "docx" | "xlsx" | "pptx";
@@ -170,15 +170,23 @@ function emitWeb<K extends keyof WebShellListeners>(
   }
 }
 
+class AuthHttpError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 async function refreshWebTokenLocked(): Promise<string> {
-  if (!webRefreshToken) throw new Error("You are signed out. Sign in again to continue.");
-  const resp = await globalThis.fetch(`${GCP_FUNCTIONS_URL}/auth/refresh`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ refreshToken: webRefreshToken }),
+  if (!webRefreshToken) throw new AuthHttpError(401, "You are signed out. Sign in again to continue.");
+  const { data: parsed, response } = await publicCloudApi.POST("/auth/refresh", {
+    body: { refreshToken: webRefreshToken },
   });
-  if (!resp.ok) throw new Error(`Session refresh failed (HTTP ${resp.status})`);
-  const parsed = (await resp.json()) as AuthRefreshResponse;
+  if (!response.ok || !parsed) {
+    throw new AuthHttpError(response.status, `Session refresh failed (HTTP ${response.status})`);
+  }
   cachedIdToken = parsed.idToken;
   cachedTokenExp = jwtExpiry(parsed.idToken) ?? 0;
   if (parsed.refreshToken && parsed.refreshToken !== webRefreshToken) {
@@ -210,13 +218,12 @@ async function hydrateWebAuth(): Promise<UserDisplay | null> {
       queueMicrotask(() => emitWeb("auth-error", { error: "Sign-in state mismatch. Please try again." }));
     } else {
       try {
-        const resp = await globalThis.fetch(`${GCP_FUNCTIONS_URL}/auth/exchange`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ code, codeVerifier: pending.codeVerifier }),
+        const { data: exchanged, response } = await publicCloudApi.POST("/auth/exchange", {
+          body: { code, codeVerifier: pending.codeVerifier },
         });
-        if (!resp.ok) throw new Error(`Sign-in exchange failed (HTTP ${resp.status})`);
-        const exchanged = (await resp.json()) as AuthExchangeResponse;
+        if (!response.ok || !exchanged) {
+          throw new AuthHttpError(response.status, `Sign-in exchange failed (HTTP ${response.status})`);
+        }
         cachedIdToken = exchanged.idToken;
         cachedTokenExp = jwtExpiry(exchanged.idToken) ?? 0;
         webRefreshToken = exchanged.refreshToken;
@@ -241,12 +248,15 @@ async function hydrateWebAuth(): Promise<UserDisplay | null> {
   try {
     await refreshWebTokenLocked();
     return webUser;
-  } catch {
-    webRefreshToken = null;
-    cachedIdToken = null;
-    webUser = null;
-    await clearStoredAuth();
-    return null;
+  } catch (err) {
+    if (err instanceof AuthHttpError && err.status === 401) {
+      webRefreshToken = null;
+      cachedIdToken = null;
+      webUser = null;
+      await clearStoredAuth();
+      return null;
+    }
+    return webUser;
   }
 }
 
@@ -535,9 +545,10 @@ export const native = {
       webListeners["auth-changed"].add(cb);
       return () => webListeners["auth-changed"].delete(cb);
     }
-    return listen<{ user: UserDisplay | null; error: string | null }>("auth-changed", (ev) => {
-      desktopUserId = ev.payload.user?.id ?? null;
-      cb(ev.payload);
+    return listen<{ user: AuthUserDto | null; error: string | null }>("auth-changed", (ev) => {
+      const user = ev.payload.user ? userDisplayFromDto(ev.payload.user) : null;
+      desktopUserId = user?.id ?? null;
+      cb({ user, error: ev.payload.error });
     });
   },
 
@@ -572,7 +583,8 @@ export const native = {
       if (!authReadyPromise) authReadyPromise = hydrateWebAuth();
       return authReadyPromise;
     }
-    const user = await commands.getAuthUser();
+    const raw = await commands.getAuthUser();
+    const user = raw ? userDisplayFromDto(raw) : null;
     desktopUserId = user?.id ?? null;
     return user;
   },

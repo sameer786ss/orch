@@ -10,7 +10,7 @@ use crate::wire::events::SessionStreamEvent;
 use crate::wire::models::{ModelInfo, StartTurnResponse};
 use rig::conversation::{StopCause, TurnEnd};
 use rig_tools::workspace::Workspace;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, RwLock};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
@@ -277,6 +277,7 @@ impl TurnSupervisor {
         tokio::spawn(async move {
             let user_id = params.user_id.clone();
             let session_id = params.session_id.clone();
+            let current_title = Arc::new(RwLock::new(params.existing_title.clone()));
             let mut heartbeat = HeartbeatGuard::spawn(params.store.clone(), session_id.clone(), run.clone());
 
             let cleanup = || {
@@ -317,19 +318,20 @@ impl TurnSupervisor {
                         None
                     };
                     let _ = params.store.release_run(&session_id, &run.run_id).await;
+                    let latest_title = current_title.read().await.clone();
                     match saved {
                         Some((seq, msgs)) => {
                             run.mark_committed(seq, msgs, None);
                             params
                                 .callbacks
-                                .on_session_changed(&session_id, false, params.existing_title.clone(), seq)
+                                .on_session_changed(&session_id, false, latest_title, seq)
                                 .await;
                         }
                         None => {
                             run.mark_save_failed(msg);
                             params
                                 .callbacks
-                                .on_session_changed(&session_id, false, params.existing_title.clone(), params.initial_seq)
+                                .on_session_changed(&session_id, false, latest_title, params.initial_seq)
                                 .await;
                         }
                     }
@@ -350,19 +352,32 @@ impl TurnSupervisor {
                 let store = params.store.clone();
                 let cb = params.callbacks.clone();
                 let sup_title = sup.clone();
+                let title_slot = current_title.clone();
                 let uid = user_id.clone();
                 let sid = session_id.clone();
                 let prompt = params.prompt.clone();
                 tokio::spawn(async move {
-                    let Ok(title) = generate_title(&title_model, &prompt).await else { return };
+                    let title = match generate_title(&title_model, &prompt).await {
+                        Ok(title) => title,
+                        Err(error) => {
+                            tracing::warn!(session = %sid, %error, "title generation failed");
+                            return;
+                        }
+                    };
                     let trimmed = title.trim();
                     if trimmed.is_empty() {
                         return;
                     }
                     let clipped = crate::util::truncate_chars(trimmed, 120).to_string();
-                    if store.set_session_title(&sid, &clipped).await.is_ok() {
-                        let last_seq = store.latest_seq(&sid).await.unwrap_or(0);
-                        cb.on_title_generated(&sid, clipped, last_seq, sup_title.is_running(&uid, &sid)).await;
+                    match store.set_session_title(&sid, &clipped).await {
+                        Ok(()) => {
+                            *title_slot.write().await = Some(clipped.clone());
+                            let last_seq = store.latest_seq(&sid).await.unwrap_or(0);
+                            cb.on_title_generated(&sid, clipped, last_seq, sup_title.is_running(&uid, &sid)).await;
+                        }
+                        Err(error) => {
+                            tracing::warn!(session = %sid, %error, "failed to persist generated title");
+                        }
                     }
                 });
             }
@@ -456,9 +471,10 @@ impl TurnSupervisor {
             };
             run.set_base_seq(base_seq);
 
+            let title_now = current_title.read().await.clone();
             params
                 .callbacks
-                .on_session_changed(&session_id, true, params.existing_title.clone(), base_seq)
+                .on_session_changed(&session_id, true, title_now, base_seq)
                 .await;
 
             let _keep = (resolved.keep_alive, mcp_keep_alive);
@@ -468,6 +484,7 @@ impl TurnSupervisor {
 
             heartbeat.shutdown().await;
 
+            let final_title = current_title.read().await.clone();
             match chat.finish(&prompt_msg, result).await {
                 Ok(fin) => {
                     if !fin.run_released
@@ -479,7 +496,7 @@ impl TurnSupervisor {
                     run.mark_committed(final_seq, fin.messages, fin.usage);
                     params
                         .callbacks
-                        .on_session_changed(&session_id, false, params.existing_title, final_seq)
+                        .on_session_changed(&session_id, false, final_title, final_seq)
                         .await;
                 }
                 Err(error) => {
@@ -493,7 +510,7 @@ impl TurnSupervisor {
                     let seq = chat.last_committed_seq().max(base_seq);
                     params
                         .callbacks
-                        .on_session_changed(&session_id, false, params.existing_title, seq)
+                        .on_session_changed(&session_id, false, final_title, seq)
                         .await;
                 }
             }

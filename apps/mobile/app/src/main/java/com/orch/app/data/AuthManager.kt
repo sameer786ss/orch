@@ -181,7 +181,7 @@ class AuthManager private constructor(context: Context) {
         val refreshed = try {
             withContext(Dispatchers.IO) { refreshToken(BuildConfig.GCP_FUNCTIONS_URL, refreshToken) }
         } catch (err: ApiError) {
-            if (err.status == 401 || (err.status == 400 && FATAL_REFRESH_CODES.any { err.message.contains(it) })) {
+            if (err.status == 401) {
                 clearSession()
             }
             throw err
@@ -317,12 +317,6 @@ class AuthManager private constructor(context: Context) {
         private const val CALLBACK_URI = "orch://auth-callback"
         private const val PKCE_WINDOW_MS = 600_000L
         private const val REFRESH_SKEW_SECS = 300L
-        private val FATAL_REFRESH_CODES = listOf(
-            "INVALID_REFRESH_TOKEN",
-            "TOKEN_EXPIRED",
-            "USER_DISABLED",
-            "USER_NOT_FOUND"
-        )
         private val KEY_REFRESH_TOKEN = stringPreferencesKey("refresh_token")
         private val KEY_UID = stringPreferencesKey("uid")
         private val KEY_EMAIL = stringPreferencesKey("email")

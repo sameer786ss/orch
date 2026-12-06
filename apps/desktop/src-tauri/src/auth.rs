@@ -1,62 +1,17 @@
 use std::path::{Path, PathBuf};
 
-use base64::Engine;
 use orch_client_core::auth::{
     build_signin_url, exchange_handoff_code, fetch_gateway_user, generate_pkce, jwt_expiry_secs,
-    refresh_gateway_token, PkceChallenge,
+    jwt_user_id as core_jwt_user_id, refresh_gateway_token, PkceChallenge,
 };
 use orch_core::error::{AppError, AppResult};
 use secrecy::{ExposeSecret, SecretString};
-use serde::{Deserialize, Serialize};
 
 use crate::config;
-pub use crate::types::UserDisplay;
+pub use crate::types::AuthUser;
 
 const KEYRING_REFRESH_ACCOUNT: &str = "refresh_token";
 const CACHED_USER_FILE: &str = "user.json";
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct UserProfile {
-    pub id: String,
-    pub email: Option<String>,
-    pub display_name: Option<String>,
-    pub photo_url: Option<String>,
-}
-
-pub fn user_display_from_profile(p: &UserProfile) -> UserDisplay {
-    let display_name = p
-        .display_name
-        .as_deref()
-        .filter(|s| !s.is_empty())
-        .or_else(|| {
-            p.email
-                .as_deref()
-                .and_then(|e| e.split('@').next())
-                .filter(|s| !s.is_empty())
-        })
-        .unwrap_or("there")
-        .to_string();
-
-    let avatar_url = p
-        .photo_url
-        .as_deref()
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
-
-    let initial = display_name
-        .chars()
-        .next()
-        .map(|c| c.to_uppercase().to_string())
-        .unwrap_or_else(|| "?".to_string());
-
-    UserDisplay {
-        id: p.id.clone(),
-        email: p.email.clone(),
-        display_name,
-        avatar_url,
-        initial,
-    }
-}
 
 #[derive(Debug, Clone)]
 pub struct AuthSession {
@@ -66,7 +21,7 @@ pub struct AuthSession {
 
 pub struct CompletedSignIn {
     pub id_token: SecretString,
-    pub profile: UserProfile,
+    pub profile: AuthUser,
 }
 
 pub fn start_pkce_signin() -> AppResult<(String, PkceChallenge)> {
@@ -82,7 +37,7 @@ pub fn start_pkce_signin() -> AppResult<(String, PkceChallenge)> {
     Ok((url, pkce))
 }
 
-pub async fn get_user(id_token: &str) -> AppResult<UserProfile> {
+pub async fn get_user(id_token: &str) -> AppResult<AuthUser> {
     let http = orch_core::util::http_client();
     let user = fetch_gateway_user(&http, config::gcp_functions_url(), id_token)
         .await
@@ -94,12 +49,7 @@ pub async fn get_user(id_token: &str) -> AppResult<UserProfile> {
             None => AppError::Network(err.message().to_string()),
         })?;
 
-    Ok(UserProfile {
-        id: user.id,
-        email: user.email,
-        display_name: user.display_name,
-        photo_url: user.photo_url,
-    })
+    Ok(user.into())
 }
 
 pub async fn refresh_session(refresh_token: &str) -> AppResult<AuthSession> {
@@ -107,12 +57,7 @@ pub async fn refresh_session(refresh_token: &str) -> AppResult<AuthSession> {
     let res = refresh_gateway_token(&http, config::gcp_functions_url(), refresh_token)
         .await
         .map_err(|err| {
-            if err.status() == Some(401)
-                || (err.status() == Some(400)
-                    && ["INVALID_REFRESH_TOKEN", "TOKEN_EXPIRED", "USER_DISABLED", "USER_NOT_FOUND"]
-                        .iter()
-                        .any(|code| err.message().contains(code)))
-            {
+            if err.status() == Some(401) {
                 return AppError::AuthExpired;
             }
             match err.status() {
@@ -155,7 +100,7 @@ fn cached_user_path(data_dir: &Path) -> PathBuf {
     data_dir.join(CACHED_USER_FILE)
 }
 
-fn save_cached_user(data_dir: &Path, profile: &UserProfile) {
+fn save_cached_user(data_dir: &Path, profile: &AuthUser) {
     if let Ok(json) = serde_json::to_vec(profile) {
         let path = cached_user_path(data_dir);
         if let Ok(mut tmp) = tempfile::NamedTempFile::new_in(data_dir) {
@@ -167,16 +112,16 @@ fn save_cached_user(data_dir: &Path, profile: &UserProfile) {
     }
 }
 
-pub async fn save_cached_user_async(data_dir: PathBuf, profile: UserProfile) {
+pub async fn save_cached_user_async(data_dir: PathBuf, profile: AuthUser) {
     let _ = tokio::task::spawn_blocking(move || save_cached_user(&data_dir, &profile)).await;
 }
 
-fn load_cached_user(data_dir: &Path) -> Option<UserProfile> {
+fn load_cached_user(data_dir: &Path) -> Option<AuthUser> {
     let raw = std::fs::read(cached_user_path(data_dir)).ok()?;
     serde_json::from_slice(&raw).ok()
 }
 
-pub async fn load_cached_user_async(data_dir: PathBuf) -> Option<UserProfile> {
+pub async fn load_cached_user_async(data_dir: PathBuf) -> Option<AuthUser> {
     tokio::task::spawn_blocking(move || load_cached_user(&data_dir))
         .await
         .ok()
@@ -196,16 +141,7 @@ pub fn jwt_expiry(token: &str) -> Option<i64> {
 }
 
 pub fn jwt_user_id(token: &str) -> Option<String> {
-    let payload = token.split('.').nth(1)?;
-    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(payload.trim_end_matches('='))
-        .ok()?;
-    let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    value
-        .get("user_id")
-        .or_else(|| value.get("sub"))
-        .and_then(|v| v.as_str())
-        .map(String::from)
+    core_jwt_user_id(token.to_string())
 }
 
 #[derive(Default)]
@@ -267,15 +203,8 @@ pub async fn handle_auth_callback(
         .await
         .map_err(|e| e.to_string())?;
 
-    let profile = UserProfile {
-        id: res.user.id,
-        email: res.user.email,
-        display_name: res.user.display_name,
-        photo_url: res.user.photo_url,
-    };
-
     Ok(CompletedSignIn {
         id_token: SecretString::from(res.id_token),
-        profile,
+        profile: res.user.into(),
     })
 }

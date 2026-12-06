@@ -1,11 +1,12 @@
-use std::collections::HashMap;
+use std::collections::hash_map::Entry as MapEntry;
+use std::collections::{HashMap, HashSet};
 
 use crate::wire::events::{SessionRecordPage, ToolStatus};
 use crate::wire::views::{AttachmentView, ChatMessageView, MessageItemView, MessageRole};
 use rig::completion::Message;
 use rig::conversation::{
-    is_attachment_text, Aside, Author, CallRef, Conversation, EntryRef, Halt, MessageId, TurnEnd,
-    TurnRecord,
+    is_attachment_text, Aside, AsideId, Author, CallRef, Conversation, EntryRef, Halt, MessageId,
+    TurnEnd, TurnRecord,
 };
 use rig::message::{AssistantContent, CallId, StopReason, ToolResult, ToolResultContent, UserContent};
 use serde::{Deserialize, Serialize};
@@ -49,12 +50,24 @@ pub struct CompactionMetaAside {
     pub context_tokens: u64,
 }
 
+/// Even sequence numbers for conversation entries (`2, 4, 6, ...`), reserving
+/// `1` for empty-session standalone failures and odd numbers (`seq + 1`) for
+/// terminal turn outcomes (`Failed` / `Stopped`) attached after each entry so
+/// `last_seq` strictly advances when a turn ends without emitting a new entry.
 pub fn entry_seq(id: MessageId) -> i64 {
-    (id.get() + 1) as i64
+    (id.get() as i64) * 2 + 2
 }
 
 pub fn last_seq_of(conv: &Conversation) -> i64 {
-    conv.entries().next_back().map(|e| entry_seq(e.id)).unwrap_or(0)
+    let base = conv.entries().next_back().map(|e| entry_seq(e.id)).unwrap_or(0);
+    let has_terminal_tail = conv.turns().next_back().is_some_and(|(_, r)| {
+        matches!(r.end, Some(TurnEnd::Failed { .. } | TurnEnd::Stopped { .. }))
+    });
+    if has_terminal_tail {
+        base + 1
+    } else {
+        base
+    }
 }
 
 pub fn set_attachments_aside(conv: &mut Conversation, after: MessageId, attachments: &[AttachmentView]) {
@@ -200,15 +213,58 @@ fn ensure_assistant<'a>(
     })
 }
 
-fn turn_outcomes_by_start(conv: &Conversation) -> HashMap<MessageId, TurnEnd> {
-    let mut map = HashMap::new();
-    for (_, TurnRecord { start, end, .. }) in conv.turns() {
-        if let Some(end) = end {
-            let key = conv.request(start).map(|e| e.id).unwrap_or(start);
-            map.insert(key, end);
+struct TurnOutcomes {
+    by_request: HashMap<MessageId, TurnEnd>,
+    standalone_after: HashMap<Option<MessageId>, Vec<(AsideId, TurnEnd)>>,
+}
+
+fn index_turn_outcomes(conv: &Conversation) -> TurnOutcomes {
+    let request_ids: HashSet<MessageId> = conv
+        .entries()
+        .filter(|e| e.is_request())
+        .map(|e| e.id)
+        .collect();
+    let entry_ids: HashSet<MessageId> = conv.entries().map(|e| e.id).collect();
+    let mut by_request = HashMap::new();
+    let mut standalone_after: HashMap<Option<MessageId>, Vec<(AsideId, TurnEnd)>> = HashMap::new();
+
+    for (aside_id, aside) in conv.asides() {
+        let Some(TurnRecord { start, end: Some(end), .. }) = TurnRecord::of(aside) else {
+            continue;
+        };
+        if let Some(after_id) = aside.after
+            && request_ids.contains(&after_id)
+        {
+            match by_request.entry(after_id) {
+                MapEntry::Vacant(slot) => {
+                    slot.insert(end);
+                }
+                MapEntry::Occupied(_) => {
+                    standalone_after
+                        .entry(Some(after_id))
+                        .or_default()
+                        .push((aside_id, end));
+                }
+            }
+            continue;
         }
+        if let Some(req) = conv.request(start)
+            && !by_request.contains_key(&req.id)
+        {
+            by_request.insert(req.id, end);
+            continue;
+        }
+        let anchor = aside.after.filter(|id| entry_ids.contains(id));
+        standalone_after
+            .entry(anchor)
+            .or_default()
+            .push((aside_id, end));
     }
-    map
+
+    TurnOutcomes {
+        by_request,
+        standalone_after,
+    }
 }
 
 fn ensure_work_item(msg: &mut ChatMessageView, work_active: &mut bool) {
@@ -252,12 +308,14 @@ fn apply_turn_end(
 ) {
     match end {
         Some(TurnEnd::Failed { why }) => {
-            if let Some((_, _, msg)) = current.as_mut() {
+            if let Some((_, last, msg)) = current.as_mut() {
                 msg.error = Some(why);
+                *last = (*last).max(turn_seq) + 1;
             } else {
+                let end_seq = turn_seq + 1;
                 out.push((
-                    turn_seq,
-                    turn_seq,
+                    end_seq,
+                    end_seq,
                     ChatMessageView {
                         id: format!("m{}-err", turn_id.get()),
                         role: MessageRole::Assistant,
@@ -272,12 +330,14 @@ fn apply_turn_end(
             }
         }
         Some(TurnEnd::Stopped { .. }) => {
-            if let Some((_, _, msg)) = current.as_mut() {
+            if let Some((_, last, msg)) = current.as_mut() {
                 mark_work_stopped(msg);
+                *last = (*last).max(turn_seq) + 1;
             } else {
+                let end_seq = turn_seq + 1;
                 out.push((
-                    turn_seq,
-                    turn_seq,
+                    end_seq,
+                    end_seq,
                     ChatMessageView {
                         id: format!("m{}-stop", turn_id.get()),
                         role: MessageRole::Assistant,
@@ -299,17 +359,85 @@ fn apply_turn_end(
     }
 }
 
+fn emit_standalone_turn_end(
+    aside_id: AsideId,
+    end: TurnEnd,
+    seq: i64,
+    out: &mut Vec<(i64, i64, ChatMessageView)>,
+) {
+    match end {
+        TurnEnd::Failed { why } => {
+            out.push((
+                seq,
+                seq,
+                ChatMessageView {
+                    id: format!("m-err-{}", aside_id.get()),
+                    role: MessageRole::Assistant,
+                    text: None,
+                    items: Vec::new(),
+                    attachments: Vec::new(),
+                    streaming: false,
+                    error: Some(why),
+                    notice: None,
+                },
+            ));
+        }
+        TurnEnd::Stopped { .. } => {
+            out.push((
+                seq,
+                seq,
+                ChatMessageView {
+                    id: format!("m-stop-{}", aside_id.get()),
+                    role: MessageRole::Assistant,
+                    text: None,
+                    items: vec![MessageItemView::Work {
+                        id: format!("m-stopped-{}", aside_id.get()),
+                        active: false,
+                        stopped: true,
+                    }],
+                    attachments: Vec::new(),
+                    streaming: false,
+                    error: None,
+                    notice: None,
+                },
+            ));
+        }
+        TurnEnd::Answered { .. } => {}
+    }
+}
+
+fn flush_standalone_anchors(
+    pending: &mut Vec<(MessageId, i64)>,
+    standalone_after: &mut HashMap<Option<MessageId>, Vec<(AsideId, TurnEnd)>>,
+    out: &mut Vec<(i64, i64, ChatMessageView)>,
+) {
+    for (anchor_id, anchor_seq) in pending.drain(..) {
+        if let Some(list) = standalone_after.remove(&Some(anchor_id)) {
+            for (aside_id, end) in list {
+                emit_standalone_turn_end(aside_id, end, anchor_seq + 1, out);
+            }
+        }
+    }
+}
+
 pub fn project_conversation(conv: &Conversation) -> Vec<(i64, i64, ChatMessageView)> {
     let summary_author = rig_memory::summary_author();
     let seqs = chronological_seqs(conv, &summary_author);
     let tool_results = collect_tool_results(conv, &summary_author);
     let (attachment_metas, compaction_metas) = index_asides(conv);
-    let turn_ends = turn_outcomes_by_start(conv);
+    let mut turn_outcomes = index_turn_outcomes(conv);
 
     let mut out = Vec::new();
     let mut current: Option<(i64, i64, ChatMessageView)> = None;
     let mut active_turn: Option<(MessageId, i64)> = None;
+    let mut pending_anchors: Vec<(MessageId, i64)> = Vec::new();
     let mut work_open = false;
+
+    if let Some(early) = turn_outcomes.standalone_after.remove(&None) {
+        for (aside_id, end) in early {
+            emit_standalone_turn_end(aside_id, end, 1, &mut out);
+        }
+    }
 
     for entry in conv.entries() {
         let seq = seqs.get(&entry.id).copied().unwrap_or_else(|| entry_seq(entry.id));
@@ -323,23 +451,39 @@ pub fn project_conversation(conv: &Conversation) -> Vec<(i64, i64, ChatMessageVi
                 original_message_count: meta.map_or(0, |m| m.original_message_count),
                 ts: meta.map_or(entry.made as i64, |m| m.ts),
             });
+            pending_anchors.push((entry.id, seq));
             continue;
         }
         if entry.is_stop_marker() {
+            pending_anchors.push((entry.id, seq));
             continue;
         }
         match entry.message {
-            Message::System { .. } => {}
+            Message::System { .. } => {
+                pending_anchors.push((entry.id, seq));
+            }
             Message::User { .. } if !entry.is_request() => {
                 if let Some(slot) = current.as_mut() {
                     slot.1 = seq;
                 }
+                pending_anchors.push((entry.id, seq));
             }
             Message::User { .. } => {
                 if let Some((prev_id, prev_seq)) = active_turn.take() {
-                    apply_turn_end(turn_ends.get(&prev_id).cloned(), prev_id, prev_seq, &mut current, &mut out);
+                    apply_turn_end(
+                        turn_outcomes.by_request.get(&prev_id).cloned(),
+                        prev_id,
+                        prev_seq,
+                        &mut current,
+                        &mut out,
+                    );
                 }
                 finish_assistant(&mut current, &mut out);
+                flush_standalone_anchors(
+                    &mut pending_anchors,
+                    &mut turn_outcomes.standalone_after,
+                    &mut out,
+                );
                 work_open = false;
                 let text = extract_user_text(entry.message);
                 let attachments = attachment_metas.get(&entry.id).cloned().unwrap_or_default();
@@ -358,6 +502,7 @@ pub fn project_conversation(conv: &Conversation) -> Vec<(i64, i64, ChatMessageVi
                     },
                 ));
                 active_turn = Some((entry.id, seq));
+                pending_anchors.push((entry.id, seq));
             }
             Message::Assistant(reply) => {
                 let slot = ensure_assistant(&mut current, &entry, seq);
@@ -414,29 +559,19 @@ pub fn project_conversation(conv: &Conversation) -> Vec<(i64, i64, ChatMessageVi
                         _ => {}
                     }
                 }
+                pending_anchors.push((entry.id, seq));
             }
         }
     }
 
     if let Some((turn_id, turn_seq)) = active_turn.take() {
-        apply_turn_end(turn_ends.get(&turn_id).cloned(), turn_id, turn_seq, &mut current, &mut out);
-    } else if current.is_none()
-        && let Some((_, TurnRecord { end: Some(TurnEnd::Failed { why }), .. })) = conv.turns().next_back()
-    {
-        out.push((
-            0,
-            0,
-            ChatMessageView {
-                id: "m-err".to_string(),
-                role: MessageRole::Assistant,
-                text: None,
-                items: Vec::new(),
-                attachments: Vec::new(),
-                streaming: false,
-                error: Some(why),
-                notice: None,
-            },
-        ));
+        apply_turn_end(
+            turn_outcomes.by_request.get(&turn_id).cloned(),
+            turn_id,
+            turn_seq,
+            &mut current,
+            &mut out,
+        );
     }
 
     if conv.halted() == Some(Halt::Stopped)
@@ -446,12 +581,20 @@ pub fn project_conversation(conv: &Conversation) -> Vec<(i64, i64, ChatMessageVi
     }
 
     finish_assistant(&mut current, &mut out);
+    flush_standalone_anchors(
+        &mut pending_anchors,
+        &mut turn_outcomes.standalone_after,
+        &mut out,
+    );
     out
 }
 
 pub fn project_page(conv: &Conversation, limit: usize, before: Option<i64>) -> SessionRecordPage {
-    let last_seq = last_seq_of(conv);
     let projected = project_conversation(conv);
+    let last_seq = projected
+        .iter()
+        .map(|(_, last, _)| *last)
+        .fold(last_seq_of(conv), i64::max);
     let eligible: Vec<(i64, i64, ChatMessageView)> = match before {
         Some(b) => projected.into_iter().filter(|(_, last, _)| *last < b).collect(),
         None => projected,
@@ -472,8 +615,12 @@ pub fn project_page(conv: &Conversation, limit: usize, before: Option<i64>) -> S
 }
 
 pub fn project_after(conv: &Conversation, after_seq: i64) -> (i64, Vec<ChatMessageView>) {
-    let last_seq = last_seq_of(conv);
-    let messages = project_conversation(conv)
+    let projected = project_conversation(conv);
+    let last_seq = projected
+        .iter()
+        .map(|(_, last, _)| *last)
+        .fold(last_seq_of(conv), i64::max);
+    let messages = projected
         .into_iter()
         .filter(|(_, last, _)| *last > after_seq)
         .map(|(_, _, m)| m)

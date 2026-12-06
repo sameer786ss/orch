@@ -170,10 +170,10 @@ class SessionReducer {
             is SessionStreamEvent.Heartbeat -> Unit
 
             is SessionStreamEvent.Committed -> {
-                if (event.seq <= lastSeq) {
+                if (event.seq < lastSeq) {
                     return ApplyOutcome(emptyList(), needsResync = false)
                 }
-                lastSeq = event.seq
+                lastSeq = maxOf(lastSeq, event.seq)
                 if (earliestSeq == null) earliestSeq = event.seq
                 event.usage?.let { usage = it }
                 val fresh = pushCommittedLocked(event.messages)
@@ -269,9 +269,7 @@ class SessionReducer {
                     if (err != null) {
                         val toKeep = buildList {
                             optimisticUser?.let { add(it) }
-                            if (current.message.items.isNotEmpty()) {
-                                add(current.message.copy(streaming = false, error = err))
-                            }
+                            add(current.message.copy(streaming = false, error = err))
                         }
                         if (toKeep.isNotEmpty()) {
                             preserved = pushCommittedLocked(toKeep)

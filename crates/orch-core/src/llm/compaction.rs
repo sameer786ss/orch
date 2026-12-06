@@ -7,7 +7,7 @@ use rig::agent::{
     ModelTurnFinished, OutcomeAction, OutcomeEvent, RequestPatch, RunSettled,
 };
 use rig::catalog::ModelSpec;
-use rig::completion::{CompletionRequest, Message};
+use rig::completion::{CompletionRequest, Effort, Message, Reasoning};
 use rig::conversation::{Conversation, Halt, MessageId, StopCause, TurnEnd};
 use rig::operation::Completion;
 use rig::DynModel;
@@ -185,7 +185,7 @@ impl ChatRun {
             summary_model: params.summary_model,
             callbacks: params.callbacks,
             live_run: params.live_run,
-            spec: crate::models::model_spec_from_info(params.model),
+            spec: crate::models::utility_model_spec(config::UTILITY_MODEL),
             compaction_trigger: config::compaction_trigger_tokens(params.model.context_window),
             cancel: params.cancel,
             last_committed_seq: AtomicI64::new(base_seq),
@@ -257,6 +257,10 @@ impl ChatRun {
             next.push(prompt.clone());
             next.open_turn();
             synced = 1;
+        }
+
+        if next.turns().next_back().is_none_or(|(_, r)| r.end.is_some()) {
+            next.open_turn();
         }
 
         match &result.outcome {
@@ -370,7 +374,12 @@ impl SessionHook {
             let history_summary = if plan.to_summarize.is_empty() {
                 no_history(plan.previous.as_ref())
             } else {
-                let req = match summary_request(&plan.to_summarize, (plan.previous.as_ref(), ""), spec, None) {
+                let req = match summary_request(
+                    &plan.to_summarize,
+                    (plan.previous.as_ref(), ""),
+                    spec,
+                    Some(Reasoning::Effort(Effort::Minimal)),
+                ) {
                     Ok(r) => r,
                     Err(e) => return Some(Err(format!("compaction request invalid: {e}"))),
                 };
@@ -382,7 +391,12 @@ impl SessionHook {
             if plan.turn_prefix.is_empty() {
                 return Some(Ok(history_summary));
             }
-            let prefix_req = match turn_prefix_request(&plan.turn_prefix, "", spec, None) {
+            let prefix_req = match turn_prefix_request(
+                &plan.turn_prefix,
+                "",
+                spec,
+                Some(Reasoning::Effort(Effort::Minimal)),
+            ) {
                 Ok(r) => r,
                 Err(e) => return Some(Err(format!("turn-prefix request invalid: {e}"))),
             };

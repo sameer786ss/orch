@@ -5,6 +5,7 @@ pub const CLOUD_MAX_ATTACHMENT_TOTAL_BYTES: usize = 20 * 1024 * 1024;
 pub const CLOUD_SCRATCH_WORKSPACE: &str = "cloud://scratch";
 pub const MAX_TOOL_OUTPUT_CHARS: usize = 48_000;
 pub const MAX_VIEW_TOOL_OUTPUT_CHARS: usize = 16_000;
+pub const UTILITY_MODEL: &str = "gemini-3.5-flash-lite";
 pub const COMPACTION_TRIGGER_PERCENT: u64 = 80;
 pub const COMPACTION_KEEP_RECENT_TOKENS: usize = 24_000;
 pub const COMPACTION_SUMMARY_TOKENS: u64 = 10_000;

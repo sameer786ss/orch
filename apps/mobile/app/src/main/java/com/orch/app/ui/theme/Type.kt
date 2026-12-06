@@ -17,13 +17,6 @@ private fun interFont(weight: FontWeight) = Font(
     variationSettings = FontVariation.Settings(FontVariation.weight(weight.weight))
 )
 
-@OptIn(ExperimentalTextApi::class)
-private fun monoFont(weight: FontWeight) = Font(
-    R.font.jetbrains_mono,
-    weight,
-    variationSettings = FontVariation.Settings(FontVariation.weight(weight.weight))
-)
-
 val InterFontFamily = FontFamily(
     interFont(FontWeight.Normal),
     interFont(FontWeight.Medium),
@@ -31,25 +24,19 @@ val InterFontFamily = FontFamily(
     interFont(FontWeight.Bold)
 )
 
-val JetBrainsMonoFontFamily = FontFamily(
-    monoFont(FontWeight.Normal),
-    monoFont(FontWeight.Medium),
-    monoFont(FontWeight.Bold)
-)
-
 val CodiconFontFamily = FontFamily(
     Font(R.font.codicon, FontWeight.Normal)
 )
 
 val OrchMonoBody = TextStyle(
-    fontFamily = JetBrainsMonoFontFamily,
+    fontFamily = InterFontFamily,
     fontWeight = FontWeight.Normal,
     fontSize = 13.sp,
     lineHeight = 20.sp
 )
 
 val OrchMonoLabel = TextStyle(
-    fontFamily = JetBrainsMonoFontFamily,
+    fontFamily = InterFontFamily,
     fontWeight = FontWeight.Normal,
     fontSize = 12.sp,
     lineHeight = 16.sp
@@ -57,6 +44,19 @@ val OrchMonoLabel = TextStyle(
 
 // Material Design 3 Canonical Type Scale with Inter Variable Font
 val Typography = Typography(
+    displayLarge = TextStyle(
+        fontFamily = InterFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 57.sp,
+        lineHeight = 64.sp,
+        letterSpacing = (-0.25).sp
+    ),
+    displayMedium = TextStyle(
+        fontFamily = InterFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 45.sp,
+        lineHeight = 52.sp
+    ),
     displaySmall = TextStyle(
         fontFamily = InterFontFamily,
         fontWeight = FontWeight.SemiBold,

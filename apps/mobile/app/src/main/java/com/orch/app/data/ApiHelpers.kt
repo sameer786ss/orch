@@ -81,22 +81,32 @@ object OrchHttp {
         })
     }
 
+    private fun looksLikeJson(text: String): Boolean {
+        val trimmed = text.trim()
+        return trimmed.startsWith("{") || trimmed.startsWith("[")
+    }
+
     fun parseError(status: Int, body: String): ApiError {
         val fallback = "Request failed ($status)."
-        if (body.isBlank()) return ApiError(status, fallback)
+        val trimmed = body.trim()
+        if (trimmed.isBlank()) return ApiError(status, fallback)
         return runCatching {
-            val env = OrchJson.decodeFromString<ApiErrorEnvelope>(body)
+            val env = OrchJson.decodeFromString<ApiErrorEnvelope>(trimmed)
             val errObj = env.error as? JsonObject
             val errStr = (env.error as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
             val objMsg = (errObj?.get("message") as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
             val objCode = (errObj?.get("code") as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
-            val msg = objMsg?.takeIf { it.isNotBlank() }
+            val rawMsg = objMsg?.takeIf { it.isNotBlank() }
                 ?: errStr?.takeIf { it.isNotBlank() }
                 ?: env.message?.takeIf { it.isNotBlank() }
-                ?: body.take(240)
+            val msg = rawMsg?.trim()?.takeIf { it.isNotBlank() && !looksLikeJson(it) }
+                ?: if (looksLikeJson(trimmed)) fallback else trimmed.take(240)
             val code = objCode?.takeIf { it.isNotBlank() }
                 ?: env.code?.takeIf { it.isNotBlank() }
             ApiError(status, msg, code)
-        }.getOrElse { ApiError(status, body.take(240).ifBlank { fallback }) }
+        }.getOrElse {
+            val msg = if (looksLikeJson(trimmed)) fallback else trimmed.take(240).ifBlank { fallback }
+            ApiError(status, msg)
+        }
     }
 }

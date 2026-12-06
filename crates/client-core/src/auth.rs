@@ -21,6 +21,14 @@ pub struct PkceChallenge {
 #[derive(Deserialize)]
 struct JwtPayload {
     exp: Option<i64>,
+    user_id: Option<String>,
+    sub: Option<String>,
+}
+
+fn decode_jwt_payload(token: &str) -> Option<JwtPayload> {
+    let payload = token.split('.').nth(1)?;
+    let decoded = URL_SAFE_NO_PAD.decode(payload.trim_end_matches('=')).ok()?;
+    serde_json::from_slice::<JwtPayload>(&decoded).ok()
 }
 
 #[cfg_attr(feature = "uniffi", uniffi::export)]
@@ -140,7 +148,11 @@ pub async fn fetch_gateway_user(
 
 #[cfg_attr(feature = "uniffi", uniffi::export)]
 pub fn jwt_expiry_secs(token: String) -> Option<i64> {
-    let payload = token.split('.').nth(1)?;
-    let decoded = URL_SAFE_NO_PAD.decode(payload).ok()?;
-    serde_json::from_slice::<JwtPayload>(&decoded).ok()?.exp
+    decode_jwt_payload(&token)?.exp
+}
+
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+pub fn jwt_user_id(token: String) -> Option<String> {
+    let payload = decode_jwt_payload(&token)?;
+    payload.user_id.or(payload.sub).filter(|s| !s.is_empty())
 }

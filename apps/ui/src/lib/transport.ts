@@ -18,17 +18,62 @@ export function newId(): string {
     : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+function extractMessageFromObject(obj: Record<string, unknown>, depth: number): string | null {
+  if (depth >= 4) return null;
+  const errField = obj.error;
+  if (typeof errField === "string") {
+    const cleaned = cleanErrorString(errField, depth + 1);
+    if (cleaned) return cleaned;
+  } else if (typeof errField === "object" && errField !== null && !Array.isArray(errField)) {
+    const nested = extractMessageFromObject(errField as Record<string, unknown>, depth + 1);
+    if (nested) return nested;
+  }
+  for (const key of ["message", "detail"] as const) {
+    const val = obj[key];
+    if (typeof val === "string") {
+      const cleaned = cleanErrorString(val, depth + 1);
+      if (cleaned) return cleaned;
+    } else if (typeof val === "object" && val !== null && !Array.isArray(val)) {
+      const nested = extractMessageFromObject(val as Record<string, unknown>, depth + 1);
+      if (nested) return nested;
+    }
+  }
+  return null;
+}
+
+function cleanErrorString(raw: string, depth: number): string | null {
+  if (depth >= 4) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (Array.isArray(parsed) && parsed.length > 0 && typeof parsed[0] === "object" && parsed[0] !== null) {
+        return extractMessageFromObject(parsed[0] as Record<string, unknown>, depth + 1);
+      }
+      if (typeof parsed === "object" && parsed !== null) {
+        return extractMessageFromObject(parsed as Record<string, unknown>, depth + 1);
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+  return trimmed;
+}
+
 export function errorMessage(e: unknown): string {
-  if (e instanceof Error && e.message) return e.message;
-  if (typeof e === "object" && e !== null && "error" in e && typeof (e as { error: unknown }).error === "string") {
-    return (e as { error: string }).error;
+  if (e instanceof Error && e.message) {
+    return cleanErrorString(e.message, 0) ?? "Something went wrong";
   }
-  if (typeof e === "string") return e;
-  try {
-    return JSON.stringify(e);
-  } catch {
-    return "Something went wrong";
+  if (typeof e === "object" && e !== null) {
+    const extracted = extractMessageFromObject(e as Record<string, unknown>, 0);
+    if (extracted) return extracted;
   }
+  if (typeof e === "string") {
+    return cleanErrorString(e, 0) ?? "Something went wrong";
+  }
+  return "Something went wrong";
 }
 
 
@@ -167,6 +212,10 @@ async function cloudFetch(input: RequestInfo | URL, init?: RequestInit): Promise
 }
 
 export const cloudApi = createOrchClient(cloudFetch, GCP_FUNCTIONS_URL);
+export const publicCloudApi = createOrchClient(
+  (input, init) => globalThis.fetch(input, init),
+  GCP_FUNCTIONS_URL,
+);
 export const localApi = createOrchClient(localFetch, "");
 
 export function apiFor(target: OrchTarget) {
@@ -262,13 +311,7 @@ export function openSseStream(opts: SseStreamOptions): () => void {
         }
         if (!resp.ok || !resp.body) {
           const text = await resp.text().catch(() => "");
-          let msg = `HTTP ${resp.status}`;
-          try {
-            const parsed = JSON.parse(text) as { error?: string };
-            if (parsed.error) msg = parsed.error;
-          } catch {
-            if (text.trim()) msg = text.trim();
-          }
+          const msg = cleanErrorString(text, 0) ?? `Request failed (${resp.status})`;
           const fatal = resp.status >= 400 && resp.status < 500 && resp.status !== 408 && resp.status !== 429;
           opts.onError?.(msg, fatal);
           if (fatal) break;

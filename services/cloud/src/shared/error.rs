@@ -87,7 +87,12 @@ impl ApiError {
 
     pub fn upstream_failure(service: &str, status: u16, detail: &str) -> Self {
         tracing::warn!(service, status, detail, "upstream returned an error");
-        Self::upstream(status, format!("{service} returned an error"))
+        let message = if status == 429 {
+            format!("{service} is temporarily rate limited. Please retry.")
+        } else {
+            format!("{service} returned an error")
+        };
+        Self::upstream(status, message)
     }
 
     pub fn upstream(status: u16, message: impl Into<String>) -> Self {

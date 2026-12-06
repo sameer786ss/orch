@@ -14,10 +14,10 @@ use tauri::{AppHandle, State};
 use tokio_util::sync::CancellationToken;
 use tower::ServiceExt;
 
-use crate::auth::{self, user_display_from_profile};
+use crate::auth;
 use crate::dictation;
 use crate::state::AppState;
-use crate::types::{DictationEvent, LocalFileBytes, MacOsUpdateInfo, UserDisplay};
+use crate::types::{AuthUser, DictationEvent, LocalFileBytes, MacOsUpdateInfo};
 
 const MAX_LOCAL_RESPONSE_BYTES: usize = 128 * 1024 * 1024;
 
@@ -107,10 +107,10 @@ fn pack_fetch_response(
     Ok(Response::new(packed))
 }
 
-async fn cached_display(state: &AppState) -> Option<UserDisplay> {
+async fn cached_user(state: &AppState) -> Option<AuthUser> {
     let profile = auth::load_cached_user_async(state.data_dir.clone()).await?;
     state.set_authenticated_user(&profile.id);
-    Some(user_display_from_profile(&profile))
+    Some(profile)
 }
 
 #[tauri::command]
@@ -387,17 +387,17 @@ pub fn orch_stream_stop(state: State<'_, AppState>, stream_key: String) {
 
 #[tauri::command]
 #[specta::specta]
-pub async fn get_auth_user(state: State<'_, AppState>) -> Result<Option<UserDisplay>, String> {
+pub async fn get_auth_user(state: State<'_, AppState>) -> Result<Option<AuthUser>, String> {
     if let Some(token) = state.access_token() {
         match auth::get_user(token.expose_secret()).await {
             Ok(profile) => {
                 state.set_authenticated_user(&profile.id);
                 auth::save_cached_user_async(state.data_dir.clone(), profile.clone()).await;
-                return Ok(Some(user_display_from_profile(&profile)));
+                return Ok(Some(profile));
             }
             Err(error) if error.is_transient() => {
-                if let Some(display) = cached_display(&state).await {
-                    return Ok(Some(display));
+                if let Some(user) = cached_user(&state).await {
+                    return Ok(Some(user));
                 }
             }
             Err(_) => state.set_token(None),
@@ -412,9 +412,9 @@ pub async fn get_auth_user(state: State<'_, AppState>) -> Result<Option<UserDisp
                 Ok(profile) => {
                     state.set_authenticated_user(&profile.id);
                     auth::save_cached_user_async(state.data_dir.clone(), profile.clone()).await;
-                    Ok(Some(user_display_from_profile(&profile)))
+                    Ok(Some(profile))
                 }
-                Err(error) if error.is_transient() => Ok(cached_display(&state).await),
+                Err(error) if error.is_transient() => Ok(cached_user(&state).await),
                 Err(error) => Err(error.to_string()),
             }
         }
@@ -423,7 +423,7 @@ pub async fn get_auth_user(state: State<'_, AppState>) -> Result<Option<UserDisp
             state.sign_out().await;
             Ok(None)
         }
-        Err(error) => cached_display(&state)
+        Err(error) => cached_user(&state)
             .await
             .map(Some)
             .ok_or_else(|| format!("Could not reach the sign-in service: {error}")),

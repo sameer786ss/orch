@@ -28,6 +28,7 @@ use utoipa::OpenApi;
         crate::shared::bootstrap::handle,
         crate::shared::budget::handle,
         crate::gateway::auth_handoff::create_handoff,
+        crate::gateway::auth_handoff::abandon_unverified,
         crate::gateway::auth_handoff::exchange_handoff,
         crate::gateway::auth_handoff::refresh_token,
         crate::gateway::auth_handoff::get_me,
