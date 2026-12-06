@@ -372,15 +372,13 @@ private fun AttachmentStrip(attachments: List<PendingAttachment>, onRemove: (Uri
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier
-                        .heightIn(min = OrchDimens.TouchTarget)
                         .clip(MaterialTheme.shapes.small)
                         .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                        .border(1.dp, MaterialTheme.colorScheme.outline, MaterialTheme.shapes.small)
-                        .padding(start = 10.dp, top = 2.dp, bottom = 2.dp, end = 2.dp)
+                        .padding(start = 8.dp, top = 4.dp, bottom = 4.dp, end = 4.dp)
                 ) {
                     FileIcon(
                         name = attachment.name,
-                        size = 16.dp
+                        size = 15.dp
                     )
                     Text(
                         text = attachment.name,
@@ -393,7 +391,7 @@ private fun AttachmentStrip(attachments: List<PendingAttachment>, onRemove: (Uri
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .minimumInteractiveComponentSize()
+                            .size(24.dp)
                             .clip(MaterialTheme.shapes.extraSmall)
                             .clickable { onRemove(attachment.uri) }
                     ) {
@@ -401,7 +399,7 @@ private fun AttachmentStrip(attachments: List<PendingAttachment>, onRemove: (Uri
                             resId = Codicons.Close,
                             contentDescription = "Remove ${attachment.name}",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            size = 16.dp
+                            size = 14.dp
                         )
                     }
                 }

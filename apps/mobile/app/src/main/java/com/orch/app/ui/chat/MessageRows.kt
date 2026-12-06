@@ -203,16 +203,14 @@ private fun AttachmentChip(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
-                .heightIn(min = OrchDimens.TouchTarget)
                 .clip(MaterialTheme.shapes.small)
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                .border(1.dp, MaterialTheme.colorScheme.outline, MaterialTheme.shapes.small)
                 .then(openModifier)
-                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .padding(horizontal = 10.dp, vertical = 6.dp)
         ) {
             FileIcon(
                 name = attachment.name,
-                size = 16.dp
+                size = 15.dp
             )
             Text(
                 text = attachment.name,
@@ -237,10 +235,9 @@ private fun WorkBlock(row: WorkRow, connectorIcons: Map<String, String>, onOpenF
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             modifier = Modifier
-                .heightIn(min = OrchDimens.TouchTarget)
                 .clip(MaterialTheme.shapes.extraSmall)
                 .clickable { toggled = !open }
-                .padding(vertical = 8.dp, horizontal = 4.dp)
+                .padding(vertical = 2.dp, horizontal = 2.dp)
         ) {
             if (row.live) {
                 StatusLabel("Working")
@@ -255,14 +252,14 @@ private fun WorkBlock(row: WorkRow, connectorIcons: Map<String, String>, onOpenF
                 resId = Codicons.ChevronRight,
                 contentDescription = if (open) "Collapse details" else "Expand details",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                size = 16.dp,
+                size = 14.dp,
                 modifier = Modifier.rotate(if (open) 90f else 0f)
             )
         }
         if (open) {
             Column(
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.padding(start = 4.dp, top = 2.dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier.padding(start = 8.dp, top = 2.dp, bottom = 2.dp)
             ) {
                 row.items.forEach { item ->
                     when (item) {
@@ -327,10 +324,9 @@ private fun ThinkingBlock(item: MessageItemView.Reasoning) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             modifier = Modifier
-                .heightIn(min = OrchDimens.TouchTarget)
                 .clip(MaterialTheme.shapes.extraSmall)
                 .clickable { toggled = !open }
-                .padding(vertical = 8.dp, horizontal = 4.dp)
+                .padding(vertical = 2.dp, horizontal = 2.dp)
         ) {
             if (item.active) {
                 StatusLabel(label)
@@ -345,14 +341,14 @@ private fun ThinkingBlock(item: MessageItemView.Reasoning) {
                 resId = Codicons.ChevronRight,
                 contentDescription = if (open) "Collapse thinking" else "Expand thinking",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                size = 16.dp,
+                size = 14.dp,
                 modifier = Modifier.rotate(if (open) 90f else 0f)
             )
         }
         if (open) {
             Box(
                 modifier = Modifier
-                    .padding(start = 6.dp, top = 2.dp, bottom = 4.dp)
+                    .padding(start = 8.dp, top = 1.dp, bottom = 2.dp)
                     .heightIn(max = 260.dp)
                     .verticalScroll(rememberScrollState())
             ) {
@@ -376,12 +372,11 @@ private fun ToolRow(item: MessageItemView.ToolCall, connectorIcons: Map<String, 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
-                .heightIn(min = if (expandable) OrchDimens.TouchTarget else 36.dp)
                 .clip(MaterialTheme.shapes.extraSmall)
                 .then(if (expandable) Modifier.clickable { expanded = !expanded } else Modifier)
-                .padding(vertical = 6.dp, horizontal = 4.dp)
+                .padding(vertical = 2.dp, horizontal = 2.dp)
         ) {
             Text(
                 text = if (item.status == ToolStatus.RUNNING) item.display.activeLabel else item.display.label,
@@ -391,7 +386,7 @@ private fun ToolRow(item: MessageItemView.ToolCall, connectorIcons: Map<String, 
             ToolTarget(item.display, connectorIcons, onOpenFile, Modifier.weight(1f, fill = false))
             when {
                 item.status == ToolStatus.RUNNING -> CircularProgressIndicator(
-                    modifier = Modifier.size(14.dp),
+                    modifier = Modifier.size(12.dp),
                     strokeWidth = 1.5.dp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -399,7 +394,7 @@ private fun ToolRow(item: MessageItemView.ToolCall, connectorIcons: Map<String, 
                     resId = Codicons.Warning,
                     contentDescription = "Tool call failed",
                     tint = MaterialTheme.colorScheme.error,
-                    size = 16.dp
+                    size = 14.dp
                 )
             }
             if (expandable) {
@@ -407,7 +402,7 @@ private fun ToolRow(item: MessageItemView.ToolCall, connectorIcons: Map<String, 
                     resId = Codicons.ChevronRight,
                     contentDescription = if (expanded) "Collapse output" else "Expand output",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    size = 16.dp,
+                    size = 14.dp,
                     modifier = Modifier.rotate(if (expanded) 90f else 0f)
                 )
             }
@@ -419,11 +414,12 @@ private fun ToolRow(item: MessageItemView.ToolCall, connectorIcons: Map<String, 
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(top = 2.dp, bottom = 2.dp)
                     .heightIn(max = 220.dp)
                     .clip(MaterialTheme.shapes.small)
                     .background(MaterialTheme.colorScheme.surfaceVariant)
                     .verticalScroll(rememberScrollState())
-                    .padding(12.dp)
+                    .padding(10.dp)
             )
         }
     }
@@ -459,7 +455,7 @@ private fun ToolTarget(
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         modifier = modifier
     ) {
         if (connectorIconUrl != null) {
@@ -467,20 +463,20 @@ private fun ToolTarget(
                 model = connectorIconUrl,
                 contentDescription = null,
                 contentScale = ContentScale.Fit,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(14.dp)
             )
         } else if (display.icon == ToolIcon.FILE || display.icon == ToolIcon.FOLDER) {
             FileIcon(
                 name = target.orEmpty(),
                 isDir = display.icon == ToolIcon.FOLDER,
-                size = 16.dp
+                size = 14.dp
             )
         } else {
             Codicon(
                 resId = display.icon.codiconRes(),
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                size = 16.dp
+                size = 14.dp
             )
         }
         if (target != null) {
@@ -500,13 +496,11 @@ private fun FileTag(display: ToolDisplayInfo, filename: String, onOpenFile: (Str
     val path = display.fullPath
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         modifier = modifier
-            .heightIn(min = if (display.opensArtifact && path != null) OrchDimens.TouchTarget else 32.dp)
             .clip(MaterialTheme.shapes.extraSmall)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .then(if (display.opensArtifact && path != null) Modifier.clickable { onOpenFile(path) } else Modifier)
-            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .padding(horizontal = 2.dp, vertical = 1.dp)
     ) {
         FileIcon(
             name = filename,
@@ -555,9 +549,8 @@ private fun CopyAction(text: String) {
     }
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
         modifier = Modifier
-            .heightIn(min = OrchDimens.TouchTarget)
             .clip(MaterialTheme.shapes.small)
             .clickable {
                 scope.launch {
@@ -565,7 +558,7 @@ private fun CopyAction(text: String) {
                     copied = true
                 }
             }
-            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .padding(horizontal = 6.dp, vertical = 4.dp)
     ) {
         Codicon(
             resId = if (copied) Codicons.Check else Codicons.Copy,

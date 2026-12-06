@@ -482,14 +482,15 @@ textarea { field-sizing: content; }
 .msg-user { display: flex; flex-direction: column; align-items: flex-end; align-self: flex-end; gap: var(--s2); max-width: 85%; content-visibility: auto; contain-intrinsic-size: auto 64px; }
 .msg-files { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .msg-bubble { padding: var(--s2) var(--s3); border-radius: var(--r-lg); background: var(--bubble); color: var(--fg-hi); font-size: var(--fs-lg); line-height: 1.5; white-space: pre-wrap; word-break: break-word; text-wrap: pretty; }
-.msg-bot { display: flex; flex-direction: column; gap: var(--s3); min-width: 0; content-visibility: auto; contain-intrinsic-size: auto 96px; }
+.msg-bot { display: flex; flex-direction: column; gap: 4px; min-width: 0; content-visibility: auto; contain-intrinsic-size: auto 96px; }
+.msg-bot > .prose + .prose { margin-top: 4px; }
 .msg-actions { display: flex; align-items: center; gap: 2px; margin-left: calc(var(--s1) * -1); }
 .msg-actions .btn { color: var(--fg-3); }
 .msg-actions .btn:hover { color: var(--fg-hi); }
 .msg-divider { display: flex; align-items: center; gap: var(--s3); font-size: var(--fs-xs); color: var(--fg-3); }
 .msg-divider::before, .msg-divider::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 
-.disclosure { --i: var(--icon-sm); display: inline-flex; align-items: center; gap: var(--s1); max-width: 100%; min-height: var(--h-sm); color: var(--fg-3); font-size: var(--fs-md); text-align: left; font-weight: 600; border-radius: var(--r-xs); }
+.disclosure { --i: var(--icon-sm); display: inline-flex; align-items: center; gap: var(--s1); max-width: 100%; min-height: 20px; padding: 1px 0; color: var(--fg-3); font-size: var(--fs-md); line-height: 1.35; text-align: left; font-weight: 600; border-radius: var(--r-xs); }
 button.disclosure:hover { color: var(--fg-2); }
 .disclosure:is([aria-expanded="true"], [data-state="open"]) :is(svg, .codicon) { transform: rotate(90deg); }
 .disclosure[data-live] > span {
@@ -498,16 +499,17 @@ button.disclosure:hover { color: var(--fg-2); }
   background-size: 200% 100%; -webkit-background-clip: text; background-clip: text;
   animation: shimmer 1.6s linear infinite;
 }
-.steps { display: flex; flex-direction: column; gap: 6px; margin-left: 6px; padding: 2px 0 2px var(--s3); }
-.step { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.step-head { --i: var(--icon-sm); display: flex; align-items: center; gap: 6px; min-width: 0; min-height: var(--h-xs); color: var(--fg-3); font-size: var(--fs-md); font-weight: 600; border-radius: var(--r-xs); }
+.steps { display: flex; flex-direction: column; gap: 2px; margin-left: 5px; padding: 1px 0 2px var(--s2); }
+.step { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.step-head { --i: var(--icon-sm); display: flex; align-items: center; gap: 5px; min-width: 0; min-height: 20px; padding: 1px 0; color: var(--fg-3); font-size: var(--fs-md); line-height: 1.35; font-weight: 600; border-radius: var(--r-xs); }
 .step-head[role="button"]:hover { color: var(--fg-2); }
 .step-head:is([aria-expanded="true"], [data-state="open"]) .step-chevron { transform: rotate(90deg); }
 .step[data-status="error"] .step-head { color: var(--danger); }
 .step-target { display: inline-flex; align-items: center; gap: 4px; min-width: 0; color: var(--fg-2); }
 .step-output { max-height: 280px; overflow: auto; padding: var(--s2) 10px; border-radius: var(--r-md); background: var(--bg); border: 1px solid var(--line); color: var(--fg-2); font-family: var(--mono); font-size: var(--fs-sm); line-height: 1.45; white-space: pre-wrap; word-break: break-word; }
-.thinking { max-height: 260px; overflow-y: auto; padding: 2px 0 2px var(--s3); color: var(--fg-3); }
+.thinking { max-height: 260px; overflow-y: auto; padding: 0 0 2px var(--s2); color: var(--fg-3); }
 .thinking .prose { color: inherit; font-size: var(--fs-md); }
+.thinking .prose > * + * { margin-top: 6px; }
 
 .prose { min-width: 0; color: var(--fg); font-size: var(--fs-lg); line-height: var(--lh-read); word-break: break-word; text-wrap: pretty; }
 .prose > * + *, .prose li > p + p { margin-top: 10px; }

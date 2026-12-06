@@ -67,6 +67,7 @@ import com.orch.app.chat.ChatRow
 import com.orch.app.chat.CopyRow
 import com.orch.app.chat.EarlierRow
 import com.orch.app.chat.UserRow
+import com.orch.app.chat.WorkRow
 import com.orch.app.ui.ChatUi
 import com.orch.app.ui.PendingAttachment
 import com.orch.app.ui.components.OrchCenteredSpinner
@@ -80,10 +81,11 @@ import com.orch.app.protocol.ModelInfo
 import java.io.File
 
 private val BottomGap = 120.dp
-private val PromptToReplyGap = 24.dp
-private val BlockGap = 14.dp
-private val CopyGap = 4.dp
-private val TurnGap = 36.dp
+private val PromptToReplyGap = 20.dp
+private val WorkToReplyGap = 4.dp
+private val BlockGap = 10.dp
+private val CopyGap = 2.dp
+private val TurnGap = 32.dp
 private val SnackbarLift = 64.dp
 
 @Composable
@@ -307,6 +309,7 @@ private fun gapAbove(above: ChatRow?, row: ChatRow): Dp = when {
     row is UserRow && above !is UserRow -> TurnGap
     row is UserRow -> BlockGap
     above is UserRow -> PromptToReplyGap
+    above is WorkRow || row is WorkRow -> WorkToReplyGap
     else -> BlockGap
 }
 
