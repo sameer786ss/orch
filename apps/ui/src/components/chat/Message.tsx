@@ -1,17 +1,5 @@
-import { memo, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Collapsible as CollapsiblePrimitive } from "radix-ui";
-import {
-  LuBookOpen,
-  LuCheck,
-  LuChevronRight,
-  LuCopy,
-  LuCpu,
-  LuFlame,
-  LuGlobe,
-  LuSearch,
-  LuTerminal,
-  LuTriangleAlert,
-} from "react-icons/lu";
 import type { ChatMessageView, MessageItemView, ToolIcon } from "@orch/api-client";
 import { useCopy } from "../../lib/utils";
 import { Attachment } from "../common/Attachment";
@@ -19,17 +7,18 @@ import { ConnectorIcon } from "../common/ConnectorIcon";
 import { FileChip } from "../common/FileChip";
 import { FileIcon } from "../common/FileIcon";
 import { IconButton } from "../ui/Button";
+import { Codicon, type CodiconName } from "../ui/Codicon";
 import { Tooltip } from "../ui/Tooltip";
 import { useArtifactsStore } from "../../lib/artifacts";
 import { Markdown, renderTextWithMentions } from "./Markdown";
 
-const TOOL_ICONS: Record<Exclude<ToolIcon, "file" | "folder">, ComponentType> = {
-  terminal: LuTerminal,
-  search: LuSearch,
-  globe: LuGlobe,
-  book: LuBookOpen,
-  cpu: LuCpu,
-  zapOff: LuFlame,
+const TOOL_ICONS: Record<Exclude<ToolIcon, "file" | "folder">, CodiconName> = {
+  terminal: "terminal",
+  search: "search",
+  globe: "globe",
+  book: "book",
+  cpu: "chip",
+  zapOff: "flame",
 };
 
 type ReasoningItem = Extract<MessageItemView, { type: "reasoning" }>;
@@ -119,14 +108,14 @@ function ToolTarget({ tool }: { tool: ToolCallItem }) {
       />
     );
   }
-  const Icon = info.icon !== "file" && info.icon !== "folder" ? TOOL_ICONS[info.icon] : null;
-  if (!info.targetText && !info.connector && !Icon) return null;
+  const iconName = info.icon !== "file" && info.icon !== "folder" ? TOOL_ICONS[info.icon] : null;
+  if (!info.targetText && !info.connector && !iconName) return null;
   return (
     <span className="step-target">
       {info.connector ? (
-        <ConnectorIcon id={info.connector} fallback={Icon ? <Icon /> : null} />
-      ) : Icon ? (
-        <Icon />
+        <ConnectorIcon id={info.connector} fallback={iconName ? <Codicon name={iconName} /> : null} />
+      ) : iconName ? (
+        <Codicon name={iconName} />
       ) : (
         <FileIcon name={info.targetText ?? ""} folder={info.icon === "folder"} />
       )}
@@ -145,7 +134,7 @@ const ToolStep = memo(function ToolStep({ tool }: { tool: ToolCallItem }) {
         <div className="step-head">
           <span>{tool.display.label || tool.name}</span>
           <ToolTarget tool={tool} />
-          {tool.status === "error" && <LuTriangleAlert aria-label="Tool call failed" />}
+          {tool.status === "error" && <Codicon name="warning" aria-label="Tool call failed" />}
         </div>
       </div>
     );
@@ -167,8 +156,8 @@ const ToolStep = memo(function ToolStep({ tool }: { tool: ToolCallItem }) {
         >
           <span>{tool.display.label || tool.name}</span>
           <ToolTarget tool={tool} />
-          {tool.status === "error" && <LuTriangleAlert aria-label="Tool call failed" />}
-          <LuChevronRight className="step-chevron chevron" />
+          {tool.status === "error" && <Codicon name="warning" aria-label="Tool call failed" />}
+          <Codicon name="chevron-right" className="step-chevron chevron" />
         </div>
       </CollapsiblePrimitive.Trigger>
       <CollapsiblePrimitive.Content asChild>
@@ -208,7 +197,7 @@ const ThinkingStep = memo(function ThinkingStep({ item }: { item: ReasoningItem 
     <CollapsiblePrimitive.Root open={open} onOpenChange={setOpen} className="step">
       <CollapsiblePrimitive.Trigger type="button" className="disclosure" data-live={item.active || undefined}>
         <span>{label}</span>
-        <LuChevronRight className="chevron" />
+        <Codicon name="chevron-right" className="chevron" />
       </CollapsiblePrimitive.Trigger>
       <CollapsiblePrimitive.Content
         ref={bodyRef}
@@ -250,7 +239,7 @@ const WorkRun = memo(function WorkRun({ run, items }: { run: WorkRunItem; items:
     <CollapsiblePrimitive.Root open={open} onOpenChange={setOpen} className="step">
       <CollapsiblePrimitive.Trigger type="button" className="disclosure" data-live={live || undefined}>
         <span className="truncate">{label}</span>
-        <LuChevronRight className="chevron" />
+        <Codicon name="chevron-right" className="chevron" />
       </CollapsiblePrimitive.Trigger>
       <CollapsiblePrimitive.Content className="steps">
         {items.map((item) =>
@@ -266,7 +255,7 @@ function CopyAction({ text }: { text: string }) {
   return (
     <div className="msg-actions">
       <IconButton label={copied ? "Copied" : "Copy response"} size="sm" onClick={copy}>
-        {copied ? <LuCheck /> : <LuCopy />}
+        {copied ? <Codicon name="check" /> : <Codicon name="copy" />}
       </IconButton>
     </div>
   );
@@ -328,7 +317,7 @@ function AssistantMessage({ message }: { message: ChatMessageView }) {
       )}
       {message.error && (
         <div className="alert" role="alert">
-          <LuTriangleAlert aria-hidden="true" />
+          <Codicon name="warning" aria-hidden="true" />
           <span>{message.error}</span>
         </div>
       )}

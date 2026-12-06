@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Tabs as TabsPrimitive } from "radix-ui";
-import { LuX } from "react-icons/lu";
 import { useConnectorsStore, type ConnectorDto } from "../../lib/connectors";
 import { errorMessage } from "../../lib/transport";
 import { ConnectorIcon } from "../common/ConnectorIcon";
 import { Button, IconButton } from "../ui/Button";
+import { Codicon } from "../ui/Codicon";
 
 type Pending = { id: string; kind: "connect" | "disconnect" };
 
@@ -186,7 +186,7 @@ export function Integrations() {
           <div className="alert" role="alert">
             <span>{error}</span>
             <IconButton label="Dismiss" size="sm" onClick={() => setError(null)}>
-              <LuX />
+              <Codicon name="close" />
             </IconButton>
           </div>
         )}

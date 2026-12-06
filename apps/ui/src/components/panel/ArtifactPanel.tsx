@@ -1,10 +1,10 @@
 import { lazy, Suspense, useRef } from "react";
 import { Tabs as TabsPrimitive } from "radix-ui";
-import { LuFolderTree, LuMaximize2, LuMinimize2, LuPlus, LuTerminal, LuX } from "react-icons/lu";
 import { activeTabId, useArtifactsStore, type ArtifactTab } from "../../lib/artifacts";
 import { getBasename } from "../../lib/utils";
 import { FileIcon } from "../common/FileIcon";
 import { Button, IconButton } from "../ui/Button";
+import { Codicon } from "../ui/Codicon";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/Menu";
 import { Tooltip } from "../ui/Tooltip";
 import { useFileFinder } from "./FileFinder";
@@ -28,7 +28,7 @@ function tabName(tab: ArtifactTab): string {
 }
 
 function TabIcon({ tab }: { tab: ArtifactTab }) {
-  if (tab.kind === "terminal") return <LuTerminal />;
+  if (tab.kind === "terminal") return <Codicon name="terminal" />;
   return <FileIcon name={tab.path ? getBasename(tab.path) : `file.${tab.kind}`} />;
 }
 
@@ -64,7 +64,7 @@ function Tabs() {
                       closeTab(tab.id);
                     }}
                   >
-                    <LuX />
+                    <Codicon name="close" />
                   </button>
                 </span>
                 <span className="truncate tab-name">{name}</span>
@@ -76,17 +76,17 @@ function Tabs() {
           <Tooltip content="New tab" side="bottom">
             <MenuTrigger asChild>
               <Button icon size="sm" aria-label="New tab">
-                <LuPlus />
+                <Codicon name="add" />
               </Button>
             </MenuTrigger>
           </Tooltip>
           <MenuContent align="start">
             <MenuItem onSelect={openTerminal}>
-              <LuTerminal />
+              <Codicon name="terminal" />
               <span className="row-label">Terminal</span>
             </MenuItem>
             <MenuItem onSelect={() => setFinderOpen(true)}>
-              <LuFolderTree />
+              <Codicon name="list-tree" />
               <span className="row-label">Files</span>
             </MenuItem>
           </MenuContent>
@@ -134,11 +134,11 @@ function Launcher() {
     <div className="launch">
       <div className="launch-grid">
         <button type="button" className="card" data-center="" onClick={() => setFinderOpen(true)}>
-          <LuFolderTree />
+          <Codicon name="list-tree" />
           Files
         </button>
         <button type="button" className="card" data-center="" onClick={openTerminal}>
-          <LuTerminal />
+          <Codicon name="terminal" />
           Terminal
         </button>
       </div>
@@ -160,13 +160,13 @@ export function ArtifactPanel({ visible }: { visible: boolean }) {
       <div className="bar">
         <Tabs />
         <IconButton label="Search files" onClick={() => setFinderOpen(true)}>
-          <LuFolderTree />
+          <Codicon name="list-tree" />
         </IconButton>
         <IconButton label={maximized ? "Restore" : "Maximize"} onClick={toggleMaximized}>
-          {maximized ? <LuMinimize2 /> : <LuMaximize2 />}
+          {maximized ? <Codicon name="screen-normal" /> : <Codicon name="screen-full" />}
         </IconButton>
         <IconButton label="Close panel" onClick={() => setPanelOpen(false)}>
-          <LuX />
+          <Codicon name="close" />
         </IconButton>
       </div>
       <div className="stage">

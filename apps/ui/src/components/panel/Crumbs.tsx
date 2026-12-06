@@ -1,8 +1,8 @@
 import { Fragment } from "react";
-import { LuChevronRight } from "react-icons/lu";
 import { splitPathParts } from "../../lib/utils";
 import { useWorkspaceStore } from "../../lib/workspaces";
 import { FileIcon } from "../common/FileIcon";
+import { Codicon } from "../ui/Codicon";
 
 export function Crumbs({ path }: { path: string }) {
   const project = useWorkspaceStore((s) => s.current?.name);
@@ -15,7 +15,7 @@ export function Crumbs({ path }: { path: string }) {
         const last = i === trail.length - 1;
         return (
           <Fragment key={`${part}-${i}`}>
-            {i > 0 && <LuChevronRight />}
+            {i > 0 && <Codicon name="chevron-right" />}
             <span>
               {last && <FileIcon name={part} />}
               {part}

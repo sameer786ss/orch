@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { LuCheck, LuCode, LuCopy, LuEye, LuRotateCw } from "react-icons/lu";
 import { useArtifactsStore } from "../../lib/artifacts";
 import { readBinaryFile, readTextFile } from "../../lib/files";
 import { useWorkspaceImageUrl } from "../../lib/images";
@@ -9,6 +8,7 @@ import { getBasename, getExt, useCopy } from "../../lib/utils";
 import { useWorkspaceStore, workspaceMode } from "../../lib/workspaces";
 import { FileIcon } from "../common/FileIcon";
 import { IconButton } from "../ui/Button";
+import { Codicon } from "../ui/Codicon";
 import { Markdown } from "../chat/Markdown";
 import { Crumbs } from "./Crumbs";
 import { SourceView } from "./SourceView";
@@ -184,14 +184,14 @@ export function FileViewer({ path }: { path: string }) {
                 size="sm"
                 onClick={() => setMode((m) => (m === "preview" ? "code" : "preview"))}
               >
-                {mode === "preview" ? <LuCode /> : <LuEye />}
+                {mode === "preview" ? <Codicon name="code" /> : <Codicon name="eye" />}
               </IconButton>
             )}
             <IconButton label="Reload" size="sm" disabled={loading} onClick={() => setReload((t) => t + 1)}>
-              <LuRotateCw />
+              <Codicon name="refresh" />
             </IconButton>
             <IconButton label={copied ? "Copied" : "Copy contents"} size="sm" disabled={!content} onClick={copy}>
-              {copied ? <LuCheck /> : <LuCopy />}
+              {copied ? <Codicon name="check" /> : <Codicon name="copy" />}
             </IconButton>
           </div>
         )}

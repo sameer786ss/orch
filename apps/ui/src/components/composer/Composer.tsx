@@ -1,5 +1,4 @@
 import { useCallback, useRef, useState } from "react";
-import { LuArrowUp, LuFileText, LuImage, LuMic, LuPlus, LuSquare } from "react-icons/lu";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Placeholder from "@tiptap/extension-placeholder";
@@ -8,6 +7,7 @@ import { useChatStore } from "../../lib/store";
 import { useWorkspaceStore } from "../../lib/workspaces";
 import { Attachment } from "../common/Attachment";
 import { Button, IconButton } from "../ui/Button";
+import { Codicon } from "../ui/Codicon";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/Menu";
 import { Tooltip } from "../ui/Tooltip";
 import { useArtifactsStore } from "../../lib/artifacts";
@@ -206,17 +206,17 @@ export function Composer({ home }: { home: boolean }) {
             <Tooltip content="Add files or images">
               <MenuTrigger asChild>
                 <Button icon aria-label="Add attachment">
-                  <LuPlus />
+                  <Codicon name="add" />
                 </Button>
               </MenuTrigger>
             </Tooltip>
             <MenuContent align="start" side="top">
               <MenuItem disabled={!imagesSupported} onSelect={() => imagesSupported && void pickFiles(true)}>
-                <LuImage />
+                <Codicon name="file-media" />
                 <span className="row-label">Image</span>
               </MenuItem>
               <MenuItem onSelect={() => void pickFiles(false)}>
-                <LuFileText />
+                <Codicon name="file-text" />
                 <span className="row-label">File</span>
               </MenuItem>
             </MenuContent>
@@ -238,12 +238,12 @@ export function Composer({ home }: { home: boolean }) {
             disabled={streaming}
             onClick={() => void dictation.toggleDictation()}
           >
-            {dictation.recording ? <LuSquare /> : <LuMic />}
+            {dictation.recording ? <Codicon name="primitive-square" /> : <Codicon name="mic" />}
           </IconButton>
 
           {streaming ? (
             <IconButton label="Stop generating" side="top" variant="primary" className="composer-send" onClick={cancel}>
-              <LuSquare />
+              <Codicon name="primitive-square" />
             </IconButton>
           ) : (
             <IconButton
@@ -255,7 +255,7 @@ export function Composer({ home }: { home: boolean }) {
               disabled={!canSend}
               onClick={() => void doSend()}
             >
-              <LuArrowUp />
+              <Codicon name="arrow-up" />
             </IconButton>
           )}
         </div>

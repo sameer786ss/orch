@@ -7,6 +7,8 @@ import { ViewerState, ViewerToolbar, useArrowKeys, useZoom } from "./ViewerToolb
 
 if (!pdfjs.GlobalWorkerOptions.workerSrc) pdfjs.GlobalWorkerOptions.workerSrc = pdfWorker;
 
+const VIEW_PADDING = 48;
+
 type RenderTask = ReturnType<pdfjs.PDFPageProxy["render"]>;
 
 function quietly(fn: () => unknown) {
@@ -18,6 +20,7 @@ function quietly(fn: () => unknown) {
 }
 
 export function PdfViewer({ path, active }: { path: string; active: boolean }) {
+  const viewRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const docRef = useRef<pdfjs.PDFDocumentProxy | null>(null);
   const renderRef = useRef<RenderTask | null>(null);
@@ -25,7 +28,28 @@ export function PdfViewer({ path, active }: { path: string; active: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [pages, setPages] = useState(0);
+  const [viewportWidth, setViewportWidth] = useState(0);
   const zoom = useZoom(0.25, 4, 0.15);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    let timer: number | undefined;
+    const commit = () => {
+      const width = Math.floor(view.clientWidth);
+      if (width > 0) setViewportWidth((prev) => (prev === width ? prev : width));
+    };
+    commit();
+    const observer = new ResizeObserver(() => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(commit, 60);
+    });
+    observer.observe(view);
+    return () => {
+      window.clearTimeout(timer);
+      observer.disconnect();
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -63,7 +87,7 @@ export function PdfViewer({ path, active }: { path: string; active: boolean }) {
     };
   }, [path]);
 
-  const render = useCallback(async (pageNumber: number, scale: number) => {
+  const render = useCallback(async (pageNumber: number, zoomScale: number, containerWidth: number) => {
     const doc = docRef.current;
     const canvas = canvasRef.current;
     if (!doc || !canvas) return;
@@ -73,6 +97,11 @@ export function PdfViewer({ path, active }: { path: string; active: boolean }) {
       const pdfPage = await doc.getPage(pageNumber);
       const ratio = window.devicePixelRatio || 1;
       const base = pdfPage.getViewport({ scale: 1 });
+      const fitScale =
+        containerWidth > VIEW_PADDING && base.width > 0
+          ? Math.min(1, Math.max(0.25, (containerWidth - VIEW_PADDING) / base.width))
+          : 1;
+      const scale = fitScale * zoomScale;
       const viewport = pdfPage.getViewport({ scale: scale * ratio });
       canvas.width = Math.floor(viewport.width);
       canvas.height = Math.floor(viewport.height);
@@ -89,14 +118,20 @@ export function PdfViewer({ path, active }: { path: string; active: boolean }) {
   }, []);
 
   useEffect(() => {
-    if (!loading && !error && pages > 0) void render(page, zoom.zoom);
-  }, [loading, error, pages, page, zoom.zoom, render]);
+    if (!loading && !error && pages > 0) void render(page, zoom.zoom, viewportWidth);
+  }, [loading, error, pages, page, zoom.zoom, viewportWidth, render]);
 
   const prev = useCallback(() => setPage((p) => Math.max(1, p - 1)), []);
   const next = useCallback(() => setPage((p) => (pages ? Math.min(pages, p + 1) : 1)), [pages]);
   useArrowKeys(active, prev, next);
 
   const ready = !loading && !error;
+
+  useEffect(() => {
+    if (!ready) return;
+    const view = viewRef.current;
+    if (view && view.clientWidth > 0) setViewportWidth(Math.floor(view.clientWidth));
+  }, [ready, active]);
 
   return (
     <>
@@ -107,7 +142,7 @@ export function PdfViewer({ path, active }: { path: string; active: boolean }) {
         pages={ready ? { page, total: pages, onPrev: prev, onNext: next, onGoto: setPage } : undefined}
       />
       <ViewerState loading={loading} error={error} label="Loading PDF…" />
-      <div className="canvas-view" hidden={!ready}>
+      <div ref={viewRef} className="canvas-view" data-align="center" hidden={!ready}>
         <canvas ref={canvasRef} aria-label={`Page ${page} of ${pages}`} />
       </div>
     </>

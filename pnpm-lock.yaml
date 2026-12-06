@@ -69,6 +69,9 @@ importers:
       '@tiptap/starter-kit':
         specifier: ^3.32.0
         version: 3.35.1
+      '@vscode/codicons':
+        specifier: 0.0.46-24
+        version: 0.0.46-24
       '@xterm/addon-fit':
         specifier: ^0.10.0
         version: 0.10.0(@xterm/xterm@5.5.0)
@@ -114,9 +117,6 @@ importers:
       react-error-boundary:
         specifier: ^5.0.0
         version: 5.0.0(react@19.1.1)
-      react-icons:
-        specifier: ^5.7.0
-        version: 5.7.0(react@19.1.1)
       react-resizable-panels:
         specifier: ^4.22.1
         version: 4.27.0(@types/react@19.3.3)(react-dom@19.1.1(react@19.1.1))(react@19.1.1)
@@ -2815,6 +2815,9 @@ packages:
     peerDependencies:
       vite: ^4.2.0 || ^5.0.0 || ^6.0.0 || ^7.0.0
 
+  '@vscode/codicons@0.0.46-24':
+    resolution: {integrity: sha512-KIDWUYxG6eh+DHRg+3G4bS487T+g1ZkLfB4HylOBbCcHsvLdfLMRM/m92DS1Ljhi8nglLr9ucwwWhHTEAC+DpA==}
+
   '@xterm/addon-fit@0.10.0':
     resolution: {integrity: sha512-UFYkDm4HUahf2lnEyHvio51TNGiLK66mqP2JoATy7hRZeXaGMRDr00JiSF7m63vR5WKATF605yEggJKsw0JpMQ==}
     peerDependencies:
@@ -4480,11 +4483,6 @@ packages:
 
   react-error-boundary@5.0.0:
     resolution: {integrity: sha512-tnjAxG+IkpLephNcePNA7v6F/QpWLH8He65+DmedchDwg162JZqx4NmbXj0mlAYVVEd81OW7aFhmbsScYfiAFQ==}
-    peerDependencies:
-      react: 19.1.1
-
-  react-icons@5.7.0:
-    resolution: {integrity: sha512-LBLy340Rzqy6+/yVhZKT3B/QpP1BZaesGqasf09HPOBzRarcDIFH0WwXlXQfE7q7ipxK4MSiC5DIBWURCny6fw==}
     peerDependencies:
       react: 19.1.1
 
@@ -7737,6 +7735,8 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
+  '@vscode/codicons@0.0.46-24': {}
+
   '@xterm/addon-fit@0.10.0(@xterm/xterm@5.5.0)':
     dependencies:
       '@xterm/xterm': 5.5.0
@@ -9834,10 +9834,6 @@ snapshots:
   react-error-boundary@5.0.0(react@19.1.1):
     dependencies:
       '@babel/runtime': 7.29.17
-      react: 19.1.1
-
-  react-icons@5.7.0(react@19.1.1):
-    dependencies:
       react: 19.1.1
 
   react-refresh@0.17.0: {}

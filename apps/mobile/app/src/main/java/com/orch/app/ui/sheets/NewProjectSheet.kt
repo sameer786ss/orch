@@ -10,8 +10,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,6 +24,7 @@ import com.orch.app.ui.components.OrchBottomSheet
 import com.orch.app.ui.components.OrchPrimaryButton
 import com.orch.app.ui.components.OrchSheetHeader
 import com.orch.app.ui.components.OrchTextField
+import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchDimens
 
 @Composable
@@ -110,7 +109,7 @@ fun NewProjectSheet(
                 onClick = submit,
                 enabled = projectName.isNotBlank(),
                 loading = projectBusy,
-                icon = Icons.Outlined.Add,
+                icon = Codicons.Add,
                 modifier = Modifier.fillMaxWidth()
             )
         }

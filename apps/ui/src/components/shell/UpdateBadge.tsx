@@ -1,6 +1,6 @@
-import { LuDownload, LuRotateCw, LuTriangleAlert } from "react-icons/lu";
 import { useUpdaterStore } from "../../lib/updater";
 import { Button } from "../ui/Button";
+import { Codicon } from "../ui/Codicon";
 import { Tooltip } from "../ui/Tooltip";
 
 export function UpdateBadge() {
@@ -28,7 +28,7 @@ export function UpdateBadge() {
     return (
       <Tooltip content={`Orch v${version} is available. Click to download the macOS DMG installer.`} side="bottom">
         <Button size="sm" variant="subtle" onClick={() => void apply()}>
-          <LuDownload />
+          <Codicon name="download" />
           <span>Update v{version}</span>
         </Button>
       </Tooltip>
@@ -39,7 +39,7 @@ export function UpdateBadge() {
     return (
       <Tooltip content={`v${version} is ready. Restart to apply.`} side="bottom">
         <Button size="sm" variant="subtle" onClick={() => void apply()}>
-          <LuRotateCw />
+          <Codicon name="refresh" />
           <span>Restart to update</span>
         </Button>
       </Tooltip>
@@ -50,7 +50,7 @@ export function UpdateBadge() {
     return (
       <Tooltip content={`Update failed: ${error || "Unknown error"}. Click to retry.`} side="bottom">
         <Button size="sm" variant="danger" onClick={() => void start()}>
-          <LuTriangleAlert />
+          <Codicon name="warning" />
           <span>Update failed</span>
         </Button>
       </Tooltip>

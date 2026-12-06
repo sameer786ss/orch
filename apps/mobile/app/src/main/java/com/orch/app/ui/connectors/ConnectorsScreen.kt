@@ -18,12 +18,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -44,6 +40,8 @@ import com.orch.app.ui.components.OrchBanner
 import com.orch.app.ui.components.OrchCard
 import com.orch.app.ui.components.OrchIconBadge
 import com.orch.app.ui.components.OrchPrimaryButton
+import com.orch.app.ui.icons.Codicon
+import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchSuccess
 
@@ -77,8 +75,8 @@ fun ConnectorsScreen(
                 onClick = onBack,
                 modifier = Modifier.testTag("connectors_back_button")
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                Codicon(
+                    resId = Codicons.ArrowLeft,
                     contentDescription = "Back to chat",
                     tint = MaterialTheme.colorScheme.onSurface
                 )
@@ -109,8 +107,8 @@ fun ConnectorsScreen(
                     onClick = onRefresh,
                     modifier = Modifier.testTag("connectors_refresh_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
+                    Codicon(
+                        resId = Codicons.Refresh,
                         contentDescription = "Refresh connectors",
                         tint = MaterialTheme.colorScheme.onSurface
                     )

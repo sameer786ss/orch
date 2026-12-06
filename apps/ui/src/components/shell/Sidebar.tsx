@@ -1,6 +1,5 @@
 import { memo, useEffect, useState } from "react";
 import { Progress as ProgressPrimitive } from "radix-ui";
-import { LuBlocks, LuEllipsis, LuMessageSquare, LuPlus, LuTrash2, LuX } from "react-icons/lu";
 import type { SessionSummary } from "@orch/api-client";
 import { useAuthStore } from "../../lib/auth";
 import { useConnectorsStore } from "../../lib/connectors";
@@ -11,6 +10,7 @@ import { formatUsd } from "../../lib/utils";
 import { useWorkspaceStore, workspaceMode, type WorkspaceRef } from "../../lib/workspaces";
 import { Avatar } from "../common/Avatar";
 import { Button, IconButton } from "../ui/Button";
+import { Codicon } from "../ui/Codicon";
 import { ConfirmDialog } from "../ui/Dialog";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/Menu";
 import { Tooltip } from "../ui/Tooltip";
@@ -60,12 +60,12 @@ const SessionRow = memo(function SessionRow({
         <Menu>
           <MenuTrigger asChild>
             <Button icon size="sm" aria-label="Conversation options">
-              <LuEllipsis />
+              <Codicon name="ellipsis" />
             </Button>
           </MenuTrigger>
           <MenuContent align="start" side="right">
             <MenuItem data-danger="" onSelect={() => onRequestDelete(session)}>
-              <LuTrash2 />
+              <Codicon name="trash" />
               <span className="row-label">
                 Delete conversation
                 <span className="menu-hint">This can't be undone</span>
@@ -111,12 +111,12 @@ function ProjectRow({
         <Menu>
           <MenuTrigger asChild>
             <Button icon size="sm" aria-label={`${project.name} options`} disabled={busy}>
-              <LuEllipsis />
+              <Codicon name="ellipsis" />
             </Button>
           </MenuTrigger>
           <MenuContent align="start" side="right">
             <MenuItem data-danger="" onSelect={() => onRequestRemove(project)}>
-              <LuTrash2 />
+              <Codicon name="trash" />
               <span className="row-label">
                 {workspaceMode(project) === "cloud" ? "Delete project" : "Remove project"}
                 <span className="menu-hint">
@@ -185,7 +185,7 @@ function ConversationsAndProjects() {
         <div className="alert" role="alert">
           <span>{error}</span>
           <IconButton label="Dismiss" size="sm" onClick={dismissError}>
-            <LuX />
+            <Codicon name="close" />
           </IconButton>
         </div>
       )}
@@ -205,7 +205,7 @@ function ConversationsAndProjects() {
               showChat();
             }}
           >
-            <LuMessageSquare />
+            <Codicon name="comment" />
             <span className="row-label">General</span>
           </button>
         </div>
@@ -242,7 +242,7 @@ function ConversationsAndProjects() {
           disabled={locked}
           onClick={() => openProjectDialog(true, IS_WEB ? "cloud" : "mode")}
         >
-          <LuPlus />
+          <Codicon name="add" />
         </IconButton>
       </div>
       <nav className="side-list" aria-label="Projects">
@@ -382,7 +382,7 @@ export function Sidebar() {
             setView("chat");
           }}
         >
-          <LuPlus />
+          <Codicon name="add" />
           <span>New conversation</span>
         </Button>
         <nav className="side-nav" aria-label="Views">
@@ -392,7 +392,7 @@ export function Sidebar() {
             data-active={view === "integrations"}
             onClick={() => setView(view === "integrations" ? "chat" : "integrations")}
           >
-            <LuBlocks />
+            <Codicon name="extensions" />
             <span className="row-label">Integrations</span>
           </button>
         </nav>

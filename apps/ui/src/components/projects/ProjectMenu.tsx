@@ -1,13 +1,13 @@
-import { LuChevronDown, LuCloud, LuFolder, LuFolderOpen, LuMessageSquare } from "react-icons/lu";
 import { IS_WEB } from "../../lib/env";
 import { useWorkspaceStore, workspaceMode, type WorkspaceRef } from "../../lib/workspaces";
 import { Button } from "../ui/Button";
+import { Codicon } from "../ui/Codicon";
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from "../ui/Menu";
 import { useNewProjectDialog } from "./NewProjectDialog";
 
 export function ProjectIcon({ project, open }: { project: WorkspaceRef; open?: boolean }) {
-  if (workspaceMode(project) === "cloud") return <LuCloud />;
-  return open ? <LuFolderOpen /> : <LuFolder />;
+  if (workspaceMode(project) === "cloud") return <Codicon name="cloud" />;
+  return open ? <Codicon name="folder-opened" /> : <Codicon name="folder" />;
 }
 
 export function OpenProjectItems() {
@@ -17,7 +17,7 @@ export function OpenProjectItems() {
     <>
       {!IS_WEB && (
         <MenuItem disabled={locked} onSelect={() => openProjectDialog(true, "local")}>
-          <LuFolderOpen />
+          <Codicon name="folder-opened" />
           <span className="row-label">
             Local project
             <span className="menu-hint">Open or create a folder on this computer</span>
@@ -25,7 +25,7 @@ export function OpenProjectItems() {
         </MenuItem>
       )}
       <MenuItem disabled={locked} onSelect={() => openProjectDialog(true, "cloud")}>
-        <LuCloud />
+        <Codicon name="cloud" />
         <span className="row-label">
           Cloud project
           <span className="menu-hint">Create a cloud project workspace</span>
@@ -46,9 +46,9 @@ export function ProjectMenu() {
     <Menu>
       <MenuTrigger asChild>
         <Button aria-label="Switch workspace or project" title={current?.path ?? "General conversations"}>
-          {current ? <ProjectIcon project={current} /> : <LuMessageSquare />}
+          {current ? <ProjectIcon project={current} /> : <Codicon name="comment" />}
           <span>{current?.name ?? "General conversations"}</span>
-          <LuChevronDown className="chevron" />
+          <Codicon name="chevron-down" className="chevron" />
         </Button>
       </MenuTrigger>
       <MenuContent align="start" side="top">
@@ -57,7 +57,7 @@ export function ProjectMenu() {
           selected={current === null}
           onSelect={() => current !== null && void selectGeneral()}
         >
-          <LuMessageSquare />
+          <Codicon name="comment" />
           <span className="row-label">
             General conversations
             <span className="menu-hint">Shared scratch workspace</span>

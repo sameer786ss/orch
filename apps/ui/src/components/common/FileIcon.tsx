@@ -1,27 +1,21 @@
 import { memo } from "react";
-import {
-  BsFileEarmarkExcelFill,
-  BsFileEarmarkPdfFill,
-  BsFileEarmarkPptFill,
-  BsFileEarmarkWordFill,
-} from "react-icons/bs";
 import { FileIcon as SymbolFileIcon, FolderIcon } from "@react-symbols/icons/utils";
 import { getExt } from "../../lib/utils";
+import { Codicon, type CodiconName } from "../ui/Codicon";
 
-const DOC_ICONS = {
-  pdf: { Icon: BsFileEarmarkPdfFill, color: "#e2574c" },
-  doc: { Icon: BsFileEarmarkWordFill, color: "#2f6fd1" },
-  docx: { Icon: BsFileEarmarkWordFill, color: "#2f6fd1" },
-  xls: { Icon: BsFileEarmarkExcelFill, color: "#1d8a4f" },
-  xlsx: { Icon: BsFileEarmarkExcelFill, color: "#1d8a4f" },
-  ods: { Icon: BsFileEarmarkExcelFill, color: "#1d8a4f" },
-  ppt: { Icon: BsFileEarmarkPptFill, color: "#d0532f" },
-  pptx: { Icon: BsFileEarmarkPptFill, color: "#d0532f" },
-} as const;
+const DOC_ICONS: Record<string, { icon: CodiconName; color: string }> = {
+  doc: { icon: "file-text", color: "#2f6fd1" },
+  docx: { icon: "file-text", color: "#2f6fd1" },
+  xls: { icon: "table", color: "#1d8a4f" },
+  xlsx: { icon: "table", color: "#1d8a4f" },
+  ods: { icon: "table", color: "#1d8a4f" },
+  ppt: { icon: "graph", color: "#d0532f" },
+  pptx: { icon: "graph", color: "#d0532f" },
+};
 
 export const FileIcon = memo(function FileIcon({ name, folder = false }: { name: string; folder?: boolean }) {
   if (folder) return <FolderIcon folderName={name} className="file-icon" aria-hidden="true" />;
-  const doc = DOC_ICONS[getExt(name) as keyof typeof DOC_ICONS];
-  if (doc) return <doc.Icon className="file-icon" style={{ color: doc.color }} aria-hidden="true" />;
+  const doc = DOC_ICONS[getExt(name)];
+  if (doc) return <Codicon name={doc.icon} className="file-icon" style={{ color: doc.color }} />;
   return <SymbolFileIcon fileName={name} autoAssign className="file-icon" aria-hidden="true" />;
 });

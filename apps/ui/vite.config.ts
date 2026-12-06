@@ -33,7 +33,7 @@ export default defineConfig(({ mode }) => {
             if (pkgName === "radix-ui" || pkgName.startsWith("@radix-ui")) return "vendor-radix";
             if (pkgName.startsWith("@tiptap")) return "vendor-tiptap";
             if (pkgName.startsWith("@xterm")) return "vendor-xterm";
-            if (pkgName === "@react-symbols/icons" || pkgName === "react-icons") return "vendor-icons";
+            if (pkgName === "@react-symbols/icons" || pkgName === "@vscode/codicons") return "vendor-icons";
             if (pkgName === "@shikijs/core" || pkgName === "@shikijs/engine-javascript") return "vendor-shiki";
             if (pkgName === "pdfjs-dist") return normalized.includes("worker") ? undefined : "vendor-pdf";
             if (pkgName === "docx-preview") return "vendor-docx";

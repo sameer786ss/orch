@@ -3,7 +3,6 @@ import { math } from "@streamdown/math";
 import { Streamdown, type CodeHighlighterPlugin, type Components } from "streamdown";
 import "katex/dist/katex.min.css";
 import "streamdown/styles.css";
-import { LuArrowUpRight } from "react-icons/lu";
 import { useArtifactsStore } from "../../lib/artifacts";
 import { useWorkspaceImageUrl } from "../../lib/images";
 import { native } from "../../lib/native";
@@ -11,6 +10,7 @@ import { orchCodePlugin } from "../../lib/shiki";
 import { createMentionRegex, looksLikePath } from "../../lib/utils";
 import { FileChip } from "../common/FileChip";
 import { Button } from "../ui/Button";
+import { Codicon } from "../ui/Codicon";
 
 export function renderTextWithMentions(text: string): ReactNode {
   if (!text) return text;
@@ -151,7 +151,7 @@ const COMPONENTS: Components = {
       return (
         <Button variant="subtle" size="sm" title={source} onClick={() => void native.openExternal(source)}>
           <span>{alt || "Remote image"}</span>
-          <LuArrowUpRight />
+          <Codicon name="link-external" />
         </Button>
       );
     }

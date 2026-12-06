@@ -1,11 +1,11 @@
 import { create } from "zustand";
 import { Progress as ProgressPrimitive } from "radix-ui";
-import { LuLogOut } from "react-icons/lu";
 import { useAuthStore } from "../../lib/auth";
 import { useChatStore } from "../../lib/store";
 import { formatUsd } from "../../lib/utils";
 import { Avatar } from "../common/Avatar";
 import { Button } from "../ui/Button";
+import { Codicon } from "../ui/Codicon";
 import { Dialog } from "../ui/Dialog";
 
 export const useAccountDialog = create<{ open: boolean; setOpen: (open: boolean) => void }>((set) => ({
@@ -57,7 +57,7 @@ export function AccountDialog() {
             void signOut();
           }}
         >
-          <LuLogOut />
+          <Codicon name="sign-out" />
           <span>Sign out</span>
         </Button>
       </div>

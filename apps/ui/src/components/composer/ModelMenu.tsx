@@ -1,6 +1,6 @@
-import { LuChevronDown } from "react-icons/lu";
 import { useChatStore } from "../../lib/store";
 import { Button } from "../ui/Button";
+import { Codicon } from "../ui/Codicon";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/Menu";
 
 export function ModelMenu() {
@@ -13,7 +13,7 @@ export function ModelMenu() {
       <MenuTrigger asChild>
         <Button className="model-btn" aria-label="Choose model">
           <span>{selected?.name ?? "Select model"}</span>
-          <LuChevronDown className="chevron" />
+          <Codicon name="chevron-down" className="chevron" />
         </Button>
       </MenuTrigger>
       <MenuContent align="start" side="top">

@@ -16,13 +16,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Delete
-import com.orch.app.ui.icons.OrchIcons
+import com.orch.app.ui.icons.Codicon
+import com.orch.app.ui.icons.Codicons
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -100,7 +97,7 @@ fun SessionsDrawer(
                 OrchSecondaryButton(
                     text = "New chat",
                     onClick = { onNewChatInProject(activeProjectId) },
-                    icon = Icons.Outlined.Add,
+                    icon = Codicons.Add,
                     modifier = Modifier
                         .weight(1f)
                         .testTag("drawer_new_chat_button")
@@ -108,7 +105,7 @@ fun SessionsDrawer(
                 OrchSecondaryButton(
                     text = "New project",
                     onClick = onNewProject,
-                    icon = OrchIcons.CreateNewFolder,
+                    icon = Codicons.NewFolder,
                     modifier = Modifier
                         .weight(1f)
                         .testTag("drawer_new_project_button")
@@ -129,11 +126,11 @@ fun SessionsDrawer(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                 ) {
-                    Icon(
-                        imageVector = OrchIcons.Extension,
+                    Codicon(
+                        resId = Codicons.Extensions,
                         contentDescription = null,
                         tint = if (onConnectorsScreen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
+                        size = 20.dp
                     )
                     Text(
                         text = "Connectors",
@@ -351,11 +348,11 @@ private fun GeneralHeader(
             .clickable(onClick = onSelect)
             .padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
     ) {
-        Icon(
-            imageVector = OrchIcons.Folder,
+        Codicon(
+            resId = Codicons.Folder,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(16.dp)
+            size = 16.dp
         )
         Column(
             modifier = Modifier
@@ -378,11 +375,11 @@ private fun GeneralHeader(
             )
         }
         IconButton(onClick = onNewChat) {
-            Icon(
-                imageVector = Icons.Outlined.Add,
+            Codicon(
+                resId = Codicons.Add,
                 contentDescription = "New general chat",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp)
+                size = 18.dp
             )
         }
     }
@@ -407,11 +404,11 @@ private fun ProjectHeader(
             .clickable(enabled = !deleting, onClick = onSelect)
             .padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
     ) {
-        Icon(
-            imageVector = OrchIcons.Folder,
+        Codicon(
+            resId = Codicons.Folder,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(16.dp)
+            size = 16.dp
         )
         Column(
             modifier = Modifier
@@ -437,11 +434,11 @@ private fun ProjectHeader(
             }
         }
         IconButton(onClick = onNewChat, enabled = !deleting) {
-            Icon(
-                imageVector = Icons.Outlined.Add,
+            Codicon(
+                resId = Codicons.Add,
                 contentDescription = "New chat in ${project.name}",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp)
+                size = 18.dp
             )
         }
         IconButton(onClick = onDelete, enabled = !deleting) {
@@ -452,11 +449,11 @@ private fun ProjectHeader(
                     color = MaterialTheme.colorScheme.error
                 )
             } else {
-                Icon(
-                    imageVector = Icons.Outlined.Delete,
+                Codicon(
+                    resId = Codicons.Trash,
                     contentDescription = "Remove ${project.name}",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp)
+                    size = 18.dp
                 )
             }
         }
@@ -512,11 +509,11 @@ private fun SessionItem(
             )
         }
         IconButton(onClick = onDelete) {
-            Icon(
-                imageVector = Icons.Outlined.Delete,
+            Codicon(
+                resId = Codicons.Trash,
                 contentDescription = "Delete chat",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp)
+                size = 18.dp
             )
         }
     }

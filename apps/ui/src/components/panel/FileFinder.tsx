@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { Command } from "cmdk";
 import { create } from "zustand";
-import { LuChevronRight } from "react-icons/lu";
 import { activeTabId, useArtifactsStore } from "../../lib/artifacts";
 import { getBasename, getDirname, IS_MAC } from "../../lib/utils";
 import { FileIcon } from "../common/FileIcon";
 import { useShell } from "../shell/shellStore";
+import { Codicon } from "../ui/Codicon";
 import { Dialog } from "../ui/Dialog";
 import { useOverlayStore } from "../ui/overlay";
 import { useFileSearch } from "./hooks/useFileSearch";
@@ -143,7 +143,7 @@ function FinderBody({ onDone }: { onDone: () => void }) {
             >
               {!search.active &&
                 (item.isDir ? (
-                  <LuChevronRight className="tree-chevron chevron" data-open={isOpen || undefined} />
+                  <Codicon name="chevron-right" className="tree-chevron chevron" data-open={isOpen || undefined} />
                 ) : (
                   <span className="tree-spacer" />
                 ))}

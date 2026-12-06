@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Toolbar as ToolbarPrimitive } from "radix-ui";
-import { LuChevronLeft, LuChevronRight, LuMinus, LuPlus, LuTriangleAlert } from "react-icons/lu";
 import { IconButton } from "../../ui/Button";
+import { Codicon } from "../../ui/Codicon";
 import { Crumbs } from "../Crumbs";
 
 export function useZoom(min: number, max: number, step: number) {
@@ -43,7 +43,7 @@ function ZoomControls({ zoom, zoomIn, zoomOut, reset, canZoomIn, canZoomOut }: Z
     <div className="toolbar-group" role="group" aria-label="Zoom">
       <ToolbarPrimitive.Button asChild>
         <IconButton label="Zoom out" size="sm" disabled={!canZoomOut} onClick={zoomOut}>
-          <LuMinus />
+          <Codicon name="remove" />
         </IconButton>
       </ToolbarPrimitive.Button>
       <ToolbarPrimitive.Button type="button" className="toolbar-value" title="Reset zoom" onClick={reset}>
@@ -51,7 +51,7 @@ function ZoomControls({ zoom, zoomIn, zoomOut, reset, canZoomIn, canZoomOut }: Z
       </ToolbarPrimitive.Button>
       <ToolbarPrimitive.Button asChild>
         <IconButton label="Zoom in" size="sm" disabled={!canZoomIn} onClick={zoomIn}>
-          <LuPlus />
+          <Codicon name="add" />
         </IconButton>
       </ToolbarPrimitive.Button>
     </div>
@@ -78,7 +78,7 @@ function PageControls({ page, total, onPrev, onNext, onGoto }: Pages) {
     <div className="toolbar-group" role="group" aria-label="Pages">
       <ToolbarPrimitive.Button asChild>
         <IconButton label="Previous" size="sm" disabled={page <= 1} onClick={onPrev}>
-          <LuChevronLeft />
+          <Codicon name="chevron-left" />
         </IconButton>
       </ToolbarPrimitive.Button>
       {draft === null ? (
@@ -109,7 +109,7 @@ function PageControls({ page, total, onPrev, onNext, onGoto }: Pages) {
       )}
       <ToolbarPrimitive.Button asChild>
         <IconButton label="Next" size="sm" disabled={page >= total} onClick={onNext}>
-          <LuChevronRight />
+          <Codicon name="chevron-right" />
         </IconButton>
       </ToolbarPrimitive.Button>
     </div>
@@ -138,7 +138,7 @@ export function ViewerState({ loading, error, label }: { loading: boolean; error
   if (error) {
     return (
       <div className="empty" role="alert">
-        <LuTriangleAlert />
+        <Codicon name="warning" />
         <span>{error}</span>
       </div>
     );

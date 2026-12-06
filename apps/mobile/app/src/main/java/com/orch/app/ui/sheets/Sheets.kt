@@ -15,14 +15,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -49,7 +43,9 @@ import com.orch.app.ui.components.OrchIconBadge
 import com.orch.app.ui.components.OrchSecondaryButton
 import com.orch.app.ui.components.OrchSheetHeader
 import com.orch.app.ui.components.OrchTextField
-import com.orch.app.ui.icons.OrchIcons
+import com.orch.app.ui.icons.Codicon
+import com.orch.app.ui.icons.Codicons
+import com.orch.app.ui.icons.FileIcon
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchMonoLabel
 import kotlinx.coroutines.delay
@@ -91,11 +87,11 @@ fun FilesSheet(
                 value = query,
                 onValueChange = { query = it },
                 placeholder = "Search files",
-                leadingIcon = { Icon(Icons.Rounded.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                leadingIcon = { Codicon(Codicons.Search, contentDescription = null, size = 18.dp, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
                 trailingIcon = {
                     if (query.isNotEmpty()) {
                         IconButton(onClick = { query = "" }) {
-                            Icon(Icons.Rounded.Close, "Clear search", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Codicon(Codicons.Close, contentDescription = "Clear search", size = 18.dp, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -110,8 +106,8 @@ fun FilesSheet(
                 ) {
                     if (files.currentPath.isNotEmpty()) {
                         IconButton(onClick = onNavigateUp) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            Codicon(
+                                resId = Codicons.ArrowLeft,
                                 contentDescription = "Parent folder",
                                 tint = MaterialTheme.colorScheme.onSurface
                             )
@@ -162,11 +158,10 @@ fun FilesSheet(
                                     }
                                     .padding(horizontal = OrchDimens.ItemGap, vertical = 10.dp)
                             ) {
-                                Icon(
-                                    imageVector = OrchIcons.InsertDriveFile,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp)
+                                FileIcon(
+                                    name = entry.name,
+                                    isDir = false,
+                                    size = 20.dp
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
@@ -206,11 +201,10 @@ fun FilesSheet(
                                     }
                                     .padding(horizontal = OrchDimens.ItemGap, vertical = 10.dp)
                             ) {
-                                Icon(
-                                    imageVector = if (entry.isDir) OrchIcons.Folder else OrchIcons.InsertDriveFile,
-                                    contentDescription = null,
-                                    tint = if (entry.isDir) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp)
+                                FileIcon(
+                                    name = entry.name,
+                                    isDir = entry.isDir,
+                                    size = 20.dp
                                 )
                                 Text(
                                     text = entry.name,
@@ -221,11 +215,11 @@ fun FilesSheet(
                                     modifier = Modifier.weight(1f)
                                 )
                                 if (entry.isDir) {
-                                    Icon(
-                                        imageVector = OrchIcons.ChevronRight,
+                                    Codicon(
+                                        resId = Codicons.ChevronRight,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp)
+                                        size = 18.dp
                                     )
                                 }
                             }
@@ -299,8 +293,8 @@ fun ModelSheet(
                             }
                         }
                         if (selected) {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
+                            Codicon(
+                                resId = Codicons.Check,
                                 contentDescription = "Selected",
                                 tint = MaterialTheme.colorScheme.primary
                             )
@@ -426,7 +420,7 @@ fun AccountSheet(
             OrchSecondaryButton(
                 text = "Sign out",
                 onClick = onSignOut,
-                icon = OrchIcons.Logout,
+                icon = Codicons.SignOut,
                 modifier = Modifier.fillMaxWidth()
             )
         }

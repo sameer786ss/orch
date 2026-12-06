@@ -1,6 +1,6 @@
-import { LuX } from "react-icons/lu";
 import { useChatStore } from "../../lib/store";
 import { IconButton } from "../ui/Button";
+import { Codicon } from "../ui/Codicon";
 import { Composer } from "../composer/Composer";
 import { MessageList } from "./MessageList";
 
@@ -18,7 +18,7 @@ export function ChatView() {
           <div className="alert" role="alert">
             <span>{error}</span>
             <IconButton label="Dismiss" size="sm" onClick={dismissError}>
-              <LuX />
+              <Codicon name="close" />
             </IconButton>
           </div>
         )}

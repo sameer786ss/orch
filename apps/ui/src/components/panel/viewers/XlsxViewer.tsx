@@ -9,17 +9,65 @@ import { ViewerState, ViewerToolbar, useZoom } from "./ViewerToolbar";
 
 const MAX_ROWS = 5_000;
 const MAX_COLS = 200;
+const MIN_COL_WIDTH = 72;
+const MAX_COL_WIDTH = 300;
+const NUMERIC_RE = /^-?[$€£¥₹]?\s?\d{1,3}(?:,\d{3})*(?:\.\d+)?%?$|^-?\d+(?:\.\d+)?%?$/;
+
+type CellAlign = "left" | "center" | "right";
+
+interface CellData {
+  text: string;
+  align?: CellAlign;
+  bold?: boolean;
+  italic?: boolean;
+}
 
 interface Sheet {
   name: string;
-  rows: string[][];
+  rows: CellData[][];
+  colWidths: number[];
   totalRows: number;
   maxCols: number;
+  highlightFirstRow: boolean;
+}
+
+function columnLabel(index: number): string {
+  let n = index + 1;
+  let label = "";
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    label = String.fromCharCode(65 + rem) + label;
+    n = Math.floor((n - 1) / 26);
+  }
+  return label;
+}
+
+function clampWidth(px: number): number {
+  return Math.max(MIN_COL_WIDTH, Math.min(MAX_COL_WIDTH, Math.round(px)));
+}
+
+function estimateColumnWidths(rows: CellData[][], maxCols: number, explicit?: (number | undefined)[]): number[] {
+  const widths = new Array<number>(maxCols).fill(MIN_COL_WIDTH);
+  const sampleCount = Math.min(rows.length, 200);
+  for (let col = 0; col < maxCols; col += 1) {
+    const fromSheet = explicit?.[col];
+    if (typeof fromSheet === "number" && fromSheet > 0) {
+      widths[col] = clampWidth(fromSheet * 7.6 + 22);
+      continue;
+    }
+    let maxLen = 4;
+    for (let r = 0; r < sampleCount; r += 1) {
+      const len = rows[r]?.[col]?.text.length ?? 0;
+      if (len > maxLen) maxLen = len;
+    }
+    widths[col] = clampWidth(maxLen * 7.4 + 24);
+  }
+  return widths;
 }
 
 function parseCsv(text: string): Sheet[] {
   const input = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
-  const rows: string[][] = [];
+  const rows: CellData[][] = [];
   let totalRows = 0;
   let maxCols = 0;
   let current: string[] = [];
@@ -34,7 +82,17 @@ function parseCsv(text: string): Sheet[] {
     if (trimmed.every((c) => !c)) return;
     totalRows += 1;
     if (trimmed.length > maxCols) maxCols = trimmed.length;
-    if (rows.length < MAX_ROWS) rows.push(trimmed);
+    if (rows.length < MAX_ROWS) {
+      rows.push(
+        trimmed.map((value) => {
+          const clean = value.trim();
+          return {
+            text: value,
+            align: clean && NUMERIC_RE.test(clean) ? "right" : undefined,
+          };
+        })
+      );
+    }
   };
 
   for (let i = 0; i < input.length; i += 1) {
@@ -72,32 +130,55 @@ function parseCsv(text: string): Sheet[] {
     commitRow();
   }
 
-  return [{ name: "Sheet1", rows, totalRows, maxCols }];
+  return [
+    {
+      name: "Sheet1",
+      rows,
+      colWidths: estimateColumnWidths(rows, maxCols),
+      totalRows,
+      maxCols,
+      highlightFirstRow: true,
+    },
+  ];
 }
 
-function formatCellValue(value: ExcelJS.CellValue): string {
-  if (value == null) return "";
-  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
-    return String(value);
+function formatDate(date: Date): string {
+  if (Number.isNaN(date.getTime())) return "";
+  const iso = date.toISOString();
+  return iso.endsWith("T00:00:00.000Z") ? iso.slice(0, 10) : iso.replace("T", " ").replace(/\.\d{3}Z$/, "Z");
+}
+
+function formatCellValue(value: ExcelJS.CellValue): { text: string; numeric: boolean } {
+  if (value == null) return { text: "", numeric: false };
+  if (typeof value === "number") return { text: String(value), numeric: true };
+  if (typeof value === "string" || typeof value === "boolean") {
+    return { text: String(value), numeric: false };
   }
   if (value instanceof Date) {
-    return Number.isNaN(value.getTime()) ? "" : value.toISOString();
+    return { text: formatDate(value), numeric: false };
   }
   if (typeof value === "object") {
     if ("richText" in value && Array.isArray(value.richText)) {
-      return value.richText.map((part) => part.text).join("");
+      return { text: value.richText.map((part) => part.text).join(""), numeric: false };
     }
     if ("text" in value && typeof value.text === "string") {
-      return value.text;
+      return { text: value.text, numeric: false };
     }
     if ("result" in value) {
       return formatCellValue(value.result as ExcelJS.CellValue);
     }
     if ("error" in value && typeof value.error === "string") {
-      return value.error;
+      return { text: value.error, numeric: false };
     }
   }
-  return String(value);
+  return { text: String(value), numeric: false };
+}
+
+function resolveAlignment(horizontal: string | undefined, numeric: boolean): CellAlign | undefined {
+  if (horizontal === "right") return "right";
+  if (horizontal === "center" || horizontal === "centerContinuous") return "center";
+  if (horizontal === "left") return "left";
+  return numeric ? "right" : undefined;
 }
 
 async function parseSpreadsheet(path: string, buffer: ArrayBuffer): Promise<Sheet[]> {
@@ -109,23 +190,46 @@ async function parseSpreadsheet(path: string, buffer: ArrayBuffer): Promise<Shee
   await workbook.xlsx.load(buffer);
 
   return workbook.worksheets.map((worksheet) => {
-    const rows: string[][] = [];
+    const rows: CellData[][] = [];
     let totalRows = 0;
     let maxCols = 0;
 
     worksheet.eachRow({ includeEmpty: false }, (row) => {
       const colLimit = Math.min(row.cellCount, MAX_COLS);
-      const cells: string[] = [];
+      const cells: CellData[] = [];
+      let hasContent = false;
       for (let col = 1; col <= colLimit; col += 1) {
-        cells.push(formatCellValue(row.getCell(col).value));
+        const cell = row.getCell(col);
+        const formatted = formatCellValue(cell.value);
+        if (formatted.text) hasContent = true;
+        const align = resolveAlignment(cell.alignment?.horizontal, formatted.numeric);
+        cells.push({
+          text: formatted.text,
+          align,
+          bold: cell.font?.bold ? true : undefined,
+          italic: cell.font?.italic ? true : undefined,
+        });
       }
-      if (cells.every((c) => !c)) return;
+      if (!hasContent) return;
       totalRows += 1;
       if (cells.length > maxCols) maxCols = cells.length;
       if (rows.length < MAX_ROWS) rows.push(cells);
     });
 
-    return { name: worksheet.name, rows, totalRows, maxCols };
+    const explicitWidths: (number | undefined)[] = [];
+    for (let col = 1; col <= maxCols; col += 1) {
+      explicitWidths.push(worksheet.getColumn(col).width);
+    }
+    const firstRowHasExplicitBold = rows[0]?.some((c) => c.bold) ?? false;
+
+    return {
+      name: worksheet.name,
+      rows,
+      colWidths: estimateColumnWidths(rows, maxCols, explicitWidths),
+      totalRows,
+      maxCols,
+      highlightFirstRow: !firstRowHasExplicitBold,
+    };
   });
 }
 
@@ -158,9 +262,11 @@ export function XlsxViewer({ path }: { path: string }) {
   }, [path]);
 
   const sheet = sheets?.[active];
-  const rowHeight = Math.max(22, Math.round(28 * zoom.zoom));
+  const rowHeight = Math.max(24, Math.round(28 * zoom.zoom));
   const fontSize = Math.round(12 * zoom.zoom);
-  const colSpan = (sheet?.maxCols ?? 0) + 1;
+  const maxCols = sheet?.maxCols ?? 0;
+  const colSpan = maxCols + 1;
+  const rowNumWidth = Math.max(44, Math.round((String(sheet?.rows.length ?? 1).length * 8 + 20) * zoom.zoom));
 
   const virtualizer = useVirtualizer({
     count: sheet?.rows.length ?? 0,
@@ -179,7 +285,11 @@ export function XlsxViewer({ path }: { path: string }) {
     <>
       <ViewerToolbar
         path={path}
-        meta={sheet ? `${sheet.totalRows.toLocaleString()} rows` : undefined}
+        meta={
+          sheet
+            ? `${sheet.totalRows.toLocaleString()} row${sheet.totalRows === 1 ? "" : "s"}${maxCols > 0 ? ` · ${maxCols} col${maxCols === 1 ? "" : "s"}` : ""}`
+            : undefined
+        }
         zoom={sheets ? zoom : undefined}
       />
       <ViewerState loading={!sheets && !error} error={error} label="Loading spreadsheet…" />
@@ -190,26 +300,56 @@ export function XlsxViewer({ path }: { path: string }) {
               Showing first {sheet.rows.length.toLocaleString()} of {sheet.totalRows.toLocaleString()} rows
             </div>
           )}
-          {sheet?.rows.length ? (
+          {sheet?.rows.length && maxCols > 0 ? (
             <table style={{ fontSize }}>
+              <colgroup>
+                <col style={{ width: rowNumWidth }} />
+                {sheet.colWidths.map((w, i) => (
+                  <col key={i} style={{ width: Math.round(w * zoom.zoom) }} />
+                ))}
+              </colgroup>
+              <thead>
+                <tr>
+                  <th aria-label="Row number" />
+                  {sheet.colWidths.map((_, i) => (
+                    <th key={i} scope="col">
+                      {columnLabel(i)}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
               <tbody>
                 {top > 0 && (
-                  <tr style={{ height: top }}>
+                  <tr className="sheet-spacer" style={{ height: top }} aria-hidden="true">
                     <td colSpan={colSpan} />
                   </tr>
                 )}
-                {items.map((item) => (
-                  <tr key={item.key} style={{ height: rowHeight }}>
-                    <td>{item.index + 1}</td>
-                    {sheet.rows[item.index].map((cell, i) => (
-                      <td key={i} title={cell}>
-                        {cell}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
+                {items.map((item) => {
+                  const row = sheet.rows[item.index];
+                  const isHeader = item.index === 0 && sheet.highlightFirstRow;
+                  return (
+                    <tr key={item.key} style={{ height: rowHeight }} data-header={isHeader ? "true" : undefined}>
+                      <td className="sheet-rn">{item.index + 1}</td>
+                      {sheet.colWidths.map((_, colIdx) => {
+                        const cell = row[colIdx];
+                        const text = cell?.text ?? "";
+                        return (
+                          <td
+                            key={colIdx}
+                            title={text || undefined}
+                            data-align={cell?.align}
+                            data-bold={cell?.bold ? "true" : undefined}
+                            data-italic={cell?.italic ? "true" : undefined}
+                          >
+                            {text}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                })}
                 {bottom > 0 && (
-                  <tr style={{ height: bottom }}>
+                  <tr className="sheet-spacer" style={{ height: bottom }} aria-hidden="true">
                     <td colSpan={colSpan} />
                   </tr>
                 )}
@@ -225,7 +365,10 @@ export function XlsxViewer({ path }: { path: string }) {
           value={String(active)}
           onValueChange={(v) => {
             setActive(Number(v));
-            if (scrollRef.current) scrollRef.current.scrollTop = 0;
+            if (scrollRef.current) {
+              scrollRef.current.scrollTop = 0;
+              scrollRef.current.scrollLeft = 0;
+            }
           }}
           asChild
         >

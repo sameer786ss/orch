@@ -20,10 +20,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -56,7 +53,8 @@ import com.orch.app.ui.components.OrchActionChip
 import com.orch.app.ui.components.OrchBanner
 import com.orch.app.ui.components.OrchBottomSheet
 import com.orch.app.ui.components.OrchSheetHeader
-import com.orch.app.ui.icons.OrchIcons
+import com.orch.app.ui.icons.Codicon
+import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchMonoBody
 import com.orch.app.ui.theme.OrchSuccess
@@ -155,16 +153,16 @@ fun TerminalSheet(
             onClose = onDismiss,
             actions = {
                 IconButton(onClick = onClear) {
-                    Icon(
-                        imageVector = OrchIcons.DeleteSweep,
+                    Codicon(
+                        resId = Codicons.ClearAll,
                         contentDescription = "Clear output",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 if (terminal.status != TerminalStatus.Connected && terminal.status != TerminalStatus.Connecting) {
                     IconButton(onClick = { onConnect(workspace, measuredCols, measuredRows) }) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
+                        Codicon(
+                            resId = Codicons.Refresh,
                             contentDescription = "Reconnect",
                             tint = MaterialTheme.colorScheme.onSurface
                         )
@@ -329,8 +327,8 @@ fun TerminalSheet(
                         command = ""
                     }
                 ) {
-                    Icon(
-                        imageVector = OrchIcons.KeyboardReturn,
+                    Codicon(
+                        resId = Codicons.Newline,
                         contentDescription = "Run command",
                         tint = if (terminal.status == TerminalStatus.Connected) {
                             MaterialTheme.colorScheme.primary

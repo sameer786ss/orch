@@ -37,6 +37,10 @@ val JetBrainsMonoFontFamily = FontFamily(
     monoFont(FontWeight.Bold)
 )
 
+val CodiconFontFamily = FontFamily(
+    Font(R.font.codicon, FontWeight.Normal)
+)
+
 val OrchMonoBody = TextStyle(
     fontFamily = JetBrainsMonoFontFamily,
     fontWeight = FontWeight.Normal,

@@ -2,6 +2,7 @@ package com.orch.app.ui.components
 
 import android.content.Context
 import android.net.Uri
+import androidx.annotation.DrawableRes
 import androidx.browser.customtabs.CustomTabColorSchemeParams
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.BorderStroke
@@ -30,8 +31,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
@@ -39,7 +38,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -59,12 +57,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.orch.app.ui.icons.OrchIcons
+import com.orch.app.ui.icons.Codicon
+import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchBackground
 import com.orch.app.ui.theme.OrchDimens
 
@@ -145,6 +143,7 @@ fun OrchSheetHeader(
     title: String,
     subtitle: String? = null,
     subtitleContent: (@Composable () -> Unit)? = null,
+    leading: (@Composable () -> Unit)? = null,
     onClose: () -> Unit,
     actions: @Composable RowScope.() -> Unit = {}
 ) {
@@ -156,6 +155,11 @@ fun OrchSheetHeader(
                 .heightIn(min = 56.dp)
                 .padding(start = OrchDimens.ScreenPadding, end = OrchDimens.TightGap, top = 4.dp, bottom = 6.dp)
         ) {
+            if (leading != null) {
+                Box(modifier = Modifier.padding(end = 12.dp)) {
+                    leading()
+                }
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
@@ -178,8 +182,8 @@ fun OrchSheetHeader(
             }
             actions()
             IconButton(onClick = onClose) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
+                Codicon(
+                    resId = Codicons.Close,
                     contentDescription = "Close",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -234,7 +238,7 @@ fun OrchIconBadge(
 @Composable
 fun OrchCircleIconButton(
     onClick: () -> Unit,
-    icon: ImageVector,
+    @DrawableRes icon: Int,
     contentDescription: String,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
@@ -266,10 +270,10 @@ fun OrchCircleIconButton(
                         color = contentColor
                     )
                 } else {
-                    Icon(
-                        imageVector = icon,
+                    Codicon(
+                        resId = icon,
                         contentDescription = contentDescription,
-                        modifier = Modifier.size(iconSize)
+                        size = iconSize
                     )
                 }
             }
@@ -284,7 +288,7 @@ fun OrchPrimaryButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     loading: Boolean = false,
-    icon: ImageVector? = null
+    @DrawableRes icon: Int? = null
 ) {
     Button(
         onClick = onClick,
@@ -307,7 +311,7 @@ fun OrchPrimaryButton(
             )
         } else {
             if (icon != null) {
-                Icon(icon, null, modifier = Modifier.size(18.dp))
+                Codicon(resId = icon, contentDescription = null, size = 18.dp)
                 Spacer(Modifier.width(8.dp))
             }
             Text(text, style = MaterialTheme.typography.labelLarge)
@@ -321,7 +325,7 @@ fun OrchSecondaryButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    icon: ImageVector? = null
+    @DrawableRes icon: Int? = null
 ) {
     OutlinedButton(
         onClick = onClick,
@@ -337,7 +341,7 @@ fun OrchSecondaryButton(
         modifier = modifier.height(OrchDimens.ButtonHeight)
     ) {
         if (icon != null) {
-            Icon(icon, null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurface)
+            Codicon(resId = icon, contentDescription = null, size = 18.dp, tint = MaterialTheme.colorScheme.onSurface)
             Spacer(Modifier.width(8.dp))
         }
         Text(text, style = MaterialTheme.typography.labelLarge)
@@ -411,11 +415,11 @@ fun OrchBanner(
             .padding(horizontal = 14.dp, vertical = 10.dp)
     ) {
         if (isError) {
-            Icon(
-                imageVector = OrchIcons.WarningAmber,
+            Codicon(
+                resId = Codicons.Warning,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.error,
-                modifier = Modifier.size(18.dp)
+                size = 18.dp,
+                tint = MaterialTheme.colorScheme.error
             )
         }
         Text(

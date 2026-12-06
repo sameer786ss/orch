@@ -28,10 +28,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Menu
-import com.orch.app.ui.icons.OrchIcons
-import androidx.compose.material3.Icon
+import com.orch.app.ui.icons.Codicon
+import com.orch.app.ui.icons.Codicons
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
@@ -213,8 +211,8 @@ private fun TopBar(
             onClick = onMenu,
             modifier = Modifier.testTag("topbar_menu_button")
         ) {
-            Icon(
-                imageVector = Icons.Rounded.Menu,
+            Codicon(
+                resId = Codicons.Menu,
                 contentDescription = "Projects and chats",
                 tint = MaterialTheme.colorScheme.onSurface
             )
@@ -237,11 +235,11 @@ private fun TopBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Icon(
-                    imageVector = OrchIcons.Folder,
+                Codicon(
+                    resId = Codicons.Folder,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(12.dp)
+                    size = 12.dp
                 )
                 Text(
                     text = project?.name ?: "General workspace",
@@ -256,8 +254,8 @@ private fun TopBar(
             onClick = onOpenExplorer,
             modifier = Modifier.testTag("topbar_explorer_button")
         ) {
-            Icon(
-                imageVector = OrchIcons.FolderOpen,
+            Codicon(
+                resId = Codicons.FolderOpened,
                 contentDescription = "File explorer",
                 tint = MaterialTheme.colorScheme.onSurface
             )
@@ -266,8 +264,8 @@ private fun TopBar(
             onClick = onOpenTerminal,
             modifier = Modifier.testTag("topbar_terminal_button")
         ) {
-            Icon(
-                imageVector = OrchIcons.Terminal,
+            Codicon(
+                resId = Codicons.Terminal,
                 contentDescription = "Terminal",
                 tint = MaterialTheme.colorScheme.onSurface
             )
@@ -433,11 +431,11 @@ private fun MessageList(
                         .testTag("chat_scroll_to_bottom_button")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = OrchIcons.ArrowDownward,
+                        Codicon(
+                            resId = Codicons.ArrowDown,
                             contentDescription = "Scroll to latest",
                             tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(20.dp)
+                            size = 20.dp
                         )
                     }
                 }

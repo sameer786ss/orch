@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import { LuArrowDown } from "react-icons/lu";
 import { useChatStore } from "../../lib/store";
 import { Button } from "../ui/Button";
+import { Codicon } from "../ui/Codicon";
 import { Message } from "./Message";
 
 const NEAR_BOTTOM_PX = 100;
@@ -96,7 +96,7 @@ export function MessageList() {
       </div>
       {showJump && (
         <button type="button" className="chat-jump" aria-label="Scroll to latest message" onClick={scrollToBottom}>
-          <LuArrowDown />
+          <Codicon name="arrow-down" />
         </button>
       )}
     </div>

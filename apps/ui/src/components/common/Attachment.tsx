@@ -1,7 +1,7 @@
 import { memo } from "react";
-import { LuX } from "react-icons/lu";
 import { useBlobImageUrl, useWorkspaceImageUrl } from "../../lib/images";
 import { native } from "../../lib/native";
+import { Codicon } from "../ui/Codicon";
 import { FileIcon } from "./FileIcon";
 
 interface AttachmentProps {
@@ -62,7 +62,7 @@ export const Attachment = memo(function Attachment({
             onRemove();
           }}
         >
-          <LuX />
+          <Codicon name="close" />
         </button>
       )}
     </div>

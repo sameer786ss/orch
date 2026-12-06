@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import { create } from "zustand";
 import { Checkbox as CheckboxPrimitive, Label as LabelPrimitive, Tabs as TabsPrimitive } from "radix-ui";
-import { LuCheck, LuCloud, LuFolder, LuFolderOpen, LuFolderPlus } from "react-icons/lu";
 import { IS_WEB } from "../../lib/env";
 import { native } from "../../lib/native";
 import { useWorkspaceStore } from "../../lib/workspaces";
 import { Button } from "../ui/Button";
+import { Codicon } from "../ui/Codicon";
 import { Dialog } from "../ui/Dialog";
 
 export type ProjectDialogMode = "mode" | "local" | "cloud";
@@ -28,12 +28,12 @@ function ModeChooser({ onSelect }: { onSelect: (mode: "local" | "cloud") => void
   return (
     <div className="mode-grid">
       <button type="button" className="card" onClick={() => onSelect("local")}>
-        <LuFolderOpen />
+        <Codicon name="folder-opened" />
         <strong>Local project</strong>
         <span className="card-text">Open or create a folder on this computer</span>
       </button>
       <button type="button" className="card" onClick={() => onSelect("cloud")}>
-        <LuCloud />
+        <Codicon name="cloud" />
         <strong>Cloud project</strong>
         <span className="card-text">Create a cloud workspace for your project</span>
       </button>
@@ -92,11 +92,11 @@ function LocalView({ onDone }: { onDone: () => void }) {
       <div className="dialog-bar">
         <TabsPrimitive.List className="segmented" aria-label="Local project mode">
           <TabsPrimitive.Trigger value="open" className="seg-btn" data-active={tab === "open"}>
-            <LuFolder />
+            <Codicon name="folder" />
             <span>Open folder</span>
           </TabsPrimitive.Trigger>
           <TabsPrimitive.Trigger value="create" className="seg-btn" data-active={tab === "create"}>
-            <LuFolderPlus />
+            <Codicon name="new-folder" />
             <span>Create folder</span>
           </TabsPrimitive.Trigger>
         </TabsPrimitive.List>
@@ -104,7 +104,7 @@ function LocalView({ onDone }: { onDone: () => void }) {
 
       {tab === "open" ? (
         <div className="connect">
-          <LuFolderOpen />
+          <Codicon name="folder-opened" />
           <p>Select an existing project directory on this computer.</p>
           <Button variant="primary" size="lg" disabled={busy} onClick={() => void handleOpenExisting()}>
             {busy && <span className="spinner" />}
@@ -151,7 +151,7 @@ function LocalView({ onDone }: { onDone: () => void }) {
               onCheckedChange={(checked) => setInitGit(checked === true)}
             >
               <CheckboxPrimitive.Indicator className="checkbox-indicator">
-                <LuCheck />
+                <Codicon name="check" />
               </CheckboxPrimitive.Indicator>
             </CheckboxPrimitive.Root>
             <span>Initialize Git repository</span>
@@ -269,11 +269,11 @@ export function NewProjectDialog() {
           <div className="dialog-bar">
             <TabsPrimitive.List className="segmented" aria-label="Project environment">
               <TabsPrimitive.Trigger value="local" className="seg-btn" data-active={mode === "local"}>
-                <LuFolder />
+                <Codicon name="folder" />
                 <span>Local</span>
               </TabsPrimitive.Trigger>
               <TabsPrimitive.Trigger value="cloud" className="seg-btn" data-active={mode === "cloud"}>
-                <LuCloud />
+                <Codicon name="cloud" />
                 <span>Cloud</span>
               </TabsPrimitive.Trigger>
             </TabsPrimitive.List>

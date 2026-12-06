@@ -1,6 +1,6 @@
-import { LuChevronDown } from "react-icons/lu";
 import { useChatStore } from "../../lib/store";
 import { Button } from "../ui/Button";
+import { Codicon } from "../ui/Codicon";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/Menu";
 
 const titleCase = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -19,7 +19,7 @@ export function ThinkingMenu() {
       <MenuTrigger asChild>
         <Button className="thinking-btn" aria-label="Thinking effort">
           <span>{titleCase(selected)}</span>
-          <LuChevronDown className="chevron" />
+          <Codicon name="chevron-down" className="chevron" />
         </Button>
       </MenuTrigger>
       <MenuContent align="start" side="top">

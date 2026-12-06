@@ -2,6 +2,7 @@ package com.orch.app.ui.chat
 
 import android.content.ClipData
 import android.net.Uri
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -26,11 +27,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -53,14 +50,15 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
-import com.orch.app.ui.icons.OrchIcons
+import com.orch.app.ui.icons.Codicon
+import com.orch.app.ui.icons.Codicons
+import com.orch.app.ui.icons.FileIcon
 import com.orch.app.chat.ChatRow
 import com.orch.app.chat.CompactionRow
 import com.orch.app.chat.CopyRow
@@ -212,11 +210,9 @@ private fun AttachmentChip(
                 .then(openModifier)
                 .padding(horizontal = 10.dp, vertical = 6.dp)
         ) {
-            Icon(
-                imageVector = OrchIcons.AttachFile,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(16.dp)
+            FileIcon(
+                name = attachment.name,
+                size = 16.dp
             )
             Text(
                 text = attachment.name,
@@ -267,13 +263,12 @@ private fun WorkBlock(row: WorkRow, connectorIcons: Map<String, String>, onOpenF
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Icon(
-                imageVector = OrchIcons.ChevronRight,
+            Codicon(
+                resId = Codicons.ChevronRight,
                 contentDescription = if (open) "Collapse details" else "Expand details",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier
-                    .size(18.dp)
-                    .rotate(if (open) 90f else 0f)
+                size = 16.dp,
+                modifier = Modifier.rotate(if (open) 90f else 0f)
             )
         }
         if (open) {
@@ -363,13 +358,12 @@ private fun ThinkingBlock(item: MessageItemView.Reasoning) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Icon(
-                imageVector = OrchIcons.ChevronRight,
+            Codicon(
+                resId = Codicons.ChevronRight,
                 contentDescription = if (open) "Collapse thinking" else "Expand thinking",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier
-                    .size(18.dp)
-                    .rotate(if (open) 90f else 0f)
+                size = 16.dp,
+                modifier = Modifier.rotate(if (open) 90f else 0f)
             )
         }
         if (open) {
@@ -418,21 +412,20 @@ private fun ToolRow(item: MessageItemView.ToolCall, connectorIcons: Map<String, 
                     strokeWidth = 1.5.dp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                item.status == ToolStatus.ERROR -> Icon(
-                    imageVector = OrchIcons.WarningAmber,
+                item.status == ToolStatus.ERROR -> Codicon(
+                    resId = Codicons.Warning,
                     contentDescription = "Tool call failed",
                     tint = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.size(16.dp)
+                    size = 16.dp
                 )
             }
             if (expandable) {
-                Icon(
-                    imageVector = OrchIcons.ChevronRight,
+                Codicon(
+                    resId = Codicons.ChevronRight,
                     contentDescription = if (expanded) "Collapse output" else "Expand output",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .size(18.dp)
-                        .rotate(if (expanded) 90f else 0f)
+                    size = 16.dp,
+                    modifier = Modifier.rotate(if (expanded) 90f else 0f)
                 )
             }
         }
@@ -453,15 +446,16 @@ private fun ToolRow(item: MessageItemView.ToolCall, connectorIcons: Map<String, 
     }
 }
 
-private fun ToolIcon.vector(): ImageVector = when (this) {
-    ToolIcon.TERMINAL -> OrchIcons.Terminal
-    ToolIcon.SEARCH -> Icons.Outlined.Search
-    ToolIcon.GLOBE -> OrchIcons.Language
-    ToolIcon.BOOK -> OrchIcons.MenuBook
-    ToolIcon.CPU -> OrchIcons.Memory
-    ToolIcon.ZAP_OFF -> OrchIcons.StopCircle
-    ToolIcon.FOLDER -> OrchIcons.Folder
-    ToolIcon.FILE -> OrchIcons.InsertDriveFile
+@DrawableRes
+private fun ToolIcon.codiconRes(): Int = when (this) {
+    ToolIcon.TERMINAL -> Codicons.Terminal
+    ToolIcon.SEARCH -> Codicons.Search
+    ToolIcon.GLOBE -> Codicons.Globe
+    ToolIcon.BOOK -> Codicons.Book
+    ToolIcon.CPU -> Codicons.Chip
+    ToolIcon.ZAP_OFF -> Codicons.Flame
+    ToolIcon.FOLDER -> Codicons.Folder
+    ToolIcon.FILE -> Codicons.File
 }
 
 @Composable
@@ -492,12 +486,18 @@ private fun ToolTarget(
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.size(16.dp)
             )
+        } else if (display.icon == ToolIcon.FILE || display.icon == ToolIcon.FOLDER) {
+            FileIcon(
+                name = target.orEmpty(),
+                isDir = display.icon == ToolIcon.FOLDER,
+                size = 16.dp
+            )
         } else {
-            Icon(
-                imageVector = display.icon.vector(),
+            Codicon(
+                resId = display.icon.codiconRes(),
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(16.dp)
+                size = 16.dp
             )
         }
         if (target != null) {
@@ -525,6 +525,10 @@ private fun FileTag(display: ToolDisplayInfo, filename: String, onOpenFile: (Str
             .then(if (canOpen && path != null) Modifier.clickable { onOpenFile(path) } else Modifier)
             .padding(horizontal = 8.dp, vertical = 4.dp)
     ) {
+        FileIcon(
+            name = filename,
+            size = 14.dp
+        )
         Text(
             text = filename,
             style = OrchMonoLabel,
@@ -580,11 +584,11 @@ private fun CopyAction(text: String) {
             }
             .padding(horizontal = 8.dp, vertical = 6.dp)
     ) {
-        Icon(
-            imageVector = if (copied) Icons.Rounded.Check else OrchIcons.ContentCopy,
+        Codicon(
+            resId = if (copied) Codicons.Check else Codicons.Copy,
             contentDescription = "Copy response",
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(16.dp)
+            size = 16.dp
         )
         Text(
             text = if (copied) "Copied" else "Copy",

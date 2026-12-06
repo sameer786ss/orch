@@ -1,0 +1,68 @@
+import type { HTMLAttributes } from "react";
+
+export type CodiconName =
+  | "add"
+  | "arrow-down"
+  | "arrow-up"
+  | "book"
+  | "check"
+  | "chevron-down"
+  | "chevron-left"
+  | "chevron-right"
+  | "chip"
+  | "chrome-close"
+  | "chrome-maximize"
+  | "chrome-minimize"
+  | "chrome-restore"
+  | "close"
+  | "cloud"
+  | "code"
+  | "comment"
+  | "copy"
+  | "download"
+  | "ellipsis"
+  | "extensions"
+  | "eye"
+  | "file-media"
+  | "file-pdf"
+  | "file-text"
+  | "flame"
+  | "folder"
+  | "folder-opened"
+  | "globe"
+  | "graph"
+  | "layout-sidebar-left"
+  | "layout-sidebar-left-off"
+  | "layout-sidebar-right"
+  | "layout-sidebar-right-off"
+  | "link-external"
+  | "list-tree"
+  | "mic"
+  | "new-folder"
+  | "primitive-square"
+  | "refresh"
+  | "remove"
+  | "screen-full"
+  | "screen-normal"
+  | "search"
+  | "sign-out"
+  | "table"
+  | "terminal"
+  | "trash"
+  | "warning";
+
+export interface CodiconProps extends HTMLAttributes<HTMLElement> {
+  name: CodiconName;
+}
+
+export function Codicon({ name, className, "aria-label": ariaLabel, ...rest }: CodiconProps) {
+  return (
+    <i
+      {...rest}
+      className={className ? `codicon codicon-${name} ${className}` : `codicon codicon-${name}`}
+      aria-label={ariaLabel}
+      aria-hidden={ariaLabel ? undefined : true}
+      role={ariaLabel ? "img" : undefined}
+    />
+  );
+}

@@ -36,12 +36,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -77,7 +72,9 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import coil3.compose.AsyncImage
 import com.orch.app.ui.PendingAttachment
 import com.orch.app.ui.components.OrchCircleIconButton
-import com.orch.app.ui.icons.OrchIcons
+import com.orch.app.ui.icons.Codicon
+import com.orch.app.ui.icons.Codicons
+import com.orch.app.ui.icons.FileIcon
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchMonoLabel
 import com.orch.app.voice.VoicePromptRecorder
@@ -207,11 +204,11 @@ fun Composer(
                         onClick = onAttach,
                         modifier = Modifier.testTag("composer_attach_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Add,
+                        Codicon(
+                            resId = Codicons.Add,
                             contentDescription = "Attach",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(24.dp)
+                            size = 22.dp
                         )
                     }
                     Box(modifier = Modifier.weight(1f)) {
@@ -233,11 +230,11 @@ fun Composer(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false)
                             )
-                            Icon(
-                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                            Codicon(
+                                resId = Codicons.ChevronDown,
                                 contentDescription = "Select model",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
+                                size = 16.dp
                             )
                         }
                     }
@@ -292,7 +289,7 @@ fun Composer(
                                         }
                                     },
                                     enabled = isStop || sendEnabled,
-                                    icon = if (isStop) OrchIcons.Stop else OrchIcons.ArrowUpward,
+                                    icon = if (isStop) Codicons.PrimitiveSquare else Codicons.ArrowUp,
                                     contentDescription = if (isStop) "Stop" else "Send",
                                     containerColor = if (isStop) {
                                         MaterialTheme.colorScheme.error
@@ -355,11 +352,11 @@ private fun AttachmentStrip(attachments: List<PendingAttachment>, onRemove: (Uri
                             .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
                             .clickable { onRemove(attachment.uri) }
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
+                        Codicon(
+                            resId = Codicons.Close,
                             contentDescription = "Remove ${attachment.name}",
                             tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(13.dp)
+                            size = 13.dp
                         )
                     }
                 }
@@ -374,11 +371,9 @@ private fun AttachmentStrip(attachments: List<PendingAttachment>, onRemove: (Uri
                         .border(1.dp, MaterialTheme.colorScheme.outline, MaterialTheme.shapes.small)
                         .padding(start = 8.dp, top = 4.dp, bottom = 4.dp, end = 2.dp)
                 ) {
-                    Icon(
-                        imageVector = OrchIcons.AttachFile,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp)
+                    FileIcon(
+                        name = attachment.name,
+                        size = 16.dp
                     )
                     Text(
                         text = attachment.name,
@@ -396,11 +391,11 @@ private fun AttachmentStrip(attachments: List<PendingAttachment>, onRemove: (Uri
                             .clip(MaterialTheme.shapes.extraSmall)
                             .clickable { onRemove(attachment.uri) }
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
+                        Codicon(
+                            resId = Codicons.Close,
                             contentDescription = "Remove ${attachment.name}",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
+                            size = 16.dp
                         )
                     }
                 }
@@ -543,7 +538,7 @@ private fun MicButton(
             },
             enabled = !connecting,
             loading = connecting,
-            icon = if (recording) OrchIcons.Stop else OrchIcons.Mic,
+            icon = if (recording) Codicons.PrimitiveSquare else Codicons.Mic,
             contentDescription = if (recording) "Stop recording" else "Dictate",
             containerColor = if (recording) {
                 MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)

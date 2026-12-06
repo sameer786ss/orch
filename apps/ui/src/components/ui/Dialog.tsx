@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { AlertDialog as AlertDialogPrimitive, Dialog as DialogPrimitive } from "radix-ui";
-import { LuX } from "react-icons/lu";
 import { Button, IconButton } from "./Button";
+import { Codicon } from "./Codicon";
 import { OverlayPresence } from "./overlay";
 
 interface DialogProps {
@@ -49,7 +49,7 @@ export function Dialog({
               {showClose && (
                 <DialogPrimitive.Close asChild>
                   <IconButton label="Close" size="sm">
-                    <LuX />
+                    <Codicon name="close" />
                   </IconButton>
                 </DialogPrimitive.Close>
               )}
@@ -100,7 +100,7 @@ export function ConfirmDialog({
             {!pending && (
               <AlertDialogPrimitive.Cancel asChild>
                 <IconButton label="Close" size="sm">
-                  <LuX />
+                  <Codicon name="close" />
                 </IconButton>
               </AlertDialogPrimitive.Cancel>
             )}

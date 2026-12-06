@@ -1,5 +1,6 @@
 package com.orch.app.ui.sheets
 
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -10,7 +11,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -18,12 +18,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.orch.app.ui.ConnectorsUi
-import com.orch.app.ui.icons.OrchIcons
+import com.orch.app.ui.icons.Codicon
+import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.components.OrchBottomSheet
 import com.orch.app.ui.components.OrchCard
 import com.orch.app.ui.components.OrchIconBadge
@@ -59,14 +59,14 @@ fun AttachmentSheet(
                 AttachmentSourceTile(
                     title = "Photos",
                     subtitle = "Images & screenshots",
-                    icon = OrchIcons.Image,
+                    icon = Codicons.FileMedia,
                     onClick = onPickImages,
                     modifier = Modifier.weight(1f)
                 )
                 AttachmentSourceTile(
                     title = "Files",
                     subtitle = "Docs & code",
-                    icon = OrchIcons.AttachFile,
+                    icon = Codicons.FileText,
                     onClick = onPickFiles,
                     modifier = Modifier.weight(1f)
                 )
@@ -155,7 +155,7 @@ fun AttachmentSheet(
 private fun AttachmentSourceTile(
     title: String,
     subtitle: String,
-    icon: ImageVector,
+    @DrawableRes icon: Int,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -174,11 +174,11 @@ private fun AttachmentSourceTile(
                 size = 36.dp,
                 containerColor = MaterialTheme.colorScheme.surfaceVariant
             ) {
-                Icon(
-                    imageVector = icon,
+                Codicon(
+                    resId = icon,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(18.dp)
+                    size = 18.dp,
+                    tint = MaterialTheme.colorScheme.onSurface
                 )
             }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {

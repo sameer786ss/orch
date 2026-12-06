@@ -36,7 +36,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -71,7 +70,9 @@ import coil3.request.ImageRequest
 import com.orch.app.data.ArtifactContent
 import com.orch.app.data.ArtifactState
 import com.orch.app.ui.chat.ChatMarkdown
-import com.orch.app.ui.icons.OrchIcons
+import com.orch.app.ui.icons.Codicon
+import com.orch.app.ui.icons.Codicons
+import com.orch.app.ui.icons.FileIcon
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchMonoBody
 import kotlinx.coroutines.Dispatchers
@@ -130,6 +131,7 @@ fun ArtifactModalBottomSheet(
         OrchSheetHeader(
             title = name,
             subtitle = subtitle,
+            leading = { FileIcon(name = name, size = 22.dp) },
             onClose = onDismiss,
             actions = {
                 if (saving) {
@@ -142,8 +144,8 @@ fun ArtifactModalBottomSheet(
                     }
                 } else {
                     IconButton(onClick = download, enabled = canDownload) {
-                        Icon(
-                            imageVector = OrchIcons.Download,
+                        Codicon(
+                            resId = Codicons.Download,
                             contentDescription = "Download",
                             tint = if (canDownload) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -160,6 +162,7 @@ fun ArtifactModalBottomSheet(
             when (state) {
                 is ArtifactState.Loading -> OrchCenteredSpinner()
                 is ArtifactState.Failed -> DownloadPanel(
+                    fileName = name,
                     title = "Unable to open $name",
                     message = state.message,
                     saving = saving,
@@ -170,6 +173,7 @@ fun ArtifactModalBottomSheet(
                     is ArtifactContent.Image -> ImageViewer(content.file, name)
                     is ArtifactContent.Text -> TextViewer(content, name)
                     ArtifactContent.DownloadOnly -> DownloadPanel(
+                        fileName = name,
                         title = name,
                         message = "This file type can't be previewed here.",
                         saving = saving,
@@ -183,13 +187,13 @@ fun ArtifactModalBottomSheet(
 }
 
 @Composable
-private fun DownloadPanel(title: String, message: String, saving: Boolean, onDownload: () -> Unit) {
+private fun DownloadPanel(fileName: String, title: String, message: String, saving: Boolean, onDownload: () -> Unit) {
     Column(
         modifier = Modifier.fillMaxSize().padding(OrchDimens.ScreenPadding * 2),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Icon(OrchIcons.InsertDriveFile, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(44.dp))
+        FileIcon(name = fileName, size = 44.dp)
         Spacer(Modifier.height(14.dp))
         Text(
             text = title,
@@ -209,7 +213,7 @@ private fun DownloadPanel(title: String, message: String, saving: Boolean, onDow
             text = "Download",
             onClick = onDownload,
             loading = saving,
-            icon = OrchIcons.Download
+            icon = Codicons.Download
         )
     }
 }

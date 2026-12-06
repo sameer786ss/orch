@@ -1,12 +1,11 @@
 import { useEffect, useState } from "react";
-import { LuPanelLeftClose, LuPanelLeftOpen, LuPanelRightClose, LuPanelRightOpen } from "react-icons/lu";
-import { VscChromeClose, VscChromeMaximize, VscChromeMinimize, VscChromeRestore } from "react-icons/vsc";
 import { useArtifactsStore } from "../../lib/artifacts";
 import { IS_WEB } from "../../lib/env";
 import { native } from "../../lib/native";
 import { IS_MAC, IS_WIN } from "../../lib/utils";
 import { useWorkspaceStore } from "../../lib/workspaces";
 import { IconButton } from "../ui/Button";
+import { Codicon } from "../ui/Codicon";
 import { TrafficSpacer } from "../ui/TrafficSpacer";
 import { useShell } from "./shellStore";
 import { UpdateBadge } from "./UpdateBadge";
@@ -32,7 +31,7 @@ function WindowControls() {
   return (
     <div className="winctl">
       <button type="button" className="winctl-btn" aria-label="Minimize" onClick={() => void controls.minimize()}>
-        <VscChromeMinimize />
+        <Codicon name="chrome-minimize" />
       </button>
       <button
         type="button"
@@ -40,10 +39,10 @@ function WindowControls() {
         aria-label={maximized ? "Restore" : "Maximize"}
         onClick={() => void controls.toggleMaximize()}
       >
-        {maximized ? <VscChromeRestore /> : <VscChromeMaximize />}
+        <Codicon name={maximized ? "chrome-restore" : "chrome-maximize"} />
       </button>
       <button type="button" className="winctl-btn" data-kind="close" aria-label="Close" onClick={() => void controls.close()}>
-        <VscChromeClose />
+        <Codicon name="chrome-close" />
       </button>
     </div>
   );
@@ -59,7 +58,7 @@ function SidebarToggle() {
   const toggleSidebar = useShell((s) => s.toggleSidebar);
   return (
     <IconButton label={sidebarOpen ? "Hide sidebar" : "Show sidebar"} onClick={toggleSidebar}>
-      {sidebarOpen ? <LuPanelLeftClose /> : <LuPanelLeftOpen />}
+      <Codicon name={sidebarOpen ? "layout-sidebar-left" : "layout-sidebar-left-off"} />
     </IconButton>
   );
 }
@@ -75,7 +74,7 @@ function PanelToggle() {
       tip={panelOpen ? "Hide panel" : "Files and terminal"}
       onClick={() => setPanelOpen(!panelOpen)}
     >
-      {panelOpen ? <LuPanelRightClose /> : <LuPanelRightOpen />}
+      <Codicon name={panelOpen ? "layout-sidebar-right" : "layout-sidebar-right-off"} />
     </IconButton>
   );
 }
