@@ -33,7 +33,7 @@
         "visible": false,
         "backgroundColor": "#0a0a0a",
         "theme": "Dark",
-        "additionalBrowserArguments": "--enable-features=NetworkServiceInProcess,CanvasOopRasterization,RawDraw --disable-features=msWebOOUI,msPdfOOUI,RendererCodeIntegrity --enable-gpu-rasterization --enable-zero-copy"
+        "additionalBrowserArgs": "--enable-features=NetworkServiceInProcess,CanvasOopRasterization,RawDraw --disable-features=msWebOOUI,msPdfOOUI,RendererCodeIntegrity --enable-gpu-rasterization --enable-zero-copy"
       }
     ],
     "security": {
