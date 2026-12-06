@@ -4,6 +4,7 @@ use bytes::Bytes;
 use orch_core::error::{AppError, AppResult};
 use orch_core::llm::AttachmentRef;
 use orch_core::media;
+use orch_core::util::safe_file_name;
 use orch_core::wire::events::BlobRef;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -104,12 +105,27 @@ impl LocalBlobStore {
 
     pub async fn resolve_attachments(
         &self,
-        _workspace: &Path,
+        workspace: &Path,
         refs: &[BlobRef],
     ) -> AppResult<Vec<AttachmentRef>> {
+        if refs.is_empty() {
+            return Ok(Vec::new());
+        }
+        let uploads_dir = workspace.join(".orch_uploads");
+        tokio::fs::create_dir_all(&uploads_dir)
+            .await
+            .map_err(|e| AppError::other(format!("Failed to create uploads dir: {e}")))?;
         let mut out = Vec::with_capacity(refs.len());
         for b in refs {
             let (bytes, mime, name) = self.get_blob(&b.blob_id).await?;
+            let safe_name = safe_file_name(&name);
+            let short_id = &b.blob_id[..8.min(b.blob_id.len())];
+            let file_name = format!("{short_id}_{safe_name}");
+            let staged_full = uploads_dir.join(&file_name);
+            tokio::fs::write(&staged_full, &bytes)
+                .await
+                .map_err(|e| AppError::other(format!("Failed to stage attachment {name}: {e}")))?;
+            let rel_path = format!(".orch_uploads/{file_name}");
             let is_image = media::is_image_mime(&mime) || media::is_image_ext(&name);
             let (width, height) = match (b.width, b.height) {
                 (Some(w), Some(h)) => (Some(w), Some(h)),
@@ -118,7 +134,7 @@ impl LocalBlobStore {
                 _ => (None, None),
             };
             out.push(AttachmentRef {
-                path: String::new(),
+                path: rel_path,
                 name,
                 is_image,
                 blob_id: Some(b.blob_id.clone()),
@@ -143,4 +159,3 @@ fn validate_blob_id(blob_id: &str) -> AppResult<()> {
     }
     Ok(())
 }
-

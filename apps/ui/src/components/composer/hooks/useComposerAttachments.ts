@@ -14,8 +14,6 @@ export function useComposerAttachments({
 }) {
   const limits = useChatStore((s) => s.limits);
   const imageExts = useMemo(() => new Set(limits?.imageExtensions ?? []), [limits]);
-  const docExts = useMemo(() => new Set(limits?.documentExtensions ?? []), [limits]);
-  const supportedExts = useMemo(() => new Set([...imageExts, ...docExts]), [imageExts, docExts]);
   const [attachments, setAttachments] = useState<PlatformAttachmentInput[]>([]);
 
   const addAttachments = useCallback(
@@ -26,10 +24,8 @@ export function useComposerAttachments({
         return;
       }
       const isImg = (item: PlatformAttachmentInput) => item.isImage || imageExts.has(utils.getExt(item.name));
-      const isSupported = (item: PlatformAttachmentInput) => supportedExts.has(utils.getExt(item.name));
-      const unsupportedFormat = items.filter((item) => !isSupported(item));
       const unsupportedImage = items.filter((item) => isImg(item) && !modelSupportsImages);
-      const accepted = items.filter((item) => isSupported(item) && !(isImg(item) && !modelSupportsImages));
+      const accepted = items.filter((item) => !(isImg(item) && !modelSupportsImages));
 
       setAttachments((previous) => {
         const known = new Set(previous.map((a) => a.path));
@@ -45,16 +41,13 @@ export function useComposerAttachments({
         }
         return next;
       });
-      if (unsupportedFormat.length > 0) {
-        const list = [...supportedExts].map((e) => e.toUpperCase()).join(", ");
-        setNotice(`Unsupported format: ${unsupportedFormat.map((a) => a.name).join(", ")}. Supported formats: ${list}.`);
-      } else if (unsupportedImage.length > 0) {
+      if (unsupportedImage.length > 0) {
         setNotice(`${modelName ?? "This model"} cannot read images: ${unsupportedImage.map((a) => a.name).join(", ")}`);
       } else {
         setNotice(null);
       }
     },
-    [limits, imageExts, supportedExts, modelSupportsImages, modelName, setNotice]
+    [limits, imageExts, modelSupportsImages, modelName, setNotice]
   );
 
   useEffect(() => {
@@ -79,13 +72,11 @@ export function useComposerAttachments({
       const selected = await native.pickAttachmentFiles({
         imagesOnly,
         imageExts: [...imageExts],
-        docExts: [...docExts],
-        supportedExts: [...supportedExts],
       });
       if (selected.length === 0) return;
       addAttachments(selected);
     },
-    [limits, addAttachments, imageExts, docExts, supportedExts, setNotice]
+    [limits, addAttachments, imageExts, setNotice]
   );
 
   const removeAttachment = useCallback((path: string) => {

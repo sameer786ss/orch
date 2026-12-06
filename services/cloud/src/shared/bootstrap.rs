@@ -14,7 +14,7 @@ pub fn client_limits() -> ClientLimits {
         max_attachment_total_bytes: harness_config::CLOUD_MAX_ATTACHMENT_TOTAL_BYTES as u64,
         max_attachment_file_bytes: harness_config::MAX_ATTACHMENT_SOURCE_BYTES,
         image_extensions: RASTER_EXTENSIONS.iter().map(|s| (*s).to_string()).collect(),
-        document_extensions: vec!["pdf".to_string()],
+        document_extensions: Vec::new(),
     }
 }
 

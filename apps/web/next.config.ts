@@ -25,13 +25,13 @@ const cspHeader = [
 const signinCspHeader = [
   "default-src 'self'",
   isDev
-    ? "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://apis.google.com https://accounts.google.com https://www.gstatic.com"
-    : "script-src 'self' 'unsafe-inline' https://apis.google.com https://accounts.google.com https://www.gstatic.com",
+    ? "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://apis.google.com https://accounts.google.com https://www.gstatic.com https://www.google.com https://www.recaptcha.net"
+    : "script-src 'self' 'unsafe-inline' https://apis.google.com https://accounts.google.com https://www.gstatic.com https://www.google.com https://www.recaptcha.net",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: https:",
   "font-src 'self' data:",
-  `connect-src 'self'${cloudApiOrigin ? ` ${cloudApiOrigin}` : ''} https://*.firebaseapp.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://oauth2.googleapis.com https://www.googleapis.com${isDev ? ' http://localhost:* ws: wss:' : ''}`,
-  "frame-src https://accounts.google.com https://*.firebaseapp.com",
+  `connect-src 'self'${cloudApiOrigin ? ` ${cloudApiOrigin}` : ''} https://*.firebaseapp.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://oauth2.googleapis.com https://www.googleapis.com https://www.google.com https://www.gstatic.com https://www.recaptcha.net${isDev ? ' http://localhost:* ws: wss:' : ''}`,
+  "frame-src https://accounts.google.com https://*.firebaseapp.com https://www.google.com https://www.recaptcha.net https://recaptcha.google.com",
   "frame-ancestors 'none'",
   "base-uri 'self'",
   "form-action 'self'",

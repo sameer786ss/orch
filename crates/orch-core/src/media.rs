@@ -3,7 +3,7 @@ use rig::message::ImageMediaType;
 
 use crate::error::{AppError, AppResult};
 
-pub const RASTER_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp", "heic", "heif"];
+pub const RASTER_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "heic", "heif"];
 
 pub fn is_raster_extension(ext: &str) -> bool {
     RASTER_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str())
@@ -20,14 +20,11 @@ pub fn is_image_ext(name: &str) -> bool {
         .is_some_and(is_raster_extension)
 }
 
-pub fn is_pdf_extension(ext: &str) -> bool {
-    ext.eq_ignore_ascii_case("pdf")
-}
-
 fn extension_image_media_type(ext: &str) -> Option<ImageMediaType> {
     match ext.to_ascii_lowercase().as_str() {
         "png" => Some(ImageMediaType::PNG),
         "jpg" | "jpeg" => Some(ImageMediaType::JPEG),
+        "gif" => Some(ImageMediaType::GIF),
         "webp" => Some(ImageMediaType::WEBP),
         "heic" => Some(ImageMediaType::HEIC),
         "heif" => Some(ImageMediaType::HEIF),
@@ -41,21 +38,7 @@ pub fn detect_image_media_type(bytes: &[u8], ext: &str) -> Option<ImageMediaType
 
 pub fn encode_native_image_for_user(bytes: &[u8], ext: &str) -> AppResult<(String, ImageMediaType)> {
     let media = detect_image_media_type(bytes, ext)
-        .filter(|m| {
-            matches!(
-                m,
-                ImageMediaType::PNG
-                    | ImageMediaType::JPEG
-                    | ImageMediaType::WEBP
-                    | ImageMediaType::HEIC
-                    | ImageMediaType::HEIF
-            )
-        })
-        .ok_or_else(|| {
-            AppError::other(format!(
-                "unsupported image format '{ext}' for Gemini native input (supported: png, jpg, webp, heic, heif)"
-            ))
-        })?;
+        .ok_or_else(|| AppError::other(format!("unsupported image format '{ext}'")))?;
     Ok((base64::engine::general_purpose::STANDARD.encode(bytes), media))
 }
 
@@ -122,4 +105,3 @@ pub fn image_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     }
     None
 }
-

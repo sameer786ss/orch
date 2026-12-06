@@ -431,7 +431,6 @@ impl TurnSupervisor {
                 &params.effective_prompt,
                 &resolved.attachments,
                 params.model.supports_images,
-                false,
             )
             .await
             {

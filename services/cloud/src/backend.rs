@@ -21,7 +21,7 @@ use orch_core::util::safe_file_name;
 use orch_core::wire::events::{BlobRef, SessionPageRequest, SessionPageResponse};
 use orch_core::wire::models::{CloudDirListing, CloudProjectDto, CreateProjectRequest, StartTurnRequest};
 use crate::runtime::{
-    config as cloud_cfg, workspace, CloudBlobStore, CloudSessionStore, CloudWorkspace,
+    workspace, CloudBlobStore, CloudSessionStore, CloudWorkspace,
     E2bPtySession, E2bRemoteShell, E2bWorkspace, LazySandbox, SandboxTarget, StagedUpload,
 };
 use orch_core::server::{
@@ -92,6 +92,7 @@ impl LlmProvider for CloudLlmProvider {
 async fn prepare_attachments(
     blobs: &CloudBlobStore,
     user_id: &str,
+    repo_dir: &str,
     refs: &[BlobRef],
 ) -> AppResult<(Vec<AttachmentRef>, Vec<StagedUpload>)> {
     if refs.is_empty() {
@@ -102,15 +103,12 @@ async fn prepare_attachments(
     let mut staged = Vec::with_capacity(loaded.len());
     for (blob, bytes) in loaded {
         let safe_name = safe_file_name(&blob.name);
-        let staged_path = format!(
-            "{}/{}_{}",
-            cloud_cfg::UPLOAD_DIR,
-            &blob.blob_id[..8.min(blob.blob_id.len())],
-            safe_name
-        );
+        let short_id = &blob.blob_id[..8.min(blob.blob_id.len())];
+        let rel_path = format!(".orch_uploads/{short_id}_{safe_name}");
+        let staged_path = format!("{repo_dir}/{rel_path}");
         let is_image = media::is_image_mime(&blob.mime_type) || media::is_image_ext(&blob.name);
         attachments.push(AttachmentRef {
-            path: staged_path.clone(),
+            path: rel_path,
             name: blob.name,
             is_image,
             blob_id: Some(blob.blob_id),
@@ -139,8 +137,13 @@ struct CloudTurnResolver {
 #[async_trait]
 impl TurnRuntimeResolver for CloudTurnResolver {
     async fn resolve(&self) -> AppResult<ResolvedTurnRuntime> {
-        let (attachments, staged) =
-            prepare_attachments(&self.state.blobs, &self.user_id, &self.attachment_refs).await?;
+        let (attachments, staged) = prepare_attachments(
+            &self.state.blobs,
+            &self.user_id,
+            &self.cw.repo_dir,
+            &self.attachment_refs,
+        )
+        .await?;
         let lazy = Arc::new(LazySandbox::new(
             self.state.sandbox_manager.clone(),
             self.user_id.clone(),

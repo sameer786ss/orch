@@ -67,7 +67,7 @@ export interface WindowControls {
   close(): Promise<void>;
 }
 
-const DEFAULT_IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "webp", "heic", "heif"]);
+const DEFAULT_IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "heic", "heif"]);
 const EDITABLE = "input, textarea, [contenteditable]";
 const SELECTABLE = `${EDITABLE}, .selectable`;
 
@@ -643,18 +643,15 @@ export const native = {
   async pickAttachmentFiles(options: {
     imagesOnly: boolean;
     imageExts: string[];
-    docExts: string[];
-    supportedExts: string[];
   }): Promise<PlatformAttachmentInput[]> {
     if (IS_WEB) {
       return new Promise((resolve) => {
         const input = document.createElement("input");
         input.type = "file";
         input.multiple = true;
-        const exts = options.imagesOnly
-          ? options.imageExts
-          : [...options.docExts, ...options.imageExts, ...options.supportedExts];
-        if (exts.length > 0) input.accept = exts.map((e) => `.${e}`).join(",");
+        if (options.imagesOnly && options.imageExts.length > 0) {
+          input.accept = options.imageExts.map((e) => `.${e}`).join(",");
+        }
         const imageSet = new Set(options.imageExts);
         let settled = false;
         const done = (items: PlatformAttachmentInput[]) => {
@@ -669,13 +666,9 @@ export const native = {
     }
     const selected = await openDialog({
       multiple: true,
-      filters: options.imagesOnly
-        ? [{ name: "Images", extensions: options.imageExts }]
-        : [
-            { name: "Documents", extensions: options.docExts },
-            { name: "Images", extensions: options.imageExts },
-            { name: "All Supported Files", extensions: options.supportedExts },
-          ],
+      ...(options.imagesOnly && options.imageExts.length > 0
+        ? { filters: [{ name: "Images", extensions: options.imageExts }] }
+        : {}),
     });
     if (!selected) return [];
     const paths = Array.isArray(selected) ? selected : [selected];
