@@ -235,9 +235,10 @@ private fun WorkBlock(row: WorkRow, connectorIcons: Map<String, String>, onOpenF
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             modifier = Modifier
+                .heightIn(min = 26.dp)
                 .clip(MaterialTheme.shapes.extraSmall)
                 .clickable { toggled = !open }
-                .padding(vertical = 2.dp, horizontal = 2.dp)
+                .padding(vertical = 3.dp, horizontal = 2.dp)
         ) {
             if (row.live) {
                 StatusLabel("Working")
@@ -252,14 +253,14 @@ private fun WorkBlock(row: WorkRow, connectorIcons: Map<String, String>, onOpenF
                 resId = Codicons.ChevronRight,
                 contentDescription = if (open) "Collapse details" else "Expand details",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                size = 14.dp,
+                size = 15.dp,
                 modifier = Modifier.rotate(if (open) 90f else 0f)
             )
         }
         if (open) {
             Column(
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-                modifier = Modifier.padding(start = 8.dp, top = 2.dp, bottom = 2.dp)
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.padding(start = 10.dp, top = 4.dp, bottom = 4.dp)
             ) {
                 row.items.forEach { item ->
                     when (item) {
@@ -324,6 +325,7 @@ private fun ThinkingBlock(item: MessageItemView.Reasoning) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             modifier = Modifier
+                .heightIn(min = 24.dp)
                 .clip(MaterialTheme.shapes.extraSmall)
                 .clickable { toggled = !open }
                 .padding(vertical = 2.dp, horizontal = 2.dp)
@@ -341,14 +343,14 @@ private fun ThinkingBlock(item: MessageItemView.Reasoning) {
                 resId = Codicons.ChevronRight,
                 contentDescription = if (open) "Collapse thinking" else "Expand thinking",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                size = 14.dp,
+                size = 15.dp,
                 modifier = Modifier.rotate(if (open) 90f else 0f)
             )
         }
         if (open) {
             Box(
                 modifier = Modifier
-                    .padding(start = 8.dp, top = 1.dp, bottom = 2.dp)
+                    .padding(start = 10.dp, top = 2.dp, bottom = 4.dp)
                     .heightIn(max = 260.dp)
                     .verticalScroll(rememberScrollState())
             ) {
@@ -374,6 +376,7 @@ private fun ToolRow(item: MessageItemView.ToolCall, connectorIcons: Map<String, 
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
+                .heightIn(min = 24.dp)
                 .clip(MaterialTheme.shapes.extraSmall)
                 .then(if (expandable) Modifier.clickable { expanded = !expanded } else Modifier)
                 .padding(vertical = 2.dp, horizontal = 2.dp)
@@ -386,7 +389,7 @@ private fun ToolRow(item: MessageItemView.ToolCall, connectorIcons: Map<String, 
             ToolTarget(item.display, connectorIcons, onOpenFile, Modifier.weight(1f, fill = false))
             when {
                 item.status == ToolStatus.RUNNING -> CircularProgressIndicator(
-                    modifier = Modifier.size(12.dp),
+                    modifier = Modifier.size(13.dp),
                     strokeWidth = 1.5.dp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -394,7 +397,7 @@ private fun ToolRow(item: MessageItemView.ToolCall, connectorIcons: Map<String, 
                     resId = Codicons.Warning,
                     contentDescription = "Tool call failed",
                     tint = MaterialTheme.colorScheme.error,
-                    size = 14.dp
+                    size = 15.dp
                 )
             }
             if (expandable) {
@@ -402,7 +405,7 @@ private fun ToolRow(item: MessageItemView.ToolCall, connectorIcons: Map<String, 
                     resId = Codicons.ChevronRight,
                     contentDescription = if (expanded) "Collapse output" else "Expand output",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    size = 14.dp,
+                    size = 15.dp,
                     modifier = Modifier.rotate(if (expanded) 90f else 0f)
                 )
             }
@@ -414,7 +417,7 @@ private fun ToolRow(item: MessageItemView.ToolCall, connectorIcons: Map<String, 
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 2.dp, bottom = 2.dp)
+                    .padding(top = 4.dp, bottom = 4.dp)
                     .heightIn(max = 220.dp)
                     .clip(MaterialTheme.shapes.small)
                     .background(MaterialTheme.colorScheme.surfaceVariant)
@@ -549,8 +552,9 @@ private fun CopyAction(text: String) {
     }
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
         modifier = Modifier
+            .heightIn(min = 32.dp)
             .clip(MaterialTheme.shapes.small)
             .clickable {
                 scope.launch {
@@ -558,7 +562,7 @@ private fun CopyAction(text: String) {
                     copied = true
                 }
             }
-            .padding(horizontal = 6.dp, vertical = 4.dp)
+            .padding(horizontal = 8.dp, vertical = 5.dp)
     ) {
         Codicon(
             resId = if (copied) Codicons.Check else Codicons.Copy,

@@ -374,7 +374,7 @@ private fun AttachmentStrip(attachments: List<PendingAttachment>, onRemove: (Uri
                     modifier = Modifier
                         .clip(MaterialTheme.shapes.small)
                         .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                        .padding(start = 8.dp, top = 4.dp, bottom = 4.dp, end = 4.dp)
+                        .padding(start = 10.dp, top = 5.dp, bottom = 5.dp, end = 6.dp)
                 ) {
                     FileIcon(
                         name = attachment.name,
@@ -391,7 +391,7 @@ private fun AttachmentStrip(attachments: List<PendingAttachment>, onRemove: (Uri
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .size(24.dp)
+                            .size(26.dp)
                             .clip(MaterialTheme.shapes.extraSmall)
                             .clickable { onRemove(attachment.uri) }
                     ) {

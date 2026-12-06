@@ -171,17 +171,17 @@ fun ChatMarkdown(
         table = styles.table
     )
     val padding = markdownPadding(
-        block = if (compact) 6.dp else 10.dp,
+        block = if (compact) 8.dp else 10.dp,
         list = if (compact) 4.dp else 6.dp,
-        listItemTop = if (compact) 2.dp else 3.dp,
-        listItemBottom = if (compact) 2.dp else 3.dp,
-        listIndent = 14.dp,
+        listItemTop = 2.dp,
+        listItemBottom = 2.dp,
+        listIndent = 16.dp,
         blockQuote = PaddingValues(vertical = if (compact) 4.dp else 6.dp),
         blockQuoteText = PaddingValues(vertical = 2.dp),
         blockQuoteBar = PaddingValues.Absolute(left = 4.dp, top = 2.dp, right = 10.dp, bottom = 2.dp)
     )
     val components = remember(compact) {
-        val blockVerticalGap = if (compact) 4.dp else 6.dp
+        val blockVerticalGap = 0.dp
         markdownComponents(
             codeFence = { model ->
                 MarkdownCodeFence(
