@@ -111,9 +111,9 @@ fun ChatMarkdown(
 
     val styles = remember(color, compact, baseBodyLarge, baseBodyMedium) {
         val body = if (compact) {
-            baseBodyMedium.copy(color = color)
+            baseBodyMedium.copy(color = color, lineHeight = 20.sp)
         } else {
-            baseBodyLarge.copy(color = color)
+            baseBodyLarge.copy(color = color, lineHeight = 23.sp)
         }
         val heading = { size: Int ->
             val scaled = if (compact) (size - 4).coerceAtLeast(13) else size
@@ -171,12 +171,12 @@ fun ChatMarkdown(
         table = styles.table
     )
     val padding = markdownPadding(
-        block = if (compact) 8.dp else 10.dp,
-        list = if (compact) 4.dp else 6.dp,
+        block = if (compact) 6.dp else 8.dp,
+        list = if (compact) 2.dp else 4.dp,
         listItemTop = 2.dp,
         listItemBottom = 2.dp,
         listIndent = 16.dp,
-        blockQuote = PaddingValues(vertical = if (compact) 4.dp else 6.dp),
+        blockQuote = PaddingValues(vertical = 2.dp),
         blockQuoteText = PaddingValues(vertical = 2.dp),
         blockQuoteBar = PaddingValues.Absolute(left = 4.dp, top = 2.dp, right = 10.dp, bottom = 2.dp)
     )

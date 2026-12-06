@@ -82,9 +82,9 @@ import java.io.File
 
 private val BottomGap = 120.dp
 private val PromptToReplyGap = 20.dp
-private val WorkToReplyGap = 8.dp
+private val WorkToReplyGap = 10.dp
 private val BlockGap = 10.dp
-private val CopyGap = 6.dp
+private val CopyGap = 10.dp
 private val TurnGap = 28.dp
 private val SnackbarLift = 64.dp
 

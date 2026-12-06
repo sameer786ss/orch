@@ -53,6 +53,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -233,19 +234,19 @@ private fun WorkBlock(row: WorkRow, connectorIcons: Map<String, String>, onOpenF
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
-                .heightIn(min = 26.dp)
+                .heightIn(min = 28.dp)
                 .clip(MaterialTheme.shapes.extraSmall)
                 .clickable { toggled = !open }
-                .padding(vertical = 3.dp, horizontal = 2.dp)
+                .padding(vertical = 4.dp, horizontal = 2.dp)
         ) {
             if (row.live) {
                 StatusLabel("Working")
             } else {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -259,8 +260,8 @@ private fun WorkBlock(row: WorkRow, connectorIcons: Map<String, String>, onOpenF
         }
         if (open) {
             Column(
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.padding(start = 10.dp, top = 4.dp, bottom = 4.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(start = 14.dp, top = 6.dp, bottom = 4.dp)
             ) {
                 row.items.forEach { item ->
                     when (item) {
@@ -291,7 +292,7 @@ private fun StatusLabel(text: String) {
     val shimmerColors = remember(baseColor, highlightColor) { listOf(baseColor, highlightColor, baseColor) }
     Text(
         text = text,
-        style = MaterialTheme.typography.bodyMedium,
+        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
         color = baseColor,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
@@ -323,19 +324,19 @@ private fun ThinkingBlock(item: MessageItemView.Reasoning) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
-                .heightIn(min = 24.dp)
+                .heightIn(min = 28.dp)
                 .clip(MaterialTheme.shapes.extraSmall)
                 .clickable { toggled = !open }
-                .padding(vertical = 2.dp, horizontal = 2.dp)
+                .padding(vertical = 3.dp, horizontal = 2.dp)
         ) {
             if (item.active) {
                 StatusLabel(label)
             } else {
                 Text(
                     text = label,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -350,7 +351,7 @@ private fun ThinkingBlock(item: MessageItemView.Reasoning) {
         if (open) {
             Box(
                 modifier = Modifier
-                    .padding(start = 10.dp, top = 2.dp, bottom = 4.dp)
+                    .padding(start = 14.dp, top = 4.dp, bottom = 4.dp)
                     .heightIn(max = 260.dp)
                     .verticalScroll(rememberScrollState())
             ) {
@@ -376,14 +377,14 @@ private fun ToolRow(item: MessageItemView.ToolCall, connectorIcons: Map<String, 
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
-                .heightIn(min = 24.dp)
+                .heightIn(min = 28.dp)
                 .clip(MaterialTheme.shapes.extraSmall)
                 .then(if (expandable) Modifier.clickable { expanded = !expanded } else Modifier)
-                .padding(vertical = 2.dp, horizontal = 2.dp)
+                .padding(vertical = 3.dp, horizontal = 2.dp)
         ) {
             Text(
                 text = if (item.status == ToolStatus.RUNNING) item.display.activeLabel else item.display.label,
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             ToolTarget(item.display, connectorIcons, onOpenFile, Modifier.weight(1f, fill = false))
@@ -417,7 +418,7 @@ private fun ToolRow(item: MessageItemView.ToolCall, connectorIcons: Map<String, 
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 4.dp, bottom = 4.dp)
+                    .padding(top = 6.dp, bottom = 4.dp)
                     .heightIn(max = 220.dp)
                     .clip(MaterialTheme.shapes.small)
                     .background(MaterialTheme.colorScheme.surfaceVariant)
@@ -554,7 +555,7 @@ private fun CopyAction(text: String) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         modifier = Modifier
-            .heightIn(min = 32.dp)
+            .heightIn(min = 36.dp)
             .clip(MaterialTheme.shapes.small)
             .clickable {
                 scope.launch {
@@ -562,7 +563,7 @@ private fun CopyAction(text: String) {
                     copied = true
                 }
             }
-            .padding(horizontal = 8.dp, vertical = 5.dp)
+            .padding(start = 4.dp, end = 10.dp, top = 6.dp, bottom = 6.dp)
     ) {
         Codicon(
             resId = if (copied) Codicons.Check else Codicons.Copy,
