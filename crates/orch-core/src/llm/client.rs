@@ -112,7 +112,7 @@ pub async fn build_agent(inputs: AgentInputs<'_>) -> BuiltAgent {
     connector_tools.sort_by(|a, b| a.definition().name.cmp(&b.definition().name));
     let connector_tool_names: Vec<String> = connector_tools
         .iter()
-        .map(|dt| dt.definition().name)
+        .map(|dt| dt.definition().name.to_string())
         .collect();
     let connector_name_refs: Vec<&str> = connector_tool_names.iter().map(String::as_str).collect();
 
@@ -144,8 +144,6 @@ pub async fn build_agent(inputs: AgentInputs<'_>) -> BuiltAgent {
         .accept_unknown_finish_reasons(true)
         .add_hook(OutputClip);
 
-    // Register static built-in tools FIRST in fixed canonical order so their schema prefix
-    // stays byte-identical across turns and sessions even when dynamic MCP tools change.
     if has_workspace {
         let read = ctx.read();
         let write = ctx.write();
@@ -175,7 +173,6 @@ pub async fn build_agent(inputs: AgentInputs<'_>) -> BuiltAgent {
             .tool(shell);
     }
 
-    // Register canonically sorted dynamic MCP tools AFTER built-in tools.
     for dt in &connector_tools {
         overhead_tokens = overhead_tokens.saturating_add(counter.count_tool(&dt.definition()) as u64);
     }

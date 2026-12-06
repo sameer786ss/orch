@@ -79,9 +79,7 @@ export function SignInClient() {
     if (recaptchaRef.current) {
       try {
         recaptchaRef.current.clear()
-      } catch {
-        // Ignore already-cleared widget
-      }
+      } catch {}
       recaptchaRef.current = null
     }
     if (recaptchaContainerRef.current) {
@@ -226,7 +224,6 @@ export function SignInClient() {
       try {
         await completeHandoff(linkedUser)
       } catch (handoffErr) {
-        // Backend rejects duplicate phone hashes (and deletes the Firebase user server-side)
         pendingAbandonTokenRef.current = null
         clearRecaptcha()
         setConfirmation(null)
