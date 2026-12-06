@@ -126,7 +126,7 @@ pub async fn build_user_message(
             .mime_type
             .clone()
             .filter(|m| !m.trim().is_empty())
-            .or_else(|| native_image.map(|m| m.to_mime_type().to_string()))
+            .or_else(|| native_image.as_ref().map(|m| m.to_mime_type().to_string()))
             .unwrap_or_else(|| {
                 mime_guess::from_path(&attachment.name)
                     .first_or_octet_stream()
