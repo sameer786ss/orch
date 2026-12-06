@@ -61,6 +61,29 @@ fun FilesSheet(
     onOpen: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    OrchBottomSheet(onDismiss = onDismiss) {
+        FilesPanelContent(
+            repoName = repoName,
+            files = files,
+            docked = false,
+            onBrowse = onBrowse,
+            onNavigateUp = onNavigateUp,
+            onOpen = onOpen,
+            onDismiss = onDismiss
+        )
+    }
+}
+
+@Composable
+fun FilesPanelContent(
+    repoName: String,
+    files: FilesUi,
+    docked: Boolean = false,
+    onBrowse: (path: String, query: String) -> Unit,
+    onNavigateUp: () -> Unit,
+    onOpen: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
     var query by rememberSaveable { mutableStateOf("") }
     val latestPath by rememberUpdatedState(files.currentPath)
     val latestOnBrowse by rememberUpdatedState(onBrowse)
@@ -71,7 +94,13 @@ fun FilesSheet(
 
     val currentLocation = if (files.currentPath.isEmpty()) repoName else "$repoName/${files.currentPath}"
 
-    OrchBottomSheet(onDismiss = onDismiss) {
+    Column(
+        modifier = if (docked) {
+            Modifier.fillMaxWidth()
+        } else {
+            Modifier.fillMaxWidth()
+        }
+    ) {
         OrchSheetHeader(
             title = "Files",
             subtitle = currentLocation,
@@ -80,6 +109,7 @@ fun FilesSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .then(if (docked) Modifier.weight(1f) else Modifier)
                 .padding(horizontal = OrchDimens.ScreenPadding)
                 .padding(top = OrchDimens.ItemGap, bottom = OrchDimens.ScreenPadding)
         ) {
@@ -134,8 +164,10 @@ fun FilesSheet(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f, fill = false)
-                    .heightIn(min = 180.dp, max = 420.dp)
+                    .then(
+                        if (docked) Modifier.weight(1f)
+                        else Modifier.weight(1f, fill = false).heightIn(min = 180.dp, max = 420.dp)
+                    )
                     .padding(top = OrchDimens.TightGap)
             ) {
                 val isEmpty = if (query.isNotBlank()) files.searchEntries.isEmpty() else files.treeEntries.isEmpty()
@@ -153,7 +185,7 @@ fun FilesSheet(
                                     .heightIn(min = OrchDimens.TouchTarget)
                                     .clip(MaterialTheme.shapes.small)
                                     .clickable {
-                                        onDismiss()
+                                        if (!docked) onDismiss()
                                         onOpen(entry.path)
                                     }
                                     .padding(horizontal = OrchDimens.ItemGap, vertical = 10.dp)
@@ -195,7 +227,7 @@ fun FilesSheet(
                                         if (entry.isDir) {
                                             onBrowse(entry.path, "")
                                         } else {
-                                            onDismiss()
+                                            if (!docked) onDismiss()
                                             onOpen(entry.path)
                                         }
                                     }

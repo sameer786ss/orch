@@ -18,12 +18,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -94,6 +96,7 @@ fun ChatScreen(
     thinkingEffort: String,
     connectorIcons: Map<String, String> = emptyMap(),
     snackbar: SnackbarHostState,
+    showMenuButton: Boolean = true,
     onMenu: () -> Unit,
     onPickProject: () -> Unit,
     onOpenExplorer: () -> Unit,
@@ -134,6 +137,7 @@ fun ChatScreen(
         TopBar(
             title = title,
             project = chat.project,
+            showMenuButton = showMenuButton,
             onMenu = onMenu,
             onPickProject = onPickProject,
             onOpenExplorer = onOpenExplorer,
@@ -193,6 +197,7 @@ fun ChatScreen(
 private fun TopBar(
     title: String,
     project: CloudProjectDto?,
+    showMenuButton: Boolean,
     onMenu: () -> Unit,
     onPickProject: () -> Unit,
     onOpenExplorer: () -> Unit,
@@ -205,24 +210,31 @@ private fun TopBar(
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
             .height(OrchDimens.TopBarHeight)
-            .padding(horizontal = OrchDimens.TightGap)
-    ) {
-        IconButton(
-            onClick = onMenu,
-            modifier = Modifier.testTag("topbar_menu_button")
-        ) {
-            Codicon(
-                resId = Codicons.Menu,
-                contentDescription = "Projects and chats",
-                tint = MaterialTheme.colorScheme.onSurface
+            .padding(
+                start = if (showMenuButton) OrchDimens.TightGap else OrchDimens.ScreenPadding,
+                end = OrchDimens.TightGap
             )
+    ) {
+        if (showMenuButton) {
+            IconButton(
+                onClick = onMenu,
+                modifier = Modifier.testTag("topbar_menu_button")
+            ) {
+                Codicon(
+                    resId = Codicons.Menu,
+                    contentDescription = "Projects and chats",
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
+            }
         }
         Column(
             modifier = Modifier
                 .weight(1f)
+                .heightIn(min = OrchDimens.TouchTarget)
                 .clip(MaterialTheme.shapes.small)
                 .clickable(onClick = onPickProject)
-                .padding(horizontal = 6.dp, vertical = 2.dp)
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.Center
         ) {
             Text(
                 text = title,
@@ -397,8 +409,19 @@ private fun MessageList(
                     key = { _, row -> row.key },
                     contentType = { _, row -> row::class }
                 ) { index, row ->
-                    Box(modifier = Modifier.padding(top = gapAbove(rows.getOrNull(index - 1), row))) {
-                        ChatRowView(row, connectorIcons, loadBlob, onOpenFile, onLoadEarlier)
+                    Box(
+                        contentAlignment = Alignment.TopCenter,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = gapAbove(rows.getOrNull(index - 1), row))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .widthIn(max = OrchDimens.ContentMaxWidth)
+                                .fillMaxWidth()
+                        ) {
+                            ChatRowView(row, connectorIcons, loadBlob, onOpenFile, onLoadEarlier)
+                        }
                     }
                 }
                 item(key = "end") { Spacer(Modifier.height(1.dp)) }

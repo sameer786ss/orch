@@ -529,7 +529,7 @@ fun OrchActionChip(
             width = 1.dp,
             color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
         ),
-        modifier = modifier.heightIn(min = 40.dp)
+        modifier = modifier.heightIn(min = OrchDimens.TouchTarget)
     ) {
         Box(
             contentAlignment = Alignment.Center,

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Group, Panel, Separator, useGroupRef, type Layout } from "react-resizable-panels";
 import { useArtifactsStore } from "../../lib/artifacts";
 import { ChatView } from "../chat/ChatView";
@@ -21,22 +21,25 @@ function sameLayout(a: Layout, b: Layout): boolean {
 
 export function Workspace() {
   const view = useShell((s) => s.view);
+  const viewportClass = useShell((s) => s.viewportClass);
   const panelOpen = useArtifactsStore((s) => s.panelOpen);
   const maximized = useArtifactsStore((s) => s.maximized);
   const panelShown = view === "chat" && panelOpen;
-  const split = panelShown && !maximized;
+  const effectiveMaximized = maximized || viewportClass === "compact";
+  const split = panelShown && !effectiveMaximized;
+  const minPaneSize = viewportClass === "compact" ? 200 : 280;
 
   const groupRef = useGroupRef();
   const panelPct = useRef(DEFAULT_PANEL_PCT);
-  const initialLayout = useRef(layoutFor(panelShown, maximized, DEFAULT_PANEL_PCT)).current;
+  const [initialLayout] = useState(() => layoutFor(panelShown, effectiveMaximized, DEFAULT_PANEL_PCT));
 
   useEffect(() => {
     const group = groupRef.current;
     if (!group) return;
-    const next = layoutFor(panelShown, maximized, panelPct.current);
+    const next = layoutFor(panelShown, effectiveMaximized, panelPct.current);
     if (sameLayout(group.getLayout(), next)) return;
     group.setLayout(next);
-  }, [panelShown, maximized, groupRef]);
+  }, [panelShown, effectiveMaximized, groupRef]);
 
   return (
     <Group
@@ -44,19 +47,19 @@ export function Workspace() {
       className="workspace"
       groupRef={groupRef}
       defaultLayout={initialLayout}
-      data-maximized={(panelShown && maximized) || undefined}
+      data-maximized={(panelShown && effectiveMaximized) || undefined}
       onLayoutChanged={(layout, meta) => {
         const chat = layout.chat ?? 0;
         const artifacts = layout.artifacts ?? 0;
         if (chat > 0 && artifacts > 0) panelPct.current = artifacts;
         if (!meta.isUserInteraction) return;
         const store = useArtifactsStore.getState();
-        if (!store.panelOpen || store.maximized) return;
+        if (!store.panelOpen || store.maximized || viewportClass === "compact") return;
         if (artifacts === 0) store.setPanelOpen(false);
         else if (chat === 0) store.toggleMaximized();
       }}
     >
-      <Panel id="chat" className="pane" style={{ overflow: "hidden" }} minSize={300} collapsible collapsedSize={0}>
+      <Panel id="chat" className="pane" style={{ overflow: "hidden" }} minSize={minPaneSize} collapsible collapsedSize={0}>
         <section className="col">
           <ChatHeader />
           <div className="stage">
@@ -72,7 +75,7 @@ export function Workspace() {
         </section>
       </Panel>
       <Separator className="gutter" disabled={!split} />
-      <Panel id="artifacts" className="pane" style={{ overflow: "hidden" }} minSize={300} collapsible collapsedSize={0}>
+      <Panel id="artifacts" className="pane" style={{ overflow: "hidden" }} minSize={minPaneSize} collapsible collapsedSize={0}>
         <section className="col" inert={!panelShown}>
           <ArtifactPanel visible={panelShown} />
         </section>

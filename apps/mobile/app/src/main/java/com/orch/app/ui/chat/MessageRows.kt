@@ -203,12 +203,12 @@ private fun AttachmentChip(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
-                .heightIn(min = 40.dp)
+                .heightIn(min = OrchDimens.TouchTarget)
                 .clip(MaterialTheme.shapes.small)
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                 .border(1.dp, MaterialTheme.colorScheme.outline, MaterialTheme.shapes.small)
                 .then(openModifier)
-                .padding(horizontal = 10.dp, vertical = 6.dp)
+                .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
             FileIcon(
                 name = attachment.name,
@@ -237,10 +237,10 @@ private fun WorkBlock(row: WorkRow, connectorIcons: Map<String, String>, onOpenF
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             modifier = Modifier
-                .heightIn(min = 36.dp)
+                .heightIn(min = OrchDimens.TouchTarget)
                 .clip(MaterialTheme.shapes.extraSmall)
                 .clickable { toggled = !open }
-                .padding(vertical = 6.dp, horizontal = 2.dp)
+                .padding(vertical = 8.dp, horizontal = 4.dp)
         ) {
             if (row.live) {
                 StatusLabel("Working")
@@ -327,10 +327,10 @@ private fun ThinkingBlock(item: MessageItemView.Reasoning) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             modifier = Modifier
-                .heightIn(min = 36.dp)
+                .heightIn(min = OrchDimens.TouchTarget)
                 .clip(MaterialTheme.shapes.extraSmall)
                 .clickable { toggled = !open }
-                .padding(vertical = 6.dp, horizontal = 2.dp)
+                .padding(vertical = 8.dp, horizontal = 4.dp)
         ) {
             if (item.active) {
                 StatusLabel(label)
@@ -378,10 +378,10 @@ private fun ToolRow(item: MessageItemView.ToolCall, connectorIcons: Map<String, 
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
-                .heightIn(min = 36.dp)
+                .heightIn(min = if (expandable) OrchDimens.TouchTarget else 36.dp)
                 .clip(MaterialTheme.shapes.extraSmall)
                 .then(if (expandable) Modifier.clickable { expanded = !expanded } else Modifier)
-                .padding(vertical = 6.dp, horizontal = 2.dp)
+                .padding(vertical = 6.dp, horizontal = 4.dp)
         ) {
             Text(
                 text = if (item.status == ToolStatus.RUNNING) item.display.activeLabel else item.display.label,
@@ -502,10 +502,11 @@ private fun FileTag(display: ToolDisplayInfo, filename: String, onOpenFile: (Str
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         modifier = modifier
+            .heightIn(min = if (display.opensArtifact && path != null) OrchDimens.TouchTarget else 32.dp)
             .clip(MaterialTheme.shapes.extraSmall)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .then(if (display.opensArtifact && path != null) Modifier.clickable { onOpenFile(path) } else Modifier)
-            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
     ) {
         FileIcon(
             name = filename,
@@ -556,7 +557,7 @@ private fun CopyAction(text: String) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         modifier = Modifier
-            .heightIn(min = 40.dp)
+            .heightIn(min = OrchDimens.TouchTarget)
             .clip(MaterialTheme.shapes.small)
             .clickable {
                 scope.launch {
@@ -564,7 +565,7 @@ private fun CopyAction(text: String) {
                     copied = true
                 }
             }
-            .padding(horizontal = 8.dp, vertical = 6.dp)
+            .padding(horizontal = 10.dp, vertical = 8.dp)
     ) {
         Codicon(
             resId = if (copied) Codicons.Check else Codicons.Copy,

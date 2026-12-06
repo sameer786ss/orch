@@ -214,12 +214,13 @@ fun Composer(
                     Box(modifier = Modifier.weight(1f)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier
-                                .heightIn(min = 40.dp)
+                                .minimumInteractiveComponentSize()
+                                .heightIn(min = OrchDimens.TouchTarget)
                                 .clip(MaterialTheme.shapes.small)
                                 .clickable(onClick = onPickModel)
-                                .padding(horizontal = 6.dp, vertical = 6.dp)
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
                                 .testTag("composer_model_button")
                         ) {
                             Text(
@@ -345,19 +346,25 @@ private fun AttachmentStrip(attachments: List<PendingAttachment>, onRemove: (Uri
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .offset(x = 6.dp, y = (-6).dp)
-                            .size(22.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                            .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                            .offset(x = 8.dp, y = (-8).dp)
+                            .minimumInteractiveComponentSize()
                             .clickable { onRemove(attachment.uri) }
                     ) {
-                        Codicon(
-                            resId = Codicons.Close,
-                            contentDescription = "Remove ${attachment.name}",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            size = 13.dp
-                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                        ) {
+                            Codicon(
+                                resId = Codicons.Close,
+                                contentDescription = "Remove ${attachment.name}",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                size = 14.dp
+                            )
+                        }
                     }
                 }
             } else {
@@ -365,11 +372,11 @@ private fun AttachmentStrip(attachments: List<PendingAttachment>, onRemove: (Uri
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier
-                        .heightIn(min = 40.dp)
+                        .heightIn(min = OrchDimens.TouchTarget)
                         .clip(MaterialTheme.shapes.small)
                         .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                         .border(1.dp, MaterialTheme.colorScheme.outline, MaterialTheme.shapes.small)
-                        .padding(start = 8.dp, top = 4.dp, bottom = 4.dp, end = 2.dp)
+                        .padding(start = 10.dp, top = 2.dp, bottom = 2.dp, end = 2.dp)
                 ) {
                     FileIcon(
                         name = attachment.name,
@@ -387,7 +394,6 @@ private fun AttachmentStrip(attachments: List<PendingAttachment>, onRemove: (Uri
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .size(32.dp)
                             .clip(MaterialTheme.shapes.extraSmall)
                             .clickable { onRemove(attachment.uri) }
                     ) {

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useRef } from "react";
+import { lazy, Suspense, useState } from "react";
 import { Tabs as TabsPrimitive } from "radix-ui";
 import { activeTabId, useArtifactsStore, type ArtifactTab } from "../../lib/artifacts";
 import { getBasename } from "../../lib/utils";
@@ -108,9 +108,11 @@ function DocumentViewer({ tab, active }: { tab: ArtifactTab; active: boolean }) 
 }
 
 function TabBody({ tab, active }: { tab: ArtifactTab; active: boolean }) {
-  const rendered = useRef(active);
-  if (active) rendered.current = true;
-  if (!rendered.current) return null;
+  const [rendered, setRendered] = useState(active);
+  if (active && !rendered) {
+    setRendered(true);
+  }
+  if (!rendered && !active) return null;
 
   return (
     <div className="panel-tab" hidden={!active}>

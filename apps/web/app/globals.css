@@ -117,23 +117,33 @@
 }
 
 @layer base {
+  :root {
+    interpolate-size: allow-keywords;
+  }
   * {
     @apply border-border outline-ring/50;
   }
   html {
     @apply font-sans overscroll-none;
+    scrollbar-gutter: stable;
   }
   body {
     @apply bg-background text-foreground text-base leading-relaxed antialiased overscroll-none;
+  }
+  p {
+    text-wrap: pretty;
+  }
+  textarea {
+    field-sizing: content;
   }
   h1 {
     @apply font-heading text-4xl font-bold tracking-tight text-balance sm:text-5xl;
   }
   h2 {
-    @apply font-heading text-2xl font-semibold tracking-tight sm:text-3xl;
+    @apply font-heading text-2xl font-semibold tracking-tight text-balance sm:text-3xl;
   }
   h3 {
-    @apply font-heading text-lg font-semibold tracking-tight;
+    @apply font-heading text-lg font-semibold tracking-tight text-balance;
   }
   code {
     @apply rounded bg-muted px-1.5 py-0.5 font-mono text-sm text-foreground;

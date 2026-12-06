@@ -16,8 +16,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
@@ -42,6 +44,7 @@ import com.orch.app.ui.components.OrchIconBadge
 import com.orch.app.ui.components.OrchPrimaryButton
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
+import com.orch.app.ui.theme.LocalOrchAdaptiveInfo
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchSuccess
 
@@ -55,6 +58,7 @@ fun ConnectorsScreen(
 ) {
     BackHandler(onBack = onBack)
     LaunchedEffect(Unit) { onRefresh() }
+    val adaptive = LocalOrchAdaptiveInfo.current
 
     Column(
         modifier = Modifier
@@ -117,12 +121,20 @@ fun ConnectorsScreen(
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 
-        LazyColumn(
-            contentPadding = PaddingValues(OrchDimens.ScreenPadding),
+        val gridCells = if (adaptive.isMediumOrWider) {
+            GridCells.Adaptive(minSize = 300.dp)
+        } else {
+            GridCells.Fixed(1)
+        }
+
+        LazyVerticalGrid(
+            columns = gridCells,
+            contentPadding = PaddingValues(adaptive.horizontalMargin),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.fillMaxSize()
         ) {
-            item(key = "header") {
+            item(key = "header", span = { GridItemSpan(maxLineSpan) }) {
                 val connectedCount = connectors.items.count { it.connected }
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
@@ -139,7 +151,7 @@ fun ConnectorsScreen(
             }
 
             connectors.error?.let { err ->
-                item(key = "error") {
+                item(key = "error", span = { GridItemSpan(maxLineSpan) }) {
                     OrchBanner(text = err, isError = true)
                 }
             }

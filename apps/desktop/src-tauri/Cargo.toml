@@ -43,6 +43,7 @@ futures            = { workspace = true }
 http               = { workspace = true }
 keyring            = { version = "3", features = ["windows-native", "apple-native", "sync-secret-service", "crypto-rust"] }
 mime_guess         = { workspace = true }
+mimalloc           = { workspace = true }
 notify             = "8"
 notify-debouncer-mini = "0.6"
 parking_lot        = { workspace = true }

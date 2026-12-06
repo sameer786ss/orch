@@ -6,6 +6,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -87,6 +88,36 @@ fun TerminalSheet(
     onDisconnect: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    OrchBottomSheet(
+        onDismiss = onDismiss,
+        fullScreen = true
+    ) {
+        TerminalPanelContent(
+            repoName = repoName,
+            workspace = workspace,
+            terminal = terminal,
+            onConnect = onConnect,
+            onInput = onInput,
+            onResize = onResize,
+            onClear = onClear,
+            onDisconnect = onDisconnect,
+            onDismiss = onDismiss
+        )
+    }
+}
+
+@Composable
+fun TerminalPanelContent(
+    repoName: String,
+    workspace: String,
+    terminal: TerminalUi,
+    onConnect: (workspace: String, cols: Int, rows: Int) -> Unit,
+    onInput: (String) -> Unit,
+    onResize: (cols: Int, rows: Int) -> Unit,
+    onClear: () -> Unit,
+    onDisconnect: () -> Unit,
+    onDismiss: () -> Unit
+) {
     var command by rememberSaveable { mutableStateOf("") }
     var measuredCols by remember { mutableIntStateOf(80) }
     var measuredRows by remember { mutableIntStateOf(24) }
@@ -118,10 +149,7 @@ fun TerminalSheet(
         }
     }
 
-    OrchBottomSheet(
-        onDismiss = onDismiss,
-        fullScreen = true
-    ) {
+    Column(modifier = Modifier.fillMaxSize()) {
         val dotColor = when (terminal.status) {
             TerminalStatus.Connected -> OrchSuccess
             TerminalStatus.Connecting -> MaterialTheme.colorScheme.primary

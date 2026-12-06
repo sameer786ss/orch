@@ -6,12 +6,22 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.PermanentDrawerSheet
+import androidx.compose.material3.PermanentNavigationDrawer
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -23,20 +33,25 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.orch.app.data.ArtifactState
 import com.orch.app.data.AuthManager
 import com.orch.app.ui.chat.ChatScreen
 import com.orch.app.ui.components.ArtifactModalBottomSheet
+import com.orch.app.ui.components.ArtifactPanelContent
 import com.orch.app.ui.components.openOAuthBrowser
 import com.orch.app.ui.connectors.ConnectorsScreen
 import com.orch.app.ui.sheets.AccountSheet
 import com.orch.app.ui.sheets.AttachmentSheet
+import com.orch.app.ui.sheets.FilesPanelContent
 import com.orch.app.ui.sheets.FilesSheet
 import com.orch.app.ui.sheets.ModelSheet
 import com.orch.app.ui.sheets.NewProjectSheet
+import com.orch.app.ui.sheets.TerminalPanelContent
 import com.orch.app.ui.sheets.TerminalSheet
+import com.orch.app.ui.theme.LocalOrchAdaptiveInfo
+import com.orch.app.ui.theme.OrchDimens
 import io.sentry.Sentry
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
@@ -61,6 +76,8 @@ fun OrchApp(
         key = userId,
         factory = remember(application, authManager) { OrchViewModel.factory(application, authManager) }
     )
+    val adaptive = LocalOrchAdaptiveInfo.current
+    val isExpanded = adaptive.isExpandedLayout
     val scope = rememberCoroutineScope()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val snackbar = remember { SnackbarHostState() }
@@ -72,6 +89,7 @@ fun OrchApp(
     val modelUi by vm.modelUi.collectAsStateWithLifecycle()
     val attachments by vm.attachments.collectAsStateWithLifecycle()
     val connectors by vm.connectors.collectAsStateWithLifecycle()
+    val artifactUi by vm.artifactUi.collectAsStateWithLifecycle()
 
     val launchOAuth: (String) -> Unit = remember(context) {
         { url ->
@@ -103,114 +121,206 @@ fun OrchApp(
         workspace.sessions.firstOrNull { it.id == chat.sessionId }?.title ?: "New chat"
     }
 
-    ModalNavigationDrawer(
-        drawerState = drawerState,
-        gesturesEnabled = screen == AppScreen.Chat,
-        drawerContent = {
-            ModalDrawerSheet(
-                drawerContainerColor = MaterialTheme.colorScheme.background,
-                modifier = Modifier.width(320.dp)
-            ) {
-                SessionsDrawer(
-                    projects = workspace.projects,
-                    projectsFailed = workspace.projectsFailed,
-                    activeProjectId = workspace.activeProjectId,
-                    deletingProjectId = workspace.deletingProjectId,
-                    sessions = workspace.sessions,
-                    hasMoreSessions = workspace.sessionsNextCursor != null,
-                    loadingMoreSessions = workspace.loadingMoreSessions,
-                    onLoadMoreSessions = vm::loadMoreSessions,
-                    loadFailed = workspace.sessionsFailed,
-                    onRetry = {
-                        vm.refreshProjects()
-                        vm.refreshSessions()
-                    },
-                    activeId = chat.sessionId,
-                    userName = userName,
-                    onConnectorsScreen = screen == AppScreen.Connectors,
-                    connectedConnectorCount = connectors.items.count { it.connected },
-                    onNewProject = {
-                        screen = AppScreen.Chat
-                        vm.clearProjectError()
-                        scope.launch { drawerState.close() }
-                        sheet = Sheet.NewProject
-                    },
-                    onSelectProject = { projectId ->
-                        vm.selectProject(projectId)
-                        screen = AppScreen.Chat
-                        scope.launch { drawerState.close() }
-                    },
-                    onNewChatInProject = { projectId ->
-                        vm.newChat(projectId = projectId)
-                        screen = AppScreen.Chat
-                        scope.launch { drawerState.close() }
-                    },
-                    onDeleteProject = vm::deleteProject,
-                    onConnectors = {
-                        screen = AppScreen.Connectors
-                        scope.launch { drawerState.close() }
-                    },
-                    onOpen = {
-                        vm.openSession(it)
-                        screen = AppScreen.Chat
-                        scope.launch { drawerState.close() }
-                    },
-                    onDelete = vm::deleteSession,
-                    onAccount = {
-                        scope.launch { drawerState.close() }
-                        sheet = Sheet.Account
+    val drawerContent: @Composable () -> Unit = {
+        SessionsDrawer(
+            projects = workspace.projects,
+            projectsFailed = workspace.projectsFailed,
+            activeProjectId = workspace.activeProjectId,
+            deletingProjectId = workspace.deletingProjectId,
+            sessions = workspace.sessions,
+            hasMoreSessions = workspace.sessionsNextCursor != null,
+            loadingMoreSessions = workspace.loadingMoreSessions,
+            onLoadMoreSessions = vm::loadMoreSessions,
+            loadFailed = workspace.sessionsFailed,
+            onRetry = {
+                vm.refreshProjects()
+                vm.refreshSessions()
+            },
+            activeId = chat.sessionId,
+            userName = userName,
+            onConnectorsScreen = screen == AppScreen.Connectors,
+            connectedConnectorCount = connectors.items.count { it.connected },
+            onNewProject = {
+                screen = AppScreen.Chat
+                vm.clearProjectError()
+                if (!isExpanded) scope.launch { drawerState.close() }
+                sheet = Sheet.NewProject
+            },
+            onSelectProject = { projectId ->
+                vm.selectProject(projectId)
+                screen = AppScreen.Chat
+                if (!isExpanded) scope.launch { drawerState.close() }
+            },
+            onNewChatInProject = { projectId ->
+                vm.newChat(projectId = projectId)
+                screen = AppScreen.Chat
+                if (!isExpanded) scope.launch { drawerState.close() }
+            },
+            onDeleteProject = vm::deleteProject,
+            onConnectors = {
+                screen = AppScreen.Connectors
+                if (!isExpanded) scope.launch { drawerState.close() }
+            },
+            onOpen = {
+                vm.openSession(it)
+                screen = AppScreen.Chat
+                if (!isExpanded) scope.launch { drawerState.close() }
+            },
+            onDelete = vm::deleteSession,
+            onAccount = {
+                if (!isExpanded) scope.launch { drawerState.close() }
+                sheet = Sheet.Account
+            }
+        )
+    }
+
+    val hasDockedInspector = isExpanded && (
+        artifactUi.state !is ArtifactState.Hidden ||
+            sheet == Sheet.Files ||
+            sheet == Sheet.Terminal
+        )
+
+    val mainBody: @Composable () -> Unit = {
+        Row(modifier = Modifier.fillMaxSize()) {
+            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                when (screen) {
+                    AppScreen.Chat -> {
+                        val connectorIcons = remember(connectors.items) {
+                            connectors.items.mapNotNull { item ->
+                                item.definition.iconUrl?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                                    item.definition.id.lowercase() to it
+                                }
+                            }.toMap()
+                        }
+                        ChatScreen(
+                            title = title,
+                            chat = chat,
+                            attachments = attachments,
+                            models = modelUi.models,
+                            selectedModelId = modelUi.selectedModelId,
+                            thinkingEffort = modelUi.thinkingEffort,
+                            connectorIcons = connectorIcons,
+                            snackbar = snackbar,
+                            showMenuButton = !isExpanded,
+                            onMenu = { scope.launch { drawerState.open() } },
+                            onPickProject = {
+                                vm.clearProjectError()
+                                sheet = Sheet.NewProject
+                            },
+                            onOpenExplorer = {
+                                sheet = if (isExpanded && sheet == Sheet.Files) Sheet.None else Sheet.Files
+                            },
+                            onOpenTerminal = {
+                                sheet = if (isExpanded && sheet == Sheet.Terminal) Sheet.None else Sheet.Terminal
+                            },
+                            onSend = vm::send,
+                            onStop = vm::stop,
+                            onAttach = { sheet = Sheet.Attach },
+                            onPickModel = { sheet = Sheet.Models },
+                            onRemoveAttachment = vm::removeAttachment,
+                            onOpenFile = vm::openFile,
+                            onLoadEarlier = vm::loadEarlier,
+                            onRetryLoad = { vm.openSession(chat.sessionId, force = true) },
+                            loadBlob = vm::loadBlobFile,
+                            onStartDictation = vm::startDictation,
+                            onPushDictationPcm = vm::pushDictationPcm,
+                            onStopDictation = vm::stopDictation,
+                            onCancelDictation = vm::cancelDictation
+                        )
                     }
-                )
+                    AppScreen.Connectors -> ConnectorsScreen(
+                        connectors = connectors,
+                        onBack = { screen = AppScreen.Chat },
+                        onRefresh = vm::loadConnectors,
+                        onConnect = { id -> vm.connectConnector(id, launchOAuth) },
+                        onDisconnect = vm::disconnectConnector
+                    )
+                }
+            }
+
+            if (hasDockedInspector) {
+                VerticalDivider(color = MaterialTheme.colorScheme.outline)
+                Box(
+                    modifier = Modifier
+                        .width(OrchDimens.SupportingPaneWidth)
+                        .fillMaxHeight()
+                        .background(MaterialTheme.colorScheme.background)
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                ) {
+                    when {
+                        artifactUi.state !is ArtifactState.Hidden -> {
+                            ArtifactPanelContent(
+                                state = artifactUi.state,
+                                saving = artifactUi.saving,
+                                onSave = vm::saveArtifact,
+                                onDismiss = vm::closeArtifact
+                            )
+                        }
+                        sheet == Sheet.Files -> {
+                            val files by vm.files.collectAsStateWithLifecycle()
+                            FilesPanelContent(
+                                repoName = chat.workspaceName,
+                                files = files,
+                                docked = true,
+                                onBrowse = vm::browseFiles,
+                                onNavigateUp = vm::browseUp,
+                                onOpen = vm::openFile,
+                                onDismiss = { sheet = Sheet.None }
+                            )
+                        }
+                        sheet == Sheet.Terminal -> {
+                            val terminal by vm.terminalState.collectAsStateWithLifecycle()
+                            TerminalPanelContent(
+                                repoName = chat.workspaceName,
+                                workspace = chat.workspaceUri,
+                                terminal = terminal,
+                                onConnect = vm::connectTerminal,
+                                onInput = vm::sendTerminalInput,
+                                onResize = vm::resizeTerminal,
+                                onClear = vm::clearTerminal,
+                                onDisconnect = vm::disconnectTerminal,
+                                onDismiss = { sheet = Sheet.None }
+                            )
+                        }
+                    }
+                }
             }
         }
-    ) {
-        when (screen) {
-            AppScreen.Chat -> {
-                val connectorIcons = remember(connectors.items) {
-                    connectors.items.mapNotNull { item ->
-                        item.definition.iconUrl?.trim()?.takeIf { it.isNotEmpty() }?.let {
-                            item.definition.id.lowercase() to it
+    }
+
+    if (isExpanded) {
+        PermanentNavigationDrawer(
+            drawerContent = {
+                PermanentDrawerSheet(
+                    drawerContainerColor = MaterialTheme.colorScheme.background,
+                    modifier = Modifier.width(OrchDimens.PermanentDrawerWidth)
+                ) {
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                            drawerContent()
                         }
-                    }.toMap()
+                        VerticalDivider(color = MaterialTheme.colorScheme.outline)
+                    }
                 }
-                ChatScreen(
-                    title = title,
-                    chat = chat,
-                    attachments = attachments,
-                    models = modelUi.models,
-                    selectedModelId = modelUi.selectedModelId,
-                    thinkingEffort = modelUi.thinkingEffort,
-                    connectorIcons = connectorIcons,
-                    snackbar = snackbar,
-                    onMenu = { scope.launch { drawerState.open() } },
-                    onPickProject = {
-                        vm.clearProjectError()
-                        sheet = Sheet.NewProject
-                    },
-                    onOpenExplorer = { sheet = Sheet.Files },
-                    onOpenTerminal = { sheet = Sheet.Terminal },
-                    onSend = vm::send,
-                    onStop = vm::stop,
-                    onAttach = { sheet = Sheet.Attach },
-                    onPickModel = { sheet = Sheet.Models },
-                    onRemoveAttachment = vm::removeAttachment,
-                    onOpenFile = vm::openFile,
-                    onLoadEarlier = vm::loadEarlier,
-                    onRetryLoad = { vm.openSession(chat.sessionId, force = true) },
-                    loadBlob = vm::loadBlobFile,
-                    onStartDictation = vm::startDictation,
-                    onPushDictationPcm = vm::pushDictationPcm,
-                    onStopDictation = vm::stopDictation,
-                    onCancelDictation = vm::cancelDictation
-                )
             }
-            AppScreen.Connectors -> ConnectorsScreen(
-                connectors = connectors,
-                onBack = { screen = AppScreen.Chat },
-                onRefresh = vm::loadConnectors,
-                onConnect = { id -> vm.connectConnector(id, launchOAuth) },
-                onDisconnect = vm::disconnectConnector
-            )
+        ) {
+            mainBody()
+        }
+    } else {
+        ModalNavigationDrawer(
+            drawerState = drawerState,
+            gesturesEnabled = screen == AppScreen.Chat,
+            drawerContent = {
+                ModalDrawerSheet(
+                    drawerContainerColor = MaterialTheme.colorScheme.background,
+                    modifier = Modifier.width(OrchDimens.ModalDrawerMaxWidth)
+                ) {
+                    drawerContent()
+                }
+            }
+        ) {
+            mainBody()
         }
     }
 
@@ -236,17 +346,25 @@ fun OrchApp(
             },
             onDismiss = { sheet = Sheet.None }
         )
-        Sheet.Files -> FilesSheetHost(
-            repoName = chat.workspaceName,
-            vm = vm,
-            onDismiss = { sheet = Sheet.None }
-        )
-        Sheet.Terminal -> TerminalSheetHost(
-            repoName = chat.workspaceName,
-            workspace = chat.workspaceUri,
-            vm = vm,
-            onDismiss = { sheet = Sheet.None }
-        )
+        Sheet.Files -> {
+            if (!isExpanded) {
+                FilesSheetHost(
+                    repoName = chat.workspaceName,
+                    vm = vm,
+                    onDismiss = { sheet = Sheet.None }
+                )
+            }
+        }
+        Sheet.Terminal -> {
+            if (!isExpanded) {
+                TerminalSheetHost(
+                    repoName = chat.workspaceName,
+                    workspace = chat.workspaceUri,
+                    vm = vm,
+                    onDismiss = { sheet = Sheet.None }
+                )
+            }
+        }
         Sheet.Models -> ModelSheet(
             models = modelUi.models,
             selectedId = modelUi.selectedModelId,
@@ -267,7 +385,14 @@ fun OrchApp(
         )
     }
 
-    ArtifactSheetHost(vm = vm)
+    if (!isExpanded) {
+        ArtifactModalBottomSheet(
+            state = artifactUi.state,
+            saving = artifactUi.saving,
+            onSave = vm::saveArtifact,
+            onDismiss = vm::closeArtifact
+        )
+    }
 }
 
 @Composable
@@ -340,16 +465,5 @@ private fun AccountSheetHost(
         budget = budget,
         onSignOut = onSignOut,
         onDismiss = onDismiss
-    )
-}
-
-@Composable
-private fun ArtifactSheetHost(vm: OrchViewModel) {
-    val artifactUi by vm.artifactUi.collectAsStateWithLifecycle()
-    ArtifactModalBottomSheet(
-        state = artifactUi.state,
-        saving = artifactUi.saving,
-        onSave = vm::saveArtifact,
-        onDismiss = vm::closeArtifact
     )
 }

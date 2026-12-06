@@ -6,6 +6,23 @@ export const IS_MAC =
 
 export const IS_WIN = typeof navigator !== "undefined" && /Windows/.test(navigator.userAgent);
 
+export const IS_LINUX =
+  typeof navigator !== "undefined" &&
+  !IS_MAC &&
+  !IS_WIN &&
+  /Linux|X11|Ubuntu|Fedora|Debian|GNOME/i.test(navigator.userAgent);
+
+export const PLATFORM_OS: "macos" | "windows" | "linux" = IS_MAC
+  ? "macos"
+  : IS_WIN
+    ? "windows"
+    : "linux";
+
+export function applyPlatformDataset(): void {
+  if (typeof document === "undefined") return;
+  document.documentElement.dataset.platform = PLATFORM_OS;
+}
+
 export function normalizePath(pathStr: string): string {
   if (!pathStr) return "";
   const normalized = pathStr.replace(/\\/g, "/");

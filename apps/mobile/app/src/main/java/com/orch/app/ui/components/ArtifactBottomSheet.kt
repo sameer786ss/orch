@@ -92,6 +92,28 @@ fun ArtifactModalBottomSheet(
 ) {
     if (state is ArtifactState.Hidden) return
 
+    OrchBottomSheet(
+        onDismiss = onDismiss,
+        fullScreen = true
+    ) {
+        ArtifactPanelContent(
+            state = state,
+            saving = saving,
+            onSave = onSave,
+            onDismiss = onDismiss
+        )
+    }
+}
+
+@Composable
+fun ArtifactPanelContent(
+    state: ArtifactState,
+    saving: Boolean,
+    onSave: (Uri) -> Unit,
+    onDismiss: () -> Unit
+) {
+    if (state is ArtifactState.Hidden) return
+
     val name: String
     val subtitle: String
     val mime: String
@@ -124,10 +146,7 @@ fun ArtifactModalBottomSheet(
     }
     val download = { saveLauncher.launch(name to mime) }
 
-    OrchBottomSheet(
-        onDismiss = onDismiss,
-        fullScreen = true
-    ) {
+    Column(modifier = Modifier.fillMaxSize()) {
         OrchSheetHeader(
             title = name,
             subtitle = subtitle,

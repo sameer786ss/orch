@@ -1,3 +1,5 @@
+import org.jetbrains.kotlin.compose.compiler.gradle.ComposeFeatureFlag
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
@@ -6,6 +8,21 @@ plugins {
 
 kotlin {
   jvmToolchain(21)
+  compilerOptions {
+    freeCompilerArgs.addAll(
+      "-Xjvm-default=all",
+      "-Xlambdas=indy",
+      "-Xbackend-threads=0",
+    )
+  }
+}
+
+@Suppress("DEPRECATION")
+composeCompiler {
+  featureFlags.addAll(
+    ComposeFeatureFlag.OptimizeNonSkippingGroups,
+    ComposeFeatureFlag.PausableComposition,
+  )
 }
 
 android {
@@ -78,6 +95,7 @@ dependencies {
   implementation(libs.androidx.activity.compose)
   implementation(libs.androidx.browser)
   implementation(libs.androidx.core.ktx)
+  implementation(libs.androidx.profileinstaller)
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.material3)
   implementation(libs.composables.icons.codicons.android)

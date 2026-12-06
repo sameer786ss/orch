@@ -28,6 +28,7 @@ futures            = "0.3"
 hex                = "0.4"
 http               = "1"
 mime_guess         = "2"
+mimalloc           = { version = "0.1", default-features = false }
 moka               = "0.12"
 parking_lot        = "0.13"
 prost              = "0.14"
@@ -70,11 +71,14 @@ orch-client-core   = { path = "crates/client-core" }
 [profile.release]
 opt-level = 3
 lto = "thin"
-codegen-units = 32
+codegen-units = 16
+panic = "abort"
 strip = false
 
 [profile.dist]
 inherits = "release"
-lto = "thin"
-codegen-units = 64
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
 strip = "symbols"

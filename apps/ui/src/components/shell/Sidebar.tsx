@@ -19,7 +19,13 @@ import { useNewProjectDialog } from "../projects/NewProjectDialog";
 import { ProjectIcon } from "../projects/ProjectMenu";
 import { useShell } from "./shellStore";
 
-const showChat = () => useShell.getState().setView("chat");
+const showChat = () => {
+  const s = useShell.getState();
+  s.setView("chat");
+  if (s.viewportClass !== "expanded") {
+    s.setSidebarOpen(false);
+  }
+};
 
 function useMinuteTick() {
   const [, setTick] = useState(0);
@@ -379,7 +385,7 @@ export function Sidebar() {
           block
           onClick={() => {
             newChat();
-            setView("chat");
+            showChat();
           }}
         >
           <Codicon name="add" />
@@ -390,7 +396,13 @@ export function Sidebar() {
             type="button"
             className="row"
             data-active={view === "integrations"}
-            onClick={() => setView(view === "integrations" ? "chat" : "integrations")}
+            onClick={() => {
+              const nextView = view === "integrations" ? "chat" : "integrations";
+              setView(nextView);
+              if (useShell.getState().viewportClass !== "expanded") {
+                useShell.getState().setSidebarOpen(false);
+              }
+            }}
           >
             <Codicon name="extensions" />
             <span className="row-label">Integrations</span>

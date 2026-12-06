@@ -6,7 +6,13 @@ export default defineConfig(({ mode }) => {
   const isWeb = mode === "web" || process.env.VITE_TARGET === "web";
 
   return {
-    plugins: [react()],
+    plugins: [
+      react({
+        babel: {
+          plugins: [["babel-plugin-react-compiler", { target: "19" }]],
+        },
+      }),
+    ],
     envPrefix: ["VITE_", "GCP_FUNCTIONS_URL", "SENTRY_DSN_UI"],
     define: {
       __ORCH_IS_WEB__: JSON.stringify(isWeb),
@@ -15,7 +21,10 @@ export default defineConfig(({ mode }) => {
       target: "esnext",
       sourcemap: false,
       minify: "esbuild",
-      cssMinify: true,
+      cssMinify: "esbuild",
+      modulePreload: {
+        polyfill: false,
+      },
       rollupOptions: {
         output: {
           manualChunks(id) {
