@@ -321,7 +321,7 @@ class ChatStreamViewModel(
             )
         }
         pendingUploadRunId = runId
-        optimisticPreviewUris = pending.map { if (it.isImage) it.uri.toString() else null }
+        optimisticPreviewUris = pending.map { it.uri.toString() }
         val optimisticPatches = core.beginOptimisticTurn(runId, prompt, optimisticAttachments)
         for (patch in optimisticPatches) applyPatchInternal(patch)
         _attachments.value = emptyList()
@@ -488,9 +488,7 @@ class ChatStreamViewModel(
                         ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
                         ?: "application/octet-stream"
                     val ref = core.uploadBlobFile(tempFile.absolutePath, mimeType, item.name)
-                    if (item.isImage) {
-                        artifactLoader.cacheBlobFromFile(ref.blobId, tempFile)
-                    }
+                    artifactLoader.cacheBlobFromFile(ref.blobId, tempFile)
                     out += ref
                 } finally {
                     runCatching { tempFile.delete() }

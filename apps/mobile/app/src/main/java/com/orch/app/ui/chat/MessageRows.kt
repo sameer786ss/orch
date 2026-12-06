@@ -1,6 +1,7 @@
 package com.orch.app.ui.chat
 
 import android.content.ClipData
+import android.net.Uri
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -167,7 +168,13 @@ private fun AttachmentChip(
             null
         }
     }
-    val openModifier = if (path != null) Modifier.clickable { onOpenFile(path) } else Modifier
+    val targetPath = when {
+        !path.isNullOrBlank() -> path
+        !blobId.isNullOrBlank() -> "blob://$blobId/${Uri.encode(attachment.name)}"
+        !previewUri.isNullOrBlank() -> "$previewUri#name=${Uri.encode(attachment.name)}"
+        else -> null
+    }
+    val openModifier = if (targetPath != null) Modifier.clickable { onOpenFile(targetPath) } else Modifier
     val imageTileModifier = Modifier
         .size(72.dp)
         .clip(MaterialTheme.shapes.medium)
@@ -176,7 +183,7 @@ private fun AttachmentChip(
         .then(openModifier)
 
     when {
-        previewUri != null -> AsyncImage(
+        attachment.isImage && previewUri != null -> AsyncImage(
             model = previewUri,
             contentDescription = attachment.name,
             contentScale = ContentScale.Crop,

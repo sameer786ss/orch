@@ -12,10 +12,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -29,13 +29,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import com.orch.app.ui.icons.OrchIcons
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,13 +44,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -62,7 +61,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -72,16 +71,12 @@ import coil3.request.ImageRequest
 import com.orch.app.data.ArtifactContent
 import com.orch.app.data.ArtifactState
 import com.orch.app.ui.chat.ChatMarkdown
+import com.orch.app.ui.icons.OrchIcons
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchMonoBody
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -156,7 +151,12 @@ fun ArtifactModalBottomSheet(
                 }
             }
         )
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+        ) {
             when (state) {
                 is ArtifactState.Loading -> OrchCenteredSpinner()
                 is ArtifactState.Failed -> DownloadPanel(
@@ -168,7 +168,7 @@ fun ArtifactModalBottomSheet(
                 is ArtifactState.Ready -> when (val content = state.content) {
                     is ArtifactContent.Pdf -> PdfViewer(content.file)
                     is ArtifactContent.Image -> ImageViewer(content.file, name)
-                    is ArtifactContent.Text -> TextViewer(content)
+                    is ArtifactContent.Text -> TextViewer(content, name)
                     ArtifactContent.DownloadOnly -> DownloadPanel(
                         title = name,
                         message = "This file type can't be previewed here.",
@@ -227,79 +227,44 @@ private class CreateDocumentWithMime : ActivityResultContract<Pair<String, Strin
 
 private sealed interface PdfLoad {
     data object Loading : PdfLoad
-    data class Ready(val doc: PdfDoc) : PdfLoad
+    data class Ready(val session: PdfSession) : PdfLoad
     data class Failed(val message: String) : PdfLoad
 }
 
-private class PdfDoc(
+private class PdfSession(
     private val descriptor: ParcelFileDescriptor,
     private val renderer: PdfRenderer,
-    val pageCount: Int,
-    val defaultSize: IntSize
+    val pageSizes: List<IntSize>
 ) {
-    val sizes = mutableStateMapOf<Int, IntSize>()
     private val lock = Mutex()
     private var closed = false
 
-    suspend fun render(index: Int, widthPx: Int): Pair<Bitmap, IntSize>? = lock.withLock {
+    suspend fun render(index: Int, widthPx: Int): ImageBitmap? = lock.withLock {
         currentCoroutineContext().ensureActive()
-        if (closed) return@withLock null
+        if (closed || index !in pageSizes.indices) return@withLock null
         renderer.openPage(index).use { page ->
-            val pageSize = IntSize(page.width, page.height.coerceAtLeast(1))
-            val ratio = page.height.toFloat() / page.width.toFloat()
-            var width = widthPx
-            var height = (width * ratio).toInt()
+            val pageW = page.width.coerceAtLeast(1)
+            val pageH = page.height.coerceAtLeast(1)
+            val ratio = pageH.toFloat() / pageW.toFloat()
+            var width = widthPx.coerceIn(1, MAX_PAGE_WIDTH_PX)
+            var height = (width * ratio).toInt().coerceAtLeast(1)
             if (height > MAX_PAGE_HEIGHT_PX) {
                 height = MAX_PAGE_HEIGHT_PX
                 width = (height / ratio).toInt().coerceAtLeast(1)
             }
-            val bitmap = Bitmap.createBitmap(width, height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
             bitmap.eraseColor(android.graphics.Color.WHITE)
             page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-            bitmap to pageSize
+            bitmap.asImageBitmap()
         }
     }
 
-    fun close(scope: CoroutineScope): Job = scope.launch(Dispatchers.IO) {
-        lock.withLock {
-            if (!closed) {
-                closed = true
-                runCatching { renderer.close() }
-                runCatching { descriptor.close() }
-            }
+    fun close() {
+        if (!closed) {
+            closed = true
+            runCatching { renderer.close() }
+            runCatching { descriptor.close() }
         }
-    }
-}
-
-private class PdfOwner {
-    private val closeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var doc: PdfDoc? = null
-    private var released = false
-
-    fun open(file: File): PdfLoad {
-        val result = openPdf(file)
-        return if (result is PdfLoad.Ready && !adopt(result.doc)) {
-            result.doc.close(closeScope)
-            PdfLoad.Loading
-        } else {
-            result
-        }
-    }
-
-    @Synchronized
-    private fun adopt(opened: PdfDoc): Boolean {
-        if (released) return false
-        doc = opened
-        return true
-    }
-
-    @Synchronized
-    fun release() {
-        released = true
-        val closing = doc?.close(closeScope)
-        doc = null
-        closing?.invokeOnCompletion { closeScope.cancel() }
-        if (closing == null) closeScope.cancel()
     }
 }
 
@@ -307,7 +272,7 @@ private class PageCache : LruCache<Int, ImageBitmap>(PAGE_CACHE_BYTES) {
     override fun sizeOf(key: Int, value: ImageBitmap): Int = value.width * value.height * 4
 }
 
-private fun openPdf(file: File): PdfLoad {
+private fun openPdfSession(file: File): PdfLoad {
     var descriptor: ParcelFileDescriptor? = null
     var renderer: PdfRenderer? = null
     return try {
@@ -315,13 +280,18 @@ private fun openPdf(file: File): PdfLoad {
         descriptor = opened
         val pdf = PdfRenderer(opened)
         renderer = pdf
-        if (pdf.pageCount == 0) {
+        val count = pdf.pageCount
+        if (count <= 0) {
             pdf.close()
             opened.close()
             return PdfLoad.Failed("This PDF has no pages.")
         }
-        val first = pdf.openPage(0).use { IntSize(it.width, it.height.coerceAtLeast(1)) }
-        PdfLoad.Ready(PdfDoc(opened, pdf, pdf.pageCount, first))
+        val sizes = List(count) { idx ->
+            pdf.openPage(idx).use { page ->
+                IntSize(page.width.coerceAtLeast(1), page.height.coerceAtLeast(1))
+            }
+        }
+        PdfLoad.Ready(PdfSession(opened, pdf, sizes))
     } catch (failure: Exception) {
         runCatching { renderer?.close() }
         runCatching { descriptor?.close() }
@@ -334,62 +304,88 @@ private fun openPdf(file: File): PdfLoad {
 
 @Composable
 private fun PdfViewer(file: File) {
-    val owner = remember(file) { PdfOwner() }
-    DisposableEffect(owner) { onDispose { owner.release() } }
-    val load by produceState<PdfLoad>(PdfLoad.Loading, owner) {
-        value = withContext(Dispatchers.IO) { owner.open(file) }
+    val fileKey = remember(file) { "${file.absolutePath}:${file.length()}:${file.lastModified()}" }
+    var activeSession by remember(fileKey) { mutableStateOf<PdfSession?>(null) }
+    val load by produceState<PdfLoad>(PdfLoad.Loading, fileKey) {
+        val opened = withContext(Dispatchers.IO) { openPdfSession(file) }
+        if (opened is PdfLoad.Ready) activeSession = opened.session
+        value = opened
+    }
+    DisposableEffect(fileKey) {
+        onDispose { activeSession?.close() }
     }
 
     when (val current = load) {
         PdfLoad.Loading -> OrchCenteredSpinner()
         is PdfLoad.Failed -> OrchEmptyMessage(current.message)
-        is PdfLoad.Ready -> PdfPages(current.doc)
+        is PdfLoad.Ready -> PdfPages(current.session)
     }
 }
 
 @Composable
-private fun PdfPages(doc: PdfDoc) {
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+private fun PdfPages(session: PdfSession) {
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+    ) {
         val density = LocalDensity.current
-        val widthPx = with(density) { maxWidth.roundToPx() }.coerceIn(1, MAX_PAGE_WIDTH_PX)
-        val cache = remember(doc, widthPx) { PageCache() }
+        val contentWidth = (maxWidth - 16.dp).coerceAtLeast(1.dp)
+        val widthPx = with(density) { contentWidth.roundToPx() }.coerceIn(1, MAX_PAGE_WIDTH_PX)
+        val cache = remember(session, widthPx) { PageCache() }
+
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            items(count = doc.pageCount, key = { it }) { index ->
-                PdfPage(doc, index, widthPx, cache)
+            itemsIndexed(session.pageSizes, key = { index, _ -> index }) { index, size ->
+                PdfPageItem(
+                    session = session,
+                    index = index,
+                    size = size,
+                    widthPx = widthPx,
+                    cache = cache
+                )
             }
         }
     }
 }
 
 @Composable
-private fun PdfPage(doc: PdfDoc, index: Int, widthPx: Int, cache: PageCache) {
-    val size = doc.sizes[index] ?: doc.defaultSize
-    val bitmap by produceState<ImageBitmap?>(cache.get(index), doc, index, widthPx) {
-        if (value == null) {
-            val rendered = withContext(Dispatchers.IO) { doc.render(index, widthPx) }
+private fun PdfPageItem(
+    session: PdfSession,
+    index: Int,
+    size: IntSize,
+    widthPx: Int,
+    cache: PageCache
+) {
+    val bitmap by produceState<ImageBitmap?>(cache.get(index), session, index, widthPx) {
+        val cached = cache.get(index)
+        if (cached != null) {
+            value = cached
+        } else {
+            val rendered = withContext(Dispatchers.IO) { session.render(index, widthPx) }
             if (rendered != null) {
-                val (bmp, pageSize) = rendered
-                doc.sizes[index] = pageSize
-                val image = bmp.asImageBitmap()
-                cache.put(index, image)
-                value = image
+                cache.put(index, rendered)
+                value = rendered
             }
         }
     }
+    val shape = MaterialTheme.shapes.extraSmall
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .aspectRatio(size.width.toFloat() / size.height.toFloat())
+            .clip(shape)
             .background(Color.White)
+            .border(1.dp, MaterialTheme.colorScheme.outline, shape)
     ) {
         bitmap?.let {
             Image(
                 bitmap = it,
                 contentDescription = "Page ${index + 1}",
-                contentScale = ContentScale.FillBounds,
+                contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -454,25 +450,8 @@ private fun ImageViewer(file: File, title: String) {
     }
 }
 
-private class CodeLine(val number: Int?, val text: String)
-
-private fun toCodeLines(text: String): List<CodeLine> {
-    val lines = ArrayList<CodeLine>()
-    text.lineSequence().forEachIndexed { index, raw ->
-        val line = raw.trimEnd('\r').replace("\t", "    ")
-        if (line.length <= MAX_LINE_CHARS) {
-            lines.add(CodeLine(index + 1, line))
-        } else {
-            line.chunked(MAX_LINE_CHARS).forEachIndexed { part, chunk ->
-                lines.add(CodeLine(if (part == 0) index + 1 else null, chunk))
-            }
-        }
-    }
-    return lines
-}
-
 @Composable
-private fun TextViewer(content: ArtifactContent.Text) {
+private fun TextViewer(content: ArtifactContent.Text, fileName: String) {
     Column(modifier = Modifier.fillMaxSize()) {
         if (content.truncated) {
             OrchBanner(
@@ -491,15 +470,15 @@ private fun TextViewer(content: ArtifactContent.Text) {
                 ChatMarkdown(content.text)
             }
         } else {
-            CodeView(content.text)
+            CodeView(content.text, fileName)
         }
     }
 }
 
 @Composable
-private fun CodeView(text: String) {
-    val lines by produceState<List<CodeLine>?>(null, text) {
-        value = withContext(Dispatchers.Default) { toCodeLines(text) }
+private fun CodeView(text: String, fileName: String) {
+    val lines by produceState<List<AnnotatedString>?>(null, text, fileName) {
+        value = withContext(Dispatchers.Default) { highlightCodeLines(text, fileName) }
     }
     val ready = lines
     if (ready == null) {
@@ -507,42 +486,33 @@ private fun CodeView(text: String) {
         return
     }
     val style = OrchMonoBody
-    val measurer = rememberTextMeasurer()
-    val density = LocalDensity.current
-    val longest = remember(ready) { ready.maxOfOrNull { it.text.length } ?: 0 }
-    val textWidth = remember(style, longest, density) {
-        with(density) { (measurer.measure("0", style).size.width * longest).toDp() + 2.dp }
-    }
-    val horizontal = rememberScrollState()
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-    ) {
-        val totalWidth = maxOf(maxWidth, 60.dp + textWidth)
-        Box(modifier = Modifier.fillMaxSize().horizontalScroll(horizontal)) {
-            LazyColumn(
-                modifier = Modifier.width(totalWidth).fillMaxHeight(),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
-            ) {
-                itemsIndexed(ready, key = { index, _ -> index }) { _, line ->
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            text = line.number?.toString().orEmpty(),
-                            style = style,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                            textAlign = TextAlign.End,
-                            modifier = Modifier.width(36.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = line.text.ifEmpty { " " },
-                            style = style,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            softWrap = false,
-                            modifier = Modifier.width(textWidth)
-                        )
-                    }
+    val digits = remember(ready.size) { ready.size.toString().length.coerceAtLeast(2) }
+    val gutterWidth = remember(digits) { (digits * 9 + 10).dp }
+
+    SelectionContainer {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.surfaceVariant),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+        ) {
+            itemsIndexed(ready, key = { index, _ -> index }) { index, line ->
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = (index + 1).toString(),
+                        style = style,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                        textAlign = TextAlign.End,
+                        modifier = Modifier.width(gutterWidth)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = if (line.isEmpty()) AnnotatedString(" ") else line,
+                        style = style,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        softWrap = true,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
         }
@@ -559,6 +529,5 @@ private const val DEFAULT_MIME = "application/octet-stream"
 private const val MAX_PAGE_WIDTH_PX = 1600
 private const val MAX_PAGE_HEIGHT_PX = 4096
 private const val PAGE_CACHE_BYTES = 32 * 1024 * 1024
-private const val MAX_LINE_CHARS = 600
 private const val MAX_ZOOM = 5f
 private const val DOUBLE_TAP_ZOOM = 2.5f

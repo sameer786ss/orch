@@ -3,6 +3,7 @@ package com.orch.app.ui.chat
 import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -63,6 +64,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
@@ -101,12 +105,23 @@ fun Composer(
     onCancelDictation: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val view = LocalView.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val state = rememberTextFieldState()
     val hasText by remember { derivedStateOf { state.text.isNotBlank() } }
     val hasContent = hasText || attachments.isNotEmpty()
     val sendEnabled = canSend && hasContent
     var micActive by remember { mutableStateOf(false) }
     var partialRange by remember { mutableStateOf<IntRange?>(null) }
+
+    fun dismissKeyboard() {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+        context.getSystemService(InputMethodManager::class.java)
+            ?.hideSoftInputFromWindow(view.windowToken, 0)
+    }
 
     fun applyDictationText(text: String, isFinal: Boolean) {
         val clean = text.trim()
@@ -271,8 +286,9 @@ fun Composer(
                                     onClick = {
                                         if (isStop) {
                                             onStop()
-                                        } else {
-                                            if (onSend(state.text.toString())) state.clearText()
+                                        } else if (onSend(state.text.toString())) {
+                                            state.clearText()
+                                            dismissKeyboard()
                                         }
                                     },
                                     enabled = isStop || sendEnabled,

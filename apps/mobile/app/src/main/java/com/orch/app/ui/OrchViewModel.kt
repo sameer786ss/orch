@@ -33,9 +33,9 @@ class OrchViewModel(
 ) : AndroidViewModel(application) {
     private val core = CoreBridge(authManager)
     private val preferences = OrchPreferences(application)
-    private val artifactLoader = ArtifactLoader(core, application.cacheDir)
-    private val uploadDir = File(application.cacheDir, "uploads")
     private val resolver = application.contentResolver
+    private val artifactLoader = ArtifactLoader(core, application.cacheDir, resolver)
+    private val uploadDir = File(application.cacheDir, "uploads")
 
     private val _workspace = MutableStateFlow(WorkspaceUi())
     val workspace: StateFlow<WorkspaceUi> = _workspace.asStateFlow()

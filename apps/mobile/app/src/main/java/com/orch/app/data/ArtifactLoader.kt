@@ -1,5 +1,7 @@
 package com.orch.app.data
 
+import android.content.ContentResolver
+import android.net.Uri
 import android.webkit.MimeTypeMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -29,11 +31,16 @@ sealed interface ArtifactState {
         val path: String,
         val mime: String,
         val sizeBytes: Long?,
-        val content: ArtifactContent
+        val content: ArtifactContent,
+        val sourceKey: String = path
     ) : ArtifactState
 }
 
-class ArtifactLoader(private val core: CoreBridge, cacheDir: File) {
+class ArtifactLoader(
+    private val core: CoreBridge,
+    cacheDir: File,
+    private val resolver: ContentResolver? = null
+) {
     private val root = File(cacheDir, "artifacts")
     private val blobRoot = File(cacheDir, "blobs")
     private val fsLock = Any()
@@ -120,6 +127,20 @@ class ArtifactLoader(private val core: CoreBridge, cacheDir: File) {
 
     suspend fun load(workspace: String, path: String): ArtifactState.Ready = withContext(Dispatchers.IO) {
         ensureRoot()
+        if (path.startsWith("blob://")) {
+            val rest = path.removePrefix("blob://")
+            val blobId = rest.substringBefore('/')
+            val name = Uri.decode(rest.substringAfter('/', "file")).ifBlank { "file" }
+            val file = loadBlobFile(blobId) ?: throw ApiError(404, "Unable to load $name.")
+            return@withContext readyFromFile(file, name, name, path)
+        }
+        if (path.startsWith("content://")) {
+            val rawUri = path.substringBefore("#name=")
+            val name = Uri.decode(path.substringAfter("#name=", "file")).ifBlank { "file" }
+            val file = copyContentUri(Uri.parse(rawUri), path, name)
+            return@withContext readyFromFile(file, name, name, path)
+        }
+
         val name = path.trimEnd('/').substringAfterLast('/').ifEmpty { "file" }
         val extension = name.substringAfterLast('.', "").lowercase()
         val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "application/octet-stream"
@@ -130,7 +151,8 @@ class ArtifactLoader(private val core: CoreBridge, cacheDir: File) {
                 path = path,
                 mime = mime,
                 sizeBytes = null,
-                content = ArtifactContent.DownloadOnly
+                content = ArtifactContent.DownloadOnly,
+                sourceKey = path
             )
             extension == "pdf" -> {
                 val file = fetch(workspace, path, name)
@@ -139,7 +161,8 @@ class ArtifactLoader(private val core: CoreBridge, cacheDir: File) {
                     path = path,
                     mime = "application/pdf",
                     sizeBytes = file.length(),
-                    content = ArtifactContent.Pdf(file)
+                    content = ArtifactContent.Pdf(file),
+                    sourceKey = path
                 )
             }
             extension in RASTER_IMAGES -> {
@@ -149,7 +172,8 @@ class ArtifactLoader(private val core: CoreBridge, cacheDir: File) {
                     path = path,
                     mime = mime,
                     sizeBytes = file.length(),
-                    content = ArtifactContent.Image(file)
+                    content = ArtifactContent.Image(file),
+                    sourceKey = path
                 )
             }
             else -> {
@@ -158,12 +182,24 @@ class ArtifactLoader(private val core: CoreBridge, cacheDir: File) {
                 } catch (failure: Throwable) {
                     val apiError = failure.toApiError()
                     if (apiError.status == 400 && apiError.message.contains("binary", ignoreCase = true)) {
+                        val file = runCatching { fetch(workspace, path, name) }.getOrNull()
+                        if (file != null && isPdfFile(file, extension, mime)) {
+                            return@withContext ArtifactState.Ready(
+                                name = name,
+                                path = path,
+                                mime = "application/pdf",
+                                sizeBytes = file.length(),
+                                content = ArtifactContent.Pdf(file),
+                                sourceKey = path
+                            )
+                        }
                         return@withContext ArtifactState.Ready(
                             name = name,
                             path = path,
                             mime = mime,
-                            sizeBytes = null,
-                            content = ArtifactContent.DownloadOnly
+                            sizeBytes = file?.length(),
+                            content = ArtifactContent.DownloadOnly,
+                            sourceKey = path
                         )
                     }
                     throw failure
@@ -179,15 +215,133 @@ class ArtifactLoader(private val core: CoreBridge, cacheDir: File) {
                         text = text.content,
                         truncated = text.truncated,
                         markdown = extension == "md" || extension == "markdown"
-                    )
+                    ),
+                    sourceKey = path
                 )
             }
         }
     }
 
+    private fun readyFromFile(file: File, name: String, displayPath: String, sourceKey: String): ArtifactState.Ready {
+        val extension = name.substringAfterLast('.', "").lowercase()
+        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "application/octet-stream"
+        return when {
+            isPdfFile(file, extension, mime) -> ArtifactState.Ready(
+                name = name,
+                path = displayPath,
+                mime = "application/pdf",
+                sizeBytes = file.length(),
+                content = ArtifactContent.Pdf(file),
+                sourceKey = sourceKey
+            )
+            extension in RASTER_IMAGES -> ArtifactState.Ready(
+                name = name,
+                path = displayPath,
+                mime = mime,
+                sizeBytes = file.length(),
+                content = ArtifactContent.Image(file),
+                sourceKey = sourceKey
+            )
+            extension in DOWNLOAD_ONLY -> ArtifactState.Ready(
+                name = name,
+                path = displayPath,
+                mime = mime,
+                sizeBytes = file.length(),
+                content = ArtifactContent.DownloadOnly,
+                sourceKey = sourceKey
+            )
+            else -> {
+                val maxBytes = MAX_TEXT_PREVIEW_BYTES
+                val totalLen = file.length()
+                val truncated = totalLen > maxBytes
+                val rawBytes = file.inputStream().use { input ->
+                    val limit = totalLen.coerceAtMost(maxBytes.toLong()).toInt()
+                    val buf = ByteArray(limit)
+                    var read = 0
+                    while (read < limit) {
+                        val n = input.read(buf, read, limit - read)
+                        if (n <= 0) break
+                        read += n
+                    }
+                    if (read == limit) buf else buf.copyOf(read)
+                }
+                if (looksBinary(rawBytes)) {
+                    ArtifactState.Ready(
+                        name = name,
+                        path = displayPath,
+                        mime = mime,
+                        sizeBytes = totalLen,
+                        content = ArtifactContent.DownloadOnly,
+                        sourceKey = sourceKey
+                    )
+                } else {
+                    ArtifactState.Ready(
+                        name = name,
+                        path = displayPath,
+                        mime = mime,
+                        sizeBytes = totalLen,
+                        content = ArtifactContent.Text(
+                            text = rawBytes.toString(Charsets.UTF_8),
+                            truncated = truncated,
+                            markdown = extension == "md" || extension == "markdown"
+                        ),
+                        sourceKey = sourceKey
+                    )
+                }
+            }
+        }
+    }
+
+    private fun copyContentUri(uri: Uri, key: String, name: String): File {
+        val cr = resolver ?: throw ApiError(-1, "Unable to read $name.")
+        val file = target("local", key, name)
+        if (file.isFile && file.length() > 0) return file
+        val partial = File(file.parentFile, file.name + ".part")
+        cr.openInputStream(uri)?.use { src ->
+            partial.outputStream().use { dst -> src.copyTo(dst) }
+        } ?: throw ApiError(-1, "Unable to read $name.")
+        file.delete()
+        check(partial.renameTo(file)) { "Unable to store ${file.name}." }
+        return file
+    }
+
+    private fun isPdfFile(file: File, extension: String, mime: String): Boolean {
+        if (extension == "pdf" || mime.equals("application/pdf", ignoreCase = true)) return true
+        if (!file.isFile || file.length() < 5L) return false
+        return runCatching {
+            file.inputStream().use { input ->
+                val header = ByteArray(5)
+                input.read(header) == 5 &&
+                    header[0] == '%'.code.toByte() &&
+                    header[1] == 'P'.code.toByte() &&
+                    header[2] == 'D'.code.toByte() &&
+                    header[3] == 'F'.code.toByte() &&
+                    header[4] == '-'.code.toByte()
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun looksBinary(bytes: ByteArray): Boolean {
+        val sample = bytes.size.coerceAtMost(8192)
+        for (i in 0 until sample) {
+            if (bytes[i] == 0.toByte()) return true
+        }
+        return false
+    }
+
     suspend fun download(workspace: String, path: String, name: String): File =
         withContext(Dispatchers.IO) {
-            target(workspace, path, name).takeIf { it.isFile && it.length() > 0 } ?: fetch(workspace, path, name)
+            when {
+                path.startsWith("blob://") -> {
+                    val blobId = path.removePrefix("blob://").substringBefore('/')
+                    loadBlobFile(blobId) ?: throw ApiError(404, "Unable to download $name.")
+                }
+                path.startsWith("content://") -> {
+                    val rawUri = path.substringBefore("#name=")
+                    copyContentUri(Uri.parse(rawUri), path, name)
+                }
+                else -> target(workspace, path, name).takeIf { it.isFile && it.length() > 0 } ?: fetch(workspace, path, name)
+            }
         }
 
     private fun target(workspace: String, path: String, name: String): File {
@@ -211,6 +365,7 @@ class ArtifactLoader(private val core: CoreBridge, cacheDir: File) {
     }
 
     private companion object {
+        const val MAX_TEXT_PREVIEW_BYTES = 512 * 1024
         val UNSAFE = Regex("[^A-Za-z0-9._-]")
         val RASTER_IMAGES = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp", "ico", "heic", "heif", "avif")
         val DOWNLOAD_ONLY = setOf(

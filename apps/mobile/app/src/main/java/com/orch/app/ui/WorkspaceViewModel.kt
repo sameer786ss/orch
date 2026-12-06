@@ -307,16 +307,23 @@ class WorkspaceViewModel(
 
     fun openFile(path: String) {
         val workspace = currentWorkspaceUri()
-        val name = path.trimEnd('/').substringAfterLast('/').ifEmpty { "file" }
+        val isBlob = path.startsWith("blob://")
+        val isContent = path.startsWith("content://")
+        val name = when {
+            isBlob -> Uri.decode(path.removePrefix("blob://").substringAfter('/', "file")).ifEmpty { "file" }
+            isContent -> Uri.decode(path.substringAfter("#name=", "file")).ifEmpty { "file" }
+            else -> path.trimEnd('/').substringAfterLast('/').ifEmpty { "file" }
+        }
+        val subtitle = if (isBlob || isContent) name else path
         artifactJob?.cancel()
-        _artifactUi.update { it.copy(state = ArtifactState.Loading(name, path)) }
+        _artifactUi.update { it.copy(state = ArtifactState.Loading(name, subtitle)) }
         artifactJob = scope.launch {
             val state = try {
                 artifactLoader.load(workspace, path)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Throwable) {
-                ArtifactState.Failed(name, path, failure.toApiError().message)
+                ArtifactState.Failed(name, subtitle, failure.toApiError().message)
             }
             _artifactUi.update { it.copy(state = state) }
         }
@@ -330,7 +337,7 @@ class WorkspaceViewModel(
     fun saveArtifact(destination: Uri) {
         val current = _artifactUi.value
         val (path, name) = when (val state = current.state) {
-            is ArtifactState.Ready -> state.path to state.name
+            is ArtifactState.Ready -> state.sourceKey to state.name
             is ArtifactState.Failed -> state.path to state.name
             else -> return
         }
