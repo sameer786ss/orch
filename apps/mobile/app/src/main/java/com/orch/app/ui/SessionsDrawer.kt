@@ -422,7 +422,7 @@ private fun ProjectHeader(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            val subtitle = project.repoUrl?.takeIf { it.isNotBlank() } ?: project.repoDir
+            val subtitle = project.repoUrl.ifBlank { project.repoDir }
             if (subtitle.isNotBlank()) {
                 Text(
                     text = subtitle,

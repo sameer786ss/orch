@@ -59,11 +59,9 @@ class OrchViewModel(
         reportError = ::report
     )
 
-    lateinit var workspaceController: WorkspaceViewModel
-        private set
+    val workspaceController: WorkspaceViewModel
 
-    lateinit var chatController: ChatStreamViewModel
-        private set
+    val chatController: ChatStreamViewModel
 
     init {
         workspaceController = WorkspaceViewModel(

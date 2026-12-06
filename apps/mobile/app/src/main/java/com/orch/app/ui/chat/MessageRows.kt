@@ -515,14 +515,13 @@ private fun ToolTarget(
 @Composable
 private fun FileTag(display: ToolDisplayInfo, filename: String, onOpenFile: (String) -> Unit, modifier: Modifier) {
     val path = display.fullPath
-    val canOpen = display.opensArtifact && path != null
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         modifier = modifier
             .clip(MaterialTheme.shapes.extraSmall)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .then(if (canOpen && path != null) Modifier.clickable { onOpenFile(path) } else Modifier)
+            .then(if (display.opensArtifact && path != null) Modifier.clickable { onOpenFile(path) } else Modifier)
             .padding(horizontal = 8.dp, vertical = 4.dp)
     ) {
         FileIcon(
