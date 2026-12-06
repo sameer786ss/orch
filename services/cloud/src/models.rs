@@ -45,7 +45,7 @@ impl ServerModelInfo {
     }
 }
 
-pub static SERVER_MODELS: [ServerModelInfo; 5] = [
+pub static SERVER_MODELS: [ServerModelInfo; 4] = [
     // ServerModelInfo {
     //     id: "deepseek-ai/deepseek-v4.1-flash-1017-maas",
     //     name: "DeepSeek V4.1 Flash",
@@ -88,18 +88,6 @@ pub static SERVER_MODELS: [ServerModelInfo; 5] = [
         provider: ModelProvider::Nvidia,
         context_window: 1_048_576,
         supports_images: false,
-        thinking_efforts: THINKING_EFFORTS,
-        rates: ModelRates {
-            input_per_mtok: 2.0,
-            output_per_mtok: 8.0,
-        },
-    },
-    ServerModelInfo {
-        id: "moonshotai/kimi-k3.1-pro",
-        name: "Kimi K3.1 Pro",
-        provider: ModelProvider::Nvidia,
-        context_window: 1_048_576,
-        supports_images: true,
         thinking_efforts: THINKING_EFFORTS,
         rates: ModelRates {
             input_per_mtok: 2.0,
