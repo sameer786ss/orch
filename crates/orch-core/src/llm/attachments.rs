@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use rig::completion::Message;
 use rig::conversation::{FILE_CLOSE, FILE_OPEN, UNATTACHED_CLOSE, UNATTACHED_OPEN};
-use rig::message::{ImageDetail, UserContent};
+use rig::message::{ImageDetail, MimeType, UserContent};
 use rig_tools::attach::attachments as collect_attach;
 use rig_tools::workspace::{Root, Stat, Workspace};
 
