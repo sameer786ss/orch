@@ -263,7 +263,7 @@ export function XlsxViewer({ path }: { path: string }) {
 
   const sheet = sheets?.[active];
   const rowHeight = Math.max(24, Math.round(28 * zoom.zoom));
-  const fontSize = Math.round(12 * zoom.zoom);
+  const fontSize = Math.round(13 * zoom.zoom);
   const maxCols = sheet?.maxCols ?? 0;
   const colSpan = maxCols + 1;
   const rowNumWidth = Math.max(44, Math.round((String(sheet?.rows.length ?? 1).length * 8 + 20) * zoom.zoom));
@@ -287,7 +287,7 @@ export function XlsxViewer({ path }: { path: string }) {
         path={path}
         meta={
           sheet
-            ? `${sheet.totalRows.toLocaleString()} row${sheet.totalRows === 1 ? "" : "s"}${maxCols > 0 ? ` · ${maxCols} col${maxCols === 1 ? "" : "s"}` : ""}`
+            ? `${sheet.totalRows.toLocaleString()} row${sheet.totalRows === 1 ? "" : "s"}${maxCols > 0 ? `, ${maxCols} col${maxCols === 1 ? "" : "s"}` : ""}`
             : undefined
         }
         zoom={sheets ? zoom : undefined}
@@ -375,7 +375,7 @@ export function XlsxViewer({ path }: { path: string }) {
           <TabsPrimitive.List className="sheet-tabs" aria-label="Sheets">
             {sheets.map((s, i) => (
               <TabsPrimitive.Trigger key={`${s.name}-${i}`} value={String(i)} asChild>
-                <Button size="sm" active={i === active}>
+                <Button size="xs" active={i === active}>
                   {s.name}
                 </Button>
               </TabsPrimitive.Trigger>

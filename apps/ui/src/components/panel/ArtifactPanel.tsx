@@ -161,13 +161,13 @@ export function ArtifactPanel({ visible }: { visible: boolean }) {
     <>
       <div className="bar">
         <Tabs />
-        <IconButton label="Search files" onClick={() => setFinderOpen(true)}>
+        <IconButton size="sm" label="Search files" onClick={() => setFinderOpen(true)}>
           <Codicon name="list-tree" />
         </IconButton>
-        <IconButton label={maximized ? "Restore" : "Maximize"} onClick={toggleMaximized}>
+        <IconButton size="sm" label={maximized ? "Restore" : "Maximize"} onClick={toggleMaximized}>
           {maximized ? <Codicon name="screen-normal" /> : <Codicon name="screen-full" />}
         </IconButton>
-        <IconButton label="Close panel" onClick={() => setPanelOpen(false)}>
+        <IconButton size="sm" label="Close panel" onClick={() => setPanelOpen(false)}>
           <Codicon name="close" />
         </IconButton>
       </div>

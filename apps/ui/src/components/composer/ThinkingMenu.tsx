@@ -17,7 +17,7 @@ export function ThinkingMenu() {
   return (
     <Menu>
       <MenuTrigger asChild>
-        <Button className="thinking-btn" aria-label="Thinking effort">
+        <Button size="sm" className="thinking-btn" aria-label="Thinking effort">
           <span>{titleCase(selected)}</span>
           <Codicon name="chevron-down" className="chevron" />
         </Button>

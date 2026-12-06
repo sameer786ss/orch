@@ -42,7 +42,7 @@ function ZoomControls({ zoom, zoomIn, zoomOut, reset, canZoomIn, canZoomOut }: Z
   return (
     <div className="toolbar-group" role="group" aria-label="Zoom">
       <ToolbarPrimitive.Button asChild>
-        <IconButton label="Zoom out" size="sm" disabled={!canZoomOut} onClick={zoomOut}>
+        <IconButton label="Zoom out" size="xs" disabled={!canZoomOut} onClick={zoomOut}>
           <Codicon name="remove" />
         </IconButton>
       </ToolbarPrimitive.Button>
@@ -50,7 +50,7 @@ function ZoomControls({ zoom, zoomIn, zoomOut, reset, canZoomIn, canZoomOut }: Z
         {Math.round(zoom * 100)}%
       </ToolbarPrimitive.Button>
       <ToolbarPrimitive.Button asChild>
-        <IconButton label="Zoom in" size="sm" disabled={!canZoomIn} onClick={zoomIn}>
+        <IconButton label="Zoom in" size="xs" disabled={!canZoomIn} onClick={zoomIn}>
           <Codicon name="add" />
         </IconButton>
       </ToolbarPrimitive.Button>
@@ -77,7 +77,7 @@ function PageControls({ page, total, onPrev, onNext, onGoto }: Pages) {
   return (
     <div className="toolbar-group" role="group" aria-label="Pages">
       <ToolbarPrimitive.Button asChild>
-        <IconButton label="Previous" size="sm" disabled={page <= 1} onClick={onPrev}>
+        <IconButton label="Previous" size="xs" disabled={page <= 1} onClick={onPrev}>
           <Codicon name="chevron-left" />
         </IconButton>
       </ToolbarPrimitive.Button>
@@ -108,7 +108,7 @@ function PageControls({ page, total, onPrev, onNext, onGoto }: Pages) {
         />
       )}
       <ToolbarPrimitive.Button asChild>
-        <IconButton label="Next" size="sm" disabled={page >= total} onClick={onNext}>
+        <IconButton label="Next" size="xs" disabled={page >= total} onClick={onNext}>
           <Codicon name="chevron-right" />
         </IconButton>
       </ToolbarPrimitive.Button>

@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useChatStore } from "../../lib/store";
 import { Button } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
@@ -7,6 +7,7 @@ import { Message } from "./Message";
 const NEAR_BOTTOM_PX = 100;
 
 export function MessageList() {
+  const currentSessionId = useChatStore((s) => s.currentSessionId);
   const messages = useChatStore((s) => s.messages);
   const optimisticUser = useChatStore((s) => s.optimisticUser);
   const activeTurn = useChatStore((s) => s.activeTurn);
@@ -16,24 +17,49 @@ export function MessageList() {
   const loadEarlier = useChatStore((s) => s.loadEarlierMessages);
 
   const ref = useRef<HTMLDivElement>(null);
+  const innerRef = useRef<HTMLDivElement>(null);
   const [showJump, setShowJump] = useState(false);
   const pinned = useRef(true);
+  const lastScrollTop = useRef(0);
+  const lastSessionId = useRef(currentSessionId);
   const lastCommittedCount = useRef(0);
   const prevHeight = useRef(0);
   const lastOptimisticId = useRef<string | null>(null);
 
-  const scrollToBottom = useCallback(() => {
-    if (ref.current) ref.current.scrollTop = ref.current.scrollHeight;
+  const pinToBottom = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    lastScrollTop.current = el.scrollTop;
     pinned.current = true;
-    setShowJump(false);
+    setShowJump((prev) => (prev ? false : prev));
   }, []);
 
   const onScroll = useCallback(() => {
     const el = ref.current;
     if (!el) return;
     const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
-    pinned.current = atBottom;
-    setShowJump((prev) => (prev === !atBottom ? prev : !atBottom));
+    if (atBottom) {
+      pinned.current = true;
+    } else if (el.scrollTop < lastScrollTop.current - 2) {
+      pinned.current = false;
+    }
+    lastScrollTop.current = el.scrollTop;
+    const nextJump = !pinned.current && !atBottom;
+    setShowJump((prev) => (prev === nextJump ? prev : nextJump));
+  }, []);
+
+  useEffect(() => {
+    const inner = innerRef.current;
+    if (!inner) return;
+    const observer = new ResizeObserver(() => {
+      const el = ref.current;
+      if (!el || prevHeight.current > 0 || !pinned.current) return;
+      el.scrollTop = el.scrollHeight;
+      lastScrollTop.current = el.scrollTop;
+    });
+    observer.observe(inner);
+    return () => observer.disconnect();
   }, []);
 
   const activeRev = activeTurn?.rev ?? -1;
@@ -41,14 +67,24 @@ export function MessageList() {
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
+    if (lastSessionId.current !== currentSessionId) {
+      lastSessionId.current = currentSessionId;
+      lastCommittedCount.current = 0;
+      prevHeight.current = 0;
+      lastOptimisticId.current = null;
+      pinned.current = true;
+    }
+
     const delta = messages.length - lastCommittedCount.current;
     lastCommittedCount.current = messages.length;
 
     if (delta > 0 && !pinned.current && prevHeight.current > 0) {
       el.scrollTop += el.scrollHeight - prevHeight.current;
+      lastScrollTop.current = el.scrollTop;
       prevHeight.current = 0;
       return;
     }
+    prevHeight.current = 0;
 
     const optId = optimisticUser?.id ?? null;
     const newOptimistic = optId !== null && optId !== lastOptimisticId.current;
@@ -59,19 +95,20 @@ export function MessageList() {
       (delta > 0 &&
         (messages[messages.length - 1]?.role === "user" || messages[messages.length - 2]?.role === "user"));
     if (userJustSent && streaming) {
-      el.scrollTop = el.scrollHeight;
-      pinned.current = true;
-      setShowJump(false);
+      pinToBottom();
       return;
     }
-    if (pinned.current) el.scrollTop = el.scrollHeight;
-    else if (streaming) setShowJump(true);
-  }, [messages, optimisticUser, activeRev, streaming]);
+    if (pinned.current) {
+      pinToBottom();
+    } else if (streaming) {
+      setShowJump(true);
+    }
+  }, [currentSessionId, messages, optimisticUser, activeRev, streaming, pinToBottom]);
 
   return (
     <div className="chat-body">
       <div className="chat-scroll" ref={ref} onScroll={onScroll}>
-        <div className="chat-inner">
+        <div className="chat-inner" ref={innerRef}>
           {hasMore && (
             <div className="chat-more">
               <Button
@@ -95,7 +132,7 @@ export function MessageList() {
         </div>
       </div>
       {showJump && (
-        <button type="button" className="chat-jump" aria-label="Scroll to latest message" onClick={scrollToBottom}>
+        <button type="button" className="chat-jump" aria-label="Scroll to latest message" onClick={pinToBottom}>
           <Codicon name="arrow-down" />
         </button>
       )}

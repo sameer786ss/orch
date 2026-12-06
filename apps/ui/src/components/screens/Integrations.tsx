@@ -38,7 +38,7 @@ function ConnectorCard({
               connector.toolCount > 0 ? `${connector.toolCount} tools` : "",
             ]
               .filter(Boolean)
-              .join(" · ")}
+              .join(", ")}
           </span>
         </span>
         {connector.connected && (
@@ -185,7 +185,7 @@ export function Integrations() {
         {error && (
           <div className="alert" role="alert">
             <span>{error}</span>
-            <IconButton label="Dismiss" size="sm" onClick={() => setError(null)}>
+            <IconButton label="Dismiss" size="xs" onClick={() => setError(null)}>
               <Codicon name="close" />
             </IconButton>
           </div>

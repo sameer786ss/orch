@@ -3,7 +3,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { highlightSourceTokens, type TokenSpan } from "../../lib/shiki";
 import { getBasename, getExt } from "../../lib/utils";
 
-const LINE_HEIGHT = 22;
+const LINE_HEIGHT = 20;
 const PAD = 12;
 
 const EXT_LANG: Record<string, string> = {

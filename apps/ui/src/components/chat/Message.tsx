@@ -81,7 +81,7 @@ const Divider = memo(function Divider({ item }: { item: CompactedItem }) {
   return (
     <Tooltip content={`${item.originalMessageCount} earlier messages were summarised to free up context`}>
       <div className="msg-divider" role="separator">
-        Context compacted · {time}
+        Context compacted at {time}
       </div>
     </Tooltip>
   );
@@ -231,7 +231,7 @@ function CopyAction({ text }: { text: string }) {
   const { copied, copy } = useCopy(text, 1500);
   return (
     <div className="msg-actions">
-      <IconButton label={copied ? "Copied" : "Copy response"} size="sm" onClick={copy}>
+      <IconButton label={copied ? "Copied" : "Copy response"} size="xs" onClick={copy}>
         {copied ? <Codicon name="check" /> : <Codicon name="copy" />}
       </IconButton>
     </div>

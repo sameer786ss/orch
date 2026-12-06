@@ -11,7 +11,7 @@ export function ModelMenu() {
   return (
     <Menu>
       <MenuTrigger asChild>
-        <Button className="model-btn" aria-label="Choose model">
+        <Button size="sm" className="model-btn" aria-label="Choose model">
           <span>{selected?.name ?? "Select model"}</span>
           <Codicon name="chevron-down" className="chevron" />
         </Button>

@@ -165,7 +165,6 @@ export const orchCodePlugin = {
     {
       code,
       language,
-      isIncomplete = false,
     }: { code: string; language: string; themes?: unknown; isIncomplete?: boolean },
     callback?: (result: TokensResult) => void,
   ): TokensResult | null {
@@ -186,7 +185,7 @@ export const orchCodePlugin = {
           lang: lang as never,
           themes: { light: THEME_NAME, dark: THEME_NAME },
         });
-        if (!isIncomplete) setCachedResult(cacheKey, res);
+        setCachedResult(cacheKey, res);
         callback?.(res);
       })
       .catch(() => {

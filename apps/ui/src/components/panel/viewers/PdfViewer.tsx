@@ -24,6 +24,7 @@ export function PdfViewer({ path, active }: { path: string; active: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const docRef = useRef<pdfjs.PDFDocumentProxy | null>(null);
   const renderRef = useRef<RenderTask | null>(null);
+  const renderGenRef = useRef(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState(1);
@@ -54,6 +55,7 @@ export function PdfViewer({ path, active }: { path: string; active: boolean }) {
   useEffect(() => {
     let cancelled = false;
     let task: pdfjs.PDFDocumentLoadingTask | null = null;
+    renderGenRef.current += 1;
     setLoading(true);
     setError(null);
     setPage(1);
@@ -77,13 +79,14 @@ export function PdfViewer({ path, active }: { path: string; active: boolean }) {
 
     return () => {
       cancelled = true;
-      const render = renderRef.current;
+      renderGenRef.current += 1;
+      const activeRender = renderRef.current;
       const doc = docRef.current;
-      if (render) quietly(() => render.cancel());
-      if (doc) quietly(() => doc.cleanup());
-      if (task) quietly(() => task?.destroy());
       renderRef.current = null;
       docRef.current = null;
+      if (activeRender) quietly(() => activeRender.cancel());
+      if (doc) quietly(() => doc.cleanup());
+      if (task) quietly(() => task?.destroy());
     };
   }, [path]);
 
@@ -91,15 +94,23 @@ export function PdfViewer({ path, active }: { path: string; active: boolean }) {
     const doc = docRef.current;
     const canvas = canvasRef.current;
     if (!doc || !canvas) return;
-    const previous = renderRef.current;
-    if (previous) quietly(() => previous.cancel());
+    const gen = ++renderGenRef.current;
+    while (renderRef.current) {
+      const previous = renderRef.current;
+      renderRef.current = null;
+      quietly(() => previous.cancel());
+      await previous.promise.catch(() => undefined);
+    }
+    if (gen !== renderGenRef.current || docRef.current !== doc) return;
     try {
       const pdfPage = await doc.getPage(pageNumber);
+      if (gen !== renderGenRef.current || docRef.current !== doc) return;
+      const measuredWidth = containerWidth > 0 ? containerWidth : Math.floor(viewRef.current?.clientWidth ?? 0);
       const ratio = window.devicePixelRatio || 1;
       const base = pdfPage.getViewport({ scale: 1 });
       const fitScale =
-        containerWidth > VIEW_PADDING && base.width > 0
-          ? Math.min(1, Math.max(0.25, (containerWidth - VIEW_PADDING) / base.width))
+        measuredWidth > VIEW_PADDING && base.width > 0
+          ? Math.min(1, Math.max(0.25, (measuredWidth - VIEW_PADDING) / base.width))
           : 1;
       const scale = fitScale * zoomScale;
       const viewport = pdfPage.getViewport({ scale: scale * ratio });
@@ -111,27 +122,33 @@ export function PdfViewer({ path, active }: { path: string; active: boolean }) {
       if (!ctx) return;
       const task = pdfPage.render({ canvasContext: ctx, canvas, viewport });
       renderRef.current = task;
-      await task.promise;
+      try {
+        await task.promise;
+      } finally {
+        if (renderRef.current === task) renderRef.current = null;
+      }
     } catch (e) {
-      if ((e as Error)?.name !== "RenderingCancelledException") setError(errorMessage(e));
+      if ((e as Error)?.name !== "RenderingCancelledException" && gen === renderGenRef.current) {
+        setError(errorMessage(e));
+      }
     }
   }, []);
-
-  useEffect(() => {
-    if (!loading && !error && pages > 0) void render(page, zoom.zoom, viewportWidth);
-  }, [loading, error, pages, page, zoom.zoom, viewportWidth, render]);
-
-  const prev = useCallback(() => setPage((p) => Math.max(1, p - 1)), []);
-  const next = useCallback(() => setPage((p) => (pages ? Math.min(pages, p + 1) : 1)), [pages]);
-  useArrowKeys(active, prev, next);
 
   const ready = !loading && !error;
 
   useEffect(() => {
-    if (!ready) return;
-    const view = viewRef.current;
-    if (view && view.clientWidth > 0) setViewportWidth(Math.floor(view.clientWidth));
-  }, [ready, active]);
+    if (!ready || pages <= 0) return;
+    const liveWidth = Math.floor(viewRef.current?.clientWidth ?? 0);
+    if (liveWidth > 0 && liveWidth !== viewportWidth) {
+      setViewportWidth(liveWidth);
+      return;
+    }
+    void render(page, zoom.zoom, liveWidth || viewportWidth);
+  }, [ready, pages, page, zoom.zoom, viewportWidth, active, render]);
+
+  const prev = useCallback(() => setPage((p) => Math.max(1, p - 1)), []);
+  const next = useCallback(() => setPage((p) => (pages ? Math.min(pages, p + 1) : 1)), [pages]);
+  useArrowKeys(active, prev, next);
 
   return (
     <>

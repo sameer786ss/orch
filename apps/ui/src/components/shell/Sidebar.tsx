@@ -65,7 +65,7 @@ const SessionRow = memo(function SessionRow({
       <span className="row-actions">
         <Menu>
           <MenuTrigger asChild>
-            <Button icon size="sm" aria-label="Conversation options">
+            <Button icon size="xs" aria-label="Conversation options">
               <Codicon name="ellipsis" />
             </Button>
           </MenuTrigger>
@@ -116,7 +116,7 @@ function ProjectRow({
       <span className="row-actions">
         <Menu>
           <MenuTrigger asChild>
-            <Button icon size="sm" aria-label={`${project.name} options`} disabled={busy}>
+            <Button icon size="xs" aria-label={`${project.name} options`} disabled={busy}>
               <Codicon name="ellipsis" />
             </Button>
           </MenuTrigger>
@@ -187,108 +187,110 @@ function ConversationsAndProjects() {
 
   return (
     <>
-      {error && (
-        <div className="alert" role="alert">
-          <span>{error}</span>
-          <IconButton label="Dismiss" size="sm" onClick={dismissError}>
-            <Codicon name="close" />
-          </IconButton>
-        </div>
-      )}
-
-      <div className="side-section">
-        <span>Conversations</span>
-      </div>
-      <nav className="side-list" aria-label="General conversations">
-        <div className="row" data-current={isGeneral || undefined}>
-          <button
-            type="button"
-            className="row-main"
-            title="General conversations (shared scratch workspace)"
-            disabled={locked && !isGeneral}
-            onClick={() => {
-              if (!isGeneral) void selectGeneral();
-              showChat();
-            }}
-          >
-            <Codicon name="comment" />
-            <span className="row-label">General</span>
-          </button>
-        </div>
-        {isGeneral && sessions.length === 0 && <p className="side-empty">No conversations yet</p>}
-        {isGeneral &&
-          sessions.map((session) => (
-            <SessionRow
-              key={session.id}
-              session={session}
-              active={view === "chat" && session.id === currentSessionId}
-              onRequestDelete={setPendingSession}
-            />
-          ))}
-        {isGeneral && sessionsNextCursor && (
-          <div className="chat-more">
-            <Button
-              variant="subtle"
-              size="sm"
-              disabled={loadingMoreSessions}
-              onClick={() => void loadMoreSessions()}
-            >
-              {loadingMoreSessions ? "Loading…" : "Load more"}
-            </Button>
+      <div className="side-scroll">
+        {error && (
+          <div className="alert" role="alert">
+            <span>{error}</span>
+            <IconButton label="Dismiss" size="xs" onClick={dismissError}>
+              <Codicon name="close" />
+            </IconButton>
           </div>
         )}
-      </nav>
 
-      <div className="side-section">
-        <span>Projects</span>
-        <IconButton
-          label="New project"
-          side="right"
-          size="sm"
-          disabled={locked}
-          onClick={() => openProjectDialog(true, IS_WEB ? "cloud" : "mode")}
-        >
-          <Codicon name="add" />
-        </IconButton>
-      </div>
-      <nav className="side-list" aria-label="Projects">
-        {all.length === 0 && <p className="side-empty">No projects yet</p>}
-        {all.map((project) => {
-          const isCurrent = project.id === current?.id;
-          return (
-            <div key={project.id}>
-              <ProjectRow
-                project={project}
-                current={isCurrent}
-                locked={locked}
-                onRequestRemove={setPendingProject}
+        <div className="side-section">
+          <span>Conversations</span>
+        </div>
+        <nav className="side-list" aria-label="General conversations">
+          <div className="row" data-current={isGeneral || undefined}>
+            <button
+              type="button"
+              className="row-main"
+              title="General conversations (shared scratch workspace)"
+              disabled={locked && !isGeneral}
+              onClick={() => {
+                if (!isGeneral) void selectGeneral();
+                showChat();
+              }}
+            >
+              <Codicon name="comment" />
+              <span className="row-label">General</span>
+            </button>
+          </div>
+          {isGeneral && sessions.length === 0 && <p className="side-empty">No conversations yet</p>}
+          {isGeneral &&
+            sessions.map((session) => (
+              <SessionRow
+                key={session.id}
+                session={session}
+                active={view === "chat" && session.id === currentSessionId}
+                onRequestDelete={setPendingSession}
               />
-              {isCurrent && sessions.length === 0 && <p className="side-empty">No conversations yet</p>}
-              {isCurrent &&
-                sessions.map((session) => (
-                  <SessionRow
-                    key={session.id}
-                    session={session}
-                    active={view === "chat" && session.id === currentSessionId}
-                    onRequestDelete={setPendingSession}
-                  />
-                ))}
-              {isCurrent && sessionsNextCursor && (
-                <div className="chat-more">
-                  <Button
-                    variant="subtle"
-                    size="sm"
-                    disabled={loadingMoreSessions}
-                    onClick={() => void loadMoreSessions()}
-                  >
-                    {loadingMoreSessions ? "Loading…" : "Load more"}
-                  </Button>
-                </div>
-              )}
+            ))}
+          {isGeneral && sessionsNextCursor && (
+            <div className="chat-more">
+              <Button
+                variant="subtle"
+                size="sm"
+                disabled={loadingMoreSessions}
+                onClick={() => void loadMoreSessions()}
+              >
+                {loadingMoreSessions ? "Loading…" : "Load more"}
+              </Button>
             </div>
-          );
-        })}
-      </nav>
+          )}
+        </nav>
+
+        <div className="side-section">
+          <span>Projects</span>
+          <IconButton
+            label="New project"
+            side="right"
+            size="xs"
+            disabled={locked}
+            onClick={() => openProjectDialog(true, IS_WEB ? "cloud" : "mode")}
+          >
+            <Codicon name="add" />
+          </IconButton>
+        </div>
+        <nav className="side-list" aria-label="Projects">
+          {all.length === 0 && <p className="side-empty">No projects yet</p>}
+          {all.map((project) => {
+            const isCurrent = project.id === current?.id;
+            return (
+              <div key={project.id}>
+                <ProjectRow
+                  project={project}
+                  current={isCurrent}
+                  locked={locked}
+                  onRequestRemove={setPendingProject}
+                />
+                {isCurrent && sessions.length === 0 && <p className="side-empty">No conversations yet</p>}
+                {isCurrent &&
+                  sessions.map((session) => (
+                    <SessionRow
+                      key={session.id}
+                      session={session}
+                      active={view === "chat" && session.id === currentSessionId}
+                      onRequestDelete={setPendingSession}
+                    />
+                  ))}
+                {isCurrent && sessionsNextCursor && (
+                  <div className="chat-more">
+                    <Button
+                      variant="subtle"
+                      size="sm"
+                      disabled={loadingMoreSessions}
+                      onClick={() => void loadMoreSessions()}
+                    >
+                      {loadingMoreSessions ? "Loading…" : "Load more"}
+                    </Button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </nav>
+      </div>
 
       <ConfirmDialog
         open={pendingSession !== null}
@@ -381,7 +383,6 @@ export function Sidebar() {
       <div className="side-body">
         <Button
           variant="subtle"
-          size="lg"
           block
           onClick={() => {
             newChat();

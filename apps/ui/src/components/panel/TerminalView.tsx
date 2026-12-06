@@ -8,26 +8,26 @@ import { useWorkspaceStore, workspaceMode } from "../../lib/workspaces";
 
 const THEME = {
   background: "#0a0a0a",
-  foreground: "#d4d4d4",
-  cursor: "#d4d4d4",
+  foreground: "#d4d4d8",
+  cursor: "#d4d4d8",
   cursorAccent: "#0a0a0a",
   selectionBackground: "rgba(74, 158, 255, 0.3)",
-  black: "#171717",
+  black: "#181818",
   red: "#f2736b",
   green: "#6fc48e",
   yellow: "#e6b45c",
   blue: "#4a9eff",
   magenta: "#c08adf",
   cyan: "#5ec8d8",
-  white: "#d4d4d4",
-  brightBlack: "#737373",
+  white: "#d4d4d8",
+  brightBlack: "#71717a",
   brightRed: "#ff8f86",
   brightGreen: "#8bd7a6",
   brightYellow: "#f0c878",
   brightBlue: "#79b8ff",
   brightMagenta: "#d2a8ff",
   brightCyan: "#8adbe6",
-  brightWhite: "#f5f5f5",
+  brightWhite: "#f4f4f5",
 };
 
 export function TerminalView({ id }: { id: string }) {
@@ -46,9 +46,9 @@ export function TerminalView({ id }: { id: string }) {
     let pendingResize: { cols: number; rows: number } | null = null;
 
     const term = new Terminal({
-      fontSize: 14,
+      fontSize: 13,
       fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--mono").trim(),
-      lineHeight: 1.35,
+      lineHeight: 1.38,
       cursorBlink: false,
       scrollback: 5000,
       theme: THEME,

@@ -154,7 +154,7 @@ export function Composer({ home }: { home: boolean }) {
   return (
     <div className="dock-inner">
       {home && (
-        <div className="composer-head">
+        <div className="home-head">
           <ProjectMenu />
         </div>
       )}
@@ -205,7 +205,7 @@ export function Composer({ home }: { home: boolean }) {
           <Menu>
             <Tooltip content="Add files or images">
               <MenuTrigger asChild>
-                <Button icon aria-label="Add attachment">
+                <Button icon size="sm" aria-label="Add attachment">
                   <Codicon name="add" />
                 </Button>
               </MenuTrigger>
@@ -231,6 +231,7 @@ export function Composer({ home }: { home: boolean }) {
           )}
 
           <IconButton
+            size="sm"
             label={dictation.recording ? "Stop dictation" : "Voice dictation"}
             side="top"
             className="composer-mic"
@@ -242,11 +243,12 @@ export function Composer({ home }: { home: boolean }) {
           </IconButton>
 
           {streaming ? (
-            <IconButton label="Stop generating" side="top" variant="primary" className="composer-send" onClick={cancel}>
+            <IconButton size="sm" label="Stop generating" side="top" variant="primary" className="composer-send" onClick={cancel}>
               <Codicon name="primitive-square" />
             </IconButton>
           ) : (
             <IconButton
+              size="sm"
               label="Send"
               tip="Send (Enter)"
               side="top"

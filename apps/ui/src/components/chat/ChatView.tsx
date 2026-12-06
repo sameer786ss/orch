@@ -17,7 +17,7 @@ export function ChatView() {
         {error && (
           <div className="alert" role="alert">
             <span>{error}</span>
-            <IconButton label="Dismiss" size="sm" onClick={dismissError}>
+            <IconButton label="Dismiss" size="xs" onClick={dismissError}>
               <Codicon name="close" />
             </IconButton>
           </div>

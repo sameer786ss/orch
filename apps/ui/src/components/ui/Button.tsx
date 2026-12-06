@@ -3,7 +3,7 @@ import { Slot } from "radix-ui";
 import { Tooltip, type TooltipSide } from "./Tooltip";
 
 type Variant = "ghost" | "subtle" | "primary" | "danger";
-type Size = "sm" | "md" | "lg" | "xl";
+type Size = "xs" | "sm" | "md" | "lg" | "xl";
 
 export interface ButtonProps extends ComponentProps<"button"> {
   variant?: Variant;

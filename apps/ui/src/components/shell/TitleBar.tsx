@@ -57,7 +57,7 @@ function SidebarToggle() {
   const sidebarOpen = useShell((s) => s.sidebarOpen);
   const toggleSidebar = useShell((s) => s.toggleSidebar);
   return (
-    <IconButton label={sidebarOpen ? "Hide sidebar" : "Show sidebar"} onClick={toggleSidebar}>
+    <IconButton size="sm" label={sidebarOpen ? "Hide sidebar" : "Show sidebar"} onClick={toggleSidebar}>
       <Codicon name={sidebarOpen ? "layout-sidebar-left" : "layout-sidebar-left-off"} />
     </IconButton>
   );
@@ -70,6 +70,7 @@ function PanelToggle() {
   if (view !== "chat") return null;
   return (
     <IconButton
+      size="sm"
       label={panelOpen ? "Hide panel" : "Show panel"}
       tip={panelOpen ? "Hide panel" : "Files and terminal"}
       onClick={() => setPanelOpen(!panelOpen)}

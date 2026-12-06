@@ -19,7 +19,7 @@ export const ContextRing = memo(function ContextRing({ contextWindow, usage }: C
   const cacheHit = inputTokens && cachedTokens !== undefined ? Math.round((cachedTokens / inputTokens) * 100) : null;
   const tip =
     `Context: ${formatTokens(contextTokens)} of ${formatWindow(max)} tokens (${pct}%)` +
-    (cacheHit !== null ? ` · Cache hit ${cacheHit}%` : "");
+    (cacheHit !== null ? `, ${cacheHit}% cached` : "");
 
   return (
     <Tooltip content={tip}>

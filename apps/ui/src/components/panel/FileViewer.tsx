@@ -181,16 +181,16 @@ export function FileViewer({ path }: { path: string }) {
             {isMarkdown && (
               <IconButton
                 label={mode === "preview" ? "View source" : "Preview"}
-                size="sm"
+                size="xs"
                 onClick={() => setMode((m) => (m === "preview" ? "code" : "preview"))}
               >
                 {mode === "preview" ? <Codicon name="code" /> : <Codicon name="eye" />}
               </IconButton>
             )}
-            <IconButton label="Reload" size="sm" disabled={loading} onClick={() => setReload((t) => t + 1)}>
+            <IconButton label="Reload" size="xs" disabled={loading} onClick={() => setReload((t) => t + 1)}>
               <Codicon name="refresh" />
             </IconButton>
-            <IconButton label={copied ? "Copied" : "Copy contents"} size="sm" disabled={!content} onClick={copy}>
+            <IconButton label={copied ? "Copied" : "Copy contents"} size="xs" disabled={!content} onClick={copy}>
               {copied ? <Codicon name="check" /> : <Codicon name="copy" />}
             </IconButton>
           </div>
