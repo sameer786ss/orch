@@ -3,7 +3,7 @@
   interpolate-size: allow-keywords;
 
   --bg: #0a0a0a;
-  --surface: #111111;
+  --surface: #0a0a0a;
   --raised: #181818;
   --overlay: #1f1f1f;
   --overlay-2: #272727;
@@ -93,8 +93,9 @@
   --r-xl: 12px;
   --r-full: 999px;
 
-  --chat-w: 680px;
+  --chat-w: 660px;
   --chat-pad: 16px;
+  --dock-pad: 12px;
   --page-w: 960px;
   --chat-tail: 104px;
   --traffic-w: 76px;
@@ -384,13 +385,13 @@ textarea { field-sizing: content; }
 
 .chat, .chat-body { position: relative; display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
 .chat-scroll { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; overflow-anchor: none; overscroll-behavior: contain; }
-.chat-inner { display: flex; flex-direction: column; gap: 20px; width: 100%; max-width: calc(var(--chat-w) + var(--chat-pad) * 2); margin: 0 auto; padding: var(--s4) var(--chat-pad) var(--chat-tail); }
+.chat-inner { display: flex; flex-direction: column; gap: 20px; width: 100%; max-width: var(--chat-w); margin: 0 auto; padding: var(--s4) var(--chat-pad) var(--chat-tail); }
 .chat-more { display: flex; justify-content: center; padding: 4px 0; }
 .chat-jump { position: absolute; z-index: 5; left: 50%; bottom: var(--s3); display: inline-flex; align-items: center; justify-content: center; width: var(--h-md); height: var(--h-md); margin-left: calc(var(--h-md) / -2); border-radius: 50%; background: var(--overlay); border: 1px solid var(--line-2); box-shadow: var(--shadow-pop); color: var(--fg-2); }
 .chat-jump:hover { color: var(--fg-hi); background: var(--overlay-2); }
 .chat[data-home] { justify-content: center; padding-bottom: 8vh; }
 .chat[data-home] .dock { padding-bottom: 0; }
-.dock { flex: none; padding: 0 var(--chat-pad) var(--s2); }
+.dock { flex: none; padding: 0 var(--dock-pad) var(--s2); }
 .dock > .alert { max-width: var(--chat-w); margin: 0 auto var(--s2); }
 .dock-inner { position: relative; display: flex; flex-direction: column; gap: var(--s2); width: 100%; max-width: var(--chat-w); margin: 0 auto; }
 .home-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); padding: 0 2px 4px; }
@@ -573,7 +574,7 @@ input.toolbar-value::-webkit-inner-spin-button, input.toolbar-value::-webkit-out
 .source-code { flex: 1; min-width: 0; padding-right: var(--s5); }
 .doc { flex: 1; min-width: 0; min-height: 0; overflow: auto; }
 .doc > .prose { max-width: var(--chat-w); margin: 0 auto; padding: var(--s5) var(--s5) 40px; }
-.media-view { display: flex; align-items: center; justify-content: center; flex: 1; min-width: 0; min-height: 0; padding: var(--s5); overflow: auto; background: repeating-conic-gradient(var(--surface) 0% 25%, var(--bg) 0% 50%) 50% / 16px 16px; }
+.media-view { display: flex; align-items: center; justify-content: center; flex: 1; min-width: 0; min-height: 0; padding: var(--s5); overflow: auto; background: repeating-conic-gradient(var(--raised) 0% 25%, var(--bg) 0% 50%) 50% / 16px 16px; }
 .media-view :is(img, video) { display: block; max-width: 100%; max-height: 100%; border-radius: var(--r-md); object-fit: contain; }
 .media-view[data-kind="audio"] { background: none; }
 .media-view audio { width: min(480px, 100%); }
@@ -733,6 +734,7 @@ button.card { align-items: flex-start; }
 @media (max-width: 640px) {
   :root {
     --chat-pad: 12px;
+    --dock-pad: 8px;
   }
   .mode-grid {
     grid-template-columns: 1fr;
