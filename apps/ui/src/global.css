@@ -93,8 +93,8 @@
   --r-xl: 12px;
   --r-full: 999px;
 
-  --chat-w: 740px;
-  --chat-pad: 10px;
+  --chat-w: 680px;
+  --chat-pad: 16px;
   --page-w: 960px;
   --chat-tail: 104px;
   --traffic-w: 76px;
@@ -732,7 +732,7 @@ button.card { align-items: flex-start; }
 
 @media (max-width: 640px) {
   :root {
-    --chat-pad: 8px;
+    --chat-pad: 12px;
   }
   .mode-grid {
     grid-template-columns: 1fr;
