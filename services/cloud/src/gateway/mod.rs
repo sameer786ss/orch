@@ -36,7 +36,10 @@ pub fn protected_routes() -> Router<ServerState> {
         .route("/mcp/endpoints", post(mcp::list_endpoints))
         .route("/tavily/mcp", any(tavily::mcp_proxy))
         .route("/transcribe/ticket", post(transcribe::issue_ticket))
-        .route("/utility/{*path}", post(utility::handle_proxy))
+        .route(
+            "/utility/{*path}",
+            post(utility::handle_proxy).layer(DefaultBodyLimit::max(config::LARGE_BODY_LIMIT_BYTES)),
+        )
         .route("/composio/catalog", get(composio::catalog))
         .route("/composio/accounts", get(composio::accounts))
         .route("/composio/accounts/{id}", delete(composio::disconnect))
