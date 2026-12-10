@@ -84,22 +84,23 @@ fun FilesPanelContent(
     onOpen: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var query by rememberSaveable { mutableStateOf("") }
+    var query by rememberSaveable(repoName) { mutableStateOf("") }
+    var loadedRepo by rememberSaveable { mutableStateOf(repoName) }
     val latestPath by rememberUpdatedState(files.currentPath)
     val latestOnBrowse by rememberUpdatedState(onBrowse)
-    LaunchedEffect(query) {
+    LaunchedEffect(repoName, query) {
+        val repoChanged = loadedRepo != repoName
+        if (repoChanged) {
+            loadedRepo = repoName
+        }
         if (query.isNotEmpty()) delay(250)
-        latestOnBrowse(latestPath, query)
+        latestOnBrowse(if (repoChanged) "" else latestPath, query)
     }
 
     val currentLocation = if (files.currentPath.isEmpty()) repoName else "$repoName/${files.currentPath}"
 
     Column(
-        modifier = if (docked) {
-            Modifier.fillMaxWidth()
-        } else {
-            Modifier.fillMaxWidth()
-        }
+        modifier = Modifier.fillMaxWidth()
     ) {
         OrchSheetHeader(
             title = "Files",
@@ -334,7 +335,7 @@ fun ModelSheet(
                     }
                 }
             }
-            if (selectedModel != null) {
+            if (selectedModel != null && selectedModel.thinkingEfforts.isNotEmpty()) {
                 HorizontalDivider(
                     color = MaterialTheme.colorScheme.outline,
                     modifier = Modifier.padding(vertical = OrchDimens.ItemGap)

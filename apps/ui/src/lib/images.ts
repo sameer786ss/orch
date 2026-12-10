@@ -4,17 +4,52 @@ import { native } from "./native";
 import { transportFetch, type OrchTarget } from "./transport";
 import { useWorkspaceStore, workspaceMode } from "./workspaces";
 
+const MAX_MEDIA_CACHE = 64;
 const mediaUrlCache = new Map<string, string>();
 
-async function fetchObjectUrl(target: OrchTarget, cacheKey: string, url: string): Promise<string | null> {
+function getCachedMediaUrl(cacheKey: string): string | null {
+  if (!cacheKey) return null;
   const existing = mediaUrlCache.get(cacheKey);
+  if (!existing) return null;
+  mediaUrlCache.delete(cacheKey);
+  mediaUrlCache.set(cacheKey, existing);
+  return existing;
+}
+
+function setCachedMediaUrl(cacheKey: string, objUrl: string): void {
+  if (mediaUrlCache.has(cacheKey)) {
+    const prev = mediaUrlCache.get(cacheKey);
+    if (prev && prev !== objUrl) URL.revokeObjectURL(prev);
+    mediaUrlCache.delete(cacheKey);
+  } else if (mediaUrlCache.size >= MAX_MEDIA_CACHE) {
+    const oldestKey = mediaUrlCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      const oldestUrl = mediaUrlCache.get(oldestKey);
+      mediaUrlCache.delete(oldestKey);
+      if (oldestUrl) URL.revokeObjectURL(oldestUrl);
+    }
+  }
+  mediaUrlCache.set(cacheKey, objUrl);
+}
+
+export function clearMediaUrlCache(): void {
+  for (const objUrl of mediaUrlCache.values()) {
+    URL.revokeObjectURL(objUrl);
+  }
+  mediaUrlCache.clear();
+}
+
+async function fetchObjectUrl(target: OrchTarget, cacheKey: string, url: string): Promise<string | null> {
+  const existing = getCachedMediaUrl(cacheKey);
   if (existing) return existing;
   try {
     const resp = await transportFetch(target, url);
     if (!resp.ok) return null;
     const blob = await resp.blob();
+    const afterAwait = getCachedMediaUrl(cacheKey);
+    if (afterAwait) return afterAwait;
     const objUrl = URL.createObjectURL(blob);
-    mediaUrlCache.set(cacheKey, objUrl);
+    setCachedMediaUrl(cacheKey, objUrl);
     return objUrl;
   } catch {
     return null;
@@ -25,14 +60,14 @@ export function useBlobImageUrl(blobId: string | null | undefined): string | nul
   const current = useWorkspaceStore((s) => s.current);
   const target = workspaceMode(current);
   const cacheKey = blobId ? `blob:${target}:${blobId}` : "";
-  const [url, setUrl] = useState<string | null>(() => (cacheKey ? mediaUrlCache.get(cacheKey) ?? null : null));
+  const [url, setUrl] = useState<string | null>(() => getCachedMediaUrl(cacheKey));
 
   useEffect(() => {
     if (!blobId) {
       setUrl(null);
       return;
     }
-    const existing = mediaUrlCache.get(cacheKey);
+    const existing = getCachedMediaUrl(cacheKey);
     if (existing) {
       setUrl(existing);
       return;
@@ -57,7 +92,7 @@ export function useWorkspaceImageUrl(path: string | null | undefined, version = 
   const localDirect =
     isLocal && path ? `${native.localFileUrl(path.startsWith("/") ? path : `${wsPath.replace(/[\\/]+$/, "")}/${path.replace(/^\/+/, "")}`)}?v=${version}` : null;
   const cacheKey = path ? `ws:${wsPath}:${path}:${version}` : "";
-  const [url, setUrl] = useState<string | null>(() => localDirect ?? (cacheKey ? mediaUrlCache.get(cacheKey) ?? null : null));
+  const [url, setUrl] = useState<string | null>(() => localDirect ?? getCachedMediaUrl(cacheKey));
 
   useEffect(() => {
     if (!path) {
@@ -68,7 +103,7 @@ export function useWorkspaceImageUrl(path: string | null | undefined, version = 
       setUrl(localDirect);
       return;
     }
-    const existing = mediaUrlCache.get(cacheKey);
+    const existing = getCachedMediaUrl(cacheKey);
     if (existing) {
       setUrl(existing);
       return;

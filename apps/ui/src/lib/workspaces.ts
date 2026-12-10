@@ -3,6 +3,7 @@ import { immer } from "zustand/middleware/immer";
 import type { CloudProjectDto } from "@orch/api-client";
 import { IS_WEB } from "./env";
 import { native } from "./native";
+import { addSentryBreadcrumb, syncSentryScopeContext } from "./sentry";
 import { apiFor, cloudApi, errorMessage, localApi, type OrchTarget } from "./transport";
 
 export const LOCAL_SCRATCH = "local://scratch";
@@ -119,6 +120,15 @@ export const useWorkspaceStore = create(
           s.busy = false;
           s.error = null;
         });
+        syncSentryScopeContext({
+          workspace: scratchPath,
+          workspaceId: null,
+          target: workspaceMode(null),
+        });
+        addSentryBreadcrumb("workspace.switch", "Switched to scratch workspace", {
+          workspace: scratchPath,
+          target: workspaceMode(null),
+        });
         return;
       }
       if (target.kind === "local" && !IS_WEB) {
@@ -130,6 +140,16 @@ export const useWorkspaceStore = create(
         s.current = target;
         s.busy = false;
         s.error = null;
+      });
+      syncSentryScopeContext({
+        workspace: target.path,
+        workspaceId: target.id,
+        target: workspaceMode(target),
+      });
+      addSentryBreadcrumb("workspace.switch", "Activated project workspace", {
+        workspace: target.path,
+        project_id: target.id,
+        target: workspaceMode(target),
       });
       triggerWarm(target);
     };
@@ -188,22 +208,34 @@ export const useWorkspaceStore = create(
         try {
           const scratchPath = get().scratchPath;
           const prevCurrent = get().current;
+          const prevProjects = get().projects;
           const [localDtos, cloudDtos] = await Promise.all([
             !IS_WEB ? fetchProjectsFor("local").catch(() => [] as CloudProjectDto[]) : Promise.resolve([] as CloudProjectDto[]),
             fetchProjectsFor("cloud").catch(() => [] as CloudProjectDto[]),
           ]);
           const list: WorkspaceRef[] = [];
           for (const p of localDtos) {
-            if (p.workspace !== scratchPath) list.push(projectToWorkspace(p));
+            if (p.workspace !== scratchPath) {
+              const ws = projectToWorkspace(p);
+              const existing = prevProjects.find((x) => x.id === ws.id);
+              list.push(existing && existing.kind === "local" ? { ...ws, path: existing.path } : ws);
+            }
           }
           for (const p of cloudDtos) {
             if (!list.some((x) => x.id === p.id)) list.push(projectToWorkspace(p));
           }
-          const nextCurrent = prevCurrent ? (list.find((p) => p.id === prevCurrent.id) ?? null) : null;
+          const matched = prevCurrent ? (list.find((p) => p.id === prevCurrent.id) ?? null) : null;
+          const nextCurrent =
+            matched && prevCurrent && matched.kind === "local"
+              ? { ...matched, path: prevCurrent.path }
+              : matched;
           set((s) => {
             s.projects = list;
             s.current = nextCurrent;
           });
+          if (prevCurrent && !nextCurrent) {
+            await activateProject(null, scratchPath);
+          }
         } catch {
         }
       },

@@ -24,20 +24,16 @@ val InterFontFamily = FontFamily(
     interFont(FontWeight.Bold)
 )
 
-val CodiconFontFamily = FontFamily(
-    Font(R.font.codicon, FontWeight.Normal)
-)
-
 val OrchMonoBody = TextStyle(
-    fontFamily = InterFontFamily,
+    fontFamily = FontFamily.Monospace,
     fontWeight = FontWeight.Normal,
     fontSize = 13.sp,
     lineHeight = 20.sp
 )
 
 val OrchMonoLabel = TextStyle(
-    fontFamily = InterFontFamily,
-    fontWeight = FontWeight.Normal,
+    fontFamily = FontFamily.Monospace,
+    fontWeight = FontWeight.Medium,
     fontSize = 12.sp,
     lineHeight = 16.sp
 )

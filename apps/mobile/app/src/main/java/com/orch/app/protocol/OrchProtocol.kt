@@ -494,14 +494,6 @@ sealed class SessionPatch {
         val turn: ActiveTurnView
     ) : SessionPatch()
 
-    data class ActiveTextAppended(
-        val runId: String,
-        val rev: ULong,
-        val itemId: String,
-        val isReasoning: Boolean,
-        val delta: String
-    ) : SessionPatch()
-
     data class TurnCommitted(
         val runId: String?,
         val messages: List<ChatMessageView>,

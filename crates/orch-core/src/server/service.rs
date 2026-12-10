@@ -18,6 +18,7 @@ use crate::wire::models::{
     CloudDirListing, CloudFileContent, CloudFileListResponse, CloudProjectDto,
     CreateProjectRequest, StartTurnRequest, StartTurnResponse,
 };
+use rig::conversation::Conversation;
 use rig_tools::workspace::Workspace;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -35,6 +36,7 @@ pub struct WorkspaceHandle {
 
 pub struct PreparedTurn {
     pub initial_seq: i64,
+    pub conversation: Conversation,
     pub existing_title: Option<String>,
     pub workspace_key: String,
     pub workspace_display: Option<String>,
@@ -78,9 +80,6 @@ pub trait OrchEnvironment: Send + Sync + 'static {
         req: &StartTurnRequest,
         model: &ModelInfo,
     ) -> AppResult<PreparedTurn>;
-    async fn request_cancel(&self, _user: &OrchUser, _session_id: &str) -> AppResult<()> {
-        Ok(())
-    }
 
     async fn upload_blob(
         &self,
@@ -247,6 +246,11 @@ impl<E: OrchEnvironment> OrchBackend for OrchService<E> {
             .await
     }
 
+    #[tracing::instrument(
+        name = "orch.stream_session",
+        skip(self, user),
+        fields(user_id = %user.id, session_id = %session_id, after_seq = after_seq)
+    )]
     async fn stream_session(
         &self,
         user: &OrchUser,
@@ -281,6 +285,17 @@ impl<E: OrchEnvironment> OrchBackend for OrchService<E> {
         Ok(())
     }
 
+    #[tracing::instrument(
+        name = "orch.start_turn",
+        skip(self, user, req),
+        fields(
+            user_id = %user.id,
+            session_id = %session_id,
+            workspace = %req.workspace,
+            model = %req.model,
+            thinking_effort = %req.thinking_effort
+        )
+    )]
     async fn start_turn(
         &self,
         user: &OrchUser,
@@ -313,6 +328,7 @@ impl<E: OrchEnvironment> OrchBackend for OrchService<E> {
                 user_id: user.id.clone(),
                 session_id: session_id.to_string(),
                 initial_seq: prepared.initial_seq,
+                conversation: prepared.conversation,
                 existing_title: prepared.existing_title,
                 prompt: req.prompt.clone(),
                 effective_prompt: req.prompt,
@@ -336,7 +352,7 @@ impl<E: OrchEnvironment> OrchBackend for OrchService<E> {
         }
         self.env.verify_session_owner(user, session_id).await?;
         self.supervisor.cancel(&user.id, session_id);
-        self.env.request_cancel(user, session_id).await
+        Ok(())
     }
 
     async fn upload_blob(
@@ -357,6 +373,11 @@ impl<E: OrchEnvironment> OrchBackend for OrchService<E> {
         self.env.download_blob(user, blob_id).await
     }
 
+    #[tracing::instrument(
+        name = "orch.list_files",
+        skip(self, user),
+        fields(user_id = %user.id, workspace = %workspace, query = ?query, limit = limit)
+    )]
     async fn list_files(
         &self,
         user: &OrchUser,
@@ -391,12 +412,22 @@ impl<E: OrchEnvironment> OrchBackend for OrchService<E> {
         self.env.list_tree(user, workspace, subpath).await
     }
 
+    #[tracing::instrument(
+        name = "orch.read_text",
+        skip(self, user),
+        fields(user_id = %user.id, workspace = %workspace, path = %path)
+    )]
     async fn read_text(&self, user: &OrchUser, workspace: &str, path: &str) -> AppResult<CloudFileContent> {
         let handle = self.env.open_workspace(user, workspace).await?;
         let _keep = handle.keep_alive;
         read_text_preview(handle.workspace, handle.root, path).await
     }
 
+    #[tracing::instrument(
+        name = "orch.read_binary",
+        skip(self, user),
+        fields(user_id = %user.id, workspace = %workspace, path = %path)
+    )]
     async fn read_binary(&self, user: &OrchUser, workspace: &str, path: &str) -> AppResult<BinaryStream> {
         let handle = self.env.open_workspace(user, workspace).await?;
         let _keep = handle.keep_alive;
@@ -420,6 +451,11 @@ impl<E: OrchEnvironment> OrchBackend for OrchService<E> {
         Err(AppError::Unauthorized)
     }
 
+    #[tracing::instrument(
+        name = "orch.open_terminal",
+        skip(self, user),
+        fields(user_id = %user.id, workspace = %workspace, cols = cols, rows = rows)
+    )]
     async fn open_terminal(
         &self,
         user: &OrchUser,

@@ -76,6 +76,20 @@ function FinderBody({ onDone }: { onDone: () => void }) {
       ? (search.error ?? (items.length ? null : "No files found"))
       : (tree.error ?? (items.length ? null : "This workspace is empty"));
 
+  useEffect(() => {
+    if (items.length === 0) {
+      if (value !== "") setValue("");
+      return;
+    }
+    if (!items.some((item) => item.path === value)) {
+      const preferred =
+        !search.active && activePath && items.some((item) => item.path === activePath)
+          ? activePath
+          : items[0].path;
+      setValue(preferred);
+    }
+  }, [items, value, search.active, activePath]);
+
   const activate = (item: FinderItem) => {
     if (item.isDir) {
       if (tree.expanded.has(item.path)) tree.collapse(item.path);

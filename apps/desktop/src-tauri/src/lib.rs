@@ -214,8 +214,6 @@ pub fn run() {
             app_state.set_app_handle(app.handle().clone());
             app.manage(app_state);
 
-            AppState::spawn_background_loops(app.handle().clone());
-
             #[cfg(desktop)]
             {
                 use tauri_plugin_deep_link::DeepLinkExt;

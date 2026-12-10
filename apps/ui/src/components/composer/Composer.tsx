@@ -3,6 +3,7 @@ import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Placeholder from "@tiptap/extension-placeholder";
 import { getBasename } from "../../lib/utils";
+import { revokeAttachmentPreviews } from "../../lib/native";
 import { useChatStore } from "../../lib/store";
 import { useWorkspaceStore } from "../../lib/workspaces";
 import { Attachment } from "../common/Attachment";
@@ -139,10 +140,12 @@ export function Composer({ home }: { home: boolean }) {
     const pending = attachments;
     const saved = editor.getJSON();
     editor.commands.clearContent();
-    clearAttachments();
+    clearAttachments(false);
     setNotice(null);
     suggestions.close();
-    if (!(await send(text, pending))) {
+    if (await send(text, pending)) {
+      revokeAttachmentPreviews(pending);
+    } else {
       editor.commands.setContent(saved);
       setAttachments(pending);
     }

@@ -16,7 +16,7 @@ use orch_core::server::{OrchBackend, OrchUser, TerminalSession};
 use orch_local::{LocalEnv, LocalOrchBackend};
 use parking_lot::Mutex;
 use secrecy::{ExposeSecret, SecretString};
-use tauri::{Emitter, Manager};
+use tauri::Emitter;
 use tokio_util::sync::CancellationToken;
 
 use crate::auth;
@@ -293,35 +293,6 @@ impl AppState {
             self.set_authenticated_user(&cached.id);
         }
         Ok(())
-    }
-
-    pub fn spawn_background_loops(app: tauri::AppHandle) {
-        tauri::async_runtime::spawn(async move {
-            let interval = Duration::from_secs(config::TOKEN_REFRESH_CHECK_INTERVAL_SECS);
-            loop {
-                tokio::time::sleep(interval).await;
-                let state = app.state::<AppState>();
-                if state.current_user_id().is_none() {
-                    continue;
-                }
-                if let Err(e) = state.ensure_fresh_token().await {
-                    if e.is_fatal_auth() {
-                        sentry::capture_error(&e);
-                        state.sign_out().await;
-                        let _ = app.emit(
-                            "auth-changed",
-                            serde_json::json!({
-                                "user": null,
-                                "error": "Your session expired. Sign in again to continue."
-                            }),
-                        );
-                    } else {
-                        tracing::warn!(error = %e, "token refresh failed and will be retried");
-                        sentry::capture_error(&e);
-                    }
-                }
-            }
-        });
     }
 
     pub fn shutdown(&self) {

@@ -108,11 +108,12 @@ export function PdfViewer({ path, active }: { path: string; active: boolean }) {
       const measuredWidth = containerWidth > 0 ? containerWidth : Math.floor(viewRef.current?.clientWidth ?? 0);
       const ratio = window.devicePixelRatio || 1;
       const base = pdfPage.getViewport({ scale: 1 });
-      const fitScale =
+      const maxFitScale =
         measuredWidth > VIEW_PADDING && base.width > 0
-          ? Math.min(1, Math.max(0.25, (measuredWidth - VIEW_PADDING) / base.width))
+          ? Math.max(0.1, (measuredWidth - VIEW_PADDING) / base.width)
           : 1;
-      const scale = fitScale * zoomScale;
+      const fitScale = Math.min(1, maxFitScale);
+      const scale = Math.min(maxFitScale, fitScale * zoomScale);
       const viewport = pdfPage.getViewport({ scale: scale * ratio });
       canvas.width = Math.floor(viewport.width);
       canvas.height = Math.floor(viewport.height);

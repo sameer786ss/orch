@@ -280,6 +280,7 @@ export function XlsxViewer({ path }: { path: string }) {
   const items = virtualizer.getVirtualItems();
   const top = items[0]?.start ?? 0;
   const bottom = items.length ? Math.max(0, virtualizer.getTotalSize() - items[items.length - 1].end) : 0;
+  const totalColWidth = sheet ? sheet.colWidths.reduce((sum, w) => sum + w, 0) || 1 : 1;
 
   return (
     <>
@@ -305,7 +306,7 @@ export function XlsxViewer({ path }: { path: string }) {
               <colgroup>
                 <col style={{ width: rowNumWidth }} />
                 {sheet.colWidths.map((w, i) => (
-                  <col key={i} style={{ width: Math.round(w * zoom.zoom) }} />
+                  <col key={i} style={{ width: `${((w / totalColWidth) * 100).toFixed(3)}%` }} />
                 ))}
               </colgroup>
               <thead>
@@ -328,7 +329,13 @@ export function XlsxViewer({ path }: { path: string }) {
                   const row = sheet.rows[item.index];
                   const isHeader = item.index === 0 && sheet.highlightFirstRow;
                   return (
-                    <tr key={item.key} style={{ height: rowHeight }} data-header={isHeader ? "true" : undefined}>
+                    <tr
+                      key={item.key}
+                      ref={virtualizer.measureElement}
+                      data-index={item.index}
+                      style={{ minHeight: rowHeight }}
+                      data-header={isHeader ? "true" : undefined}
+                    >
                       <td className="sheet-rn">{item.index + 1}</td>
                       {sheet.colWidths.map((_, colIdx) => {
                         const cell = row[colIdx];
@@ -367,7 +374,6 @@ export function XlsxViewer({ path }: { path: string }) {
             setActive(Number(v));
             if (scrollRef.current) {
               scrollRef.current.scrollTop = 0;
-              scrollRef.current.scrollLeft = 0;
             }
           }}
           asChild

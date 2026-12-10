@@ -414,6 +414,11 @@ pub enum OpenAiOutput {
     Sse(mpsc::Receiver<SseFrame>),
 }
 
+#[tracing::instrument(
+    name = "llm.dispatch_chat",
+    skip(state, query, body),
+    fields(user_id = %user_id, path = %path, model = tracing::field::Empty, provider = tracing::field::Empty, streaming = tracing::field::Empty)
+)]
 pub async fn dispatch_chat(
     state: &ServerState,
     user_id: &str,
@@ -443,6 +448,16 @@ pub async fn dispatch_chat(
         .and_then(Value::as_bool)
         .unwrap_or(false);
 
+    let span = tracing::Span::current();
+    span.record("model", model.id);
+    span.record("provider", tracing::field::debug(&model.provider));
+    span.record("streaming", streaming);
+
+    sentry::configure_scope(|scope| {
+        scope.set_tag("llm.model", model.id);
+        scope.set_tag("llm.streaming", streaming.to_string());
+    });
+
     state.require_budget(user_id).await?;
 
     let params: Vec<(String, String)> = query.into_iter().collect();
@@ -467,20 +482,38 @@ pub async fn dispatch_chat(
             let cost = cost_usd(&usage, model.rates);
             let bg_state = state.clone();
             let bg_user = user_id.to_string();
-            tokio::spawn(async move {
-                bg_state.record_cost(&bg_user, cost).await;
-            });
+            let hub = std::sync::Arc::new(sentry::Hub::new_from_top(sentry::Hub::current()));
+            tokio::spawn(
+                sentry::SentryFutureExt::bind_hub(
+                    async move {
+                        bg_state.record_cost(&bg_user, cost).await;
+                    },
+                    hub,
+                ),
+            );
         }
         return Ok(OpenAiOutput::Json(reply));
     }
 
     let (tx, rx) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
-    tokio::spawn(relay_stream(
-        state.clone(),
-        user_id.to_string(),
-        model,
-        response,
-        tx,
+    let hub = std::sync::Arc::new(sentry::Hub::new_from_top(sentry::Hub::current()));
+    let stream_span = tracing::info_span!(
+        "llm.stream_relay",
+        user_id = %user_id,
+        model = %model.id
+    );
+    tokio::spawn(sentry::SentryFutureExt::bind_hub(
+        tracing::Instrument::instrument(
+            relay_stream(
+                state.clone(),
+                user_id.to_string(),
+                model,
+                response,
+                tx,
+            ),
+            stream_span,
+        ),
+        hub,
     ));
     Ok(OpenAiOutput::Sse(rx))
 }

@@ -105,28 +105,34 @@ impl GatewayLlmProvider {
             .get(format!("{}/models", self.gateway_url))
             .timeout(Duration::from_secs(10))
             .send()
-            .await;
+            .await
+            .map_err(|e| {
+                AppError::bad_gateway(format!(
+                    "Failed to fetch model catalog from gateway: {e}"
+                ))
+            })?;
 
-        if let Ok(resp) = resp
-            && resp.status().is_success()
-            && let Ok(models) = resp.json::<Vec<ModelInfo>>().await
-        {
-            let found = models.iter().find(|m| m.id == model_id).cloned();
-            *self.models_cache.write().await = Some((Instant::now(), models));
-            return found.ok_or_else(|| {
-                AppError::bad_request(format!("Unsupported model: {model_id}"))
+        let status = resp.status();
+        if !status.is_success() {
+            let body = resp.text().await.unwrap_or_default();
+            return Err(AppError::Gateway {
+                status: status.as_u16(),
+                body: if body.is_empty() {
+                    format!("Gateway /models request failed with status {status}")
+                } else {
+                    body
+                },
             });
         }
 
-        if let Some((_, models)) = self.models_cache.read().await.as_ref()
-            && let Some(model) = models.iter().find(|m| m.id == model_id)
-        {
-            return Ok(model.clone());
-        }
-
-        Err(AppError::bad_gateway(format!(
-            "Failed to fetch model catalog from gateway for '{model_id}'"
-        )))
+        let models = resp.json::<Vec<ModelInfo>>().await.map_err(|e| {
+            AppError::bad_gateway(format!(
+                "Invalid model catalog response from gateway: {e}"
+            ))
+        })?;
+        let found = models.iter().find(|m| m.id == model_id).cloned();
+        *self.models_cache.write().await = Some((Instant::now(), models));
+        found.ok_or_else(|| AppError::bad_request(format!("Unsupported model: {model_id}")))
     }
 }
 

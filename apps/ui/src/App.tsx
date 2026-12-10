@@ -4,6 +4,7 @@ import { useAuthStore } from "./lib/auth";
 import { IS_WEB } from "./lib/env";
 import { useCloudEvents } from "./lib/events";
 import { native } from "./lib/native";
+import { Sentry } from "./lib/sentry";
 import { useChatStore } from "./lib/store";
 import { useUpdaterStore } from "./lib/updater";
 import { useWorkspaceStore } from "./lib/workspaces";
@@ -106,7 +107,14 @@ function Root() {
 
 export default function App() {
   return (
-    <ErrorBoundary FallbackComponent={Fatal}>
+    <ErrorBoundary
+      FallbackComponent={Fatal}
+      onError={(error, info) => {
+        Sentry.captureException(error, {
+          extra: { componentStack: info.componentStack },
+        });
+      }}
+    >
       <TooltipProvider delayDuration={400} skipDelayDuration={150} disableHoverableContent>
         <Root />
       </TooltipProvider>

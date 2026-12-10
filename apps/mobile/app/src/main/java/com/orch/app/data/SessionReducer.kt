@@ -23,8 +23,8 @@ class SessionReducer {
     private var hasMore: Boolean = false
     private var usage: TurnUsage? = null
 
-    fun reset(): SessionPatch = synchronized(lock) {
-        sessionId = ""
+    fun reset(newSessionId: String = ""): SessionPatch = synchronized(lock) {
+        sessionId = newSessionId
         committedMessages.clear()
         optimisticUser = null
         live = null
@@ -50,7 +50,8 @@ class SessionReducer {
         resetPatchLocked()
     }
 
-    fun prependPage(page: SessionRecordPage): SessionPatch = synchronized(lock) {
+    fun prependPage(id: String, page: SessionRecordPage): SessionPatch? = synchronized(lock) {
+        if (sessionId != id) return@synchronized null
         val existingIds = committedMessages.asSequence().map { it.id }.toHashSet()
         val older = page.messages.filter { it.id !in existingIds }
         if (older.isNotEmpty()) {
@@ -69,10 +70,12 @@ class SessionReducer {
     }
 
     fun beginOptimisticTurn(
+        targetSessionId: String,
         runId: String,
         text: String,
         attachments: List<AttachmentView>
     ): List<SessionPatch> = synchronized(lock) {
+        sessionId = targetSessionId
         val trimmed = text.trim()
         val opt = if (trimmed.isNotEmpty() || attachments.isNotEmpty()) {
             ChatMessageView(
@@ -112,7 +115,8 @@ class SessionReducer {
         )
     }
 
-    fun bindAcceptedTurn(runId: String, baseSeq: Long): SessionPatch? = synchronized(lock) {
+    fun bindAcceptedTurn(targetSessionId: String, runId: String, baseSeq: Long): SessionPatch? = synchronized(lock) {
+        if (sessionId != targetSessionId) return@synchronized null
         val current = live ?: return@synchronized null
         val updated = current.copy(
             runId = runId,
@@ -123,7 +127,8 @@ class SessionReducer {
         SessionPatch.ActiveTurnUpdated(turn = updated)
     }
 
-    fun abortOptimisticTurn(): List<SessionPatch> = synchronized(lock) {
+    fun abortOptimisticTurn(targetSessionId: String): List<SessionPatch> = synchronized(lock) {
+        if (sessionId != targetSessionId) return@synchronized emptyList()
         optimisticUser = null
         live = null
         listOf(
@@ -138,7 +143,8 @@ class SessionReducer {
         )
     }
 
-    fun applyStreamEvent(event: SessionStreamEvent): ApplyOutcome = synchronized(lock) {
+    fun applyStreamEvent(targetSessionId: String, event: SessionStreamEvent): ApplyOutcome = synchronized(lock) {
+        if (sessionId != targetSessionId) return@synchronized ApplyOutcome(emptyList(), needsResync = false)
         applyStreamEventLocked(event)
     }
 
@@ -164,7 +170,6 @@ class SessionReducer {
 
     private fun applyStreamEventLocked(event: SessionStreamEvent): ApplyOutcome {
         val patches = mutableListOf<SessionPatch>()
-        var needsResync = false
 
         when (event) {
             is SessionStreamEvent.Heartbeat -> Unit
@@ -206,35 +211,34 @@ class SessionReducer {
                     return ApplyOutcome(emptyList(), needsResync = false)
                 }
                 if (current.rev > 0uL && event.rev > current.rev + 1uL) {
-                    needsResync = true
+                    return ApplyOutcome(emptyList(), needsResync = true)
                 }
                 val nextRev = maxOf(current.rev, event.rev)
                 val nextBaseSeq = maxOf(current.baseSeq, event.baseSeq)
                 val items = current.message.items.toMutableList()
-                val idx = items.indexOfFirst { it.id == event.itemId }
+                val idx = if (event.isReasoning) {
+                    items.indexOfLast { it is MessageItemView.Reasoning && it.id == event.itemId }
+                } else {
+                    items.indexOfLast { it is MessageItemView.Text && it.id == event.itemId }
+                }
                 if (idx < 0) {
                     return ApplyOutcome(emptyList(), needsResync = true)
                 }
-                val prev = items[idx]
-                items[idx] = when (prev) {
-                    is MessageItemView.Text -> prev.copy(text = prev.text + event.delta)
-                    is MessageItemView.Reasoning -> prev.copy(text = prev.text + event.delta)
-                    else -> prev
+                if (event.delta.isNotEmpty()) {
+                    val prev = items[idx]
+                    items[idx] = when (prev) {
+                        is MessageItemView.Text -> prev.copy(text = prev.text + event.delta, active = true)
+                        is MessageItemView.Reasoning -> prev.copy(text = prev.text + event.delta, active = true)
+                        else -> prev
+                    }
                 }
-                live = current.copy(
+                val updated = current.copy(
                     rev = nextRev,
                     baseSeq = nextBaseSeq,
                     message = current.message.copy(items = items)
                 )
-                patches.add(
-                    SessionPatch.ActiveTextAppended(
-                        runId = event.runId,
-                        rev = nextRev,
-                        itemId = event.itemId,
-                        isReasoning = event.isReasoning,
-                        delta = event.delta
-                    )
-                )
+                live = updated
+                patches.add(SessionPatch.ActiveTurnUpdated(turn = updated))
             }
 
             is SessionStreamEvent.FileInvalidated -> {
@@ -264,12 +268,14 @@ class SessionReducer {
                 lastSeq = maxOf(lastSeq, event.lastSeq)
                 var preserved = emptyList<ChatMessageView>()
                 val current = live
-                if (!event.running && current != null) {
+                if (!event.running) {
                     val err = event.error
                     if (err != null) {
                         val toKeep = buildList {
                             optimisticUser?.let { add(it) }
-                            add(current.message.copy(streaming = false, error = err))
+                            if (current != null) {
+                                add(current.message.copy(streaming = false, error = err))
+                            }
                         }
                         if (toKeep.isNotEmpty()) {
                             preserved = pushCommittedLocked(toKeep)
@@ -295,7 +301,7 @@ class SessionReducer {
             }
         }
 
-        return ApplyOutcome(patches = patches, needsResync = needsResync)
+        return ApplyOutcome(patches = patches, needsResync = false)
     }
 }
 

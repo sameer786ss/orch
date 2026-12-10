@@ -37,6 +37,7 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -70,6 +71,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import coil3.compose.AsyncImage
+import com.orch.app.protocol.CloudFileEntry
+import com.orch.app.protocol.DictationEvent
 import com.orch.app.ui.PendingAttachment
 import com.orch.app.ui.components.OrchCircleIconButton
 import com.orch.app.ui.icons.Codicon
@@ -79,9 +82,26 @@ import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchMonoLabel
 import com.orch.app.voice.VoicePromptRecorder
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import com.orch.app.protocol.DictationEvent
+
+private data class MentionToken(
+    val startIndex: Int,
+    val endIndex: Int,
+    val query: String
+)
+
+private fun extractActiveMention(text: CharSequence): MentionToken? {
+    if (text.isEmpty()) return null
+    val str = text.toString()
+    val atIdx = str.lastIndexOf('@')
+    if (atIdx < 0) return null
+    if (atIdx > 0 && !str[atIdx - 1].isWhitespace()) return null
+    val query = str.substring(atIdx + 1)
+    if (query.any { it.isWhitespace() }) return null
+    return MentionToken(startIndex = atIdx, endIndex = str.length, query = query)
+}
 
 @Composable
 fun Composer(
@@ -100,6 +120,7 @@ fun Composer(
     onPushDictationPcm: (ByteArray) -> Unit,
     onStopDictation: () -> Unit,
     onCancelDictation: () -> Unit,
+    onSearchFiles: (suspend (String) -> List<CloudFileEntry>)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -113,6 +134,26 @@ fun Composer(
     var micActive by remember { mutableStateOf(false) }
     var partialRange by remember { mutableStateOf<IntRange?>(null) }
 
+    val activeMention by remember { derivedStateOf { extractActiveMention(state.text) } }
+    var mentionSuggestions by remember { mutableStateOf<List<CloudFileEntry>>(emptyList()) }
+    val showSlashCompact by remember {
+        derivedStateOf {
+            val raw = state.text.toString().trimStart()
+            raw.startsWith("/") && !raw.contains(' ') && "/compact".startsWith(raw.lowercase()) && raw.lowercase() != "/compact"
+        }
+    }
+
+    LaunchedEffect(activeMention?.query, onSearchFiles) {
+        val token = activeMention
+        val searcher = onSearchFiles
+        if (token == null || searcher == null) {
+            mentionSuggestions = emptyList()
+            return@LaunchedEffect
+        }
+        delay(150)
+        mentionSuggestions = runCatching { searcher(token.query) }.getOrDefault(emptyList()).take(6)
+    }
+
     fun dismissKeyboard() {
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
@@ -124,7 +165,14 @@ fun Composer(
         val clean = text.trim()
         val prev = partialRange
         if (clean.isEmpty()) {
-            if (isFinal) partialRange = null
+            if (!isFinal && prev != null) {
+                state.edit {
+                    if (prev.first >= 0 && prev.last <= length) {
+                        replace(prev.first, prev.last, "")
+                    }
+                }
+            }
+            partialRange = null
             return
         }
         state.edit {
@@ -151,6 +199,92 @@ fun Composer(
             .background(MaterialTheme.colorScheme.background)
             .padding(horizontal = OrchDimens.ScreenPadding, vertical = OrchDimens.ItemGap)
     ) {
+        if (showSlashCompact) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = MaterialTheme.shapes.medium,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            state.edit { replace(0, length, "/compact ") }
+                        }
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                ) {
+                    Text(
+                        text = "/compact",
+                        style = OrchMonoLabel,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "Summarize earlier turns to free up context window",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        } else if (activeMention != null && mentionSuggestions.isNotEmpty()) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = MaterialTheme.shapes.medium,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp)
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    mentionSuggestions.forEachIndexed { index, entry ->
+                        if (index > 0) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    val token = activeMention ?: return@clickable
+                                    state.edit {
+                                        if (token.startIndex >= 0 && token.endIndex <= length) {
+                                            replace(token.startIndex, token.endIndex, "@${entry.path} ")
+                                        }
+                                    }
+                                    mentionSuggestions = emptyList()
+                                }
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            FileIcon(name = entry.name, size = 16.dp)
+                            Text(
+                                text = entry.name,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = entry.path,
+                                style = OrchMonoLabel,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         Surface(
             color = MaterialTheme.colorScheme.surfaceVariant,
             shape = RoundedCornerShape(24.dp),
@@ -424,6 +558,8 @@ private fun MicButton(
     val recorder = remember { VoicePromptRecorder() }
     var recording by remember { mutableStateOf(false) }
     var connecting by remember { mutableStateOf(false) }
+    var stopping by remember { mutableStateOf(false) }
+    var stopDrainJob by remember { mutableStateOf<Job?>(null) }
     var elapsedSeconds by remember { mutableIntStateOf(0) }
     val latestStart by rememberUpdatedState(onStartDictation)
     val latestPush by rememberUpdatedState(onPushDictationPcm)
@@ -433,12 +569,13 @@ private fun MicButton(
     val latestFinal by rememberUpdatedState(onFinal)
     val latestReset by rememberUpdatedState(onResetPartial)
 
-    LaunchedEffect(recording, connecting) {
-        onBusyChange(recording || connecting)
+    LaunchedEffect(recording, connecting, stopping) {
+        onBusyChange(recording || connecting || stopping)
     }
 
     DisposableEffect(recorder) {
         onDispose {
+            stopDrainJob?.cancel()
             recorder.stop()
             latestCancel()
             latestReset()
@@ -447,12 +584,15 @@ private fun MicButton(
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
-        if (recording || connecting) {
+        if (recording || connecting || stopping) {
+            stopDrainJob?.cancel()
+            stopDrainJob = null
             recorder.stop()
             latestCancel()
             latestReset()
             recording = false
             connecting = false
+            stopping = false
         }
     }
 
@@ -467,12 +607,22 @@ private fun MicButton(
     fun finish() {
         if (!recording) return
         recording = false
+        stopping = true
         recorder.stop()
         latestStop()
+        stopDrainJob?.cancel()
+        stopDrainJob = scope.launch {
+            delay(1500)
+            if (stopping) {
+                stopping = false
+                latestCancel()
+                latestReset()
+            }
+        }
     }
 
     fun begin() {
-        if (recording || connecting) return
+        if (recording || connecting || stopping) return
         connecting = true
         latestReset()
         scope.launch {
@@ -482,15 +632,21 @@ private fun MicButton(
                         is DictationEvent.Partial -> latestPartial(ev.text)
                         is DictationEvent.Final -> latestFinal(ev.text)
                         is DictationEvent.Stopped -> {
+                            stopDrainJob?.cancel()
+                            stopDrainJob = null
                             recorder.stop()
                             recording = false
                             connecting = false
+                            stopping = false
                             latestReset()
                         }
                         is DictationEvent.Error -> {
+                            stopDrainJob?.cancel()
+                            stopDrainJob = null
                             recorder.stop()
                             recording = false
                             connecting = false
+                            stopping = false
                             latestReset()
                             Toast.makeText(context, ev.message, Toast.LENGTH_SHORT).show()
                         }
@@ -540,8 +696,8 @@ private fun MicButton(
                     else -> permission.launch(Manifest.permission.RECORD_AUDIO)
                 }
             },
-            enabled = !connecting,
-            loading = connecting,
+            enabled = !connecting && !stopping,
+            loading = connecting || stopping,
             icon = if (recording) Codicons.PrimitiveSquare else Codicons.Mic,
             contentDescription = if (recording) "Stop recording" else "Dictate",
             containerColor = if (recording) {

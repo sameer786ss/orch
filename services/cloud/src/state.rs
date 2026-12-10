@@ -9,9 +9,7 @@ use crate::gateway::composio::{
     ConnectorAccountsCache, ConnectorCatalogCache,
 };
 use orch_core::turn::TurnSupervisor;
-use crate::runtime::{
-    spawn_deletion_sweeper, CloudBlobStore, Database, R2Storage, SandboxManager,
-};
+use crate::runtime::{CloudBlobStore, Database, R2Storage, SandboxManager};
 use orch_core::server::UserEventHub;
 use reqwest_middleware::{ClientBuilder, ClientWithMiddleware};
 use reqwest_retry::{policies::ExponentialBackoff, RetryTransientMiddleware};
@@ -59,11 +57,15 @@ impl ServerState {
             .user_agent(USER_AGENT)
             .connect_timeout(Duration::from_secs(config::HTTP_CONNECT_TIMEOUT_SECS))
             .timeout(Duration::from_secs(config::HTTP_REQUEST_TIMEOUT_SECS))
+            .pool_idle_timeout(Duration::from_secs(30))
+            .tcp_keepalive(Duration::from_secs(30))
             .build()
             .expect("failed to build http client");
         let streaming_http = reqwest::Client::builder()
             .user_agent(USER_AGENT)
             .connect_timeout(Duration::from_secs(config::HTTP_CONNECT_TIMEOUT_SECS))
+            .pool_idle_timeout(Duration::from_secs(30))
+            .tcp_keepalive(Duration::from_secs(15))
             .tcp_nodelay(true)
             .build()
             .expect("failed to build streaming http client");
@@ -72,12 +74,9 @@ impl ServerState {
             .with(RetryTransientMiddleware::new_with_policy(retry_policy))
             .build();
         let db = Database::connect(&config.database_url).await;
-        db.reset_stale_runs().await;
-
         let storage = R2Storage::new(&config.r2);
         let blobs = CloudBlobStore::new(db.clone(), storage.clone());
         let shutdown = CancellationToken::new();
-        spawn_deletion_sweeper(db.clone(), storage.clone(), shutdown.clone());
 
         let firebase = new_firebase_config(&config.project_id);
         let vertex_tokens = VertexTokenProvider::new(http.clone());

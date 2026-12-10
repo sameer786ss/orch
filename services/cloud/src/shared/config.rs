@@ -101,9 +101,9 @@ pub const GEMINI_API_BASE: &str = "https://generativelanguage.googleapis.com";
 pub use orch_core::config::UTILITY_MODEL;
 
 pub const DEFAULT_BUDGET_LIMIT_USD: f64 = 20.0;
-pub const BUDGET_CACHE_TTL_SECS: u64 = 30;
+pub const BUDGET_CACHE_TTL_SECS: u64 = 300;
 pub const BUDGET_CACHE_CAPACITY: u64 = 2000;
-pub const VERIFIED_USER_CACHE_TTL_SECS: u64 = 300;
+pub const VERIFIED_USER_CACHE_TTL_SECS: u64 = 86_400;
 pub const VERIFIED_USER_CACHE_CAPACITY: u64 = 4096;
 
 pub const HTTP_CONNECT_TIMEOUT_SECS: u64 = 15;

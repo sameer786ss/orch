@@ -1,7 +1,8 @@
 import { lazy, Suspense, useState } from "react";
 import { Tabs as TabsPrimitive } from "radix-ui";
 import { activeTabId, useArtifactsStore, type ArtifactTab } from "../../lib/artifacts";
-import { getBasename } from "../../lib/utils";
+import { Sentry } from "../../lib/sentry";
+import { getBasename, getExt } from "../../lib/utils";
 import { FileIcon } from "../common/FileIcon";
 import { Button, IconButton } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
@@ -45,31 +46,33 @@ function Tabs() {
       <TabsPrimitive.List className="tabs" aria-label="Open artifacts">
         {tabs.map((tab) => {
           const name = tabName(tab);
+          const isActive = tab.id === active;
           return (
-            <TabsPrimitive.Trigger key={tab.id} value={tab.id} asChild>
-              <div
-                className="tab"
-                title={tab.path ?? name}
-                onAuxClick={(e) => e.button === 1 && closeTab(tab.id)}
-              >
+            <div
+              key={tab.id}
+              className="tab"
+              data-state={isActive ? "active" : "inactive"}
+              onAuxClick={(e) => e.button === 1 && closeTab(tab.id)}
+            >
+              <TabsPrimitive.Trigger value={tab.id} className="tab-trigger" title={tab.path ?? name}>
                 <span className="tab-icon">
                   <TabIcon tab={tab} />
-                  <button
-                    type="button"
-                    className="tab-close"
-                    aria-label={`Close ${name}`}
-                    onMouseDown={(e) => e.stopPropagation()}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      closeTab(tab.id);
-                    }}
-                  >
-                    <Codicon name="close" />
-                  </button>
                 </span>
                 <span className="truncate tab-name">{name}</span>
-              </div>
-            </TabsPrimitive.Trigger>
+              </TabsPrimitive.Trigger>
+              <button
+                type="button"
+                className="tab-close"
+                aria-label={`Close ${name}`}
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  closeTab(tab.id);
+                }}
+              >
+                <Codicon name="close" />
+              </button>
+            </div>
           );
         })}
         <Menu>
@@ -114,17 +117,37 @@ function TabBody({ tab, active }: { tab: ArtifactTab; active: boolean }) {
   }
   if (!rendered && !active) return null;
 
+  const ext = tab.path ? getExt(tab.path) || "none" : "terminal";
+
   return (
     <div className="panel-tab" hidden={!active}>
-      {tab.kind === "terminal" ? (
-        <TerminalView id={tab.id} />
-      ) : (
-        tab.path && (
-          <Suspense fallback={LOADING}>
-            <DocumentViewer tab={tab} active={active} />
-          </Suspense>
-        )
-      )}
+      <Sentry.ErrorBoundary
+        beforeCapture={(scope) => {
+          scope.setTag("artifact.kind", tab.kind);
+          scope.setTag("artifact.extension", ext);
+        }}
+        fallback={({ error, resetError }) => (
+          <div className="center">
+            <div className="fatal" role="alert">
+              <h2>Unable to render {tabName(tab)}</h2>
+              <p>{error instanceof Error ? error.message : "Failed to render artifact"}</p>
+              <Button variant="subtle" onClick={resetError}>
+                Retry
+              </Button>
+            </div>
+          </div>
+        )}
+      >
+        {tab.kind === "terminal" ? (
+          <TerminalView id={tab.id} />
+        ) : (
+          tab.path && (
+            <Suspense fallback={LOADING}>
+              <DocumentViewer tab={tab} active={active} />
+            </Suspense>
+          )
+        )}
+      </Sentry.ErrorBoundary>
     </div>
   );
 }

@@ -23,8 +23,7 @@ use crate::error::AppResult;
 use crate::llm::attachments::BuiltUserMessage;
 use crate::models::ModelInfo;
 use crate::projection::{
-    entry_seq, last_seq_of, project_after, set_attachments_aside, set_compaction_aside,
-    CompactionMetaAside,
+    last_seq_of, project_after, set_attachments_aside, set_compaction_aside, CompactionMetaAside,
 };
 use crate::traits::SessionStore;
 use crate::turn::live_run::LiveRun;
@@ -43,7 +42,6 @@ pub struct FinishAck {
     pub last_seq: i64,
     pub messages: Vec<ChatMessageView>,
     pub usage: Option<TurnUsage>,
-    pub run_released: bool,
 }
 
 pub struct RunResult {
@@ -92,6 +90,11 @@ impl RunState {
     }
 
     pub fn mirror_completion_call(&mut self, history: &[Arc<Message>], prompt: &Message) {
+        let conv_len = self.conversation.messages().len();
+        let unpatched_synced = self.initial_len + self.run_messages_synced;
+        if self.compactions > 0 && history.len() > conv_len && history.len() <= unpatched_synced {
+            self.initial_len = conv_len.saturating_sub(self.run_messages_synced);
+        }
         let synced_total = self.initial_len + self.run_messages_synced;
         if history.len() > synced_total {
             let extra: Vec<Message> = history[synced_total..].iter().map(|m| (**m).clone()).collect();
@@ -147,7 +150,6 @@ impl RunState {
 
 pub struct RunDeps {
     pub session_id: String,
-    pub run_id: String,
     pub store: Arc<dyn SessionStore>,
     pub summary_model: DynModel<Completion>,
     pub callbacks: Arc<dyn TurnCallbacks>,
@@ -160,7 +162,7 @@ pub struct RunDeps {
 
 pub struct RunParams<'a> {
     pub session_id: &'a str,
-    pub run_id: &'a str,
+    pub conversation: Conversation,
     pub store: Arc<dyn SessionStore>,
     pub summary_model: DynModel<Completion>,
     pub callbacks: Arc<dyn TurnCallbacks>,
@@ -175,12 +177,10 @@ pub struct ChatRun {
 }
 
 impl ChatRun {
-    pub async fn begin(params: RunParams<'_>) -> AppResult<Self> {
-        let conversation = params.store.load_conversation(params.session_id).await?;
-        let base_seq = last_seq_of(&conversation);
+    pub fn begin(params: RunParams<'_>) -> Self {
+        let base_seq = last_seq_of(&params.conversation);
         let deps = Arc::new(RunDeps {
             session_id: params.session_id.to_string(),
-            run_id: params.run_id.to_string(),
             store: params.store,
             summary_model: params.summary_model,
             callbacks: params.callbacks,
@@ -190,10 +190,10 @@ impl ChatRun {
             cancel: params.cancel,
             last_committed_seq: AtomicI64::new(base_seq),
         });
-        Ok(Self {
-            shared: Arc::new(Mutex::new(RunState::from_conversation(conversation))),
+        Self {
+            shared: Arc::new(Mutex::new(RunState::from_conversation(params.conversation))),
             deps,
-        })
+        }
     }
 
     pub async fn set_overhead_tokens(&self, tokens: u64) {
@@ -206,8 +206,8 @@ impl ChatRun {
 
     pub async fn persist_user_message(&self, built: &BuiltUserMessage) -> AppResult<i64> {
         let mut state = self.shared.lock().await;
-        if let Some(id) = state.user_msg_id {
-            return Ok(entry_seq(id));
+        if state.user_msg_id.is_some() {
+            return Ok(state.base_seq);
         }
         let mut next = state.conversation.clone();
         let user_id = next.push(built.message.clone());
@@ -308,10 +308,11 @@ impl ChatRun {
         state.run_messages_synced = synced;
         self.deps.last_committed_seq.fetch_max(last_seq, Ordering::AcqRel);
 
-        if let Some(u) = usage {
-            let _ = self.deps.store.record_usage(&self.deps.session_id, u).await;
+        if let Some(u) = usage
+            && let Err(error) = self.deps.store.record_usage(&self.deps.session_id, u).await
+        {
+            tracing::error!(session = %self.deps.session_id, %error, "failed to record turn usage");
         }
-        let run_released = self.deps.store.release_run(&self.deps.session_id, &self.deps.run_id).await.is_ok();
         let (_, messages) = project_after(&state.conversation, initial_seq);
         if let Some(ref live) = self.deps.live_run {
             live.record_committed_seq(last_seq);
@@ -320,7 +321,6 @@ impl ChatRun {
             last_seq,
             messages,
             usage,
-            run_released,
         })
     }
 }
@@ -502,6 +502,9 @@ impl AgentHook for SessionHook {
                     let p = ch.path.clone();
                     tokio::spawn(async move { cb.on_file_written(&p).await });
                 }
+            } else if let Ok(Some(_)) = result_ctx.get::<rig_core::tool::ExitStatus>() {
+                let cb = self.deps.callbacks.clone();
+                tokio::spawn(async move { cb.on_file_written(".").await });
             }
         }
         OutcomeAction::proceed()

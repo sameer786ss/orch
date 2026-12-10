@@ -1,59 +1,13 @@
 use std::io;
 use std::sync::Arc;
-use std::time::Duration;
 
 use aws_sdk_s3::config::{BehaviorVersion, Builder as S3ConfigBuilder, Credentials, Region};
 use aws_sdk_s3::primitives::ByteStream;
 use aws_sdk_s3::types::{Delete, ObjectIdentifier};
 use bytes::Bytes;
 use orch_core::error::{AppError, AppResult};
-use tokio_util::sync::CancellationToken;
 
-use crate::runtime::config::{self, R2Config};
-use crate::runtime::db::Database;
-
-pub fn spawn_deletion_sweeper(
-    db: Database,
-    storage: R2Storage,
-    shutdown: CancellationToken,
-) {
-    tokio::spawn(async move {
-        let mut ticker = tokio::time::interval(Duration::from_secs(
-            config::DELETION_SWEEP_INTERVAL_SECS,
-        ));
-        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        loop {
-            tokio::select! {
-                _ = shutdown.cancelled() => return,
-                _ = ticker.tick() => {
-                    let due = match db.fetch_due_deletions(32).await {
-                        Ok(rows) => rows,
-                        Err(error) => {
-                            tracing::warn!(%error, "pending deletion sweep query failed");
-                            continue;
-                        }
-                    };
-                    for (id, prefix, attempts) in due {
-                        if shutdown.is_cancelled() {
-                            return;
-                        }
-                        match storage.delete_prefix_checked(&prefix).await {
-                            Ok(()) => {
-                                if let Err(error) = db.complete_pending_deletion(id).await {
-                                    tracing::warn!(id, %prefix, %error, "failed to clear completed R2 deletion");
-                                }
-                            }
-                            Err(error) => {
-                                tracing::warn!(id, %prefix, attempts, %error, "R2 prefix deletion failed; scheduling retry");
-                                let _ = db.reschedule_pending_deletion(id, attempts + 1).await;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    });
-}
+use crate::runtime::config::R2Config;
 
 #[derive(Clone)]
 pub struct R2Storage {

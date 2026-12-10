@@ -22,6 +22,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.orch.app.ui.ConnectorsUi
+import com.orch.app.ui.connectors.formatConnectorCategory
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.components.OrchBottomSheet
@@ -125,7 +126,7 @@ fun AttachmentSheet(
                                     )
                                     if (item.definition.category.isNotBlank()) {
                                         Text(
-                                            text = item.definition.category,
+                                            text = formatConnectorCategory(item.definition.category),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )

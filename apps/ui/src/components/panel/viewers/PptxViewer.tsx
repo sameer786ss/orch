@@ -27,9 +27,9 @@ function resolveAspect(viewer: PPTXViewer): number {
 function computeLogicalSize(viewport: { width: number; height: number }, aspect: number, zoom: number) {
   const availW = viewport.width > VIEW_PADDING ? viewport.width - VIEW_PADDING : 800;
   const availH = viewport.height > VIEW_PADDING ? viewport.height - VIEW_PADDING : 540;
-  const fitW = Math.max(280, Math.min(MAX_BASE_WIDTH, availW, availH / aspect));
-  const width = Math.max(240, Math.round(fitW * zoom));
-  const height = Math.max(135, Math.round(width * aspect));
+  const fitW = Math.max(120, Math.min(MAX_BASE_WIDTH, availW, availH / aspect));
+  const width = Math.min(Math.max(120, availW), Math.max(120, Math.round(fitW * zoom)));
+  const height = Math.max(68, Math.round(width * aspect));
   return { width, height };
 }
 

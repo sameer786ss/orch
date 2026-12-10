@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use orch_core::error::{AppError, AppResult};
 use orch_core::projection::{last_seq_of, project_page};
-use orch_core::traits::{LeaseAcquire, LeaseBeat, SessionStore};
+use orch_core::traits::SessionStore;
 use orch_core::util::now_ms;
 use orch_core::wire::events::{SessionPageResponse, SessionRecordPage, SessionSummary, TurnUsage};
 use orch_core::wire::models::CloudProjectDto;
@@ -73,8 +73,6 @@ pub struct CloudSessionRecord {
     pub output_tokens: i64,
     pub cached_tokens: i64,
     pub reasoning_tokens: i64,
-    pub run_status: String,
-    pub run_heartbeat: i64,
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -86,18 +84,12 @@ struct EnsuredSessionRow {
 
 macro_rules! session_cols {
     () => {
-        "id, title, workspace_uri, user_id, updated_at, context_tokens, input_tokens, output_tokens, cached_tokens, reasoning_tokens, run_status, run_heartbeat"
+        "id, title, workspace_uri, user_id, updated_at, context_tokens, input_tokens, output_tokens, cached_tokens, reasoning_tokens"
     };
 }
 
 impl CloudSessionRecord {
-    pub fn is_running(&self, now: i64) -> bool {
-        self.run_status == "running"
-            && now.saturating_sub(self.run_heartbeat) < config::RUN_LEASE_SECS * 1000
-    }
-
     pub fn into_summary(self) -> SessionSummary {
-        let running = self.is_running(now_ms());
         SessionSummary {
             id: self.id,
             title: non_empty(self.title),
@@ -108,7 +100,7 @@ impl CloudSessionRecord {
             output_tokens: self.output_tokens,
             cached_tokens: self.cached_tokens,
             reasoning_tokens: self.reasoning_tokens,
-            running,
+            running: false,
         }
     }
 }
@@ -306,87 +298,6 @@ impl Database {
         Ok(())
     }
 
-    pub async fn release_run(&self, id: &str, run_id: &str) -> AppResult<()> {
-        sqlx::query(
-            r#"
-            UPDATE sessions
-            SET run_status = 'idle',
-                run_id = '',
-                cancel_requested = FALSE,
-                updated_at = $3
-            WHERE id = $1 AND run_id = $2
-            "#,
-        )
-        .bind(id)
-        .bind(run_id)
-        .bind(now_ms())
-        .execute(&self.pool)
-        .await
-        .map_err(|e| AppError::other(format!("release run failed: {e}")))?;
-        Ok(())
-    }
-
-    pub async fn request_cancel(&self, id: &str) -> AppResult<()> {
-        sqlx::query("UPDATE sessions SET cancel_requested = TRUE WHERE id = $1")
-            .bind(id)
-            .execute(&self.pool)
-            .await
-            .map_err(|e| AppError::other(format!("request cancel failed: {e}")))?;
-        Ok(())
-    }
-
-    pub async fn heartbeat(&self, id: &str, run_id: &str) -> AppResult<LeaseBeat> {
-        let row: Option<(bool,)> = sqlx::query_as(
-            r#"
-            UPDATE sessions
-            SET run_heartbeat = $3
-            WHERE id = $1 AND run_id = $2 AND run_status = 'running'
-            RETURNING cancel_requested
-            "#,
-        )
-        .bind(id)
-        .bind(run_id)
-        .bind(now_ms())
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(|e| AppError::other(format!("heartbeat failed: {e}")))?;
-
-        Ok(match row {
-            None => LeaseBeat::Lost,
-            Some((cancel_requested,)) => LeaseBeat::Alive { cancel_requested },
-        })
-    }
-
-    pub async fn acquire_run(&self, id: &str, run_id: &str) -> AppResult<LeaseAcquire> {
-        let now = now_ms();
-        let lease_ms = config::RUN_LEASE_SECS * 1000;
-        let result = sqlx::query(
-            r#"
-            UPDATE sessions
-            SET run_status = 'running',
-                run_id = $2,
-                run_heartbeat = $3,
-                cancel_requested = FALSE,
-                updated_at = $3
-            WHERE id = $1
-              AND NOT (run_status = 'running' AND ($3 - run_heartbeat) < $4)
-            "#,
-        )
-        .bind(id)
-        .bind(run_id)
-        .bind(now)
-        .bind(lease_ms)
-        .execute(&self.pool)
-        .await
-        .map_err(|e| AppError::other(format!("acquire run failed: {e}")))?;
-
-        Ok(if result.rows_affected() == 1 {
-            LeaseAcquire::Acquired
-        } else {
-            LeaseAcquire::Busy
-        })
-    }
-
     pub async fn list_sessions_page(
         &self,
         user_id: &str,
@@ -577,12 +488,16 @@ impl SessionStore for CloudSessionStore {
         save_async(&self.db.rig_store, session_id, conv)
             .await
             .map_err(|e| AppError::other(format!("save conversation failed: {e}")))?;
-        sqlx::query("UPDATE sessions SET updated_at = $2 WHERE id = $1")
+        let updated = sqlx::query("UPDATE sessions SET updated_at = $2 WHERE id = $1")
             .bind(session_id)
             .bind(now_ms())
             .execute(&self.db.pool)
             .await
             .map_err(|e| AppError::other(format!("touch session failed: {e}")))?;
+        if updated.rows_affected() == 0 {
+            self.db.delete_session_atomic(session_id).await?;
+            return Err(AppError::not_found("Session was deleted"));
+        }
         Ok(last_seq_of(conv))
     }
 
@@ -647,22 +562,6 @@ impl SessionStore for CloudSessionStore {
         .await
         .map_err(|e| AppError::other(format!("record idempotency failed: {e}")))?;
         Ok(())
-    }
-
-    async fn acquire_run(&self, session_id: &str, run_id: &str) -> AppResult<LeaseAcquire> {
-        self.db.acquire_run(session_id, run_id).await
-    }
-
-    async fn heartbeat(&self, session_id: &str, run_id: &str) -> AppResult<LeaseBeat> {
-        self.db.heartbeat(session_id, run_id).await
-    }
-
-    async fn release_run(&self, session_id: &str, run_id: &str) -> AppResult<()> {
-        self.db.release_run(session_id, run_id).await
-    }
-
-    async fn request_cancel(&self, session_id: &str) -> AppResult<()> {
-        self.db.request_cancel(session_id).await
     }
 
     async fn set_session_title(&self, session_id: &str, title: &str) -> AppResult<()> {

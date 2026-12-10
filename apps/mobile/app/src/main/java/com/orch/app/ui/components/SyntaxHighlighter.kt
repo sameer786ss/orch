@@ -26,7 +26,7 @@ private val StylePunctuation = SpanStyle(color = ColorPunctuation)
 
 private val Keywords = setOf(
     "abstract", "actual", "annotation", "as", "async", "await", "break", "by", "case", "catch",
-    "chan", "class", "companion", "const", "constructor", "continue", "Controller", "crate",
+    "chan", "class", "companion", "const", "constructor", "continue", "crate",
     "data", "def", "default", "defer", "del", "delete", "do", "dyn", "elif", "else", "enum",
     "except", "expect", "export", "extends", "extern", "fallthrough", "final", "finally", "fn",
     "for", "from", "fun", "func", "function", "get", "global", "go", "goto", "guard", "if",
@@ -34,7 +34,7 @@ private val Keywords = setOf(
     "interface", "internal", "is", "keyof", "lambda", "lateinit", "let", "loop", "macro_rules",
     "match", "mod", "move", "mut", "namespace", "native", "new", "noinline", "nonlocal", "not",
     "object", "open", "operator", "or", "out", "override", "package", "pass", "private",
-    "protected", "pub", "public", "raise", "readonly", "ref", "reified", "return", " satisfies",
+    "protected", "pub", "public", "raise", "readonly", "ref", "reified", "return", "satisfies",
     "sealed", "select", "set", "static", "struct", "super", "suspend", "switch", "synchronized",
     "tailrec", "then", "throw", "throws", "trait", "try", "type", "typealias", "typeof",
     "union", "unsafe", "use", "val", "var", "vararg", "virtual", "volatile", "when", "where",
@@ -47,7 +47,7 @@ private val Keywords = setOf(
 
 private val Literals = setOf(
     "true", "false", "null", "nil", "None", "True", "False", "undefined", "NaN", "Infinity",
-    "self", "Self", "this", "super", "it", " Ok", "Err", "Some"
+    "self", "Self", "this", "super", "it", "Ok", "Err", "Some"
 )
 
 private val BuiltinTypes = setOf(

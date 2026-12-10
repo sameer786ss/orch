@@ -224,6 +224,7 @@ impl E2bClient {
         }
     }
 
+    #[tracing::instrument(name = "e2b.create_sandbox", skip(self), fields(user_id = %user_id, workspace = %workspace_uri))]
     pub async fn create_sandbox(&self, user_id: &str, workspace_uri: &str) -> AppResult<SandboxConn> {
         let resp = self
             .http
@@ -274,6 +275,7 @@ impl E2bClient {
         SandboxConn::new(sandbox_id, domain, access_token)
     }
 
+    #[tracing::instrument(name = "e2b.connect_sandbox", skip(self), fields(sandbox_id = %sandbox_id))]
     pub async fn connect_sandbox(&self, sandbox_id: &str) -> AppResult<Option<SandboxConn>> {
         let resp = self
             .http
@@ -318,6 +320,7 @@ impl E2bClient {
         )?))
     }
 
+    #[tracing::instrument(name = "e2b.pause_sandbox", skip(self), fields(sandbox_id = %sandbox_id))]
     pub async fn pause_sandbox(&self, sandbox_id: &str) -> AppResult<()> {
         let resp = self
             .http
@@ -339,25 +342,7 @@ impl E2bClient {
         Err(AppError::bad_gateway("Failed to pause cloud workspace"))
     }
 
-    pub async fn refresh_sandbox_timeout(&self, sandbox_id: &str) -> AppResult<()> {
-        let resp = self
-            .http
-            .post(format!("{}/sandboxes/{sandbox_id}/timeout", config::E2B_API_BASE))
-            .header("X-API-Key", &self.config.api_key)
-            .json(&json!({ "timeout": config::E2B_SANDBOX_TIMEOUT_SECS }))
-            .timeout(Duration::from_secs(config::E2B_REQUEST_TIMEOUT_SECS))
-            .send()
-            .await
-            .map_err(|e| {
-                tracing::warn!(error = %e, "cloud workspace timeout refresh unreachable");
-                AppError::bad_gateway("Cloud workspace service is unreachable")
-            })?;
-        if resp.status().is_success() {
-            return Ok(());
-        }
-        Err(AppError::bad_gateway("Failed to refresh cloud workspace timeout"))
-    }
-
+    #[tracing::instrument(name = "e2b.delete_sandbox", skip(self), fields(sandbox_id = %sandbox_id))]
     pub async fn delete_sandbox(&self, sandbox_id: &str) -> AppResult<()> {
         let resp = self
             .http
@@ -386,7 +371,9 @@ impl E2bClient {
         conn: &SandboxConn,
         path: &str,
     ) -> reqwest::RequestBuilder {
-        let mut req = client.request(method, conn.envd_url(path));
+        let mut req = client
+            .request(method, conn.envd_url(path))
+            .basic_auth(ENVD_USER, Some(""));
         if !conn.access_token.is_empty() {
             req = req.header("X-Access-Token", &conn.access_token);
         }
@@ -498,7 +485,7 @@ impl E2bClient {
         max_bytes: usize,
     ) -> AppResult<(Vec<u8>, bool)> {
         let resp = self
-            .envd_http(&self.http, Method::GET, conn, "/files")
+            .envd_http(&self.streaming_http, Method::GET, conn, "/files")
             .query(&[("path", path), ("username", ENVD_USER)])
             .timeout(Duration::from_secs(120))
             .send()
@@ -590,6 +577,11 @@ impl E2bClient {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[tracing::instrument(
+        name = "e2b.start_process_stream",
+        skip(self, conn, args, envs),
+        fields(sandbox_id = %conn.sandbox_id, cmd = %cmd, cwd = ?cwd, pty = pty_size.is_some())
+    )]
     pub async fn start_process_stream(
         &self,
         conn: &SandboxConn,
@@ -634,7 +626,7 @@ impl E2bClient {
         .map_err(|_| AppError::gateway_timeout("Timed out starting workspace process"))?
         .map_err(|err| {
             tracing::warn!(error = %err, "cloud workspace process start unreachable");
-            AppError::bad_gateway("Failed to start workspace process")
+            AppError::bad_gateway(format!("Failed to start workspace process: {err}"))
         })?;
 
         let status = resp.status();
@@ -642,7 +634,10 @@ impl E2bClient {
             let bytes = resp.bytes().await.unwrap_or_default();
             let err = ConnectRpcError::from_http(status, &bytes);
             tracing::warn!(status = %err.status, code = ?err.code, msg = %err.message, "cloud workspace process start failed");
-            return Err(AppError::bad_gateway("Failed to start workspace process"));
+            return Err(AppError::bad_gateway(format!(
+                "Failed to start workspace process ({}): {}",
+                err.status, err.message
+            )));
         }
 
         Ok(ConnectStream::new(resp.bytes_stream()))
@@ -706,6 +701,11 @@ impl E2bClient {
         Ok(())
     }
 
+    #[tracing::instrument(
+        name = "e2b.run_oneshot",
+        skip(self, conn, args, envs),
+        fields(sandbox_id = %conn.sandbox_id, cmd = %cmd, cwd = ?cwd, timeout_secs = timeout_secs)
+    )]
     pub async fn run_oneshot(
         &self,
         conn: &SandboxConn,
@@ -741,7 +741,7 @@ impl E2bClient {
                             let _ = self.kill_process(conn, p).await;
                         }
                         tracing::warn!(error = %err, "cloud workspace command stream error");
-                        return Err(AppError::bad_gateway("Workspace command stream failed"));
+                        return Err(AppError::bad_gateway(format!("Workspace command stream failed: {err}")));
                     }
                     Ok(Some(StartResponse { event: Some(ev) })) => {
                         match decode_process_event(ev) {
@@ -758,15 +758,20 @@ impl E2bClient {
                                 _ => {}
                             },
                             Some(process_event::Event::End(end)) => {
-                                if let Some(err_msg) = end.error.filter(|s| !s.is_empty()) {
-                                    return Err(AppError::bad_gateway(err_msg));
-                                }
-                                exit_code = Some(if !end.exited && end.exit_code == 0 {
+                                let computed_code = if !end.exited && end.exit_code == 0 {
                                     -1
                                 } else {
                                     end.exit_code
-                                });
-                                break;
+                                };
+                                if let Some(err_msg) = end.error.filter(|s| !s.is_empty())
+                                    && stderr.is_empty()
+                                    && computed_code != 0
+                                {
+                                    let room = MAX_ONESHOT_OUTPUT_BYTES.saturating_sub(stderr.len());
+                                    let err_bytes = err_msg.as_bytes();
+                                    stderr.extend_from_slice(&err_bytes[..err_bytes.len().min(room)]);
+                                }
+                                exit_code = Some(computed_code);
                             }
                             Some(process_event::Event::Keepalive(_)) | None => {}
                         }

@@ -165,14 +165,17 @@ impl OrchEnvironment for LocalEnv {
         if !dir.is_dir() {
             return Err(AppError::bad_request(format!("Directory does not exist: {raw_path}")));
         }
+        let canonical_dir = Local.canonical(dir);
+        let canonical_str = canonical_dir.to_string_lossy().into_owned();
         let name = if req.name.trim().is_empty() {
-            dir.file_name()
+            canonical_dir
+                .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| raw_path.to_string())
+                .unwrap_or_else(|| canonical_str.clone())
         } else {
             req.name.trim().to_string()
         };
-        Ok(CloudProjectDto::from(self.memory.upsert_project(&name, raw_path).await?))
+        Ok(CloudProjectDto::from(self.memory.upsert_project(&name, &canonical_str).await?))
     }
 
     async fn delete_project(
@@ -209,8 +212,26 @@ impl OrchEnvironment for LocalEnv {
         req: SessionPageRequest,
     ) -> AppResult<SessionPageResponse> {
         let limit = req.limit.unwrap_or(50);
+        let normalized_ws = match req.workspace.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            None => None,
+            Some(w)
+                if w.eq_ignore_ascii_case("local://scratch")
+                    || w.eq_ignore_ascii_case(orch_core::config::CLOUD_SCRATCH_WORKSPACE)
+                    || w.eq_ignore_ascii_case("scratch") =>
+            {
+                Some(self.resolve_scratch_dir()?.to_string_lossy().into_owned())
+            }
+            Some(w) => {
+                let p = Path::new(w);
+                if p.exists() {
+                    Some(Local.canonical(p).to_string_lossy().into_owned())
+                } else {
+                    Some(w.to_string())
+                }
+            }
+        };
         self.memory
-            .list_sessions_page(req.workspace.as_deref(), limit, req.cursor.as_deref())
+            .list_sessions_page(normalized_ws.as_deref(), limit, req.cursor.as_deref())
             .await
     }
 
@@ -235,7 +256,8 @@ impl OrchEnvironment for LocalEnv {
         let ws_str = ws_path.to_string_lossy().into_owned();
 
         let summary = self.memory.ensure_session(session_id, &ws_str).await?;
-        let initial_seq = self.memory.latest_seq(session_id).await?;
+        let conversation = self.memory.load_conversation(session_id).await?;
+        let initial_seq = orch_core::projection::last_seq_of(&conversation);
 
         let runtime: Arc<dyn TurnRuntimeResolver> = Arc::new(LocalTurnResolver {
             ws_path,
@@ -245,6 +267,7 @@ impl OrchEnvironment for LocalEnv {
 
         Ok(PreparedTurn {
             initial_seq,
+            conversation,
             existing_title: summary.title,
             workspace_key: ws_str.clone(),
             workspace_display: Some(ws_str),

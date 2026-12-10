@@ -113,6 +113,23 @@ async fn cached_user(state: &AppState) -> Option<AuthUser> {
     Some(profile)
 }
 
+fn span_status_for_http(status: u16) -> sentry::protocol::SpanStatus {
+    match status {
+        200..=299 => sentry::protocol::SpanStatus::Ok,
+        401 => sentry::protocol::SpanStatus::Unauthenticated,
+        403 => sentry::protocol::SpanStatus::PermissionDenied,
+        404 => sentry::protocol::SpanStatus::NotFound,
+        409 => sentry::protocol::SpanStatus::AlreadyExists,
+        429 => sentry::protocol::SpanStatus::ResourceExhausted,
+        400..=499 => sentry::protocol::SpanStatus::InvalidArgument,
+        501 => sentry::protocol::SpanStatus::Unimplemented,
+        503 => sentry::protocol::SpanStatus::Unavailable,
+        504 => sentry::protocol::SpanStatus::DeadlineExceeded,
+        500..=599 => sentry::protocol::SpanStatus::InternalError,
+        _ => sentry::protocol::SpanStatus::UnknownError,
+    }
+}
+
 #[tauri::command]
 pub async fn orch_fetch(
     state: State<'_, AppState>,
@@ -152,8 +169,27 @@ pub async fn orch_fetch(
     };
 
     let _ = state.ensure_fresh_token().await;
+    let route_only = path.split('?').next().unwrap_or(&path).to_string();
+    let tx_name = format!("{} {route_only}", method.as_str());
+    let trace_headers: Vec<(String, String)> = forwarded_headers
+        .iter()
+        .filter_map(|(k, v)| {
+            let lower = k.to_ascii_lowercase();
+            if matches!(lower.as_str(), "sentry-trace" | "baggage") {
+                Some((lower, v.clone()))
+            } else {
+                None
+            }
+        })
+        .collect();
+    let tx_ctx = sentry::TransactionContext::continue_from_headers(
+        &tx_name,
+        "ipc.local_router",
+        trace_headers.iter().map(|(k, v)| (k.as_str(), v.as_str())),
+    );
+
     let mut builder = axum::http::Request::builder()
-        .method(method)
+        .method(method.clone())
         .uri(&path);
     for (k, v) in &forwarded_headers {
         let lower = k.to_ascii_lowercase();
@@ -170,23 +206,51 @@ pub async fn orch_fetch(
     let axum_req = builder
         .body(axum::body::Body::from(body_bytes))
         .map_err(|e| format!("failed to build local request: {e}"))?;
-    let resp = state
-        .local_router
-        .clone()
-        .oneshot(axum_req)
-        .await
-        .map_err(|err| format!("local router error: {err}"))?;
-    let status = resp.status().as_u16();
-    let mut resp_headers = HashMap::new();
-    for (k, v) in resp.headers() {
-        if let Ok(val_str) = v.to_str() {
-            resp_headers.insert(k.as_str().to_string(), val_str.to_string());
-        }
-    }
-    let out_bytes = axum::body::to_bytes(resp.into_body(), MAX_LOCAL_RESPONSE_BYTES)
-        .await
-        .map_err(|e| format!("failed to read local response body: {e}"))?;
-    pack_fetch_response(status, resp_headers, &out_bytes)
+
+    let hub = std::sync::Arc::new(sentry::Hub::new_from_top(sentry::Hub::current()));
+    let router = state.local_router.clone();
+    let method_tag = method.as_str().to_string();
+
+    sentry::SentryFutureExt::bind_hub(
+        async move {
+            let transaction = sentry::start_transaction(tx_ctx);
+            sentry::configure_scope(|scope| {
+                scope.set_span(Some(transaction.clone().into()));
+                scope.set_tag("http.method", &method_tag);
+                scope.set_tag("http.route", &route_only);
+                scope.set_tag("service", "orch-desktop-local");
+            });
+            let resp = match router.oneshot(axum_req).await {
+                Ok(resp) => resp,
+                Err(err) => {
+                    transaction.set_status(sentry::protocol::SpanStatus::InternalError);
+                    transaction.finish();
+                    return Err(format!("local router error: {err}"));
+                }
+            };
+            let status = resp.status().as_u16();
+            let mut resp_headers = HashMap::new();
+            for (k, v) in resp.headers() {
+                if let Ok(val_str) = v.to_str() {
+                    resp_headers.insert(k.as_str().to_string(), val_str.to_string());
+                }
+            }
+            let out_bytes = match axum::body::to_bytes(resp.into_body(), MAX_LOCAL_RESPONSE_BYTES).await {
+                Ok(bytes) => bytes,
+                Err(e) => {
+                    transaction.set_status(sentry::protocol::SpanStatus::InternalError);
+                    transaction.finish();
+                    return Err(format!("failed to read local response body: {e}"));
+                }
+            };
+            transaction.set_tag("http.status_code", status.to_string());
+            transaction.set_status(span_status_for_http(status));
+            transaction.finish();
+            pack_fetch_response(status, resp_headers, &out_bytes)
+        },
+        hub,
+    )
+    .await
 }
 
 fn emit_stream_event(
@@ -269,110 +333,123 @@ pub async fn orch_stream(
 
     let router = state.local_router.clone();
     let initial_seq = after_seq.unwrap_or(0).max(0);
-    tauri::async_runtime::spawn(async move {
-        let mut builder = axum::http::Request::builder()
-            .method(Method::GET)
-            .uri(&path)
-            .header(http::header::ACCEPT, "text/event-stream");
-        if initial_seq > 0 {
-            builder = builder.header("last-event-id", initial_seq.to_string());
-        }
-        let Ok(axum_req) = builder.body(axum::body::Body::empty()) else {
-            emit_stream_error(&on_event, "Failed to build local stream request".to_string(), true);
-            emit_stream_closed(&on_event);
-            return;
-        };
-        let resp = match router.oneshot(axum_req).await {
-            Ok(r) => r,
-            Err(err) => {
-                emit_stream_error(&on_event, format!("Local stream error: {err}"), true);
-                emit_stream_closed(&on_event);
-                return;
-            }
-        };
-        if !resp.status().is_success() {
-            let status = resp.status();
-            let body = axum::body::to_bytes(resp.into_body(), 64 * 1024)
-                .await
-                .unwrap_or_default();
-            let text = String::from_utf8_lossy(&body);
-            let msg = serde_json::from_slice::<serde_json::Value>(&body)
-                .ok()
-                .and_then(|v| v.get("error").and_then(|e| e.as_str()).map(str::to_string))
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| {
-                    if text.trim().is_empty() {
-                        format!("HTTP {status}")
-                    } else {
-                        text.trim().to_string()
+    let hub = std::sync::Arc::new(sentry::Hub::new_from_top(sentry::Hub::current()));
+    let stream_span = tracing::info_span!(
+        "ipc.local_stream",
+        path = %path,
+        stream_key = %stream_key,
+        after_seq = initial_seq
+    );
+    tauri::async_runtime::spawn(sentry::SentryFutureExt::bind_hub(
+        tracing::Instrument::instrument(
+            async move {
+                let mut builder = axum::http::Request::builder()
+                    .method(Method::GET)
+                    .uri(&path)
+                    .header(http::header::ACCEPT, "text/event-stream");
+                if initial_seq > 0 {
+                    builder = builder.header("last-event-id", initial_seq.to_string());
+                }
+                let Ok(axum_req) = builder.body(axum::body::Body::empty()) else {
+                    emit_stream_error(&on_event, "Failed to build local stream request".to_string(), true);
+                    emit_stream_closed(&on_event);
+                    return;
+                };
+                let resp = match router.oneshot(axum_req).await {
+                    Ok(r) => r,
+                    Err(err) => {
+                        emit_stream_error(&on_event, format!("Local stream error: {err}"), true);
+                        emit_stream_closed(&on_event);
+                        return;
                     }
-                });
-            emit_stream_error(&on_event, msg, true);
-            emit_stream_closed(&on_event);
-            return;
-        }
-
-        let mut stream = resp.into_body().into_data_stream();
-        let mut pending = Vec::<u8>::new();
-        let mut buffer = String::new();
-        let mut event_name = String::from("message");
-        let mut event_id = String::new();
-        let mut data_lines: Vec<String> = Vec::new();
-        let mut done = false;
-
-        while !done {
-            tokio::select! {
-                biased;
-                _ = cancel.cancelled() => break,
-                chunk = futures::StreamExt::next(&mut stream) => match chunk {
-                    Some(Ok(bytes)) => {
-                        let text = push_utf8_chunk(&mut pending, &bytes);
-                        buffer.push_str(&text);
-                        while let Some(pos) = buffer.find('\n') {
-                            let mut line = buffer[..pos].to_string();
-                            buffer.drain(..=pos);
-                            if line.ends_with('\r') {
-                                line.pop();
+                };
+                if !resp.status().is_success() {
+                    let status = resp.status();
+                    let body = axum::body::to_bytes(resp.into_body(), 64 * 1024)
+                        .await
+                        .unwrap_or_default();
+                    let text = String::from_utf8_lossy(&body);
+                    let msg = serde_json::from_slice::<serde_json::Value>(&body)
+                        .ok()
+                        .and_then(|v| v.get("error").and_then(|e| e.as_str()).map(str::to_string))
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| {
+                            if text.trim().is_empty() {
+                                format!("HTTP {status}")
+                            } else {
+                                text.trim().to_string()
                             }
-                            if line.is_empty() {
-                                if dispatch_sse_block(
+                        });
+                    emit_stream_error(&on_event, msg, true);
+                    emit_stream_closed(&on_event);
+                    return;
+                }
+
+                let mut stream = resp.into_body().into_data_stream();
+                let mut pending = Vec::<u8>::new();
+                let mut buffer = String::new();
+                let mut event_name = String::from("message");
+                let mut event_id = String::new();
+                let mut data_lines: Vec<String> = Vec::new();
+                let mut done = false;
+
+                while !done {
+                    tokio::select! {
+                        biased;
+                        _ = cancel.cancelled() => break,
+                        chunk = futures::StreamExt::next(&mut stream) => match chunk {
+                            Some(Ok(bytes)) => {
+                                let text = push_utf8_chunk(&mut pending, &bytes);
+                                buffer.push_str(&text);
+                                while let Some(pos) = buffer.find('\n') {
+                                    let mut line = buffer[..pos].to_string();
+                                    buffer.drain(..=pos);
+                                    if line.ends_with('\r') {
+                                        line.pop();
+                                    }
+                                    if line.is_empty() {
+                                        if dispatch_sse_block(
+                                            &on_event,
+                                            &mut event_name,
+                                            &mut event_id,
+                                            &mut data_lines,
+                                        ) {
+                                            done = true;
+                                            break;
+                                        }
+                                    } else if line.starts_with(':') {
+                                        continue;
+                                    } else if let Some(rest) = line.strip_prefix("event:") {
+                                        event_name = rest.trim().to_string();
+                                    } else if let Some(rest) = line.strip_prefix("id:") {
+                                        event_id = rest.trim().to_string();
+                                    } else if let Some(rest) = line.strip_prefix("data:") {
+                                        data_lines.push(rest.trim_start().to_string());
+                                    }
+                                }
+                            }
+                            Some(Err(err)) => {
+                                emit_stream_error(&on_event, format!("Local stream read error: {err}"), false);
+                                break;
+                            }
+                            None => {
+                                let _ = dispatch_sse_block(
                                     &on_event,
                                     &mut event_name,
                                     &mut event_id,
                                     &mut data_lines,
-                                ) {
-                                    done = true;
-                                    break;
-                                }
-                            } else if line.starts_with(':') {
-                                continue;
-                            } else if let Some(rest) = line.strip_prefix("event:") {
-                                event_name = rest.trim().to_string();
-                            } else if let Some(rest) = line.strip_prefix("id:") {
-                                event_id = rest.trim().to_string();
-                            } else if let Some(rest) = line.strip_prefix("data:") {
-                                data_lines.push(rest.trim_start().to_string());
+                                );
+                                break;
                             }
                         }
                     }
-                    Some(Err(err)) => {
-                        emit_stream_error(&on_event, format!("Local stream read error: {err}"), false);
-                        break;
-                    }
-                    None => {
-                        let _ = dispatch_sse_block(
-                            &on_event,
-                            &mut event_name,
-                            &mut event_id,
-                            &mut data_lines,
-                        );
-                        break;
-                    }
                 }
-            }
-        }
-        emit_stream_closed(&on_event);
-    });
+                emit_stream_closed(&on_event);
+            },
+            stream_span,
+        ),
+        hub,
+    ));
 
     Ok(())
 }
@@ -592,7 +669,15 @@ pub async fn stop_dictation(state: State<'_, AppState>) -> Result<(), String> {
 pub fn report_error(message: String, kind: Option<String>) {
     let label = kind.as_deref().unwrap_or("FrontendError");
     tracing::error!(kind = label, "frontend error: {message}");
-    sentry::capture_message(&format!("[{label}] {message}"), sentry::Level::Error);
+    sentry::with_scope(
+        |scope| {
+            scope.set_tag("error.kind", label);
+            scope.set_tag("error.source", "ipc.report_error");
+        },
+        || {
+            sentry::capture_message(&format!("[{label}] {message}"), sentry::Level::Error);
+        },
+    );
 }
 
 fn parse_version_tuple(raw: &str) -> Option<(u64, u64, u64)> {
@@ -686,23 +771,37 @@ pub async fn orch_terminal_open(
     state.local_terminals.lock().insert(id.clone(), opened.session);
     let local_terms = state.local_terminals.clone();
     let mut output_rx = opened.output_rx;
-    tauri::async_runtime::spawn(async move {
-        let mut pending = Vec::<u8>::new();
-        while let Some(chunk) = output_rx.recv().await {
-            if !chunk.is_empty() {
-                let data = push_utf8_chunk(&mut pending, chunk.as_ref());
-                if !data.is_empty() {
-                    let _ = on_event.send(TerminalChannelEvent::Data { data });
+    let hub = std::sync::Arc::new(sentry::Hub::new_from_top(sentry::Hub::current()));
+    let term_span = tracing::info_span!(
+        "ipc.local_terminal",
+        terminal_id = %id,
+        workspace = %workspace,
+        cols = cols,
+        rows = rows
+    );
+    tauri::async_runtime::spawn(sentry::SentryFutureExt::bind_hub(
+        tracing::Instrument::instrument(
+            async move {
+                let mut pending = Vec::<u8>::new();
+                while let Some(chunk) = output_rx.recv().await {
+                    if !chunk.is_empty() {
+                        let data = push_utf8_chunk(&mut pending, chunk.as_ref());
+                        if !data.is_empty() {
+                            let _ = on_event.send(TerminalChannelEvent::Data { data });
+                        }
+                    }
                 }
-            }
-        }
-        if !pending.is_empty() {
-            let tail = String::from_utf8_lossy(&pending).into_owned();
-            let _ = on_event.send(TerminalChannelEvent::Data { data: tail });
-        }
-        local_terms.lock().remove(&id);
-        let _ = on_event.send(TerminalChannelEvent::Exit);
-    });
+                if !pending.is_empty() {
+                    let tail = String::from_utf8_lossy(&pending).into_owned();
+                    let _ = on_event.send(TerminalChannelEvent::Data { data: tail });
+                }
+                local_terms.lock().remove(&id);
+                let _ = on_event.send(TerminalChannelEvent::Exit);
+            },
+            term_span,
+        ),
+        hub,
+    ));
     Ok(())
 }
 

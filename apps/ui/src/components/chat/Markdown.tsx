@@ -20,9 +20,10 @@ export function renderTextWithMentions(text: string): ReactNode {
   let match: RegExpExecArray | null;
 
   while ((match = regex.exec(text)) !== null) {
-    const path = match[1] ?? match[3] ?? "";
+    const isBracketed = match[1] !== undefined;
+    const path = (match[1] ?? match[3] ?? "").trim();
     const lineRange = match[2] ?? match[4] ?? "";
-    if (!looksLikePath(path)) continue;
+    if (!path || (!isBracketed && !looksLikePath(path))) continue;
     if (match.index > last) parts.push(text.slice(last, match.index));
     parts.push(<FileChip key={match.index} path={path} lineRange={lineRange || undefined} />);
     last = match.index + match[0].length;
@@ -76,7 +77,9 @@ function nodeText(node: ReactNode): string {
 
 function WorkspaceImage({ src, alt }: { src: string; alt?: string }) {
   const isData = src.startsWith("data:");
-  const workspaceUrl = useWorkspaceImageUrl(isData ? null : parseWorkspaceHref(src).path);
+  const parsedPath = isData ? null : parseWorkspaceHref(src).path;
+  const version = useArtifactsStore((s) => (parsedPath ? s.fileVersions[parsedPath] ?? 0 : 0));
+  const workspaceUrl = useWorkspaceImageUrl(parsedPath, version);
   const url = isData ? src : workspaceUrl;
   return (
     <span className="media">

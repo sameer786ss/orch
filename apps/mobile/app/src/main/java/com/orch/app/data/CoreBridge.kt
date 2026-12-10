@@ -28,6 +28,9 @@ import com.orch.app.protocol.TerminalResizeMessage
 import com.orch.app.protocol.TerminalTicketResponse
 import com.orch.app.protocol.TranscribeTicketResponse
 import com.orch.app.protocol.UserEvent
+import io.sentry.Breadcrumb
+import io.sentry.Sentry
+import io.sentry.SentryLevel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -56,7 +59,10 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 
 @Serializable
-private data class TerminalTypeEnvelope(val type: String = "")
+private data class TerminalTypeEnvelope(
+    val type: String = "",
+    val message: String? = null
+)
 
 class CoreBridge(
     private val authManager: AuthManager
@@ -181,6 +187,13 @@ class CoreBridge(
                         webSocket.send(chunk.toByteString())
                     }
                 }
+                Sentry.addBreadcrumb(
+                    Breadcrumb().apply {
+                        category = "ws.dictation"
+                        message = "Dictation stream connected"
+                        level = SentryLevel.INFO
+                    }
+                )
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
@@ -197,6 +210,14 @@ class CoreBridge(
                     true
                 }
                 if (active) {
+                    Sentry.addBreadcrumb(
+                        Breadcrumb().apply {
+                            category = "ws.dictation"
+                            message = "Dictation stream failed"
+                            level = SentryLevel.WARNING
+                            setData("error", t.message ?: "unknown")
+                        }
+                    )
                     onEvent(DictationEvent.Error(t.message ?: "Dictation connection failed."))
                 }
             }
@@ -398,15 +419,16 @@ class CoreBridge(
         sessionStreamJob = null
     }
 
-    fun resetSession(): SessionPatch = reducer.reset()
+    fun resetSession(newSessionId: String = ""): SessionPatch = reducer.reset(newSessionId)
 
     fun beginOptimisticTurn(
+        sessionId: String,
         runId: String,
         text: String,
         attachments: List<AttachmentView>
-    ): List<SessionPatch> = reducer.beginOptimisticTurn(runId, text, attachments)
+    ): List<SessionPatch> = reducer.beginOptimisticTurn(sessionId, runId, text, attachments)
 
-    fun abortOptimisticTurn(): List<SessionPatch> = reducer.abortOptimisticTurn()
+    fun abortOptimisticTurn(sessionId: String): List<SessionPatch> = reducer.abortOptimisticTurn(sessionId)
 
     suspend fun loadSession(sessionId: String, limit: Int): SessionPatch {
         val url = "$baseUrl/cloud/sessions/$sessionId/history".toHttpUrl().newBuilder()
@@ -423,7 +445,7 @@ class CoreBridge(
             .addQueryParameter("before", earliest.toString())
             .build()
         val page = OrchJson.decodeFromString<SessionRecordPage>(getJsonUrl(url))
-        return reducer.prependPage(page)
+        return reducer.prependPage(sessionId, page)
     }
 
     suspend fun followSession(
@@ -466,7 +488,7 @@ class CoreBridge(
             extraHeaders = mapOf("Idempotency-Key" to idempotencyKey)
         )
         val accepted = OrchJson.decodeFromString<StartTurnResponse>(rawResp)
-        reducer.bindAcceptedTurn(accepted.runId, accepted.baseSeq)?.let(onPatch)
+        reducer.bindAcceptedTurn(sessionId, accepted.runId, accepted.baseSeq)?.let(onPatch)
         val afterSeq = accepted.baseSeq
         stopSessionStream()
         val job = scope.launch {
@@ -501,7 +523,7 @@ class CoreBridge(
                     val event = OrchJson.decodeFromString<SessionStreamEvent>(data)
                     if (event is SessionStreamEvent.Heartbeat) return@streamSse true
 
-                    val outcome = reducer.applyStreamEvent(event)
+                    val outcome = reducer.applyStreamEvent(sessionId, event)
                     for (patch in outcome.patches) onPatch(patch)
 
                     backoffMs = INITIAL_BACKOFF_MS
@@ -513,11 +535,20 @@ class CoreBridge(
                     afterSeq = maxOf(afterSeq, reducer.lastSeq())
 
                     if (outcome.needsResync) {
+                        Sentry.addBreadcrumb(
+                            Breadcrumb().apply {
+                                category = "sse.session_stream"
+                                message = "SSE sequence gap detected; resyncing"
+                                level = SentryLevel.WARNING
+                                setData("session_id", sessionId)
+                                setData("after_seq", reducer.lastSeq())
+                            }
+                        )
                         lastEventId = null
                         afterSeq = reducer.lastSeq()
                         return@streamSse false
                     }
-                    if (event is SessionStreamEvent.Done) {
+                    if (event is SessionStreamEvent.Done && !event.running) {
                         hitDone = true
                         return@streamSse false
                     }
@@ -537,12 +568,31 @@ class CoreBridge(
                     return
                 }
                 retries += 1
+                Sentry.addBreadcrumb(
+                    Breadcrumb().apply {
+                        category = "sse.session_stream"
+                        message = "Session SSE stream retry"
+                        level = SentryLevel.WARNING
+                        setData("session_id", sessionId)
+                        setData("retry", retries)
+                        setData("status", e.status)
+                    }
+                )
                 if (retries >= MAX_STREAM_RETRIES) {
                     onError(e.message)
                     return
                 }
             } catch (e: Throwable) {
                 retries += 1
+                Sentry.addBreadcrumb(
+                    Breadcrumb().apply {
+                        category = "sse.session_stream"
+                        message = "Session SSE network retry"
+                        level = SentryLevel.WARNING
+                        setData("session_id", sessionId)
+                        setData("retry", retries)
+                    }
+                )
                 if (retries >= MAX_STREAM_RETRIES) {
                     onError(e.toApiError().message)
                     return
@@ -647,6 +697,15 @@ class CoreBridge(
         lateinit var handle: TerminalSocketHandle
         val ws = OrchHttp.streamingClient.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                Sentry.addBreadcrumb(
+                    Breadcrumb().apply {
+                        category = "ws.terminal"
+                        message = "Terminal WebSocket opened"
+                        level = SentryLevel.INFO
+                        setData("terminal_id", id)
+                        setData("workspace", workspace)
+                    }
+                )
                 onOpen()
             }
 
@@ -655,18 +714,42 @@ class CoreBridge(
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
-                val type = runCatching {
-                    OrchJson.decodeFromString<TerminalTypeEnvelope>(text).type
-                }.getOrNull()
-                if (type == "exit") {
-                    terminalSockets.remove(id, handle)
-                    onExit()
+                val env = runCatching {
+                    OrchJson.decodeFromString<TerminalTypeEnvelope>(text)
+                }.getOrNull() ?: return
+                when (env.type) {
+                    "exit" -> {
+                        terminalSockets.remove(id, handle)
+                        onExit()
+                    }
+                    "error" -> {
+                        terminalSockets.remove(id, handle)
+                        Sentry.addBreadcrumb(
+                            Breadcrumb().apply {
+                                category = "ws.terminal"
+                                message = "Terminal session error"
+                                level = SentryLevel.WARNING
+                                setData("terminal_id", id)
+                                setData("workspace", workspace)
+                            }
+                        )
+                        onError(env.message?.takeIf { it.isNotBlank() } ?: "Terminal session error.")
+                    }
                 }
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 terminalSockets.remove(id, handle)
                 if (!handle.closedByClient) {
+                    Sentry.addBreadcrumb(
+                        Breadcrumb().apply {
+                            category = "ws.terminal"
+                            message = "Terminal WebSocket failure"
+                            level = SentryLevel.WARNING
+                            setData("terminal_id", id)
+                            setData("workspace", workspace)
+                        }
+                    )
                     onError(t.message ?: "Terminal connection failed.")
                 }
             }

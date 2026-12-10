@@ -88,7 +88,7 @@ impl DictationManager {
             .await
             .map_err(|e| ClientError::network(format!("dictation websocket failed: {e}")))?;
 
-        let (pcm_tx, mut pcm_rx) = mpsc::channel::<Vec<u8>>(128);
+        let (pcm_tx, mut pcm_rx) = mpsc::channel::<Vec<u8>>(512);
         let (ctrl_tx, mut ctrl_rx) = mpsc::unbounded_channel::<DictationControl>();
         {
             let mut slot = self.active.lock();
@@ -122,7 +122,11 @@ impl DictationManager {
                         Some(DictationControl::Stop) if !stopping => {
                             stopping = true;
                             flush_timer.as_mut().reset(tokio::time::Instant::now() + std::time::Duration::from_secs(3));
-                            let _ = write.send(Message::Text(r#"{"type":"stop"}"#.into())).await;
+                            if let Err(err) = write.send(Message::Text(r#"{"type":"stop"}"#.into())).await {
+                                ended = true;
+                                on_event(DictationEvent::Error { message: err.to_string() });
+                                break;
+                            }
                         }
                         Some(DictationControl::Stop) => {}
                         Some(DictationControl::Cancel) | None => {
@@ -130,14 +134,6 @@ impl DictationManager {
                             let _ = write.close().await;
                             break;
                         }
-                    },
-                    pcm = pcm_rx.recv(), if !stopping => match pcm {
-                        Some(bytes) => {
-                            if !bytes.is_empty() && write.send(Message::Binary(bytes.into())).await.is_err() {
-                                break;
-                            }
-                        }
-                        None => break,
                     },
                     _ = &mut flush_timer, if stopping => {
                         break;
@@ -150,19 +146,44 @@ impl DictationManager {
                             break;
                         }
                         Some(Ok(Message::Text(text))) => {
-                            if let Ok(ev) = serde_json::from_str::<DictationEvent>(&text) {
-                                let terminal = matches!(ev, DictationEvent::Stopped | DictationEvent::Error { .. });
-                                on_event(ev);
-                                if terminal {
+                            match serde_json::from_str::<DictationEvent>(&text) {
+                                Ok(ev) => {
+                                    let terminal = matches!(ev, DictationEvent::Stopped | DictationEvent::Error { .. });
+                                    on_event(ev);
+                                    if terminal {
+                                        ended = true;
+                                        break;
+                                    }
+                                }
+                                Err(err) => {
                                     ended = true;
+                                    on_event(DictationEvent::Error {
+                                        message: format!("Invalid dictation event payload: {err}"),
+                                    });
                                     break;
                                 }
                             }
                         }
                         Some(Ok(Message::Ping(payload))) => {
-                            let _ = write.send(Message::Pong(payload)).await;
+                            if let Err(err) = write.send(Message::Pong(payload)).await {
+                                ended = true;
+                                on_event(DictationEvent::Error { message: err.to_string() });
+                                break;
+                            }
                         }
                         Some(Ok(_)) => {}
+                    },
+                    pcm = pcm_rx.recv(), if !stopping => match pcm {
+                        Some(bytes) => {
+                            if !bytes.is_empty()
+                                && let Err(err) = write.send(Message::Binary(bytes.into())).await
+                            {
+                                ended = true;
+                                on_event(DictationEvent::Error { message: err.to_string() });
+                                break;
+                            }
+                        }
+                        None => break,
                     }
                 }
             }
@@ -178,8 +199,10 @@ impl DictationManager {
     }
 
     pub fn push_pcm(&self, pcm16: Vec<u8>) {
-        if let Some(a) = self.active.lock().as_ref() {
-            let _ = a.pcm_tx.try_send(pcm16);
+        if let Some(a) = self.active.lock().as_ref()
+            && let Err(mpsc::error::TrySendError::Closed(_)) = a.pcm_tx.try_send(pcm16)
+        {
+            let _ = a.ctrl_tx.send(DictationControl::Cancel);
         }
     }
 

@@ -26,6 +26,7 @@ import com.orch.app.ui.theme.OrchTheme
 import com.orch.app.update.UpdateDialog
 import com.orch.app.update.UpdateViewModel
 import io.sentry.Sentry
+import io.sentry.compose.SentryTraced
 import io.sentry.protocol.User
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -88,24 +89,31 @@ private fun AppRoot(
     when {
         !initialized -> OrchCenteredSpinner()
         user == null -> {
-            LaunchedEffect(Unit) { userScope.reset() }
-            AuthScreen(
-                isLoading = signingIn,
-                errorMessage = authError,
-                onSignIn = { ctx -> authManager.startSignIn(ctx) }
-            )
+            LaunchedEffect(Unit) {
+                userScope.reset()
+                Sentry.reportFullyDisplayed()
+            }
+            SentryTraced(tag = "auth_screen") {
+                AuthScreen(
+                    isLoading = signingIn,
+                    errorMessage = authError,
+                    onSignIn = { ctx -> authManager.startSignIn(ctx) }
+                )
+            }
         }
         else -> {
             val current = user!!
             key(current.id) {
-                OrchApp(
-                    authManager = authManager,
-                    userScope = userScope,
-                    userId = current.id,
-                    userName = current.displayName,
-                    userEmail = current.email,
-                    deepLinks = deepLinks
-                )
+                SentryTraced(tag = "orch_workspace") {
+                    OrchApp(
+                        authManager = authManager,
+                        userScope = userScope,
+                        userId = current.id,
+                        userName = current.displayName,
+                        userEmail = current.email,
+                        deepLinks = deepLinks
+                    )
+                }
             }
         }
     }

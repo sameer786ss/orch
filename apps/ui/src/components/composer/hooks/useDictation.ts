@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Editor } from "@tiptap/react";
 import { native } from "../../../lib/native";
 import { errorMessage } from "../../../lib/transport";
-import { extractPromptFromDoc } from "../MentionNode";
 
 export function useDictation({
   editorRef,
@@ -31,7 +30,7 @@ export function useDictation({
         interimRangeRef.current = null;
         return;
       }
-      const prefix = from > 1 ? editor.state.doc.textBetween(from - 1, from) : "";
+      const prefix = from > 1 ? editor.state.doc.textBetween(from - 1, from, "\n", "\ufffc") : "";
       const insert = prefix && !/\s$/.test(prefix) ? ` ${clean}` : clean;
       editor.chain().focus().insertContentAt({ from, to }, insert).run();
       interimRangeRef.current = isFinal ? null : { from, to: from + insert.length };
@@ -39,12 +38,12 @@ export function useDictation({
     }
 
     if (!clean) return;
-    const currentText = extractPromptFromDoc(editor.state.doc);
-    const needsSpace = currentText.length > 0 && !/\s$/.test(currentText);
+    const { from, to } = editor.state.selection;
+    const prefix = from > 1 ? editor.state.doc.textBetween(from - 1, from, "\n", "\ufffc") : "";
+    const needsSpace = prefix.length > 0 && !/\s$/.test(prefix);
     const insert = needsSpace ? ` ${clean}` : clean;
-    const startPos = editor.state.selection.from;
-    editor.chain().focus().insertContent(insert).run();
-    interimRangeRef.current = isFinal ? null : { from: startPos, to: startPos + insert.length };
+    editor.chain().focus().insertContentAt({ from, to }, insert).run();
+    interimRangeRef.current = isFinal ? null : { from, to: from + insert.length };
   }, [editorRef]);
 
   const timerRef = useRef<number | null>(null);

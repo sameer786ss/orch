@@ -36,6 +36,7 @@ pub struct VtSnapshot {
     pub is_alt_screen: bool,
     pub cols: u16,
     pub viewport_rows: u16,
+    pub title: String,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -235,6 +236,7 @@ impl VtTerminal {
             is_alt_screen: screen.alternate_screen(),
             cols: num_cols,
             viewport_rows: num_rows,
+            title: screen.title().to_string(),
         }
     }
 }

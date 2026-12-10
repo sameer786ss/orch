@@ -249,6 +249,7 @@ class SandboxTerminal(private val core: CoreBridge) {
 
         _state.update {
             it.copy(
+                title = snap.title,
                 rows = rows,
                 cursorRowIndex = snap.cursorRow.toInt(),
                 cursorCol = snap.cursorCol.toInt(),

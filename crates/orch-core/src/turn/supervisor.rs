@@ -8,10 +8,9 @@ use dashmap::mapref::entry::Entry;
 use dashmap::DashMap;
 use crate::wire::events::SessionStreamEvent;
 use crate::wire::models::{ModelInfo, StartTurnResponse};
-use rig::conversation::{StopCause, TurnEnd};
+use rig::conversation::{Conversation, StopCause, TurnEnd};
 use rig_tools::workspace::Workspace;
 use tokio::sync::{mpsc, RwLock};
-use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::config;
@@ -22,7 +21,7 @@ use crate::llm::{
 };
 use crate::mcp::connect_mcp_endpoints;
 use crate::tools::ToolContext;
-use crate::traits::{LeaseAcquire, LeaseBeat, LlmProvider, RemoteShell, SessionStore};
+use crate::traits::{LlmProvider, RemoteShell, SessionStore};
 use crate::turn::live_run::{spawn_session_stream, LiveRun};
 
 #[async_trait]
@@ -45,61 +44,11 @@ pub trait TurnRuntimeResolver: Send + Sync {
     async fn resolve(&self) -> AppResult<ResolvedTurnRuntime>;
 }
 
-struct HeartbeatGuard {
-    stop: CancellationToken,
-    handle: Option<JoinHandle<()>>,
-}
-
-impl HeartbeatGuard {
-    fn spawn(store: Arc<dyn SessionStore>, session_id: String, run: Arc<LiveRun>) -> Self {
-        let stop = CancellationToken::new();
-        let stop_child = stop.clone();
-        let handle = tokio::spawn(async move {
-            let mut ticker = tokio::time::interval(Duration::from_secs(config::HEARTBEAT_SECS));
-            ticker.tick().await;
-            loop {
-                tokio::select! {
-                    biased;
-                    _ = stop_child.cancelled() => return,
-                    _ = run.cancel.cancelled() => return,
-                    _ = ticker.tick() => {
-                        tokio::select! {
-                            biased;
-                            _ = stop_child.cancelled() => return,
-                            _ = run.cancel.cancelled() => return,
-                            res = store.heartbeat(&session_id, &run.run_id) => match res {
-                                Ok(LeaseBeat::Alive { cancel_requested: true }) | Ok(LeaseBeat::Lost) => {
-                                    run.cancel.cancel();
-                                    return;
-                                }
-                                Ok(LeaseBeat::Alive { cancel_requested: false }) | Err(_) => {}
-                            }
-                        }
-                    }
-                }
-            }
-        });
-        Self { stop, handle: Some(handle) }
-    }
-
-    async fn shutdown(&mut self) {
-        self.stop.cancel();
-        if let Some(handle) = self.handle.take() {
-            let _ = handle.await;
-        }
-    }
-}
-
-impl Drop for HeartbeatGuard {
-    fn drop(&mut self) {
-        self.stop.cancel();
-    }
-}
-
 pub struct StartTurnParams {
     pub user_id: String,
     pub session_id: String,
     pub initial_seq: i64,
+    pub conversation: Conversation,
     pub existing_title: Option<String>,
     pub prompt: String,
     pub effective_prompt: String,
@@ -235,27 +184,12 @@ impl TurnSupervisor {
             return Ok(ack);
         }
 
-        match params.store.acquire_run(&params.session_id, &run.run_id).await {
-            Ok(LeaseAcquire::Acquired) => {}
-            Ok(LeaseAcquire::Busy) => {
-                run.finish();
-                self.active_runs.remove_if(&map_key, |_, e| e.run_id == run.run_id);
-                return Err(AppError::RunConflict);
-            }
-            Err(err) => {
-                run.finish();
-                self.active_runs.remove_if(&map_key, |_, e| e.run_id == run.run_id);
-                return Err(err);
-            }
-        }
-
         if let Some(ref key) = idempotency_key
             && let Err(err) = params
                 .store
                 .record_idempotency(&params.session_id, key, &run.run_id, params.initial_seq)
                 .await
         {
-            let _ = params.store.release_run(&params.session_id, &run.run_id).await;
             run.finish();
             self.active_runs.remove_if(&map_key, |_, e| e.run_id == run.run_id);
             return Err(err);
@@ -273,12 +207,19 @@ impl TurnSupervisor {
         let sup = self.clone();
         let runs_map = self.active_runs.clone();
         let map_key = (params.user_id.clone(), params.session_id.clone());
+        let turn_span = tracing::info_span!(
+            "agent.turn_run",
+            user_id = %params.user_id,
+            session_id = %params.session_id,
+            run_id = %run.run_id,
+            model = %params.model.id,
+            thinking_effort = ?params.thinking_effort
+        );
 
-        tokio::spawn(async move {
+        tokio::spawn(tracing::Instrument::instrument(async move {
             let user_id = params.user_id.clone();
             let session_id = params.session_id.clone();
             let current_title = Arc::new(RwLock::new(params.existing_title.clone()));
-            let mut heartbeat = HeartbeatGuard::spawn(params.store.clone(), session_id.clone(), run.clone());
 
             let cleanup = || {
                 let runs_map = runs_map.clone();
@@ -292,32 +233,40 @@ impl TurnSupervisor {
 
             macro_rules! fail_early {
                 ($msg:expr, $cancelled:expr) => {{
-                    heartbeat.shutdown().await;
                     let msg: String = $msg;
                     let err_opt = (!$cancelled).then_some(msg.clone());
                     run.on_run_ended_uncommitted($cancelled, err_opt.clone());
-                    let saved = if let Ok(mut conv) = params.store.load_conversation(&session_id).await {
-                        if conv.turns().next_back().is_none_or(|(_, r)| r.end.is_some()) {
-                            conv.open_turn();
+                    let saved = match params.store.load_conversation(&session_id).await {
+                        Ok(mut conv) => {
+                            if conv.turns().next_back().is_none_or(|(_, r)| r.end.is_some()) {
+                                conv.open_turn();
+                            }
+                            if $cancelled {
+                                let at = conv.entries().next_back().map(|e| e.id);
+                                conv.end_turn(TurnEnd::Stopped {
+                                    by: Some(StopCause::User),
+                                    at,
+                                    calls: Vec::new(),
+                                });
+                            } else {
+                                conv.end_turn(TurnEnd::Failed { why: msg.clone() });
+                            }
+                            match params.store.save_conversation(&session_id, &mut conv).await {
+                                Ok(seq) => {
+                                    let (_, msgs) = crate::projection::project_after(&conv, params.initial_seq);
+                                    Some((seq, msgs))
+                                }
+                                Err(error) => {
+                                    tracing::error!(session = %session_id, %error, "failed to save early turn failure");
+                                    None
+                                }
+                            }
                         }
-                        if $cancelled {
-                            let at = conv.entries().next_back().map(|e| e.id);
-                            conv.end_turn(TurnEnd::Stopped {
-                                by: Some(StopCause::User),
-                                at,
-                                calls: Vec::new(),
-                            });
-                        } else {
-                            conv.end_turn(TurnEnd::Failed { why: msg.clone() });
+                        Err(error) => {
+                            tracing::error!(session = %session_id, %error, "failed to load conversation for early turn failure");
+                            None
                         }
-                        params.store.save_conversation(&session_id, &mut conv).await.ok().map(|seq| {
-                            let (_, msgs) = crate::projection::project_after(&conv, params.initial_seq);
-                            (seq, msgs)
-                        })
-                    } else {
-                        None
                     };
-                    let _ = params.store.release_run(&session_id, &run.run_id).await;
                     let latest_title = current_title.read().await.clone();
                     match saved {
                         Some((seq, msgs)) => {
@@ -353,10 +302,12 @@ impl TurnSupervisor {
                 let cb = params.callbacks.clone();
                 let sup_title = sup.clone();
                 let title_slot = current_title.clone();
+                let run_for_title = run.clone();
                 let uid = user_id.clone();
                 let sid = session_id.clone();
                 let prompt = params.prompt.clone();
-                tokio::spawn(async move {
+                let title_span = tracing::info_span!("agent.generate_title", session_id = %sid);
+                tokio::spawn(tracing::Instrument::instrument(async move {
                     let title = match generate_title(&title_model, &prompt).await {
                         Ok(title) => title,
                         Err(error) => {
@@ -372,14 +323,19 @@ impl TurnSupervisor {
                     match store.set_session_title(&sid, &clipped).await {
                         Ok(()) => {
                             *title_slot.write().await = Some(clipped.clone());
-                            let last_seq = store.latest_seq(&sid).await.unwrap_or(0);
-                            cb.on_title_generated(&sid, clipped, last_seq, sup_title.is_running(&uid, &sid)).await;
+                            cb.on_title_generated(
+                                &sid,
+                                clipped,
+                                run_for_title.base_seq(),
+                                sup_title.is_running(&uid, &sid),
+                            )
+                            .await;
                         }
                         Err(error) => {
                             tracing::warn!(session = %sid, %error, "failed to persist generated title");
                         }
                     }
-                });
+                }, title_span));
             }
 
             let mcp_fut = {
@@ -390,19 +346,19 @@ impl TurnSupervisor {
                     connect_mcp_endpoints(endpoints).await
                 }
             };
-            let (resolved_res, mcp_res, chat_res) = tokio::join!(
+            let chat = ChatRun::begin(RunParams {
+                session_id: &session_id,
+                conversation: params.conversation,
+                store: params.store.clone(),
+                summary_model,
+                callbacks: params.callbacks.clone(),
+                live_run: Some(run.clone()),
+                model: &params.model,
+                cancel: run.cancel.clone(),
+            });
+            let (resolved_res, mcp_res) = tokio::join!(
                 params.runtime.resolve(),
                 mcp_fut,
-                ChatRun::begin(RunParams {
-                    session_id: &session_id,
-                    run_id: &run.run_id,
-                    store: params.store.clone(),
-                    summary_model,
-                    callbacks: params.callbacks.clone(),
-                    live_run: Some(run.clone()),
-                    model: &params.model,
-                    cancel: run.cancel.clone(),
-                }),
             );
 
             if run.cancel.is_cancelled() {
@@ -415,10 +371,6 @@ impl TurnSupervisor {
             };
             let (connector_tools, mcp_keep_alive) = match mcp_res {
                 Ok(m) => m,
-                Err(e) => fail_early!(e.to_string(), false),
-            };
-            let chat = match chat_res {
-                Ok(c) => c,
                 Err(e) => fail_early!(e.to_string(), false),
             };
             let client = match params.llm.chat_client() {
@@ -481,16 +433,9 @@ impl TurnSupervisor {
 
             let result = run_chat(built_agent.agent, &chat, built).await;
 
-            heartbeat.shutdown().await;
-
             let final_title = current_title.read().await.clone();
             match chat.finish(&prompt_msg, result).await {
                 Ok(fin) => {
-                    if !fin.run_released
-                        && let Err(error) = params.store.release_run(&session_id, &run.run_id).await
-                    {
-                        tracing::warn!(session = %session_id, %error, "failed to release run");
-                    }
                     let final_seq = fin.last_seq.max(base_seq);
                     run.mark_committed(final_seq, fin.messages, fin.usage);
                     params
@@ -500,9 +445,6 @@ impl TurnSupervisor {
                 }
                 Err(error) => {
                     tracing::error!(session = %session_id, error = %error, "failed to save conversation");
-                    if let Err(rel_err) = params.store.release_run(&session_id, &run.run_id).await {
-                        tracing::warn!(session = %session_id, error = %rel_err, "failed to release run");
-                    }
                     run.mark_save_failed(
                         "Failed to save conversation; your reply could not be persisted.".to_string(),
                     );
@@ -514,6 +456,6 @@ impl TurnSupervisor {
                 }
             }
             cleanup();
-        });
+        }, turn_span));
     }
 }

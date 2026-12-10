@@ -75,6 +75,7 @@ import com.orch.app.ui.components.OrchEmptyMessage
 import com.orch.app.ui.theme.OrchDimens
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import com.orch.app.protocol.CloudFileEntry
 import com.orch.app.protocol.CloudProjectDto
 import com.orch.app.protocol.DictationEvent
 import com.orch.app.protocol.ModelInfo
@@ -115,7 +116,8 @@ fun ChatScreen(
     onStartDictation: suspend ((DictationEvent) -> Unit) -> Result<Unit>,
     onPushDictationPcm: (ByteArray) -> Unit,
     onStopDictation: () -> Unit,
-    onCancelDictation: () -> Unit
+    onCancelDictation: () -> Unit,
+    onSearchFiles: (suspend (String) -> List<CloudFileEntry>)? = null
 ) {
     val model = remember(models, selectedModelId) { models.firstOrNull { it.id == selectedModelId } }
     val contextRatio = remember(chat.contextTokens, model) {
@@ -187,6 +189,7 @@ fun ChatScreen(
                 onPushDictationPcm = onPushDictationPcm,
                 onStopDictation = onStopDictation,
                 onCancelDictation = onCancelDictation,
+                onSearchFiles = onSearchFiles,
                 modifier = Modifier
                     .navigationBarsPadding()
                     .imePadding()
@@ -341,9 +344,20 @@ private fun MessageList(
         }
 
         LaunchedEffect(listState) {
-            snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
-                if (!scrolling && !listState.canScrollForward) {
+            snapshotFlow {
+                Triple(
+                    listState.isScrollInProgress,
+                    listState.canScrollForward,
+                    listState.firstVisibleItemIndex
+                )
+            }.distinctUntilChanged().collect { (scrolling, canForward, firstIdx) ->
+                if (!scrolling && !canForward) {
                     autoFollow = true
+                } else if (!autoFollow && !scrolling && firstIdx == 0 && !listState.canScrollBackward) {
+                    val topRow = chat.rows.firstOrNull()
+                    if (topRow is EarlierRow && !topRow.loading && !topRow.failed) {
+                        onLoadEarlier()
+                    }
                 }
             }
         }

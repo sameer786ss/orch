@@ -25,7 +25,7 @@ export function Tooltip({ content, children, side = "top", align = "center" }: T
 
   return (
     <TooltipPrimitive.Root open={open && !overlayOpen} onOpenChange={setOpen}>
-      <TooltipPrimitive.Trigger asChild onFocus={(e) => e.preventDefault()}>
+      <TooltipPrimitive.Trigger asChild>
         {children}
       </TooltipPrimitive.Trigger>
       <TooltipPrimitive.Portal>

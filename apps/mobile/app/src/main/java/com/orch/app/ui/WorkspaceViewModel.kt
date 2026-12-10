@@ -12,6 +12,7 @@ import com.orch.app.data.toApiError
 import com.orch.app.terminal.SandboxTerminal
 import com.orch.app.terminal.TerminalUi
 import io.sentry.Sentry
+import io.sentry.SpanStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -71,6 +72,7 @@ class WorkspaceViewModel(
     private val currentWorkspaceUri: () -> String,
     private val isChatProjectLocked: () -> Boolean,
     private val onProjectChangedForChat: (CloudProjectDto?) -> Unit,
+    private val onProjectDeleted: (deletedProjectId: String, deletedWorkspaceUri: String?, nextProject: CloudProjectDto?) -> Unit,
     private val onStartNewChat: (String?) -> Unit,
     private val reportError: (Throwable) -> Unit
 ) {
@@ -216,6 +218,7 @@ class WorkspaceViewModel(
 
     fun deleteProject(projectId: String) {
         if (workspaceState.value.deletingProjectId != null) return
+        val deletedProject = workspaceState.value.projects.firstOrNull { it.id == projectId }
         workspaceState.update { it.copy(deletingProjectId = projectId, projectError = null) }
         scope.launch {
             runCatchingSuspend { core.deleteProject(projectId) }
@@ -234,7 +237,7 @@ class WorkspaceViewModel(
                         )
                     }
                     scope.launch { preferences.setActiveProjectId(nextActive?.id) }
-                    onProjectChangedForChat(nextActive)
+                    onProjectDeleted(projectId, deletedProject?.workspace, nextActive)
                 }
                 .onFailure { error ->
                     workspaceState.update { it.copy(deletingProjectId = null) }
@@ -293,6 +296,23 @@ class WorkspaceViewModel(
 
     fun onFileWritten(path: String?) {
         if (path.isNullOrBlank()) return
+        val workspace = currentWorkspaceUri()
+        artifactLoader.invalidate(workspace, path)
+
+        val openSourceKey = when (val state = _artifactUi.value.state) {
+            is ArtifactState.Ready -> state.sourceKey
+            is ArtifactState.Failed -> state.path
+            else -> null
+        }
+        if (
+            openSourceKey != null &&
+            !openSourceKey.startsWith("blob://") &&
+            !openSourceKey.startsWith("content://") &&
+            (path == "." || normalizeFilePath(path) == normalizeFilePath(openSourceKey))
+        ) {
+            openFile(openSourceKey)
+        }
+
         val current = _files.value
         if (current.treeEntries.isEmpty() && current.searchEntries.isEmpty()) return
         fileRefreshJob?.cancel()
@@ -314,15 +334,31 @@ class WorkspaceViewModel(
             isContent -> Uri.decode(path.substringAfter("#name=", "file")).ifEmpty { "file" }
             else -> path.trimEnd('/').substringAfterLast('/').ifEmpty { "file" }
         }
+        val ext = name.substringAfterLast('.', "").lowercase()
+        val sourceType = when {
+            isBlob -> "blob"
+            isContent -> "content"
+            else -> "workspace"
+        }
         val subtitle = if (isBlob || isContent) name else path
         artifactJob?.cancel()
         _artifactUi.update { it.copy(state = ArtifactState.Loading(name, subtitle)) }
         artifactJob = scope.launch {
+            val tx = Sentry.startTransaction("artifact.open", "file.load")
+            tx.setTag("artifact.extension", ext.ifEmpty { "none" })
+            tx.setTag("artifact.source_type", sourceType)
+            tx.setTag("orch.workspace", workspace)
             val state = try {
-                artifactLoader.load(workspace, path)
+                val loaded = artifactLoader.load(workspace, path)
+                loaded.sizeBytes?.let { tx.setData("size_bytes", it) }
+                tx.finish(SpanStatus.OK)
+                loaded
             } catch (cancelled: CancellationException) {
+                tx.finish(SpanStatus.ABORTED)
                 throw cancelled
             } catch (failure: Throwable) {
+                tx.throwable = failure
+                tx.finish(SpanStatus.INTERNAL_ERROR)
                 ArtifactState.Failed(name, subtitle, failure.toApiError().message)
             }
             _artifactUi.update { it.copy(state = state) }
@@ -336,11 +372,9 @@ class WorkspaceViewModel(
 
     fun saveArtifact(destination: Uri) {
         val current = _artifactUi.value
-        val (path, name) = when (val state = current.state) {
-            is ArtifactState.Ready -> state.sourceKey to state.name
-            is ArtifactState.Failed -> state.path to state.name
-            else -> return
-        }
+        val state = current.state as? ArtifactState.Ready ?: return
+        val path = state.sourceKey
+        val name = state.name
         if (current.saving) return
         val workspace = currentWorkspaceUri()
         _artifactUi.update { it.copy(saving = true) }
@@ -363,6 +397,12 @@ class WorkspaceViewModel(
             }
             _saveResults.tryEmit(message)
         }
+    }
+
+    suspend fun searchWorkspaceFiles(query: String): List<CloudFileEntry> {
+        val workspace = currentWorkspaceUri()
+        return runCatchingSuspend { core.files(workspace, query.trim(), 20) }
+            .getOrDefault(emptyList())
     }
 
     suspend fun loadBlobFile(blobId: String): File? = artifactLoader.loadBlobFile(blobId)
@@ -394,3 +434,6 @@ private fun normalizeWorkspacePath(workspacePath: String?): String {
     val trimmed = workspacePath?.trim().orEmpty()
     return if (trimmed.length > 1) trimmed.trimEnd('/') else trimmed
 }
+
+private fun normalizeFilePath(path: String): String =
+    path.trim().removePrefix("./").trimStart('/')

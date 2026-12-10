@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { renderAsync } from "docx-preview";
 import { readBinaryFile } from "../../../lib/files";
+import { native } from "../../../lib/native";
 import { errorMessage } from "../../../lib/transport";
 import { ViewerState, ViewerToolbar, useZoom } from "./ViewerToolbar";
 
@@ -100,6 +101,20 @@ export function DocxViewer({ path }: { path: string }) {
         const styleHost = document.createElement("div");
         const contentHost = document.createElement("div");
         contentHost.className = "docx-pages";
+        contentHost.addEventListener("click", (e) => {
+          const anchor = e.target instanceof Element ? e.target.closest("a") : null;
+          if (!anchor) return;
+          const href = anchor.getAttribute("href")?.trim() ?? "";
+          e.preventDefault();
+          if (!href || href.startsWith("#")) return;
+          try {
+            const parsed = new URL(href);
+            if (parsed.protocol === "http:" || parsed.protocol === "https:" || parsed.protocol === "mailto:") {
+              void native.openExternal(href);
+            }
+          } catch {
+          }
+        });
         contentRef.current = contentHost;
         shadow.append(baseStyle, styleHost, contentHost);
 
@@ -144,9 +159,10 @@ export function DocxViewer({ path }: { path: string }) {
     return () => cancelAnimationFrame(frame);
   }, [ready, measureContent]);
 
-  const fitScale =
-    viewportWidth > 0 && natural.width > 0 ? Math.min(1, Math.max(0.25, (viewportWidth - 48) / natural.width)) : 1;
-  const scale = fitScale * zoom.zoom;
+  const maxFitScale =
+    viewportWidth > 48 && natural.width > 0 ? Math.max(0.1, (viewportWidth - 48) / natural.width) : 1;
+  const fitScale = Math.min(1, maxFitScale);
+  const scale = Math.min(maxFitScale, fitScale * zoom.zoom);
   const sized = natural.width > 0 && natural.height > 0;
 
   return (

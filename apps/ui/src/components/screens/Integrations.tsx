@@ -24,6 +24,7 @@ function ConnectorCard({
   onDisconnect: (id: string) => void;
 }) {
   const own = pending?.id === connector.id ? pending.kind : null;
+  const busy = pending !== null && (pending.id === connector.id || pending.kind === "disconnect");
   return (
     <article className="card">
       <div className="card-head">
@@ -49,11 +50,11 @@ function ConnectorCard({
       </div>
       <p className="card-text">{connector.description}</p>
       {connector.connected ? (
-        <Button size="sm" variant="subtle" disabled={pending !== null} onClick={() => onDisconnect(connector.id)}>
+        <Button size="sm" variant="subtle" disabled={busy} onClick={() => onDisconnect(connector.id)}>
           {own === "disconnect" ? "Disconnecting…" : "Disconnect"}
         </Button>
       ) : (
-        <Button size="sm" variant="primary" disabled={pending !== null} onClick={() => onConnect(connector.id)}>
+        <Button size="sm" variant="primary" disabled={busy} onClick={() => onConnect(connector.id)}>
           {own === "connect" ? "Waiting for sign-in…" : "Connect"}
         </Button>
       )}
@@ -81,7 +82,11 @@ export function Integrations() {
     let focusTimer = 0;
     const onFocus = () => {
       window.clearTimeout(focusTimer);
-      focusTimer = window.setTimeout(() => void refresh(), 300);
+      focusTimer = window.setTimeout(() => {
+        void refresh().finally(() => {
+          setPending((cur) => (cur?.kind === "connect" ? null : cur));
+        });
+      }, 300);
     };
     const timeout = window.setTimeout(() => setPending(null), CONNECT_WAIT_MS);
     window.addEventListener("focus", onFocus);

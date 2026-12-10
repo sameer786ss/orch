@@ -388,13 +388,28 @@ impl SessionStore for SqliteMemory {
             .map_err(|e| AppError::other(format!("Failed to save session log: {e}")))?;
         let now = now_ms();
         let sid = session_id.to_string();
-        self.conn
+        let still_exists = self
+            .conn
             .call(move |c| {
-                c.execute("UPDATE sessions SET updated_at = ?1 WHERE id = ?2", params![now, sid])?;
-                Ok(())
+                let tx = c.transaction()?;
+                let updated = tx.execute(
+                    "UPDATE sessions SET updated_at = ?1 WHERE id = ?2",
+                    params![now, sid],
+                )?;
+                if updated == 0 {
+                    tx.execute("DELETE FROM rig_memory_log_chunks WHERE name = ?1", [&sid])?;
+                    tx.execute("DELETE FROM rig_memory_logs WHERE name = ?1", [&sid])?;
+                    tx.commit()?;
+                    return Ok(false);
+                }
+                tx.commit()?;
+                Ok(true)
             })
             .await
             .map_err(db_err)?;
+        if !still_exists {
+            return Err(AppError::not_found("Session was deleted"));
+        }
         Ok(last_seq_of(conv))
     }
 

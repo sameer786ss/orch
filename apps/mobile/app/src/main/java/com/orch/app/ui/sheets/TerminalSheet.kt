@@ -2,11 +2,12 @@ package com.orch.app.ui.sheets
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,7 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -106,6 +106,7 @@ fun TerminalSheet(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TerminalPanelContent(
     repoName: String,
@@ -122,7 +123,6 @@ fun TerminalPanelContent(
     var measuredCols by remember { mutableIntStateOf(80) }
     var measuredRows by remember { mutableIntStateOf(24) }
     val listState = rememberLazyListState()
-    val horizontalScroll = rememberScrollState()
     var followOutput by rememberSaveable { mutableStateOf(true) }
 
     val onSurfaceColor = MaterialTheme.colorScheme.onSurface
@@ -254,9 +254,7 @@ fun TerminalPanelContent(
                 SelectionContainer {
                     LazyColumn(
                         state = listState,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .horizontalScroll(horizontalScroll)
+                        modifier = Modifier.fillMaxSize()
                     ) {
                         itemsIndexed(
                             items = terminal.rows,
@@ -291,11 +289,11 @@ fun TerminalPanelContent(
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 
-        Row(
+        FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
             QUICK_KEYS.forEach { key ->

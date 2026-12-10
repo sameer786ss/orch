@@ -4,6 +4,7 @@ import { useArtifactsStore } from "./artifacts";
 import { useConnectorsStore } from "./connectors";
 import { IS_WEB } from "./env";
 import { native } from "./native";
+import { addSentryBreadcrumb } from "./sentry";
 import { useChatStore } from "./store";
 import { openSseStream } from "./transport";
 import { useWorkspaceStore } from "./workspaces";
@@ -27,6 +28,7 @@ export function useCloudEvents() {
           useChatStore.getState().handleCloudEvent(payload);
           break;
         case "resyncRequired":
+          addSentryBreadcrumb("sse.user_events", "User event stream requested resync", undefined, "warning");
           void useWorkspaceStore.getState().refreshProjects();
           void useConnectorsStore.getState().refresh();
           void useChatStore.getState().handleResyncRequired();

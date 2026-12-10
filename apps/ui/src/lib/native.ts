@@ -179,12 +179,29 @@ class AuthHttpError extends Error {
   }
 }
 
+let webAuthHydrated = false;
+
 async function refreshWebTokenLocked(): Promise<string> {
   if (!webRefreshToken) throw new AuthHttpError(401, "You are signed out. Sign in again to continue.");
   const { data: parsed, response } = await publicCloudApi.POST("/auth/refresh", {
     body: { refreshToken: webRefreshToken },
   });
   if (!response.ok || !parsed) {
+    if (response.status === 401) {
+      const hadActiveSession = webAuthHydrated && webUser !== null;
+      webRefreshToken = null;
+      cachedIdToken = null;
+      cachedTokenExp = 0;
+      webUser = null;
+      await clearStoredAuth();
+      if (hadActiveSession) {
+        authReadyPromise = Promise.resolve(null);
+        emitWeb("auth-changed", {
+          user: null,
+          error: "Your session has expired. Please sign in again.",
+        });
+      }
+    }
     throw new AuthHttpError(response.status, `Session refresh failed (HTTP ${response.status})`);
   }
   cachedIdToken = parsed.idToken;
@@ -208,55 +225,55 @@ async function refreshWebTokenLocked(): Promise<string> {
 }
 
 async function hydrateWebAuth(): Promise<UserDisplay | null> {
-  const url = new URL(window.location.href);
-  const code = url.searchParams.get("code")?.trim();
-  const state = url.searchParams.get("state")?.trim();
-  if (url.pathname === "/auth-callback" || (code && state)) {
-    window.history.replaceState(null, "", "/");
-    const pending = consumePendingPkce();
-    if (!code || !state || !pending || pending.state !== state) {
-      queueMicrotask(() => emitWeb("auth-error", { error: "Sign-in state mismatch. Please try again." }));
-    } else {
-      try {
-        const { data: exchanged, response } = await publicCloudApi.POST("/auth/exchange", {
-          body: { code, codeVerifier: pending.codeVerifier },
-        });
-        if (!response.ok || !exchanged) {
-          throw new AuthHttpError(response.status, `Sign-in exchange failed (HTTP ${response.status})`);
+  try {
+    const url = new URL(window.location.href);
+    const code = url.searchParams.get("code")?.trim();
+    const state = url.searchParams.get("state")?.trim();
+    if (url.pathname === "/auth-callback" || (code && state)) {
+      window.history.replaceState(null, "", "/");
+      const pending = consumePendingPkce();
+      if (!code || !state || !pending || pending.state !== state) {
+        queueMicrotask(() => emitWeb("auth-error", { error: "Sign-in state mismatch. Please try again." }));
+      } else {
+        try {
+          const { data: exchanged, response } = await publicCloudApi.POST("/auth/exchange", {
+            body: { code, codeVerifier: pending.codeVerifier },
+          });
+          if (!response.ok || !exchanged) {
+            throw new AuthHttpError(response.status, `Sign-in exchange failed (HTTP ${response.status})`);
+          }
+          cachedIdToken = exchanged.idToken;
+          cachedTokenExp = jwtExpiry(exchanged.idToken) ?? 0;
+          webRefreshToken = exchanged.refreshToken;
+          webUser = userDisplayFromDto(exchanged.user);
+          await saveStoredAuth({ refreshToken: exchanged.refreshToken, user: exchanged.user });
+          queueMicrotask(() => emitWeb("auth-changed", { user: webUser, error: null }));
+          return webUser;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          queueMicrotask(() => emitWeb("auth-error", { error: msg }));
         }
-        cachedIdToken = exchanged.idToken;
-        cachedTokenExp = jwtExpiry(exchanged.idToken) ?? 0;
-        webRefreshToken = exchanged.refreshToken;
-        webUser = userDisplayFromDto(exchanged.user);
-        await saveStoredAuth({ refreshToken: exchanged.refreshToken, user: exchanged.user });
-        queueMicrotask(() => emitWeb("auth-changed", { user: webUser, error: null }));
-        return webUser;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        queueMicrotask(() => emitWeb("auth-error", { error: msg }));
       }
     }
-  }
 
-  const stored = await loadStoredAuth();
-  if (!stored?.refreshToken || !stored.user?.id) {
-    webUser = null;
-    return null;
-  }
-  webRefreshToken = stored.refreshToken;
-  webUser = userDisplayFromDto(stored.user);
-  try {
-    await refreshWebTokenLocked();
-    return webUser;
-  } catch (err) {
-    if (err instanceof AuthHttpError && err.status === 401) {
-      webRefreshToken = null;
-      cachedIdToken = null;
+    const stored = await loadStoredAuth();
+    if (!stored?.refreshToken || !stored.user?.id) {
       webUser = null;
-      await clearStoredAuth();
       return null;
     }
-    return webUser;
+    webRefreshToken = stored.refreshToken;
+    webUser = userDisplayFromDto(stored.user);
+    try {
+      await refreshWebTokenLocked();
+      return webUser;
+    } catch (err) {
+      if (err instanceof AuthHttpError && err.status === 401) {
+        return null;
+      }
+      return webUser;
+    }
+  } finally {
+    webAuthHydrated = true;
   }
 }
 
@@ -451,6 +468,16 @@ function createDesktopUpdater() {
 
 const webTerminals = new Map<string, WebSocket>();
 let webDictation: { capture: PcmCaptureHandle; ws: WebSocket } | null = null;
+let webDictationStarting = false;
+let webDictationEpoch = 0;
+
+export function revokeAttachmentPreviews(items: PlatformAttachmentInput[]): void {
+  for (const item of items) {
+    if (item.previewUrl) {
+      URL.revokeObjectURL(item.previewUrl);
+    }
+  }
+}
 
 function toWsBase(httpBase: string): string {
   return httpBase.replace(/^https:/, "wss:").replace(/^http:/, "ws:");
@@ -797,42 +824,68 @@ export const native = {
       channel.onmessage = onEvent;
       return invoke("start_dictation", { onEvent: channel });
     }
-    if (webDictation) return;
-    const { data, error } = await cloudApi.POST("/transcribe/ticket");
-    if (error || !data) throw new Error("Failed to acquire dictation ticket");
-    const wsUrl = new URL(`${toWsBase(GCP_FUNCTIONS_URL)}/transcribe/stream`);
-    wsUrl.searchParams.set("ticket", data.ticket);
-    const ws = new WebSocket(wsUrl.toString());
-    ws.binaryType = "arraybuffer";
-    ws.onmessage = (ev) => {
-      if (typeof ev.data === "string") {
-        try {
-          const parsed = JSON.parse(ev.data) as DictationEvent;
-          if (parsed.type === "stopped" || parsed.type === "error") {
-            const cur = webDictation;
-            if (cur?.ws === ws) {
-              webDictation = null;
-              void cur.capture.stop().catch(() => {});
+    if (webDictation || webDictationStarting) return;
+    webDictationStarting = true;
+    const myEpoch = ++webDictationEpoch;
+    try {
+      const { data, error } = await cloudApi.POST("/transcribe/ticket");
+      if (error || !data) throw new Error("Failed to acquire dictation ticket");
+      if (myEpoch !== webDictationEpoch) return;
+      const wsUrl = new URL(`${toWsBase(GCP_FUNCTIONS_URL)}/transcribe/stream`);
+      wsUrl.searchParams.set("ticket", data.ticket);
+      const ws = new WebSocket(wsUrl.toString());
+      ws.binaryType = "arraybuffer";
+      ws.onmessage = (ev) => {
+        if (typeof ev.data === "string") {
+          try {
+            const parsed = JSON.parse(ev.data) as DictationEvent;
+            if (parsed.type === "stopped" || parsed.type === "error") {
+              const cur = webDictation;
+              if (cur?.ws === ws) {
+                webDictation = null;
+                void cur.capture.stop().catch(() => {});
+              }
             }
+            onEvent(parsed);
+          } catch {
           }
-          onEvent(parsed);
-        } catch {
         }
+      };
+      ws.onerror = () => onEvent({ type: "error", message: "Dictation WebSocket error" });
+      ws.onclose = () => {
+        const cur = webDictation;
+        if (cur?.ws === ws) {
+          webDictation = null;
+          void cur.capture.stop().catch(() => {});
+          onEvent({ type: "stopped" });
+        }
+      };
+      let capture: PcmCaptureHandle;
+      try {
+        capture = await startPcm16Capture((pcm16) => {
+          if (ws.readyState === WebSocket.OPEN) ws.send(pcm16);
+        });
+      } catch (err) {
+        ws.onclose = null;
+        ws.onerror = null;
+        ws.onmessage = null;
+        ws.close();
+        throw err;
       }
-    };
-    ws.onerror = () => onEvent({ type: "error", message: "Dictation WebSocket error" });
-    ws.onclose = () => {
-      const cur = webDictation;
-      if (cur?.ws === ws) {
-        webDictation = null;
-        void cur.capture.stop().catch(() => {});
-        onEvent({ type: "stopped" });
+      if (myEpoch !== webDictationEpoch) {
+        await capture.stop().catch(() => {});
+        ws.onclose = null;
+        ws.onerror = null;
+        ws.onmessage = null;
+        ws.close();
+        return;
       }
-    };
-    const capture = await startPcm16Capture((pcm16) => {
-      if (ws.readyState === WebSocket.OPEN) ws.send(pcm16);
-    });
-    webDictation = { capture, ws };
+      webDictation = { capture, ws };
+    } finally {
+      if (myEpoch === webDictationEpoch) {
+        webDictationStarting = false;
+      }
+    }
   },
 
   async stopDictation(): Promise<void> {
@@ -840,11 +893,16 @@ export const native = {
       await commands.stopDictation();
       return;
     }
+    webDictationEpoch += 1;
+    webDictationStarting = false;
     const cur = webDictation;
     if (!cur) return;
+    webDictation = null;
     await cur.capture.stop().catch(() => {});
     if (cur.ws.readyState === WebSocket.OPEN) {
       cur.ws.send(JSON.stringify({ type: "stop" }));
+    } else {
+      cur.ws.close();
     }
   },
 

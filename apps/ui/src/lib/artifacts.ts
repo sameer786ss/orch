@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
+import { clearMediaUrlCache } from "./images";
 import type { DocumentArtifactKind } from "./native";
+import { addSentryBreadcrumb } from "./sentry";
 import { newId } from "./transport";
 import { getExt, toRelativeWorkspacePath } from "./utils";
 import { useWorkspaceStore } from "./workspaces";
@@ -71,6 +73,8 @@ export const useArtifactsStore = create(
     openFile: (rawPath: string) => {
       const path = normalizeWorkspacePath(rawPath);
       const kind = resolveArtifactKind(path);
+      const ext = getExt(path) || "none";
+      addSentryBreadcrumb("artifact.open", "Opened artifact tab", { kind, extension: ext });
       set((s) => {
         const existing = s.tabs.find((t) => t.kind === kind && t.path === path);
         if (existing) {
@@ -86,6 +90,7 @@ export const useArtifactsStore = create(
     },
 
     openTerminal: () => {
+      addSentryBreadcrumb("artifact.open", "Opened terminal tab", { kind: "terminal" });
       set((s) => {
         const tab: ArtifactTab = { id: newId(), kind: "terminal", label: "Terminal" };
         s.tabs.push(tab);
@@ -98,17 +103,31 @@ export const useArtifactsStore = create(
       const path = normalizeWorkspacePath(rawPath);
       set((s) => {
         s.treeVersion += 1;
-        s.fileVersions[path] = (s.fileVersions[path] ?? 0) + 1;
+        if (!path || path === ".") {
+          for (const tab of s.tabs) {
+            if (tab.path) {
+              s.fileVersions[tab.path] = (s.fileVersions[tab.path] ?? 0) + 1;
+            }
+          }
+        } else {
+          s.fileVersions[path] = (s.fileVersions[path] ?? 0) + 1;
+        }
       });
     },
 
     bumpTreeVersion: () => {
       set((s) => {
         s.treeVersion += 1;
+        for (const tab of s.tabs) {
+          if (tab.path) {
+            s.fileVersions[tab.path] = (s.fileVersions[tab.path] ?? 0) + 1;
+          }
+        }
       });
     },
 
     dropWorkspaceTabs: () => {
+      clearMediaUrlCache();
       set((s) => {
         s.tabs = [];
         s.activeId = null;
@@ -156,6 +175,7 @@ export const useArtifactsStore = create(
     },
 
     reset: () => {
+      clearMediaUrlCache();
       set((s) => {
         Object.assign(s, INITIAL_STATE);
       });

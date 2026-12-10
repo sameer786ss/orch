@@ -14,18 +14,6 @@ pub trait RemoteShell: Send + Sync {
     async fn run(&self, command: &str, cwd: Option<&str>, timeout_secs: Option<u64>) -> AppResult<(i32, String)>;
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LeaseAcquire {
-    Acquired,
-    Busy,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LeaseBeat {
-    Alive { cancel_requested: bool },
-    Lost,
-}
-
 #[async_trait]
 pub trait SessionStore: Send + Sync {
     async fn load_conversation(&self, session_id: &str) -> AppResult<Conversation>;
@@ -44,10 +32,6 @@ pub trait SessionStore: Send + Sync {
         let conv = self.load_conversation(session_id).await?;
         Ok(crate::projection::project_after(&conv, after_seq))
     }
-    async fn latest_seq(&self, session_id: &str) -> AppResult<i64> {
-        let conv = self.load_conversation(session_id).await?;
-        Ok(crate::projection::last_seq_of(&conv))
-    }
     async fn record_usage(&self, _session_id: &str, _usage: TurnUsage) -> AppResult<()> {
         Ok(())
     }
@@ -55,18 +39,6 @@ pub trait SessionStore: Send + Sync {
         Ok(None)
     }
     async fn record_idempotency(&self, _session_id: &str, _key: &str, _run_id: &str, _seq: i64) -> AppResult<()> {
-        Ok(())
-    }
-    async fn acquire_run(&self, _session_id: &str, _run_id: &str) -> AppResult<LeaseAcquire> {
-        Ok(LeaseAcquire::Acquired)
-    }
-    async fn heartbeat(&self, _session_id: &str, _run_id: &str) -> AppResult<LeaseBeat> {
-        Ok(LeaseBeat::Alive { cancel_requested: false })
-    }
-    async fn release_run(&self, _session_id: &str, _run_id: &str) -> AppResult<()> {
-        Ok(())
-    }
-    async fn request_cancel(&self, _session_id: &str) -> AppResult<()> {
         Ok(())
     }
     async fn set_session_title(&self, _session_id: &str, _title: &str) -> AppResult<()> {

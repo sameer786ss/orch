@@ -112,25 +112,28 @@ pub async fn attach_user(
 
     let hash = phone_hash(&state.config.project_id, phone);
     if state.verified_users_cache.get(&uid).await.as_deref() != Some(hash.as_str()) {
-        sqlx::query(
+        let rows: Vec<(String, String)> = sqlx::query_as(
             r#"
-            INSERT INTO verified_users (user_id, phone_hash, created_at)
-            VALUES ($1, $2, $3)
-            ON CONFLICT DO NOTHING
+            WITH existing AS (
+                SELECT user_id, phone_hash
+                FROM verified_users
+                WHERE user_id = $1 OR phone_hash = $2
+            ),
+            inserted AS (
+                INSERT INTO verified_users (user_id, phone_hash, created_at)
+                SELECT $1, $2, $3
+                WHERE NOT EXISTS (SELECT 1 FROM existing)
+                ON CONFLICT DO NOTHING
+                RETURNING user_id, phone_hash
+            )
+            SELECT user_id, phone_hash FROM existing
+            UNION ALL
+            SELECT user_id, phone_hash FROM inserted
             "#,
         )
         .bind(&uid)
         .bind(&hash)
         .bind(now_ms())
-        .execute(&state.db.pool)
-        .await
-        .map_err(|e| ApiError::internal(format!("verified user insert failed: {e}")))?;
-
-        let rows: Vec<(String, String)> = sqlx::query_as(
-            "SELECT user_id, phone_hash FROM verified_users WHERE user_id = $1 OR phone_hash = $2",
-        )
-        .bind(&uid)
-        .bind(&hash)
         .fetch_all(&state.db.pool)
         .await
         .map_err(|e| ApiError::internal(format!("verified user lookup failed: {e}")))?;
@@ -173,6 +176,13 @@ pub async fn attach_user(
 
         state.verified_users_cache.insert(uid.clone(), hash).await;
     }
+
+    sentry::configure_scope(|scope| {
+        scope.set_user(Some(sentry::User {
+            id: Some(uid.clone()),
+            ..Default::default()
+        }));
+    });
 
     request
         .extensions_mut()

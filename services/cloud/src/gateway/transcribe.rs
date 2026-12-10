@@ -86,15 +86,29 @@ pub async fn stream_ws(
         .map(str::trim)
         .filter(|t| !t.is_empty())
         .ok_or_else(ApiError::unauthorized)?;
-    state
+    let user_id = state
         .transcribe_tickets
         .remove(ticket)
         .await
         .ok_or_else(ApiError::unauthorized)?;
 
+    sentry::configure_scope(|scope| {
+        scope.set_user(Some(sentry::User {
+            id: Some(user_id.clone()),
+            ..Default::default()
+        }));
+    });
+    let hub = std::sync::Arc::new(sentry::Hub::new_from_top(sentry::Hub::current()));
+    let span = tracing::info_span!("dictation.ws_session", user_id = %user_id);
+
     Ok(ws
         .max_message_size(512 * 1024)
-        .on_upgrade(move |socket| run_session(state, socket)))
+        .on_upgrade(move |socket| {
+            sentry::SentryFutureExt::bind_hub(
+                tracing::Instrument::instrument(run_session(state, socket), span),
+                hub,
+            )
+        }))
 }
 
 async fn send_event(

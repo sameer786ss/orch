@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Query, State};
@@ -14,8 +14,6 @@ use tokio_util::sync::CancellationToken;
 use crate::server::backend::{OpenedTerminal, OrchBackend, OrchUser};
 use crate::server::error::{OrchdError, OrchdResult};
 
-const TERMINAL_PING_SECS: u64 = 30;
-const TERMINAL_IDLE_TIMEOUT_SECS: u64 = 90;
 const TERMINAL_WRITE_TIMEOUT_SECS: u64 = 5;
 
 #[derive(Deserialize)]
@@ -88,32 +86,18 @@ async fn send_control(
 
 async fn bridge(socket: WebSocket, mut opened: OpenedTerminal, shutdown: CancellationToken) {
     let (mut ws_tx, mut ws_rx) = socket.split();
-    let mut ping_interval = tokio::time::interval(Duration::from_secs(TERMINAL_PING_SECS));
-    ping_interval.tick().await;
-    let idle_timeout = Duration::from_secs(TERMINAL_IDLE_TIMEOUT_SECS);
-    let mut last_activity = Instant::now();
 
     loop {
         tokio::select! {
             biased;
             _ = shutdown.cancelled() => break,
-            _ = ping_interval.tick() => {
-                if last_activity.elapsed() >= idle_timeout {
-                    break;
-                }
-                if !send_ws(&mut ws_tx, Message::Ping(Vec::new().into())).await {
-                    break;
-                }
-            }
             ws_item = ws_rx.next() => match ws_item {
                 Some(Ok(Message::Binary(bytes))) => {
-                    last_activity = Instant::now();
                     if !bytes.is_empty() && opened.session.write(bytes.to_vec()).await.is_err() {
                         break;
                     }
                 }
                 Some(Ok(Message::Text(text))) => {
-                    last_activity = Instant::now();
                     match serde_json::from_str::<ClientControlMsg>(&text) {
                         Ok(ClientControlMsg::Resize { cols, rows }) => {
                             let _ = opened.session.resize(cols.clamp(10, 500), rows.clamp(4, 200)).await;
@@ -122,9 +106,8 @@ async fn bridge(socket: WebSocket, mut opened: OpenedTerminal, shutdown: Cancell
                         Err(_) => {}
                     }
                 }
-                Some(Ok(Message::Pong(_))) => last_activity = Instant::now(),
+                Some(Ok(Message::Pong(_))) => {}
                 Some(Ok(Message::Ping(payload))) => {
-                    last_activity = Instant::now();
                     if !send_ws(&mut ws_tx, Message::Pong(payload)).await {
                         break;
                     }

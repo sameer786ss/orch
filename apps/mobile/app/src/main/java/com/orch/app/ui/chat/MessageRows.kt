@@ -581,7 +581,6 @@ private fun CopyAction(text: String) {
 
 @Composable
 private fun EarlierButton(loading: Boolean, failed: Boolean, onLoad: () -> Unit) {
-    LaunchedEffect(failed) { if (!failed) onLoad() }
     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         if (loading) {
             CircularProgressIndicator(

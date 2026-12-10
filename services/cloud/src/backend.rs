@@ -279,7 +279,6 @@ impl OrchEnvironment for CloudEnv {
         for sid in &session_ids {
             supervisor.cancel(&user.id, sid);
             supervisor.evict(&user.id, sid);
-            let _ = self.state.db.request_cancel(sid).await;
         }
         self.state
             .sandbox_manager
@@ -292,6 +291,7 @@ impl OrchEnvironment for CloudEnv {
         Ok(())
     }
 
+    #[tracing::instrument(name = "cloud.warm_project", skip(self, user), fields(user_id = %user.id, project_id = %project_id))]
     async fn warm_project(&self, user: &OrchUser, project_id: &str) -> AppResult<()> {
         let rec = self
             .state
@@ -311,9 +311,17 @@ impl OrchEnvironment for CloudEnv {
         };
         let mgr = self.state.sandbox_manager.clone();
         let uid = user.id.clone();
-        tokio::spawn(async move {
-            let _ = mgr.acquire(&uid, &cw).await;
-        });
+        let hub = Arc::new(sentry::Hub::new_from_top(sentry::Hub::current()));
+        let span = tracing::info_span!("cloud.warm_project_acquire", user_id = %uid, workspace = %cw.uri);
+        tokio::spawn(sentry::SentryFutureExt::bind_hub(
+            tracing::Instrument::instrument(
+                async move {
+                    let _ = mgr.acquire(&uid, &cw).await;
+                },
+                span,
+            ),
+            hub,
+        ));
         Ok(())
     }
 
@@ -347,11 +355,15 @@ impl OrchEnvironment for CloudEnv {
 
     async fn delete_session(&self, user: &OrchUser, session_id: &str) -> AppResult<Option<String>> {
         let rec = self.verify_session_owner_rec(&user.id, session_id).await?;
-        let _ = self.state.db.request_cancel(session_id).await;
         self.state.db.delete_session_atomic(session_id).await?;
         Ok(Some(rec.workspace_uri))
     }
 
+    #[tracing::instrument(
+        name = "cloud.prepare_turn",
+        skip(self, user, req, _model),
+        fields(user_id = %user.id, session_id = %session_id, workspace = %req.workspace, model = %req.model)
+    )]
     async fn prepare_turn(
         &self,
         user: &OrchUser,
@@ -360,6 +372,11 @@ impl OrchEnvironment for CloudEnv {
         _model: &ModelInfo,
     ) -> AppResult<PreparedTurn> {
         let cw = workspace::normalize(&req.workspace)?;
+        sentry::configure_scope(|scope| {
+            scope.set_tag("orch.session_id", session_id);
+            scope.set_tag("orch.workspace", &cw.uri);
+            scope.set_tag("orch.model", &req.model);
+        });
         let budget_fut = async {
             self.state
                 .require_budget(&user.id)
@@ -369,7 +386,7 @@ impl OrchEnvironment for CloudEnv {
                     body: e.message().to_string(),
                 })
         };
-        let (_, (session_rec, _)) = tokio::try_join!(
+        let (_, (session_rec, created)) = tokio::try_join!(
             budget_fut,
             self.state.db.ensure_session(session_id, &cw.uri, &user.id),
         )?;
@@ -386,10 +403,16 @@ impl OrchEnvironment for CloudEnv {
         });
 
         let store = self.session_store();
-        let initial_seq = store.latest_seq(session_id).await?;
+        let conversation = if created {
+            rig::conversation::Conversation::new()
+        } else {
+            store.load_conversation(session_id).await?
+        };
+        let initial_seq = orch_core::projection::last_seq_of(&conversation);
 
         Ok(PreparedTurn {
             initial_seq,
+            conversation,
             existing_title: (!session_rec.title.is_empty()).then_some(session_rec.title.clone()),
             workspace_key: cw.uri,
             workspace_display: Some(cw.repo_dir),
@@ -402,10 +425,6 @@ impl OrchEnvironment for CloudEnv {
             store,
             llm,
         })
-    }
-
-    async fn request_cancel(&self, _user: &OrchUser, session_id: &str) -> AppResult<()> {
-        self.state.db.request_cancel(session_id).await
     }
 
     async fn upload_blob(
@@ -439,6 +458,7 @@ impl OrchEnvironment for CloudEnv {
         })
     }
 
+    #[tracing::instrument(name = "cloud.open_workspace", skip(self, user), fields(user_id = %user.id, workspace = %workspace))]
     async fn open_workspace(&self, user: &OrchUser, workspace: &str) -> AppResult<WorkspaceHandle> {
         let cw = workspace::normalize(workspace)?;
         let lease = Arc::new(self.state.sandbox_manager.acquire(&user.id, &cw).await?);
@@ -455,6 +475,7 @@ impl OrchEnvironment for CloudEnv {
         })
     }
 
+    #[tracing::instrument(name = "cloud.list_tree", skip(self, user), fields(user_id = %user.id, workspace = %workspace, subpath = ?subpath))]
     async fn list_tree(
         &self,
         user: &OrchUser,
@@ -469,6 +490,7 @@ impl OrchEnvironment for CloudEnv {
             .await
     }
 
+    #[tracing::instrument(name = "cloud.open_terminal", skip(self, user), fields(user_id = %user.id, workspace = %workspace, cols = cols, rows = rows))]
     async fn open_terminal(
         &self,
         user: &OrchUser,

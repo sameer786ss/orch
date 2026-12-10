@@ -2,6 +2,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { createOrchClient } from "@orch/api-client";
 import { commands } from "./bindings";
 import { GCP_FUNCTIONS_URL, IS_WEB } from "./env";
+import { addSentryBreadcrumb, getSentryTraceHeaders } from "./sentry";
 
 export type OrchTarget = "local" | "cloud";
 
@@ -139,6 +140,10 @@ function unpackFetchResponse(buffer: ArrayBuffer): Response {
 
 async function localFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const { method, path, headers, body } = normalizeUrlAndHeaders(input, init);
+  const traceHeaders = getSentryTraceHeaders();
+  for (const [k, v] of Object.entries(traceHeaders)) {
+    if (!headers[k]) headers[k] = v;
+  }
   const bytes = await readBodyBytes(input, body);
   const rawCopy = new Uint8Array(bytes.byteLength);
   rawCopy.set(bytes);
@@ -295,6 +300,7 @@ export function openSseStream(opts: SseStreamOptions): () => void {
         const tok = webTokenGetter ? await webTokenGetter(attempts > 0) : "";
         const headers: Record<string, string> = {
           Accept: "text/event-stream",
+          ...getSentryTraceHeaders(),
         };
         if (tok) headers.Authorization = `Bearer ${tok}`;
         if (cursor > 0) headers["Last-Event-ID"] = String(cursor);
@@ -316,6 +322,12 @@ export function openSseStream(opts: SseStreamOptions): () => void {
           opts.onError?.(msg, fatal);
           if (fatal) break;
           attempts += 1;
+          addSentryBreadcrumb(
+            "sse.stream",
+            "SSE stream HTTP retry",
+            { streamKey: opts.streamKey, status: resp.status, attempt: attempts },
+            "warning",
+          );
           if (isSession && attempts > 6) break;
           await new Promise((r) => setTimeout(r, Math.min(500 * attempts, 4000)));
           continue;

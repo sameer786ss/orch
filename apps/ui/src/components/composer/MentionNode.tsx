@@ -44,15 +44,26 @@ export const FileMention = Mention.extend({
 });
 
 export function extractPromptFromDoc(doc: ProseNode): string {
-  let text = "";
-  doc.descendants((node) => {
-    if (node.type.name === "mention") {
-      text += `@[${node.attrs.id || ""}] `;
-      return false;
+  const blocks: string[] = [];
+  const collect = (node: ProseNode) => {
+    if (node.isTextblock) {
+      let line = "";
+      node.descendants((child) => {
+        if (child.type.name === "mention") {
+          line += `@[${child.attrs.id || ""}]`;
+          return false;
+        }
+        if (child.isText) {
+          line += child.text;
+        } else if (child.type.name === "hardBreak") {
+          line += "\n";
+        }
+      });
+      blocks.push(line);
+      return;
     }
-    if (node.isText) text += node.text;
-    else if (node.type.name === "hardBreak") text += "\n";
-    else if (node.isBlock && text.length > 0 && !text.endsWith("\n")) text += "\n";
-  });
-  return text;
+    node.forEach(collect);
+  };
+  doc.forEach(collect);
+  return blocks.join("\n");
 }

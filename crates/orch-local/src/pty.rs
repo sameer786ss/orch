@@ -38,7 +38,18 @@ impl LocalPtySession {
     }
 
     pub fn kill(&self) {
-        let _ = self.child.lock().kill();
+        let mut child = self.child.lock();
+        if let Ok(Some(_)) = child.try_wait() {
+            return;
+        }
+        let _ = child.kill();
+        if let Ok(Some(_)) = child.try_wait() {
+            return;
+        }
+        let child_arc = self.child.clone();
+        std::thread::spawn(move || {
+            let _ = child_arc.lock().wait();
+        });
     }
 }
 

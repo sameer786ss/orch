@@ -15,7 +15,6 @@ pub const MAX_DIR_ENTRIES: usize = 5_000;
 pub const SESSION_ID_MAX_LEN: usize = 64;
 pub const STREAM_KEEPALIVE_SECS: u64 = 15;
 pub const SUBSCRIBER_CHANNEL_CAPACITY: usize = 256;
-pub const HEARTBEAT_SECS: u64 = 10;
 pub const FINISHED_RUN_TTL_SECS: u64 = 120;
 
 pub const SKIP_DIRS: &[&str] = &[

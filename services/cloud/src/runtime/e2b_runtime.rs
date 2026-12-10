@@ -102,6 +102,11 @@ impl SandboxManager {
             .clone()
     }
 
+    #[tracing::instrument(
+        name = "e2b.acquire_lease",
+        skip(self, workspace),
+        fields(user_id = %user_id, workspace = %workspace.uri, sandbox_id = tracing::field::Empty)
+    )]
     pub async fn acquire(&self, user_id: &str, workspace: &CloudWorkspace) -> AppResult<SandboxLease> {
         let doc_id = workspace_doc_id(user_id, &workspace.uri);
         let workspace_opt = self.db.get_workspace(&doc_id).await?;
@@ -150,12 +155,35 @@ impl SandboxManager {
 
         let mut conn = guard.conn.clone();
 
+        if let Some(ref existing) = conn
+            && guard.active_leases == 0
+        {
+            match self.client.connect_sandbox(&existing.sandbox_id).await? {
+                Some(resumed) => {
+                    if record.domain != resumed.domain || record.envd_access_token != resumed.access_token {
+                        record.domain = resumed.domain.clone();
+                        record.envd_access_token = resumed.access_token.clone();
+                        record.updated_at = now_ms();
+                        let _ = self.db.upsert_workspace(&record).await;
+                    }
+                    conn = Some(resumed);
+                }
+                None => {
+                    conn = None;
+                    guard.conn = None;
+                    guard.repo_ready = false;
+                }
+            }
+        }
+
         if conn.is_none() && !record.sandbox_id.is_empty() {
             if let Some(resumed) = self.client.connect_sandbox(&record.sandbox_id).await? {
-                record.domain = resumed.domain.clone();
-                record.envd_access_token = resumed.access_token.clone();
-                record.updated_at = now_ms();
-                let _ = self.db.upsert_workspace(&record).await;
+                if record.domain != resumed.domain || record.envd_access_token != resumed.access_token {
+                    record.domain = resumed.domain.clone();
+                    record.envd_access_token = resumed.access_token.clone();
+                    record.updated_at = now_ms();
+                    let _ = self.db.upsert_workspace(&record).await;
+                }
                 guard.repo_ready = record.repo_ready;
                 conn = Some(resumed);
             }
@@ -177,12 +205,18 @@ impl SandboxManager {
         }
 
         let conn = conn.expect("sandbox connection resolved");
+        tracing::Span::current().record("sandbox_id", conn.sandbox_id.as_str());
+        sentry::configure_scope(|scope| {
+            scope.set_tag("e2b.sandbox_id", &conn.sandbox_id);
+        });
         if !guard.repo_ready {
             self.ensure_workspace_ready(&conn, &record.repo_dir, &record.repo_url).await?;
             guard.repo_ready = true;
-            record.repo_ready = true;
-            record.updated_at = now_ms();
-            let _ = self.db.upsert_workspace(&record).await;
+            if !record.repo_ready {
+                record.repo_ready = true;
+                record.updated_at = now_ms();
+                let _ = self.db.upsert_workspace(&record).await;
+            }
         }
 
         guard.conn = Some(conn.clone());
@@ -202,6 +236,7 @@ impl SandboxManager {
         })
     }
 
+    #[tracing::instrument(name = "e2b.destroy_workspace", skip(self), fields(doc_id = %doc_id, sandbox_id = %stored_sandbox_id))]
     pub async fn destroy_workspace(&self, doc_id: &str, stored_sandbox_id: &str) -> AppResult<()> {
         let slot = self.slot_for(doc_id);
         let mut guard = slot.lock().await;
@@ -407,17 +442,11 @@ impl SandboxManager {
             let mut pending_inputs: Vec<Vec<u8>> = Vec::new();
             let mut pending_resize: Option<(u16, u16)> = None;
             let mut exited = false;
-            let mut keepalive = tokio::time::interval(Duration::from_secs(300));
-            keepalive.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            keepalive.tick().await;
 
             loop {
                 tokio::select! {
                     biased;
                     _ = kill_watch.cancelled() => break,
-                    _ = keepalive.tick() => {
-                        let _ = client.refresh_sandbox_timeout(&conn.sandbox_id).await;
-                    }
                     ctrl = cmd_rx.recv() => match ctrl {
                         Some(PtyControl::Input(bytes)) => {
                             if let Some(p) = pid {
@@ -779,13 +808,13 @@ impl Workspace for E2bWorkspace {
 
         let script = match listing {
             Listing::All => {
-                "find . -not -path '*/.git/*' -not -name '.git' -type f -print0"
+                "find . -name .git -prune -o -type f -print0"
             }
             Listing::Hidden => {
-                "if [ -d .git ]; then git ls-files -z --cached --others --exclude-standard; else find . -not -path '*/.git/*' -not -name '.git' -type f -print0; fi"
+                "if [ -d .git ]; then git ls-files -z --cached --others --exclude-standard; else find . \\( -name .git -o -name node_modules -o -name target -o -name dist -o -name build -o -name .next -o -name .nuxt -o -name .venv -o -name venv -o -name __pycache__ -o -name .cache -o -name .turbo \\) -prune -o -type f -print0; fi"
             }
             Listing::Visible => {
-                "if [ -d .git ]; then git ls-files -z --cached --others --exclude-standard; else find . -not -path '*/.*' -not -path '*/target/*' -not -path '*/node_modules/*' -type f -print0; fi"
+                "if [ -d .git ]; then git ls-files -z --cached --others --exclude-standard; else find . \\( -name '.*' ! -name '.' -o -name node_modules -o -name target -o -name dist -o -name build -o -name venv -o -name __pycache__ -o -name coverage \\) -prune -o -type f -print0; fi"
             }
         };
         let (code, stdout, stderr) = self.with_lease(|lease| async move {

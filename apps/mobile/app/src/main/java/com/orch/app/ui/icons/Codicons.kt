@@ -4,24 +4,13 @@ import androidx.annotation.DrawableRes
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.PlatformTextStyle
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.composables.icons.codicons.R as CodiconR
-import com.orch.app.ui.theme.CodiconFontFamily
 
 /**
  * Official VS Code Codicons drawable references from `com.composables:icons-codicons-android`.
@@ -77,36 +66,5 @@ fun Codicon(
         contentDescription = contentDescription,
         tint = tint,
         modifier = modifier.size(size)
-    )
-}
-
-@Composable
-fun CodiconGlyph(
-    glyph: Char,
-    contentDescription: String?,
-    modifier: Modifier = Modifier,
-    size: TextUnit = 18.sp,
-    tint: Color = LocalContentColor.current
-) {
-    val semanticsModifier = if (contentDescription != null) {
-        modifier.semantics {
-            this.contentDescription = contentDescription
-            this.role = Role.Image
-        }
-    } else {
-        modifier.clearAndSetSemantics {}
-    }
-    Text(
-        text = glyph.toString(),
-        color = tint,
-        style = TextStyle(
-            fontFamily = CodiconFontFamily,
-            fontSize = size,
-            lineHeight = size,
-            platformStyle = PlatformTextStyle(includeFontPadding = false)
-        ),
-        softWrap = false,
-        maxLines = 1,
-        modifier = semanticsModifier
     )
 }

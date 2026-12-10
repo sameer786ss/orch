@@ -50,24 +50,22 @@ pub struct CompactionMetaAside {
     pub context_tokens: u64,
 }
 
-/// Even sequence numbers for conversation entries (`2, 4, 6, ...`), reserving
-/// `1` for empty-session standalone failures and odd numbers (`seq + 1`) for
-/// terminal turn outcomes (`Failed` / `Stopped`) attached after each entry so
-/// `last_seq` strictly advances when a turn ends without emitting a new entry.
+/// Stride between consecutive conversation entries (`1024, 2048, 3072, ...`),
+/// reserving `1..1024` for pre-message standalone turn outcomes on an empty
+/// session and `entry_seq(id) + 1..` for turn outcomes and standalone failures
+/// anchored after each entry so `last_seq` strictly advances on every turn.
+pub const SEQ_STRIDE: i64 = 1024;
+
 pub fn entry_seq(id: MessageId) -> i64 {
-    (id.get() as i64) * 2 + 2
+    (id.get() as i64 + 1) * SEQ_STRIDE
 }
 
 pub fn last_seq_of(conv: &Conversation) -> i64 {
-    let base = conv.entries().next_back().map(|e| entry_seq(e.id)).unwrap_or(0);
-    let has_terminal_tail = conv.turns().next_back().is_some_and(|(_, r)| {
-        matches!(r.end, Some(TurnEnd::Failed { .. } | TurnEnd::Stopped { .. }))
-    });
-    if has_terminal_tail {
-        base + 1
-    } else {
-        base
-    }
+    let entry_max = conv.entries().next_back().map(|e| entry_seq(e.id)).unwrap_or(0);
+    project_conversation(conv)
+        .into_iter()
+        .map(|(_, last, _)| last)
+        .fold(entry_max, i64::max)
 }
 
 pub fn set_attachments_aside(conv: &mut Conversation, after: MessageId, attachments: &[AttachmentView]) {
@@ -413,8 +411,14 @@ fn flush_standalone_anchors(
 ) {
     for (anchor_id, anchor_seq) in pending.drain(..) {
         if let Some(list) = standalone_after.remove(&Some(anchor_id)) {
+            let mut base = out
+                .last()
+                .map(|(_, last, _)| *last)
+                .unwrap_or(0)
+                .max(anchor_seq);
             for (aside_id, end) in list {
-                emit_standalone_turn_end(aside_id, end, anchor_seq + 1, out);
+                base += 1;
+                emit_standalone_turn_end(aside_id, end, base, out);
             }
         }
     }
@@ -434,8 +438,10 @@ pub fn project_conversation(conv: &Conversation) -> Vec<(i64, i64, ChatMessageVi
     let mut work_open = false;
 
     if let Some(early) = turn_outcomes.standalone_after.remove(&None) {
+        let mut seq = 0i64;
         for (aside_id, end) in early {
-            emit_standalone_turn_end(aside_id, end, 1, &mut out);
+            seq += 1;
+            emit_standalone_turn_end(aside_id, end, seq, &mut out);
         }
     }
 

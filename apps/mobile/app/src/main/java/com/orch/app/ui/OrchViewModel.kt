@@ -14,7 +14,10 @@ import com.orch.app.data.OrchPreferences
 import com.orch.app.data.runCatchingSuspend
 import com.orch.app.data.toApiError
 import com.orch.app.terminal.TerminalUi
+import io.sentry.Breadcrumb
 import io.sentry.Sentry
+import io.sentry.SentryLevel
+import io.sentry.SpanStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -78,6 +81,12 @@ class OrchViewModel(
             currentWorkspaceUri = { chatController.chat.value.workspaceUri },
             isChatProjectLocked = { chatController.chat.value.projectLocked },
             onProjectChangedForChat = { project -> chatController.onActiveProjectChanged(project) },
+            onProjectDeleted = { deletedId, deletedWorkspace, nextProject ->
+                if (deletedWorkspace != null) {
+                    sessionsController.removeWorkspaceSessions(deletedWorkspace)
+                }
+                chatController.onProjectDeleted(deletedId, nextProject)
+            },
             onStartNewChat = { projectId -> chatController.newChat(projectId) },
             reportError = ::report
         )
@@ -130,10 +139,16 @@ class OrchViewModel(
 
     private fun bootstrapAll() {
         viewModelScope.launch {
+            val tx = Sentry.startTransaction("app.bootstrap", "ui.load")
             val savedModelIdDeferred = async { preferences.modelId.first().takeIf { it.isNotBlank() } }
             val savedEffortDeferred = async { preferences.thinkingEffort.first() }
             val boot = runCatchingSuspend { core.bootstrap() }
-                .onFailure(::captureUnexpected)
+                .onFailure { err ->
+                    tx.throwable = err
+                    tx.finish(SpanStatus.INTERNAL_ERROR)
+                    Sentry.reportFullyDisplayed()
+                    captureUnexpected(err)
+                }
                 .getOrNull() ?: return@launch
 
             chatController.setLimits(boot.limits)
@@ -141,12 +156,17 @@ class OrchViewModel(
             chatController.applyModels(boot.models, savedModelIdDeferred.await(), savedEffortDeferred.await())
             workspaceController.applyProjects(boot.projects)
             sessionsController.refreshSessions()
+            tx.setData("models_count", boot.models.size)
+            tx.setData("projects_count", boot.projects.size)
+            tx.finish(SpanStatus.OK)
+            Sentry.reportFullyDisplayed()
         }
     }
 
     private fun handleUserEvent(event: UserEvent) {
         when (event) {
             is UserEvent.SessionChanged -> {
+                sessionsController.onSessionChanged(event)
                 sessionsController.refreshSessions()
                 chatController.handleSessionChanged(event)
             }
@@ -157,6 +177,13 @@ class OrchViewModel(
             is UserEvent.ProjectsChanged -> workspaceController.refreshProjects()
             is UserEvent.BudgetChanged -> refreshBudget()
             is UserEvent.ResyncRequired -> {
+                Sentry.addBreadcrumb(
+                    Breadcrumb().apply {
+                        category = "sse.user_events"
+                        message = "User event stream requested full resync"
+                        level = SentryLevel.WARNING
+                    }
+                )
                 workspaceController.refreshProjects()
                 sessionsController.refreshSessions()
                 refreshBudget()
@@ -196,6 +223,7 @@ class OrchViewModel(
     fun openFile(path: String) = workspaceController.openFile(path)
     fun closeArtifact() = workspaceController.closeArtifact()
     fun saveArtifact(destination: Uri) = workspaceController.saveArtifact(destination)
+    suspend fun searchWorkspaceFiles(query: String) = workspaceController.searchWorkspaceFiles(query)
     suspend fun loadBlobFile(blobId: String): File? = workspaceController.loadBlobFile(blobId)
     fun connectTerminal(workspace: String, cols: Int, rows: Int) =
         workspaceController.connectTerminal(workspace, cols, rows)
@@ -210,16 +238,21 @@ class OrchViewModel(
     fun cancelDictation() = chatController.cancelDictation()
 
     fun onOAuthRedirect(uri: Uri) {
-        if (!uri.scheme.equals("orch", ignoreCase = true) || !uri.host.equals("oauth", ignoreCase = true)) return
+        if (!uri.scheme.equals("orch", ignoreCase = true)) return
+        val host = uri.host?.lowercase().orEmpty()
         val route = uri.path?.trim('/') ?: ""
-        val status = uri.getQueryParameter("status")
-        if (route == "composio") {
-            if (status == "success") {
-                notice("Connector connected")
-                loadConnectors()
-            } else {
-                notice("The connector sign-in was not completed.")
-            }
+        val isComposio = (host == "oauth" && route == "composio") || host == "oauth-callback"
+        if (!isComposio) return
+        val status = uri.getQueryParameter("status")?.lowercase().orEmpty()
+        if (status == "success" || status == "connected") {
+            notice("Connector connected")
+            loadConnectors()
+        } else {
+            val detail = uri.getQueryParameter("message")?.takeIf { it.isNotBlank() }
+                ?: uri.getQueryParameter("error")?.takeIf { it.isNotBlank() }
+                ?: "The connector sign-in was not completed."
+            notice(detail)
+            loadConnectors()
         }
     }
 

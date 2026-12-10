@@ -4,7 +4,6 @@ import android.content.ClipData
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -19,7 +18,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -222,8 +220,7 @@ fun ChatMarkdown(
         )
     }
 
-    val useStreaming = remember { incremental }
-    if (useStreaming) {
+    if (incremental) {
         var generation by remember { mutableIntStateOf(0) }
         val latestText by rememberUpdatedState(text)
         val streamingState = key(generation) { rememberStreamingMarkdownState() }
@@ -439,13 +436,11 @@ private fun ChatMarkdownTable(
         val verticalDividersWidth = 1.dp * (parsed.columnCount - 1).coerceAtLeast(0)
         val availableWidth = (maxWidth - 2.dp - verticalDividersWidth).coerceAtLeast(0.dp)
         val totalNatural = naturalWidths.fold(0.dp) { acc, w -> acc + w }
-        val needsScroll = totalNatural > availableWidth
-        val columnWidths = if (!needsScroll && totalNatural > 0.dp) {
+        val columnWidths = if (totalNatural > 0.dp) {
             naturalWidths.map { w -> availableWidth * (w / totalNatural) }
         } else {
             naturalWidths
         }
-        val tableContentWidth = columnWidths.fold(0.dp) { acc, w -> acc + w } + verticalDividersWidth
 
         Column(
             modifier = Modifier
@@ -454,13 +449,7 @@ private fun ChatMarkdownTable(
                 .border(1.dp, dividerColor, MaterialTheme.shapes.medium)
                 .background(MaterialTheme.colorScheme.surfaceVariant)
         ) {
-            Column(
-                modifier = if (needsScroll) {
-                    Modifier.horizontalScroll(rememberScrollState())
-                } else {
-                    Modifier.fillMaxWidth()
-                }
-            ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 if (parsed.headerCells.isNotEmpty()) {
                     TableRowView(
                         content = content,
@@ -476,7 +465,7 @@ private fun ChatMarkdownTable(
                     if (parsed.bodyRows.isNotEmpty()) {
                         HorizontalDivider(
                             color = dividerColor,
-                            modifier = Modifier.width(tableContentWidth)
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
                 }
@@ -495,7 +484,7 @@ private fun ChatMarkdownTable(
                     if (rowIndex < parsed.bodyRows.lastIndex) {
                         HorizontalDivider(
                             color = cellDividerColor,
-                            modifier = Modifier.width(tableContentWidth)
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
                 }

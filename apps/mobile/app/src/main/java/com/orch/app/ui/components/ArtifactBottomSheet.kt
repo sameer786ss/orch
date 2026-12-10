@@ -1,6 +1,7 @@
 package com.orch.app.ui.components
 
 import android.app.Activity
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -8,6 +9,11 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.LruCache
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.foundation.Image
@@ -20,10 +26,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -36,16 +46,21 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,29 +73,40 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import coil3.compose.AsyncImage
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import com.orch.app.data.ArtifactContent
 import com.orch.app.data.ArtifactState
+import com.orch.app.data.DocxBlock
+import com.orch.app.data.SheetTable
 import com.orch.app.ui.chat.ChatMarkdown
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.icons.FileIcon
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchMonoBody
+import com.orch.app.ui.theme.OrchMonoLabel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
 import java.io.File
 
 @Composable
@@ -118,33 +144,57 @@ fun ArtifactPanelContent(
     val subtitle: String
     val mime: String
     val canDownload: Boolean
+    val copyableText: String?
     when (state) {
         is ArtifactState.Ready -> {
             name = state.name
             subtitle = state.sizeBytes?.let { "${state.path}  ·  ${formatBytes(it)}" } ?: state.path
             mime = state.mime.ifBlank { DEFAULT_MIME }
             canDownload = true
+            copyableText = when (val c = state.content) {
+                is ArtifactContent.Text -> c.text
+                is ArtifactContent.Html -> c.text
+                is ArtifactContent.Svg -> c.text
+                is ArtifactContent.Table -> c.rawText
+                else -> null
+            }
         }
         is ArtifactState.Failed -> {
             name = state.name
             subtitle = state.path
             mime = DEFAULT_MIME
-            canDownload = true
+            canDownload = false
+            copyableText = null
         }
         is ArtifactState.Loading -> {
             name = state.name
             subtitle = state.path
             mime = DEFAULT_MIME
             canDownload = false
+            copyableText = null
         }
         ArtifactState.Hidden -> return
+    }
+
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    var copied by remember(state) { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1500)
+            copied = false
+        }
     }
 
     val saveContract = remember { CreateDocumentWithMime() }
     val saveLauncher = rememberLauncherForActivityResult(saveContract) { destination ->
         if (destination != null) onSave(destination)
     }
-    val download = { saveLauncher.launch(name to mime) }
+    val download = {
+        if (canDownload) {
+            saveLauncher.launch(name to mime)
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         OrchSheetHeader(
@@ -153,6 +203,22 @@ fun ArtifactPanelContent(
             leading = { FileIcon(name = name, size = 22.dp) },
             onClose = onDismiss,
             actions = {
+                if (copyableText != null) {
+                    IconButton(
+                        onClick = {
+                            scope.launch {
+                                clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(name, copyableText)))
+                                copied = true
+                            }
+                        }
+                    ) {
+                        Codicon(
+                            resId = if (copied) Codicons.Check else Codicons.Copy,
+                            contentDescription = if (copied) "Copied" else "Copy contents",
+                            tint = if (copied) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
                 if (saving) {
                     Box(modifier = Modifier.size(OrchDimens.TouchTarget), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(
@@ -161,12 +227,12 @@ fun ArtifactPanelContent(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                } else {
-                    IconButton(onClick = download, enabled = canDownload) {
+                } else if (canDownload) {
+                    IconButton(onClick = download) {
                         Codicon(
                             resId = Codicons.Download,
                             contentDescription = "Download",
-                            tint = if (canDownload) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                            tint = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
@@ -180,16 +246,18 @@ fun ArtifactPanelContent(
         ) {
             when (state) {
                 is ArtifactState.Loading -> OrchCenteredSpinner()
-                is ArtifactState.Failed -> DownloadPanel(
-                    fileName = name,
-                    title = "Unable to open $name",
-                    message = state.message,
-                    saving = saving,
-                    onDownload = download
+                is ArtifactState.Failed -> OrchEmptyMessage(
+                    text = state.message,
+                    isError = true
                 )
                 is ArtifactState.Ready -> when (val content = state.content) {
                     is ArtifactContent.Pdf -> PdfViewer(content.file)
                     is ArtifactContent.Image -> ImageViewer(content.file, name)
+                    is ArtifactContent.Svg -> SvgViewer(content, name)
+                    is ArtifactContent.Html -> HtmlViewer(content, name)
+                    is ArtifactContent.Table -> TableViewer(content, name)
+                    is ArtifactContent.Docx -> DocxViewer(content.blocks)
+                    is ArtifactContent.Spreadsheet -> SpreadsheetViewer(content.sheets)
                     is ArtifactContent.Text -> TextViewer(content, name)
                     ArtifactContent.DownloadOnly -> DownloadPanel(
                         fileName = name,
@@ -200,6 +268,311 @@ fun ArtifactPanelContent(
                     )
                 }
                 ArtifactState.Hidden -> Unit
+            }
+        }
+    }
+}
+
+@Composable
+private fun PreviewModeToolbar(
+    showSource: Boolean,
+    onToggle: (Boolean) -> Unit,
+    truncated: Boolean = false
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.background)
+                .padding(horizontal = OrchDimens.ScreenPadding, vertical = 6.dp)
+        ) {
+            OrchActionChip(
+                label = "Preview",
+                selected = !showSource,
+                onClick = { onToggle(false) }
+            )
+            OrchActionChip(
+                label = "Source",
+                selected = showSource,
+                onClick = { onToggle(true) }
+            )
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        if (truncated) {
+            OrchBanner(
+                text = "Preview is truncated. Download the file to get all of it.",
+                isError = true,
+                modifier = Modifier.padding(horizontal = OrchDimens.ScreenPadding, vertical = 6.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SvgViewer(content: ArtifactContent.Svg, fileName: String) {
+    var showSource by rememberSaveable(fileName) { mutableStateOf(false) }
+    Column(modifier = Modifier.fillMaxSize()) {
+        PreviewModeToolbar(
+            showSource = showSource,
+            onToggle = { showSource = it },
+            truncated = content.truncated
+        )
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            if (showSource) {
+                CodeView(content.text, fileName)
+            } else {
+                ImageViewer(content.file, fileName)
+            }
+        }
+    }
+}
+
+@Composable
+private fun HtmlViewer(content: ArtifactContent.Html, fileName: String) {
+    var showSource by rememberSaveable(fileName) { mutableStateOf(false) }
+    val wrappedHtml = remember(content.text) {
+        val guardStyle = "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1\"><style>html,body{max-width:100%!important;overflow-x:hidden!important;overflow-wrap:anywhere;word-break:break-word;box-sizing:border-box}*,*::before,*::after{box-sizing:border-box;max-width:100%!important}pre,code{white-space:pre-wrap!important;overflow-wrap:anywhere!important;word-break:break-word!important}table{width:100%!important;table-layout:fixed!important}th,td{overflow-wrap:anywhere!important;word-break:break-word!important}</style>"
+        "$guardStyle${content.text}"
+    }
+    Column(modifier = Modifier.fillMaxSize()) {
+        PreviewModeToolbar(
+            showSource = showSource,
+            onToggle = { showSource = it },
+            truncated = content.truncated
+        )
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            if (showSource) {
+                CodeView(content.text, fileName)
+            } else {
+                AndroidView(
+                    factory = { ctx ->
+                        WebView(ctx).apply {
+                            isHorizontalScrollBarEnabled = false
+                            settings.javaScriptEnabled = false
+                            settings.allowFileAccess = false
+                            settings.allowContentAccess = false
+                            settings.blockNetworkLoads = true
+                            settings.useWideViewPort = false
+                            settings.loadWithOverviewMode = true
+                            settings.cacheMode = WebSettings.LOAD_NO_CACHE
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldInterceptRequest(
+                                    view: WebView?,
+                                    request: WebResourceRequest?
+                                ): WebResourceResponse? {
+                                    val scheme = request?.url?.scheme?.lowercase()
+                                    if (scheme != "about" && scheme != "data") {
+                                        return WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
+                                    }
+                                    return super.shouldInterceptRequest(view, request)
+                                }
+
+                                override fun shouldOverrideUrlLoading(
+                                    view: WebView?,
+                                    request: WebResourceRequest?
+                                ): Boolean = true
+                            }
+                        }
+                    },
+                    update = { webView ->
+                        webView.loadDataWithBaseURL(null, wrappedHtml, "text/html", "UTF-8", null)
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TableViewer(content: ArtifactContent.Table, fileName: String) {
+    var showSource by rememberSaveable(fileName) { mutableStateOf(false) }
+    Column(modifier = Modifier.fillMaxSize()) {
+        PreviewModeToolbar(
+            showSource = showSource,
+            onToggle = { showSource = it },
+            truncated = content.truncated
+        )
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            if (showSource) {
+                CodeView(content.rawText, fileName)
+            } else {
+                DataGridTable(headers = content.headers, rows = content.rows)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SpreadsheetViewer(sheets: List<SheetTable>) {
+    var activeTab by rememberSaveable { mutableIntStateOf(0) }
+    val safeTab = activeTab.coerceIn(0, (sheets.size - 1).coerceAtLeast(0))
+    val currentSheet = sheets.getOrNull(safeTab) ?: return
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        if (sheets.size > 1) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.background)
+                    .padding(horizontal = OrchDimens.ScreenPadding, vertical = 6.dp)
+            ) {
+                sheets.forEachIndexed { idx, sheet ->
+                    OrchActionChip(
+                        label = sheet.name,
+                        selected = idx == safeTab,
+                        onClick = { activeTab = idx }
+                    )
+                }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        }
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            DataGridTable(headers = currentSheet.headers, rows = currentSheet.rows)
+        }
+    }
+}
+
+@Composable
+private fun DataGridTable(headers: List<String>, rows: List<List<String>>) {
+    val colCount = maxOf(headers.size, rows.maxOfOrNull { it.size } ?: 0)
+    if (colCount == 0) {
+        OrchEmptyMessage("Empty table")
+        return
+    }
+    val colWeights = remember(headers, rows, colCount) {
+        List(colCount) { col ->
+            val hLen = headers.getOrNull(col)?.length ?: 0
+            val rLen = rows.maxOfOrNull { it.getOrNull(col)?.length ?: 0 } ?: 0
+            maxOf(hLen, rLen).coerceIn(4, 28).toFloat()
+        }
+    }
+    val dividerColor = MaterialTheme.colorScheme.outline
+    val cellDivider = dividerColor.copy(alpha = 0.6f)
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize()
+    ) {
+        if (headers.isNotEmpty()) {
+            item(key = "header") {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Min)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    ) {
+                        colWeights.forEachIndexed { col, weight ->
+                            if (col > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .width(1.dp)
+                                        .background(dividerColor)
+                                )
+                            }
+                            Text(
+                                text = headers.getOrNull(col).orEmpty(),
+                                style = OrchMonoLabel.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                softWrap = true,
+                                modifier = Modifier
+                                    .weight(weight)
+                                    .padding(horizontal = 8.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = dividerColor, modifier = Modifier.fillMaxWidth())
+                }
+            }
+        }
+        itemsIndexed(rows, key = { idx, _ -> idx }) { rowIdx, row ->
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min)
+                        .background(
+                            if (rowIdx % 2 == 1) MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.35f)
+                            else Color.Transparent
+                        )
+                ) {
+                    colWeights.forEachIndexed { col, weight ->
+                        if (col > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .width(1.dp)
+                                    .background(cellDivider)
+                            )
+                        }
+                        Text(
+                            text = row.getOrNull(col).orEmpty(),
+                            style = OrchMonoBody,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            softWrap = true,
+                            modifier = Modifier
+                                .weight(weight)
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+                HorizontalDivider(color = cellDivider, modifier = Modifier.fillMaxWidth())
+            }
+        }
+    }
+}
+
+@Composable
+private fun DocxViewer(blocks: List<DocxBlock>) {
+    SelectionContainer {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = OrchDimens.ScreenPadding, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            itemsIndexed(blocks, key = { idx, _ -> idx }) { _, block ->
+                when (block) {
+                    is DocxBlock.Heading -> {
+                        val style = when (block.level) {
+                            1 -> MaterialTheme.typography.headlineSmall
+                            2 -> MaterialTheme.typography.titleLarge
+                            3 -> MaterialTheme.typography.titleMedium
+                            else -> MaterialTheme.typography.titleSmall
+                        }
+                        Text(
+                            text = block.text,
+                            style = style,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    is DocxBlock.Paragraph -> {
+                        Text(
+                            text = if (block.isListItem) "•  ${block.text}" else block.text,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = if (block.isListItem) Modifier.padding(start = 12.dp) else Modifier
+                        )
+                    }
+                    is DocxBlock.Table -> {
+                        val headers = block.rows.firstOrNull().orEmpty()
+                        val body = if (block.rows.size > 1) block.rows.drop(1) else emptyList()
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(220.dp)
+                                .clip(MaterialTheme.shapes.small)
+                                .border(1.dp, MaterialTheme.colorScheme.outline, MaterialTheme.shapes.small)
+                        ) {
+                            DataGridTable(headers = headers, rows = body)
+                        }
+                    }
+                }
             }
         }
     }
@@ -475,15 +848,22 @@ private fun ImageViewer(file: File, title: String) {
 
 @Composable
 private fun TextViewer(content: ArtifactContent.Text, fileName: String) {
+    var showRawMarkdown by rememberSaveable(fileName) { mutableStateOf(false) }
     Column(modifier = Modifier.fillMaxSize()) {
-        if (content.truncated) {
+        if (content.markdown) {
+            PreviewModeToolbar(
+                showSource = showRawMarkdown,
+                onToggle = { showRawMarkdown = it },
+                truncated = content.truncated
+            )
+        } else if (content.truncated) {
             OrchBanner(
                 text = "Preview is truncated. Download the file to get all of it.",
                 isError = true,
                 modifier = Modifier.padding(horizontal = OrchDimens.ScreenPadding, vertical = 6.dp)
             )
         }
-        if (content.markdown) {
+        if (content.markdown && !showRawMarkdown) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -528,7 +908,7 @@ private fun CodeView(text: String, fileName: String) {
                         textAlign = TextAlign.End,
                         modifier = Modifier.width(gutterWidth)
                     )
-                    Spacer(Modifier.width(10.dp))
+                    Spacer(Modifier.width(12.dp))
                     Text(
                         text = if (line.isEmpty()) AnnotatedString(" ") else line,
                         style = style,

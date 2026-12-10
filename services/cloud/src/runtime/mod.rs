@@ -15,6 +15,6 @@ pub use e2b_runtime::{
     E2bPtySession, E2bRemoteShell, E2bWorkspace, LazySandbox, SandboxManager, SandboxTarget,
     StagedUpload,
 };
-pub use r2::{spawn_deletion_sweeper, R2Storage};
+pub use r2::R2Storage;
 pub use store::{CloudSessionRecord, CloudSessionStore, CloudWorkspaceRecord};
 pub use workspace::{workspace_doc_id, CloudWorkspace};

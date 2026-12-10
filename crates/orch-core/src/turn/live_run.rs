@@ -636,13 +636,13 @@ pub fn spawn_session_stream(
                 .await;
             return;
         };
-        let (turn, finished, save_failed, save_error, committed_seq, mut sub) =
+        let (initial_turn, finished, save_failed, save_error, committed_seq, mut sub) =
             run.snapshot_and_subscribe();
         if finished {
             if !save_failed {
                 let _ = emit_committed_after(store.as_ref(), &session_id, &mut cursor, &tx).await;
             } else {
-                let _ = tx.send(SessionStreamEvent::ActiveTurn { turn }).await;
+                let _ = tx.send(SessionStreamEvent::ActiveTurn { turn: initial_turn }).await;
             }
             let final_seq = if save_failed {
                 cursor
@@ -664,6 +664,34 @@ pub fn spawn_session_stream(
         ) {
             return;
         }
+        let (turn, finished_now, save_failed_now, save_error_now, committed_seq_now) =
+            run.current_state();
+        if finished_now {
+            if !save_failed_now {
+                if !matches!(
+                    emit_committed_after(store.as_ref(), &session_id, &mut cursor, &tx).await,
+                    EmitOutcome::Complete
+                ) {
+                    return;
+                }
+            } else {
+                let _ = tx.send(SessionStreamEvent::ActiveTurn { turn }).await;
+            }
+            let final_seq = if save_failed_now {
+                cursor
+            } else {
+                committed_seq_now.unwrap_or(cursor).max(cursor)
+            };
+            let _ = tx
+                .send(SessionStreamEvent::Done {
+                    last_seq: final_seq,
+                    running: false,
+                    error: save_error_now,
+                })
+                .await;
+            return;
+        }
+        let mut sent_rev = turn.rev;
         if tx.send(SessionStreamEvent::ActiveTurn { turn }).await.is_err() {
             return;
         }
@@ -715,8 +743,26 @@ pub fn spawn_session_stream(
                         return;
                     }
                     Ok(LiveBroadcast::Event(ev)) => {
-                        if let SessionStreamEvent::Committed { seq, .. } = &ev {
-                            cursor = cursor.max(*seq);
+                        match &ev {
+                            SessionStreamEvent::Committed { seq, .. } => {
+                                if *seq <= cursor {
+                                    continue;
+                                }
+                                cursor = *seq;
+                            }
+                            SessionStreamEvent::ActiveTurn { turn } => {
+                                if turn.rev <= sent_rev {
+                                    continue;
+                                }
+                                sent_rev = turn.rev;
+                            }
+                            SessionStreamEvent::Append { rev, .. } => {
+                                if *rev <= sent_rev {
+                                    continue;
+                                }
+                                sent_rev = *rev;
+                            }
+                            _ => {}
                         }
                         if tx.send(ev).await.is_err() {
                             return;
@@ -756,6 +802,7 @@ pub fn spawn_session_stream(
                         ) {
                             return;
                         }
+                        sent_rev = fresh.rev;
                         if tx.send(SessionStreamEvent::ActiveTurn { turn: fresh }).await.is_err() {
                             return;
                         }
