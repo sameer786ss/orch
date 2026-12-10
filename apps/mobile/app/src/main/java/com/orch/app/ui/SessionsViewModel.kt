@@ -134,10 +134,6 @@ class SessionsViewModel(
                         workspacePath = workspaceUri,
                         updatedAt = nowMillis,
                         contextTokens = 0L,
-                        inputTokens = 0L,
-                        outputTokens = 0L,
-                        cachedTokens = 0L,
-                        reasoningTokens = 0L,
                         running = true
                     )
                 ) + state.sessions
@@ -164,10 +160,6 @@ class SessionsViewModel(
                     workspacePath = event.workspace,
                     updatedAt = event.updatedAt,
                     contextTokens = 0L,
-                    inputTokens = 0L,
-                    outputTokens = 0L,
-                    cachedTokens = 0L,
-                    reasoningTokens = 0L,
                     running = event.running
                 )
             }

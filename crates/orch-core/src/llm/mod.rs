@@ -13,6 +13,6 @@ pub use client::{
     Usage, UtilityClient,
 };
 pub use compaction::{ChatRun, FinishAck, RunDeps, RunOutcome, RunParams, RunResult, SessionHook};
-pub use errors::{humanize_llm_error, is_context_overflow};
+pub use errors::humanize_llm_error;
 pub use prompt::{build_preamble, build_system_prompt};
 pub use runner::run_chat;
