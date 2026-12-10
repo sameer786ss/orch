@@ -90,9 +90,20 @@ fn nonzero_dims(cols: u16, rows: u16) -> (NonZeroU16, NonZeroU16) {
     )
 }
 
+#[derive(Default)]
+struct TitleCallbacks {
+    title: String,
+}
+
+impl vt100::Callbacks for TitleCallbacks {
+    fn set_window_title(&mut self, _: &mut vt100::Screen, title: &[u8]) {
+        self.title = String::from_utf8_lossy(title).into_owned();
+    }
+}
+
 #[cfg_attr(feature = "uniffi", derive(uniffi::Object))]
 pub struct VtTerminal {
-    parser: Mutex<vt100::Parser>,
+    parser: Mutex<vt100::Parser<TitleCallbacks>>,
     scrollback: usize,
 }
 
@@ -103,7 +114,12 @@ impl VtTerminal {
         let (c, r) = nonzero_dims(cols, rows);
         let sb = scrollback as usize;
         Self {
-            parser: Mutex::new(vt100::Parser::new(r, c, sb)),
+            parser: Mutex::new(vt100::Parser::new_with_callbacks(
+                r,
+                c,
+                sb,
+                TitleCallbacks::default(),
+            )),
             scrollback: sb,
         }
     }
@@ -122,7 +138,12 @@ impl VtTerminal {
     pub fn clear(&self) {
         let mut guard = self.parser.lock();
         let (rows, cols) = guard.screen().size();
-        *guard = vt100::Parser::new(rows, cols, self.scrollback);
+        *guard = vt100::Parser::new_with_callbacks(
+            rows,
+            cols,
+            self.scrollback,
+            TitleCallbacks::default(),
+        );
     }
 
     pub fn set_scrollback(&self, offset: u32) -> u32 {
@@ -236,7 +257,7 @@ impl VtTerminal {
             is_alt_screen: screen.alternate_screen(),
             cols: num_cols,
             viewport_rows: num_rows,
-            title: screen.title().to_string(),
+            title: guard.callbacks().title.clone(),
         }
     }
 }
