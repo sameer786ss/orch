@@ -19,7 +19,9 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -117,7 +119,7 @@ private fun UserBubble(
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val bubbleMaxWidth = (maxWidth * 0.85f).coerceAtMost(460.dp)
         Column(
-            verticalArrangement = Arrangement.spacedBy(OrchDimens.ItemGap),
+            verticalArrangement = Arrangement.spacedBy(OrchDimens.TightGap),
             horizontalAlignment = Alignment.End,
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -125,7 +127,9 @@ private fun UserBubble(
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(OrchDimens.ItemGap, Alignment.End),
                     verticalArrangement = Arrangement.spacedBy(OrchDimens.ItemGap),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = if (row.text.isNotBlank()) OrchDimens.TightGap else 0.dp)
                 ) {
                     row.attachments.forEachIndexed { index, attachment ->
                         AttachmentChip(attachment, row.previewUris.getOrNull(index), loadBlob, onOpenFile)
@@ -578,52 +582,43 @@ private fun CopyAction(
     }
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        modifier = Modifier
+            .height(24.dp)
+            .offset(x = if (!hasCopy) 0.dp else if (alignEnd) 5.dp else (-5).dp)
     ) {
         if (alignEnd && timeText != null) {
             Text(
                 text = timeText,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
         if (hasCopy) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .heightIn(min = 36.dp)
-                    .clip(MaterialTheme.shapes.small)
+                    .size(24.dp)
+                    .clip(MaterialTheme.shapes.extraSmall)
                     .clickable {
                         scope.launch {
                             clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(clipLabel, text)))
                             copied = true
                         }
                     }
-                    .padding(
-                        start = if (alignEnd) 10.dp else 4.dp,
-                        end = if (alignEnd) 4.dp else 10.dp,
-                        top = 6.dp,
-                        bottom = 6.dp
-                    )
             ) {
                 Codicon(
                     glyph = if (copied) Codicons.Check else Codicons.Copy,
-                    contentDescription = contentDescription,
+                    contentDescription = if (copied) "Copied" else contentDescription,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    size = 16.dp
-                )
-                Text(
-                    text = if (copied) "Copied" else "Copy",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    size = 14.dp
                 )
             }
         }
         if (!alignEnd && timeText != null) {
             Text(
                 text = timeText,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
