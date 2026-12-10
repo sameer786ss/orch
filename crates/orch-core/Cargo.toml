@@ -7,6 +7,11 @@ rust-version.workspace = true
 [lints]
 workspace = true
 
+[[bin]]
+name = "export_kotlin"
+path = "src/bin/export_kotlin.rs"
+required-features = ["openapi"]
+
 [features]
 default = []
 openapi = ["dep:utoipa"]

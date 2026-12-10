@@ -56,7 +56,7 @@ jobs:
         with:
           tool: cargo-ndk
 
-      - name: Build Rust client-core (arm64-v8a) & UniFFI Kotlin bindings
+      - name: Build Rust client-core (arm64-v8a), UniFFI & Kotlin protocol bindings
         run: bash scripts/build-android-core.sh
 
       - uses: gradle/actions/setup-gradle@v6

@@ -36,6 +36,7 @@ dist-ssr/
 .next/
 .turbo/
 next-env.d.ts
+apps/web/AGENTS.md
 
 # Android / Gradle
 .gradle/
@@ -46,3 +47,4 @@ captures/
 .cxx/
 apps/mobile/app/src/main/jniLibs/
 apps/mobile/app/src/main/java/uniffi/
+apps/mobile/app/src/main/java/com/orch/app/protocol/OrchProtocol.kt

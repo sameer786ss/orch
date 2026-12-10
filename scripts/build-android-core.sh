@@ -20,3 +20,6 @@ cargo run --manifest-path "$ROOT/Cargo.toml" -p orch-client-core --no-default-fe
   --no-format \
   --out-dir "$KT_DIR"
 test -f "$KT_DIR/uniffi/orch_client_core/orch_client_core.kt"
+PROTOCOL_KT="$KT_DIR/com/orch/app/protocol/OrchProtocol.kt"
+cargo run --manifest-path "$ROOT/Cargo.toml" -p orch-core --no-default-features --features openapi --bin export_kotlin -- "$PROTOCOL_KT"
+test -s "$PROTOCOL_KT"

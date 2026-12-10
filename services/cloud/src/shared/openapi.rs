@@ -3,22 +3,6 @@ use std::sync::OnceLock;
 use axum::body::{Body, Bytes};
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::Response;
-use orch_core::wire::events::{
-    BlobRef, DictationEvent, SessionPageResponse, SessionRecordPage, SessionStreamEvent,
-    SessionSummary, ToolDisplayInfo, ToolIcon, ToolStatus, TurnUsage, UserEvent,
-};
-use orch_core::wire::models::{
-    AuthExchangeRequest, AuthExchangeResponse, AuthHandoffRequest, AuthHandoffResponse,
-    AuthRefreshRequest, AuthRefreshResponse, AuthUserDto, BootstrapResponse, BudgetDto,
-    ClientLimits, CloudDirListing, CloudFileContent, CloudFileEntry, CloudFileListResponse,
-    CloudProjectDto, CloudTreeEntry, ConnectorAccountDto, ConnectorAccountsResponse,
-    ConnectorCatalogEntry, ConnectorConnectRequest, CreateProjectRequest,
-    ModelInfo, OkResponse, RedirectUrlResponse, StartTurnRequest, StartTurnResponse,
-    TerminalTicketResponse, TranscribeTicketResponse,
-};
-use orch_core::wire::views::{
-    ActiveTurnView, AttachmentView, ChatMessageView, MessageItemView, MessageRole,
-};
 use utoipa::OpenApi;
 
 #[derive(OpenApi)]
@@ -38,58 +22,17 @@ use utoipa::OpenApi;
         crate::gateway::composio::accounts,
         crate::gateway::composio::connect,
         crate::gateway::composio::disconnect,
-    ),
-    components(schemas(
-        AuthUserDto,
-        AuthHandoffRequest,
-        AuthHandoffResponse,
-        AuthExchangeRequest,
-        AuthExchangeResponse,
-        AuthRefreshRequest,
-        AuthRefreshResponse,
-        TranscribeTicketResponse,
-        TerminalTicketResponse,
-        DictationEvent,
-        ModelInfo,
-        ClientLimits,
-        BudgetDto,
-        RedirectUrlResponse,
-        OkResponse,
-        CloudProjectDto,
-        BootstrapResponse,
-        BlobRef,
-        StartTurnRequest,
-        StartTurnResponse,
-        CreateProjectRequest,
-        ConnectorCatalogEntry,
-        ConnectorAccountDto,
-        ConnectorAccountsResponse,
-        ConnectorConnectRequest,
-        MessageRole,
-        AttachmentView,
-        MessageItemView,
-        ChatMessageView,
-        ActiveTurnView,
-        CloudFileEntry,
-        CloudFileListResponse,
-        CloudTreeEntry,
-        CloudDirListing,
-        CloudFileContent,
-        ToolIcon,
-        ToolDisplayInfo,
-        TurnUsage,
-        SessionRecordPage,
-        SessionSummary,
-        SessionPageResponse,
-        ToolStatus,
-        SessionStreamEvent,
-        UserEvent,
-    ))
+    )
 )]
 pub struct ApiDoc;
 
 pub fn build_openapi() -> utoipa::openapi::OpenApi {
     let mut doc = ApiDoc::openapi();
+    let wire_doc = orch_core::wire::schema::WireSchemas::openapi();
+    if let Some(comp) = wire_doc.components {
+        let target = doc.components.get_or_insert_with(Default::default);
+        target.schemas.extend(comp.schemas);
+    }
     let core_doc = orch_core::server::openapi_doc();
     for (path, item) in core_doc.paths.paths {
         doc.paths.paths.insert(format!("/cloud{path}"), item);
