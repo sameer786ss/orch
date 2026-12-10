@@ -3,53 +3,43 @@ import { Popover as PopoverPrimitive } from "radix-ui";
 import type { CloudFileEntry } from "@orch/api-client";
 import { getBasename, getDirname } from "../../lib/utils";
 import { FileIcon } from "../common/FileIcon";
-import type { CommandItem, Trigger } from "./types";
 
 interface SuggestionsProps {
   anchorRef: RefObject<HTMLDivElement | null>;
-  trigger: Trigger;
+  open: boolean;
   query: string;
   fileHits: CloudFileEntry[];
-  commandHits: CommandItem[];
   loadingFiles: boolean;
   activeIndex: number;
   onSelectFile: (path: string) => void;
-  onSelectCommand: (command: CommandItem) => void;
   onHighlight: (index: number) => void;
 }
 
 export function Suggestions({
   anchorRef,
-  trigger,
+  open,
   query,
   fileHits,
-  commandHits,
   loadingFiles,
   activeIndex,
   onSelectFile,
-  onSelectCommand,
   onHighlight,
 }: SuggestionsProps) {
   const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     listRef.current?.querySelector("[data-highlighted]")?.scrollIntoView({ block: "nearest" });
-  }, [activeIndex, trigger]);
+  }, [activeIndex, open]);
 
-  if (!trigger) return null;
+  if (!open) return null;
 
-  const empty =
-    trigger === "@"
-      ? loadingFiles
-        ? "Searching workspace…"
-        : fileHits.length === 0
-          ? query
-            ? `No files matching "${query}"`
-            : "No workspace files found"
-          : null
-      : commandHits.length === 0
-        ? "No matching actions"
-        : null;
+  const empty = loadingFiles
+    ? "Searching workspace…"
+    : fileHits.length === 0
+      ? query
+        ? `No files matching "${query}"`
+        : "No workspace files found"
+      : null;
 
   const item = (index: number, onSelect: () => void) => ({
     role: "option" as const,
@@ -81,7 +71,7 @@ export function Suggestions({
         >
           {empty ? (
             <div className="empty">{empty}</div>
-          ) : trigger === "@" ? (
+          ) : (
             fileHits.map((file, index) => {
               const name = getBasename(file.path) || file.name;
               const dir = getDirname(file.path);
@@ -93,14 +83,6 @@ export function Suggestions({
                 </div>
               );
             })
-          ) : (
-            commandHits.map((command, index) => (
-              <div key={command.key} {...item(index, () => onSelectCommand(command))}>
-                <span className="suggest-key">/{command.key}</span>
-                <span className="row-label">{command.label}</span>
-                <span className="row-meta">{command.hint}</span>
-              </div>
-            ))
           )}
         </PopoverPrimitive.Content>
       </PopoverPrimitive.Portal>

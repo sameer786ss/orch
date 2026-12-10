@@ -114,7 +114,7 @@ fun ConnectorsScreen(
                 modifier = Modifier.testTag("connectors_back_button")
             ) {
                 Codicon(
-                    resId = Codicons.ArrowLeft,
+                    glyph = Codicons.ArrowLeft,
                     contentDescription = "Back to chat",
                     tint = MaterialTheme.colorScheme.onSurface
                 )
@@ -146,7 +146,7 @@ fun ConnectorsScreen(
                     modifier = Modifier.testTag("connectors_refresh_button")
                 ) {
                     Codicon(
-                        resId = Codicons.Refresh,
+                        glyph = Codicons.Refresh,
                         contentDescription = "Refresh connectors",
                         tint = MaterialTheme.colorScheme.onSurface
                     )

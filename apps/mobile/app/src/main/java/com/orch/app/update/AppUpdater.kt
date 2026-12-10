@@ -11,6 +11,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.content.pm.PackageInfoCompat
 import com.orch.app.BuildConfig
+import com.orch.app.data.OrchHttp
 import com.orch.app.data.OrchJson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -24,7 +25,6 @@ import okhttp3.Request
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
-import java.util.concurrent.TimeUnit
 
 data class UpdateInfo(
     val versionCode: Long,
@@ -54,7 +54,7 @@ private data class GithubReleaseSummary(
 
 class AppUpdater(private val context: Context) {
     private val http: OkHttpClient
-        get() = sharedHttp
+        get() = OrchHttp.client
 
     private val directory = File(context.cacheDir, "update")
     private val dirMutex = Mutex()
@@ -152,7 +152,7 @@ class AppUpdater(private val context: Context) {
                     }
                 }
             }
-            val actualSha = digest.digest().joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
+            val actualSha = digest.toHex()
             if (actualSha != info.sha256) {
                 partial.delete()
                 throw IOException("The downloaded update failed verification. Please try again.")
@@ -228,8 +228,7 @@ class AppUpdater(private val context: Context) {
                 digest.update(buffer, 0, read)
             }
         }
-        val actual = digest.digest().joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
-        return actual == expected
+        return digest.toHex() == expected
     }
 
     private fun isValid(file: File, info: UpdateInfo): Boolean =
@@ -258,12 +257,8 @@ class AppUpdater(private val context: Context) {
         fun parseNextLink(linkHeader: String?): String? =
             linkHeader?.let { NEXT_LINK_RE.find(it)?.groupValues?.getOrNull(1) }
 
-        val sharedHttp: OkHttpClient by lazy {
-            OkHttpClient.Builder()
-                .connectTimeout(15, TimeUnit.SECONDS)
-                .readTimeout(60, TimeUnit.SECONDS)
-                .build()
-        }
+        fun MessageDigest.toHex(): String =
+            digest().joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
 
         fun displayVersion(versionCode: Long): String =
             "v${versionCode / 1_000_000}.${versionCode / 1_000 % 1_000}.${versionCode % 1_000}"

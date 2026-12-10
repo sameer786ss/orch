@@ -8,12 +8,6 @@ interface DialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title?: string;
-  size?: "sm" | "md";
-  className?: string;
-  showHeader?: boolean;
-  showClose?: boolean;
-  preventDismiss?: boolean;
-  onOpenAutoFocus?: (event: Event) => void;
   children: ReactNode;
 }
 
@@ -21,12 +15,6 @@ export function Dialog({
   open,
   onOpenChange,
   title,
-  size = "md",
-  className,
-  showHeader = true,
-  showClose = true,
-  preventDismiss = false,
-  onOpenAutoFocus,
   children,
 }: DialogProps) {
   return (
@@ -34,27 +22,18 @@ export function Dialog({
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="scrim" />
         <DialogPrimitive.Content
-          className={className ? `dialog ${className}` : "dialog"}
-          data-size={size}
+          className="dialog"
           aria-describedby={undefined}
-          onOpenAutoFocus={onOpenAutoFocus}
-          onPointerDownOutside={preventDismiss ? (e) => e.preventDefault() : undefined}
-          onInteractOutside={preventDismiss ? (e) => e.preventDefault() : undefined}
-          onEscapeKeyDown={preventDismiss ? (e) => e.preventDefault() : undefined}
         >
           <OverlayPresence />
-          {showHeader && (title || showClose) && (
-            <div className="dialog-head">
-              {title && <DialogPrimitive.Title>{title}</DialogPrimitive.Title>}
-              {showClose && (
-                <DialogPrimitive.Close asChild>
-                  <IconButton label="Close" size="sm">
-                    <Codicon name="close" />
-                  </IconButton>
-                </DialogPrimitive.Close>
-              )}
-            </div>
-          )}
+          <div className="dialog-head">
+            {title && <DialogPrimitive.Title>{title}</DialogPrimitive.Title>}
+            <DialogPrimitive.Close asChild>
+              <IconButton label="Close" size="sm">
+                <Codicon name="close" />
+              </IconButton>
+            </DialogPrimitive.Close>
+          </div>
           {children}
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>

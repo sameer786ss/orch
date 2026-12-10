@@ -1,6 +1,5 @@
 package com.orch.app.ui.sheets
 
-import androidx.annotation.DrawableRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -156,7 +155,7 @@ fun AttachmentSheet(
 private fun AttachmentSourceTile(
     title: String,
     subtitle: String,
-    @DrawableRes icon: Int,
+    icon: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -176,7 +175,7 @@ private fun AttachmentSourceTile(
                 containerColor = MaterialTheme.colorScheme.surfaceVariant
             ) {
                 Codicon(
-                    resId = icon,
+                    glyph = icon,
                     contentDescription = null,
                     size = 18.dp,
                     tint = MaterialTheme.colorScheme.onSurface

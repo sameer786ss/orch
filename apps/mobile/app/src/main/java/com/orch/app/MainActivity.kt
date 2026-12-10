@@ -13,7 +13,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -27,7 +26,6 @@ import com.orch.app.ui.theme.OrchTheme
 import com.orch.app.update.UpdateDialog
 import com.orch.app.update.UpdateViewModel
 import io.sentry.Sentry
-import io.sentry.compose.SentryTraced
 import io.sentry.protocol.User
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -69,7 +67,6 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun AppRoot(
     authManager: AuthManager,
@@ -93,29 +90,24 @@ private fun AppRoot(
         user == null -> {
             LaunchedEffect(Unit) {
                 userScope.reset()
-                Sentry.reportFullyDisplayed()
             }
-            SentryTraced(tag = "auth_screen") {
-                AuthScreen(
-                    isLoading = signingIn,
-                    errorMessage = authError,
-                    onSignIn = { ctx -> authManager.startSignIn(ctx) }
-                )
-            }
+            AuthScreen(
+                isLoading = signingIn,
+                errorMessage = authError,
+                onSignIn = { ctx -> authManager.startSignIn(ctx) }
+            )
         }
         else -> {
             val current = user!!
             key(current.id) {
-                SentryTraced(tag = "orch_workspace") {
-                    OrchApp(
-                        authManager = authManager,
-                        userScope = userScope,
-                        userId = current.id,
-                        userName = current.displayName,
-                        userEmail = current.email,
-                        deepLinks = deepLinks
-                    )
-                }
+                OrchApp(
+                    authManager = authManager,
+                    userScope = userScope,
+                    userId = current.id,
+                    userName = current.displayName,
+                    userEmail = current.email,
+                    deepLinks = deepLinks
+                )
             }
         }
     }

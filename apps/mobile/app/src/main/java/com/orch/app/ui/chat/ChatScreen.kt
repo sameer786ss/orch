@@ -132,6 +132,9 @@ fun ChatScreen(
             "${it.name} · ${thinkingEffort.replaceFirstChar(Char::uppercase)}"
         } ?: "Model"
     }
+    val modelIconUrl = remember(model) {
+        model?.iconUrl?.trim()?.takeIf { it.isNotEmpty() }
+    }
 
     Column(
         modifier = Modifier
@@ -179,6 +182,7 @@ fun ChatScreen(
                 canSend = chat.canSend && !chat.loading,
                 attachments = attachments,
                 modelLabel = modelLabel,
+                modelIconUrl = modelIconUrl,
                 contextRatio = contextRatio,
                 onSend = onSend,
                 onStop = onStop,
@@ -226,7 +230,7 @@ private fun TopBar(
                 modifier = Modifier.testTag("topbar_menu_button")
             ) {
                 Codicon(
-                    resId = Codicons.Menu,
+                    glyph = Codicons.Menu,
                     contentDescription = "Projects and chats",
                     tint = MaterialTheme.colorScheme.onSurface
                 )
@@ -253,7 +257,7 @@ private fun TopBar(
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Codicon(
-                    resId = Codicons.Folder,
+                    glyph = Codicons.Folder,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     size = 12.dp
@@ -272,7 +276,7 @@ private fun TopBar(
             modifier = Modifier.testTag("topbar_explorer_button")
         ) {
             Codicon(
-                resId = Codicons.FolderOpened,
+                glyph = Codicons.FolderOpened,
                 contentDescription = "File explorer",
                 tint = MaterialTheme.colorScheme.onSurface
             )
@@ -282,7 +286,7 @@ private fun TopBar(
             modifier = Modifier.testTag("topbar_terminal_button")
         ) {
             Codicon(
-                resId = Codicons.Terminal,
+                glyph = Codicons.Terminal,
                 contentDescription = "Terminal",
                 tint = MaterialTheme.colorScheme.onSurface
             )
@@ -472,7 +476,7 @@ private fun MessageList(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Codicon(
-                            resId = Codicons.ArrowDown,
+                            glyph = Codicons.ArrowDown,
                             contentDescription = "Scroll to latest",
                             tint = MaterialTheme.colorScheme.onSurface,
                             size = 20.dp

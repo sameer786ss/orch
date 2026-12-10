@@ -4,10 +4,9 @@ use bytes::Bytes;
 use orch_core::error::{AppError, AppResult};
 use orch_core::llm::AttachmentRef;
 use orch_core::media;
-use orch_core::util::safe_file_name;
+use orch_core::util::{safe_file_name, sha256_hex};
 use orch_core::wire::events::BlobRef;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct BlobMeta {
@@ -45,7 +44,7 @@ impl LocalBlobStore {
         tokio::fs::create_dir_all(&self.root)
             .await
             .map_err(|e| AppError::other(format!("Failed to create blob dir: {e}")))?;
-        let sha256 = hex::encode(Sha256::digest(bytes));
+        let sha256 = sha256_hex(bytes);
         let blob_id = uuid::Uuid::new_v4().to_string();
         let is_img = media::is_image_mime(mime_type) || media::is_image_ext(name);
         let (width, height) = if is_img {

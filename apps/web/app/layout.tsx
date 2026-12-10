@@ -13,7 +13,7 @@ import {
   SITE_URL,
   buildSiteGraphJsonLd,
 } from '@/lib/seo'
-import { cn } from '@/lib/utils'
+import { cn } from 'cn'
 import './globals.css'
 
 const outfit = Outfit({ subsets: ['latin'], variable: '--font-sans' })

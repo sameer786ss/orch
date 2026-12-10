@@ -4,8 +4,7 @@ use axum::http::HeaderMap;
 use axum::middleware::Next;
 use axum::response::Response;
 pub use axum_firebase_middleware::{firebase_auth_middleware, FirebaseClaims, FirebaseConfig};
-use orch_core::util::now_ms;
-use ring::digest::{digest, SHA256};
+use orch_core::util::{now_ms, sha256_hex};
 
 use crate::shared::config;
 use crate::shared::error::{ApiError, ApiResult};
@@ -61,7 +60,7 @@ pub fn extract_linked_phone(claims: &FirebaseClaims) -> Option<&str> {
 
 pub fn phone_hash(project_id: &str, phone_e164: &str) -> String {
     let material = format!("orch-phone-v1:{project_id}:{phone_e164}");
-    hex::encode(digest(&SHA256, material.as_bytes()).as_ref())
+    sha256_hex(material.as_bytes())
 }
 
 pub async fn delete_firebase_user(

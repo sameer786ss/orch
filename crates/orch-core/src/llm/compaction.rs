@@ -49,7 +49,6 @@ pub struct RunResult {
     pub partial_text: String,
     pub final_messages: Option<Vec<Message>>,
     pub pending_usage: Option<TurnUsage>,
-    pub overflowed: bool,
 }
 
 pub struct RunState {
@@ -429,9 +428,6 @@ impl SessionHook {
             state.back_off(6);
             return;
         }
-        let tokens_after = state
-            .overhead_tokens
-            .saturating_add(estimate_tokens(next_conv.messages()));
         let compaction_id = format!("c-{}", uuid::Uuid::new_v4().simple());
         let ts = crate::util::now_ms();
         let prefix_count = summarized_prefix(&next_conv);
@@ -448,7 +444,6 @@ impl SessionHook {
                     id: compaction_id.clone(),
                     original_message_count: replaced as u64,
                     ts,
-                    context_tokens: tokens_after,
                 },
             );
         }

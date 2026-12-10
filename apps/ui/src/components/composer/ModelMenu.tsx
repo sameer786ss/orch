@@ -12,6 +12,9 @@ export function ModelMenu() {
     <Menu>
       <MenuTrigger asChild>
         <Button size="sm" className="model-btn" aria-label="Choose model">
+          {selected?.iconUrl && (
+            <img src={selected.iconUrl} alt="" className="file-icon" referrerPolicy="no-referrer" />
+          )}
           <span>{selected?.name ?? "Select model"}</span>
           <Codicon name="chevron-down" className="chevron" />
         </Button>
@@ -20,6 +23,9 @@ export function ModelMenu() {
         {models.length === 0 && <MenuItem disabled>No models available</MenuItem>}
         {models.map((model) => (
           <MenuItem key={model.id} selected={model.id === selected?.id} onSelect={() => setModel(model.id)}>
+            {model.iconUrl && (
+              <img src={model.iconUrl} alt="" className="file-icon" referrerPolicy="no-referrer" />
+            )}
             <span className="row-label">{model.name}</span>
           </MenuItem>
         ))}

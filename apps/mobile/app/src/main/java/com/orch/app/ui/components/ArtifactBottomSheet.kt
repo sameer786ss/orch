@@ -26,8 +26,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -55,7 +53,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -89,8 +86,6 @@ import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import com.orch.app.data.ArtifactContent
 import com.orch.app.data.ArtifactState
-import com.orch.app.data.DocxBlock
-import com.orch.app.data.SheetTable
 import com.orch.app.ui.chat.ChatMarkdown
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
@@ -213,7 +208,7 @@ fun ArtifactPanelContent(
                         }
                     ) {
                         Codicon(
-                            resId = if (copied) Codicons.Check else Codicons.Copy,
+                            glyph = if (copied) Codicons.Check else Codicons.Copy,
                             contentDescription = if (copied) "Copied" else "Copy contents",
                             tint = if (copied) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
                         )
@@ -230,7 +225,7 @@ fun ArtifactPanelContent(
                 } else if (canDownload) {
                     IconButton(onClick = download) {
                         Codicon(
-                            resId = Codicons.Download,
+                            glyph = Codicons.Download,
                             contentDescription = "Download",
                             tint = MaterialTheme.colorScheme.onSurface
                         )
@@ -256,8 +251,6 @@ fun ArtifactPanelContent(
                     is ArtifactContent.Svg -> SvgViewer(content, name)
                     is ArtifactContent.Html -> HtmlViewer(content, name)
                     is ArtifactContent.Table -> TableViewer(content, name)
-                    is ArtifactContent.Docx -> DocxViewer(content.blocks)
-                    is ArtifactContent.Spreadsheet -> SpreadsheetViewer(content.sheets)
                     is ArtifactContent.Text -> TextViewer(content, name)
                     ArtifactContent.DownloadOnly -> DownloadPanel(
                         fileName = name,
@@ -405,39 +398,6 @@ private fun TableViewer(content: ArtifactContent.Table, fileName: String) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun SpreadsheetViewer(sheets: List<SheetTable>) {
-    var activeTab by rememberSaveable { mutableIntStateOf(0) }
-    val safeTab = activeTab.coerceIn(0, (sheets.size - 1).coerceAtLeast(0))
-    val currentSheet = sheets.getOrNull(safeTab) ?: return
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        if (sheets.size > 1) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.background)
-                    .padding(horizontal = OrchDimens.ScreenPadding, vertical = 6.dp)
-            ) {
-                sheets.forEachIndexed { idx, sheet ->
-                    OrchActionChip(
-                        label = sheet.name,
-                        selected = idx == safeTab,
-                        onClick = { activeTab = idx }
-                    )
-                }
-            }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-        }
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            DataGridTable(headers = currentSheet.headers, rows = currentSheet.rows)
-        }
-    }
-}
-
 @Composable
 private fun DataGridTable(headers: List<String>, rows: List<List<String>>) {
     val colCount = maxOf(headers.size, rows.maxOfOrNull { it.size } ?: 0)
@@ -523,56 +483,6 @@ private fun DataGridTable(headers: List<String>, rows: List<List<String>>) {
                     }
                 }
                 HorizontalDivider(color = cellDivider, modifier = Modifier.fillMaxWidth())
-            }
-        }
-    }
-}
-
-@Composable
-private fun DocxViewer(blocks: List<DocxBlock>) {
-    SelectionContainer {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = OrchDimens.ScreenPadding, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            itemsIndexed(blocks, key = { idx, _ -> idx }) { _, block ->
-                when (block) {
-                    is DocxBlock.Heading -> {
-                        val style = when (block.level) {
-                            1 -> MaterialTheme.typography.headlineSmall
-                            2 -> MaterialTheme.typography.titleLarge
-                            3 -> MaterialTheme.typography.titleMedium
-                            else -> MaterialTheme.typography.titleSmall
-                        }
-                        Text(
-                            text = block.text,
-                            style = style,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    is DocxBlock.Paragraph -> {
-                        Text(
-                            text = if (block.isListItem) "•  ${block.text}" else block.text,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = if (block.isListItem) Modifier.padding(start = 12.dp) else Modifier
-                        )
-                    }
-                    is DocxBlock.Table -> {
-                        val headers = block.rows.firstOrNull().orEmpty()
-                        val body = if (block.rows.size > 1) block.rows.drop(1) else emptyList()
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(220.dp)
-                                .clip(MaterialTheme.shapes.small)
-                                .border(1.dp, MaterialTheme.colorScheme.outline, MaterialTheme.shapes.small)
-                        ) {
-                            DataGridTable(headers = headers, rows = body)
-                        }
-                    }
-                }
             }
         }
     }

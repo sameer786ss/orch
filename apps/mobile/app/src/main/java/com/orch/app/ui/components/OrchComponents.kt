@@ -2,7 +2,6 @@ package com.orch.app.ui.components
 
 import android.content.Context
 import android.net.Uri
-import androidx.annotation.DrawableRes
 import androidx.browser.customtabs.CustomTabColorSchemeParams
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.BorderStroke
@@ -84,7 +83,6 @@ fun openOAuthBrowser(context: Context, url: String) {
 fun OrchBottomSheet(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
-    showDragHandle: Boolean = true,
     fullScreen: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -100,7 +98,7 @@ fun OrchBottomSheet(
         contentWindowInsets = {
             if (fullScreen) WindowInsets(0) else BottomSheetDefaults.windowInsets
         },
-        dragHandle = if (showDragHandle && !fullScreen) {
+        dragHandle = if (!fullScreen) {
             {
                 Box(
                     contentAlignment = Alignment.Center,
@@ -183,7 +181,7 @@ fun OrchSheetHeader(
             actions()
             IconButton(onClick = onClose) {
                 Codicon(
-                    resId = Codicons.Close,
+                    glyph = Codicons.Close,
                     contentDescription = "Close",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -238,7 +236,7 @@ fun OrchIconBadge(
 @Composable
 fun OrchCircleIconButton(
     onClick: () -> Unit,
-    @DrawableRes icon: Int,
+    icon: String,
     contentDescription: String,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
@@ -271,7 +269,7 @@ fun OrchCircleIconButton(
                     )
                 } else {
                     Codicon(
-                        resId = icon,
+                        glyph = icon,
                         contentDescription = contentDescription,
                         size = iconSize
                     )
@@ -288,7 +286,7 @@ fun OrchPrimaryButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     loading: Boolean = false,
-    @DrawableRes icon: Int? = null
+    icon: String? = null
 ) {
     Button(
         onClick = onClick,
@@ -311,7 +309,7 @@ fun OrchPrimaryButton(
             )
         } else {
             if (icon != null) {
-                Codicon(resId = icon, contentDescription = null, size = 18.dp)
+                Codicon(glyph = icon, contentDescription = null, size = 18.dp)
                 Spacer(Modifier.width(8.dp))
             }
             Text(text, style = MaterialTheme.typography.labelLarge)
@@ -325,7 +323,7 @@ fun OrchSecondaryButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    @DrawableRes icon: Int? = null
+    icon: String? = null
 ) {
     OutlinedButton(
         onClick = onClick,
@@ -341,7 +339,7 @@ fun OrchSecondaryButton(
         modifier = modifier.height(OrchDimens.ButtonHeight)
     ) {
         if (icon != null) {
-            Codicon(resId = icon, contentDescription = null, size = 18.dp, tint = MaterialTheme.colorScheme.onSurface)
+            Codicon(glyph = icon, contentDescription = null, size = 18.dp, tint = MaterialTheme.colorScheme.onSurface)
             Spacer(Modifier.width(8.dp))
         }
         Text(text, style = MaterialTheme.typography.labelLarge)
@@ -416,7 +414,7 @@ fun OrchBanner(
     ) {
         if (isError) {
             Codicon(
-                resId = Codicons.Warning,
+                glyph = Codicons.Warning,
                 contentDescription = null,
                 size = 18.dp,
                 tint = MaterialTheme.colorScheme.error

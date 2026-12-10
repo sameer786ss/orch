@@ -52,26 +52,8 @@ impl DictationManager {
             .send()
             .await
             .map_err(ClientError::request)?;
-        if !ticket_resp.status().is_success() {
-            let status = ticket_resp.status().as_u16();
-            let body = ticket_resp.text().await.unwrap_or_default();
-            let parsed = serde_json::from_str::<serde_json::Value>(&body).ok();
-            let code = parsed
-                .as_ref()
-                .and_then(|v| v.get("code").and_then(serde_json::Value::as_str))
-                .map(str::to_string);
-            let message = parsed
-                .as_ref()
-                .and_then(|v| v.get("error").and_then(serde_json::Value::as_str))
-                .map(str::to_string)
-                .filter(|s| !s.is_empty())
-                .unwrap_or(body);
-            return Err(ClientError::http(status, code, message));
-        }
-        let ticket = ticket_resp
-            .json::<TranscribeTicketResponse>()
-            .await
-            .map_err(ClientError::network)?
+        let ticket = crate::auth::parse_gateway_json::<TranscribeTicketResponse>(ticket_resp)
+            .await?
             .ticket;
         let ws_base = if let Some(rest) = base.strip_prefix("https://") {
             format!("wss://{rest}")

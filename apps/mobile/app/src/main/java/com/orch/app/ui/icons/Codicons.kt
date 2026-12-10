@@ -1,70 +1,115 @@
 package com.orch.app.ui.icons
 
-import androidx.annotation.DrawableRes
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.composables.icons.codicons.R as CodiconR
+import com.orch.app.R
+
+private val CodiconFontFamily = FontFamily(
+    Font(R.font.codicon, FontWeight.Normal)
+)
 
 /**
- * Official VS Code Codicons drawable references from `com.composables:icons-codicons-android`.
+ * Official VS Code Codicons Unicode codepoints matching `@vscode/codicons` `codicon.ttf`.
  */
 object Codicons {
-    @DrawableRes val Add: Int = CodiconR.drawable.codicons_ic_add
-    @DrawableRes val ArrowDown: Int = CodiconR.drawable.codicons_ic_arrow_down
-    @DrawableRes val ArrowLeft: Int = CodiconR.drawable.codicons_ic_arrow_left
-    @DrawableRes val ArrowUp: Int = CodiconR.drawable.codicons_ic_arrow_up
-    @DrawableRes val Attach: Int = CodiconR.drawable.codicons_ic_attach
-    @DrawableRes val Book: Int = CodiconR.drawable.codicons_ic_book
-    @DrawableRes val Check: Int = CodiconR.drawable.codicons_ic_check
-    @DrawableRes val ChevronDown: Int = CodiconR.drawable.codicons_ic_chevron_down
-    @DrawableRes val ChevronRight: Int = CodiconR.drawable.codicons_ic_chevron_right
-    @DrawableRes val Chip: Int = CodiconR.drawable.codicons_ic_chip
-    @DrawableRes val ClearAll: Int = CodiconR.drawable.codicons_ic_clear_all
-    @DrawableRes val Close: Int = CodiconR.drawable.codicons_ic_close
-    @DrawableRes val Copy: Int = CodiconR.drawable.codicons_ic_copy
-    @DrawableRes val Download: Int = CodiconR.drawable.codicons_ic_download
-    @DrawableRes val Extensions: Int = CodiconR.drawable.codicons_ic_extensions
-    @DrawableRes val File: Int = CodiconR.drawable.codicons_ic_file
-    @DrawableRes val FileMedia: Int = CodiconR.drawable.codicons_ic_file_media
-    @DrawableRes val FileText: Int = CodiconR.drawable.codicons_ic_file_text
-    @DrawableRes val Flame: Int = CodiconR.drawable.codicons_ic_flame
-    @DrawableRes val Folder: Int = CodiconR.drawable.codicons_ic_folder
-    @DrawableRes val FolderOpened: Int = CodiconR.drawable.codicons_ic_folder_opened
-    @DrawableRes val Globe: Int = CodiconR.drawable.codicons_ic_globe
-    @DrawableRes val Graph: Int = CodiconR.drawable.codicons_ic_graph
-    @DrawableRes val Menu: Int = CodiconR.drawable.codicons_ic_menu
-    @DrawableRes val Mic: Int = CodiconR.drawable.codicons_ic_mic
-    @DrawableRes val NewFolder: Int = CodiconR.drawable.codicons_ic_new_folder
-    @DrawableRes val Newline: Int = CodiconR.drawable.codicons_ic_newline
-    @DrawableRes val PrimitiveSquare: Int = CodiconR.drawable.codicons_ic_primitive_square
-    @DrawableRes val Refresh: Int = CodiconR.drawable.codicons_ic_refresh
-    @DrawableRes val Search: Int = CodiconR.drawable.codicons_ic_search
-    @DrawableRes val SignOut: Int = CodiconR.drawable.codicons_ic_sign_out
-    @DrawableRes val Table: Int = CodiconR.drawable.codicons_ic_table
-    @DrawableRes val Terminal: Int = CodiconR.drawable.codicons_ic_terminal
-    @DrawableRes val Trash: Int = CodiconR.drawable.codicons_ic_trash
-    @DrawableRes val Warning: Int = CodiconR.drawable.codicons_ic_warning
+    const val Add: String = "\uEA60"
+    const val ArrowDown: String = "\uEA9A"
+    const val ArrowLeft: String = "\uEA9B"
+    const val ArrowUp: String = "\uEAA1"
+    const val Book: String = "\uEAA4"
+    const val Check: String = "\uEAB2"
+    const val ChevronDown: String = "\uEAB4"
+    const val ChevronRight: String = "\uEAB6"
+    const val Chip: String = "\uEC19"
+    const val ClearAll: String = "\uEABF"
+    const val Close: String = "\uEA76"
+    const val Copy: String = "\uEBCC"
+    const val Download: String = "\uEC74"
+    const val Extensions: String = "\uEAE6"
+    const val File: String = "\uEA7B"
+    const val FileMedia: String = "\uEAEA"
+    const val FileText: String = "\uEC5E"
+    const val Flame: String = "\uEAF2"
+    const val Folder: String = "\uEA83"
+    const val FolderOpened: String = "\uEAF7"
+    const val Globe: String = "\uEB01"
+    const val Graph: String = "\uEB03"
+    const val Menu: String = "\uEB94"
+    const val Mic: String = "\uEC12"
+    const val NewFolder: String = "\uEA80"
+    const val Newline: String = "\uEBEA"
+    const val PrimitiveSquare: String = "\uEA72"
+    const val Refresh: String = "\uEB37"
+    const val Search: String = "\uEA6D"
+    const val SignOut: String = "\uEA6E"
+    const val Table: String = "\uEBB7"
+    const val Terminal: String = "\uEA85"
+    const val Trash: String = "\uEA81"
+    const val Warning: String = "\uEA6C"
 }
 
 @Composable
 fun Codicon(
-    @DrawableRes resId: Int,
+    glyph: String,
     contentDescription: String?,
     modifier: Modifier = Modifier,
     size: Dp = 20.dp,
     tint: Color = LocalContentColor.current
 ) {
-    Icon(
-        painter = painterResource(resId),
-        contentDescription = contentDescription,
-        tint = tint,
-        modifier = modifier.size(size)
-    )
+    val density = LocalDensity.current
+    val iconSp = with(density) { size.toSp() }
+    val semanticsModifier = if (contentDescription != null) {
+        Modifier.clearAndSetSemantics {
+            this.contentDescription = contentDescription
+            this.role = Role.Image
+        }
+    } else {
+        Modifier.clearAndSetSemantics {}
+    }
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(size)
+            .then(semanticsModifier)
+    ) {
+        BasicText(
+            text = glyph,
+            style = TextStyle(
+                fontFamily = CodiconFontFamily,
+                fontWeight = FontWeight.Normal,
+                fontStyle = FontStyle.Normal,
+                fontSize = iconSp,
+                lineHeight = iconSp,
+                color = tint,
+                textAlign = TextAlign.Center,
+                lineHeightStyle = LineHeightStyle(
+                    alignment = LineHeightStyle.Alignment.Center,
+                    trim = LineHeightStyle.Trim.Both
+                )
+            ),
+            maxLines = 1,
+            softWrap = false
+        )
+    }
 }

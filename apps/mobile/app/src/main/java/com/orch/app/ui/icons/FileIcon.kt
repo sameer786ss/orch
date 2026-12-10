@@ -121,7 +121,7 @@ fun FileIcon(
         when (simpleExtension(name)) {
             "doc", "docx" -> {
                 Codicon(
-                    resId = Codicons.FileText,
+                    glyph = Codicons.FileText,
                     contentDescription = contentDescription,
                     tint = OfficeWordBlue,
                     size = size,
@@ -131,7 +131,7 @@ fun FileIcon(
             }
             "xls", "xlsx", "ods" -> {
                 Codicon(
-                    resId = Codicons.Table,
+                    glyph = Codicons.Table,
                     contentDescription = contentDescription,
                     tint = OfficeExcelGreen,
                     size = size,
@@ -141,7 +141,7 @@ fun FileIcon(
             }
             "ppt", "pptx" -> {
                 Codicon(
-                    resId = Codicons.Graph,
+                    glyph = Codicons.Graph,
                     contentDescription = contentDescription,
                     tint = OfficePowerPointOrange,
                     size = size,

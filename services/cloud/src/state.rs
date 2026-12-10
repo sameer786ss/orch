@@ -16,7 +16,6 @@ use reqwest_retry::{policies::ExponentialBackoff, RetryTransientMiddleware};
 use tokio_util::sync::CancellationToken;
 
 use crate::gateway::auth_handoff::PendingAuthHandoff;
-use crate::gateway::openai::VertexTokenProvider;
 use crate::gateway::utility::UtilityKeyPool;
 use crate::shared::auth::{new_firebase_config, FirebaseConfig};
 use crate::shared::budget::BudgetStatus;
@@ -41,7 +40,6 @@ pub struct ServerState {
     pub connector_catalog_cache: ConnectorCatalogCache,
     pub connector_accounts_cache: ConnectorAccountsCache,
     pub composio_mcp_sessions: ComposioMcpSessionCache,
-    pub vertex_tokens: VertexTokenProvider,
     pub utility_keys: UtilityKeyPool,
     pub sandbox_manager: SandboxManager,
     pub supervisor: TurnSupervisor,
@@ -79,7 +77,6 @@ impl ServerState {
         let shutdown = CancellationToken::new();
 
         let firebase = new_firebase_config(&config.project_id);
-        let vertex_tokens = VertexTokenProvider::new(http.clone());
         let utility_keys = UtilityKeyPool::new(&config.utility);
         let connector_catalog_cache = new_catalog_cache();
         let connector_accounts_cache = new_accounts_cache();
@@ -117,7 +114,6 @@ impl ServerState {
             connector_catalog_cache,
             connector_accounts_cache,
             composio_mcp_sessions,
-            vertex_tokens,
             utility_keys,
             sandbox_manager,
             supervisor,

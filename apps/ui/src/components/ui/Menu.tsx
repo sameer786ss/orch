@@ -44,14 +44,6 @@ export function MenuItem({
   );
 }
 
-export function MenuControl({ className, children, ...props }: ComponentProps<typeof Primitive.Item>) {
-  return (
-    <Primitive.Item className={cls("menu-control", className)} onSelect={(e) => e.preventDefault()} {...props}>
-      {children}
-    </Primitive.Item>
-  );
-}
-
 export function MenuSeparator() {
   return <Primitive.Separator className="menu-sep" />;
 }

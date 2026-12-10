@@ -12,6 +12,8 @@ pub struct ModelInfo {
     pub supports_images: bool,
     #[serde(default)]
     pub thinking_efforts: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_url: Option<String>,
 }
 
 impl ModelInfo {
@@ -32,7 +34,6 @@ pub struct ClientLimits {
     pub max_attachment_total_bytes: u64,
     pub max_attachment_file_bytes: u64,
     pub image_extensions: Vec<String>,
-    pub document_extensions: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -227,11 +227,11 @@ const WorkRun = memo(function WorkRun({ run, items }: { run: WorkRunItem; items:
   );
 });
 
-function CopyAction({ text }: { text: string }) {
+function CopyAction({ text, label = "Copy response" }: { text: string; label?: string }) {
   const { copied, copy } = useCopy(text, 1500);
   return (
     <div className="msg-actions">
-      <IconButton label={copied ? "Copied" : "Copy response"} size="xs" onClick={copy}>
+      <IconButton label={copied ? "Copied" : label} size="xs" onClick={copy}>
         {copied ? <Codicon name="check" /> : <Codicon name="copy" />}
       </IconButton>
     </div>
@@ -257,6 +257,7 @@ function UserMessage({ message }: { message: ChatMessageView }) {
         </div>
       )}
       {text && <div className="msg-bubble selectable">{renderTextWithMentions(text)}</div>}
+      {text && <CopyAction text={text} label="Copy prompt" />}
     </div>
   );
 }

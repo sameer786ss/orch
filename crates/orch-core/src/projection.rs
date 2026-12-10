@@ -47,7 +47,6 @@ pub struct CompactionMetaAside {
     pub id: String,
     pub original_message_count: u64,
     pub ts: i64,
-    pub context_tokens: u64,
 }
 
 /// Stride between consecutive conversation entries (`1024, 2048, 3072, ...`),

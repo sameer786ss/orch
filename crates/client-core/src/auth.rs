@@ -66,7 +66,7 @@ pub fn build_signin_url(
 }
 
 #[cfg(feature = "ws")]
-async fn parse_gateway_json<T: serde::de::DeserializeOwned>(resp: reqwest::Response) -> ClientResult<T> {
+pub(crate) async fn parse_gateway_json<T: serde::de::DeserializeOwned>(resp: reqwest::Response) -> ClientResult<T> {
     if !resp.status().is_success() {
         let status = resp.status().as_u16();
         let body = resp.text().await.unwrap_or_default();
@@ -151,8 +151,7 @@ pub fn jwt_expiry_secs(token: String) -> Option<i64> {
     decode_jwt_payload(&token)?.exp
 }
 
-#[cfg_attr(feature = "uniffi", uniffi::export)]
-pub fn jwt_user_id(token: String) -> Option<String> {
-    let payload = decode_jwt_payload(&token)?;
+pub fn jwt_user_id(token: &str) -> Option<String> {
+    let payload = decode_jwt_payload(token)?;
     payload.user_id.or(payload.sub).filter(|s| !s.is_empty())
 }

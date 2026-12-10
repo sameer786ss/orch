@@ -25,7 +25,6 @@ const MAX_LOCAL_RESPONSE_BYTES: usize = 128 * 1024 * 1024;
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum TerminalChannelEvent {
     Data { data: String },
-    Error { message: String },
     Exit,
 }
 
@@ -113,23 +112,6 @@ async fn cached_user(state: &AppState) -> Option<AuthUser> {
     Some(profile)
 }
 
-fn span_status_for_http(status: u16) -> sentry::protocol::SpanStatus {
-    match status {
-        200..=299 => sentry::protocol::SpanStatus::Ok,
-        401 => sentry::protocol::SpanStatus::Unauthenticated,
-        403 => sentry::protocol::SpanStatus::PermissionDenied,
-        404 => sentry::protocol::SpanStatus::NotFound,
-        409 => sentry::protocol::SpanStatus::AlreadyExists,
-        429 => sentry::protocol::SpanStatus::ResourceExhausted,
-        400..=499 => sentry::protocol::SpanStatus::InvalidArgument,
-        501 => sentry::protocol::SpanStatus::Unimplemented,
-        503 => sentry::protocol::SpanStatus::Unavailable,
-        504 => sentry::protocol::SpanStatus::DeadlineExceeded,
-        500..=599 => sentry::protocol::SpanStatus::InternalError,
-        _ => sentry::protocol::SpanStatus::UnknownError,
-    }
-}
-
 #[tauri::command]
 pub async fn orch_fetch(
     state: State<'_, AppState>,
@@ -170,23 +152,6 @@ pub async fn orch_fetch(
 
     let _ = state.ensure_fresh_token().await;
     let route_only = path.split('?').next().unwrap_or(&path).to_string();
-    let tx_name = format!("{} {route_only}", method.as_str());
-    let trace_headers: Vec<(String, String)> = forwarded_headers
-        .iter()
-        .filter_map(|(k, v)| {
-            let lower = k.to_ascii_lowercase();
-            if matches!(lower.as_str(), "sentry-trace" | "baggage") {
-                Some((lower, v.clone()))
-            } else {
-                None
-            }
-        })
-        .collect();
-    let tx_ctx = sentry::TransactionContext::continue_from_headers(
-        &tx_name,
-        "ipc.local_router",
-        trace_headers.iter().map(|(k, v)| (k.as_str(), v.as_str())),
-    );
 
     let mut builder = axum::http::Request::builder()
         .method(method.clone())
@@ -213,21 +178,15 @@ pub async fn orch_fetch(
 
     sentry::SentryFutureExt::bind_hub(
         async move {
-            let transaction = sentry::start_transaction(tx_ctx);
             sentry::configure_scope(|scope| {
-                scope.set_span(Some(transaction.clone().into()));
                 scope.set_tag("http.method", &method_tag);
                 scope.set_tag("http.route", &route_only);
                 scope.set_tag("service", "orch-desktop-local");
             });
-            let resp = match router.oneshot(axum_req).await {
-                Ok(resp) => resp,
-                Err(err) => {
-                    transaction.set_status(sentry::protocol::SpanStatus::InternalError);
-                    transaction.finish();
-                    return Err(format!("local router error: {err}"));
-                }
-            };
+            let resp = router
+                .oneshot(axum_req)
+                .await
+                .map_err(|err| format!("local router error: {err}"))?;
             let status = resp.status().as_u16();
             let mut resp_headers = HashMap::new();
             for (k, v) in resp.headers() {
@@ -235,17 +194,9 @@ pub async fn orch_fetch(
                     resp_headers.insert(k.as_str().to_string(), val_str.to_string());
                 }
             }
-            let out_bytes = match axum::body::to_bytes(resp.into_body(), MAX_LOCAL_RESPONSE_BYTES).await {
-                Ok(bytes) => bytes,
-                Err(e) => {
-                    transaction.set_status(sentry::protocol::SpanStatus::InternalError);
-                    transaction.finish();
-                    return Err(format!("failed to read local response body: {e}"));
-                }
-            };
-            transaction.set_tag("http.status_code", status.to_string());
-            transaction.set_status(span_status_for_http(status));
-            transaction.finish();
+            let out_bytes = axum::body::to_bytes(resp.into_body(), MAX_LOCAL_RESPONSE_BYTES)
+                .await
+                .map_err(|e| format!("failed to read local response body: {e}"))?;
             pack_fetch_response(status, resp_headers, &out_bytes)
         },
         hub,

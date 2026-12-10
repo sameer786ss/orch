@@ -77,25 +77,13 @@ class OrchApplication : Application(), SingletonImageLoader.Factory {
             options.isAnrEnabled = true
             options.isEnableNdk = true
             options.isAttachStacktrace = true
-            options.isAttachViewHierarchy = true
-            options.isAttachScreenshot = true
+            options.isAttachViewHierarchy = false
+            options.isAttachScreenshot = false
             options.isSendDefaultPii = false
+            options.isEnableUserInteractionTracing = false
+            options.isEnableTimeToFullDisplayTracing = false
+            options.isEnableFramesTracking = false
             options.maxBreadcrumbs = 100
-            options.tracesSampleRate = if (BuildConfig.DEBUG) 1.0 else 0.5
-            options.profilesSampleRate = if (BuildConfig.DEBUG) 1.0 else 0.5
-            options.isEnableUserInteractionTracing = true
-            options.isEnableUserInteractionBreadcrumbs = true
-            options.isEnableTimeToFullDisplayTracing = true
-            options.isEnableFramesTracking = true
-            options.sessionReplay.sessionSampleRate = 0.1
-            options.sessionReplay.onErrorSampleRate = 1.0
-            options.setTracePropagationTargets(
-                listOf(
-                    BuildConfig.GCP_FUNCTIONS_URL.trimEnd('/'),
-                    "orchapi.duckdns.org",
-                    "orch.live"
-                )
-            )
             options.beforeSend = SentryOptions.BeforeSendCallback { event, _ ->
                 scrubEvent(event)
             }

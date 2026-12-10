@@ -26,9 +26,7 @@ enum class OrchWindowHeightClass {
 @Immutable
 data class OrchAdaptiveInfo(
     val widthClass: OrchWindowWidthClass = OrchWindowWidthClass.Compact,
-    val heightClass: OrchWindowHeightClass = OrchWindowHeightClass.Medium,
-    val screenWidthDp: Dp = 360.dp,
-    val screenHeightDp: Dp = 800.dp
+    val heightClass: OrchWindowHeightClass = OrchWindowHeightClass.Medium
 ) {
     val isExpandedLayout: Boolean
         get() = widthClass == OrchWindowWidthClass.Expanded && heightClass != OrchWindowHeightClass.Compact
@@ -59,15 +57,12 @@ fun rememberOrchAdaptiveInfo(): OrchAdaptiveInfo {
     }
     return OrchAdaptiveInfo(
         widthClass = widthClass,
-        heightClass = heightClass,
-        screenWidthDp = widthDp,
-        screenHeightDp = heightDp
+        heightClass = heightClass
     )
 }
 
 object OrchDimens {
     val ScreenPadding = 16.dp
-    val ScreenPaddingLarge = 24.dp
     val SectionGap = 16.dp
     val ItemGap = 8.dp
     val TightGap = 4.dp

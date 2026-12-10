@@ -11,7 +11,6 @@ async-trait = { workspace = true }
 axum = { version = "0.8", features = ["json"] }
 bytes = { workspace = true }
 envvars = "0.1"
-hex = { workspace = true }
 http = { workspace = true }
 parking_lot = { workspace = true }
 portable-pty = "0.8"
@@ -25,11 +24,9 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 secrecy = "0.10"
 serde = { workspace = true }
 serde_json = { workspace = true }
-sha2 = { workspace = true }
 tokio = { version = "1", features = ["fs", "io-util", "macros", "process", "rt", "sync", "time"] }
 tokio-rusqlite = { version = "0.6", features = ["bundled"] }
 tokio-util = { workspace = true }
-tracing = { workspace = true }
 uuid = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]

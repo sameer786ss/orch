@@ -16,17 +16,13 @@ impl ModelRates {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ModelProvider {
-    Vertex,
-    Nvidia,
-}
+const NVIDIA_ICON_URL: &str = "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg/icons/nvidia-color.svg";
 
 #[derive(Debug, Clone, Copy)]
 pub struct ServerModelInfo {
     pub id: &'static str,
     pub name: &'static str,
-    pub provider: ModelProvider,
+    pub icon_url: Option<&'static str>,
     pub context_window: u64,
     pub supports_images: bool,
     pub thinking_efforts: &'static [&'static str],
@@ -41,27 +37,16 @@ impl ServerModelInfo {
             context_window: self.context_window,
             supports_images: self.supports_images,
             thinking_efforts: self.thinking_efforts.iter().map(|s| (*s).to_string()).collect(),
+            icon_url: self.icon_url.map(str::to_string),
         }
     }
 }
 
-pub static SERVER_MODELS: [ServerModelInfo; 4] = [
-    // ServerModelInfo {
-    //     id: "deepseek-ai/deepseek-v4.1-flash-1017-maas",
-    //     name: "DeepSeek V4.1 Flash",
-    //     provider: ModelProvider::Vertex,
-    //     context_window: 1_048_576,
-    //     supports_images: false,
-    //     thinking_efforts: THINKING_EFFORTS,
-    //     rates: ModelRates {
-    //         input_per_mtok: 2.0,
-    //         output_per_mtok: 8.0,
-    //     },
-    // },
+pub static SERVER_MODELS: [ServerModelInfo; 3] = [
     ServerModelInfo {
         id: "nvidia/nemotron-3.5-super-vl-120b-a12b",
         name: "Nemotron 3.5 Super VL",
-        provider: ModelProvider::Nvidia,
+        icon_url: Some(NVIDIA_ICON_URL),
         context_window: 262_144,
         supports_images: true,
         thinking_efforts: THINKING_EFFORTS,
@@ -73,7 +58,7 @@ pub static SERVER_MODELS: [ServerModelInfo; 4] = [
     ServerModelInfo {
         id: "nvidia/nemotron-3.5-lightning-30b-a3b",
         name: "Nemotron 3.5 Lightning",
-        provider: ModelProvider::Nvidia,
+        icon_url: Some(NVIDIA_ICON_URL),
         context_window: 1_048_576,
         supports_images: false,
         thinking_efforts: THINKING_EFFORTS,
@@ -85,21 +70,9 @@ pub static SERVER_MODELS: [ServerModelInfo; 4] = [
     ServerModelInfo {
         id: "nvidia/nemotron-3-ultra-550b-a55b",
         name: "Nemotron 3 Ultra",
-        provider: ModelProvider::Nvidia,
+        icon_url: Some(NVIDIA_ICON_URL),
         context_window: 1_048_576,
         supports_images: false,
-        thinking_efforts: THINKING_EFFORTS,
-        rates: ModelRates {
-            input_per_mtok: 2.0,
-            output_per_mtok: 8.0,
-        },
-    },
-    ServerModelInfo {
-        id: "mistralai/mistral-large-4-1t-a52b",
-        name: "Mistral Large 4",
-        provider: ModelProvider::Nvidia,
-        context_window: 262_144,
-        supports_images: true,
         thinking_efforts: THINKING_EFFORTS,
         rates: ModelRates {
             input_per_mtok: 2.0,

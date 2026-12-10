@@ -126,23 +126,6 @@ fn scrub_sentry_breadcrumb(mut breadcrumb: sentry::Breadcrumb) -> Option<sentry:
     Some(breadcrumb)
 }
 
-fn span_status_for_http(status: u16) -> sentry::protocol::SpanStatus {
-    match status {
-        200..=299 => sentry::protocol::SpanStatus::Ok,
-        401 => sentry::protocol::SpanStatus::Unauthenticated,
-        403 => sentry::protocol::SpanStatus::PermissionDenied,
-        404 => sentry::protocol::SpanStatus::NotFound,
-        409 => sentry::protocol::SpanStatus::AlreadyExists,
-        429 => sentry::protocol::SpanStatus::ResourceExhausted,
-        400..=499 => sentry::protocol::SpanStatus::InvalidArgument,
-        501 => sentry::protocol::SpanStatus::Unimplemented,
-        503 => sentry::protocol::SpanStatus::Unavailable,
-        504 => sentry::protocol::SpanStatus::DeadlineExceeded,
-        500..=599 => sentry::protocol::SpanStatus::InternalError,
-        _ => sentry::protocol::SpanStatus::UnknownError,
-    }
-}
-
 async fn sentry_request_middleware(request: Request, next: Next) -> Response {
     let raw_path = request.uri().path();
     let hub = Arc::new(sentry::Hub::new_from_top(sentry::Hub::current()));
@@ -156,41 +139,14 @@ async fn sentry_request_middleware(request: Request, next: Next) -> Response {
         .get::<MatchedPath>()
         .map(|m| m.as_str().to_string())
         .unwrap_or_else(|| raw_path.to_string());
-    let tx_name = format!("{method} {route}");
-
-    let trace_headers: Vec<(String, String)> = request
-        .headers()
-        .iter()
-        .filter_map(|(k, v)| {
-            let name = k.as_str();
-            if matches!(name, "sentry-trace" | "baggage") {
-                v.to_str().ok().map(|val| (name.to_string(), val.to_string()))
-            } else {
-                None
-            }
-        })
-        .collect();
-
-    let tx_ctx = sentry::TransactionContext::continue_from_headers(
-        &tx_name,
-        "http.server",
-        trace_headers.iter().map(|(k, v)| (k.as_str(), v.as_str())),
-    );
 
     async move {
-        let transaction = sentry::start_transaction(tx_ctx);
         sentry::configure_scope(|scope| {
-            scope.set_span(Some(transaction.clone().into()));
             scope.set_tag("http.method", &method);
             scope.set_tag("http.route", &route);
             scope.set_tag("service", "orch-cloud");
         });
-        let response = next.run(request).await;
-        let status = response.status().as_u16();
-        transaction.set_tag("http.status_code", status.to_string());
-        transaction.set_status(span_status_for_http(status));
-        transaction.finish();
-        response
+        next.run(request).await
     }
     .bind_hub(hub)
     .await
@@ -303,7 +259,6 @@ fn main() {
             attach_stacktrace: true,
             send_default_pii: false,
             max_breadcrumbs: 100,
-            traces_sample_rate: if cfg!(debug_assertions) { 1.0 } else { 0.5 },
             in_app_include: vec!["orch_cloud_harness", "orch_cloud_lib", "orch_core"],
             before_send: Some(Arc::new(scrub_sentry_event)),
             before_breadcrumb: Some(Arc::new(scrub_sentry_breadcrumb)),
@@ -317,7 +272,7 @@ fn main() {
             Level::WARN | Level::INFO => sentry_tracing::EventFilter::Breadcrumb,
             _ => sentry_tracing::EventFilter::Ignore,
         })
-        .span_filter(|md| matches!(*md.level(), Level::ERROR | Level::WARN | Level::INFO));
+        .span_filter(|_| false);
 
     tracing_subscriber::registry()
         .with(tracing_subscriber::fmt::layer().with_ansi(false))
@@ -354,8 +309,6 @@ async fn run_server() {
                     header::ACCEPT,
                     HeaderName::from_static("idempotency-key"),
                     HeaderName::from_static("last-event-id"),
-                    HeaderName::from_static("sentry-trace"),
-                    HeaderName::from_static("baggage"),
                 ])
                 .allow_origin([
                     header::HeaderValue::from_static("https://orch.live"),

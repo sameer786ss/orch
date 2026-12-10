@@ -1,6 +1,7 @@
 import { createHighlighterCore, type HighlighterCore } from "shiki/core";
 import { createJavaScriptRegexEngine } from "shiki/engine/javascript";
 import type { LanguageRegistration, TokensResult } from "shiki";
+import { getBasename, getExt } from "./utils";
 
 type LangModule = { default: LanguageRegistration | LanguageRegistration[] };
 
@@ -74,6 +75,12 @@ const ALIASES: Record<string, string> = {
 function normalizeLanguage(raw: string): string {
   const key = raw.trim().toLowerCase();
   return ALIASES[key] ?? key;
+}
+
+export function languageForPath(path: string): string {
+  const base = getBasename(path).toLowerCase();
+  if (base === "dockerfile" || base === "makefile") return normalizeLanguage(base);
+  return normalizeLanguage(getExt(path));
 }
 
 const THEME_NAME = "github-dark";

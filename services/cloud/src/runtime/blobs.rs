@@ -4,9 +4,8 @@ use futures::stream::{self, StreamExt, TryStreamExt};
 use orch_core::config as hconfig;
 use orch_core::error::{AppError, AppResult};
 use orch_core::media;
-use orch_core::util::{now_ms, safe_file_name};
+use orch_core::util::{now_ms, safe_file_name, sha256_hex};
 use orch_core::wire::events::BlobRef;
-use sha2::{Digest, Sha256};
 
 use crate::runtime::db::Database;
 use crate::runtime::r2::R2Storage;
@@ -98,7 +97,7 @@ impl CloudBlobStore {
             });
 
         let size_bytes = bytes.len() as u64;
-        let sha256 = hex::encode(Sha256::digest(&bytes));
+        let sha256 = sha256_hex(&bytes);
         let (width, height) = match (width, height) {
             (Some(w), Some(h)) => (Some(w), Some(h)),
             _ if media::is_image_mime(&mime_type) || media::is_image_ext(&name) => {

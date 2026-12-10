@@ -182,7 +182,7 @@ fun TerminalPanelContent(
             actions = {
                 IconButton(onClick = onClear) {
                     Codicon(
-                        resId = Codicons.ClearAll,
+                        glyph = Codicons.ClearAll,
                         contentDescription = "Clear output",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -190,7 +190,7 @@ fun TerminalPanelContent(
                 if (terminal.status != TerminalStatus.Connected && terminal.status != TerminalStatus.Connecting) {
                     IconButton(onClick = { onConnect(workspace, measuredCols, measuredRows) }) {
                         Codicon(
-                            resId = Codicons.Refresh,
+                            glyph = Codicons.Refresh,
                             contentDescription = "Reconnect",
                             tint = MaterialTheme.colorScheme.onSurface
                         )
@@ -354,7 +354,7 @@ fun TerminalPanelContent(
                     }
                 ) {
                     Codicon(
-                        resId = Codicons.Newline,
+                        glyph = Codicons.Newline,
                         contentDescription = "Run command",
                         tint = if (terminal.status == TerminalStatus.Connected) {
                             MaterialTheme.colorScheme.primary

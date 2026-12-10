@@ -5,7 +5,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 
-private val ColorDefault = Color(0xFFF5F5F5)
 private val ColorComment = Color(0xFF8B949E)
 private val ColorKeyword = Color(0xFFFF7B72)
 private val ColorString = Color(0xFFA5D6FF)

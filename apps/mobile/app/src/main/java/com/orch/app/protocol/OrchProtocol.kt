@@ -49,25 +49,22 @@ data class ModelInfo(
     val name: String,
     val contextWindow: ULong,
     val supportsImages: Boolean = true,
-    val thinkingEfforts: List<String> = emptyList()
+    val thinkingEfforts: List<String> = emptyList(),
+    val iconUrl: String? = null
 )
 
 @Serializable
 data class ClientLimits(
     val maxAttachmentTotalBytes: ULong,
     val maxAttachmentFileBytes: ULong,
-    val imageExtensions: List<String> = emptyList(),
-    val documentExtensions: List<String> = emptyList()
+    val imageExtensions: List<String> = emptyList()
 )
 
 @Serializable
 data class BudgetDto(
     val costUsd: Double,
     val limitUsd: Double,
-    val remaining: Double,
-    val period: String,
-    val resetsOn: String,
-    val allowed: Boolean
+    val resetsOn: String
 )
 
 @Serializable
@@ -172,10 +169,6 @@ data class SessionSummary(
     val workspacePath: String? = null,
     val updatedAt: Long,
     val contextTokens: Long,
-    val inputTokens: Long,
-    val outputTokens: Long,
-    val cachedTokens: Long,
-    val reasoningTokens: Long,
     val running: Boolean = false
 )
 
@@ -193,8 +186,7 @@ data class CloudFileEntry(
 
 @Serializable
 data class CloudFileListResponse(
-    val files: List<CloudFileEntry> = emptyList(),
-    val truncated: Boolean = false
+    val files: List<CloudFileEntry> = emptyList()
 )
 
 @Serializable
@@ -266,11 +258,7 @@ data class ToolDisplayInfo(
 
 @Serializable
 data class TurnUsage(
-    val contextTokens: ULong,
-    val inputTokens: ULong,
-    val outputTokens: ULong,
-    val cachedTokens: ULong,
-    val reasoningTokens: ULong
+    val contextTokens: ULong
 )
 
 @Serializable
@@ -364,7 +352,7 @@ sealed class UserEvent {
 
     @Serializable
     @SerialName("resyncRequired")
-    data class ResyncRequired(val seq: ULong, val reason: String) : UserEvent()
+    data class ResyncRequired(val seq: ULong) : UserEvent()
 
     @Serializable
     @SerialName("heartbeat")

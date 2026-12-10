@@ -8,7 +8,7 @@ use axum::extract::{Path as AxumPath, State};
 use axum::response::{IntoResponse, Response};
 use axum::Extension;
 use backon::{ExponentialBuilder, Retryable};
-use http::{header as http_header, HeaderMap, HeaderValue, Request, StatusCode as HttpStatusCode};
+use http::{header as http_header, Request, StatusCode as HttpStatusCode};
 use reqwest::StatusCode;
 use rig_http::http_client::{
     BoxedStream, Error as RigHttpError, HttpClientExt, LazyBody, MultipartForm,
@@ -147,18 +147,6 @@ async fn forward_generate_content(state: &ServerState, body: Value) -> ApiResult
     Ok(bytes)
 }
 
-fn non_success_rig_error(err: ApiError) -> RigHttpError {
-    let mut headers = HeaderMap::new();
-    headers.insert(
-        http_header::CONTENT_TYPE,
-        HeaderValue::from_static("application/json"),
-    );
-    let body = serde_json::to_string(&Value::Object(err.body)).unwrap_or_default();
-    let status =
-        HttpStatusCode::from_u16(err.status.as_u16()).unwrap_or(HttpStatusCode::BAD_GATEWAY);
-    RigHttpError::non_success_with_details(status, headers, body)
-}
-
 pub async fn handle_proxy(
     State(state): State<ServerState>,
     Extension(_user): Extension<VerifiedUser>,
@@ -195,7 +183,7 @@ impl HttpClientExt for UtilityHttp {
                         .body(lazy)
                         .map_err(RigHttpError::Protocol)
                 }
-                Err(api_err) => Err(non_success_rig_error(api_err)),
+                Err(api_err) => Err(api_err.into_rig_error()),
             }
         }
     }
@@ -230,7 +218,7 @@ impl HttpClientExt for UtilityHttp {
                         .body(stream)
                         .map_err(RigHttpError::Protocol)
                 }
-                Err(api_err) => Err(non_success_rig_error(api_err)),
+                Err(api_err) => Err(api_err.into_rig_error()),
             }
         }
     }

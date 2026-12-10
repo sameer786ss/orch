@@ -1,8 +1,9 @@
 use std::path::{Path, PathBuf};
 
+pub use orch_client_core::auth::jwt_user_id;
 use orch_client_core::auth::{
     build_signin_url, exchange_handoff_code, fetch_gateway_user, generate_pkce, jwt_expiry_secs,
-    jwt_user_id as core_jwt_user_id, refresh_gateway_token, PkceChallenge,
+    refresh_gateway_token, PkceChallenge,
 };
 use orch_core::error::{AppError, AppResult};
 use secrecy::{ExposeSecret, SecretString};
@@ -138,10 +139,6 @@ pub async fn clear_cached_user_async(data_dir: PathBuf) {
 
 pub fn jwt_expiry(token: &str) -> Option<i64> {
     jwt_expiry_secs(token.to_string())
-}
-
-pub fn jwt_user_id(token: &str) -> Option<String> {
-    core_jwt_user_id(token.to_string())
 }
 
 #[derive(Default)]

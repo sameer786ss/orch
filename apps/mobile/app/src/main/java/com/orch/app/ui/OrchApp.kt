@@ -32,7 +32,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -54,7 +53,6 @@ import com.orch.app.ui.sheets.TerminalSheet
 import com.orch.app.ui.theme.LocalOrchAdaptiveInfo
 import com.orch.app.ui.theme.OrchDimens
 import io.sentry.Sentry
-import io.sentry.compose.SentryTraced
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -62,7 +60,6 @@ import kotlinx.coroutines.launch
 private enum class Sheet { None, Attach, NewProject, Files, Terminal, Models, Account }
 private enum class AppScreen { Chat, Connectors }
 
-@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun OrchApp(
     authManager: AuthManager,
@@ -195,54 +192,50 @@ fun OrchApp(
                                 }
                             }.toMap()
                         }
-                        SentryTraced(tag = "chat_screen") {
-                            ChatScreen(
-                                title = title,
-                                chat = chat,
-                                attachments = attachments,
-                                models = modelUi.models,
-                                selectedModelId = modelUi.selectedModelId,
-                                thinkingEffort = modelUi.thinkingEffort,
-                                connectorIcons = connectorIcons,
-                                snackbar = snackbar,
-                                showMenuButton = !isExpanded,
-                                onMenu = { scope.launch { drawerState.open() } },
-                                onPickProject = {
-                                    vm.clearProjectError()
-                                    sheet = Sheet.NewProject
-                                },
-                                onOpenExplorer = {
-                                    sheet = if (isExpanded && sheet == Sheet.Files) Sheet.None else Sheet.Files
-                                },
-                                onOpenTerminal = {
-                                    sheet = if (isExpanded && sheet == Sheet.Terminal) Sheet.None else Sheet.Terminal
-                                },
-                                onSend = vm::send,
-                                onStop = vm::stop,
-                                onAttach = { sheet = Sheet.Attach },
-                                onPickModel = { sheet = Sheet.Models },
-                                onRemoveAttachment = vm::removeAttachment,
-                                onOpenFile = vm::openFile,
-                                onLoadEarlier = vm::loadEarlier,
-                                onRetryLoad = { vm.openSession(chat.sessionId, force = true) },
-                                loadBlob = vm::loadBlobFile,
-                                onStartDictation = vm::startDictation,
-                                onPushDictationPcm = vm::pushDictationPcm,
-                                onStopDictation = vm::stopDictation,
-                                onCancelDictation = vm::cancelDictation,
-                                onSearchFiles = vm::searchWorkspaceFiles
-                            )
-                        }
-                    }
-                    AppScreen.Connectors -> SentryTraced(tag = "connectors_screen") {
-                        ConnectorsScreen(
-                            connectors = connectors,
-                            onBack = { screen = AppScreen.Chat },
-                            onRefresh = vm::loadConnectors,
-                            onConnect = { id -> vm.connectConnector(id, launchOAuth) },
-                            onDisconnect = vm::disconnectConnector
+                        ChatScreen(
+                            title = title,
+                            chat = chat,
+                            attachments = attachments,
+                            models = modelUi.models,
+                            selectedModelId = modelUi.selectedModelId,
+                            thinkingEffort = modelUi.thinkingEffort,
+                            connectorIcons = connectorIcons,
+                            snackbar = snackbar,
+                            showMenuButton = !isExpanded,
+                            onMenu = { scope.launch { drawerState.open() } },
+                            onPickProject = {
+                                vm.clearProjectError()
+                                sheet = Sheet.NewProject
+                            },
+                            onOpenExplorer = {
+                                sheet = if (isExpanded && sheet == Sheet.Files) Sheet.None else Sheet.Files
+                            },
+                            onOpenTerminal = {
+                                sheet = if (isExpanded && sheet == Sheet.Terminal) Sheet.None else Sheet.Terminal
+                            },
+                            onSend = vm::send,
+                            onStop = vm::stop,
+                            onAttach = { sheet = Sheet.Attach },
+                            onPickModel = { sheet = Sheet.Models },
+                            onRemoveAttachment = vm::removeAttachment,
+                            onOpenFile = vm::openFile,
+                            onLoadEarlier = vm::loadEarlier,
+                            onRetryLoad = { vm.openSession(chat.sessionId, force = true) },
+                            loadBlob = vm::loadBlobFile,
+                            onStartDictation = vm::startDictation,
+                            onPushDictationPcm = vm::pushDictationPcm,
+                            onStopDictation = vm::stopDictation,
+                            onCancelDictation = vm::cancelDictation,
+                            onSearchFiles = vm::searchWorkspaceFiles
                         )
                     }
+                    AppScreen.Connectors -> ConnectorsScreen(
+                        connectors = connectors,
+                        onBack = { screen = AppScreen.Chat },
+                        onRefresh = vm::loadConnectors,
+                        onConnect = { id -> vm.connectConnector(id, launchOAuth) },
+                        onDisconnect = vm::disconnectConnector
+                    )
                 }
             }
 
@@ -258,44 +251,38 @@ fun OrchApp(
                 ) {
                     when {
                         artifactUi.state !is ArtifactState.Hidden -> {
-                            SentryTraced(tag = "artifact_panel") {
-                                ArtifactPanelContent(
-                                    state = artifactUi.state,
-                                    saving = artifactUi.saving,
-                                    onSave = vm::saveArtifact,
-                                    onDismiss = vm::closeArtifact
-                                )
-                            }
+                            ArtifactPanelContent(
+                                state = artifactUi.state,
+                                saving = artifactUi.saving,
+                                onSave = vm::saveArtifact,
+                                onDismiss = vm::closeArtifact
+                            )
                         }
                         sheet == Sheet.Files -> {
                             val files by vm.files.collectAsStateWithLifecycle()
-                            SentryTraced(tag = "files_panel") {
-                                FilesPanelContent(
-                                    repoName = chat.workspaceName,
-                                    files = files,
-                                    docked = true,
-                                    onBrowse = vm::browseFiles,
-                                    onNavigateUp = vm::browseUp,
-                                    onOpen = vm::openFile,
-                                    onDismiss = { sheet = Sheet.None }
-                                )
-                            }
+                            FilesPanelContent(
+                                repoName = chat.workspaceName,
+                                files = files,
+                                docked = true,
+                                onBrowse = vm::browseFiles,
+                                onNavigateUp = vm::browseUp,
+                                onOpen = vm::openFile,
+                                onDismiss = { sheet = Sheet.None }
+                            )
                         }
                         sheet == Sheet.Terminal -> {
                             val terminal by vm.terminalState.collectAsStateWithLifecycle()
-                            SentryTraced(tag = "terminal_panel") {
-                                TerminalPanelContent(
-                                    repoName = chat.workspaceName,
-                                    workspace = chat.workspaceUri,
-                                    terminal = terminal,
-                                    onConnect = vm::connectTerminal,
-                                    onInput = vm::sendTerminalInput,
-                                    onResize = vm::resizeTerminal,
-                                    onClear = vm::clearTerminal,
-                                    onDisconnect = vm::disconnectTerminal,
-                                    onDismiss = { sheet = Sheet.None }
-                                )
-                            }
+                            TerminalPanelContent(
+                                repoName = chat.workspaceName,
+                                workspace = chat.workspaceUri,
+                                terminal = terminal,
+                                onConnect = vm::connectTerminal,
+                                onInput = vm::sendTerminalInput,
+                                onResize = vm::resizeTerminal,
+                                onClear = vm::clearTerminal,
+                                onDisconnect = vm::disconnectTerminal,
+                                onDismiss = { sheet = Sheet.None }
+                            )
                         }
                     }
                 }

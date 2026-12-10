@@ -1,44 +1,16 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { highlightSourceTokens, type TokenSpan } from "../../lib/shiki";
-import { getBasename, getExt } from "../../lib/utils";
+import { highlightSourceTokens, languageForPath, type TokenSpan } from "../../lib/shiki";
+import { getBasename } from "../../lib/utils";
 
 const LINE_HEIGHT = 20;
 const PAD = 12;
-
-const EXT_LANG: Record<string, string> = {
-  mjs: "javascript",
-  cjs: "javascript",
-  mts: "typescript",
-  cts: "typescript",
-  htm: "html",
-  kt: "kotlin",
-  gql: "graphql",
-  tf: "hcl",
-  mdx: "markdown",
-  rs: "rust",
-  py: "python",
-  ts: "typescript",
-  tsx: "tsx",
-  jsx: "jsx",
-  js: "javascript",
-  sh: "bash",
-  yml: "yaml",
-};
-
-function languageFor(path: string): string {
-  const base = getBasename(path).toLowerCase();
-  if (base === "dockerfile") return "dockerfile";
-  if (base === "makefile") return "makefile";
-  const ext = getExt(path);
-  return EXT_LANG[ext] ?? ext;
-}
 
 export const SourceView = memo(function SourceView({ path, content }: { path: string; content: string }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const plainLines = useMemo(() => content.split("\n"), [content]);
   const [tokenLines, setTokenLines] = useState<TokenSpan[][] | null>(null);
-  const lang = useMemo(() => languageFor(path), [path]);
+  const lang = useMemo(() => languageForPath(path), [path]);
 
   useEffect(() => {
     let cancelled = false;

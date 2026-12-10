@@ -11,7 +11,7 @@ use crate::config;
 use crate::llm::attachments::BuiltUserMessage;
 use crate::llm::client::ChatAgent;
 use crate::llm::compaction::{ChatRun, RunOutcome, RunResult};
-use crate::llm::errors::{humanize_llm_error, is_context_overflow};
+use crate::llm::errors::humanize_llm_error;
 use crate::wire::events::TurnUsage;
 
 fn turn_usage_from_rig(usage: &Usage) -> Option<TurnUsage> {
@@ -56,7 +56,6 @@ pub async fn run_chat(agent: ChatAgent, run: &ChatRun, built: BuiltUserMessage) 
     let mut partial_text = String::new();
     let mut final_messages: Option<Vec<Message>> = None;
     let mut pending_usage: Option<TurnUsage> = None;
-    let mut overflowed = false;
     let mut saw_final_response = false;
     let mut last_finish_reason: Option<FinishReason> = None;
     let mut pending_tools: HashSet<String> = HashSet::new();
@@ -78,7 +77,6 @@ pub async fn run_chat(agent: ChatAgent, run: &ChatRun, built: BuiltUserMessage) 
                 partial_text,
                 final_messages: final_messages.take(),
                 pending_usage: pending_usage.take(),
-                overflowed,
             };
         }};
     }
@@ -163,7 +161,6 @@ pub async fn run_chat(agent: ChatAgent, run: &ChatRun, built: BuiltUserMessage) 
                 if cancel.is_cancelled() {
                     finish!(RunOutcome::Cancelled);
                 }
-                overflowed = is_context_overflow(&error);
                 finish!(RunOutcome::Failed(humanize_llm_error(&error)));
             }
         }

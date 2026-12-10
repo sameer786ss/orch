@@ -1,6 +1,6 @@
 export const IS_WEB = __ORCH_IS_WEB__;
 
-export const GCP_FUNCTIONS_URL = (import.meta.env.GCP_FUNCTIONS_URL || "")
+export const GCP_FUNCTIONS_URL = import.meta.env.GCP_FUNCTIONS_URL
   .trim()
   .replace(/\/+$/, "");
 

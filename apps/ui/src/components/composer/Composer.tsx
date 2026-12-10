@@ -21,16 +21,14 @@ import { Suggestions } from "./Suggestions";
 import { useComposerAttachments } from "./hooks/useComposerAttachments";
 import { useDictation } from "./hooks/useDictation";
 import { useSuggestions } from "./hooks/useSuggestions";
-import type { CommandItem } from "./types";
 
-const PLACEHOLDER = "Ask anything, @ to mention, / for actions";
+const PLACEHOLDER = "Ask anything, @ to mention";
 
 export function Composer({ home }: { home: boolean }) {
   const send = useChatStore((s) => s.send);
   const cancel = useChatStore((s) => s.cancel);
   const streaming = useChatStore((s) => s.streaming);
   const selectedModel = useChatStore((s) => s.selectedModel);
-  const newChat = useChatStore((s) => s.newChat);
   const usage = useChatStore((s) => s.sessionTokens);
   const imagesSupported = selectedModel?.supportsImages ?? false;
   const [notice, setNotice] = useState<string | null>(null);
@@ -46,11 +44,9 @@ export function Composer({ home }: { home: boolean }) {
   const editorRef = useRef<Editor | null>(null);
   const sendRef = useRef<() => Promise<void>>(async () => {});
   const insertRef = useRef<(path: string) => void>(() => {});
-  const commandRef = useRef<(command: CommandItem) => void>(() => {});
 
   const suggestions = useSuggestions({
     onInsertMention: (path) => insertRef.current(path),
-    onRunCommand: (command) => commandRef.current(command),
   });
   const dictation = useDictation({ editorRef, setNotice });
   const live = useRef({ suggestions, dictation });
@@ -119,20 +115,6 @@ export function Composer({ home }: { home: boolean }) {
   );
   insertRef.current = insertMention;
 
-  const runCommand = useCallback(
-    (command: CommandItem) => {
-      if (command.key === "clear" && !streaming) {
-        newChat();
-        editor?.commands.clearContent();
-        clearAttachments();
-        setNotice(null);
-      }
-      suggestions.close();
-    },
-    [editor, streaming, newChat, clearAttachments, suggestions]
-  );
-  commandRef.current = runCommand;
-
   const doSend = useCallback(async () => {
     if (!editor) return;
     const text = extractPromptFromDoc(editor.state.doc).trim();
@@ -164,14 +146,12 @@ export function Composer({ home }: { home: boolean }) {
       <div ref={rootRef} className="composer" data-recording={dictation.recording || undefined}>
         <Suggestions
           anchorRef={rootRef}
-          trigger={suggestions.trigger}
+          open={suggestions.isOpen}
           query={suggestions.query}
           fileHits={suggestions.fileHits}
-          commandHits={suggestions.commandHits}
           loadingFiles={suggestions.loadingFiles}
           activeIndex={suggestions.activeIndex}
           onSelectFile={insertMention}
-          onSelectCommand={runCommand}
           onHighlight={suggestions.setHighlighted}
         />
 
@@ -239,21 +219,29 @@ export function Composer({ home }: { home: boolean }) {
             side="top"
             className="composer-mic"
             active={dictation.recording}
-            disabled={streaming}
             onClick={() => void dictation.toggleDictation()}
           >
             {dictation.recording ? <Codicon name="primitive-square" /> : <Codicon name="mic" />}
           </IconButton>
 
-          {streaming ? (
-            <IconButton size="sm" label="Stop generating" side="top" variant="primary" className="composer-send" onClick={cancel}>
-              <Codicon name="primitive-square" />
-            </IconButton>
-          ) : (
+          {streaming && (
             <IconButton
               size="sm"
-              label="Send"
-              tip="Send (Enter)"
+              label="Stop generating"
+              side="top"
+              variant={canSend ? "ghost" : "primary"}
+              className="composer-send"
+              onClick={cancel}
+            >
+              <Codicon name="primitive-square" />
+            </IconButton>
+          )}
+
+          {(!streaming || canSend) && (
+            <IconButton
+              size="sm"
+              label={streaming ? "Steer" : "Send"}
+              tip={streaming ? "Steer (Enter)" : "Send (Enter)"}
               side="top"
               variant="primary"
               className="composer-send"

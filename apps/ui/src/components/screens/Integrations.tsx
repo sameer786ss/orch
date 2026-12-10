@@ -162,24 +162,9 @@ export function Integrations() {
   return (
     <TabsPrimitive.Root value={filter} onValueChange={setFilter} className="view">
       <div className="toolbar integrations-bar">
-        <TabsPrimitive.List
-          className="tabs"
-          aria-label="Filter integrations"
-          onWheel={(e) => {
-            if (e.deltaY !== 0 && e.deltaX === 0) {
-              e.currentTarget.scrollLeft += e.deltaY;
-            }
-          }}
-        >
+        <TabsPrimitive.List className="tabs" aria-label="Filter integrations">
           {filters.map((f) => (
-            <TabsPrimitive.Trigger
-              key={f.id}
-              value={f.id}
-              className="tab"
-              onFocus={(e) => {
-                e.currentTarget.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
-              }}
-            >
+            <TabsPrimitive.Trigger key={f.id} value={f.id} className="tab">
               {f.label}
               <span className="badge">{f.count}</span>
             </TabsPrimitive.Trigger>

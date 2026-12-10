@@ -35,7 +35,6 @@ pub struct VtSnapshot {
     pub cursor_visible: bool,
     pub is_alt_screen: bool,
     pub cols: u16,
-    pub viewport_rows: u16,
     pub title: String,
 }
 
@@ -146,21 +145,6 @@ impl VtTerminal {
         );
     }
 
-    pub fn set_scrollback(&self, offset: u32) -> u32 {
-        let mut guard = self.parser.lock();
-        guard.screen_mut().set_scrollback(offset as usize);
-        guard.screen().scrollback() as u32
-    }
-
-    pub fn max_scrollback(&self) -> u32 {
-        let mut guard = self.parser.lock();
-        let prev = guard.screen().scrollback();
-        guard.screen_mut().set_scrollback(usize::MAX);
-        let max = guard.screen().scrollback();
-        guard.screen_mut().set_scrollback(prev);
-        max as u32
-    }
-
     pub fn snapshot(&self) -> VtSnapshot {
         let guard = self.parser.lock();
         let screen = guard.screen();
@@ -256,7 +240,6 @@ impl VtTerminal {
             cursor_visible: !screen.hide_cursor(),
             is_alt_screen: screen.alternate_screen(),
             cols: num_cols,
-            viewport_rows: num_rows,
             title: guard.callbacks().title.clone(),
         }
     }

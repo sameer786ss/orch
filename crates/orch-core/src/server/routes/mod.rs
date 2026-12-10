@@ -22,8 +22,12 @@ const LARGE_BODY_LIMIT: usize = 64 * 1024 * 1024;
 #[openapi()]
 struct OrchdBaseDoc;
 
-pub fn openapi_doc() -> utoipa::openapi::OpenApi {
-    let (_router, api) = OpenApiRouter::with_openapi(OrchdBaseDoc::openapi())
+fn core_openapi_routes() -> OpenApiRouter<Arc<dyn OrchBackend>> {
+    let upload_router = OpenApiRouter::new()
+        .routes(routes!(blobs::upload))
+        .layer(DefaultBodyLimit::max(LARGE_BODY_LIMIT));
+
+    OpenApiRouter::new()
         .routes(routes!(events::stream_user_events))
         .routes(routes!(projects::list, projects::create))
         .routes(routes!(projects::delete))
@@ -34,12 +38,17 @@ pub fn openapi_doc() -> utoipa::openapi::OpenApi {
         .routes(routes!(chat::start_turn))
         .routes(routes!(chat::stream_session))
         .routes(routes!(chat::cancel))
-        .routes(routes!(blobs::upload))
+        .merge(upload_router)
         .routes(routes!(blobs::download))
         .routes(routes!(files::list))
         .routes(routes!(files::tree))
         .routes(routes!(files::text))
         .routes(routes!(files::binary))
+}
+
+pub fn openapi_doc() -> utoipa::openapi::OpenApi {
+    let (_router, api) = OpenApiRouter::with_openapi(OrchdBaseDoc::openapi())
+        .merge(core_openapi_routes())
         .routes(routes!(terminal::issue_ticket))
         .split_for_parts();
     api
@@ -52,53 +61,13 @@ pub fn public_openapi_routes(backend: Arc<dyn OrchBackend>) -> OpenApiRouter {
 }
 
 pub fn protected_openapi_routes(backend: Arc<dyn OrchBackend>) -> OpenApiRouter {
-    let upload_router = OpenApiRouter::new()
-        .routes(routes!(blobs::upload))
-        .layer(DefaultBodyLimit::max(LARGE_BODY_LIMIT));
-
-    OpenApiRouter::new()
-        .routes(routes!(events::stream_user_events))
-        .routes(routes!(projects::list, projects::create))
-        .routes(routes!(projects::delete))
-        .routes(routes!(projects::warm))
-        .routes(routes!(sessions::list))
-        .routes(routes!(sessions::history))
-        .routes(routes!(sessions::delete))
-        .routes(routes!(chat::start_turn))
-        .routes(routes!(chat::stream_session))
-        .routes(routes!(chat::cancel))
-        .merge(upload_router)
-        .routes(routes!(blobs::download))
-        .routes(routes!(files::list))
-        .routes(routes!(files::tree))
-        .routes(routes!(files::text))
-        .routes(routes!(files::binary))
+    core_openapi_routes()
         .routes(routes!(terminal::issue_ticket))
         .with_state(backend)
 }
 
 pub fn local_routes(backend: Arc<dyn OrchBackend>) -> Router {
-    let upload_router = OpenApiRouter::new()
-        .routes(routes!(blobs::upload))
-        .layer(DefaultBodyLimit::max(LARGE_BODY_LIMIT));
-
-    OpenApiRouter::new()
-        .routes(routes!(events::stream_user_events))
-        .routes(routes!(projects::list, projects::create))
-        .routes(routes!(projects::delete))
-        .routes(routes!(projects::warm))
-        .routes(routes!(sessions::list))
-        .routes(routes!(sessions::history))
-        .routes(routes!(sessions::delete))
-        .routes(routes!(chat::start_turn))
-        .routes(routes!(chat::stream_session))
-        .routes(routes!(chat::cancel))
-        .merge(upload_router)
-        .routes(routes!(blobs::download))
-        .routes(routes!(files::list))
-        .routes(routes!(files::tree))
-        .routes(routes!(files::text))
-        .routes(routes!(files::binary))
+    core_openapi_routes()
         .with_state(backend)
         .split_for_parts()
         .0

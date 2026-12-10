@@ -7,12 +7,13 @@ import com.orch.app.data.ArtifactLoader
 import com.orch.app.data.ArtifactState
 import com.orch.app.data.CoreBridge
 import com.orch.app.data.OrchPreferences
+import com.orch.app.data.artifactDisplayName
+import com.orch.app.data.normalizeFilePath
 import com.orch.app.data.runCatchingSuspend
 import com.orch.app.data.toApiError
 import com.orch.app.terminal.SandboxTerminal
 import com.orch.app.terminal.TerminalUi
 import io.sentry.Sentry
-import io.sentry.SpanStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -327,38 +328,17 @@ class WorkspaceViewModel(
 
     fun openFile(path: String) {
         val workspace = currentWorkspaceUri()
-        val isBlob = path.startsWith("blob://")
-        val isContent = path.startsWith("content://")
-        val name = when {
-            isBlob -> Uri.decode(path.removePrefix("blob://").substringAfter('/', "file")).ifEmpty { "file" }
-            isContent -> Uri.decode(path.substringAfter("#name=", "file")).ifEmpty { "file" }
-            else -> path.trimEnd('/').substringAfterLast('/').ifEmpty { "file" }
-        }
-        val ext = name.substringAfterLast('.', "").lowercase()
-        val sourceType = when {
-            isBlob -> "blob"
-            isContent -> "content"
-            else -> "workspace"
-        }
-        val subtitle = if (isBlob || isContent) name else path
+        val isLocalUri = path.startsWith("blob://") || path.startsWith("content://")
+        val name = artifactDisplayName(path)
+        val subtitle = if (isLocalUri) name else path
         artifactJob?.cancel()
         _artifactUi.update { it.copy(state = ArtifactState.Loading(name, subtitle)) }
         artifactJob = scope.launch {
-            val tx = Sentry.startTransaction("artifact.open", "file.load")
-            tx.setTag("artifact.extension", ext.ifEmpty { "none" })
-            tx.setTag("artifact.source_type", sourceType)
-            tx.setTag("orch.workspace", workspace)
             val state = try {
-                val loaded = artifactLoader.load(workspace, path)
-                loaded.sizeBytes?.let { tx.setData("size_bytes", it) }
-                tx.finish(SpanStatus.OK)
-                loaded
+                artifactLoader.load(workspace, path)
             } catch (cancelled: CancellationException) {
-                tx.finish(SpanStatus.ABORTED)
                 throw cancelled
             } catch (failure: Throwable) {
-                tx.throwable = failure
-                tx.finish(SpanStatus.INTERNAL_ERROR)
                 ArtifactState.Failed(name, subtitle, failure.toApiError().message)
             }
             _artifactUi.update { it.copy(state = state) }
@@ -434,6 +414,3 @@ private fun normalizeWorkspacePath(workspacePath: String?): String {
     val trimmed = workspacePath?.trim().orEmpty()
     return if (trimmed.length > 1) trimmed.trimEnd('/') else trimmed
 }
-
-private fun normalizeFilePath(path: String): String =
-    path.trim().removePrefix("./").trimStart('/')

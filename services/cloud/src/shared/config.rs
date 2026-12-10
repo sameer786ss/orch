@@ -9,7 +9,6 @@ pub struct Config {
     pub assemblyai_api_key: String,
     pub e2b: E2bConfig,
     pub r2: R2Config,
-    pub vertex: VertexConfig,
     pub nvidia: NvidiaConfig,
     pub composio: ComposioConfig,
     pub utility: UtilityConfig,
@@ -17,10 +16,6 @@ pub struct Config {
 
 pub struct UtilityConfig {
     pub api_keys: Vec<String>,
-}
-
-pub struct VertexConfig {
-    pub project_id: String,
 }
 
 pub struct NvidiaConfig {
@@ -56,7 +51,7 @@ impl Config {
         let project_id = var("VERTEX_PROJECT_ID");
         Self {
             port: var("PORT").parse().expect("PORT must be a valid port number"),
-            project_id: project_id.clone(),
+            project_id,
             firebase_api_key: var("FIREBASE_API_KEY"),
             database_url: var("DATABASE_URL"),
             tavily_api_key: var("TAVILY_API_KEY"),
@@ -71,7 +66,6 @@ impl Config {
                 secret_access_key: var("R2_SECRET_ACCESS_KEY"),
                 bucket: var("R2_BUCKET"),
             },
-            vertex: VertexConfig { project_id },
             nvidia: NvidiaConfig {
                 api_key: var("NVIDIA_API_KEY"),
             },
@@ -86,8 +80,6 @@ impl Config {
     }
 }
 
-pub const GCP_METADATA_TOKEN_URL: &str =
-    "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token";
 pub const FIREBASE_SECURETOKEN_URL: &str = "https://securetoken.googleapis.com/v1/token";
 pub const FIREBASE_ACCOUNTS_LOOKUP_URL: &str =
     "https://identitytoolkit.googleapis.com/v1/accounts:lookup";

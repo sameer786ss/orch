@@ -239,6 +239,9 @@ impl TurnSupervisor {
                     let saved = match params.store.load_conversation(&session_id).await {
                         Ok(mut conv) => {
                             if conv.turns().next_back().is_none_or(|(_, r)| r.end.is_some()) {
+                                if !params.prompt.trim().is_empty() {
+                                    conv.push(rig::completion::Message::user(params.prompt.clone()));
+                                }
                                 conv.open_turn();
                             }
                             if $cancelled {
@@ -356,14 +359,18 @@ impl TurnSupervisor {
                 model: &params.model,
                 cancel: run.cancel.clone(),
             });
-            let (resolved_res, mcp_res) = tokio::join!(
-                params.runtime.resolve(),
-                mcp_fut,
-            );
-
-            if run.cancel.is_cancelled() {
-                fail_early!("cancelled".to_string(), true);
-            }
+            let (resolved_res, mcp_res) = tokio::select! {
+                biased;
+                _ = run.cancel.cancelled() => {
+                    fail_early!("cancelled".to_string(), true);
+                }
+                pair = async {
+                    tokio::join!(
+                        params.runtime.resolve(),
+                        mcp_fut,
+                    )
+                } => pair,
+            };
 
             let resolved = match resolved_res {
                 Ok(r) => r,
@@ -377,22 +384,22 @@ impl TurnSupervisor {
                 Ok(c) => c,
                 Err(e) => fail_early!(e.to_string(), false),
             };
-            let built = match build_user_message(
-                &resolved.workspace,
-                resolved.root.as_deref(),
-                &params.effective_prompt,
-                &resolved.attachments,
-                params.model.supports_images,
-            )
-            .await
-            {
-                Ok(b) => b,
-                Err(e) => fail_early!(e, false),
+            let built = tokio::select! {
+                biased;
+                _ = run.cancel.cancelled() => {
+                    fail_early!("cancelled".to_string(), true);
+                }
+                res = build_user_message(
+                    &resolved.workspace,
+                    resolved.root.as_deref(),
+                    &params.effective_prompt,
+                    &resolved.attachments,
+                    params.model.supports_images,
+                ) => match res {
+                    Ok(b) => b,
+                    Err(e) => fail_early!(e, false),
+                },
             };
-
-            if run.cancel.is_cancelled() {
-                fail_early!("cancelled".to_string(), true);
-            }
 
             let tools_ctx = ToolContext::new(
                 resolved.workspace.clone(),

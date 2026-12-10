@@ -110,6 +110,7 @@ fun Composer(
     canSend: Boolean,
     attachments: List<PendingAttachment>,
     modelLabel: String,
+    modelIconUrl: String? = null,
     contextRatio: Float,
     onSend: (String) -> Boolean,
     onStop: () -> Unit,
@@ -136,12 +137,6 @@ fun Composer(
 
     val activeMention by remember { derivedStateOf { extractActiveMention(state.text) } }
     var mentionSuggestions by remember { mutableStateOf<List<CloudFileEntry>>(emptyList()) }
-    val showSlashCompact by remember {
-        derivedStateOf {
-            val raw = state.text.toString().trimStart()
-            raw.startsWith("/") && !raw.contains(' ') && "/compact".startsWith(raw.lowercase()) && raw.lowercase() != "/compact"
-        }
-    }
 
     LaunchedEffect(activeMention?.query, onSearchFiles) {
         val token = activeMention
@@ -199,41 +194,7 @@ fun Composer(
             .background(MaterialTheme.colorScheme.background)
             .padding(horizontal = OrchDimens.ScreenPadding, vertical = OrchDimens.ItemGap)
     ) {
-        if (showSlashCompact) {
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shape = MaterialTheme.shapes.medium,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 6.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            state.edit { replace(0, length, "/compact ") }
-                        }
-                        .padding(horizontal = 14.dp, vertical = 10.dp)
-                ) {
-                    Text(
-                        text = "/compact",
-                        style = OrchMonoLabel,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = "Summarize earlier turns to free up context window",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-        } else if (activeMention != null && mentionSuggestions.isNotEmpty()) {
+        if (activeMention != null && mentionSuggestions.isNotEmpty()) {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 shape = MaterialTheme.shapes.medium,
@@ -339,7 +300,7 @@ fun Composer(
                         modifier = Modifier.testTag("composer_attach_button")
                     ) {
                         Codicon(
-                            resId = Codicons.Add,
+                            glyph = Codicons.Add,
                             contentDescription = "Attach",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             size = 22.dp
@@ -348,7 +309,7 @@ fun Composer(
                     Box(modifier = Modifier.weight(1f)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .heightIn(min = OrchDimens.TouchTarget)
@@ -357,6 +318,14 @@ fun Composer(
                                 .padding(horizontal = 8.dp, vertical = 6.dp)
                                 .testTag("composer_model_button")
                         ) {
+                            if (modelIconUrl != null) {
+                                AsyncImage(
+                                    model = modelIconUrl,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
                             Text(
                                 text = modelLabel,
                                 style = MaterialTheme.typography.labelLarge,
@@ -366,7 +335,7 @@ fun Composer(
                                 modifier = Modifier.weight(1f, fill = false)
                             )
                             Codicon(
-                                resId = Codicons.ChevronDown,
+                                glyph = Codicons.ChevronDown,
                                 contentDescription = "Select model",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 size = 16.dp
@@ -388,69 +357,74 @@ fun Composer(
                             trackColor = MaterialTheme.colorScheme.outline
                         )
                     }
-                    val action = when {
-                        streaming -> ComposerAction.Stop
-                        canSend && (micActive || !hasContent) -> ComposerAction.Mic
-                        else -> ComposerAction.Send
-                    }
-                    AnimatedContent(
-                        targetState = action,
-                        transitionSpec = {
-                            (fadeIn() + scaleIn(initialScale = 0.8f)) togetherWith
-                                (fadeOut() + scaleOut(targetScale = 0.8f))
-                        },
-                        label = "composerAction"
-                    ) { target ->
-                        when (target) {
-                            ComposerAction.Mic -> MicButton(
-                                onStartDictation = onStartDictation,
-                                onPushDictationPcm = onPushDictationPcm,
-                                onStopDictation = onStopDictation,
-                                onCancelDictation = onCancelDictation,
-                                onBusyChange = { micActive = it },
-                                onPartial = { text -> applyDictationText(text, isFinal = false) },
-                                onFinal = { text -> applyDictationText(text, isFinal = true) },
-                                onResetPartial = { partialRange = null }
+                    val showMic = canSend && (micActive || !hasContent)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (streaming && !showMic) {
+                            OrchCircleIconButton(
+                                onClick = onStop,
+                                enabled = true,
+                                icon = Codicons.PrimitiveSquare,
+                                contentDescription = "Stop",
+                                containerColor = MaterialTheme.colorScheme.error,
+                                contentColor = MaterialTheme.colorScheme.onError,
+                                modifier = Modifier.testTag("composer_stop_button")
                             )
-                            ComposerAction.Stop, ComposerAction.Send -> {
-                                val isStop = target == ComposerAction.Stop
+                        }
+                        AnimatedContent(
+                            targetState = showMic,
+                            transitionSpec = {
+                                (fadeIn() + scaleIn(initialScale = 0.8f)) togetherWith
+                                    (fadeOut() + scaleOut(targetScale = 0.8f))
+                            },
+                            label = "composerAction"
+                        ) { isMic ->
+                            if (isMic) {
+                                MicButton(
+                                    onStartDictation = onStartDictation,
+                                    onPushDictationPcm = onPushDictationPcm,
+                                    onStopDictation = onStopDictation,
+                                    onCancelDictation = onCancelDictation,
+                                    onBusyChange = { micActive = it },
+                                    onPartial = { text -> applyDictationText(text, isFinal = false) },
+                                    onFinal = { text -> applyDictationText(text, isFinal = true) },
+                                    onResetPartial = { partialRange = null }
+                                )
+                            } else {
                                 OrchCircleIconButton(
                                     onClick = {
-                                        if (isStop) {
-                                            onStop()
-                                        } else if (onSend(state.text.toString())) {
+                                        if (onSend(state.text.toString())) {
                                             state.clearText()
                                             dismissKeyboard()
                                         }
                                     },
-                                    enabled = isStop || sendEnabled,
-                                    icon = if (isStop) Codicons.PrimitiveSquare else Codicons.ArrowUp,
-                                    contentDescription = if (isStop) "Stop" else "Send",
-                                    containerColor = if (isStop) {
-                                        MaterialTheme.colorScheme.error
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    },
-                                    contentColor = if (isStop) {
-                                        MaterialTheme.colorScheme.onError
-                                    } else {
-                                        MaterialTheme.colorScheme.background
-                                    },
+                                    enabled = sendEnabled,
+                                    icon = Codicons.ArrowUp,
+                                    contentDescription = if (streaming) "Steer" else "Send",
+                                    containerColor = MaterialTheme.colorScheme.onSurface,
+                                    contentColor = MaterialTheme.colorScheme.background,
                                     modifier = Modifier.testTag("composer_send_button")
                                 )
                             }
+                        }
+                        if (streaming && showMic) {
+                            OrchCircleIconButton(
+                                onClick = onStop,
+                                enabled = true,
+                                icon = Codicons.PrimitiveSquare,
+                                contentDescription = "Stop",
+                                containerColor = MaterialTheme.colorScheme.error,
+                                contentColor = MaterialTheme.colorScheme.onError,
+                                modifier = Modifier.testTag("composer_stop_button")
+                            )
                         }
                     }
                 }
             }
         }
     }
-}
-
-private enum class ComposerAction {
-    Mic,
-    Send,
-    Stop
 }
 
 @Composable
@@ -493,7 +467,7 @@ private fun AttachmentStrip(attachments: List<PendingAttachment>, onRemove: (Uri
                                 .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
                         ) {
                             Codicon(
-                                resId = Codicons.Close,
+                                glyph = Codicons.Close,
                                 contentDescription = "Remove ${attachment.name}",
                                 tint = MaterialTheme.colorScheme.onSurface,
                                 size = 14.dp
@@ -530,7 +504,7 @@ private fun AttachmentStrip(attachments: List<PendingAttachment>, onRemove: (Uri
                             .clickable { onRemove(attachment.uri) }
                     ) {
                         Codicon(
-                            resId = Codicons.Close,
+                            glyph = Codicons.Close,
                             contentDescription = "Remove ${attachment.name}",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             size = 14.dp

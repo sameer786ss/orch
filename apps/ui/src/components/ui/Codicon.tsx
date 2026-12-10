@@ -24,7 +24,6 @@ export type CodiconName =
   | "extensions"
   | "eye"
   | "file-media"
-  | "file-pdf"
   | "file-text"
   | "flame"
   | "folder"

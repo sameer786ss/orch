@@ -489,7 +489,7 @@ class CoreBridge(
         )
         val accepted = OrchJson.decodeFromString<StartTurnResponse>(rawResp)
         reducer.bindAcceptedTurn(sessionId, accepted.runId, accepted.baseSeq)?.let(onPatch)
-        val afterSeq = accepted.baseSeq
+        val afterSeq = reducer.lastSeq()
         stopSessionStream()
         val job = scope.launch {
             streamSessionLoop(sessionId, startAfterSeq = afterSeq, onPatch = onPatch, onError = onError)

@@ -1,5 +1,5 @@
 import * as Sentry from "@sentry/react";
-import { GCP_FUNCTIONS_URL, IS_WEB, SENTRY_DSN_UI } from "./env";
+import { IS_WEB, SENTRY_DSN_UI } from "./env";
 
 const SECRET_QUERY_RE = /((?:ticket|token|code|code_verifier|refresh_token|access_token|id_token|api_key|secret)=)[^&\s]+/gi;
 const BEARER_RE = /Bearer\s+[A-Za-z0-9._~+/=-]+/gi;
@@ -24,7 +24,6 @@ function scrubRecord(record: Record<string, unknown>): Record<string, unknown> {
 }
 
 export function initSentry(): void {
-  const isDev = import.meta.env.DEV;
   Sentry.init({
     dsn: SENTRY_DSN_UI,
     environment: import.meta.env.MODE,
@@ -35,28 +34,6 @@ export function initSentry(): void {
       httpBodies: [],
     },
     maxBreadcrumbs: 100,
-    integrations: [
-      Sentry.browserTracingIntegration(),
-      Sentry.browserProfilingIntegration(),
-      Sentry.replayIntegration({
-        maskAllText: false,
-        blockAllMedia: false,
-      }),
-      Sentry.replayCanvasIntegration(),
-      Sentry.httpClientIntegration({ failedRequestStatusCodes: [[500, 599]] }),
-      Sentry.captureConsoleIntegration({ levels: ["error"] }),
-    ],
-    tracePropagationTargets: [
-      GCP_FUNCTIONS_URL,
-      /^https:\/\/orchapi\.duckdns\.org/,
-      /^https:\/\/orch\.live/,
-      /^\//,
-    ],
-    tracesSampleRate: isDev ? 1.0 : 0.5,
-    profileSessionSampleRate: isDev ? 1.0 : 0.5,
-    profileLifecycle: "trace",
-    replaysSessionSampleRate: 0.1,
-    replaysOnErrorSampleRate: 1.0,
     beforeBreadcrumb(breadcrumb) {
       if (breadcrumb.message) {
         breadcrumb.message = scrubText(breadcrumb.message);
@@ -97,14 +74,6 @@ export function initSentry(): void {
 
 export function setSentryUser(id: string | null): void {
   Sentry.setUser(id ? { id } : null);
-}
-
-export function getSentryTraceHeaders(): Record<string, string> {
-  const traceData = Sentry.getTraceData();
-  const headers: Record<string, string> = {};
-  if (traceData["sentry-trace"]) headers["sentry-trace"] = traceData["sentry-trace"];
-  if (traceData.baggage) headers.baggage = traceData.baggage;
-  return headers;
 }
 
 export interface SentryOrchScopeUpdate {

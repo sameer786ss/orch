@@ -321,7 +321,7 @@ private fun ChatCodeBlockCard(
                     }
             ) {
                 Codicon(
-                    resId = if (copied) Codicons.Check else Codicons.Copy,
+                    glyph = if (copied) Codicons.Check else Codicons.Copy,
                     contentDescription = if (copied) "Copied" else "Copy code",
                     tint = if (copied) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
                     size = 15.dp

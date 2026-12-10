@@ -1,18 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Editor } from "@tiptap/react";
 import { useDebouncedCallback } from "use-debounce";
 import type { CloudFileEntry } from "@orch/api-client";
 import { listWorkspaceFiles } from "../../../lib/files";
-import { COMMANDS, type ActiveToken, type CommandItem, type Trigger } from "../types";
+
+interface MentionToken {
+  query: string;
+  from: number;
+  to: number;
+}
 
 export function useSuggestions({
   onInsertMention,
-  onRunCommand,
 }: {
   onInsertMention: (filePath: string) => void;
-  onRunCommand: (command: CommandItem) => void;
 }) {
-  const [trigger, setTrigger] = useState<Trigger>(null);
+  const [isOpen, setIsOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [fileHits, setFileHits] = useState<CloudFileEntry[]>([]);
   const [loadingFiles, setLoadingFiles] = useState(false);
@@ -38,7 +41,7 @@ export function useSuggestions({
   }, 120);
 
   useEffect(() => {
-    if (trigger !== "@") {
+    if (!isOpen) {
       searchFiles.cancel();
       searchSeqRef.current += 1;
       setFileHits([]);
@@ -46,19 +49,10 @@ export function useSuggestions({
       return;
     }
     void searchFiles(query);
-  }, [trigger, query, searchFiles]);
-
-  const commandHits = useMemo(() => {
-    const lower = query.toLowerCase();
-    return COMMANDS.filter(
-      (c) =>
-        c.key.toLowerCase().includes(lower) ||
-        c.label.toLowerCase().includes(lower)
-    );
-  }, [query]);
+  }, [isOpen, query, searchFiles]);
 
   const close = useCallback(() => {
-    setTrigger(null);
+    setIsOpen(false);
     setQuery("");
     setFileHits([]);
     setLoadingFiles(false);
@@ -66,64 +60,48 @@ export function useSuggestions({
     tokenRangeRef.current = null;
   }, []);
 
-  const detectActiveToken = useCallback((ed: Editor): ActiveToken => {
+  const detectActiveMention = useCallback((ed: Editor): MentionToken | null => {
     const { state } = ed;
     const { from } = state.selection;
     const blockStart = state.selection.$from.start();
     const textBefore = state.doc.textBetween(blockStart, from, "\n", "\0");
 
     const atMatch = /(^|\s)@([^\s]*)$/.exec(textBefore);
-    if (atMatch) {
-      const queryStr = atMatch[2];
-      const matchLength = queryStr.length + 1;
-      return {
-        trigger: "@",
-        query: queryStr,
-        from: from - matchLength,
-        to: from,
-      };
-    }
+    if (!atMatch) return null;
 
-    const slashMatch = /^\s*\/([^\s]*)$/.exec(textBefore);
-    if (slashMatch) {
-      const queryStr = slashMatch[1];
-      const matchLength = queryStr.length + 1;
-      return {
-        trigger: "/",
-        query: queryStr,
-        from: from - matchLength,
-        to: from,
-      };
-    }
-
-    return { trigger: null, query: "", from: 0, to: 0 };
+    const queryStr = atMatch[2];
+    const matchLength = queryStr.length + 1;
+    return {
+      query: queryStr,
+      from: from - matchLength,
+      to: from,
+    };
   }, []);
 
   const checkToken = useCallback(
     (ed: Editor) => {
-      const token = detectActiveToken(ed);
-      if (token.trigger) {
-        setTrigger((prev) => (prev === token.trigger ? prev : token.trigger));
+      const token = detectActiveMention(ed);
+      if (token) {
+        setIsOpen((prev) => (prev ? prev : true));
         setQuery((prev) => (prev === token.query ? prev : token.query));
         tokenRangeRef.current = { from: token.from, to: token.to };
       } else {
-        setTrigger((prev) => (prev === null ? prev : null));
+        setIsOpen((prev) => (prev ? false : prev));
         setQuery((prev) => (prev === "" ? prev : ""));
         tokenRangeRef.current = null;
       }
     },
-    [detectActiveToken]
+    [detectActiveMention]
   );
 
-  const hits = trigger === "@" ? fileHits : commandHits;
-  const activeIndex = hits.length === 0 ? 0 : Math.min(highlighted, hits.length - 1);
+  const activeIndex = fileHits.length === 0 ? 0 : Math.min(highlighted, fileHits.length - 1);
 
-  const stateRef = useRef({ hits, activeIndex, trigger, close, onInsertMention, onRunCommand });
-  stateRef.current = { hits, activeIndex, trigger, close, onInsertMention, onRunCommand };
+  const stateRef = useRef({ fileHits, activeIndex, isOpen, close, onInsertMention });
+  stateRef.current = { fileHits, activeIndex, isOpen, close, onInsertMention };
 
   const handleKeyDown = useCallback((event: React.KeyboardEvent | KeyboardEvent): boolean => {
     const current = stateRef.current;
-    if (!current.trigger) return false;
+    if (!current.isOpen) return false;
 
     if (event.key === "Escape") {
       event.preventDefault();
@@ -133,27 +111,23 @@ export function useSuggestions({
 
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      setHighlighted((h) => (current.hits.length === 0 ? 0 : (h + 1) % current.hits.length));
+      setHighlighted((h) => (current.fileHits.length === 0 ? 0 : (h + 1) % current.fileHits.length));
       return true;
     }
 
     if (event.key === "ArrowUp") {
       event.preventDefault();
       setHighlighted((h) =>
-        current.hits.length === 0 ? 0 : (h - 1 + current.hits.length) % current.hits.length
+        current.fileHits.length === 0 ? 0 : (h - 1 + current.fileHits.length) % current.fileHits.length
       );
       return true;
     }
 
     if (event.key === "Enter" || event.key === "Tab") {
-      if (current.hits.length > 0) {
+      if (current.fileHits.length > 0) {
         event.preventDefault();
-        const hit = current.hits[Math.min(current.activeIndex, current.hits.length - 1)];
-        if (current.trigger === "@") {
-          current.onInsertMention((hit as CloudFileEntry).path);
-        } else {
-          current.onRunCommand(hit as CommandItem);
-        }
+        const hit = current.fileHits[Math.min(current.activeIndex, current.fileHits.length - 1)];
+        current.onInsertMention(hit.path);
         return true;
       }
     }
@@ -162,11 +136,9 @@ export function useSuggestions({
   }, []);
 
   return {
-    isOpen: trigger !== null,
-    trigger,
+    isOpen,
     query,
     fileHits,
-    commandHits,
     loadingFiles,
     activeIndex,
     tokenRangeRef,

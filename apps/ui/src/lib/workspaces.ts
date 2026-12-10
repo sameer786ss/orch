@@ -5,6 +5,7 @@ import { IS_WEB } from "./env";
 import { native } from "./native";
 import { addSentryBreadcrumb, syncSentryScopeContext } from "./sentry";
 import { apiFor, cloudApi, errorMessage, localApi, type OrchTarget } from "./transport";
+import { getBasename } from "./utils";
 
 export const LOCAL_SCRATCH = "local://scratch";
 export const CLOUD_SCRATCH = "cloud://scratch";
@@ -95,9 +96,7 @@ async function fetchProjectsFor(target: OrchTarget): Promise<CloudProjectDto[]> 
 }
 
 function folderLabel(path: string): string {
-  const clean = path.replace(/[\\/]+$/, "");
-  const idx = Math.max(clean.lastIndexOf("/"), clean.lastIndexOf("\\"));
-  return idx >= 0 ? clean.slice(idx + 1) || clean : clean || "Workspace";
+  return getBasename(path) || "Workspace";
 }
 
 export const useWorkspaceStore = create(

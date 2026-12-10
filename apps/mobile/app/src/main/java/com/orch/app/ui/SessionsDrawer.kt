@@ -127,7 +127,7 @@ fun SessionsDrawer(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                 ) {
                     Codicon(
-                        resId = Codicons.Extensions,
+                        glyph = Codicons.Extensions,
                         contentDescription = null,
                         tint = if (onConnectorsScreen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         size = 20.dp
@@ -349,7 +349,7 @@ private fun GeneralHeader(
             .padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
     ) {
         Codicon(
-            resId = Codicons.Folder,
+            glyph = Codicons.Folder,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             size = 16.dp
@@ -376,7 +376,7 @@ private fun GeneralHeader(
         }
         IconButton(onClick = onNewChat) {
             Codicon(
-                resId = Codicons.Add,
+                glyph = Codicons.Add,
                 contentDescription = "New general chat",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 size = 18.dp
@@ -405,7 +405,7 @@ private fun ProjectHeader(
             .padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
     ) {
         Codicon(
-            resId = Codicons.Folder,
+            glyph = Codicons.Folder,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             size = 16.dp
@@ -435,7 +435,7 @@ private fun ProjectHeader(
         }
         IconButton(onClick = onNewChat, enabled = !deleting) {
             Codicon(
-                resId = Codicons.Add,
+                glyph = Codicons.Add,
                 contentDescription = "New chat in ${project.name}",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 size = 18.dp
@@ -450,7 +450,7 @@ private fun ProjectHeader(
                 )
             } else {
                 Codicon(
-                    resId = Codicons.Trash,
+                    glyph = Codicons.Trash,
                     contentDescription = "Remove ${project.name}",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     size = 18.dp
@@ -510,7 +510,7 @@ private fun SessionItem(
         }
         IconButton(onClick = onDelete) {
             Codicon(
-                resId = Codicons.Trash,
+                glyph = Codicons.Trash,
                 contentDescription = "Delete chat",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 size = 18.dp

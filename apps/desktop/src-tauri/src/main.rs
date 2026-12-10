@@ -112,12 +112,6 @@ fn scrub_sentry_breadcrumb(mut breadcrumb: sentry::Breadcrumb) -> Option<sentry:
 
 fn main() {
     use tracing_subscriber::prelude::*;
-    #[cfg(target_os = "linux")]
-    if std::env::var_os("WEBKIT_USE_SINGLE_WEB_PROCESS").is_none() {
-        unsafe {
-            std::env::set_var("WEBKIT_USE_SINGLE_WEB_PROCESS", "1");
-        }
-    }
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
     let _guard = sentry::init((
@@ -133,7 +127,6 @@ fn main() {
             attach_stacktrace: true,
             send_default_pii: false,
             max_breadcrumbs: 100,
-            traces_sample_rate: if cfg!(debug_assertions) { 1.0 } else { 0.5 },
             in_app_include: vec!["orch", "orch_lib", "orch_core", "orch_local", "orch_client_core"],
             before_send: Some(Arc::new(scrub_sentry_event)),
             before_breadcrumb: Some(Arc::new(scrub_sentry_breadcrumb)),
@@ -147,7 +140,7 @@ fn main() {
             Level::WARN | Level::INFO => sentry_tracing::EventFilter::Breadcrumb,
             _ => sentry_tracing::EventFilter::Ignore,
         })
-        .span_filter(|md| matches!(*md.level(), Level::ERROR | Level::WARN | Level::INFO));
+        .span_filter(|_| false);
 
     tracing_subscriber::registry()
         .with(tracing_subscriber::fmt::layer().with_ansi(cfg!(debug_assertions)))

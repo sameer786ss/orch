@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::future::Future;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::State;
@@ -12,34 +12,26 @@ use axum::{Extension, Json};
 use backon::{ExponentialBuilder, Retryable};
 use eventsource_stream::Eventsource;
 use futures::StreamExt;
-use http::{
-    header as http_header, HeaderMap, HeaderValue, Request, StatusCode as HttpStatusCode,
-};
-use moka::future::Cache;
-use moka::Expiry;
+use http::{header as http_header, Request, StatusCode as HttpStatusCode};
 use orch_core::llm::Usage;
 use orch_core::models::ModelInfo;
-use crate::models::{resolve_server_model, server_models_dto, ModelProvider, ModelRates, ServerModelInfo};
+use crate::models::{resolve_server_model, server_models_dto, ModelRates, ServerModelInfo};
 use reqwest::{header, StatusCode};
 use rig_http::http_client::{
     BoxedStream, Error as RigHttpError, HttpClientExt, LazyBody, MultipartForm,
     Result as RigHttpResult, StreamingResponse,
 };
-use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 
 use crate::shared::auth::VerifiedUser;
-use crate::shared::config::{self, VertexConfig};
+use crate::shared::config;
 use crate::shared::error::{ApiError, ApiResult};
 use crate::shared::extract::{ApiJson, ApiPath, ApiQuery};
 use crate::state::ServerState;
 
 const SERVICE: &str = "The model provider";
-const TOKEN_TIMEOUT_SECS: u64 = 10;
-const TOKEN_EXPIRY_MARGIN_SECS: u64 = 300;
-const TOKEN_MIN_TTL_SECS: u64 = 60;
 const STREAM_CHANNEL_CAPACITY: usize = 128;
 
 fn cost_usd(usage: &Usage, rates: ModelRates) -> f64 {
@@ -47,85 +39,6 @@ fn cost_usd(usage: &Usage, rates: ModelRates) -> f64 {
         usage.input_tokens.unwrap_or(0),
         usage.output_tokens.unwrap_or(0),
     )
-}
-
-#[derive(Clone)]
-struct CachedToken {
-    access_token: String,
-    ttl: Duration,
-}
-
-struct TokenExpiry;
-
-impl Expiry<(), CachedToken> for TokenExpiry {
-    fn expire_after_create(&self, _key: &(), value: &CachedToken, _created_at: Instant) -> Option<Duration> {
-        Some(value.ttl)
-    }
-}
-
-#[derive(Deserialize)]
-struct MetadataTokenResponse {
-    access_token: String,
-    expires_in: u64,
-}
-
-#[derive(Clone)]
-pub struct VertexTokenProvider {
-    cache: Cache<(), CachedToken>,
-    http: reqwest::Client,
-}
-
-impl VertexTokenProvider {
-    pub fn new(http: reqwest::Client) -> Self {
-        Self {
-            cache: Cache::builder()
-                .max_capacity(1)
-                .expire_after(TokenExpiry)
-                .build(),
-            http,
-        }
-    }
-
-    async fn fetch_metadata_token(&self) -> Result<CachedToken, String> {
-        let response = self
-            .http
-            .get(config::GCP_METADATA_TOKEN_URL)
-            .header("Metadata-Flavor", "Google")
-            .timeout(Duration::from_secs(TOKEN_TIMEOUT_SECS))
-            .send()
-            .await
-            .map_err(|error| format!("metadata token request failed: {}", error.without_url()))?;
-        let status = response.status();
-        if !status.is_success() {
-            let body = response.text().await.unwrap_or_default();
-            return Err(format!("metadata token request returned {status}: {body}"));
-        }
-        let token: MetadataTokenResponse = response
-            .json()
-            .await
-            .map_err(|error| format!("metadata token response was invalid: {}", error.without_url()))?;
-        Ok(CachedToken {
-            access_token: token.access_token,
-            ttl: Duration::from_secs(
-                token
-                    .expires_in
-                    .saturating_sub(TOKEN_EXPIRY_MARGIN_SECS)
-                    .max(TOKEN_MIN_TTL_SECS),
-            ),
-        })
-    }
-
-    async fn access_token(&self) -> ApiResult<String> {
-        self.cache
-            .try_get_with((), self.fetch_metadata_token())
-            .await
-            .map(|cached| cached.access_token)
-            .map_err(|error| {
-                tracing::error!(%error, "model provider authentication failed");
-                ApiError::bad_gateway("Model provider authentication failed")
-                    .with_code("UPSTREAM_AUTH")
-            })
-    }
 }
 
 #[utoipa::path(
@@ -166,34 +79,9 @@ fn read_usage(payload: &Value, usage: &mut Option<Usage>) {
     }
 }
 
-fn vertex_upstream_url(config: &VertexConfig, path: &str) -> String {
-    let trimmed = path.trim_start_matches('/');
-    format!(
-        "https://aiplatform.googleapis.com/v1/projects/{}/locations/global/endpoints/openapi/{trimmed}",
-        config.project_id
-    )
-}
-
 fn nvidia_upstream_url(path: &str) -> String {
     let trimmed = path.trim_start_matches('/');
     format!("{}/{trimmed}", config::NVIDIA_OPENAI_BASE)
-}
-
-async fn upstream_target(
-    state: &ServerState,
-    provider: ModelProvider,
-    path: &str,
-) -> ApiResult<(String, String)> {
-    match provider {
-        ModelProvider::Vertex => {
-            let token = state.vertex_tokens.access_token().await?;
-            Ok((vertex_upstream_url(&state.config.vertex, path), token))
-        }
-        ModelProvider::Nvidia => Ok((
-            nvidia_upstream_url(path),
-            state.config.nvidia.api_key.clone(),
-        )),
-    }
 }
 
 async fn send_attempt(
@@ -241,20 +129,20 @@ enum UpstreamAttemptErr {
 
 async fn send_upstream_openai(
     state: &ServerState,
-    provider: ModelProvider,
     path: &str,
     streaming: bool,
     params: &[(String, String)],
     body: &Value,
 ) -> ApiResult<reqwest::Response> {
-    let (url, token) = upstream_target(state, provider, path).await?;
+    let url = nvidia_upstream_url(path);
+    let token = &state.config.nvidia.api_key;
     let policy = ExponentialBuilder::default()
         .with_min_delay(Duration::from_millis(300))
         .with_max_times(2)
         .with_jitter();
 
     let result = (|| async {
-        match send_attempt(state, &url, &token, streaming, params, body).await {
+        match send_attempt(state, &url, token, streaming, params, body).await {
             Ok(resp) if resp.status() == StatusCode::TOO_MANY_REQUESTS || resp.status().is_server_error() => {
                 Err(UpstreamAttemptErr::RetryableStatus(resp))
             }
@@ -417,7 +305,7 @@ pub enum OpenAiOutput {
 #[tracing::instrument(
     name = "llm.dispatch_chat",
     skip(state, query, body),
-    fields(user_id = %user_id, path = %path, model = tracing::field::Empty, provider = tracing::field::Empty, streaming = tracing::field::Empty)
+    fields(user_id = %user_id, path = %path, model = tracing::field::Empty, streaming = tracing::field::Empty)
 )]
 pub async fn dispatch_chat(
     state: &ServerState,
@@ -450,7 +338,6 @@ pub async fn dispatch_chat(
 
     let span = tracing::Span::current();
     span.record("model", model.id);
-    span.record("provider", tracing::field::debug(&model.provider));
     span.record("streaming", streaming);
 
     sentry::configure_scope(|scope| {
@@ -463,7 +350,6 @@ pub async fn dispatch_chat(
     let params: Vec<(String, String)> = query.into_iter().collect();
     let response = send_upstream_openai(
         state,
-        model.provider,
         trimmed_path,
         streaming,
         &params,
@@ -545,17 +431,6 @@ pub async fn generate(
     }
 }
 
-fn non_success_rig_error(err: ApiError) -> RigHttpError {
-    let mut headers = HeaderMap::new();
-    headers.insert(
-        http_header::CONTENT_TYPE,
-        HeaderValue::from_static("application/json"),
-    );
-    let body = serde_json::to_string(&Value::Object(err.body)).unwrap_or_default();
-    let status = HttpStatusCode::from_u16(err.status.as_u16()).unwrap_or(HttpStatusCode::BAD_GATEWAY);
-    RigHttpError::non_success_with_details(status, headers, body)
-}
-
 fn parse_query_pairs(uri: &http::Uri) -> HashMap<String, String> {
     let Some(raw) = uri.query() else {
         return HashMap::new();
@@ -618,7 +493,7 @@ impl HttpClientExt for OpenAiHttp {
                         .body(lazy)
                         .map_err(RigHttpError::Protocol)
                 }
-                Err(api_err) => Err(non_success_rig_error(api_err)),
+                Err(api_err) => Err(api_err.into_rig_error()),
             }
         }
     }
@@ -665,7 +540,7 @@ impl HttpClientExt for OpenAiHttp {
                         .body(stream)
                         .map_err(RigHttpError::Protocol)
                 }
-                Err(api_err) => Err(non_success_rig_error(api_err)),
+                Err(api_err) => Err(api_err.into_rig_error()),
             }
         }
     }

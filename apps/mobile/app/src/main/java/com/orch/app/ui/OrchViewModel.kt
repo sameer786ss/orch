@@ -17,7 +17,6 @@ import com.orch.app.terminal.TerminalUi
 import io.sentry.Breadcrumb
 import io.sentry.Sentry
 import io.sentry.SentryLevel
-import io.sentry.SpanStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -139,14 +138,10 @@ class OrchViewModel(
 
     private fun bootstrapAll() {
         viewModelScope.launch {
-            val tx = Sentry.startTransaction("app.bootstrap", "ui.load")
             val savedModelIdDeferred = async { preferences.modelId.first().takeIf { it.isNotBlank() } }
             val savedEffortDeferred = async { preferences.thinkingEffort.first() }
             val boot = runCatchingSuspend { core.bootstrap() }
                 .onFailure { err ->
-                    tx.throwable = err
-                    tx.finish(SpanStatus.INTERNAL_ERROR)
-                    Sentry.reportFullyDisplayed()
                     captureUnexpected(err)
                 }
                 .getOrNull() ?: return@launch
@@ -156,10 +151,6 @@ class OrchViewModel(
             chatController.applyModels(boot.models, savedModelIdDeferred.await(), savedEffortDeferred.await())
             workspaceController.applyProjects(boot.projects)
             sessionsController.refreshSessions()
-            tx.setData("models_count", boot.models.size)
-            tx.setData("projects_count", boot.projects.size)
-            tx.finish(SpanStatus.OK)
-            Sentry.reportFullyDisplayed()
         }
     }
 

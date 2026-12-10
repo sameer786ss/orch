@@ -2,7 +2,6 @@ package com.orch.app.ui.chat
 
 import android.content.ClipData
 import android.net.Uri
-import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -146,6 +145,12 @@ private fun UserBubble(
                             .padding(horizontal = OrchDimens.CardPaddingH, vertical = OrchDimens.CardPaddingV)
                     )
                 }
+                CopyAction(
+                    text = row.text,
+                    contentDescription = "Copy prompt",
+                    clipLabel = "prompt",
+                    alignEnd = true
+                )
             }
         }
     }
@@ -251,7 +256,7 @@ private fun WorkBlock(row: WorkRow, connectorIcons: Map<String, String>, onOpenF
                 )
             }
             Codicon(
-                resId = Codicons.ChevronRight,
+                glyph = Codicons.ChevronRight,
                 contentDescription = if (open) "Collapse details" else "Expand details",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 size = 15.dp,
@@ -341,7 +346,7 @@ private fun ThinkingBlock(item: MessageItemView.Reasoning) {
                 )
             }
             Codicon(
-                resId = Codicons.ChevronRight,
+                glyph = Codicons.ChevronRight,
                 contentDescription = if (open) "Collapse thinking" else "Expand thinking",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 size = 15.dp,
@@ -395,7 +400,7 @@ private fun ToolRow(item: MessageItemView.ToolCall, connectorIcons: Map<String, 
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 item.status == ToolStatus.ERROR -> Codicon(
-                    resId = Codicons.Warning,
+                    glyph = Codicons.Warning,
                     contentDescription = "Tool call failed",
                     tint = MaterialTheme.colorScheme.error,
                     size = 15.dp
@@ -403,7 +408,7 @@ private fun ToolRow(item: MessageItemView.ToolCall, connectorIcons: Map<String, 
             }
             if (expandable) {
                 Codicon(
-                    resId = Codicons.ChevronRight,
+                    glyph = Codicons.ChevronRight,
                     contentDescription = if (expanded) "Collapse output" else "Expand output",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     size = 15.dp,
@@ -429,8 +434,7 @@ private fun ToolRow(item: MessageItemView.ToolCall, connectorIcons: Map<String, 
     }
 }
 
-@DrawableRes
-private fun ToolIcon.codiconRes(): Int = when (this) {
+private fun ToolIcon.codiconGlyph(): String = when (this) {
     ToolIcon.TERMINAL -> Codicons.Terminal
     ToolIcon.SEARCH -> Codicons.Search
     ToolIcon.GLOBE -> Codicons.Globe
@@ -477,7 +481,7 @@ private fun ToolTarget(
             )
         } else {
             Codicon(
-                resId = display.icon.codiconRes(),
+                glyph = display.icon.codiconGlyph(),
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 size = 14.dp
@@ -541,7 +545,12 @@ private fun CompactionNotice(row: CompactionRow) {
 }
 
 @Composable
-private fun CopyAction(text: String) {
+private fun CopyAction(
+    text: String,
+    contentDescription: String = "Copy response",
+    clipLabel: String = "response",
+    alignEnd: Boolean = false
+) {
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     var copied by remember { mutableStateOf(false) }
@@ -559,15 +568,20 @@ private fun CopyAction(text: String) {
             .clip(MaterialTheme.shapes.small)
             .clickable {
                 scope.launch {
-                    clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("response", text)))
+                    clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(clipLabel, text)))
                     copied = true
                 }
             }
-            .padding(start = 4.dp, end = 10.dp, top = 6.dp, bottom = 6.dp)
+            .padding(
+                start = if (alignEnd) 10.dp else 4.dp,
+                end = if (alignEnd) 4.dp else 10.dp,
+                top = 6.dp,
+                bottom = 6.dp
+            )
     ) {
         Codicon(
-            resId = if (copied) Codicons.Check else Codicons.Copy,
-            contentDescription = "Copy response",
+            glyph = if (copied) Codicons.Check else Codicons.Copy,
+            contentDescription = contentDescription,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             size = 16.dp
         )

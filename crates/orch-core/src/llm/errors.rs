@@ -2,7 +2,7 @@ use rig::completion::PromptError;
 use rig::error::{ErrorKind, ErrorReport, ProviderError};
 use serde_json::Value;
 
-pub fn is_context_overflow(error: &PromptError) -> bool {
+fn is_context_overflow(error: &PromptError) -> bool {
     match error {
         PromptError::Report(report) => report.is_context_overflow(),
         PromptError::Provider(provider) => ErrorReport::from(provider).is_context_overflow(),

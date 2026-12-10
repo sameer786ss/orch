@@ -4,6 +4,8 @@ use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use http::{header as http_header, HeaderMap, HeaderValue, StatusCode as HttpStatusCode};
+use rig_http::http_client::Error as RigHttpError;
 use serde_json::{Map, Value};
 
 #[derive(Debug)]
@@ -111,6 +113,18 @@ impl ApiError {
             .get("error")
             .and_then(Value::as_str)
             .unwrap_or("Request failed")
+    }
+
+    pub fn into_rig_error(self) -> RigHttpError {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            http_header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
+        let body = serde_json::to_string(&Value::Object(self.body)).unwrap_or_default();
+        let status =
+            HttpStatusCode::from_u16(self.status.as_u16()).unwrap_or(HttpStatusCode::BAD_GATEWAY);
+        RigHttpError::non_success_with_details(status, headers, body)
     }
 }
 

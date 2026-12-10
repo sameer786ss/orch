@@ -217,7 +217,7 @@ pub fn run() {
             #[cfg(desktop)]
             {
                 use tauri_plugin_deep_link::DeepLinkExt;
-                #[cfg(any(target_os = "windows", target_os = "linux"))]
+                #[cfg(target_os = "windows")]
                 {
                     let _ = app.deep_link().register_all();
                     let handle = app.handle().clone();

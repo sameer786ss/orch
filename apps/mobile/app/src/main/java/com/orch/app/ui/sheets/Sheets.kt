@@ -31,8 +31,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
 import com.orch.app.ui.FilesUi
 import com.orch.app.ui.components.OrchActionChip
 import com.orch.app.ui.components.OrchBottomSheet
@@ -138,7 +140,7 @@ fun FilesPanelContent(
                     if (files.currentPath.isNotEmpty()) {
                         IconButton(onClick = onNavigateUp) {
                             Codicon(
-                                resId = Codicons.ArrowLeft,
+                                glyph = Codicons.ArrowLeft,
                                 contentDescription = "Parent folder",
                                 tint = MaterialTheme.colorScheme.onSurface
                             )
@@ -249,7 +251,7 @@ fun FilesPanelContent(
                                 )
                                 if (entry.isDir) {
                                     Codicon(
-                                        resId = Codicons.ChevronRight,
+                                        glyph = Codicons.ChevronRight,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         size = 18.dp
@@ -306,6 +308,14 @@ fun ModelSheet(
                             }
                             .padding(horizontal = OrchDimens.ScreenPadding, vertical = OrchDimens.CardPaddingV)
                     ) {
+                        model.iconUrl?.trim()?.takeIf { it.isNotEmpty() }?.let { url ->
+                            AsyncImage(
+                                model = url,
+                                contentDescription = null,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                         Column(
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                             modifier = Modifier.weight(1f)
@@ -327,7 +337,7 @@ fun ModelSheet(
                         }
                         if (selected) {
                             Codicon(
-                                resId = Codicons.Check,
+                                glyph = Codicons.Check,
                                 contentDescription = "Selected",
                                 tint = MaterialTheme.colorScheme.primary
                             )

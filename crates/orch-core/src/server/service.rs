@@ -315,6 +315,25 @@ impl<E: OrchEnvironment> OrchBackend for OrchService<E> {
             ));
         }
 
+        let normalized_idempotency = idempotency_key
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if let Some(active) = self
+            .supervisor
+            .active_run(&user.id, session_id)
+            .filter(|r| !r.is_finished())
+            && (normalized_idempotency.is_none()
+                || active.idempotency_key.as_deref() != normalized_idempotency)
+        {
+            self.env.verify_session_owner(user, session_id).await?;
+            active.cancel.cancel();
+            let _ = tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                active.wait_finished(),
+            )
+            .await;
+        }
+
         let prepared = self.env.prepare_turn(user, session_id, &req, &model).await?;
         let callbacks: Arc<dyn TurnCallbacks> = Arc::new(ServiceTurnCallbacks {
             env: self.env.clone(),

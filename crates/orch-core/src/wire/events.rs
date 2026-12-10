@@ -218,7 +218,6 @@ pub enum UserEvent {
     },
     ResyncRequired {
         seq: u64,
-        reason: String,
     },
     Heartbeat,
 }

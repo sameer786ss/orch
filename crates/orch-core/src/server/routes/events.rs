@@ -49,7 +49,6 @@ pub async fn stream_user_events(
                     Some(Err(_)) => {
                         let resync = UserEvent::ResyncRequired {
                             seq: hub.next_seq(),
-                            reason: "lagged".to_string(),
                         };
                         if tx.send(resync).await.is_err() {
                             break;
