@@ -1,4 +1,5 @@
 import org.jetbrains.kotlin.compose.compiler.gradle.ComposeFeatureFlag
+import org.jetbrains.kotlin.gradle.dsl.JvmDefaultMode
 
 plugins {
   alias(libs.plugins.android.application)
@@ -9,8 +10,8 @@ plugins {
 kotlin {
   jvmToolchain(21)
   compilerOptions {
+    jvmDefault.set(JvmDefaultMode.NO_COMPATIBILITY)
     freeCompilerArgs.addAll(
-      "-Xjvm-default=all",
       "-Xlambdas=indy",
       "-Xbackend-threads=0",
     )

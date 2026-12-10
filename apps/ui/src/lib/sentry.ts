@@ -28,7 +28,12 @@ export function initSentry(): void {
   Sentry.init({
     dsn: SENTRY_DSN_UI,
     environment: import.meta.env.MODE,
-    sendDefaultPii: false,
+    dataCollection: {
+      userInfo: false,
+      cookies: false,
+      httpHeaders: false,
+      httpBodies: [],
+    },
     maxBreadcrumbs: 100,
     integrations: [
       Sentry.browserTracingIntegration(),

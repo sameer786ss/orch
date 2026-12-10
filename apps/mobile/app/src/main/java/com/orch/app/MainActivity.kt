@@ -31,6 +31,7 @@ import io.sentry.protocol.User
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
+import org.jetbrains.annotations.ApiStatus
 
 class MainActivity : ComponentActivity() {
     private val deepLinks = Channel<Uri>(Channel.BUFFERED)
@@ -68,6 +69,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@OptIn(ApiStatus.Experimental::class)
 @Composable
 private fun AppRoot(
     authManager: AuthManager,

@@ -57,10 +57,12 @@ import io.sentry.compose.SentryTraced
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import org.jetbrains.annotations.ApiStatus
 
 private enum class Sheet { None, Attach, NewProject, Files, Terminal, Models, Account }
 private enum class AppScreen { Chat, Connectors }
 
+@OptIn(ApiStatus.Experimental::class)
 @Composable
 fun OrchApp(
     authManager: AuthManager,

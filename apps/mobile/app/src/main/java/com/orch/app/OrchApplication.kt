@@ -78,7 +78,7 @@ class OrchApplication : Application(), SingletonImageLoader.Factory {
             options.isEnableNdk = true
             options.isAttachStacktrace = true
             options.isAttachViewHierarchy = true
-            options.isEnableScreenshot = true
+            options.isAttachScreenshot = true
             options.isSendDefaultPii = false
             options.maxBreadcrumbs = 100
             options.tracesSampleRate = if (BuildConfig.DEBUG) 1.0 else 0.5
