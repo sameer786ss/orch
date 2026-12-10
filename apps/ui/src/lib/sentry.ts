@@ -53,7 +53,8 @@ export function initSentry(): void {
       /^\//,
     ],
     tracesSampleRate: isDev ? 1.0 : 0.5,
-    profilesSampleRate: isDev ? 1.0 : 0.5,
+    profileSessionSampleRate: isDev ? 1.0 : 0.5,
+    profileLifecycle: "trace",
     replaysSessionSampleRate: 0.1,
     replaysOnErrorSampleRate: 1.0,
     beforeBreadcrumb(breadcrumb) {

@@ -32,6 +32,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -57,12 +58,11 @@ import io.sentry.compose.SentryTraced
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import org.jetbrains.annotations.ApiStatus
 
 private enum class Sheet { None, Attach, NewProject, Files, Terminal, Models, Account }
 private enum class AppScreen { Chat, Connectors }
 
-@OptIn(ApiStatus.Experimental::class)
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun OrchApp(
     authManager: AuthManager,

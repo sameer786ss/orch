@@ -13,6 +13,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -31,7 +32,6 @@ import io.sentry.protocol.User
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
-import org.jetbrains.annotations.ApiStatus
 
 class MainActivity : ComponentActivity() {
     private val deepLinks = Channel<Uri>(Channel.BUFFERED)
@@ -69,7 +69,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ApiStatus.Experimental::class)
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun AppRoot(
     authManager: AuthManager,
