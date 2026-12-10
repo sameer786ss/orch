@@ -1,4 +1,3 @@
-import org.jetbrains.kotlin.compose.compiler.gradle.ComposeFeatureFlag
 import org.jetbrains.kotlin.gradle.dsl.JvmDefaultMode
 
 plugins {
@@ -16,14 +15,6 @@ kotlin {
       "-Xbackend-threads=0",
     )
   }
-}
-
-@Suppress("DEPRECATION")
-composeCompiler {
-  featureFlags.addAll(
-    ComposeFeatureFlag.OptimizeNonSkippingGroups,
-    ComposeFeatureFlag.PausableComposition,
-  )
 }
 
 android {

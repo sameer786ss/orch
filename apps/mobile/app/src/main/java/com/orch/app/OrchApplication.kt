@@ -79,7 +79,6 @@ class OrchApplication : Application(), SingletonImageLoader.Factory {
             options.isAttachStacktrace = true
             options.isAttachViewHierarchy = false
             options.isAttachScreenshot = false
-            options.isSendDefaultPii = false
             options.isEnableUserInteractionTracing = false
             options.isEnableTimeToFullDisplayTracing = false
             options.isEnableFramesTracking = false
