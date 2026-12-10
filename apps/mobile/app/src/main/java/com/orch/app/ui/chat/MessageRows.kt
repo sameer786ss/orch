@@ -119,7 +119,7 @@ private fun UserBubble(
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val bubbleMaxWidth = (maxWidth * 0.85f).coerceAtMost(460.dp)
         Column(
-            verticalArrangement = Arrangement.spacedBy(OrchDimens.TightGap),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
             horizontalAlignment = Alignment.End,
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -129,7 +129,7 @@ private fun UserBubble(
                     verticalArrangement = Arrangement.spacedBy(OrchDimens.ItemGap),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = if (row.text.isNotBlank()) OrchDimens.TightGap else 0.dp)
+                        .padding(bottom = if (row.text.isNotBlank()) 2.dp else 0.dp)
                 ) {
                     row.attachments.forEachIndexed { index, attachment ->
                         AttachmentChip(attachment, row.previewUris.getOrNull(index), loadBlob, onOpenFile)
@@ -582,10 +582,10 @@ private fun CopyAction(
     }
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         modifier = Modifier
-            .height(24.dp)
-            .offset(x = if (!hasCopy) 0.dp else if (alignEnd) 5.dp else (-5).dp)
+            .height(32.dp)
+            .offset(x = if (!hasCopy) 0.dp else if (alignEnd) 8.dp else (-8).dp)
     ) {
         if (alignEnd && timeText != null) {
             Text(
@@ -598,8 +598,8 @@ private fun CopyAction(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(24.dp)
-                    .clip(MaterialTheme.shapes.extraSmall)
+                    .size(32.dp)
+                    .clip(MaterialTheme.shapes.small)
                     .clickable {
                         scope.launch {
                             clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(clipLabel, text)))
@@ -611,7 +611,7 @@ private fun CopyAction(
                     glyph = if (copied) Codicons.Check else Codicons.Copy,
                     contentDescription = if (copied) "Copied" else contentDescription,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    size = 14.dp
+                    size = 16.dp
                 )
             }
         }
