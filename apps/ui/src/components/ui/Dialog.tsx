@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
 import { AlertDialog as AlertDialogPrimitive, Dialog as DialogPrimitive } from "radix-ui";
-import { cn } from "../../lib/utils";
 import { Button, IconButton } from "./Button";
 import { Codicon } from "./Codicon";
 import { OverlayPresence } from "./overlay";
@@ -27,7 +26,7 @@ export function Dialog({
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="scrim" />
         <DialogPrimitive.Content
-          className={cn("dialog", className)}
+          className={className ? `dialog ${className}` : "dialog"}
           aria-describedby={undefined}
           onOpenAutoFocus={onOpenAutoFocus}
         >
