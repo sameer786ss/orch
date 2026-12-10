@@ -7,8 +7,6 @@ pub mod error;
 #[cfg(feature = "runtime")]
 pub mod llm;
 #[cfg(feature = "runtime")]
-pub mod mcp;
-#[cfg(feature = "runtime")]
 pub mod media;
 #[cfg(feature = "runtime")]
 pub mod models;

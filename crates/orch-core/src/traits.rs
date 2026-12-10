@@ -6,7 +6,7 @@ use rig::DynModel;
 
 use crate::error::AppResult;
 use crate::llm::client::ChatClient;
-use crate::mcp::McpEndpoint;
+use crate::tools::{ConnectorArgs, WebSearchArgs};
 use crate::wire::events::{SessionRecordPage, TurnUsage};
 
 #[async_trait]
@@ -50,7 +50,6 @@ pub trait SessionStore: Send + Sync {
 pub trait LlmProvider: Send + Sync {
     fn chat_client(&self) -> AppResult<ChatClient>;
     fn summary_model(&self) -> AppResult<DynModel<Completion>>;
-    async fn mcp_endpoints(&self, _platform: Option<&str>) -> AppResult<Vec<McpEndpoint>> {
-        Ok(Vec::new())
-    }
+    async fn web_search(&self, args: WebSearchArgs) -> AppResult<serde_json::Value>;
+    async fn connector(&self, args: ConnectorArgs, platform: Option<&str>) -> AppResult<serde_json::Value>;
 }

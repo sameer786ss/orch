@@ -77,6 +77,7 @@ class SessionReducer {
     ): List<SessionPatch> = synchronized(lock) {
         sessionId = targetSessionId
         val trimmed = text.trim()
+        val now = System.currentTimeMillis()
         val opt = if (trimmed.isNotEmpty() || attachments.isNotEmpty()) {
             ChatMessageView(
                 id = "opt-$runId",
@@ -86,7 +87,8 @@ class SessionReducer {
                 attachments = attachments,
                 streaming = false,
                 error = null,
-                notice = null
+                notice = null,
+                ts = now
             )
         } else {
             null
@@ -104,7 +106,8 @@ class SessionReducer {
                 attachments = emptyList(),
                 streaming = true,
                 error = null,
-                notice = null
+                notice = null,
+                ts = now
             ),
             usage = null
         )

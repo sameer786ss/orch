@@ -74,6 +74,7 @@ impl LiveRun {
                         streaming: true,
                         error: None,
                         notice: None,
+                        ts: Some(crate::util::now_ms()),
                     },
                     usage: None,
                 },

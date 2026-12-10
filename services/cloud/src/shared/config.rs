@@ -85,7 +85,7 @@ pub const FIREBASE_ACCOUNTS_LOOKUP_URL: &str =
     "https://identitytoolkit.googleapis.com/v1/accounts:lookup";
 pub const FIREBASE_ACCOUNTS_DELETE_URL: &str =
     "https://identitytoolkit.googleapis.com/v1/accounts:delete";
-pub const TAVILY_MCP_URL: &str = "https://mcp.tavily.com/mcp";
+pub const TAVILY_SEARCH_URL: &str = "https://api.tavily.com/search";
 pub const COMPOSIO_API_BASE: &str = "https://backend.composio.dev/api/v3.1";
 pub const NVIDIA_OPENAI_BASE: &str = "https://integrate.api.nvidia.com/v1";
 pub const GEMINI_API_BASE: &str = "https://generativelanguage.googleapis.com";

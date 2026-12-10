@@ -29,9 +29,7 @@ runtime = [
     "dep:rig",
     "dep:rig-core",
     "dep:rig-memory",
-    "dep:rig-rmcp",
     "dep:rig-tools",
-    "dep:rmcp",
     "dep:sha2",
     "dep:thiserror",
     "dep:tokio",
@@ -64,9 +62,7 @@ reqwest-retry      = { version = "0.9.1", optional = true }
 rig                = { workspace = true, optional = true }
 rig-core           = { workspace = true, optional = true }
 rig-memory         = { workspace = true, optional = true }
-rig-rmcp           = { workspace = true, optional = true }
 rig-tools          = { workspace = true, optional = true }
-rmcp               = { workspace = true, optional = true }
 sha2               = { workspace = true, optional = true }
 thiserror          = { workspace = true, optional = true }
 tokio              = { workspace = true, features = ["net", "rt", "sync", "time"], optional = true }

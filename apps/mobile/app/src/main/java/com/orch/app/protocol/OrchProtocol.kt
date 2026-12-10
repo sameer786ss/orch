@@ -445,7 +445,8 @@ data class ChatMessageView(
     val attachments: List<AttachmentView> = emptyList(),
     val streaming: Boolean = false,
     val error: String? = null,
-    val notice: String? = null
+    val notice: String? = null,
+    val ts: Long? = null
 )
 
 @Serializable

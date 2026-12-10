@@ -6,7 +6,7 @@ use rig::completion::{CompletionRequest, GenerationOptions, Message, OnUnsupport
 pub use rig::completion::{Effort, Usage};
 use rig::operation::Completion;
 use rig::rig_reqwest::ReqwestMiddlewareClient;
-use rig::tool::{tool_definition, DynamicTool, Tool};
+use rig::tool::{tool_definition, Tool};
 use rig::DynModel;
 use rig_memory::{summary_text, HeuristicTokenCounter};
 use rig_tools::{Delete, Edit, List, Read, Search, Shell, Write};
@@ -95,7 +95,6 @@ pub struct AgentInputs<'a> {
     pub tools: &'a ToolContext,
     pub workspace: Option<&'a str>,
     pub environment_note: Option<&'a str>,
-    pub connector_tools: Vec<DynamicTool>,
     pub thinking_effort: Effort,
 }
 
@@ -108,20 +107,8 @@ pub async fn build_agent(inputs: AgentInputs<'_>) -> BuiltAgent {
     let ctx = inputs.tools;
     let has_workspace = inputs.workspace.is_some() && ctx.base.is_some();
 
-    let mut connector_tools = inputs.connector_tools;
-    connector_tools.sort_by(|a, b| a.definition().name.cmp(&b.definition().name));
-    let connector_tool_names: Vec<String> = connector_tools
-        .iter()
-        .map(|dt| dt.definition().name.to_string())
-        .collect();
-    let connector_name_refs: Vec<&str> = connector_tool_names.iter().map(String::as_str).collect();
-
     let active_workspace = has_workspace.then_some(inputs.workspace).flatten();
-    let preamble = build_preamble(
-        active_workspace,
-        inputs.environment_note,
-        &connector_name_refs,
-    );
+    let preamble = build_preamble(active_workspace, inputs.environment_note);
 
     let counter = HeuristicTokenCounter::default();
     let mut overhead_tokens = counter.count(&Message::System { content: preamble.clone() }) as u64;
@@ -173,14 +160,16 @@ pub async fn build_agent(inputs: AgentInputs<'_>) -> BuiltAgent {
             .tool(shell);
     }
 
-    for dt in &connector_tools {
-        overhead_tokens = overhead_tokens.saturating_add(counter.count_tool(&dt.definition()) as u64);
+    let web_search = ctx.web_search();
+    let connector = ctx.connector();
+    for def in [tool_definition(&web_search), tool_definition(&connector)] {
+        overhead_tokens = overhead_tokens.saturating_add(counter.count_tool(&def) as u64);
     }
-    if !connector_tools.is_empty() {
-        builder = builder.dynamic_tools(connector_tools);
-    }
+    builder = builder
+        .tool(web_search)
+        .tool(connector)
+        .max_tokens(crate::models::DEFAULT_MAX_OUTPUT_TOKENS);
 
-    builder = builder.max_tokens(crate::models::DEFAULT_MAX_OUTPUT_TOKENS);
     BuiltAgent {
         agent: builder.build(),
         overhead_tokens,

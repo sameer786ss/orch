@@ -1,5 +1,7 @@
+pub mod connector;
 pub mod display;
 pub mod shell;
+pub mod web_search;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -7,15 +9,19 @@ use std::sync::Arc;
 use rig_tools::workspace::{Root, Workspace};
 use rig_tools::{Delete, Edit, List, Read, Search, Seen, Write};
 
+pub use connector::{Connector, ConnectorAction, ConnectorArgs, ConnectorToolCall};
 pub use display::tool_display_info;
 pub use shell::WorkspaceShell;
+pub use web_search::{WebSearch, WebSearchArgs};
 
-use crate::traits::RemoteShell;
+use crate::traits::{LlmProvider, RemoteShell};
 
 pub struct ToolContext {
     pub workspace: Arc<dyn Workspace>,
     pub base: Option<PathBuf>,
     pub remote_shell: Option<Arc<dyn RemoteShell>>,
+    pub llm: Arc<dyn LlmProvider>,
+    pub platform: Option<String>,
     pub seen: Seen,
 }
 
@@ -24,11 +30,15 @@ impl ToolContext {
         workspace: Arc<dyn Workspace>,
         base: Option<PathBuf>,
         remote_shell: Option<Arc<dyn RemoteShell>>,
+        llm: Arc<dyn LlmProvider>,
+        platform: Option<String>,
     ) -> Self {
         Self {
             workspace,
             base,
             remote_shell,
+            llm,
+            platform,
             seen: Seen::default(),
         }
     }
@@ -64,6 +74,17 @@ impl ToolContext {
             workspace: self.workspace.clone(),
             base: self.base.clone(),
             remote: self.remote_shell.clone(),
+        }
+    }
+    pub fn web_search(&self) -> WebSearch {
+        WebSearch {
+            llm: self.llm.clone(),
+        }
+    }
+    pub fn connector(&self) -> Connector {
+        Connector {
+            llm: self.llm.clone(),
+            platform: self.platform.clone(),
         }
     }
 }

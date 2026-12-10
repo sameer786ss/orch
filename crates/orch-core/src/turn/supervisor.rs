@@ -19,7 +19,6 @@ use crate::llm::{
     build_agent, build_user_message, generate_title, run_chat, AgentInputs, AttachmentRef,
     ChatRun, Effort, RunParams,
 };
-use crate::mcp::connect_mcp_endpoints;
 use crate::tools::ToolContext;
 use crate::traits::{LlmProvider, RemoteShell, SessionStore};
 use crate::turn::live_run::{spawn_session_stream, LiveRun};
@@ -341,14 +340,6 @@ impl TurnSupervisor {
                 }, title_span));
             }
 
-            let mcp_fut = {
-                let llm = params.llm.clone();
-                let platform = params.platform.clone();
-                async move {
-                    let endpoints = llm.mcp_endpoints(platform.as_deref()).await?;
-                    connect_mcp_endpoints(endpoints).await
-                }
-            };
             let chat = ChatRun::begin(RunParams {
                 session_id: &session_id,
                 conversation: params.conversation,
@@ -359,25 +350,16 @@ impl TurnSupervisor {
                 model: &params.model,
                 cancel: run.cancel.clone(),
             });
-            let (resolved_res, mcp_res) = tokio::select! {
+            let resolved_res = tokio::select! {
                 biased;
                 _ = run.cancel.cancelled() => {
                     fail_early!("cancelled".to_string(), true);
                 }
-                pair = async {
-                    tokio::join!(
-                        params.runtime.resolve(),
-                        mcp_fut,
-                    )
-                } => pair,
+                res = params.runtime.resolve() => res,
             };
 
             let resolved = match resolved_res {
                 Ok(r) => r,
-                Err(e) => fail_early!(e.to_string(), false),
-            };
-            let (connector_tools, mcp_keep_alive) = match mcp_res {
-                Ok(m) => m,
                 Err(e) => fail_early!(e.to_string(), false),
             };
             let client = match params.llm.chat_client() {
@@ -405,6 +387,8 @@ impl TurnSupervisor {
                 resolved.workspace.clone(),
                 resolved.root.clone(),
                 resolved.remote_shell.clone(),
+                params.llm.clone(),
+                params.platform.clone(),
             );
             let built_agent = build_agent(AgentInputs {
                 client: &client,
@@ -413,7 +397,6 @@ impl TurnSupervisor {
                 tools: &tools_ctx,
                 workspace: params.workspace_display.as_deref(),
                 environment_note: params.environment_note.as_deref(),
-                connector_tools,
                 thinking_effort: params.thinking_effort,
             })
             .await;
@@ -435,7 +418,7 @@ impl TurnSupervisor {
                 .on_session_changed(&session_id, true, title_now, base_seq)
                 .await;
 
-            let _keep = (resolved.keep_alive, mcp_keep_alive);
+            let _keep = resolved.keep_alive;
             let prompt_msg = built.message.clone();
 
             let result = run_chat(built_agent.agent, &chat, built).await;

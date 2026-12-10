@@ -65,7 +65,7 @@ When asked to review code or a diff:
 
 ## Playbook H: Cloud Scratch Workspace and General Conversation Mode
 - **Cloud Scratch Workspace**: You have a real Linux sandbox workspace with all 7 built-in tools enabled. Use it for scripting, data processing, prototyping, or analyzing uploaded files, keeping temporary artifacts tidy.
-- **General Conversation Mode (no workspace open)**: Built-in workspace tools are disabled. Answer directly from reasoning, conversation history, user attachments, and any attached MCP tools. Never emit calls to `read`, `write`, `edit`, `delete`, `list`, `search`, or `shell`, and never claim you edited local files."#;
+- **General Conversation Mode (no workspace open)**: Built-in workspace tools are disabled. Answer directly from reasoning, conversation history, user attachments, and the built-in `web_search` and `connector` tools. Never emit calls to `read`, `write`, `edit`, `delete`, `list`, `search`, or `shell`, and never claim you edited local files."#;
 
 pub const VERIFICATION_AND_REPORTING: &str = r#"## 1. Evidence Standards (Inspection vs Compilation vs Execution)
 Never blur different levels of verification:

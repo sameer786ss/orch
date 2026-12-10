@@ -12,6 +12,21 @@ fn arg_u64(args: &Value, key: &str) -> Option<u64> {
     args.get(key).and_then(Value::as_u64)
 }
 
+fn arg_str_list(args: &Value, key: &str) -> Option<String> {
+    let items: Vec<&str> = args
+        .get(key)
+        .and_then(Value::as_array)?
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    (!items.is_empty()).then(|| {
+        let joined = items.join(", ");
+        crate::util::truncate_chars(&joined, MAX_TARGET_CHARS).to_string()
+    })
+}
+
 fn line_count(value: Option<&str>) -> Option<u32> {
     let text = value.filter(|s| !s.is_empty())?;
     let count = text.split('\n').count().saturating_sub(usize::from(text.ends_with('\n')));
@@ -127,6 +142,55 @@ pub fn tool_display_info(name: &str, args: &Value) -> ToolDisplayInfo {
             icon: ToolIcon::Terminal,
             ..Default::default()
         },
+        "web_search" => ToolDisplayInfo {
+            label: "Searched Web".to_string(),
+            active_label: "Searching Web".to_string(),
+            target_text: arg_str(args, "query"),
+            icon: ToolIcon::Globe,
+            ..Default::default()
+        },
+        "connector" => {
+            let action = arg_str(args, "action").unwrap_or_default();
+            let (label, active_label, target_text) = match action.as_str() {
+                "search" => (
+                    "Searched Connectors",
+                    "Searching Connectors",
+                    arg_str(args, "query").or_else(|| arg_str_list(args, "toolkits")),
+                ),
+                "schema" => (
+                    "Loaded Schema",
+                    "Loading Schema",
+                    arg_str_list(args, "tool_slugs"),
+                ),
+                "connect" => (
+                    "Connected Account",
+                    "Connecting Account",
+                    arg_str_list(args, "toolkits"),
+                ),
+                _ => {
+                    let target = args
+                        .get("tools")
+                        .and_then(Value::as_array)
+                        .and_then(|arr| {
+                            let slugs: Vec<&str> = arr
+                                .iter()
+                                .filter_map(|item| item.get("tool_slug").and_then(Value::as_str))
+                                .collect();
+                            (!slugs.is_empty()).then(|| {
+                                crate::util::truncate_chars(&slugs.join(", "), MAX_TARGET_CHARS).to_string()
+                            })
+                        });
+                    ("Ran Connector", "Running Connector", target)
+                }
+            };
+            ToolDisplayInfo {
+                label: label.to_string(),
+                active_label: active_label.to_string(),
+                target_text,
+                icon: ToolIcon::Globe,
+                ..Default::default()
+            }
+        }
         _ => {
             let label = humanize_tool_name(name);
             ToolDisplayInfo {

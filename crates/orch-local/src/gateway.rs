@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -8,13 +7,14 @@ use orch_core::error::{AppError, AppResult};
 use orch_core::llm::{
     build_client_with_middleware, build_gemini_client_with_middleware, ChatClient,
 };
-use orch_core::mcp::McpEndpoint;
 use orch_core::models::ModelInfo;
+use orch_core::tools::{ConnectorArgs, WebSearchArgs};
 use orch_core::traits::LlmProvider;
 use rig::operation::Completion;
 use rig::DynModel;
 use secrecy::{ExposeSecret, SecretString};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
+use serde_json::Value;
 use tokio::sync::RwLock;
 
 pub type TokenHandle = Arc<ArcSwapOption<SecretString>>;
@@ -59,14 +59,10 @@ impl reqwest_middleware::Middleware for AuthMiddleware {
 }
 
 #[derive(Serialize)]
-struct McpEndpointsRequest<'a> {
+struct ConnectorGatewayRequest<'a> {
+    #[serde(flatten)]
+    args: &'a ConnectorArgs,
     platform: &'a str,
-}
-
-#[derive(Deserialize)]
-struct McpEndpointEntry {
-    name: String,
-    url: String,
 }
 
 const MODELS_CACHE_TTL: Duration = Duration::from_secs(60);
@@ -156,45 +152,52 @@ impl LlmProvider for GatewayLlmProvider {
         .into())
     }
 
-    async fn mcp_endpoints(&self, platform: Option<&str>) -> AppResult<Vec<McpEndpoint>> {
+    async fn web_search(&self, args: WebSearchArgs) -> AppResult<Value> {
         let tok = require_token(&self.token)?;
         let resp = self
             .http
-            .post(format!("{}/mcp/endpoints", self.gateway_url))
+            .post(format!("{}/tools/search", self.gateway_url))
             .bearer_auth(&tok)
             .timeout(Duration::from_secs(30))
-            .json(&McpEndpointsRequest {
-                platform: platform.unwrap_or("desktop"),
-            })
+            .json(&args)
             .send()
             .await
-            .map_err(|e| AppError::Connector(format!("MCP endpoints request failed: {e}")))?;
+            .map_err(|e| AppError::Connector(format!("Web search request failed: {e}")))?;
         let status = resp.status();
         if !status.is_success() {
             let body = resp.text().await.unwrap_or_default();
             return Err(AppError::Connector(format!(
-                "MCP endpoints request failed ({status}): {body}"
+                "Web search request failed ({status}): {body}"
             )));
         }
-        let entries: Vec<McpEndpointEntry> = resp
-            .json()
+        resp.json()
             .await
-            .map_err(|e| AppError::Connector(format!("Invalid MCP endpoints response: {e}")))?;
-        Ok(entries
-            .into_iter()
-            .map(|entry| {
-                let is_gateway = entry.url.starts_with('/');
-                McpEndpoint {
-                    name: entry.name,
-                    url: if is_gateway {
-                        format!("{}{}", self.gateway_url, entry.url)
-                    } else {
-                        entry.url
-                    },
-                    auth_header: is_gateway.then(|| tok.clone()),
-                    custom_headers: HashMap::new(),
-                }
+            .map_err(|e| AppError::Connector(format!("Invalid web search response: {e}")))
+    }
+
+    async fn connector(&self, args: ConnectorArgs, platform: Option<&str>) -> AppResult<Value> {
+        let tok = require_token(&self.token)?;
+        let resp = self
+            .http
+            .post(format!("{}/tools/connector", self.gateway_url))
+            .bearer_auth(&tok)
+            .timeout(Duration::from_secs(60))
+            .json(&ConnectorGatewayRequest {
+                args: &args,
+                platform: platform.unwrap_or("desktop"),
             })
-            .collect())
+            .send()
+            .await
+            .map_err(|e| AppError::Connector(format!("Connector request failed: {e}")))?;
+        let status = resp.status();
+        if !status.is_success() {
+            let body = resp.text().await.unwrap_or_default();
+            return Err(AppError::Connector(format!(
+                "Connector request failed ({status}): {body}"
+            )));
+        }
+        resp.json()
+            .await
+            .map_err(|e| AppError::Connector(format!("Invalid connector response: {e}")))
     }
 }

@@ -9,9 +9,9 @@ use orch_core::error::{AppError, AppResult};
 use orch_core::llm::{
     build_client_with_http, build_gemini_client_with_http, AttachmentRef, ChatClient,
 };
-use orch_core::mcp::McpEndpoint;
 use orch_core::media;
 use orch_core::models::ModelInfo;
+use orch_core::tools::{ConnectorArgs, WebSearchArgs};
 use orch_core::traits::{LlmProvider, RemoteShell, SessionStore};
 use rig::operation::Completion;
 use rig::DynModel;
@@ -84,8 +84,20 @@ impl LlmProvider for CloudLlmProvider {
         .into())
     }
 
-    async fn mcp_endpoints(&self, platform: Option<&str>) -> AppResult<Vec<McpEndpoint>> {
-        gateway::mcp::resolve_direct_mcp_endpoints(&self.state, &self.user_id, platform).await
+    async fn web_search(&self, args: WebSearchArgs) -> AppResult<serde_json::Value> {
+        gateway::tavily::execute_search(&self.state, args)
+            .await
+            .map_err(|e| AppError::Connector(e.message().to_string()))
+    }
+
+    async fn connector(
+        &self,
+        args: ConnectorArgs,
+        platform: Option<&str>,
+    ) -> AppResult<serde_json::Value> {
+        gateway::composio::execute_connector(&self.state, &self.user_id, args, platform)
+            .await
+            .map_err(|e| AppError::Connector(e.message().to_string()))
     }
 }
 

@@ -82,6 +82,8 @@ import com.orch.app.protocol.ToolDisplayInfo
 import com.orch.app.protocol.ToolIcon
 import com.orch.app.protocol.ToolStatus
 import java.io.File
+import java.text.DateFormat
+import java.util.Date
 
 @Composable
 fun ChatRowView(
@@ -98,7 +100,7 @@ fun ChatRowView(
         is PendingRow -> StatusLabel(row.label)
         is CompactionRow -> CompactionNotice(row)
         is NoticeRow -> OrchBanner(text = row.text, isError = row.isError)
-        is CopyRow -> CopyAction(row.text)
+        is CopyRow -> CopyAction(row.text, ts = row.ts)
         is EarlierRow -> EarlierButton(row.loading, row.failed, onLoadEarlier)
     }
 }
@@ -145,8 +147,11 @@ private fun UserBubble(
                             .padding(horizontal = OrchDimens.CardPaddingH, vertical = OrchDimens.CardPaddingV)
                     )
                 }
+            }
+            if (row.text.isNotBlank() || row.ts != null) {
                 CopyAction(
                     text = row.text,
+                    ts = row.ts,
                     contentDescription = "Copy prompt",
                     clipLabel = "prompt",
                     alignEnd = true
@@ -544,13 +549,24 @@ private fun CompactionNotice(row: CompactionRow) {
     )
 }
 
+private fun formatMessageTime(ts: Long?): String? {
+    if (ts == null || ts <= 0L) return null
+    val ms = if (ts < 10_000_000_000L) ts * 1000L else ts
+    return DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(ms))
+}
+
 @Composable
 private fun CopyAction(
     text: String,
+    ts: Long? = null,
     contentDescription: String = "Copy response",
     clipLabel: String = "response",
     alignEnd: Boolean = false
 ) {
+    val timeText = remember(ts) { formatMessageTime(ts) }
+    val hasCopy = text.isNotBlank()
+    if (!hasCopy && timeText == null) return
+
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     var copied by remember { mutableStateOf(false) }
@@ -562,34 +578,55 @@ private fun CopyAction(
     }
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier
-            .heightIn(min = 36.dp)
-            .clip(MaterialTheme.shapes.small)
-            .clickable {
-                scope.launch {
-                    clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(clipLabel, text)))
-                    copied = true
-                }
-            }
-            .padding(
-                start = if (alignEnd) 10.dp else 4.dp,
-                end = if (alignEnd) 4.dp else 10.dp,
-                top = 6.dp,
-                bottom = 6.dp
-            )
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Codicon(
-            glyph = if (copied) Codicons.Check else Codicons.Copy,
-            contentDescription = contentDescription,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            size = 16.dp
-        )
-        Text(
-            text = if (copied) "Copied" else "Copy",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        if (alignEnd && timeText != null) {
+            Text(
+                text = timeText,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (hasCopy) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .heightIn(min = 36.dp)
+                    .clip(MaterialTheme.shapes.small)
+                    .clickable {
+                        scope.launch {
+                            clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(clipLabel, text)))
+                            copied = true
+                        }
+                    }
+                    .padding(
+                        start = if (alignEnd) 10.dp else 4.dp,
+                        end = if (alignEnd) 4.dp else 10.dp,
+                        top = 6.dp,
+                        bottom = 6.dp
+                    )
+            ) {
+                Codicon(
+                    glyph = if (copied) Codicons.Check else Codicons.Copy,
+                    contentDescription = contentDescription,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    size = 16.dp
+                )
+                Text(
+                    text = if (copied) "Copied" else "Copy",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        if (!alignEnd && timeText != null) {
+            Text(
+                text = timeText,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 

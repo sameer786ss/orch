@@ -5,7 +5,7 @@ use std::time::Duration;
 use dashmap::DashMap;
 use moka::future::Cache;
 use crate::gateway::composio::{
-    new_accounts_cache, new_catalog_cache, new_mcp_session_cache, ComposioMcpSessionCache,
+    new_accounts_cache, new_catalog_cache, new_session_cache, ComposioSessionCache,
     ConnectorAccountsCache, ConnectorCatalogCache,
 };
 use orch_core::turn::TurnSupervisor;
@@ -39,7 +39,7 @@ pub struct ServerState {
     pub budget_epoch: Arc<DashMap<String, u64>>,
     pub connector_catalog_cache: ConnectorCatalogCache,
     pub connector_accounts_cache: ConnectorAccountsCache,
-    pub composio_mcp_sessions: ComposioMcpSessionCache,
+    pub composio_sessions: ComposioSessionCache,
     pub utility_keys: UtilityKeyPool,
     pub sandbox_manager: SandboxManager,
     pub supervisor: TurnSupervisor,
@@ -80,7 +80,7 @@ impl ServerState {
         let utility_keys = UtilityKeyPool::new(&config.utility);
         let connector_catalog_cache = new_catalog_cache();
         let connector_accounts_cache = new_accounts_cache();
-        let composio_mcp_sessions = new_mcp_session_cache();
+        let composio_sessions = new_session_cache();
         let sandbox_manager = SandboxManager::new(
             config.e2b.clone(),
             http.clone(),
@@ -113,7 +113,7 @@ impl ServerState {
             budget_epoch: Arc::new(DashMap::new()),
             connector_catalog_cache,
             connector_accounts_cache,
-            composio_mcp_sessions,
+            composio_sessions,
             utility_keys,
             sandbox_manager,
             supervisor,

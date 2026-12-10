@@ -58,7 +58,7 @@ function Tabs() {
                 <span className="tab-icon">
                   <TabIcon tab={tab} />
                 </span>
-                <span className="truncate tab-name">{name}</span>
+                <span className="truncate">{name}</span>
               </TabsPrimitive.Trigger>
               <button
                 type="button"

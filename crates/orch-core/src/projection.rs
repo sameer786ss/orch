@@ -187,6 +187,16 @@ fn finish_assistant(current: &mut Option<(i64, i64, ChatMessageView)>, out: &mut
     }
 }
 
+fn entry_ts_ms(made: u64) -> Option<i64> {
+    if made == 0 {
+        None
+    } else if made < 10_000_000_000 {
+        Some((made as i64).saturating_mul(1000))
+    } else {
+        Some(made as i64)
+    }
+}
+
 fn ensure_assistant<'a>(
     current: &'a mut Option<(i64, i64, ChatMessageView)>,
     entry: &EntryRef<'_>,
@@ -205,6 +215,7 @@ fn ensure_assistant<'a>(
                 streaming: false,
                 error: None,
                 notice: None,
+                ts: entry_ts_ms(entry.made),
             },
         )
     })
@@ -300,6 +311,7 @@ fn apply_turn_end(
     end: Option<TurnEnd>,
     turn_id: MessageId,
     turn_seq: i64,
+    turn_ts: Option<i64>,
     current: &mut Option<(i64, i64, ChatMessageView)>,
     out: &mut Vec<(i64, i64, ChatMessageView)>,
 ) {
@@ -322,6 +334,7 @@ fn apply_turn_end(
                         streaming: false,
                         error: Some(why),
                         notice: None,
+                        ts: turn_ts,
                     },
                 ));
             }
@@ -348,6 +361,7 @@ fn apply_turn_end(
                         streaming: false,
                         error: None,
                         notice: None,
+                        ts: turn_ts,
                     },
                 ));
             }
@@ -376,6 +390,7 @@ fn emit_standalone_turn_end(
                     streaming: false,
                     error: Some(why),
                     notice: None,
+                    ts: None,
                 },
             ));
         }
@@ -396,6 +411,7 @@ fn emit_standalone_turn_end(
                     streaming: false,
                     error: None,
                     notice: None,
+                    ts: None,
                 },
             ));
         }
@@ -432,7 +448,7 @@ pub fn project_conversation(conv: &Conversation) -> Vec<(i64, i64, ChatMessageVi
 
     let mut out = Vec::new();
     let mut current: Option<(i64, i64, ChatMessageView)> = None;
-    let mut active_turn: Option<(MessageId, i64)> = None;
+    let mut active_turn: Option<(MessageId, i64, Option<i64>)> = None;
     let mut pending_anchors: Vec<(MessageId, i64)> = Vec::new();
     let mut work_open = false;
 
@@ -454,7 +470,7 @@ pub fn project_conversation(conv: &Conversation) -> Vec<(i64, i64, ChatMessageVi
             slot.2.items.push(MessageItemView::Compacted {
                 id: meta.map(|m| m.id.clone()).unwrap_or_else(|| format!("cmp-{}", entry.id.get())),
                 original_message_count: meta.map_or(0, |m| m.original_message_count),
-                ts: meta.map_or(entry.made as i64, |m| m.ts),
+                ts: meta.map_or_else(|| entry_ts_ms(entry.made).unwrap_or(0), |m| m.ts),
             });
             pending_anchors.push((entry.id, seq));
             continue;
@@ -474,11 +490,12 @@ pub fn project_conversation(conv: &Conversation) -> Vec<(i64, i64, ChatMessageVi
                 pending_anchors.push((entry.id, seq));
             }
             Message::User { .. } => {
-                if let Some((prev_id, prev_seq)) = active_turn.take() {
+                if let Some((prev_id, prev_seq, prev_ts)) = active_turn.take() {
                     apply_turn_end(
                         turn_outcomes.by_request.get(&prev_id).cloned(),
                         prev_id,
                         prev_seq,
+                        prev_ts,
                         &mut current,
                         &mut out,
                     );
@@ -492,6 +509,7 @@ pub fn project_conversation(conv: &Conversation) -> Vec<(i64, i64, ChatMessageVi
                 work_open = false;
                 let text = extract_user_text(entry.message);
                 let attachments = attachment_metas.get(&entry.id).cloned().unwrap_or_default();
+                let user_ts = entry_ts_ms(entry.made);
                 out.push((
                     seq,
                     seq,
@@ -504,14 +522,18 @@ pub fn project_conversation(conv: &Conversation) -> Vec<(i64, i64, ChatMessageVi
                         streaming: false,
                         error: None,
                         notice: None,
+                        ts: user_ts,
                     },
                 ));
-                active_turn = Some((entry.id, seq));
+                active_turn = Some((entry.id, seq, user_ts));
                 pending_anchors.push((entry.id, seq));
             }
             Message::Assistant(reply) => {
                 let slot = ensure_assistant(&mut current, &entry, seq);
                 slot.1 = seq;
+                if let Some(ts) = entry_ts_ms(entry.made) {
+                    slot.2.ts = Some(ts);
+                }
                 let msg = &mut slot.2;
                 let mut idx = msg.items.len();
                 let mut call_index = 0u32;
@@ -569,11 +591,12 @@ pub fn project_conversation(conv: &Conversation) -> Vec<(i64, i64, ChatMessageVi
         }
     }
 
-    if let Some((turn_id, turn_seq)) = active_turn.take() {
+    if let Some((turn_id, turn_seq, turn_ts)) = active_turn.take() {
         apply_turn_end(
             turn_outcomes.by_request.get(&turn_id).cloned(),
             turn_id,
             turn_seq,
+            turn_ts,
             &mut current,
             &mut out,
         );

@@ -747,6 +747,7 @@ export const useChatStore = create(
           if (myEpoch !== sessionEpoch || myTurnEpoch !== turnEpoch || get().currentSessionId !== sessionId) {
             return true;
           }
+          const now = Date.now();
           set((s) => {
             if (s.currentSessionId !== sessionId) return;
             s.optimisticUser = {
@@ -758,6 +759,7 @@ export const useChatStore = create(
               streaming: false,
               error: null,
               notice: null,
+              ts: now,
             };
             s.activeTurn = {
               runId: idempotencyKey,
@@ -772,6 +774,7 @@ export const useChatStore = create(
                 streaming: true,
                 error: null,
                 notice: null,
+                ts: now,
               },
               usage: null,
             };

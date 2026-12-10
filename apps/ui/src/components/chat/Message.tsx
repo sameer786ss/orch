@@ -227,13 +227,32 @@ const WorkRun = memo(function WorkRun({ run, items }: { run: WorkRunItem; items:
   );
 });
 
-function CopyAction({ text, label = "Copy response" }: { text: string; label?: string }) {
-  const { copied, copy } = useCopy(text, 1500);
+function formatMessageTime(ts?: number | null): string | null {
+  if (!ts || ts <= 0) return null;
+  const ms = ts < 10_000_000_000 ? ts * 1000 : ts;
+  return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function CopyAction({
+  text,
+  ts,
+  label = "Copy response",
+}: {
+  text?: string;
+  ts?: number | null;
+  label?: string;
+}) {
+  const { copied, copy } = useCopy(text ?? "", 1500);
+  const time = formatMessageTime(ts);
+  if (!text && !time) return null;
   return (
     <div className="msg-actions">
-      <IconButton label={copied ? "Copied" : label} size="xs" onClick={copy}>
-        {copied ? <Codicon name="check" /> : <Codicon name="copy" />}
-      </IconButton>
+      {text && (
+        <IconButton label={copied ? "Copied" : label} size="xs" onClick={copy}>
+          {copied ? <Codicon name="check" /> : <Codicon name="copy" />}
+        </IconButton>
+      )}
+      {time && <span className="msg-time">{time}</span>}
     </div>
   );
 }
@@ -257,7 +276,7 @@ function UserMessage({ message }: { message: ChatMessageView }) {
         </div>
       )}
       {text && <div className="msg-bubble selectable">{renderTextWithMentions(text)}</div>}
-      {text && <CopyAction text={text} label="Copy prompt" />}
+      <CopyAction text={text || undefined} ts={message.ts} label="Copy prompt" />
     </div>
   );
 }
@@ -299,7 +318,7 @@ function AssistantMessage({ message }: { message: ChatMessageView }) {
           <span>{message.error}</span>
         </div>
       )}
-      {!streaming && fullText && <CopyAction text={fullText} />}
+      {!streaming && <CopyAction text={fullText || undefined} ts={message.ts} />}
     </div>
   );
 }

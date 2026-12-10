@@ -78,6 +78,8 @@ pub struct ChatMessageView {
     pub streaming: bool,
     pub error: Option<String>,
     pub notice: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ts: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

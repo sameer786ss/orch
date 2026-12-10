@@ -16,7 +16,8 @@ data class UserRow(
     override val key: String,
     val text: String,
     val attachments: List<AttachmentView>,
-    val previewUris: List<String?> = emptyList()
+    val previewUris: List<String?> = emptyList(),
+    val ts: Long? = null
 ) : ChatRow
 
 @Immutable
@@ -56,7 +57,8 @@ data class NoticeRow(
 @Immutable
 data class CopyRow(
     override val key: String,
-    val text: String
+    val text: String,
+    val ts: Long? = null
 ) : ChatRow
 
 @Immutable
@@ -71,7 +73,7 @@ fun rowsOf(
     rowPrefix: String = message.id
 ): List<ChatRow> {
     if (message.role == MessageRole.USER) {
-        return listOf(UserRow(rowPrefix, message.text.orEmpty(), message.attachments, previewUris))
+        return listOf(UserRow(rowPrefix, message.text.orEmpty(), message.attachments, previewUris, message.ts))
     }
 
     val rows = ArrayList<ChatRow>()
@@ -154,7 +156,7 @@ fun rowsOf(
     if (cancelled) rows += NoticeRow("$rowPrefix:x", "Stopped", isError = false)
     if (!message.streaming) {
         val copy = rows.filterIsInstance<TextRow>().joinToString("\n\n") { it.text.trim() }
-        if (copy.isNotBlank()) rows += CopyRow("$rowPrefix:c", copy)
+        if (copy.isNotBlank() || message.ts != null) rows += CopyRow("$rowPrefix:c", copy, message.ts)
     }
     return rows
 }
