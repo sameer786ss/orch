@@ -119,7 +119,7 @@ private fun UserBubble(
     onOpenFile: (String) -> Unit
 ) {
     Column(
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
         horizontalAlignment = Alignment.End,
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -129,7 +129,7 @@ private fun UserBubble(
                 verticalArrangement = Arrangement.spacedBy(OrchDimens.ItemGap),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = if (row.text.isNotBlank()) 4.dp else 0.dp)
+                    .padding(bottom = if (row.text.isNotBlank()) 2.dp else 0.dp)
             ) {
                 row.attachments.forEachIndexed { index, attachment ->
                     AttachmentChip(attachment, row.previewUris.getOrNull(index), loadBlob, onOpenFile)
@@ -333,10 +333,9 @@ private fun WorkBlock(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
-                .heightIn(min = 36.dp)
                 .clip(MaterialTheme.shapes.extraSmall)
                 .clickable(role = Role.Button) { toggled = !open }
-                .padding(vertical = 6.dp, horizontal = 2.dp)
+                .padding(vertical = 3.dp, horizontal = 2.dp)
         ) {
             if (row.live) {
                 OrchShimmerText(
@@ -372,7 +371,7 @@ private fun WorkBlock(
         ) {
             Column(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
-                modifier = Modifier.padding(start = 14.dp, top = 2.dp, bottom = 4.dp)
+                modifier = Modifier.padding(start = 12.dp, top = 4.dp, bottom = 2.dp)
             ) {
                 row.items.forEach { item ->
                     when (item) {
@@ -409,10 +408,9 @@ private fun ThinkingBlock(item: MessageItemView.Reasoning) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
-                .heightIn(min = 36.dp)
                 .clip(MaterialTheme.shapes.extraSmall)
                 .clickable(role = Role.Button) { toggled = !open }
-                .padding(vertical = 6.dp, horizontal = 2.dp)
+                .padding(vertical = 3.dp, horizontal = 2.dp)
         ) {
             if (item.active) {
                 OrchShimmerText(label)
@@ -481,7 +479,6 @@ private fun ToolRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
-                .heightIn(min = 36.dp)
                 .clip(MaterialTheme.shapes.extraSmall)
                 .then(
                     if (expandable) {
@@ -490,7 +487,7 @@ private fun ToolRow(
                         Modifier
                     }
                 )
-                .padding(vertical = 6.dp, horizontal = 2.dp)
+                .padding(vertical = 3.dp, horizontal = 2.dp)
         ) {
             if (item.status == ToolStatus.RUNNING) {
                 OrchShimmerText(
@@ -699,16 +696,18 @@ private fun CopyAction(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(
-            space = 4.dp,
+            space = 6.dp,
             alignment = if (alignEnd) Alignment.End else Alignment.Start
         ),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(end = if (alignEnd) 2.dp else 0.dp)
     ) {
         if (alignEnd && timeText != null) {
             Text(
                 text = timeText,
                 style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
             )
         }
         if (hasCopy) {
@@ -716,18 +715,19 @@ private fun CopyAction(
                 text = text,
                 clipLabel = clipLabel,
                 contentDescription = contentDescription,
-                iconSize = 15.dp,
+                iconSize = 16.dp,
                 buttonWidth = 24.dp,
                 buttonHeight = 28.dp,
                 contentAlignment = if (alignEnd) Alignment.CenterEnd else Alignment.CenterStart,
-                shape = MaterialTheme.shapes.extraSmall
+                shape = MaterialTheme.shapes.extraSmall,
+                defaultTint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
             )
         }
         if (!alignEnd && timeText != null) {
             Text(
                 text = timeText,
                 style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
             )
         }
     }

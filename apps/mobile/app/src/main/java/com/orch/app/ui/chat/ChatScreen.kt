@@ -107,9 +107,9 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.io.File
 
-private val MessageGap = 18.dp
-private val BlockGap = 10.dp
-private val CopyGap = 4.dp
+private val MessageGap = 16.dp
+private val BlockGap = 8.dp
+private val CopyGap = 6.dp
 
 @Composable
 fun ChatScreen(
