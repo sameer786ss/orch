@@ -108,7 +108,7 @@ import java.io.File
 
 private val MessageGap = 16.dp
 private val BlockGap = 8.dp
-private val CopyGap = 4.dp
+private val CopyGap = 8.dp
 
 @Composable
 fun ChatScreen(
