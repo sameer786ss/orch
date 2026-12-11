@@ -2,6 +2,7 @@ package com.orch.app.ui.chat
 
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -99,6 +100,7 @@ fun ChatRowView(
 }
 
 private val Whitespace = Regex("\\s+")
+private const val USER_PROMPT_COLLAPSED_LINES = 6
 
 private fun Modifier.maxWidthFraction(fraction: Float, maxCap: androidx.compose.ui.unit.Dp) =
     layout { measurable, constraints ->
@@ -117,7 +119,7 @@ private fun UserBubble(
     onOpenFile: (String) -> Unit
 ) {
     Column(
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
         horizontalAlignment = Alignment.End,
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -127,7 +129,7 @@ private fun UserBubble(
                 verticalArrangement = Arrangement.spacedBy(OrchDimens.ItemGap),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = if (row.text.isNotBlank()) 6.dp else 0.dp)
+                    .padding(bottom = if (row.text.isNotBlank()) 4.dp else 0.dp)
             ) {
                 row.attachments.forEachIndexed { index, attachment ->
                     AttachmentChip(attachment, row.previewUris.getOrNull(index), loadBlob, onOpenFile)
@@ -136,21 +138,63 @@ private fun UserBubble(
         }
         if (row.text.isNotBlank()) {
             val bubbleShape = MaterialTheme.shapes.large
-            SelectionContainer {
-                Text(
-                    text = row.text,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier
-                        .maxWidthFraction(0.85f, 460.dp)
-                        .clip(bubbleShape)
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f))
-                        .border(
-                            border = OrchGlass.CardBorderHighlighted,
-                            shape = bubbleShape
+            var expanded by rememberSaveable(row.key) { mutableStateOf(false) }
+            var hasOverflow by remember(row.key, row.text) { mutableStateOf(false) }
+            val chevronRotation by animateFloatAsState(
+                targetValue = if (expanded) 180f else 0f,
+                animationSpec = OrchMotion.SnappyFloat,
+                label = "userPromptChevron"
+            )
+            Column(
+                modifier = Modifier
+                    .maxWidthFraction(0.85f, 460.dp)
+                    .clip(bubbleShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f))
+                    .border(
+                        border = OrchGlass.CardBorderHighlighted,
+                        shape = bubbleShape
+                    )
+                    .animateContentSize(animationSpec = OrchMotion.GentleSize)
+                    .padding(horizontal = OrchDimens.CardPaddingH, vertical = OrchDimens.CardPaddingV)
+            ) {
+                SelectionContainer {
+                    Text(
+                        text = row.text,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = if (expanded) Int.MAX_VALUE else USER_PROMPT_COLLAPSED_LINES,
+                        overflow = TextOverflow.Ellipsis,
+                        onTextLayout = { result ->
+                            if (!expanded && result.hasVisualOverflow) {
+                                hasOverflow = true
+                            }
+                        }
+                    )
+                }
+                if (hasOverflow || expanded) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .padding(top = 8.dp)
+                            .clip(MaterialTheme.shapes.extraSmall)
+                            .clickable(role = Role.Button) { expanded = !expanded }
+                            .padding(vertical = 2.dp, horizontal = 2.dp)
+                    ) {
+                        Text(
+                            text = if (expanded) "Show less" else "Show more",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        .padding(horizontal = OrchDimens.CardPaddingH, vertical = OrchDimens.CardPaddingV)
-                )
+                        Codicon(
+                            glyph = Codicons.ChevronDown,
+                            contentDescription = if (expanded) "Collapse prompt" else "Expand prompt",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            size = 14.dp,
+                            modifier = Modifier.rotate(chevronRotation)
+                        )
+                    }
+                }
             }
         }
         if (row.text.isNotBlank() || row.ts != null) {
@@ -654,7 +698,11 @@ private fun CopyAction(
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+        horizontalArrangement = Arrangement.spacedBy(
+            space = 4.dp,
+            alignment = if (alignEnd) Alignment.End else Alignment.Start
+        ),
+        modifier = Modifier.fillMaxWidth()
     ) {
         if (alignEnd && timeText != null) {
             Text(
@@ -669,7 +717,10 @@ private fun CopyAction(
                 clipLabel = clipLabel,
                 contentDescription = contentDescription,
                 iconSize = 15.dp,
-                buttonSize = 28.dp
+                buttonWidth = 24.dp,
+                buttonHeight = 28.dp,
+                contentAlignment = if (alignEnd) Alignment.CenterEnd else Alignment.CenterStart,
+                shape = MaterialTheme.shapes.extraSmall
             )
         }
         if (!alignEnd && timeText != null) {

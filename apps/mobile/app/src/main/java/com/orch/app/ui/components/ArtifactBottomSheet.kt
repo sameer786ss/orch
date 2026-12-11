@@ -13,6 +13,8 @@ import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -40,6 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -48,15 +51,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import coil3.compose.AsyncImagePainter
 import com.orch.app.data.ArtifactContent
 import com.orch.app.data.ArtifactState
 import com.orch.app.ui.chat.ChatMarkdown
@@ -219,6 +228,7 @@ fun ArtifactPanelContent(
                     isError = true
                 )
                 is ArtifactState.Ready -> when (val content = state.content) {
+                    is ArtifactContent.Image -> ImageViewer(content.file, name)
                     is ArtifactContent.Pdf -> PdfViewer(content.file)
                     is ArtifactContent.Text -> TextViewer(content, name, state.sourceKey)
                     is ArtifactContent.Diff -> DiffArtifactView(content.document, content.summary, onOpenFile)
@@ -319,6 +329,69 @@ private class CreateDocumentWithMime : ActivityResultContract<Pair<String, Strin
 
     override fun parseResult(resultCode: Int, intent: Intent?): Uri? =
         if (resultCode == Activity.RESULT_OK) intent?.data else null
+}
+
+@Composable
+private fun ImageViewer(file: File, name: String) {
+    var scale by remember(file) { mutableFloatStateOf(1f) }
+    var offset by remember(file) { mutableStateOf(Offset.Zero) }
+    var painterState by remember(file) { mutableStateOf<AsyncImagePainter.State>(AsyncImagePainter.State.Empty) }
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxSize()
+            .clipToBounds()
+            .pointerInput(file) {
+                detectTapGestures(
+                    onDoubleTap = {
+                        if (scale > 1f) {
+                            scale = 1f
+                            offset = Offset.Zero
+                        } else {
+                            scale = 2.5f
+                        }
+                    }
+                )
+            }
+            .pointerInput(file) {
+                detectTransformGestures { _, pan, zoom, _ ->
+                    val nextScale = (scale * zoom).coerceIn(1f, 5f)
+                    scale = nextScale
+                    if (nextScale <= 1f) {
+                        offset = Offset.Zero
+                    } else {
+                        val maxX = (size.width * (nextScale - 1f)) / 2f
+                        val maxY = (size.height * (nextScale - 1f)) / 2f
+                        offset = Offset(
+                            x = (offset.x + pan.x).coerceIn(-maxX, maxX),
+                            y = (offset.y + pan.y).coerceIn(-maxY, maxY)
+                        )
+                    }
+                }
+            }
+    ) {
+        AsyncImage(
+            model = file,
+            contentDescription = name,
+            contentScale = ContentScale.Fit,
+            onState = { painterState = it },
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(16.dp)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    translationX = offset.x
+                    translationY = offset.y
+                }
+        )
+        when (painterState) {
+            is AsyncImagePainter.State.Loading -> OrchCenteredSpinner()
+            is AsyncImagePainter.State.Error -> OrchEmptyMessage("This image can't be displayed. Download it to open it elsewhere.")
+            else -> Unit
+        }
+    }
 }
 
 private sealed interface PdfLoad {

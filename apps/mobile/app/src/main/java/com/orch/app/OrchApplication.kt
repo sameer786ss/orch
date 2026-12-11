@@ -4,6 +4,7 @@ import android.app.Application
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
+import coil3.gif.AnimatedImageDecoder
 import coil3.svg.SvgDecoder
 import io.sentry.Breadcrumb
 import io.sentry.SentryEvent
@@ -95,6 +96,9 @@ class OrchApplication : Application(), SingletonImageLoader.Factory {
 
     override fun newImageLoader(context: PlatformContext): ImageLoader =
         ImageLoader.Builder(context)
-            .components { add(SvgDecoder.Factory()) }
+            .components {
+                add(AnimatedImageDecoder.Factory())
+                add(SvgDecoder.Factory())
+            }
             .build()
 }

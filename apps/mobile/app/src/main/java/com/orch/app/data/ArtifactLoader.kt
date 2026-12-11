@@ -19,6 +19,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 sealed interface ArtifactContent {
+    data class Image(val file: File) : ArtifactContent
     data class Pdf(val file: File) : ArtifactContent
     data class Text(val text: String, val truncated: Boolean, val markdown: Boolean) : ArtifactContent
     data class Diff(val document: FileDiffDocument, val summary: ToolDiffSummary) : ArtifactContent
@@ -183,15 +184,27 @@ class ArtifactLoader(
             return@withContext readyFromFile(file, name, name, path)
         }
         if (path.startsWith("content://")) {
-            val rawUri = path.substringBefore("#name=")
-            val file = copyContentUri(Uri.parse(rawUri), path, name)
-            return@withContext readyFromFile(file, name, name, path)
+            val rawUri = Uri.parse(path.substringBefore("#name="))
+            val file = copyContentUri(rawUri, path, name)
+            val contentMime = resolver?.getType(rawUri)
+            return@withContext readyFromFile(file, name, name, path, contentMime)
         }
 
         val extension = name.substringAfterLast('.', "").lowercase()
         val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "application/octet-stream"
         target(workspace, path, name).delete()
         when {
+            extension in IMAGE_EXTENSIONS || mime.startsWith("image/") -> {
+                val file = fetch(workspace, path, name)
+                ArtifactState.Ready(
+                    name = name,
+                    path = path,
+                    mime = mime,
+                    sizeBytes = file.length(),
+                    content = ArtifactContent.Image(file),
+                    sourceKey = path
+                )
+            }
             extension in DOWNLOAD_ONLY -> ArtifactState.Ready(
                 name = name,
                 path = path,
@@ -257,10 +270,26 @@ class ArtifactLoader(
         }
     }
 
-    private fun readyFromFile(file: File, name: String, displayPath: String, sourceKey: String): ArtifactState.Ready {
+    private fun readyFromFile(
+        file: File,
+        name: String,
+        displayPath: String,
+        sourceKey: String,
+        mimeOverride: String? = null
+    ): ArtifactState.Ready {
         val extension = name.substringAfterLast('.', "").lowercase()
-        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "application/octet-stream"
+        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
+            ?: mimeOverride
+            ?: "application/octet-stream"
         return when {
+            extension in IMAGE_EXTENSIONS || mime.startsWith("image/") -> ArtifactState.Ready(
+                name = name,
+                path = displayPath,
+                mime = mime,
+                sizeBytes = file.length(),
+                content = ArtifactContent.Image(file),
+                sourceKey = sourceKey
+            )
             isPdfFile(file, extension, mime) -> ArtifactState.Ready(
                 name = name,
                 path = displayPath,
@@ -389,8 +418,10 @@ class ArtifactLoader(
         const val MAX_TEXT_PREVIEW_BYTES = 512 * 1024
         const val MAX_DIFF_CACHE = 64
         val UNSAFE = Regex("[^A-Za-z0-9._-]")
+        val IMAGE_EXTENSIONS = setOf(
+            "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "bmp", "ico", "avif", "svg"
+        )
         val DOWNLOAD_ONLY = setOf(
-            "png", "jpg", "jpeg", "webp", "gif", "bmp", "ico", "heic", "heif", "avif",
             "doc", "docx", "docm", "dotx", "dotm",
             "xls", "xlsx", "xlsm", "xlsb", "xltx", "xltm",
             "ppt", "pptx", "pptm", "potx", "ppsx",

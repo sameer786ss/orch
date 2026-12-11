@@ -184,6 +184,10 @@ fun OrchCopyButton(
     modifier: Modifier = Modifier,
     iconSize: Dp = 18.dp,
     buttonSize: Dp = 48.dp,
+    buttonWidth: Dp = buttonSize,
+    buttonHeight: Dp = buttonSize,
+    contentAlignment: Alignment = Alignment.Center,
+    shape: Shape = CircleShape,
     defaultTint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     resetKey: Any? = text
 ) {
@@ -200,10 +204,10 @@ fun OrchCopyButton(
     }
 
     Box(
-        contentAlignment = Alignment.Center,
+        contentAlignment = contentAlignment,
         modifier = modifier
-            .size(buttonSize)
-            .clip(CircleShape)
+            .size(width = buttonWidth, height = buttonHeight)
+            .clip(shape)
             .clickable(role = Role.Button) {
                 haptics.performHapticFeedback(HapticFeedbackType.Confirm)
                 scope.launch {
