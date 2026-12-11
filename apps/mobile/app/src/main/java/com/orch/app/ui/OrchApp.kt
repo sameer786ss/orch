@@ -173,8 +173,8 @@ fun OrchApp(
                 screen = AppScreen.Chat
                 closeDrawerIfCompact()
             },
-            onNewChatInProject = { projectId ->
-                vm.chatController.newChat(projectId = projectId)
+            onNewChat = {
+                vm.chatController.newChat(projectId = vm.workspace.value.activeProjectId)
                 screen = AppScreen.Chat
                 closeDrawerIfCompact()
             },
@@ -370,7 +370,7 @@ private fun DrawerHost(
     drawerHazeState: HazeState?,
     onNewProject: () -> Unit,
     onSelectProject: (String?) -> Unit,
-    onNewChatInProject: (String?) -> Unit,
+    onNewChat: () -> Unit,
     onConnectors: () -> Unit,
     onOpen: (String) -> Unit,
     onAccount: () -> Unit
@@ -408,7 +408,7 @@ private fun DrawerHost(
         connectedConnectorCount = connectedCount,
         onNewProject = onNewProject,
         onSelectProject = onSelectProject,
-        onNewChatInProject = onNewChatInProject,
+        onNewChat = onNewChat,
         onDeleteProject = vm.workspaceController::deleteProject,
         onConnectors = onConnectors,
         onOpen = onOpen,

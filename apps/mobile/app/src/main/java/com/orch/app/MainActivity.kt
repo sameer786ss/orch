@@ -98,7 +98,10 @@ private fun AppRoot(
     val userScope: UserScope = viewModel()
     val updates: UpdateViewModel = viewModel()
     val update by updates.dialog.collectAsStateWithLifecycle()
-    LifecycleEventEffect(Lifecycle.Event.ON_START) { updates.check() }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) {
+        updates.check()
+        authManager.syncProfileIfNeeded()
+    }
     val initialized by authManager.initialized.collectAsStateWithLifecycle()
     val user by authManager.user.collectAsStateWithLifecycle()
     val signingIn by authManager.signingIn.collectAsStateWithLifecycle()

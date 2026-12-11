@@ -3,12 +3,10 @@ package com.orch.app.ui
 import android.text.format.DateUtils
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,9 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -98,7 +94,7 @@ fun SessionsDrawer(
     connectedConnectorCount: Int,
     onNewProject: () -> Unit,
     onSelectProject: (String?) -> Unit,
-    onNewChatInProject: (String?) -> Unit,
+    onNewChat: () -> Unit,
     onDeleteProject: (String) -> Unit,
     onConnectors: () -> Unit,
     onOpen: (String) -> Unit,
@@ -212,7 +208,7 @@ fun SessionsDrawer(
                     modifier = Modifier.testTag("drawer_new_project_button")
                 )
                 Surface(
-                    onClick = { onNewChatInProject(activeProjectId) },
+                    onClick = onNewChat,
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -386,7 +382,6 @@ fun SessionsDrawer(
                                 onSelectProject(null)
                             },
                             onToggleExpand = { toggleCollapse(GENERAL_SECTION_KEY) },
-                            onNewChat = { onNewChatInProject(null) },
                             onDelete = null,
                             modifier = Modifier
                                 .padding(top = 4.dp, bottom = 2.dp)
@@ -445,7 +440,6 @@ fun SessionsDrawer(
                                 onSelectProject(project.id)
                             },
                             onToggleExpand = { toggleCollapse(projectKey) },
-                            onNewChat = { onNewChatInProject(project.id) },
                             onDelete = { pendingDeleteProject = project },
                             modifier = Modifier
                                 .padding(top = 8.dp, bottom = 2.dp)
@@ -641,7 +635,6 @@ private fun DrawerRowAction(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun WorkspaceSectionHeader(
     title: String,
@@ -651,11 +644,9 @@ private fun WorkspaceSectionHeader(
     deleting: Boolean,
     onSelect: () -> Unit,
     onToggleExpand: () -> Unit,
-    onNewChat: () -> Unit,
     onDelete: (() -> Unit)?,
     modifier: Modifier = Modifier
 ) {
-    val haptics = LocalHapticFeedback.current
     val shape = MaterialTheme.shapes.medium
     val chevronRotation by animateFloatAsState(
         targetValue = if (expanded) 90f else 0f,
@@ -677,20 +668,7 @@ private fun WorkspaceSectionHeader(
                     Modifier
                 }
             )
-            .combinedClickable(
-                enabled = !deleting,
-                role = Role.Button,
-                onClick = onSelect,
-                onLongClickLabel = if (onDelete != null) "Remove $title" else null,
-                onLongClick = if (onDelete != null) {
-                    {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onDelete()
-                    }
-                } else {
-                    null
-                }
-            )
+            .clickable(enabled = !deleting, role = Role.Button, onClick = onSelect)
             .padding(horizontal = 4.dp)
     ) {
         DrawerRowAction(
@@ -743,30 +721,21 @@ private fun WorkspaceSectionHeader(
                     color = MaterialTheme.colorScheme.error
                 )
             }
-        } else {
-            if (selected && onDelete != null) {
-                DrawerRowAction(onClick = onDelete) {
-                    Codicon(
-                        glyph = Codicons.Trash,
-                        contentDescription = "Remove $title",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        size = 16.dp
-                    )
-                }
-            }
-            DrawerRowAction(onClick = onNewChat) {
+        } else if (onDelete != null) {
+            DrawerRowAction(onClick = onDelete) {
                 Codicon(
-                    glyph = Codicons.Add,
-                    contentDescription = "New chat in $title",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    size = 17.dp
+                    glyph = Codicons.Trash,
+                    contentDescription = "Remove $title",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                        alpha = if (selected) 0.85f else 0.50f
+                    ),
+                    size = 15.dp
                 )
             }
         }
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SessionItem(
     session: SessionSummary,
@@ -776,7 +745,6 @@ private fun SessionItem(
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val haptics = LocalHapticFeedback.current
     val shape = MaterialTheme.shapes.medium
     val relativeTime = remember(session.updatedAt, nowMillis) {
         if (session.updatedAt > 0L) {
@@ -807,16 +775,8 @@ private fun SessionItem(
                     Modifier
                 }
             )
-            .combinedClickable(
-                role = Role.Button,
-                onClick = onClick,
-                onLongClickLabel = "Delete chat",
-                onLongClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onDelete()
-                }
-            )
-            .padding(start = 12.dp, end = if (selected) 4.dp else 12.dp, top = 6.dp, bottom = 6.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp)
     ) {
         Column(modifier = Modifier.weight(1f)) {
             val titleStyle = MaterialTheme.typography.titleSmall.copy(
@@ -849,15 +809,15 @@ private fun SessionItem(
                 )
             }
         }
-        if (selected) {
-            DrawerRowAction(onClick = onDelete) {
-                Codicon(
-                    glyph = Codicons.Trash,
-                    contentDescription = "Delete chat",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    size = 16.dp
-                )
-            }
+        DrawerRowAction(onClick = onDelete) {
+            Codicon(
+                glyph = Codicons.Trash,
+                contentDescription = "Delete chat",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                    alpha = if (selected) 0.85f else 0.48f
+                ),
+                size = 15.dp
+            )
         }
     }
 }

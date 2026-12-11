@@ -9,8 +9,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
@@ -43,7 +41,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -97,7 +94,6 @@ import com.orch.app.ui.components.OrchEmptyMessage
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchDimens
-import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchGlassHighlight
 import com.orch.app.ui.theme.OrchMotion
 import com.orch.app.ui.theme.obsidianAmbientBackdrop
@@ -203,7 +199,6 @@ fun ChatScreen(
             snackbarLift = snackbarLift,
             loadBlob = loadBlob,
             loadDiff = loadDiff,
-            onPickProject = onPickProject,
             onOpenFile = onOpenFile,
             onOpenDiff = onOpenDiff,
             onLoadEarlier = onLoadEarlier,
@@ -446,7 +441,6 @@ private fun MessageList(
     snackbarLift: Dp,
     loadBlob: suspend (String) -> File?,
     loadDiff: suspend (String) -> FileDiffDocument,
-    onPickProject: () -> Unit,
     onOpenFile: (String) -> Unit,
     onOpenDiff: (ToolDiffSummary) -> Unit,
     onLoadEarlier: () -> Unit,
@@ -555,7 +549,6 @@ private fun MessageList(
                         chat = chat,
                         topPadding = topContentPadding,
                         bottomPadding = emptyBottomPadding,
-                        onPickProject = onPickProject,
                         onRetryLoad = onRetryLoad
                     )
                 } else {
@@ -655,7 +648,6 @@ private fun EmptyState(
     chat: ChatUi,
     topPadding: Dp,
     bottomPadding: Dp,
-    onPickProject: () -> Unit,
     onRetryLoad: () -> Unit
 ) {
     when {
@@ -705,39 +697,6 @@ private fun EmptyState(
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.size(54.dp)
                     )
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .heightIn(min = 40.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f))
-                            .border(OrchGlass.CardBorder, CircleShape)
-                            .clickable(role = Role.Button, onClick = onPickProject)
-                            .padding(horizontal = 14.dp, vertical = 8.dp)
-                    ) {
-                        Codicon(
-                            glyph = Codicons.Folder,
-                            contentDescription = null,
-                            tint = OrchGlassHighlight.copy(alpha = 0.76f),
-                            size = 13.dp
-                        )
-                        Text(
-                            text = chat.project?.name ?: DEFAULT_WORKSPACE_NAME,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Codicon(
-                            glyph = Codicons.ChevronDown,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.76f),
-                            size = 11.dp
-                        )
-                    }
 
                     Text(
                         text = headline,

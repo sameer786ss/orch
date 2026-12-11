@@ -17,6 +17,7 @@ import com.orch.app.protocol.AuthExchangeRequest
 import com.orch.app.protocol.AuthExchangeResponse
 import com.orch.app.protocol.AuthRefreshRequest
 import com.orch.app.protocol.AuthRefreshResponse
+import com.orch.app.protocol.AuthUserDto
 import com.orch.app.ui.components.openOAuthBrowser
 import io.sentry.Sentry
 import kotlinx.coroutines.CompletableDeferred
@@ -64,6 +65,7 @@ class AuthManager private constructor(context: Context) {
     private val store = appContext.authDataStore
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val tokenMutex = Mutex()
+    private val profileMutex = Mutex()
     private val initReady = CompletableDeferred<Unit>()
 
     private val _user = MutableStateFlow<AuthUser?>(null)
@@ -82,9 +84,12 @@ class AuthManager private constructor(context: Context) {
     private var cachedIdToken: String? = null
     @Volatile
     private var pendingPkce: PendingPkce? = null
+    @Volatile
+    private var profileSynced = false
 
     init {
         scope.launch {
+            var signedIn = false
             try {
                 val prefs = readPrefs()
                 val uid = prefs[KEY_UID]
@@ -96,10 +101,14 @@ class AuthManager private constructor(context: Context) {
                         displayName = prefs[KEY_NAME],
                         photoUrl = prefs[KEY_PHOTO_URL]
                     )
+                    signedIn = true
                 }
             } finally {
                 _initialized.value = true
                 initReady.complete(Unit)
+            }
+            if (signedIn) {
+                refreshProfileInternal()
             }
         }
     }
@@ -171,6 +180,7 @@ class AuthManager private constructor(context: Context) {
                 }
                 if (persisted.isSuccess) {
                     cachedIdToken = res.idToken
+                    profileSynced = true
                     _user.value = res.user
                     _signingIn.value = false
                 } else {
@@ -261,6 +271,60 @@ class AuthManager private constructor(context: Context) {
         }
     }
 
+    private suspend fun fetchUserProfile(gatewayBase: String, idToken: String): AuthUser {
+        val url = "${gatewayBase.trimEnd('/')}/auth/me"
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $idToken")
+            .get()
+            .build()
+        return OrchHttp.client.executeCancellable(req) { resp ->
+            val raw = resp.body.string()
+            if (!resp.isSuccessful) throw OrchHttp.parseError(resp.code, raw)
+            val decoded = OrchJson.decodeFromString<AuthUserDto>(raw)
+            AuthUser(
+                id = decoded.id,
+                email = decoded.email?.takeIf { it.isNotBlank() },
+                displayName = decoded.displayName?.takeIf { it.isNotBlank() },
+                photoUrl = decoded.photoUrl?.trim()?.takeIf { it.isNotEmpty() }
+            )
+        }
+    }
+
+    fun syncProfileIfNeeded() {
+        if (profileSynced || _user.value == null) return
+        scope.launch {
+            initReady.await()
+            refreshProfileInternal()
+        }
+    }
+
+    private suspend fun refreshProfileInternal() = profileMutex.withLock {
+        if (profileSynced) return
+        val current = _user.value ?: return
+        val token = runCatchingSuspend { getValidToken() }.getOrNull() ?: return
+        val fetched = runCatchingSuspend {
+            withContext(Dispatchers.IO) {
+                try {
+                    fetchUserProfile(BuildConfig.GCP_FUNCTIONS_URL, token)
+                } catch (err: ApiError) {
+                    if (err.status == 401) {
+                        val fresh = getValidToken(forceRefresh = true)
+                        fetchUserProfile(BuildConfig.GCP_FUNCTIONS_URL, fresh)
+                    } else {
+                        throw err
+                    }
+                }
+            }
+        }.getOrNull() ?: return
+        if (_user.value?.id != current.id || fetched.id != current.id) return
+        if (fetched != current) {
+            persistUserProfile(fetched)
+            _user.value = fetched
+        }
+        profileSynced = true
+    }
+
     fun signOut() {
         scope.launch { clearSession() }
     }
@@ -311,9 +375,19 @@ class AuthManager private constructor(context: Context) {
         }
     }
 
+    private suspend fun persistUserProfile(user: AuthUser) {
+        store.edit { prefs ->
+            if (prefs[KEY_UID] != user.id) return@edit
+            if (user.email != null) prefs[KEY_EMAIL] = user.email else prefs.remove(KEY_EMAIL)
+            if (user.displayName != null) prefs[KEY_NAME] = user.displayName else prefs.remove(KEY_NAME)
+            if (user.photoUrl != null) prefs[KEY_PHOTO_URL] = user.photoUrl else prefs.remove(KEY_PHOTO_URL)
+        }
+    }
+
     private suspend fun clearSession() {
         cachedIdToken = null
         pendingPkce = null
+        profileSynced = false
         store.edit { it.clear() }
         _user.value = null
         _signingIn.value = false

@@ -121,6 +121,7 @@ fun ArtifactPanelContent(
     val subtitle: String
     val mime: String
     val canDownload: Boolean
+    val isDownloadOnly: Boolean
     val isDiff: Boolean
     val copyableText: String?
     when (state) {
@@ -129,6 +130,7 @@ fun ArtifactPanelContent(
             subtitle = state.sizeBytes?.let { "${state.path}  ·  ${formatByteSize(it)}" } ?: state.path
             mime = state.mime.ifBlank { DEFAULT_MIME }
             canDownload = true
+            isDownloadOnly = state.content is ArtifactContent.DownloadOnly
             isDiff = state.content is ArtifactContent.Diff
             downloadName = if (isDiff) "${state.path.substringAfterLast('/')}.patch" else name
             copyableText = when (val c = state.content) {
@@ -143,6 +145,7 @@ fun ArtifactPanelContent(
             subtitle = state.path
             mime = DEFAULT_MIME
             canDownload = false
+            isDownloadOnly = false
             isDiff = false
             copyableText = null
         }
@@ -152,6 +155,7 @@ fun ArtifactPanelContent(
             subtitle = state.path
             mime = DEFAULT_MIME
             canDownload = false
+            isDownloadOnly = false
             isDiff = false
             copyableText = null
         }
@@ -195,21 +199,23 @@ fun ArtifactPanelContent(
                         resetKey = state
                     )
                 }
-                if (saving) {
-                    Box(modifier = Modifier.size(OrchDimens.TouchTarget), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                } else if (canDownload) {
-                    IconButton(onClick = download) {
-                        Codicon(
-                            glyph = Codicons.Download,
-                            contentDescription = if (isDiff) "Download patch" else "Download",
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
+                if (!isDownloadOnly) {
+                    if (saving) {
+                        Box(modifier = Modifier.size(OrchDimens.TouchTarget), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    } else if (canDownload) {
+                        IconButton(onClick = download) {
+                            Codicon(
+                                glyph = Codicons.Download,
+                                contentDescription = if (isDiff) "Download patch" else "Download",
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                     }
                 }
             }

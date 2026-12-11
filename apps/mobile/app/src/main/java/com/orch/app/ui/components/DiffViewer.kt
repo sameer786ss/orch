@@ -295,35 +295,18 @@ fun InlineDiffCard(
                         }
                     }
                 }
-                if (preview.clipped || doc.truncated) {
+                if (preview.clipped) {
                     OrchDivider()
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                    Text(
+                        text = "Showing first $MAX_INLINE_PREVIEW_LINES of ${preview.totalLines} lines",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = OrchDimens.TouchTarget)
                             .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .clickable(role = Role.Button) { onOpenFullDiff(summary) }
-                            .padding(horizontal = 12.dp, vertical = 10.dp)
-                            .testTag("inline_diff_open_full_footer")
-                    ) {
-                        Codicon(
-                            glyph = Codicons.Diff,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            size = 14.dp
-                        )
-                        Text(
-                            text = if (preview.clipped) {
-                                "Open full diff (${preview.totalLines} lines)"
-                            } else {
-                                "Open full diff"
-                            },
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
                 }
             }
         }
