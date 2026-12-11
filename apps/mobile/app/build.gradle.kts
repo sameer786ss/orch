@@ -23,7 +23,7 @@ android {
 
   defaultConfig {
     applicationId = "com.orch.app"
-    minSdk = 24
+    minSdk = 31
     targetSdk = 36
     versionCode = providers.environmentVariable("VERSION_CODE").orNull?.toIntOrNull() ?: 1_000_000
     versionName = providers.environmentVariable("VERSION_NAME").orNull ?: "1.0.1"

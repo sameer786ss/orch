@@ -7,7 +7,8 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -42,9 +43,10 @@ val LocalOrchAdaptiveInfo = staticCompositionLocalOf { OrchAdaptiveInfo() }
 
 @Composable
 fun rememberOrchAdaptiveInfo(): OrchAdaptiveInfo {
-    val config = LocalConfiguration.current
-    val widthDp = config.screenWidthDp.dp
-    val heightDp = config.screenHeightDp.dp
+    val containerSize = LocalWindowInfo.current.containerSize
+    val density = LocalDensity.current
+    val widthDp = with(density) { containerSize.width.toDp() }
+    val heightDp = with(density) { containerSize.height.toDp() }
     val widthClass = when {
         widthDp < 600.dp -> OrchWindowWidthClass.Compact
         widthDp < 840.dp -> OrchWindowWidthClass.Medium

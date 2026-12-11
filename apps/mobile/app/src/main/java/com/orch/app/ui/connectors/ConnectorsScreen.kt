@@ -1,6 +1,5 @@
 package com.orch.app.ui.connectors
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -76,7 +75,7 @@ import com.orch.app.ui.theme.LocalOrchAdaptiveInfo
 import com.orch.app.ui.theme.OrchBackground
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
-import com.orch.app.ui.theme.OrchIceTint
+import com.orch.app.ui.theme.OrchGlassHighlight
 import com.orch.app.ui.theme.OrchMotion
 import com.orch.app.ui.theme.OrchObsidianDeep
 import com.orch.app.ui.theme.OrchPulsingDot
@@ -103,7 +102,6 @@ fun ConnectorsScreen(
     onConnect: (String) -> Unit,
     onDisconnect: (id: String, accountId: String) -> Unit
 ) {
-    BackHandler(onBack = onBack)
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { onRefresh() }
 
     val adaptive = LocalOrchAdaptiveInfo.current
@@ -424,7 +422,7 @@ fun ConnectorsScreen(
 
             HorizontalDivider(
                 thickness = 0.75.dp,
-                color = OrchIceTint.copy(alpha = 0.09f)
+                color = OrchGlassHighlight.copy(alpha = 0.09f)
             )
         }
     }
@@ -646,7 +644,7 @@ private fun ConnectorCard(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier
                                         .clip(CircleShape)
-                                        .background(OrchIceTint.copy(alpha = 0.07f))
+                                        .background(OrchGlassHighlight.copy(alpha = 0.07f))
                                         .padding(horizontal = 8.dp, vertical = 2.dp)
                                 )
                             }
@@ -840,7 +838,7 @@ private fun ConnectorLogo(iconUrl: String?) {
         Codicon(
             glyph = Codicons.Extensions,
             contentDescription = null,
-            tint = OrchIceTint.copy(alpha = 0.78f),
+            tint = OrchGlassHighlight.copy(alpha = 0.78f),
             size = 22.dp
         )
     }

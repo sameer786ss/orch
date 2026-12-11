@@ -89,9 +89,9 @@ object OrchGlass {
         width = width,
         brush = Brush.verticalGradient(
             colors = listOf(
-                OrchIceTint.copy(alpha = topAlpha),
-                OrchIceTint.copy(alpha = (topAlpha + bottomAlpha) * 0.35f),
-                OrchIceTint.copy(alpha = bottomAlpha)
+                OrchGlassHighlight.copy(alpha = topAlpha),
+                OrchGlassHighlight.copy(alpha = (topAlpha + bottomAlpha) * 0.35f),
+                OrchGlassHighlight.copy(alpha = bottomAlpha)
             )
         )
     )
@@ -125,7 +125,7 @@ fun Modifier.obsidianGlass(
         val base = if (clear) GlassStyle.clear else GlassStyle.regular
         base.then {
             backgroundColor(OrchSurface.copy(alpha = 0.50f))
-            tint(OrchIceTint.copy(alpha = tintAlpha))
+            tint(OrchGlassHighlight.copy(alpha = tintAlpha))
             shape(shape)
         }
     }
@@ -266,7 +266,7 @@ fun Modifier.obsidianAmbientBackdrop(intensity: Float = 1f): Modifier = this.dra
     drawCircle(
         brush = Brush.radialGradient(
             colors = listOf(
-                OrchIceTint.copy(alpha = 0.03f * intensity),
+                OrchGlassHighlight.copy(alpha = 0.03f * intensity),
                 Color.Transparent
             ),
             center = Offset(size.width * 0.08f, size.height * 0.52f),
@@ -319,6 +319,6 @@ fun OrchShimmerBlock(
     Box(
         modifier = modifier
             .clip(shape)
-            .background(OrchIceTint.copy(alpha = alpha))
+            .background(OrchGlassHighlight.copy(alpha = alpha))
     )
 }

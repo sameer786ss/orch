@@ -57,7 +57,7 @@ import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
-import com.orch.app.ui.theme.OrchIceTint
+import com.orch.app.ui.theme.OrchGlassHighlight
 import com.orch.app.ui.theme.OrchMonoBody
 import com.orch.app.ui.theme.OrchObsidianDeep
 import com.orch.app.ui.theme.OrchPulsingDot
@@ -297,7 +297,7 @@ fun TerminalPanelContent(
 
         HorizontalDivider(
             thickness = 0.75.dp,
-            color = OrchIceTint.copy(alpha = 0.08f)
+            color = OrchGlassHighlight.copy(alpha = 0.08f)
         )
 
         FlowRow(

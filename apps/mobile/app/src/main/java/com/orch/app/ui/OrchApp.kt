@@ -3,6 +3,8 @@ package com.orch.app.ui
 import android.app.Application
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.BackEventCompat
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -34,6 +36,7 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -42,7 +45,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.orch.app.data.ArtifactState
@@ -63,11 +68,12 @@ import com.orch.app.ui.sheets.TerminalSheet
 import com.orch.app.ui.theme.LocalOrchAdaptiveInfo
 import com.orch.app.ui.theme.OrchBackground
 import com.orch.app.ui.theme.OrchDimens
-import com.orch.app.ui.theme.OrchIceTint
+import com.orch.app.ui.theme.OrchGlassHighlight
 import com.orch.app.ui.theme.OrchMotion
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import io.sentry.Sentry
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -251,32 +257,14 @@ fun OrchApp(
                     onSearchFiles = vm::searchWorkspaceFiles
                 )
 
-                AnimatedVisibility(
+                ConnectorsOverlay(
                     visible = screen == AppScreen.Connectors,
-                    enter = fadeIn(tween(220)) + slideInHorizontally(
-                        animationSpec = OrchMotion.GentleOffset,
-                        initialOffsetX = { full -> full / 5 }
-                    ),
-                    exit = fadeOut(tween(180)) + slideOutHorizontally(
-                        animationSpec = OrchMotion.GentleOffset,
-                        targetOffsetX = { full -> full / 5 }
-                    ),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(OrchBackground)
-                    ) {
-                        ConnectorsScreen(
-                            connectors = connectors,
-                            onBack = { screen = AppScreen.Chat },
-                            onRefresh = vm::loadConnectors,
-                            onConnect = { id -> vm.connectConnector(id, launchOAuth) },
-                            onDisconnect = vm::disconnectConnector
-                        )
-                    }
-                }
+                    connectors = connectors,
+                    onBack = { screen = AppScreen.Chat },
+                    onRefresh = vm::loadConnectors,
+                    onConnect = { id -> vm.connectConnector(id, launchOAuth) },
+                    onDisconnect = vm::disconnectConnector
+                )
             }
 
             if (hasDockedInspector) {
@@ -343,7 +331,7 @@ fun OrchApp(
                         Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                             drawerContent()
                         }
-                        VerticalDivider(color = OrchIceTint.copy(alpha = 0.09f))
+                        VerticalDivider(color = OrchGlassHighlight.copy(alpha = 0.09f))
                     }
                 }
             }
@@ -374,7 +362,7 @@ fun OrchApp(
                         Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                             drawerContent()
                         }
-                        VerticalDivider(color = OrchIceTint.copy(alpha = 0.16f))
+                        VerticalDivider(color = OrchGlassHighlight.copy(alpha = 0.16f))
                     }
                 }
             }
@@ -526,4 +514,76 @@ private fun AccountSheetHost(
         onSignOut = onSignOut,
         onDismiss = onDismiss
     )
+}
+
+@Composable
+private fun ConnectorsOverlay(
+    visible: Boolean,
+    connectors: ConnectorsUi,
+    onBack: () -> Unit,
+    onRefresh: () -> Unit,
+    onConnect: (String) -> Unit,
+    onDisconnect: (id: String, accountId: String) -> Unit
+) {
+    var backProgress by remember { mutableFloatStateOf(0f) }
+    var swipeFromLeft by remember { mutableStateOf(true) }
+
+    LaunchedEffect(visible) {
+        if (visible) backProgress = 0f
+    }
+
+    PredictiveBackHandler(enabled = visible) { backEvents ->
+        try {
+            backEvents.collect { event ->
+                backProgress = event.progress
+                swipeFromLeft = event.swipeEdge == BackEventCompat.EDGE_LEFT
+            }
+            onBack()
+        } catch (_: CancellationException) {
+            backProgress = 0f
+        }
+    }
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(220)) + slideInHorizontally(
+            animationSpec = OrchMotion.GentleOffset,
+            initialOffsetX = { full -> full / 5 }
+        ),
+        exit = fadeOut(tween(180)) + slideOutHorizontally(
+            animationSpec = OrchMotion.GentleOffset,
+            targetOffsetX = { full -> full / 5 }
+        ),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        val cornerRadius = (backProgress * 28f).dp
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val scale = 1f - (backProgress * 0.08f)
+                    scaleX = scale
+                    scaleY = scale
+                    val dir = if (swipeFromLeft) 1f else -1f
+                    translationX = dir * backProgress * size.width * 0.14f
+                    alpha = 1f - (backProgress * 0.20f)
+                }
+                .then(
+                    if (backProgress > 0.001f) {
+                        Modifier.clip(RoundedCornerShape(cornerRadius))
+                    } else {
+                        Modifier
+                    }
+                )
+                .background(OrchBackground)
+        ) {
+            ConnectorsScreen(
+                connectors = connectors,
+                onBack = onBack,
+                onRefresh = onRefresh,
+                onConnect = onConnect,
+                onDisconnect = onDisconnect
+            )
+        }
+    }
 }

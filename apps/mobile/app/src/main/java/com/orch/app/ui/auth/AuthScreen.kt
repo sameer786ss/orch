@@ -78,7 +78,7 @@ import com.orch.app.ui.theme.OrchAccent
 import com.orch.app.ui.theme.OrchAccentGlow
 import com.orch.app.ui.theme.OrchBackground
 import com.orch.app.ui.theme.OrchDimens
-import com.orch.app.ui.theme.OrchIceTint
+import com.orch.app.ui.theme.OrchGlassHighlight
 import com.orch.app.ui.theme.OrchMotion
 import com.orch.app.ui.theme.OrchObsidianGlow
 import com.orch.app.ui.theme.obsidianGlass
@@ -198,7 +198,7 @@ fun AuthScreen(
                     val proximity = (1f - (dist / (size.maxDimension * 0.55f))).coerceIn(0f, 1f)
                     if (proximity > 0.05f) {
                         drawCircle(
-                            color = OrchIceTint.copy(alpha = 0.06f * proximity),
+                            color = OrchGlassHighlight.copy(alpha = 0.06f * proximity),
                             radius = dotRadius,
                             center = Offset(x, y)
                         )
@@ -453,7 +453,7 @@ private fun FeatureGlassPill(
         Codicon(
             glyph = icon,
             contentDescription = null,
-            tint = OrchIceTint.copy(alpha = 0.85f),
+            tint = OrchGlassHighlight.copy(alpha = 0.85f),
             size = 13.dp
         )
         Text(

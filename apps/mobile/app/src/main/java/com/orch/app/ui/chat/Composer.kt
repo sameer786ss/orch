@@ -83,7 +83,7 @@ import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.icons.FileIcon
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
-import com.orch.app.ui.theme.OrchIceTint
+import com.orch.app.ui.theme.OrchGlassHighlight
 import com.orch.app.ui.theme.OrchMonoLabel
 import com.orch.app.ui.theme.OrchMotion
 import com.orch.app.ui.theme.OrchPulsingDot
@@ -226,7 +226,7 @@ fun Composer(
             ) {
                 mentionSuggestions.forEachIndexed { index, entry ->
                     if (index > 0) {
-                        HorizontalDivider(color = OrchIceTint.copy(alpha = 0.08f))
+                        HorizontalDivider(color = OrchGlassHighlight.copy(alpha = 0.08f))
                     }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -378,9 +378,9 @@ fun Composer(
                         color = if (contextRatio > 0.85f) {
                             MaterialTheme.colorScheme.error
                         } else {
-                            OrchIceTint.copy(alpha = 0.72f)
+                            OrchGlassHighlight.copy(alpha = 0.72f)
                         },
-                        trackColor = OrchIceTint.copy(alpha = 0.14f)
+                        trackColor = OrchGlassHighlight.copy(alpha = 0.14f)
                     )
                 }
                 val showMic = canSend && (micActive || !hasContent)

@@ -66,6 +66,8 @@ import com.orch.app.ui.components.highlightCodeBlock
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.InterFontFamily
+import com.orch.app.ui.theme.OrchGlass
+import com.orch.app.ui.theme.OrchGlassHighlight
 import com.orch.app.ui.theme.OrchMonoBody
 import com.orch.app.ui.theme.OrchMonoLabel
 import kotlinx.coroutines.delay
@@ -288,8 +290,8 @@ private fun ChatCodeBlockCard(
             .fillMaxWidth()
             .padding(vertical = verticalPadding)
             .clip(MaterialTheme.shapes.medium)
-            .border(1.dp, MaterialTheme.colorScheme.outline, MaterialTheme.shapes.medium)
-            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f))
+            .border(OrchGlass.cardBorder(), MaterialTheme.shapes.medium)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -297,7 +299,7 @@ private fun ChatCodeBlockCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 34.dp)
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.86f))
                 .padding(start = 12.dp, end = 4.dp)
         ) {
             Text(
@@ -328,7 +330,7 @@ private fun ChatCodeBlockCard(
                 )
             }
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        HorizontalDivider(color = OrchGlassHighlight.copy(alpha = 0.08f))
         Text(
             text = highlighted,
             style = style,
@@ -446,8 +448,8 @@ private fun ChatMarkdownTable(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(MaterialTheme.shapes.medium)
-                .border(1.dp, dividerColor, MaterialTheme.shapes.medium)
-                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f))
+                .border(OrchGlass.cardBorder(), MaterialTheme.shapes.medium)
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 if (parsed.headerCells.isNotEmpty()) {

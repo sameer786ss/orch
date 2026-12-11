@@ -17,21 +17,12 @@ val OrchTextPrimary = Color(0xFFF5F4F2)
 val OrchTextSecondary = Color(0xFFA39E9A)
 val OrchTextTertiary = Color(0xFF6E6A67)
 
-// Brand logo accent (#FC461A flame vermilion) & neutral crystal specular highlights
+// Brand logo accent (#FC461A flame vermilion) & neutral crystal specular highlight
 val OrchAccent = Color(0xFFFC461A)
 val OrchOnAccent = Color(0xFFFFFFFF)
 val OrchAccentGlow = Color(0xFFFF6D42)
-val OrchIceTint = Color(0xFFF7F5F2)
-val OrchIceSubtle = Color(0xFFD96443)
+val OrchGlassHighlight = Color(0xFFF7F5F2)
 val OrchRunningPulse = Color(0xFFFC461A)
-
-// Obsidian glass tints & crystal specular hairline tokens
-val OrchGlassFill = Color(0xB8141313)
-val OrchGlassFillStrong = Color(0xD9141313)
-val OrchGlassRimTop = Color(0x2EF7F5F2)
-val OrchGlassRimMid = Color(0x12F7F5F2)
-val OrchGlassRimBottom = Color(0x0AF7F5F2)
-val OrchGlassSheen = Color(0x16F7F5F2)
 
 // Semantic status tokens (distinct from brand flame orange)
 val OrchSuccess = Color(0xFF4ADE80)

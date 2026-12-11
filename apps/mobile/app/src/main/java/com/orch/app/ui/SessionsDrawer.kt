@@ -68,7 +68,7 @@ import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
-import com.orch.app.ui.theme.OrchIceTint
+import com.orch.app.ui.theme.OrchGlassHighlight
 import com.orch.app.ui.theme.OrchMotion
 import com.orch.app.ui.theme.OrchObsidianDeep
 import com.orch.app.ui.theme.OrchPulsingDot
@@ -250,7 +250,7 @@ fun SessionsDrawer(
                 onClick = onConnectors,
                 shape = RoundedCornerShape(14.dp),
                 color = if (onConnectorsScreen) {
-                    OrchIceTint.copy(alpha = 0.12f)
+                    OrchGlassHighlight.copy(alpha = 0.12f)
                 } else {
                     MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.78f)
                 },
@@ -275,7 +275,7 @@ fun SessionsDrawer(
                         tint = if (onConnectorsScreen) {
                             MaterialTheme.colorScheme.primary
                         } else {
-                            OrchIceTint.copy(alpha = 0.80f)
+                            OrchGlassHighlight.copy(alpha = 0.80f)
                         },
                         size = 18.dp
                     )
@@ -314,7 +314,7 @@ fun SessionsDrawer(
 
         HorizontalDivider(
             thickness = 0.75.dp,
-            color = OrchIceTint.copy(alpha = 0.08f)
+            color = OrchGlassHighlight.copy(alpha = 0.08f)
         )
 
         val generalExpanded = isSearching || GENERAL_SECTION_KEY !in collapsedKeys
@@ -522,7 +522,7 @@ fun SessionsDrawer(
 
         HorizontalDivider(
             thickness = 0.75.dp,
-            color = OrchIceTint.copy(alpha = 0.08f)
+            color = OrchGlassHighlight.copy(alpha = 0.08f)
         )
 
         Box(
@@ -728,7 +728,7 @@ private fun GeneralHeader(
             .fillMaxWidth()
             .padding(top = 4.dp, bottom = 2.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) OrchIceTint.copy(alpha = 0.08f) else Color.Transparent)
+            .background(if (selected) OrchGlassHighlight.copy(alpha = 0.08f) else Color.Transparent)
             .then(
                 if (selected) {
                     Modifier.border(OrchGlass.cardBorder(highlighted = true), RoundedCornerShape(12.dp))
@@ -750,7 +750,7 @@ private fun GeneralHeader(
         Codicon(
             glyph = Codicons.Folder,
             contentDescription = null,
-            tint = if (selected) OrchIceTint else MaterialTheme.colorScheme.onSurfaceVariant,
+            tint = if (selected) OrchGlassHighlight else MaterialTheme.colorScheme.onSurfaceVariant,
             size = 15.dp
         )
         Column(
@@ -809,7 +809,7 @@ private fun ProjectHeader(
             .fillMaxWidth()
             .padding(top = 8.dp, bottom = 2.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) OrchIceTint.copy(alpha = 0.08f) else Color.Transparent)
+            .background(if (selected) OrchGlassHighlight.copy(alpha = 0.08f) else Color.Transparent)
             .then(
                 if (selected) {
                     Modifier.border(OrchGlass.cardBorder(highlighted = true), RoundedCornerShape(12.dp))
@@ -838,7 +838,7 @@ private fun ProjectHeader(
         Codicon(
             glyph = Codicons.Folder,
             contentDescription = null,
-            tint = if (selected) OrchIceTint else MaterialTheme.colorScheme.onSurfaceVariant,
+            tint = if (selected) OrchGlassHighlight else MaterialTheme.colorScheme.onSurfaceVariant,
             size = 15.dp
         )
         Column(
@@ -908,7 +908,7 @@ private fun SessionItem(
             .clip(shape)
             .background(
                 if (selected) {
-                    OrchIceTint.copy(alpha = 0.11f)
+                    OrchGlassHighlight.copy(alpha = 0.11f)
                 } else {
                     Color.Transparent
                 }

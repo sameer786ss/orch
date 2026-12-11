@@ -56,7 +56,7 @@ import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.icons.FileIcon
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
-import com.orch.app.ui.theme.OrchIceTint
+import com.orch.app.ui.theme.OrchGlassHighlight
 import com.orch.app.ui.theme.OrchMonoLabel
 import com.orch.app.ui.theme.OrchObsidianDeep
 import kotlinx.coroutines.delay
@@ -316,7 +316,7 @@ fun ModelSheet(
                                 .heightIn(min = 58.dp)
                                 .clip(rowShape)
                                 .background(
-                                    if (selected) OrchIceTint.copy(alpha = 0.11f)
+                                    if (selected) OrchGlassHighlight.copy(alpha = 0.11f)
                                     else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.56f)
                                 )
                                 .border(
@@ -388,7 +388,7 @@ fun ModelSheet(
             if (selectedModel != null && selectedModel.thinkingEfforts.isNotEmpty()) {
                 HorizontalDivider(
                     thickness = 0.75.dp,
-                    color = OrchIceTint.copy(alpha = 0.08f),
+                    color = OrchGlassHighlight.copy(alpha = 0.08f),
                     modifier = Modifier.padding(vertical = 14.dp)
                 )
                 Column(
@@ -494,7 +494,7 @@ fun AccountSheet(
                         }
                         LinearProgressIndicator(
                             progress = { ratio },
-                            color = if (ratio > 0.9f) MaterialTheme.colorScheme.error else OrchIceTint,
+                            color = if (ratio > 0.9f) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                             trackColor = OrchObsidianDeep,
                             modifier = Modifier
                                 .fillMaxWidth()

@@ -205,8 +205,8 @@ private fun AttachmentChip(
     val imageTileModifier = Modifier
         .size(72.dp)
         .clip(MaterialTheme.shapes.medium)
-        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-        .border(1.dp, MaterialTheme.colorScheme.outline, MaterialTheme.shapes.medium)
+        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.84f))
+        .border(OrchGlass.cardBorder(), MaterialTheme.shapes.medium)
         .then(openModifier)
 
     when {
@@ -233,7 +233,8 @@ private fun AttachmentChip(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
                 .clip(MaterialTheme.shapes.small)
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.84f))
+                .border(OrchGlass.cardBorder(), MaterialTheme.shapes.small)
                 .then(openModifier)
                 .padding(horizontal = 10.dp, vertical = 6.dp)
         ) {

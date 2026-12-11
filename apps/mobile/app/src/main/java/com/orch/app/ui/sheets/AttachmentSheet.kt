@@ -36,7 +36,7 @@ import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
-import com.orch.app.ui.theme.OrchIceTint
+import com.orch.app.ui.theme.OrchGlassHighlight
 import com.orch.app.ui.theme.OrchPulsingDot
 import com.orch.app.ui.theme.OrchSuccess
 
@@ -83,7 +83,7 @@ fun AttachmentSheet(
 
             HorizontalDivider(
                 thickness = 0.75.dp,
-                color = OrchIceTint.copy(alpha = 0.08f)
+                color = OrchGlassHighlight.copy(alpha = 0.08f)
             )
 
             Column(verticalArrangement = Arrangement.spacedBy(OrchDimens.ItemGap)) {
@@ -136,7 +136,7 @@ fun AttachmentSheet(
                                         Codicon(
                                             glyph = Codicons.Extensions,
                                             contentDescription = null,
-                                            tint = OrchIceTint.copy(alpha = 0.78f),
+                                            tint = OrchGlassHighlight.copy(alpha = 0.78f),
                                             size = 18.dp
                                         )
                                     }
@@ -208,7 +208,7 @@ private fun AttachmentSourceTile(
                     glyph = icon,
                     contentDescription = null,
                     size = 18.dp,
-                    tint = OrchIceTint
+                    tint = OrchGlassHighlight
                 )
             }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
