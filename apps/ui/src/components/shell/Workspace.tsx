@@ -64,7 +64,7 @@ export function Workspace() {
           <ChatHeader />
           <div className="stage">
             <div className="view" hidden={view !== "chat"}>
-              <ChatView />
+              <ChatView visible={view === "chat"} />
             </div>
             {view === "integrations" && (
               <div className="view">

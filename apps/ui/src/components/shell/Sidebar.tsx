@@ -27,12 +27,36 @@ const showChat = () => {
   }
 };
 
-function useMinuteTick() {
+function useMinuteTick(active: boolean) {
   const [, setTick] = useState(0);
   useEffect(() => {
-    const id = setInterval(() => setTick((t) => t + 1), 30_000);
-    return () => clearInterval(id);
-  }, []);
+    if (!active) return;
+    let id: number | null = null;
+    const stop = () => {
+      if (id !== null) {
+        window.clearInterval(id);
+        id = null;
+      }
+    };
+    const start = () => {
+      if (document.hidden || id !== null) return;
+      id = window.setInterval(() => setTick((t) => t + 1), 30_000);
+    };
+    const onVisibility = () => {
+      if (document.hidden) {
+        stop();
+      } else {
+        setTick((t) => t + 1);
+        start();
+      }
+    };
+    start();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      stop();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [active]);
 }
 
 const SessionRow = memo(function SessionRow({
@@ -159,9 +183,10 @@ function ConversationsAndProjects() {
   const [pendingProject, setPendingProject] = useState<WorkspaceRef | null>(null);
   const [deleting, setDeleting] = useState(false);
 
+  const sidebarOpen = useShell((s) => s.sidebarOpen);
   const locked = busy;
   const isGeneral = current === null;
-  useMinuteTick();
+  useMinuteTick(sidebarOpen);
 
   const confirmDeleteSession = async () => {
     if (!pendingSession) return;

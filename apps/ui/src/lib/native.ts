@@ -605,6 +605,22 @@ export const native = {
     return listen("workspace-files-changed", () => cb());
   },
 
+  async onNavigate(cb: (p: { view: "chat" | "integrations"; sessionId?: string | null }) => void): Promise<() => void> {
+    if (IS_WEB) {
+      const onPopState = () => {
+        const path = window.location.pathname.replace(/\/+$/, "").toLowerCase();
+        const sessionId = new URLSearchParams(window.location.search).get("session")?.trim() || null;
+        cb({ view: path === "/integrations" ? "integrations" : "chat", sessionId });
+      };
+      window.addEventListener("popstate", onPopState);
+      return () => window.removeEventListener("popstate", onPopState);
+    }
+    return listen<{ view?: string; sessionId?: string | null }>("orch-navigate", (ev) => {
+      const view = ev.payload?.view === "integrations" ? "integrations" : "chat";
+      cb({ view, sessionId: ev.payload?.sessionId ?? null });
+    });
+  },
+
   async getAuthUser(): Promise<UserDisplay | null> {
     if (IS_WEB) {
       if (!authReadyPromise) authReadyPromise = hydrateWebAuth();

@@ -104,6 +104,29 @@ async fn handle_deep_link_url(app: &tauri::AppHandle, raw_url: &str) {
         handle_oauth_callback(app, rest).await;
     } else if is_sign_in_callback_url(raw_url) {
         handle_sign_in_callback(app, raw_url).await;
+    } else if let Ok(url) = reqwest::Url::parse(raw_url) {
+        if url.scheme().eq_ignore_ascii_case("orch") {
+            let target = url.host_str().unwrap_or("").to_ascii_lowercase();
+            let session = url
+                .query_pairs()
+                .find(|(k, _)| k == "session")
+                .map(|(_, v)| v.into_owned())
+                .filter(|v| !v.is_empty());
+            if matches!(target.as_str(), "chat" | "integrations" | "open") {
+                let view = if target == "integrations" {
+                    "integrations"
+                } else {
+                    "chat"
+                };
+                let _ = app.emit(
+                    "orch-navigate",
+                    serde_json::json!({
+                        "view": view,
+                        "sessionId": session,
+                    }),
+                );
+            }
+        }
     }
     focus_main_window(app);
 }

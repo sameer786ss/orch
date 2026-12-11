@@ -12,8 +12,9 @@
         "decorations": false,
         "shadow": true,
         "visible": false,
-        "backgroundColor": "#0a0a0a",
-        "theme": "Dark"
+        "backgroundColor": "#0a0909",
+        "theme": "Dark",
+        "additionalBrowserArgs": "--enable-features=NetworkServiceInProcess,CanvasOopRasterization,RawDraw --disable-features=msWebOOUI,msPdfOOUI,RendererCodeIntegrity --enable-gpu-rasterization --enable-zero-copy"
       }
     ]
   }

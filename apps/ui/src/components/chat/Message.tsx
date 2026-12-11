@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { motion } from "motion/react";
+import * as m from "motion/react-m";
 import { Collapsible as CollapsiblePrimitive } from "radix-ui";
 import type { ChatMessageView, MessageItemView, ToolIcon } from "@orch/api-client";
 import { formatDurationSeconds, useLiveDurationMs } from "../../lib/diffs";
@@ -298,7 +298,7 @@ function CopyAction({
 function UserMessage({ message }: { message: ChatMessageView }) {
   const text = message.text?.trim() ?? "";
   return (
-    <motion.div
+    <m.div
       className="msg-user"
       initial={{ opacity: 0, y: 5 }}
       animate={{ opacity: 1, y: 0 }}
@@ -320,7 +320,7 @@ function UserMessage({ message }: { message: ChatMessageView }) {
       )}
       {text && <div className="msg-bubble selectable">{renderTextWithMentions(text)}</div>}
       <CopyAction text={text || undefined} ts={message.ts} label="Copy prompt" />
-    </motion.div>
+    </m.div>
   );
 }
 
@@ -339,8 +339,9 @@ function AssistantMessage({ message }: { message: ChatMessageView }) {
   const pending = !message.notice && streaming && !runActive && segments.length === 0;
 
   return (
-    <motion.div
+    <m.div
       className="msg-bot"
+      data-streaming={streaming || undefined}
       initial={{ opacity: 0, y: 5 }}
       animate={{ opacity: 1, y: 0 }}
       transition={MOTION_FAST}
@@ -367,7 +368,7 @@ function AssistantMessage({ message }: { message: ChatMessageView }) {
         </div>
       )}
       {!streaming && <CopyAction text={fullText || undefined} ts={message.ts} />}
-    </motion.div>
+    </m.div>
   );
 }
 

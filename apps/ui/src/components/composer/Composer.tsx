@@ -1,5 +1,6 @@
-import { useCallback, useRef, useState } from "react";
-import { AnimatePresence, motion } from "motion/react";
+import { useCallback, useRef, useState, type WheelEvent } from "react";
+import { AnimatePresence } from "motion/react";
+import * as m from "motion/react-m";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Placeholder from "@tiptap/extension-placeholder";
@@ -61,7 +62,7 @@ export function Composer({ home }: { home: boolean }) {
   const sessions = useChatStore((s) => s.sessions);
   const selectSession = useChatStore((s) => s.selectSession);
   const currentProject = useWorkspaceStore((s) => s.current);
-  const connectedCount = useConnectorsStore((s) => s.connectors.filter((c) => c.connected).length);
+  const connectedCount = useConnectorsStore((s) => s.connectors.reduce((n, c) => n + (c.connected ? 1 : 0), 0));
   const setFinderOpen = useFileFinder((s) => s.setOpen);
   const openTerminal = useArtifactsStore((s) => s.openTerminal);
   const imagesSupported = selectedModel?.supportsImages ?? false;
@@ -205,14 +206,14 @@ export function Composer({ home }: { home: boolean }) {
 
       <AnimatePresence initial={false}>
         {attachments.length > 0 && (
-          <motion.div
+          <m.div
             key="attachments"
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: "auto" }}
-            exit={{ opacity: 0, height: 0 }}
+            initial={{ opacity: 0, y: -4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
             transition={MOTION_FAST}
             className="composer-files"
-            onWheel={(e) => {
+            onWheel={(e: WheelEvent<HTMLDivElement>) => {
               if (e.deltaX === 0) e.currentTarget.scrollLeft += e.deltaY;
             }}
           >
@@ -227,13 +228,13 @@ export function Composer({ home }: { home: boolean }) {
                 onRemove={() => removeAttachment(a.path)}
               />
             ))}
-          </motion.div>
+          </m.div>
         )}
       </AnimatePresence>
 
       <AnimatePresence initial={false}>
         {notice && (
-          <motion.div
+          <m.div
             key="notice"
             initial={{ opacity: 0, y: -4 }}
             animate={{ opacity: 1, y: 0 }}
@@ -243,7 +244,7 @@ export function Composer({ home }: { home: boolean }) {
             role="status"
           >
             {notice}
-          </motion.div>
+          </m.div>
         )}
       </AnimatePresence>
 
@@ -330,13 +331,13 @@ export function Composer({ home }: { home: boolean }) {
   }
 
   return (
-    <motion.div
+    <m.div
       className="dock-inner home-stage"
       variants={HOME_STAGGER}
       initial="hidden"
       animate="show"
     >
-      <motion.div className="home-hero" variants={HOME_ITEM}>
+      <m.div className="home-hero" variants={HOME_ITEM}>
         <img src="/icon.png" alt="Orch" className="home-logo" />
         <h1 className="home-title">
           {currentProject ? `Build in ${currentProject.name}` : "What would you like to build?"}
@@ -345,18 +346,17 @@ export function Composer({ home }: { home: boolean }) {
           <ProjectMenu />
           <span className="home-meta">{workspaceMeta}</span>
         </div>
-      </motion.div>
+      </m.div>
 
-      <motion.div variants={HOME_ITEM}>{composerEl}</motion.div>
+      <m.div variants={HOME_ITEM}>{composerEl}</m.div>
 
-      <motion.div className="home-lower" variants={HOME_ITEM}>
+      <m.div className="home-lower" variants={HOME_ITEM}>
         <div className="home-prompts" role="group" aria-label="Suggested prompts">
           {STARTERS.map((starter) => (
-            <motion.button
+            <button
               key={starter.title}
               type="button"
               className="prompt-row"
-              whileTap={{ scale: 0.99 }}
               onClick={() => prefillPrompt(starter.prompt)}
             >
               <span className="prompt-icon">
@@ -370,7 +370,7 @@ export function Composer({ home }: { home: boolean }) {
               </span>
               <span className="prompt-title truncate">{starter.title}</span>
               <Codicon name="chevron-right" className="prompt-arrow" />
-            </motion.button>
+            </button>
           ))}
         </div>
 
@@ -400,7 +400,7 @@ export function Composer({ home }: { home: boolean }) {
             </button>
           )}
         </div>
-      </motion.div>
-    </motion.div>
+      </m.div>
+    </m.div>
   );
 }

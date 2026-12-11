@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence } from "motion/react";
+import * as m from "motion/react-m";
 import { AlertDialog as AlertDialogPrimitive, Dialog as DialogPrimitive } from "radix-ui";
 import { MOTION_DIALOG, MOTION_FAST } from "../../lib/motion";
 import { Button, IconButton } from "./Button";
@@ -35,7 +36,7 @@ export function Dialog({
         {open && (
           <DialogPrimitive.Portal forceMount>
             <DialogPrimitive.Overlay asChild forceMount>
-              <motion.div
+              <m.div
                 className="scrim"
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
@@ -49,7 +50,7 @@ export function Dialog({
               aria-describedby={undefined}
               onOpenAutoFocus={onOpenAutoFocus}
             >
-              <motion.div
+              <m.div
                 className={className ? `dialog ${className}` : "dialog"}
                 initial={{ opacity: 0, scale: 0.97, y: 8 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -76,7 +77,7 @@ export function Dialog({
                   </DialogPrimitive.Close>
                 </div>
                 {children}
-              </motion.div>
+              </m.div>
             </DialogPrimitive.Content>
           </DialogPrimitive.Portal>
         )}
@@ -114,7 +115,7 @@ export function ConfirmDialog({
         {open && (
           <AlertDialogPrimitive.Portal forceMount>
             <AlertDialogPrimitive.Overlay asChild forceMount>
-              <motion.div
+              <m.div
                 className="scrim"
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
@@ -127,7 +128,7 @@ export function ConfirmDialog({
               forceMount
               onEscapeKeyDown={pending ? (e) => e.preventDefault() : undefined}
             >
-              <motion.div
+              <m.div
                 className="dialog"
                 data-size="sm"
                 initial={{ opacity: 0, scale: 0.97, y: 8 }}
@@ -177,7 +178,7 @@ export function ConfirmDialog({
                     </Button>
                   </AlertDialogPrimitive.Action>
                 </div>
-              </motion.div>
+              </m.div>
             </AlertDialogPrimitive.Content>
           </AlertDialogPrimitive.Portal>
         )}

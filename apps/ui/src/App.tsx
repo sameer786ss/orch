@@ -1,5 +1,5 @@
 import { useEffect, type ReactNode } from "react";
-import { MotionConfig } from "motion/react";
+import { domAnimation, LazyMotion, MotionConfig } from "motion/react";
 import { ErrorBoundary, type FallbackProps } from "react-error-boundary";
 import { useAuthStore } from "./lib/auth";
 import { IS_WEB } from "./lib/env";
@@ -117,9 +117,11 @@ export default function App() {
       }}
     >
       <MotionConfig reducedMotion="user">
-        <TooltipProvider delayDuration={400} skipDelayDuration={150} disableHoverableContent>
-          <Root />
-        </TooltipProvider>
+        <LazyMotion features={domAnimation} strict>
+          <TooltipProvider delayDuration={400} skipDelayDuration={150} disableHoverableContent>
+            <Root />
+          </TooltipProvider>
+        </LazyMotion>
       </MotionConfig>
     </ErrorBoundary>
   );

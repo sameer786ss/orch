@@ -5,7 +5,7 @@ import { Codicon } from "../ui/Codicon";
 import { Composer } from "../composer/Composer";
 import { MessageList } from "./MessageList";
 
-export function ChatView() {
+export function ChatView({ visible = true }: { visible?: boolean }) {
   const hasMessages = useChatStore((s) => s.messages.length > 0 || s.optimisticUser !== null || s.activeTurn !== null);
   const sessionId = useChatStore((s) => s.currentSessionId);
   const error = useChatStore((s) => s.error);
@@ -13,7 +13,7 @@ export function ChatView() {
 
   return (
     <div className="chat" data-home={!hasMessages || undefined}>
-      {!hasMessages && <AuroraBackdrop />}
+      {!hasMessages && <AuroraBackdrop active={visible} />}
       {hasMessages ? <MessageList key={sessionId} /> : null}
       <div className="dock">
         {error && (

@@ -1,5 +1,5 @@
 import { useEffect, useRef, type MouseEvent, type RefObject } from "react";
-import { motion } from "motion/react";
+import * as m from "motion/react-m";
 import { Popover as PopoverPrimitive } from "radix-ui";
 import type { CloudFileEntry } from "@orch/api-client";
 import { MOTION_FAST } from "../../lib/motion";
@@ -68,7 +68,7 @@ export function Suggestions({
           onOpenAutoFocus={(e) => e.preventDefault()}
           onCloseAutoFocus={(e) => e.preventDefault()}
         >
-          <motion.div
+          <m.div
             ref={listRef}
             className="suggest"
             role="listbox"
@@ -100,7 +100,7 @@ export function Suggestions({
                 })
               )}
             </div>
-          </motion.div>
+          </m.div>
         </PopoverPrimitive.Content>
       </PopoverPrimitive.Portal>
     </PopoverPrimitive.Root>

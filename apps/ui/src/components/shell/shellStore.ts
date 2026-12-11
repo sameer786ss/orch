@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { create } from "zustand";
+import { IS_WEB } from "../../lib/env";
 
 export type AppView = "chat" | "integrations";
 export type ViewportClass = "compact" | "medium" | "expanded";
@@ -10,6 +11,25 @@ function computeViewportClass(): ViewportClass {
   if (w <= 640) return "compact";
   if (w <= 1024) return "medium";
   return "expanded";
+}
+
+function initialWebView(): AppView {
+  if (!IS_WEB || typeof window === "undefined") return "chat";
+  const path = window.location.pathname.replace(/\/+$/, "").toLowerCase();
+  return path === "/integrations" ? "integrations" : "chat";
+}
+
+function syncWebViewPath(view: AppView) {
+  if (!IS_WEB || typeof window === "undefined") return;
+  const currentPath = window.location.pathname.replace(/\/+$/, "").toLowerCase();
+  if (currentPath === "/auth-callback") return;
+  const targetPath = view === "integrations" ? "/integrations" : "/";
+  if (window.location.pathname !== targetPath) {
+    try {
+      window.history.replaceState(null, "", targetPath);
+    } catch {
+    }
+  }
 }
 
 interface ShellStore {
@@ -28,11 +48,14 @@ export const useShell = create<ShellStore>((set) => ({
   // On desktop and medium viewports (>640px), sidebar pushes the workspace and starts open.
   // Only on compact mobile phones (<=640px) does it start closed as a slide-over drawer.
   sidebarOpen: initialViewport !== "compact",
-  view: "chat",
+  view: initialWebView(),
   viewportClass: initialViewport,
   toggleSidebar: () => set((s) => ({ sidebarOpen: !s.sidebarOpen })),
   setSidebarOpen: (sidebarOpen) => set({ sidebarOpen }),
-  setView: (view) => set({ view }),
+  setView: (view) => {
+    syncWebViewPath(view);
+    set({ view });
+  },
   setViewportClass: (viewportClass) =>
     set((prev) => {
       if (prev.viewportClass === viewportClass) return prev;

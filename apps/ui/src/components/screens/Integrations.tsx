@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { motion } from "motion/react";
+import * as m from "motion/react-m";
 import { Tabs as TabsPrimitive } from "radix-ui";
 import { useConnectorsStore, type ConnectorDto } from "../../lib/connectors";
 import { MOTION_FAST } from "../../lib/motion";
@@ -328,7 +328,7 @@ export function Integrations() {
             </div>
           )}
 
-          <motion.div
+          <m.div
             key={`${filter}:${query.trim()}`}
             className="int-sections"
             initial={{ opacity: 0, y: 4 }}
@@ -400,7 +400,7 @@ export function Integrations() {
                 )}
               </div>
             )}
-          </motion.div>
+          </m.div>
 
           <footer className="int-note">
             Connected accounts authenticate via OAuth and become available across every workspace conversation.

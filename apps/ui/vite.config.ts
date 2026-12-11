@@ -40,6 +40,9 @@ export default defineConfig(({ mode }) => {
               return "vendor-react";
             }
             if (pkgName === "radix-ui" || pkgName.startsWith("@radix-ui")) return "vendor-radix";
+            if (pkgName === "motion" || pkgName === "framer-motion") return "vendor-motion";
+            if (pkgName === "@paper-design/shaders-react" || pkgName === "@paper-design/shaders") return "vendor-shaders";
+            if (pkgName.startsWith("@tauri-apps")) return "vendor-tauri";
             if (pkgName.startsWith("@tiptap")) return "vendor-tiptap";
             if (pkgName.startsWith("@xterm")) return "vendor-xterm";
             if (pkgName === "@react-symbols/icons") return "vendor-icons";

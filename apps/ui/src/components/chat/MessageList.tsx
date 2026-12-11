@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence } from "motion/react";
+import * as m from "motion/react-m";
 import { MOTION_FAST } from "../../lib/motion";
 import { useChatStore } from "../../lib/store";
 import { Button } from "../ui/Button";
@@ -136,7 +137,7 @@ export function MessageList() {
       </div>
       <AnimatePresence>
         {showJump && (
-          <motion.button
+          <m.button
             type="button"
             className="chat-jump"
             aria-label="Scroll to latest message"
@@ -145,10 +146,9 @@ export function MessageList() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 6, scale: 0.94 }}
             transition={MOTION_FAST}
-            whileTap={{ scale: 0.94 }}
           >
             <Codicon name="arrow-down" />
-          </motion.button>
+          </m.button>
         )}
       </AnimatePresence>
     </div>

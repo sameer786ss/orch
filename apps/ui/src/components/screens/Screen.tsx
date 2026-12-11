@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { motion } from "motion/react";
+import * as m from "motion/react-m";
 import { MOTION_SMOOTH } from "../../lib/motion";
 import { DotMatrixBackdrop } from "../common/Backdrops";
 
@@ -8,7 +8,7 @@ export function Screen({ title, subtitle, children }: { title: string; subtitle:
     <div className="screen">
       <DotMatrixBackdrop />
       <main className="screen-body">
-        <motion.div
+        <m.div
           className="screen-content"
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
@@ -18,7 +18,7 @@ export function Screen({ title, subtitle, children }: { title: string; subtitle:
           <h1>{title}</h1>
           <p>{subtitle}</p>
           <div className="screen-actions">{children}</div>
-        </motion.div>
+        </m.div>
       </main>
     </div>
   );

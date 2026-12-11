@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import type { UserEvent } from "@orch/api-client";
+import { useShell } from "../components/shell/shellStore";
 import { useArtifactsStore } from "./artifacts";
 import { useConnectorsStore } from "./connectors";
 import { IS_WEB } from "./env";
@@ -76,6 +77,26 @@ export function useCloudEvents() {
         if (active) unsubs.push(fn);
         else fn();
       });
+
+    void native
+      .onNavigate((payload) => {
+        if (!active) return;
+        useShell.getState().setView(payload.view);
+        if (payload.view === "chat" && payload.sessionId) {
+          void useChatStore.getState().selectSession(payload.sessionId);
+        }
+      })
+      .then((fn) => {
+        if (active) unsubs.push(fn);
+        else fn();
+      });
+
+    if (IS_WEB && typeof window !== "undefined") {
+      const initialSession = new URLSearchParams(window.location.search).get("session")?.trim();
+      if (initialSession) {
+        void useChatStore.getState().selectSession(initialSession);
+      }
+    }
 
     return () => {
       active = false;
