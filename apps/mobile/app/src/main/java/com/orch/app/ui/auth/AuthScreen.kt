@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -75,20 +74,17 @@ import com.orch.app.ui.components.OrchBanner
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchAccent
-import com.orch.app.ui.theme.OrchAccentGlow
 import com.orch.app.ui.theme.OrchBackground
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlassHighlight
 import com.orch.app.ui.theme.OrchMotion
 import com.orch.app.ui.theme.OrchObsidianGlow
+import com.orch.app.ui.theme.obsidianAmbientBackdrop
 import com.orch.app.ui.theme.obsidianGlass
 import dev.chrisbanes.haze.glass.hazeGlassContainer
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.delay
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 
 @Composable
 fun AuthScreen(
@@ -115,15 +111,6 @@ fun AuthScreen(
     }
 
     val ambient = rememberInfiniteTransition(label = "authAmbient")
-    val orbitPhase by ambient.animateFloat(
-        initialValue = 0f,
-        targetValue = (2.0 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 14_000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "orbitPhase"
-    )
     val haloBreath by ambient.animateFloat(
         initialValue = 0.88f,
         targetValue = 1.08f,
@@ -139,73 +126,36 @@ fun AuthScreen(
             .fillMaxSize()
             .background(OrchBackground)
     ) {
-        // Living obsidian + subtle brand-ember aurora field as real Haze glass source
-        Canvas(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .hazeSource(state = hazeState)
+                .obsidianAmbientBackdrop(intensity = 0.75f)
         ) {
-            drawRect(color = OrchBackground)
-
-            val w = size.width
-            val h = size.height
-            val primaryCenter = Offset(
-                x = w * (0.50f + 0.16f * cos(orbitPhase)),
-                y = h * (0.28f + 0.06f * sin(orbitPhase))
-            )
-            val primaryRadius = size.maxDimension * 0.62f * haloBreath
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        OrchAccent.copy(alpha = 0.14f),
-                        OrchObsidianGlow.copy(alpha = 0.44f),
-                        Color.Transparent
-                    ),
-                    center = primaryCenter,
-                    radius = primaryRadius
-                ),
-                radius = primaryRadius,
-                center = primaryCenter
-            )
-
-            val secondaryCenter = Offset(
-                x = w * (0.48f - 0.22f * sin(orbitPhase * 0.7f)),
-                y = h * (0.74f + 0.05f * cos(orbitPhase))
-            )
-            val secondaryRadius = size.maxDimension * 0.52f
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        OrchAccentGlow.copy(alpha = 0.09f),
-                        OrchObsidianGlow.copy(alpha = 0.28f),
-                        Color.Transparent
-                    ),
-                    center = secondaryCenter,
-                    radius = secondaryRadius
-                ),
-                radius = secondaryRadius,
-                center = secondaryCenter
-            )
-
-            // Subtle architectural specular dot matrix
-            val step = 36.dp.toPx()
-            val dotRadius = 1.dp.toPx()
-            var y = step * 0.5f
-            while (y < h) {
-                var x = step * 0.5f
-                while (x < w) {
-                    val dist = Offset(x - primaryCenter.x, y - primaryCenter.y).getDistance()
-                    val proximity = (1f - (dist / (size.maxDimension * 0.55f))).coerceIn(0f, 1f)
-                    if (proximity > 0.05f) {
-                        drawCircle(
-                            color = OrchGlassHighlight.copy(alpha = 0.06f * proximity),
-                            radius = dotRadius,
-                            center = Offset(x, y)
-                        )
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                val focalCenter = Offset(x = w * 0.50f, y = h * 0.34f)
+                val fadeRadius = size.maxDimension * 0.58f
+                val step = 36.dp.toPx()
+                val dotRadius = 1.dp.toPx()
+                var y = step * 0.5f
+                while (y < h) {
+                    var x = step * 0.5f
+                    while (x < w) {
+                        val dist = Offset(x - focalCenter.x, y - focalCenter.y).getDistance()
+                        val proximity = (1f - (dist / fadeRadius)).coerceIn(0f, 1f)
+                        if (proximity > 0.05f) {
+                            drawCircle(
+                                color = OrchGlassHighlight.copy(alpha = 0.06f * proximity),
+                                radius = dotRadius,
+                                center = Offset(x, y)
+                            )
+                        }
+                        x += step
                     }
-                    x += step
+                    y += step
                 }
-                y += step
             }
         }
 

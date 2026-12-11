@@ -197,7 +197,7 @@ fun ChatScreen(
             chat = chat,
             connectorIcons = connectorIcons,
             topContentPadding = topBarHeight + 8.dp,
-            bottomContentPadding = composerBottomClearance + 22.dp,
+            bottomContentPadding = composerBottomClearance + 44.dp,
             floatingBottomClearance = composerBottomClearance + 10.dp,
             snackbarVisible = snackbar.currentSnackbarData != null,
             loadBlob = loadBlob,
