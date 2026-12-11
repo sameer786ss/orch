@@ -13,16 +13,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -41,6 +38,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.orch.app.protocol.BudgetDto
+import com.orch.app.protocol.CloudProjectDto
+import com.orch.app.protocol.ModelInfo
 import com.orch.app.ui.FilesUi
 import com.orch.app.ui.components.OrchActionChip
 import com.orch.app.ui.components.OrchBottomSheet
@@ -48,9 +48,10 @@ import com.orch.app.ui.components.OrchCard
 import com.orch.app.ui.components.OrchCenteredSpinner
 import com.orch.app.ui.components.OrchEmptyMessage
 import com.orch.app.ui.components.OrchIconBadge
+import com.orch.app.ui.components.OrchPrimaryButton
+import com.orch.app.ui.components.OrchSearchBar
 import com.orch.app.ui.components.OrchSecondaryButton
 import com.orch.app.ui.components.OrchSheetHeader
-import com.orch.app.ui.components.OrchTextField
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.icons.FileIcon
@@ -60,8 +61,6 @@ import com.orch.app.ui.theme.OrchGlassHighlight
 import com.orch.app.ui.theme.OrchMonoLabel
 import com.orch.app.ui.theme.OrchObsidianDeep
 import kotlinx.coroutines.delay
-import com.orch.app.protocol.BudgetDto
-import com.orch.app.protocol.ModelInfo
 
 @Composable
 fun FilesSheet(
@@ -125,45 +124,43 @@ fun FilesPanelContent(
                 .padding(horizontal = OrchDimens.ScreenPadding)
                 .padding(top = OrchDimens.ItemGap, bottom = OrchDimens.ScreenPadding)
         ) {
-            OrchTextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = "Search files",
-                leadingIcon = { Codicon(Codicons.Search, contentDescription = null, size = 18.dp, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-                trailingIcon = {
-                    if (query.isNotEmpty()) {
-                        IconButton(onClick = { query = "" }) {
-                            Codicon(Codicons.Close, contentDescription = "Clear search", size = 18.dp, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
+            OrchSearchBar(
+                query = query,
+                onQueryChange = { query = it },
+                placeholder = "Search files"
             )
             if (query.isBlank() && (files.currentPath.isNotEmpty() || files.treeTruncated)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = OrchDimens.TouchTarget)
                         .padding(top = OrchDimens.TightGap)
                 ) {
                     if (files.currentPath.isNotEmpty()) {
-                        IconButton(onClick = onNavigateUp) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .heightIn(min = 38.dp)
+                                .clip(MaterialTheme.shapes.small)
+                                .clickable(onClick = onNavigateUp)
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                        ) {
                             Codicon(
                                 glyph = Codicons.ArrowLeft,
-                                contentDescription = "Parent folder",
-                                tint = MaterialTheme.colorScheme.onSurface
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                size = 15.dp
+                            )
+                            Text(
+                                text = "Parent folder",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                         }
-                        Spacer(Modifier.width(OrchDimens.TightGap))
                     }
-                    Text(
-                        text = currentLocation,
-                        style = OrchMonoLabel,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Spacer(Modifier.weight(1f))
                     if (files.treeTruncated) {
                         Text(
                             text = "Truncated",
@@ -178,7 +175,7 @@ fun FilesPanelContent(
                     .fillMaxWidth()
                     .then(
                         if (docked) Modifier.weight(1f)
-                        else Modifier.weight(1f, fill = false).heightIn(min = 180.dp, max = 420.dp)
+                        else Modifier.height(360.dp)
                     )
                     .padding(top = OrchDimens.TightGap)
             ) {
@@ -200,17 +197,17 @@ fun FilesPanelContent(
                                         if (!docked) onDismiss()
                                         onOpen(entry.path)
                                     }
-                                    .padding(horizontal = OrchDimens.ItemGap, vertical = 10.dp)
+                                    .padding(horizontal = OrchDimens.ItemGap, vertical = 9.dp)
                             ) {
                                 FileIcon(
                                     name = entry.name,
                                     isDir = false,
-                                    size = 20.dp
+                                    size = 18.dp
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = entry.name,
-                                        style = MaterialTheme.typography.titleMedium,
+                                        style = MaterialTheme.typography.titleSmall,
                                         color = MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -243,16 +240,16 @@ fun FilesPanelContent(
                                             onOpen(entry.path)
                                         }
                                     }
-                                    .padding(horizontal = OrchDimens.ItemGap, vertical = 10.dp)
+                                    .padding(horizontal = OrchDimens.ItemGap, vertical = 9.dp)
                             ) {
                                 FileIcon(
                                     name = entry.name,
                                     isDir = entry.isDir,
-                                    size = 20.dp
+                                    size = 18.dp
                                 )
                                 Text(
                                     text = entry.name,
-                                    style = MaterialTheme.typography.titleMedium,
+                                    style = MaterialTheme.typography.titleSmall,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -263,13 +260,136 @@ fun FilesPanelContent(
                                         glyph = Codicons.ChevronRight,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        size = 18.dp
+                                        size = 16.dp
                                     )
                                 }
                             }
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+fun ProjectPickerSheet(
+    projects: List<CloudProjectDto>,
+    activeProjectId: String?,
+    onSelectProject: (String?) -> Unit,
+    onNewProject: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    OrchBottomSheet(onDismiss = onDismiss) {
+        OrchSheetHeader(
+            title = "Workspace",
+            subtitle = "Switch project or start a new one",
+            onClose = onDismiss
+        )
+        Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = OrchDimens.ScreenPadding, vertical = 12.dp)
+        ) {
+            WorkspaceOptionRow(
+                title = "General",
+                subtitle = "Scratch workspace",
+                selected = activeProjectId == null,
+                onClick = { onSelectProject(null) }
+            )
+            projects.forEach { project ->
+                WorkspaceOptionRow(
+                    title = project.name,
+                    subtitle = project.repoUrl.ifBlank { project.repoDir }.takeIf { it.isNotBlank() },
+                    selected = project.id == activeProjectId,
+                    onClick = { onSelectProject(project.id) }
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            OrchPrimaryButton(
+                text = "New project",
+                onClick = onNewProject,
+                icon = Codicons.NewFolder,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}
+
+@Composable
+private fun WorkspaceOptionRow(
+    title: String,
+    subtitle: String?,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val rowShape = RoundedCornerShape(16.dp)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 54.dp)
+            .clip(rowShape)
+            .background(
+                if (selected) OrchGlassHighlight.copy(alpha = 0.11f)
+                else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.56f)
+            )
+            .border(
+                border = if (selected) {
+                    OrchGlass.specularBorder(topAlpha = 0.26f, bottomAlpha = 0.08f)
+                } else {
+                    OrchGlass.cardBorder()
+                },
+                shape = rowShape
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+    ) {
+        Codicon(
+            glyph = Codicons.Folder,
+            contentDescription = null,
+            tint = if (selected) OrchGlassHighlight else MaterialTheme.colorScheme.onSurfaceVariant,
+            size = 18.dp
+        )
+        Column(
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier.weight(1f)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                ),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (selected) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary)
+            ) {
+                Codicon(
+                    glyph = Codicons.Check,
+                    contentDescription = "Selected",
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    size = 15.dp
+                )
             }
         }
     }

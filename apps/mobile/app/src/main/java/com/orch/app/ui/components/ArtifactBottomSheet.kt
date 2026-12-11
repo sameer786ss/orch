@@ -271,10 +271,10 @@ fun ArtifactPanelContent(
                 is ArtifactState.Ready -> when (val content = state.content) {
                     is ArtifactContent.Pdf -> PdfViewer(content.file)
                     is ArtifactContent.Image -> ImageViewer(content.file, name)
-                    is ArtifactContent.Svg -> SvgViewer(content, name)
-                    is ArtifactContent.Html -> HtmlViewer(content, name)
-                    is ArtifactContent.Table -> TableViewer(content, name)
-                    is ArtifactContent.Text -> TextViewer(content, name)
+                    is ArtifactContent.Svg -> SvgViewer(content, name, state.sourceKey)
+                    is ArtifactContent.Html -> HtmlViewer(content, name, state.sourceKey)
+                    is ArtifactContent.Table -> TableViewer(content, name, state.sourceKey)
+                    is ArtifactContent.Text -> TextViewer(content, name, state.sourceKey)
                     is ArtifactContent.Diff -> DiffArtifactView(content.document, content.summary, onOpenFile)
                     ArtifactContent.DownloadOnly -> DownloadPanel(
                         fileName = name,
@@ -318,18 +318,23 @@ private fun PreviewModeToolbar(
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         if (truncated) {
-            OrchBanner(
-                text = "Preview is truncated. Download the file to get all of it.",
-                isError = true,
-                modifier = Modifier.padding(horizontal = OrchDimens.ScreenPadding, vertical = 6.dp)
-            )
+            TruncatedPreviewBanner()
         }
     }
 }
 
 @Composable
-private fun SvgViewer(content: ArtifactContent.Svg, fileName: String) {
-    var showSource by rememberSaveable(fileName) { mutableStateOf(false) }
+private fun TruncatedPreviewBanner() {
+    OrchBanner(
+        text = "Preview is truncated. Download the file to get all of it.",
+        isError = true,
+        modifier = Modifier.padding(horizontal = OrchDimens.ScreenPadding, vertical = 6.dp)
+    )
+}
+
+@Composable
+private fun SvgViewer(content: ArtifactContent.Svg, fileName: String, artifactKey: String) {
+    var showSource by rememberSaveable(artifactKey) { mutableStateOf(false) }
     Column(modifier = Modifier.fillMaxSize()) {
         PreviewModeToolbar(
             showSource = showSource,
@@ -347,8 +352,8 @@ private fun SvgViewer(content: ArtifactContent.Svg, fileName: String) {
 }
 
 @Composable
-private fun HtmlViewer(content: ArtifactContent.Html, fileName: String) {
-    var showSource by rememberSaveable(fileName) { mutableStateOf(false) }
+private fun HtmlViewer(content: ArtifactContent.Html, fileName: String, artifactKey: String) {
+    var showSource by rememberSaveable(artifactKey) { mutableStateOf(false) }
     val wrappedHtml = remember(content.text) {
         val guardStyle = "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1\"><style>html,body{max-width:100%!important;overflow-x:hidden!important;overflow-wrap:anywhere;word-break:break-word;box-sizing:border-box}*,*::before,*::after{box-sizing:border-box;max-width:100%!important}pre,code{white-space:pre-wrap!important;overflow-wrap:anywhere!important;word-break:break-word!important}table{width:100%!important;table-layout:fixed!important}th,td{overflow-wrap:anywhere!important;word-break:break-word!important}</style>"
         "$guardStyle${content.text}"
@@ -404,8 +409,8 @@ private fun HtmlViewer(content: ArtifactContent.Html, fileName: String) {
 }
 
 @Composable
-private fun TableViewer(content: ArtifactContent.Table, fileName: String) {
-    var showSource by rememberSaveable(fileName) { mutableStateOf(false) }
+private fun TableViewer(content: ArtifactContent.Table, fileName: String, artifactKey: String) {
+    var showSource by rememberSaveable(artifactKey) { mutableStateOf(false) }
     Column(modifier = Modifier.fillMaxSize()) {
         PreviewModeToolbar(
             showSource = showSource,
@@ -781,8 +786,8 @@ private fun ImageViewer(file: File, title: String) {
 }
 
 @Composable
-private fun TextViewer(content: ArtifactContent.Text, fileName: String) {
-    var showRawMarkdown by rememberSaveable(fileName) { mutableStateOf(false) }
+private fun TextViewer(content: ArtifactContent.Text, fileName: String, artifactKey: String) {
+    var showRawMarkdown by rememberSaveable(artifactKey) { mutableStateOf(false) }
     Column(modifier = Modifier.fillMaxSize()) {
         if (content.markdown) {
             PreviewModeToolbar(
@@ -791,11 +796,7 @@ private fun TextViewer(content: ArtifactContent.Text, fileName: String) {
                 truncated = content.truncated
             )
         } else if (content.truncated) {
-            OrchBanner(
-                text = "Preview is truncated. Download the file to get all of it.",
-                isError = true,
-                modifier = Modifier.padding(horizontal = OrchDimens.ScreenPadding, vertical = 6.dp)
-            )
+            TruncatedPreviewBanner()
         }
         if (content.markdown && !showRawMarkdown) {
             Column(
@@ -815,7 +816,17 @@ private fun TextViewer(content: ArtifactContent.Text, fileName: String) {
 @Composable
 private fun CodeView(text: String, fileName: String) {
     val lines by produceState<List<AnnotatedString>?>(null, text, fileName) {
-        value = withContext(Dispatchers.Default) { highlightCodeLines(text, fileName) }
+        value = withContext(Dispatchers.Default) {
+            val lineCount = text.count { it == '\n' } + 1
+            if (text.length > MAX_HIGHLIGHT_CHARS || lineCount > MAX_HIGHLIGHT_LINES) {
+                text.lineSequence()
+                    .map { AnnotatedString(it.trimEnd('\r').replace("\t", "    ")) }
+                    .toList()
+                    .ifEmpty { listOf(AnnotatedString("")) }
+            } else {
+                highlightCodeLines(text, fileName)
+            }
+        }
     }
     val ready = lines
     if (ready == null) {
@@ -863,6 +874,8 @@ private fun formatBytes(bytes: Long): String = when {
 }
 
 private const val DEFAULT_MIME = "application/octet-stream"
+private const val MAX_HIGHLIGHT_LINES = 5000
+private const val MAX_HIGHLIGHT_CHARS = 250_000
 private const val MAX_PAGE_WIDTH_PX = 1600
 private const val MAX_PAGE_HEIGHT_PX = 4096
 private const val PAGE_CACHE_BYTES = 32 * 1024 * 1024

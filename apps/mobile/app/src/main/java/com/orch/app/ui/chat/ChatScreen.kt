@@ -2,12 +2,7 @@ package com.orch.app.ui.chat
 
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -49,7 +44,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -64,10 +58,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -102,7 +93,6 @@ import com.orch.app.ui.components.OrchCenteredSpinner
 import com.orch.app.ui.components.OrchEmptyMessage
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
-import com.orch.app.ui.theme.OrchAccent
 import com.orch.app.ui.theme.OrchBackground
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
@@ -133,7 +123,6 @@ fun ChatScreen(
     attachments: List<PendingAttachment>,
     models: List<ModelInfo>,
     selectedModelId: String,
-    thinkingEffort: String,
     connectorIcons: Map<String, String> = emptyMap(),
     snackbar: SnackbarHostState,
     showMenuButton: Boolean = true,
@@ -178,10 +167,8 @@ fun ChatScreen(
             0f
         }
     }
-    val modelLabel = remember(model, thinkingEffort) {
-        model?.let {
-            "${it.name} · ${thinkingEffort.replaceFirstChar(Char::uppercase)}"
-        } ?: "Model"
+    val modelLabel = remember(model) {
+        model?.name ?: "Model"
     }
     val modelIconUrl = remember(model) {
         model?.iconUrl?.trim()?.takeIf { it.isNotEmpty() }
@@ -197,11 +184,13 @@ fun ChatScreen(
             chat = chat,
             connectorIcons = connectorIcons,
             topContentPadding = topBarHeight + 8.dp,
-            bottomContentPadding = composerBottomClearance + 44.dp,
+            bottomContentPadding = composerBottomClearance + 116.dp,
+            emptyBottomPadding = composerBottomClearance + 24.dp,
             floatingBottomClearance = composerBottomClearance + 10.dp,
             snackbarVisible = snackbar.currentSnackbarData != null,
             loadBlob = loadBlob,
             loadDiff = loadDiff,
+            onPickProject = onPickProject,
             onOpenFile = onOpenFile,
             onOpenDiff = onOpenDiff,
             onLoadEarlier = onLoadEarlier,
@@ -392,22 +381,28 @@ private fun FloatingGlassOrb(
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .minimumInteractiveComponentSize()
-            .size(42.dp)
-            .obsidianGlass(
-                hazeState = hazeState,
-                shape = CircleShape,
-                tintAlpha = 0.12f,
-                borderTopAlpha = 0.28f
-            )
+            .size(48.dp)
+            .clip(CircleShape)
             .clickable(role = Role.Button, onClick = onClick)
     ) {
-        Codicon(
-            glyph = icon,
-            contentDescription = contentDescription,
-            tint = MaterialTheme.colorScheme.onSurface,
-            size = 18.dp
-        )
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(42.dp)
+                .obsidianGlass(
+                    hazeState = hazeState,
+                    shape = CircleShape,
+                    tintAlpha = 0.12f,
+                    borderTopAlpha = 0.28f
+                )
+        ) {
+            Codicon(
+                glyph = icon,
+                contentDescription = contentDescription,
+                tint = MaterialTheme.colorScheme.onSurface,
+                size = 18.dp
+            )
+        }
     }
 }
 
@@ -422,6 +417,13 @@ private fun gapAbove(above: ChatRow?, row: ChatRow): Dp = when {
     else -> BlockGap
 }
 
+private data class AutoFollowSnap(
+    val total: Int,
+    val lastVisibleIndex: Int,
+    val overflow: Int,
+    val scrolling: Boolean
+)
+
 @Composable
 private fun MessageList(
     hazeState: HazeState,
@@ -429,10 +431,12 @@ private fun MessageList(
     connectorIcons: Map<String, String>,
     topContentPadding: Dp,
     bottomContentPadding: Dp,
+    emptyBottomPadding: Dp,
     floatingBottomClearance: Dp,
     snackbarVisible: Boolean,
     loadBlob: suspend (String) -> File?,
     loadDiff: suspend (String) -> FileDiffDocument,
+    onPickProject: () -> Unit,
     onOpenFile: (String) -> Unit,
     onOpenDiff: (ToolDiffSummary) -> Unit,
     onLoadEarlier: () -> Unit,
@@ -500,14 +504,18 @@ private fun MessageList(
                 val last = info.visibleItemsInfo.lastOrNull() ?: return@snapshotFlow null
                 val targetBottom = info.viewportEndOffset - info.afterContentPadding
                 val overflow = (last.offset + last.size) - targetBottom
-                Triple(info.totalItemsCount, last.index, overflow)
+                AutoFollowSnap(
+                    total = info.totalItemsCount,
+                    lastVisibleIndex = last.index,
+                    overflow = overflow,
+                    scrolling = listState.isScrollInProgress
+                )
             }.distinctUntilChanged().collect { snap ->
-                if (!autoFollow || listState.isScrollInProgress || snap == null) return@collect
-                val (total, lastVisibleIndex, overflow) = snap
-                if (lastVisibleIndex < total - 1) {
-                    listState.scrollToItem((total - 1).coerceAtLeast(0))
-                } else if (overflow > 0) {
-                    listState.scrollBy(overflow.toFloat())
+                if (!autoFollow || snap == null || snap.scrolling) return@collect
+                if (snap.lastVisibleIndex < snap.total - 1) {
+                    listState.scrollToItem((snap.total - 1).coerceAtLeast(0))
+                } else if (snap.overflow > 0) {
+                    listState.scrollBy(snap.overflow.toFloat())
                 }
             }
         }
@@ -532,7 +540,8 @@ private fun MessageList(
                     EmptyState(
                         chat = chat,
                         topPadding = topContentPadding,
-                        bottomPadding = bottomContentPadding,
+                        bottomPadding = emptyBottomPadding,
+                        onPickProject = onPickProject,
                         onRetryLoad = onRetryLoad
                     )
                 }
@@ -592,14 +601,8 @@ private fun MessageList(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .size(44.dp)
-                        .obsidianGlass(
-                            hazeState = hazeState,
-                            shape = CircleShape,
-                            tintAlpha = 0.14f,
-                            borderTopAlpha = 0.30f
-                        )
+                        .size(48.dp)
+                        .clip(CircleShape)
                         .clickable(role = Role.Button) {
                             autoFollow = true
                             scope.launch {
@@ -609,12 +612,24 @@ private fun MessageList(
                         }
                         .testTag("chat_scroll_to_bottom_button")
                 ) {
-                    Codicon(
-                        glyph = Codicons.ArrowDown,
-                        contentDescription = "Scroll to latest",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        size = 19.dp
-                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .obsidianGlass(
+                                hazeState = hazeState,
+                                shape = CircleShape,
+                                tintAlpha = 0.14f,
+                                borderTopAlpha = 0.30f
+                            )
+                    ) {
+                        Codicon(
+                            glyph = Codicons.ArrowDown,
+                            contentDescription = "Scroll to latest",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            size = 19.dp
+                        )
+                    }
                 }
             }
         }
@@ -626,6 +641,7 @@ private fun EmptyState(
     chat: ChatUi,
     topPadding: Dp,
     bottomPadding: Dp,
+    onPickProject: () -> Unit,
     onRetryLoad: () -> Unit
 ) {
     when {
@@ -648,16 +664,6 @@ private fun EmptyState(
             )
         }
         else -> {
-            val breath = rememberInfiniteTransition(label = "emptyHalo")
-            val haloScale by breath.animateFloat(
-                initialValue = 0.94f,
-                targetValue = 1.07f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 3600, easing = FastOutSlowInEasing),
-                    repeatMode = RepeatMode.Reverse
-                ),
-                label = "emptyHaloScale"
-            )
             val headline = if (chat.project != null) {
                 "What should we work on in ${chat.project.name}?"
             } else {
@@ -679,28 +685,12 @@ private fun EmptyState(
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier.widthIn(max = 360.dp)
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Box(
-                            modifier = Modifier
-                                .size(98.dp)
-                                .scale(haloScale)
-                                .background(
-                                    brush = Brush.radialGradient(
-                                        colors = listOf(
-                                            OrchAccent.copy(alpha = 0.22f),
-                                            Color.Transparent
-                                        )
-                                    ),
-                                    shape = CircleShape
-                                )
-                        )
-                        Image(
-                            painter = painterResource(id = R.drawable.ic_orch_logo),
-                            contentDescription = stringResource(R.string.app_name),
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.size(54.dp)
-                        )
-                    }
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_orch_logo),
+                        contentDescription = stringResource(R.string.app_name),
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.size(54.dp)
+                    )
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -709,6 +699,7 @@ private fun EmptyState(
                             .clip(CircleShape)
                             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f))
                             .border(OrchGlass.cardBorder(), CircleShape)
+                            .clickable(role = Role.Button, onClick = onPickProject)
                             .padding(horizontal = 12.dp, vertical = 5.dp)
                     ) {
                         Codicon(
@@ -724,19 +715,18 @@ private fun EmptyState(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        Codicon(
+                            glyph = Codicons.ChevronDown,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.76f),
+                            size = 11.dp
+                        )
                     }
 
                     Text(
                         text = headline,
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
                         color = MaterialTheme.colorScheme.onSurface,
-                        textAlign = TextAlign.Center
-                    )
-
-                    Text(
-                        text = "Inspect files, run commands, or build features directly in your cloud workspace.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
                     )
                 }

@@ -89,7 +89,8 @@ class ChatStreamViewModel(
     private val loadProjects: suspend () -> List<CloudProjectDto>?,
     private val onRefreshBudget: () -> Unit,
     private val onFileWritten: (String?) -> Unit,
-    private val onDisconnectTerminal: () -> Unit,
+    private val onWorkspaceChanged: (String) -> Unit,
+    private val onSessionProjectResolved: (String?) -> Unit,
     private val emitNotice: (String) -> Unit,
     private val reportError: (Throwable) -> Unit
 ) {
@@ -213,7 +214,10 @@ class ChatStreamViewModel(
         val resolvedProject = projectId?.let { id ->
             workspaceState.value.projects.firstOrNull { it.id == id }
         }
-        _chat.value = ChatUi(sessionId = nextId, project = resolvedProject)
+        onSessionProjectResolved(resolvedProject?.id)
+        val nextChat = ChatUi(sessionId = nextId, project = resolvedProject)
+        onWorkspaceChanged(nextChat.workspaceUri)
+        _chat.value = nextChat
         _attachments.value = emptyList()
         syncSentryScope()
     }
@@ -229,13 +233,16 @@ class ChatStreamViewModel(
         val summary = workspaceState.value.sessions.firstOrNull { it.id == id }
         val initialProject = findProjectForWorkspace(summary?.workspacePath, workspaceState.value.projects)
             ?: _chat.value.project.takeIf { sameSession }
+        onSessionProjectResolved(initialProject?.id)
         usageContextTokens = summary?.contextTokens
-        _chat.value = ChatUi(
+        val nextChat = ChatUi(
             sessionId = id,
             loading = true,
             project = initialProject,
             contextTokens = usageContextTokens ?: 0L
         )
+        onWorkspaceChanged(nextChat.workspaceUri)
+        _chat.value = nextChat
         syncSentryScope()
         historyJob = scope.launch {
             val loadedDeferred = async {
@@ -255,6 +262,8 @@ class ChatStreamViewModel(
             val projectList = projectsDeferred.await() ?: workspaceState.value.projects
             val matchedProject = findProjectForWorkspace(freshSummary?.workspacePath, projectList)
                 ?: _chat.value.project
+            onSessionProjectResolved(matchedProject?.id)
+            onWorkspaceChanged(matchedProject?.workspace ?: CLOUD_SCRATCH_WORKSPACE)
             _chat.update { state -> state.copy(project = matchedProject, loading = false, loadFailed = false) }
             applyPatchInternal(patch)
             publishNow()
@@ -752,7 +761,6 @@ class ChatStreamViewModel(
         historyJob?.cancel()
         streamJob?.cancel()
         publishJob?.cancel()
-        onDisconnectTerminal()
     }
 
     private fun resetPaging() {

@@ -3,17 +3,10 @@ package com.orch.app.ui.auth
 import android.content.Context
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -41,17 +34,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -71,20 +59,14 @@ import androidx.compose.ui.unit.dp
 import com.orch.app.BuildConfig
 import com.orch.app.R
 import com.orch.app.ui.components.OrchBanner
-import com.orch.app.ui.icons.Codicon
-import com.orch.app.ui.icons.Codicons
-import com.orch.app.ui.theme.OrchAccent
 import com.orch.app.ui.theme.OrchBackground
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlassHighlight
 import com.orch.app.ui.theme.OrchMotion
-import com.orch.app.ui.theme.OrchObsidianGlow
 import com.orch.app.ui.theme.obsidianAmbientBackdrop
 import com.orch.app.ui.theme.obsidianGlass
-import dev.chrisbanes.haze.glass.hazeGlassContainer
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
-import kotlinx.coroutines.delay
 
 @Composable
 fun AuthScreen(
@@ -97,29 +79,6 @@ fun AuthScreen(
     val termsUrl = BuildConfig.ORCH_TERMS_URL
     val privacyUrl = BuildConfig.ORCH_PRIVACY_URL
     val hazeState = rememberHazeState()
-
-    var showBrand by remember { mutableStateOf(false) }
-    var showPills by remember { mutableStateOf(false) }
-    var showAction by remember { mutableStateOf(false) }
-
-    LaunchedEffect(Unit) {
-        showBrand = true
-        delay(110)
-        showPills = true
-        delay(110)
-        showAction = true
-    }
-
-    val ambient = rememberInfiniteTransition(label = "authAmbient")
-    val haloBreath by ambient.animateFloat(
-        initialValue = 0.88f,
-        targetValue = 1.08f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 4_200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "haloBreath"
-    )
 
     Box(
         modifier = Modifier
@@ -174,242 +133,160 @@ fun AuthScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.widthIn(max = 420.dp)
             ) {
-                AnimatedVisibility(
-                    visible = showBrand,
-                    enter = fadeIn(tween(420, easing = FastOutSlowInEasing)) +
-                        scaleIn(initialScale = 0.88f, animationSpec = OrchMotion.GentleFloat)
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Box(
-                                modifier = Modifier
-                                    .size(132.dp)
-                                    .scale(haloBreath)
-                                    .background(
-                                        brush = Brush.radialGradient(
-                                            colors = listOf(
-                                                OrchAccent.copy(alpha = 0.24f),
-                                                OrchObsidianGlow.copy(alpha = 0.16f),
-                                                Color.Transparent
-                                            )
-                                        ),
-                                        shape = CircleShape
-                                    )
-                            )
-                            Image(
-                                painter = painterResource(id = R.drawable.ic_orch_logo),
-                                contentDescription = stringResource(R.string.app_name),
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.size(76.dp)
-                            )
-                        }
+                Image(
+                    painter = painterResource(id = R.drawable.ic_orch_logo),
+                    contentDescription = stringResource(R.string.app_name),
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(76.dp)
+                )
 
-                        Spacer(modifier = Modifier.height(26.dp))
+                Spacer(modifier = Modifier.height(26.dp))
 
-                        Text(
-                            text = stringResource(R.string.app_name),
-                            style = MaterialTheme.typography.displaySmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            fontWeight = FontWeight.SemiBold,
-                            textAlign = TextAlign.Center
-                        )
+                Text(
+                    text = stringResource(R.string.app_name),
+                    style = MaterialTheme.typography.displaySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center
+                )
 
-                        Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
-                        Text(
-                            text = "Your cloud coding workspace, everywhere.",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(24.dp))
-
-                AnimatedVisibility(
-                    visible = showPills,
-                    enter = fadeIn(tween(380, easing = FastOutSlowInEasing)) +
-                        slideInVertically(animationSpec = OrchMotion.GentleOffset) { it / 3 }
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.hazeGlassContainer(mergeDistance = 12.dp)
-                    ) {
-                        FeatureGlassPill(hazeState = hazeState, icon = Codicons.Terminal, label = "Cloud Shell")
-                        FeatureGlassPill(hazeState = hazeState, icon = Codicons.Diff, label = "Live Diffs")
-                        FeatureGlassPill(hazeState = hazeState, icon = Codicons.Extensions, label = "Connectors")
-                    }
-                }
+                Text(
+                    text = "Your cloud coding workspace, everywhere.",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
             }
 
-            AnimatedVisibility(
-                visible = showAction,
-                enter = fadeIn(tween(420, easing = FastOutSlowInEasing)) +
-                    slideInVertically(animationSpec = OrchMotion.GentleOffset) { it / 4 }
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .widthIn(max = 420.dp)
+                    .fillMaxWidth()
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .widthIn(max = 420.dp)
-                        .fillMaxWidth()
+                AnimatedVisibility(
+                    visible = !errorMessage.isNullOrBlank(),
+                    enter = OrchMotion.DisclosureEnter,
+                    exit = OrchMotion.DisclosureExit
                 ) {
-                    AnimatedVisibility(
-                        visible = !errorMessage.isNullOrBlank(),
-                        enter = OrchMotion.DisclosureEnter,
-                        exit = OrchMotion.DisclosureExit
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            errorMessage?.let { message ->
-                                OrchBanner(text = message, isError = true)
-                                Spacer(modifier = Modifier.height(OrchDimens.ScreenPadding))
-                            }
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        errorMessage?.let { message ->
+                            OrchBanner(text = message, isError = true)
+                            Spacer(modifier = Modifier.height(OrchDimens.ScreenPadding))
                         }
                     }
-
-                    val interactionSource = remember { MutableInteractionSource() }
-                    val pressed by interactionSource.collectIsPressedAsState()
-                    val scale by animateFloatAsState(
-                        targetValue = if (pressed && !isLoading) 0.975f else 1f,
-                        animationSpec = OrchMotion.SnappyFloat,
-                        label = "signInScale"
-                    )
-
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .scale(scale)
-                            .height(54.dp)
-                            .minimumInteractiveComponentSize()
-                            .obsidianGlass(
-                                hazeState = hazeState,
-                                shape = CircleShape,
-                                tintAlpha = 0.16f,
-                                borderTopAlpha = 0.36f
-                            )
-                            .clickable(
-                                interactionSource = interactionSource,
-                                indication = null,
-                                enabled = !isLoading
-                            ) {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSignIn(context)
-                            }
-                            .testTag("google_sign_in_button")
-                    ) {
-                        AnimatedContent(
-                            targetState = isLoading,
-                            transitionSpec = {
-                                fadeIn(tween(180)) togetherWith fadeOut(tween(140))
-                            },
-                            label = "signInContent"
-                        ) { loading ->
-                            if (loading) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        color = MaterialTheme.colorScheme.primary,
-                                        strokeWidth = 2.dp
-                                    )
-                                    Text(
-                                        text = "Signing in…",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            } else {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center
-                                ) {
-                                    Image(
-                                        painter = painterResource(id = R.drawable.ic_google_logo),
-                                        contentDescription = null,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Text(
-                                        text = stringResource(R.string.sign_in_with_google),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(20.dp))
-
-                    val linkStyles = TextLinkStyles(
-                        style = SpanStyle(
-                            color = MaterialTheme.colorScheme.primary,
-                            textDecoration = TextDecoration.Underline,
-                            fontWeight = FontWeight.Medium
-                        )
-                    )
-                    val annotatedConsent = buildAnnotatedString {
-                        append("By continuing, you agree to Orch's ")
-                        withLink(LinkAnnotation.Url(url = termsUrl, styles = linkStyles)) {
-                            append("Terms of Service")
-                        }
-                        append(" and ")
-                        withLink(LinkAnnotation.Url(url = privacyUrl, styles = linkStyles)) {
-                            append("Privacy Policy")
-                        }
-                        append(".")
-                    }
-
-                    Text(
-                        text = annotatedConsent,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("legal_consent_text")
-                    )
                 }
+
+                val interactionSource = remember { MutableInteractionSource() }
+                val pressed by interactionSource.collectIsPressedAsState()
+                val scale by animateFloatAsState(
+                    targetValue = if (pressed && !isLoading) 0.975f else 1f,
+                    animationSpec = OrchMotion.SnappyFloat,
+                    label = "signInScale"
+                )
+
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .scale(scale)
+                        .height(54.dp)
+                        .minimumInteractiveComponentSize()
+                        .obsidianGlass(
+                            hazeState = hazeState,
+                            shape = CircleShape,
+                            tintAlpha = 0.16f,
+                            borderTopAlpha = 0.36f
+                        )
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = null,
+                            enabled = !isLoading
+                        ) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSignIn(context)
+                        }
+                        .testTag("google_sign_in_button")
+                ) {
+                    AnimatedContent(
+                        targetState = isLoading,
+                        transitionSpec = {
+                            fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+                        },
+                        label = "signInContent"
+                    ) { loading ->
+                        if (loading) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    strokeWidth = 2.dp
+                                )
+                                Text(
+                                    text = "Signing in…",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        } else {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.ic_google_logo),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text(
+                                    text = stringResource(R.string.sign_in_with_google),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                val linkStyles = TextLinkStyles(
+                    style = SpanStyle(
+                        color = MaterialTheme.colorScheme.primary,
+                        textDecoration = TextDecoration.Underline,
+                        fontWeight = FontWeight.Medium
+                    )
+                )
+                val annotatedConsent = buildAnnotatedString {
+                    append("By continuing, you agree to Orch's ")
+                    withLink(LinkAnnotation.Url(url = termsUrl, styles = linkStyles)) {
+                        append("Terms of Service")
+                    }
+                    append(" and ")
+                    withLink(LinkAnnotation.Url(url = privacyUrl, styles = linkStyles)) {
+                        append("Privacy Policy")
+                    }
+                    append(".")
+                }
+
+                Text(
+                    text = annotatedConsent,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("legal_consent_text")
+                )
             }
         }
-    }
-}
-
-@Composable
-private fun FeatureGlassPill(
-    hazeState: dev.chrisbanes.haze.HazeState,
-    icon: String,
-    label: String
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-        modifier = Modifier
-            .obsidianGlass(
-                hazeState = hazeState,
-                shape = CircleShape,
-                clear = true,
-                tintAlpha = 0.08f,
-                borderTopAlpha = 0.22f
-            )
-            .padding(horizontal = 10.dp, vertical = 6.dp)
-    ) {
-        Codicon(
-            glyph = icon,
-            contentDescription = null,
-            tint = OrchGlassHighlight.copy(alpha = 0.85f),
-            size = 13.dp
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
     }
 }

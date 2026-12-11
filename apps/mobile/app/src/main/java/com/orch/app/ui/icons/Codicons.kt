@@ -54,7 +54,6 @@ object Codicons {
     const val Folder: String = "\uEA83"
     const val FolderOpened: String = "\uEAF7"
     const val Globe: String = "\uEB01"
-    const val GoToFile: String = "\uEA94"
     const val Graph: String = "\uEB03"
     const val Menu: String = "\uEB94"
     const val Mic: String = "\uEC12"
@@ -67,9 +66,7 @@ object Codicons {
     const val SignOut: String = "\uEA6E"
     const val Table: String = "\uEBB7"
     const val Terminal: String = "\uEA85"
-    const val Trash: String = "\uEA81"
     const val Warning: String = "\uEA6C"
-    const val WordWrap: String = "\uEB80"
 }
 
 @Composable

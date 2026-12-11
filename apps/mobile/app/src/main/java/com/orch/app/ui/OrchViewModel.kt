@@ -28,9 +28,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import com.orch.app.protocol.BudgetDto
-import com.orch.app.protocol.DictationEvent
-import com.orch.app.protocol.FileDiffDocument
-import com.orch.app.protocol.ToolDiffSummary
 import com.orch.app.protocol.UserEvent
 import java.io.File
 import java.net.UnknownHostException
@@ -105,7 +102,8 @@ class OrchViewModel(
             loadProjects = { workspaceController.loadProjects() },
             onRefreshBudget = ::refreshBudget,
             onFileWritten = { path -> workspaceController.onFileWritten(path) },
-            onDisconnectTerminal = { workspaceController.disconnectTerminal() },
+            onWorkspaceChanged = { workspace -> workspaceController.onChatWorkspaceChanged(workspace) },
+            onSessionProjectResolved = { projectId -> workspaceController.syncActiveProject(projectId) },
             emitNotice = ::notice,
             reportError = ::report
         )
@@ -186,51 +184,9 @@ class OrchViewModel(
         }
     }
 
-    fun selectModel(id: String) = chatController.selectModel(id)
-    fun selectThinkingEffort(effort: String) = chatController.selectThinkingEffort(effort)
-    fun loadConnectors() = connectorsController.loadConnectors()
-    fun connectConnector(id: String, onOpenUrl: (String) -> Unit) = connectorsController.connectConnector(id, onOpenUrl)
-    fun disconnectConnector(id: String, accountId: String) = connectorsController.disconnectConnector(id, accountId)
-    fun refreshProjects() = workspaceController.refreshProjects()
-    fun clearProjectError() = workspaceController.clearProjectError()
-    fun createProject(name: String, path: String?, repoUrl: String?, onSuccess: () -> Unit) =
-        workspaceController.createProject(name, path, repoUrl, onSuccess)
-    fun selectProject(projectId: String?) = workspaceController.selectProject(projectId)
-    fun deleteProject(projectId: String) = workspaceController.deleteProject(projectId)
-    fun refreshSessions() = sessionsController.refreshSessions()
-    fun loadMoreSessions() = sessionsController.loadMoreSessions()
-    fun refreshBudget() {
+    private fun refreshBudget() {
         viewModelScope.launch { runCatchingSuspend { core.budget() }.onSuccess { _budget.value = it } }
     }
-    fun newChat(projectId: String? = _workspace.value.activeProjectId) = chatController.newChat(projectId)
-    fun openSession(id: String, force: Boolean = false) = chatController.openSession(id, force)
-    fun loadEarlier() = chatController.loadEarlier()
-    fun deleteSession(id: String) = chatController.deleteSession(id)
-    fun addAttachments(uris: List<Uri>) = chatController.addAttachments(uris)
-    fun removeAttachment(uri: Uri) = chatController.removeAttachment(uri)
-    fun send(text: String): Boolean = chatController.send(text)
-    fun stop() = chatController.stop()
-    fun browseFiles(path: String = files.value.currentPath, query: String = files.value.query) =
-        workspaceController.browseFiles(path, query)
-    fun browseUp() = workspaceController.browseUp()
-    fun openFile(path: String) = workspaceController.openFile(path)
-    fun openDiff(summary: ToolDiffSummary) = workspaceController.openDiff(summary)
-    fun closeArtifact() = workspaceController.closeArtifact()
-    fun saveArtifact(destination: Uri) = workspaceController.saveArtifact(destination)
-    suspend fun searchWorkspaceFiles(query: String) = workspaceController.searchWorkspaceFiles(query)
-    suspend fun loadBlobFile(blobId: String): File? = workspaceController.loadBlobFile(blobId)
-    suspend fun loadDiffDocument(blobId: String): FileDiffDocument = workspaceController.loadDiffDocument(blobId)
-    fun connectTerminal(workspace: String, cols: Int, rows: Int) =
-        workspaceController.connectTerminal(workspace, cols, rows)
-    fun sendTerminalInput(data: String) = workspaceController.sendTerminalInput(data)
-    fun resizeTerminal(cols: Int, rows: Int) = workspaceController.resizeTerminal(cols, rows)
-    fun clearTerminal() = workspaceController.clearTerminal()
-    fun disconnectTerminal() = workspaceController.disconnectTerminal()
-    suspend fun startDictation(onEvent: (DictationEvent) -> Unit): Result<Unit> =
-        chatController.startDictation(onEvent)
-    fun pushDictationPcm(pcm16: ByteArray) = chatController.pushDictationPcm(pcm16)
-    fun stopDictation() = chatController.stopDictation()
-    fun cancelDictation() = chatController.cancelDictation()
 
     fun onOAuthRedirect(uri: Uri) {
         if (!uri.scheme.equals("orch", ignoreCase = true)) return
@@ -241,13 +197,13 @@ class OrchViewModel(
         val status = uri.getQueryParameter("status")?.lowercase().orEmpty()
         if (status == "success" || status == "connected") {
             notice("Connector connected")
-            loadConnectors()
+            connectorsController.loadConnectors()
         } else {
             val detail = uri.getQueryParameter("message")?.takeIf { it.isNotBlank() }
                 ?: uri.getQueryParameter("error")?.takeIf { it.isNotBlank() }
                 ?: "The connector sign-in was not completed."
             notice(detail)
-            loadConnectors()
+            connectorsController.loadConnectors()
         }
     }
 

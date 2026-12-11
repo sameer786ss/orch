@@ -1,20 +1,21 @@
 package com.orch.app.ui.sheets
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -26,7 +27,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -49,7 +49,6 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import com.orch.app.terminal.TerminalStatus
 import com.orch.app.terminal.TerminalUi
-import com.orch.app.ui.components.OrchActionChip
 import com.orch.app.ui.components.OrchBanner
 import com.orch.app.ui.components.OrchBottomSheet
 import com.orch.app.ui.components.OrchSheetHeader
@@ -110,7 +109,6 @@ fun TerminalSheet(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TerminalPanelContent(
     repoName: String,
@@ -133,10 +131,6 @@ fun TerminalPanelContent(
     val cursorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
     val termStyle = remember(onSurfaceColor) {
         OrchMonoBody.copy(color = onSurfaceColor)
-    }
-
-    DisposableEffect(workspace) {
-        onDispose { onDisconnect() }
     }
 
     LaunchedEffect(listState) {
@@ -195,7 +189,15 @@ fun TerminalPanelContent(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                if (terminal.status != TerminalStatus.Connected && terminal.status != TerminalStatus.Connecting) {
+                if (terminal.status == TerminalStatus.Connected || terminal.status == TerminalStatus.Connecting) {
+                    IconButton(onClick = onDisconnect) {
+                        Codicon(
+                            glyph = Codicons.PrimitiveSquare,
+                            contentDescription = "Disconnect",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
                     IconButton(onClick = { onConnect(workspace, measuredCols, measuredRows) }) {
                         Codicon(
                             glyph = Codicons.Refresh,
@@ -300,19 +302,38 @@ fun TerminalPanelContent(
             color = OrchGlassHighlight.copy(alpha = 0.08f)
         )
 
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+        val terminalConnected = terminal.status == TerminalStatus.Connected
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 6.dp)
         ) {
             QUICK_KEYS.forEach { key ->
-                OrchActionChip(
-                    label = key.label,
-                    enabled = terminal.status == TerminalStatus.Connected,
-                    onClick = { onInput(key.sequence) }
-                )
+                Surface(
+                    onClick = { onInput(key.sequence) },
+                    enabled = terminalConnected,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+                    border = OrchGlass.cardBorder(),
+                    modifier = Modifier.height(32.dp)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    ) {
+                        Text(
+                            text = key.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (terminalConnected) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                            }
+                        )
+                    }
+                }
             }
         }
 

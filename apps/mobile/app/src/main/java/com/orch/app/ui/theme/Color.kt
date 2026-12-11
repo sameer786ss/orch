@@ -15,7 +15,6 @@ val OrchBorderSubtle = Color(0xFF1F1D1C)
 // Crisp warm-neutral typography hierarchy
 val OrchTextPrimary = Color(0xFFF5F4F2)
 val OrchTextSecondary = Color(0xFFA39E9A)
-val OrchTextTertiary = Color(0xFF6E6A67)
 
 // Brand logo accent (#FC461A flame vermilion) & neutral crystal specular highlight
 val OrchAccent = Color(0xFFFC461A)

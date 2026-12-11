@@ -28,7 +28,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
@@ -47,7 +46,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -63,14 +61,15 @@ import com.orch.app.protocol.CloudProjectDto
 import com.orch.app.protocol.SessionSummary
 import com.orch.app.ui.components.OrchAlertDialog
 import com.orch.app.ui.components.OrchBanner
+import com.orch.app.ui.components.OrchHeaderIconButton
 import com.orch.app.ui.components.OrchIconBadge
+import com.orch.app.ui.components.OrchSearchBar
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchGlassHighlight
 import com.orch.app.ui.theme.OrchMotion
-import com.orch.app.ui.theme.OrchObsidianDeep
 import com.orch.app.ui.theme.OrchPulsingDot
 import com.orch.app.ui.theme.OrchRunningPulse
 import com.orch.app.ui.theme.OrchSuccess
@@ -192,26 +191,14 @@ fun SessionsDrawer(
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f)
                 )
-                IconButton(
+                OrchHeaderIconButton(
                     onClick = onNewProject,
+                    icon = Codicons.NewFolder,
+                    contentDescription = "New project",
+                    visualSize = 36.dp,
+                    iconSize = 17.dp,
                     modifier = Modifier.testTag("drawer_new_project_button")
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f))
-                            .border(OrchGlass.cardBorder(), CircleShape)
-                    ) {
-                        Codicon(
-                            glyph = Codicons.NewFolder,
-                            contentDescription = "New project",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            size = 17.dp
-                        )
-                    }
-                }
+                )
                 Surface(
                     onClick = { onNewChatInProject(activeProjectId) },
                     shape = CircleShape,
@@ -241,9 +228,11 @@ fun SessionsDrawer(
                 }
             }
 
-            DrawerSearchBar(
+            OrchSearchBar(
                 query = searchQuery,
-                onQueryChange = { searchQuery = it }
+                onQueryChange = { searchQuery = it },
+                placeholder = "Search chats & projects…",
+                inputTestTag = "drawer_search_input"
             )
 
             Surface(
@@ -294,7 +283,12 @@ fun SessionsDrawer(
                                 .background(OrchSuccess.copy(alpha = 0.15f))
                                 .padding(horizontal = 8.dp, vertical = 3.dp)
                         ) {
-                            OrchPulsingDot(color = OrchSuccess, size = 6.dp)
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(OrchSuccess)
+                            )
                             Text(
                                 text = "$connectedConnectorCount",
                                 style = MaterialTheme.typography.labelMedium,
@@ -372,10 +366,15 @@ fun SessionsDrawer(
             } else {
                 if (showGeneralSection) {
                     item(key = "general-header") {
+                        val isGeneralSelected = !onConnectorsScreen && activeProjectId == null
                         GeneralHeader(
-                            selected = !onConnectorsScreen && activeProjectId == null,
+                            selected = isGeneralSelected,
                             expanded = generalExpanded,
                             count = filteredGeneralSessions.size,
+                            onSelect = {
+                                collapsedKeys = collapsedKeys - GENERAL_SECTION_KEY
+                                onSelectProject(null)
+                            },
                             onToggleExpand = { toggleCollapse(GENERAL_SECTION_KEY) },
                             onNewChat = { onNewChatInProject(null) },
                             modifier = Modifier.animateItem(
@@ -388,14 +387,13 @@ fun SessionsDrawer(
                     if (generalExpanded) {
                         if (filteredGeneralSessions.isEmpty()) {
                             item(key = "empty:general") {
-                                EmptyWorkspaceRow(
-                                    label = "Open General workspace",
-                                    onClick = { onSelectProject(null) },
-                                    modifier = Modifier.animateItem(
-                                        fadeInSpec = tween(180),
-                                        placementSpec = OrchMotion.GentleOffset,
-                                        fadeOutSpec = tween(140)
-                                    )
+                                Text(
+                                    text = "No chats yet",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 32.dp, top = 4.dp, bottom = 6.dp)
                                 )
                             }
                         } else {
@@ -419,13 +417,18 @@ fun SessionsDrawer(
                 filteredProjects.forEach { (project, projectSessions) ->
                     val projectKey = "project:${project.id}"
                     val projectExpanded = isSearching || projectKey !in collapsedKeys
+                    val isProjectSelected = !onConnectorsScreen && project.id == activeProjectId
                     item(key = projectKey) {
                         ProjectHeader(
                             project = project,
-                            selected = !onConnectorsScreen && project.id == activeProjectId,
+                            selected = isProjectSelected,
                             expanded = projectExpanded,
                             count = projectSessions.size,
                             deleting = deletingProjectId == project.id,
+                            onSelect = {
+                                collapsedKeys = collapsedKeys - projectKey
+                                onSelectProject(project.id)
+                            },
                             onToggleExpand = { toggleCollapse(projectKey) },
                             onNewChat = { onNewChatInProject(project.id) },
                             onLongPressDelete = { pendingDeleteProject = project },
@@ -439,14 +442,13 @@ fun SessionsDrawer(
                     if (projectExpanded) {
                         if (projectSessions.isEmpty()) {
                             item(key = "empty:${project.id}") {
-                                EmptyWorkspaceRow(
-                                    label = "Open ${project.name} workspace",
-                                    onClick = { onSelectProject(project.id) },
-                                    modifier = Modifier.animateItem(
-                                        fadeInSpec = tween(180),
-                                        placementSpec = OrchMotion.GentleOffset,
-                                        fadeOutSpec = tween(140)
-                                    )
+                                Text(
+                                    text = "No chats yet",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 32.dp, top = 4.dp, bottom = 6.dp)
                                 )
                             }
                         } else {
@@ -622,97 +624,11 @@ fun SessionsDrawer(
 }
 
 @Composable
-private fun DrawerSearchBar(
-    query: String,
-    onQueryChange: (String) -> Unit
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(42.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(OrchObsidianDeep.copy(alpha = 0.85f))
-            .border(
-                border = OrchGlass.cardBorder(highlighted = query.isNotEmpty()),
-                shape = RoundedCornerShape(14.dp)
-            )
-            .padding(horizontal = 12.dp)
-    ) {
-        Codicon(
-            glyph = Codicons.Search,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            size = 16.dp
-        )
-        Box(
-            contentAlignment = Alignment.CenterStart,
-            modifier = Modifier.weight(1f)
-        ) {
-            if (query.isEmpty()) {
-                Text(
-                    text = "Search chats & projects…",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            BasicTextField(
-                value = query,
-                onValueChange = onQueryChange,
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("drawer_search_input")
-            )
-        }
-        AnimatedVisibility(visible = query.isNotEmpty()) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .clickable { onQueryChange("") }
-            ) {
-                Codicon(
-                    glyph = Codicons.Close,
-                    contentDescription = "Clear search",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    size = 15.dp
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun EmptyWorkspaceRow(
-    label: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Text(
-        text = label,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f),
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(start = 22.dp, end = 6.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 9.dp)
-    )
-}
-
-@Composable
 private fun GeneralHeader(
     selected: Boolean,
     expanded: Boolean,
     count: Int,
+    onSelect: () -> Unit,
     onToggleExpand: () -> Unit,
     onNewChat: () -> Unit,
     modifier: Modifier = Modifier
@@ -736,17 +652,25 @@ private fun GeneralHeader(
                     Modifier
                 }
             )
-            .clickable(onClick = onToggleExpand)
-            .padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
+            .clickable(onClick = { if (selected) onToggleExpand() else onSelect() })
+            .padding(start = 6.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
     ) {
-        Codicon(
-            glyph = Codicons.ChevronRight,
-            contentDescription = if (expanded) "Collapse General" else "Expand General",
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            size = 14.dp,
-            modifier = Modifier.rotate(chevronRotation)
-        )
-        Spacer(Modifier.size(8.dp))
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onToggleExpand)
+        ) {
+            Codicon(
+                glyph = Codicons.ChevronRight,
+                contentDescription = if (expanded) "Collapse General" else "Expand General",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                size = 14.dp,
+                modifier = Modifier.rotate(chevronRotation)
+            )
+        }
+        Spacer(Modifier.size(4.dp))
         Codicon(
             glyph = Codicons.Folder,
             contentDescription = null,
@@ -792,6 +716,7 @@ private fun ProjectHeader(
     expanded: Boolean,
     count: Int,
     deleting: Boolean,
+    onSelect: () -> Unit,
     onToggleExpand: () -> Unit,
     onNewChat: () -> Unit,
     onLongPressDelete: () -> Unit,
@@ -819,22 +744,30 @@ private fun ProjectHeader(
             )
             .combinedClickable(
                 enabled = !deleting,
-                onClick = onToggleExpand,
+                onClick = { if (selected) onToggleExpand() else onSelect() },
                 onLongClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     onLongPressDelete()
                 }
             )
-            .padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
+            .padding(start = 6.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
     ) {
-        Codicon(
-            glyph = Codicons.ChevronRight,
-            contentDescription = if (expanded) "Collapse ${project.name}" else "Expand ${project.name}",
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            size = 14.dp,
-            modifier = Modifier.rotate(chevronRotation)
-        )
-        Spacer(Modifier.size(8.dp))
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .clickable(enabled = !deleting, onClick = onToggleExpand)
+        ) {
+            Codicon(
+                glyph = Codicons.ChevronRight,
+                contentDescription = if (expanded) "Collapse ${project.name}" else "Expand ${project.name}",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                size = 14.dp,
+                modifier = Modifier.rotate(chevronRotation)
+            )
+        }
+        Spacer(Modifier.size(4.dp))
         Codicon(
             glyph = Codicons.Folder,
             contentDescription = null,

@@ -4,7 +4,6 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -73,11 +72,6 @@ object OrchMotion {
     val DisclosureExit: ExitTransition =
         fadeOut(tween(130, easing = FastOutSlowInEasing)) +
             shrinkVertically(animationSpec = GentleSize)
-
-    val BouncySpring = spring<Float>(
-        dampingRatio = Spring.DampingRatioLowBouncy,
-        stiffness = 420f
-    )
 }
 
 object OrchGlass {

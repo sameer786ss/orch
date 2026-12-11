@@ -1,12 +1,10 @@
 package com.orch.app.ui.connectors
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,10 +30,8 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -51,7 +47,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -69,6 +64,8 @@ import com.orch.app.ui.ConnectorItemUi
 import com.orch.app.ui.ConnectorsUi
 import com.orch.app.ui.components.OrchAlertDialog
 import com.orch.app.ui.components.OrchBanner
+import com.orch.app.ui.components.OrchHeaderIconButton
+import com.orch.app.ui.components.OrchSearchBar
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.LocalOrchAdaptiveInfo
@@ -77,8 +74,6 @@ import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchGlassHighlight
 import com.orch.app.ui.theme.OrchMotion
-import com.orch.app.ui.theme.OrchObsidianDeep
-import com.orch.app.ui.theme.OrchPulsingDot
 import com.orch.app.ui.theme.OrchShimmerBlock
 import com.orch.app.ui.theme.OrchSuccess
 import com.orch.app.ui.theme.obsidianAmbientBackdrop
@@ -296,26 +291,12 @@ fun ConnectorsScreen(
                     .height(OrchDimens.TopBarHeight)
                     .padding(horizontal = 8.dp)
             ) {
-                IconButton(
+                OrchHeaderIconButton(
                     onClick = onBack,
+                    icon = Codicons.ArrowLeft,
+                    contentDescription = "Back to chat",
                     modifier = Modifier.testTag("connectors_back_button")
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f))
-                            .border(OrchGlass.specularBorder(topAlpha = 0.22f, bottomAlpha = 0.06f), CircleShape)
-                    ) {
-                        Codicon(
-                            glyph = Codicons.ArrowLeft,
-                            contentDescription = "Back to chat",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            size = 18.dp
-                        )
-                    }
-                }
+                )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Connectors",
@@ -350,26 +331,12 @@ fun ConnectorsScreen(
                         )
                     }
                 } else {
-                    IconButton(
+                    OrchHeaderIconButton(
                         onClick = onRefresh,
+                        icon = Codicons.Refresh,
+                        contentDescription = "Refresh connectors",
                         modifier = Modifier.testTag("connectors_refresh_button")
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f))
-                                .border(OrchGlass.specularBorder(topAlpha = 0.22f, bottomAlpha = 0.06f), CircleShape)
-                        ) {
-                            Codicon(
-                                glyph = Codicons.Refresh,
-                                contentDescription = "Refresh connectors",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                size = 18.dp
-                            )
-                        }
-                    }
+                    )
                 }
             }
 
@@ -379,9 +346,11 @@ fun ConnectorsScreen(
                     .fillMaxWidth()
                     .padding(bottom = 12.dp)
             ) {
-                ConnectorSearchBar(
+                OrchSearchBar(
                     query = searchQuery,
                     onQueryChange = { searchQuery = it },
+                    placeholder = "Search apps, tools, categories…",
+                    inputTestTag = "connectors_search_input",
                     modifier = Modifier.padding(horizontal = adaptive.horizontalMargin)
                 )
 
@@ -451,75 +420,6 @@ fun ConnectorsScreen(
 }
 
 @Composable
-private fun ConnectorSearchBar(
-    query: String,
-    onQueryChange: (String) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = modifier
-            .fillMaxWidth()
-            .height(42.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(OrchObsidianDeep.copy(alpha = 0.76f))
-            .border(
-                border = OrchGlass.cardBorder(highlighted = query.isNotEmpty()),
-                shape = RoundedCornerShape(14.dp)
-            )
-            .padding(horizontal = 12.dp)
-    ) {
-        Codicon(
-            glyph = Codicons.Search,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            size = 16.dp
-        )
-        Box(
-            contentAlignment = Alignment.CenterStart,
-            modifier = Modifier.weight(1f)
-        ) {
-            if (query.isEmpty()) {
-                Text(
-                    text = "Search apps, tools, categories…",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            BasicTextField(
-                value = query,
-                onValueChange = onQueryChange,
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("connectors_search_input")
-            )
-        }
-        AnimatedVisibility(visible = query.isNotEmpty()) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .clickable { onQueryChange("") }
-            ) {
-                Codicon(
-                    glyph = Codicons.Close,
-                    contentDescription = "Clear search",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    size = 15.dp
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun CategoryFilterPill(
     label: String,
     count: Int,
@@ -558,9 +458,11 @@ private fun CategoryFilterPill(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
         ) {
             if (accentDotColor != null) {
-                OrchPulsingDot(
-                    color = if (selected) MaterialTheme.colorScheme.onPrimary else accentDotColor,
-                    size = 6.dp
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(if (selected) MaterialTheme.colorScheme.onPrimary else accentDotColor)
                 )
             }
             Text(
@@ -614,7 +516,7 @@ private fun ConnectorCard(
                         .size(46.dp)
                         .clip(RoundedCornerShape(13.dp))
                         .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                        .border(OrchGlass.specularBorder(topAlpha = 0.20f, bottomAlpha = 0.05f), RoundedCornerShape(13.dp))
+                        .border(OrchGlass.cardBorder(), RoundedCornerShape(13.dp))
                 ) {
                     ConnectorLogo(iconUrl = def.iconUrl)
                 }
@@ -658,25 +560,6 @@ private fun ConnectorCard(
                         }
                     }
                 }
-
-                if (item.connected && !item.busy) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(OrchSuccess.copy(alpha = 0.14f))
-                            .border(BorderStroke(1.dp, OrchSuccess.copy(alpha = 0.28f)), CircleShape)
-                            .padding(horizontal = 9.dp, vertical = 4.dp)
-                    ) {
-                        OrchPulsingDot(color = OrchSuccess, size = 6.dp)
-                        Text(
-                            text = "Connected",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                            color = OrchSuccess
-                        )
-                    }
-                }
             }
 
             Spacer(Modifier.height(11.dp))
@@ -697,14 +580,29 @@ private fun ConnectorCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(
-                    text = if (item.connected) "Active in all chats" else "OAuth integration",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
+                if (item.connected) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(OrchSuccess)
+                        )
+                        Text(
+                            text = "Connected",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                            color = OrchSuccess,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
                 Spacer(Modifier.width(12.dp))
                 if (item.connected) {
                     Surface(

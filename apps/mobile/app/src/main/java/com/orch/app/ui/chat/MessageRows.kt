@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -696,9 +695,7 @@ private fun CopyAction(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
-        modifier = Modifier
-            .height(32.dp)
-            .offset(x = if (!hasCopy) 0.dp else if (alignEnd) 8.dp else (-8).dp)
+        modifier = Modifier.heightIn(min = 36.dp)
     ) {
         if (alignEnd && timeText != null) {
             Text(
@@ -711,7 +708,7 @@ private fun CopyAction(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(32.dp)
+                    .size(36.dp)
                     .clip(MaterialTheme.shapes.small)
                     .clickable {
                         scope.launch {

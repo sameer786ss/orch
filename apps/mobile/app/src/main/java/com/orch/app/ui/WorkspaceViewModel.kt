@@ -155,6 +155,22 @@ class WorkspaceViewModel(
         workspaceState.update { it.copy(projectError = null) }
     }
 
+    fun syncActiveProject(projectId: String?) {
+        val resolved = projectId?.let { id -> workspaceState.value.projects.firstOrNull { it.id == id } }
+        generalSelected = resolved == null
+        if (workspaceState.value.activeProjectId != resolved?.id) {
+            workspaceState.update { it.copy(activeProjectId = resolved?.id) }
+            scope.launch { preferences.setActiveProjectId(resolved?.id) }
+        }
+    }
+
+    fun onChatWorkspaceChanged(workspace: String) {
+        val activeTerminalWorkspace = terminal.state.value.workspace
+        if (activeTerminalWorkspace.isNotEmpty() && activeTerminalWorkspace != workspace) {
+            terminal.disconnect()
+        }
+    }
+
     fun createProject(name: String, path: String?, repoUrl: String?, onSuccess: () -> Unit) {
         val trimmedName = name.trim()
         if (trimmedName.isEmpty() || workspaceState.value.projectBusy) return
@@ -168,6 +184,7 @@ class WorkspaceViewModel(
                 )
             }.onSuccess { created ->
                 generalSelected = false
+                onChatWorkspaceChanged(created.workspace)
                 workspaceState.update { state ->
                     val withoutDup = state.projects.filterNot { it.id == created.id }
                     state.copy(
@@ -194,10 +211,14 @@ class WorkspaceViewModel(
         if (projectId == null) {
             generalSelected = true
             workspaceState.update { it.copy(activeProjectId = null) }
-            terminal.disconnect()
-            onProjectChangedForChat(null)
+            onChatWorkspaceChanged(CLOUD_SCRATCH_WORKSPACE)
+            if (isChatProjectLocked()) {
+                onStartNewChat(null)
+            } else {
+                onProjectChangedForChat(null)
+            }
             scope.launch { preferences.setActiveProjectId(null) }
-            refreshWorkspaceSessions("cloud://scratch")
+            refreshWorkspaceSessions(CLOUD_SCRATCH_WORKSPACE)
             return
         }
         val target = workspaceState.value.projects.firstOrNull { it.id == projectId } ?: return
@@ -252,8 +273,12 @@ class WorkspaceViewModel(
     }
 
     private fun activateProject(project: CloudProjectDto) {
-        terminal.disconnect()
-        onProjectChangedForChat(project)
+        onChatWorkspaceChanged(project.workspace)
+        if (isChatProjectLocked()) {
+            onStartNewChat(project.id)
+        } else {
+            onProjectChangedForChat(project)
+        }
         scope.launch { core.warmProject(project.id) }
     }
 

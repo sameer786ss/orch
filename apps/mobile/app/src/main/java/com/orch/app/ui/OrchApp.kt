@@ -63,6 +63,7 @@ import com.orch.app.ui.sheets.FilesPanelContent
 import com.orch.app.ui.sheets.FilesSheet
 import com.orch.app.ui.sheets.ModelSheet
 import com.orch.app.ui.sheets.NewProjectSheet
+import com.orch.app.ui.sheets.ProjectPickerSheet
 import com.orch.app.ui.sheets.TerminalPanelContent
 import com.orch.app.ui.sheets.TerminalSheet
 import com.orch.app.ui.theme.LocalOrchAdaptiveInfo
@@ -78,7 +79,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
-private enum class Sheet { None, Attach, NewProject, Files, Terminal, Models, Account }
+private enum class Sheet { None, Attach, Projects, NewProject, Files, Terminal, Models, Account }
 private enum class AppScreen { Chat, Connectors }
 
 @Composable
@@ -133,10 +134,10 @@ fun OrchApp(
     }
 
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) {
-        vm.addAttachments(it)
+        vm.chatController.addAttachments(it)
     }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
-        vm.addAttachments(it)
+        vm.chatController.addAttachments(it)
     }
 
     val title = remember(workspace.sessions, chat.sessionId) {
@@ -152,11 +153,11 @@ fun OrchApp(
             sessions = workspace.sessions,
             hasMoreSessions = workspace.sessionsNextCursor != null,
             loadingMoreSessions = workspace.loadingMoreSessions,
-            onLoadMoreSessions = vm::loadMoreSessions,
+            onLoadMoreSessions = vm.sessionsController::loadMoreSessions,
             loadFailed = workspace.sessionsFailed,
             onRetry = {
-                vm.refreshProjects()
-                vm.refreshSessions()
+                vm.workspaceController.refreshProjects()
+                vm.sessionsController.refreshSessions()
             },
             activeId = chat.sessionId,
             userName = userName,
@@ -164,31 +165,31 @@ fun OrchApp(
             connectedConnectorCount = connectors.items.count { it.connected },
             onNewProject = {
                 screen = AppScreen.Chat
-                vm.clearProjectError()
+                vm.workspaceController.clearProjectError()
                 if (!isExpanded) scope.launch { drawerState.close() }
                 sheet = Sheet.NewProject
             },
             onSelectProject = { projectId ->
-                vm.selectProject(projectId)
+                vm.workspaceController.selectProject(projectId)
                 screen = AppScreen.Chat
                 if (!isExpanded) scope.launch { drawerState.close() }
             },
             onNewChatInProject = { projectId ->
-                vm.newChat(projectId = projectId)
+                vm.chatController.newChat(projectId = projectId)
                 screen = AppScreen.Chat
                 if (!isExpanded) scope.launch { drawerState.close() }
             },
-            onDeleteProject = vm::deleteProject,
+            onDeleteProject = vm.workspaceController::deleteProject,
             onConnectors = {
                 screen = AppScreen.Connectors
                 if (!isExpanded) scope.launch { drawerState.close() }
             },
             onOpen = {
-                vm.openSession(it)
+                vm.chatController.openSession(it)
                 screen = AppScreen.Chat
                 if (!isExpanded) scope.launch { drawerState.close() }
             },
-            onDelete = vm::deleteSession,
+            onDelete = vm.chatController::deleteSession,
             onAccount = {
                 if (!isExpanded) scope.launch { drawerState.close() }
                 sheet = Sheet.Account
@@ -224,46 +225,42 @@ fun OrchApp(
                     attachments = attachments,
                     models = modelUi.models,
                     selectedModelId = modelUi.selectedModelId,
-                    thinkingEffort = modelUi.thinkingEffort,
                     connectorIcons = connectorIcons,
                     snackbar = snackbar,
                     showMenuButton = !isExpanded,
                     onMenu = { scope.launch { drawerState.open() } },
-                    onPickProject = {
-                        vm.clearProjectError()
-                        sheet = Sheet.NewProject
-                    },
+                    onPickProject = { sheet = Sheet.Projects },
                     onOpenExplorer = {
                         sheet = if (isExpanded && sheet == Sheet.Files) Sheet.None else Sheet.Files
                     },
                     onOpenTerminal = {
                         sheet = if (isExpanded && sheet == Sheet.Terminal) Sheet.None else Sheet.Terminal
                     },
-                    onSend = vm::send,
-                    onStop = vm::stop,
+                    onSend = vm.chatController::send,
+                    onStop = vm.chatController::stop,
                     onAttach = { sheet = Sheet.Attach },
                     onPickModel = { sheet = Sheet.Models },
-                    onRemoveAttachment = vm::removeAttachment,
-                    onOpenFile = vm::openFile,
-                    onOpenDiff = vm::openDiff,
-                    onLoadEarlier = vm::loadEarlier,
-                    onRetryLoad = { vm.openSession(chat.sessionId, force = true) },
-                    loadBlob = vm::loadBlobFile,
-                    loadDiff = vm::loadDiffDocument,
-                    onStartDictation = vm::startDictation,
-                    onPushDictationPcm = vm::pushDictationPcm,
-                    onStopDictation = vm::stopDictation,
-                    onCancelDictation = vm::cancelDictation,
-                    onSearchFiles = vm::searchWorkspaceFiles
+                    onRemoveAttachment = vm.chatController::removeAttachment,
+                    onOpenFile = vm.workspaceController::openFile,
+                    onOpenDiff = vm.workspaceController::openDiff,
+                    onLoadEarlier = vm.chatController::loadEarlier,
+                    onRetryLoad = { vm.chatController.openSession(chat.sessionId, force = true) },
+                    loadBlob = vm.workspaceController::loadBlobFile,
+                    loadDiff = vm.workspaceController::loadDiffDocument,
+                    onStartDictation = vm.chatController::startDictation,
+                    onPushDictationPcm = vm.chatController::pushDictationPcm,
+                    onStopDictation = vm.chatController::stopDictation,
+                    onCancelDictation = vm.chatController::cancelDictation,
+                    onSearchFiles = vm.workspaceController::searchWorkspaceFiles
                 )
 
                 ConnectorsOverlay(
                     visible = screen == AppScreen.Connectors,
                     connectors = connectors,
                     onBack = { screen = AppScreen.Chat },
-                    onRefresh = vm::loadConnectors,
-                    onConnect = { id -> vm.connectConnector(id, launchOAuth) },
-                    onDisconnect = vm::disconnectConnector
+                    onRefresh = vm.connectorsController::loadConnectors,
+                    onConnect = { id -> vm.connectorsController.connectConnector(id, launchOAuth) },
+                    onDisconnect = vm.connectorsController::disconnectConnector
                 )
             }
 
@@ -282,9 +279,9 @@ fun OrchApp(
                             ArtifactPanelContent(
                                 state = artifactUi.state,
                                 saving = artifactUi.saving,
-                                onSave = vm::saveArtifact,
-                                onOpenFile = vm::openFile,
-                                onDismiss = vm::closeArtifact
+                                onSave = vm.workspaceController::saveArtifact,
+                                onOpenFile = vm.workspaceController::openFile,
+                                onDismiss = vm.workspaceController::closeArtifact
                             )
                         }
                         sheet == Sheet.Files -> {
@@ -293,9 +290,9 @@ fun OrchApp(
                                 repoName = chat.workspaceName,
                                 files = files,
                                 docked = true,
-                                onBrowse = vm::browseFiles,
-                                onNavigateUp = vm::browseUp,
-                                onOpen = vm::openFile,
+                                onBrowse = vm.workspaceController::browseFiles,
+                                onNavigateUp = vm.workspaceController::browseUp,
+                                onOpen = vm.workspaceController::openFile,
                                 onDismiss = { sheet = Sheet.None }
                             )
                         }
@@ -305,11 +302,11 @@ fun OrchApp(
                                 repoName = chat.workspaceName,
                                 workspace = chat.workspaceUri,
                                 terminal = terminal,
-                                onConnect = vm::connectTerminal,
-                                onInput = vm::sendTerminalInput,
-                                onResize = vm::resizeTerminal,
-                                onClear = vm::clearTerminal,
-                                onDisconnect = vm::disconnectTerminal,
+                                onConnect = vm.workspaceController::connectTerminal,
+                                onInput = vm.workspaceController::sendTerminalInput,
+                                onResize = vm.workspaceController::resizeTerminal,
+                                onClear = vm.workspaceController::clearTerminal,
+                                onDisconnect = vm.workspaceController::disconnectTerminal,
                                 onDismiss = { sheet = Sheet.None }
                             )
                         }
@@ -373,12 +370,26 @@ fun OrchApp(
 
     when (sheet) {
         Sheet.None -> Unit
+        Sheet.Projects -> ProjectPickerSheet(
+            projects = workspace.projects,
+            activeProjectId = chat.project?.id,
+            onSelectProject = { projectId ->
+                if (projectId != chat.project?.id) {
+                    vm.workspaceController.selectProject(projectId)
+                }
+                sheet = Sheet.None
+            },
+            onNewProject = {
+                vm.workspaceController.clearProjectError()
+                sheet = Sheet.NewProject
+            },
+            onDismiss = { sheet = Sheet.None }
+        )
         Sheet.NewProject -> NewProjectSheetHost(
             vm = vm,
             onDismiss = { sheet = Sheet.None }
         )
         Sheet.Attach -> AttachmentSheet(
-            connectors = connectors,
             onPickImages = {
                 sheet = Sheet.None
                 imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -386,10 +397,6 @@ fun OrchApp(
             onPickFiles = {
                 sheet = Sheet.None
                 filePicker.launch(arrayOf("*/*"))
-            },
-            onManageConnectors = {
-                sheet = Sheet.None
-                screen = AppScreen.Connectors
             },
             onDismiss = { sheet = Sheet.None }
         )
@@ -416,8 +423,8 @@ fun OrchApp(
             models = modelUi.models,
             selectedId = modelUi.selectedModelId,
             thinkingEffort = modelUi.thinkingEffort,
-            onSelectModel = vm::selectModel,
-            onSelectThinkingEffort = vm::selectThinkingEffort,
+            onSelectModel = vm.chatController::selectModel,
+            onSelectThinkingEffort = vm.chatController::selectThinkingEffort,
             onDismiss = { sheet = Sheet.None }
         )
         Sheet.Account -> AccountSheetHost(
@@ -436,9 +443,9 @@ fun OrchApp(
         ArtifactModalBottomSheet(
             state = artifactUi.state,
             saving = artifactUi.saving,
-            onSave = vm::saveArtifact,
-            onOpenFile = vm::openFile,
-            onDismiss = vm::closeArtifact
+            onSave = vm.workspaceController::saveArtifact,
+            onOpenFile = vm.workspaceController::openFile,
+            onDismiss = vm.workspaceController::closeArtifact
         )
     }
 }
@@ -453,9 +460,9 @@ private fun NewProjectSheetHost(
         projectBusy = workspace.projectBusy,
         projectError = workspace.projectError,
         onCreateProject = { name, path, repoUrl ->
-            vm.createProject(name, path, repoUrl, onDismiss)
+            vm.workspaceController.createProject(name, path, repoUrl, onDismiss)
         },
-        onClearError = vm::clearProjectError,
+        onClearError = vm.workspaceController::clearProjectError,
         onDismiss = onDismiss
     )
 }
@@ -470,9 +477,9 @@ private fun FilesSheetHost(
     FilesSheet(
         repoName = repoName,
         files = files,
-        onBrowse = vm::browseFiles,
-        onNavigateUp = vm::browseUp,
-        onOpen = vm::openFile,
+        onBrowse = vm.workspaceController::browseFiles,
+        onNavigateUp = vm.workspaceController::browseUp,
+        onOpen = vm.workspaceController::openFile,
         onDismiss = onDismiss
     )
 }
@@ -489,11 +496,11 @@ private fun TerminalSheetHost(
         repoName = repoName,
         workspace = workspace,
         terminal = terminal,
-        onConnect = vm::connectTerminal,
-        onInput = vm::sendTerminalInput,
-        onResize = vm::resizeTerminal,
-        onClear = vm::clearTerminal,
-        onDisconnect = vm::disconnectTerminal,
+        onConnect = vm.workspaceController::connectTerminal,
+        onInput = vm.workspaceController::sendTerminalInput,
+        onResize = vm.workspaceController::resizeTerminal,
+        onClear = vm.workspaceController::clearTerminal,
+        onDisconnect = vm.workspaceController::disconnectTerminal,
         onDismiss = onDismiss
     )
 }
