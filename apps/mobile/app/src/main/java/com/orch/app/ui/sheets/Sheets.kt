@@ -640,15 +640,20 @@ fun AccountSheet(
     if (confirmSignOut) {
         OrchAlertDialog(
             title = "Sign out?",
-            text = "You will need to sign in again to access your workspaces and chats.",
+            onDismiss = { confirmSignOut = false },
             confirmLabel = "Sign out",
             confirmColor = MaterialTheme.colorScheme.error,
             onConfirm = {
                 confirmSignOut = false
                 onSignOut()
-            },
-            onDismiss = { confirmSignOut = false }
-        )
+            }
+        ) {
+            Text(
+                text = "You will need to sign in again to access your workspaces and chats.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 
