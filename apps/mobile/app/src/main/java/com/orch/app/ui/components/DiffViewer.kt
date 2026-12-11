@@ -77,7 +77,7 @@ import kotlinx.coroutines.withContext
 private const val MAX_INLINE_PREVIEW_LINES = 80
 private val AddedRowBg = OrchAdded.copy(alpha = 0.13f)
 private val RemovedRowBg = OrchRemoved.copy(alpha = 0.13f)
-private val ModifiedBadgeColor = Color(0xFF4A9EFF)
+private val ModifiedBadgeColor = Color(0xFFFF8A4C)
 
 fun diffChangeLabel(kind: DiffChangeKind): String = when (kind) {
     DiffChangeKind.CREATED -> "Created"

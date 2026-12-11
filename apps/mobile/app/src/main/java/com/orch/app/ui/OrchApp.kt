@@ -6,13 +6,12 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -41,6 +40,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -64,6 +65,8 @@ import com.orch.app.ui.theme.OrchBackground
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchIceTint
 import com.orch.app.ui.theme.OrchMotion
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import io.sentry.Sentry
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
@@ -92,6 +95,7 @@ fun OrchApp(
     val isExpanded = adaptive.isExpandedLayout
     val scope = rememberCoroutineScope()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val drawerHazeState = rememberHazeState()
     val snackbar = remember { SnackbarHostState() }
     var sheet by rememberSaveable { mutableStateOf(Sheet.None) }
     var screen by rememberSaveable { mutableStateOf(AppScreen.Chat) }
@@ -182,7 +186,8 @@ fun OrchApp(
             onAccount = {
                 if (!isExpanded) scope.launch { drawerState.close() }
                 sheet = Sheet.Account
-            }
+            },
+            drawerHazeState = if (isExpanded) null else drawerHazeState
         )
     }
 
@@ -192,74 +197,78 @@ fun OrchApp(
             sheet == Sheet.Terminal
         )
 
+    val connectorIcons = remember(connectors.items) {
+        connectors.items.mapNotNull { item ->
+            item.definition.iconUrl?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                item.definition.id.lowercase() to it
+            }
+        }.toMap()
+    }
+
     val mainBody: @Composable () -> Unit = {
-        Row(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (isExpanded) Modifier else Modifier.hazeSource(state = drawerHazeState))
+        ) {
             Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                AnimatedContent(
-                    targetState = screen,
-                    transitionSpec = {
-                        val toConnectors = targetState == AppScreen.Connectors
-                        val enter = fadeIn(tween(220)) + slideInHorizontally(
-                            animationSpec = OrchMotion.GentleOffset,
-                            initialOffsetX = { full -> if (toConnectors) full / 6 else -full / 6 }
-                        )
-                        val exit = fadeOut(tween(160)) + slideOutHorizontally(
-                            animationSpec = OrchMotion.GentleOffset,
-                            targetOffsetX = { full -> if (toConnectors) -full / 10 else full / 10 }
-                        )
-                        enter togetherWith exit
+                ChatScreen(
+                    title = title,
+                    chat = chat,
+                    attachments = attachments,
+                    models = modelUi.models,
+                    selectedModelId = modelUi.selectedModelId,
+                    thinkingEffort = modelUi.thinkingEffort,
+                    connectorIcons = connectorIcons,
+                    snackbar = snackbar,
+                    showMenuButton = !isExpanded,
+                    onMenu = { scope.launch { drawerState.open() } },
+                    onPickProject = {
+                        vm.clearProjectError()
+                        sheet = Sheet.NewProject
                     },
-                    label = "orchMainScreen"
-                ) { activeScreen ->
-                    when (activeScreen) {
-                        AppScreen.Chat -> {
-                            val connectorIcons = remember(connectors.items) {
-                                connectors.items.mapNotNull { item ->
-                                    item.definition.iconUrl?.trim()?.takeIf { it.isNotEmpty() }?.let {
-                                        item.definition.id.lowercase() to it
-                                    }
-                                }.toMap()
-                            }
-                            ChatScreen(
-                                title = title,
-                                chat = chat,
-                                attachments = attachments,
-                                models = modelUi.models,
-                                selectedModelId = modelUi.selectedModelId,
-                                thinkingEffort = modelUi.thinkingEffort,
-                                connectorIcons = connectorIcons,
-                                snackbar = snackbar,
-                                showMenuButton = !isExpanded,
-                                onMenu = { scope.launch { drawerState.open() } },
-                                onPickProject = {
-                                    vm.clearProjectError()
-                                    sheet = Sheet.NewProject
-                                },
-                                onOpenExplorer = {
-                                    sheet = if (isExpanded && sheet == Sheet.Files) Sheet.None else Sheet.Files
-                                },
-                                onOpenTerminal = {
-                                    sheet = if (isExpanded && sheet == Sheet.Terminal) Sheet.None else Sheet.Terminal
-                                },
-                                onSend = vm::send,
-                                onStop = vm::stop,
-                                onAttach = { sheet = Sheet.Attach },
-                                onPickModel = { sheet = Sheet.Models },
-                                onRemoveAttachment = vm::removeAttachment,
-                                onOpenFile = vm::openFile,
-                                onOpenDiff = vm::openDiff,
-                                onLoadEarlier = vm::loadEarlier,
-                                onRetryLoad = { vm.openSession(chat.sessionId, force = true) },
-                                loadBlob = vm::loadBlobFile,
-                                loadDiff = vm::loadDiffDocument,
-                                onStartDictation = vm::startDictation,
-                                onPushDictationPcm = vm::pushDictationPcm,
-                                onStopDictation = vm::stopDictation,
-                                onCancelDictation = vm::cancelDictation,
-                                onSearchFiles = vm::searchWorkspaceFiles
-                            )
-                        }
-                        AppScreen.Connectors -> ConnectorsScreen(
+                    onOpenExplorer = {
+                        sheet = if (isExpanded && sheet == Sheet.Files) Sheet.None else Sheet.Files
+                    },
+                    onOpenTerminal = {
+                        sheet = if (isExpanded && sheet == Sheet.Terminal) Sheet.None else Sheet.Terminal
+                    },
+                    onSend = vm::send,
+                    onStop = vm::stop,
+                    onAttach = { sheet = Sheet.Attach },
+                    onPickModel = { sheet = Sheet.Models },
+                    onRemoveAttachment = vm::removeAttachment,
+                    onOpenFile = vm::openFile,
+                    onOpenDiff = vm::openDiff,
+                    onLoadEarlier = vm::loadEarlier,
+                    onRetryLoad = { vm.openSession(chat.sessionId, force = true) },
+                    loadBlob = vm::loadBlobFile,
+                    loadDiff = vm::loadDiffDocument,
+                    onStartDictation = vm::startDictation,
+                    onPushDictationPcm = vm::pushDictationPcm,
+                    onStopDictation = vm::stopDictation,
+                    onCancelDictation = vm::cancelDictation,
+                    onSearchFiles = vm::searchWorkspaceFiles
+                )
+
+                AnimatedVisibility(
+                    visible = screen == AppScreen.Connectors,
+                    enter = fadeIn(tween(220)) + slideInHorizontally(
+                        animationSpec = OrchMotion.GentleOffset,
+                        initialOffsetX = { full -> full / 5 }
+                    ),
+                    exit = fadeOut(tween(180)) + slideOutHorizontally(
+                        animationSpec = OrchMotion.GentleOffset,
+                        targetOffsetX = { full -> full / 5 }
+                    ),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(OrchBackground)
+                    ) {
+                        ConnectorsScreen(
                             connectors = connectors,
                             onBack = { screen = AppScreen.Chat },
                             onRefresh = vm::loadConnectors,
@@ -342,25 +351,30 @@ fun OrchApp(
             mainBody()
         }
     } else {
+        val drawerShape = RoundedCornerShape(
+            topEnd = OrchDimens.DrawerCornerRadius,
+            bottomEnd = OrchDimens.DrawerCornerRadius
+        )
         ModalNavigationDrawer(
             drawerState = drawerState,
             gesturesEnabled = screen == AppScreen.Chat,
-            scrimColor = OrchBackground.copy(alpha = 0.62f),
+            scrimColor = OrchBackground.copy(alpha = 0.45f),
             drawerContent = {
                 ModalDrawerSheet(
-                    drawerContainerColor = OrchBackground,
-                    drawerShape = RoundedCornerShape(
-                        topEnd = OrchDimens.DrawerCornerRadius,
-                        bottomEnd = OrchDimens.DrawerCornerRadius
-                    ),
+                    drawerContainerColor = Color.Transparent,
+                    drawerShape = drawerShape,
                     windowInsets = WindowInsets(0),
                     modifier = Modifier.width(OrchDimens.ModalDrawerMaxWidth)
                 ) {
-                    Row(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(drawerShape)
+                    ) {
                         Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                             drawerContent()
                         }
-                        VerticalDivider(color = OrchIceTint.copy(alpha = 0.12f))
+                        VerticalDivider(color = OrchIceTint.copy(alpha = 0.16f))
                     }
                 }
             }

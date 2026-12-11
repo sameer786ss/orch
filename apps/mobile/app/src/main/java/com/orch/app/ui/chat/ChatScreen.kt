@@ -24,24 +24,27 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -99,14 +102,15 @@ import com.orch.app.ui.components.OrchCenteredSpinner
 import com.orch.app.ui.components.OrchEmptyMessage
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
+import com.orch.app.ui.theme.OrchAccent
 import com.orch.app.ui.theme.OrchBackground
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchIceTint
 import com.orch.app.ui.theme.OrchMotion
 import com.orch.app.ui.theme.obsidianAmbientBackdrop
-import com.orch.app.ui.theme.obsidianFrostedBar
 import com.orch.app.ui.theme.obsidianGlass
+import com.orch.app.ui.theme.obsidianTopScrim
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.glass.hazeGlassContainer
 import dev.chrisbanes.haze.hazeSource
@@ -157,10 +161,14 @@ fun ChatScreen(
     val hazeState = rememberHazeState()
     val density = LocalDensity.current
     var topBarHeightPx by remember { mutableIntStateOf(0) }
-    var composerHeightPx by remember { mutableIntStateOf(0) }
+    var capsuleHeightPx by remember { mutableIntStateOf(0) }
 
-    val topBarHeight = with(density) { topBarHeightPx.toDp() }.coerceAtLeast(OrchDimens.TopBarHeight)
-    val composerHeight = with(density) { composerHeightPx.toDp() }.coerceAtLeast(112.dp)
+    val topBarHeight = with(density) { topBarHeightPx.toDp() }.coerceAtLeast(OrchDimens.TopBarHeight + 16.dp)
+    val capsuleHeight = with(density) { capsuleHeightPx.toDp() }.coerceAtLeast(108.dp)
+    val bottomSystemInset = WindowInsets.ime.union(WindowInsets.navigationBars)
+        .asPaddingValues()
+        .calculateBottomPadding()
+    val composerBottomClearance = capsuleHeight + bottomSystemInset
 
     val model = remember(models, selectedModelId) { models.firstOrNull { it.id == selectedModelId } }
     val contextRatio = remember(chat.contextTokens, model) {
@@ -188,9 +196,9 @@ fun ChatScreen(
             hazeState = hazeState,
             chat = chat,
             connectorIcons = connectorIcons,
-            topContentPadding = topBarHeight + 12.dp,
-            bottomContentPadding = composerHeight + 24.dp,
-            floatingBottomClearance = composerHeight + 12.dp,
+            topContentPadding = topBarHeight + 8.dp,
+            bottomContentPadding = composerBottomClearance + 22.dp,
+            floatingBottomClearance = composerBottomClearance + 10.dp,
             snackbarVisible = snackbar.currentSnackbarData != null,
             loadBlob = loadBlob,
             loadDiff = loadDiff,
@@ -221,7 +229,7 @@ fun ChatScreen(
                 .padding(
                     start = 14.dp,
                     end = 14.dp,
-                    bottom = composerHeight + 8.dp
+                    bottom = composerBottomClearance + 8.dp
                 )
         )
 
@@ -230,7 +238,6 @@ fun ChatScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .onSizeChanged { composerHeightPx = it.height }
         ) {
             key(chat.sessionId) {
                 Composer(
@@ -256,6 +263,7 @@ fun ChatScreen(
                     onStopDictation = onStopDictation,
                     onCancelDictation = onCancelDictation,
                     onSearchFiles = onSearchFiles,
+                    onCapsuleHeightChanged = { capsuleHeightPx = it },
                     modifier = Modifier
                         .widthIn(max = OrchDimens.ContentMaxWidth + 24.dp)
                         .navigationBarsPadding()
@@ -278,66 +286,47 @@ private fun TopBar(
     onOpenTerminal: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Column(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .obsidianFrostedBar(
-                hazeState = hazeState,
-                blurRadius = 26.dp,
-                topEdgeFade = true
-            )
+            .obsidianTopScrim()
+            .statusBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .statusBarsPadding()
-                .height(OrchDimens.TopBarHeight)
-                .padding(
-                    start = if (showMenuButton) 8.dp else OrchDimens.ScreenPadding,
-                    end = 8.dp
-                )
+                .hazeGlassContainer(mergeDistance = 10.dp)
         ) {
             if (showMenuButton) {
-                IconButton(
+                FloatingGlassOrb(
+                    hazeState = hazeState,
+                    icon = Codicons.Menu,
+                    contentDescription = "Projects and chats",
                     onClick = onMenu,
                     modifier = Modifier.testTag("topbar_menu_button")
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(38.dp)
-                            .obsidianGlass(
-                                hazeState = hazeState,
-                                shape = CircleShape,
-                                clear = true,
-                                tintAlpha = 0.08f,
-                                borderTopAlpha = 0.22f
-                            )
-                    ) {
-                        Codicon(
-                            glyph = Codicons.Menu,
-                            contentDescription = "Projects and chats",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            size = 18.dp
-                        )
-                    }
-                }
+                )
             }
 
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = OrchDimens.TouchTarget)
-                    .clip(MaterialTheme.shapes.medium)
-                    .clickable(onClick = onPickProject)
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                    .heightIn(min = 44.dp)
+                    .obsidianGlass(
+                        hazeState = hazeState,
+                        shape = RoundedCornerShape(22.dp),
+                        tintAlpha = 0.11f,
+                        borderTopAlpha = 0.26f
+                    )
+                    .clickable(role = Role.Button, onClick = onPickProject)
+                    .padding(horizontal = 14.dp, vertical = 5.dp),
                 verticalArrangement = Arrangement.Center
             ) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -349,12 +338,12 @@ private fun TopBar(
                     Codicon(
                         glyph = Codicons.Folder,
                         contentDescription = null,
-                        tint = OrchIceTint.copy(alpha = 0.72f),
-                        size = 12.dp
+                        tint = OrchIceTint.copy(alpha = 0.76f),
+                        size = 11.dp
                     )
                     Text(
                         text = project?.name ?: "General workspace",
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -363,69 +352,61 @@ private fun TopBar(
                     Codicon(
                         glyph = Codicons.ChevronDown,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-                        size = 12.dp
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                        size = 11.dp
                     )
                 }
             }
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.hazeGlassContainer(mergeDistance = 10.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                IconButton(
+                FloatingGlassOrb(
+                    hazeState = hazeState,
+                    icon = Codicons.FolderOpened,
+                    contentDescription = "File explorer",
                     onClick = onOpenExplorer,
                     modifier = Modifier.testTag("topbar_explorer_button")
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(38.dp)
-                            .obsidianGlass(
-                                hazeState = hazeState,
-                                shape = CircleShape,
-                                clear = true,
-                                tintAlpha = 0.08f,
-                                borderTopAlpha = 0.22f
-                            )
-                    ) {
-                        Codicon(
-                            glyph = Codicons.FolderOpened,
-                            contentDescription = "File explorer",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            size = 18.dp
-                        )
-                    }
-                }
-                IconButton(
+                )
+                FloatingGlassOrb(
+                    hazeState = hazeState,
+                    icon = Codicons.Terminal,
+                    contentDescription = "Terminal",
                     onClick = onOpenTerminal,
                     modifier = Modifier.testTag("topbar_terminal_button")
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(38.dp)
-                            .obsidianGlass(
-                                hazeState = hazeState,
-                                shape = CircleShape,
-                                clear = true,
-                                tintAlpha = 0.08f,
-                                borderTopAlpha = 0.22f
-                            )
-                    ) {
-                        Codicon(
-                            glyph = Codicons.Terminal,
-                            contentDescription = "Terminal",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            size = 18.dp
-                        )
-                    }
-                }
+                )
             }
         }
-        HorizontalDivider(
-            thickness = 0.75.dp,
-            color = OrchIceTint.copy(alpha = 0.09f)
+    }
+}
+
+@Composable
+private fun FloatingGlassOrb(
+    hazeState: HazeState,
+    icon: String,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .size(42.dp)
+            .obsidianGlass(
+                hazeState = hazeState,
+                shape = CircleShape,
+                tintAlpha = 0.12f,
+                borderTopAlpha = 0.28f
+            )
+            .clickable(role = Role.Button, onClick = onClick)
+    ) {
+        Codicon(
+            glyph = icon,
+            contentDescription = contentDescription,
+            tint = MaterialTheme.colorScheme.onSurface,
+            size = 18.dp
         )
     }
 }
@@ -701,36 +682,24 @@ private fun EmptyState(
                     Box(contentAlignment = Alignment.Center) {
                         Box(
                             modifier = Modifier
-                                .size(96.dp)
+                                .size(98.dp)
                                 .scale(haloScale)
                                 .background(
                                     brush = Brush.radialGradient(
                                         colors = listOf(
-                                            OrchIceTint.copy(alpha = 0.14f),
+                                            OrchAccent.copy(alpha = 0.22f),
                                             Color.Transparent
                                         )
                                     ),
                                     shape = CircleShape
                                 )
                         )
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(62.dp)
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f))
-                                .border(
-                                    border = OrchGlass.specularBorder(topAlpha = 0.24f, bottomAlpha = 0.06f),
-                                    shape = RoundedCornerShape(20.dp)
-                                )
-                        ) {
-                            Image(
-                                painter = painterResource(id = R.drawable.ic_orch_logo),
-                                contentDescription = stringResource(R.string.app_name),
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.size(34.dp)
-                            )
-                        }
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_orch_logo),
+                            contentDescription = stringResource(R.string.app_name),
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.size(54.dp)
+                        )
                     }
 
                     Row(

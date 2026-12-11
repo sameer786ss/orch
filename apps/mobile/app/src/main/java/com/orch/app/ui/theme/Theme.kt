@@ -92,11 +92,11 @@ val OrchShapes = Shapes(
 
 private val OrchColorScheme = darkColorScheme(
     primary = OrchAccent,
-    onPrimary = OrchBackground,
+    onPrimary = OrchOnAccent,
     primaryContainer = OrchSurfaceElevated,
     onPrimaryContainer = OrchTextPrimary,
-    secondary = OrchIceSubtle,
-    onSecondary = OrchBackground,
+    secondary = OrchAccentGlow,
+    onSecondary = OrchOnAccent,
     secondaryContainer = OrchSurfaceRaised,
     onSecondaryContainer = OrchTextPrimary,
     tertiary = OrchSuccess,

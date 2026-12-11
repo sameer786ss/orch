@@ -3,6 +3,7 @@ package com.orch.app.ui
 import android.text.format.DateUtils
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -73,7 +74,8 @@ import com.orch.app.ui.theme.OrchObsidianDeep
 import com.orch.app.ui.theme.OrchPulsingDot
 import com.orch.app.ui.theme.OrchRunningPulse
 import com.orch.app.ui.theme.OrchSuccess
-import com.orch.app.ui.theme.obsidianAmbientBackdrop
+import com.orch.app.ui.theme.obsidianFrostedDrawer
+import dev.chrisbanes.haze.HazeState
 
 private const val GENERAL_SECTION_KEY = "__general__"
 
@@ -100,7 +102,8 @@ fun SessionsDrawer(
     onConnectors: () -> Unit,
     onOpen: (String) -> Unit,
     onDelete: (String) -> Unit,
-    onAccount: () -> Unit
+    onAccount: () -> Unit,
+    drawerHazeState: HazeState? = null
 ) {
     var pendingDeleteSession by remember { mutableStateOf<SessionSummary?>(null) }
     var pendingDeleteProject by remember { mutableStateOf<CloudProjectDto?>(null) }
@@ -163,7 +166,7 @@ fun SessionsDrawer(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .obsidianAmbientBackdrop(intensity = 0.60f)
+            .obsidianFrostedDrawer(drawerHazeState)
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -177,21 +180,12 @@ fun SessionsDrawer(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.9f))
-                        .border(OrchGlass.specularBorder(topAlpha = 0.22f, bottomAlpha = 0.06f), RoundedCornerShape(9.dp))
-                ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.ic_orch_logo),
-                        contentDescription = stringResource(R.string.app_name),
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+                Image(
+                    painter = painterResource(id = R.drawable.ic_orch_logo),
+                    contentDescription = stringResource(R.string.app_name),
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(28.dp)
+                )
                 Text(
                     text = stringResource(R.string.app_name),
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
@@ -383,16 +377,25 @@ fun SessionsDrawer(
                             expanded = generalExpanded,
                             count = filteredGeneralSessions.size,
                             onToggleExpand = { toggleCollapse(GENERAL_SECTION_KEY) },
-                            onSelect = { onSelectProject(null) },
-                            onNewChat = { onNewChatInProject(null) }
+                            onNewChat = { onNewChatInProject(null) },
+                            modifier = Modifier.animateItem(
+                                fadeInSpec = tween(180),
+                                placementSpec = OrchMotion.GentleOffset,
+                                fadeOutSpec = tween(140)
+                            )
                         )
                     }
                     if (generalExpanded) {
                         if (filteredGeneralSessions.isEmpty()) {
                             item(key = "empty:general") {
                                 EmptyWorkspaceRow(
-                                    label = "No general chats yet — tap to start",
-                                    onClick = { onNewChatInProject(null) }
+                                    label = "Open General workspace",
+                                    onClick = { onSelectProject(null) },
+                                    modifier = Modifier.animateItem(
+                                        fadeInSpec = tween(180),
+                                        placementSpec = OrchMotion.GentleOffset,
+                                        fadeOutSpec = tween(140)
+                                    )
                                 )
                             }
                         } else {
@@ -401,7 +404,12 @@ fun SessionsDrawer(
                                     session = session,
                                     selected = !onConnectorsScreen && session.id == activeId,
                                     onClick = { onOpen(session.id) },
-                                    onLongPressDelete = { pendingDeleteSession = session }
+                                    onLongPressDelete = { pendingDeleteSession = session },
+                                    modifier = Modifier.animateItem(
+                                        fadeInSpec = tween(180),
+                                        placementSpec = OrchMotion.GentleOffset,
+                                        fadeOutSpec = tween(140)
+                                    )
                                 )
                             }
                         }
@@ -419,17 +427,26 @@ fun SessionsDrawer(
                             count = projectSessions.size,
                             deleting = deletingProjectId == project.id,
                             onToggleExpand = { toggleCollapse(projectKey) },
-                            onSelect = { onSelectProject(project.id) },
                             onNewChat = { onNewChatInProject(project.id) },
-                            onLongPressDelete = { pendingDeleteProject = project }
+                            onLongPressDelete = { pendingDeleteProject = project },
+                            modifier = Modifier.animateItem(
+                                fadeInSpec = tween(180),
+                                placementSpec = OrchMotion.GentleOffset,
+                                fadeOutSpec = tween(140)
+                            )
                         )
                     }
                     if (projectExpanded) {
                         if (projectSessions.isEmpty()) {
                             item(key = "empty:${project.id}") {
                                 EmptyWorkspaceRow(
-                                    label = "No chats yet — tap to start",
-                                    onClick = { onNewChatInProject(project.id) }
+                                    label = "Open ${project.name} workspace",
+                                    onClick = { onSelectProject(project.id) },
+                                    modifier = Modifier.animateItem(
+                                        fadeInSpec = tween(180),
+                                        placementSpec = OrchMotion.GentleOffset,
+                                        fadeOutSpec = tween(140)
+                                    )
                                 )
                             }
                         } else {
@@ -438,7 +455,12 @@ fun SessionsDrawer(
                                     session = session,
                                     selected = !onConnectorsScreen && session.id == activeId,
                                     onClick = { onOpen(session.id) },
-                                    onLongPressDelete = { pendingDeleteSession = session }
+                                    onLongPressDelete = { pendingDeleteSession = session },
+                                    modifier = Modifier.animateItem(
+                                        fadeInSpec = tween(180),
+                                        placementSpec = OrchMotion.GentleOffset,
+                                        fadeOutSpec = tween(140)
+                                    )
                                 )
                             }
                         }
@@ -452,6 +474,11 @@ fun SessionsDrawer(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .animateItem(
+                                fadeInSpec = tween(180),
+                                placementSpec = OrchMotion.GentleOffset,
+                                fadeOutSpec = tween(140)
+                            )
                             .padding(vertical = 4.dp)
                     ) {
                         if (loadingMoreSessions) {
@@ -482,6 +509,11 @@ fun SessionsDrawer(
                         textAlign = TextAlign.Center,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .animateItem(
+                                fadeInSpec = tween(180),
+                                placementSpec = OrchMotion.GentleOffset,
+                                fadeOutSpec = tween(140)
+                            )
                             .padding(top = 12.dp, bottom = 6.dp)
                     )
                 }
@@ -660,18 +692,19 @@ private fun DrawerSearchBar(
 @Composable
 private fun EmptyWorkspaceRow(
     label: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Text(
         text = label,
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .padding(start = 24.dp, end = 6.dp)
+            .padding(start = 22.dp, end = 6.dp)
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .padding(horizontal = 10.dp, vertical = 9.dp)
     )
 }
 
@@ -681,8 +714,8 @@ private fun GeneralHeader(
     expanded: Boolean,
     count: Int,
     onToggleExpand: () -> Unit,
-    onSelect: () -> Unit,
-    onNewChat: () -> Unit
+    onNewChat: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val chevronRotation by animateFloatAsState(
         targetValue = if (expanded) 90f else 0f,
@@ -691,11 +724,11 @@ private fun GeneralHeader(
     )
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(top = 4.dp, bottom = 2.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) OrchIceTint.copy(alpha = 0.07f) else Color.Transparent)
+            .background(if (selected) OrchIceTint.copy(alpha = 0.08f) else Color.Transparent)
             .then(
                 if (selected) {
                     Modifier.border(OrchGlass.cardBorder(highlighted = true), RoundedCornerShape(12.dp))
@@ -703,55 +736,42 @@ private fun GeneralHeader(
                     Modifier
                 }
             )
-            .padding(vertical = 2.dp)
+            .clickable(onClick = onToggleExpand)
+            .padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
     ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(38.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .clickable(onClick = onToggleExpand)
-        ) {
-            Codicon(
-                glyph = Codicons.ChevronRight,
-                contentDescription = if (expanded) "Collapse General" else "Expand General",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                size = 15.dp,
-                modifier = Modifier.rotate(chevronRotation)
-            )
-        }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        Codicon(
+            glyph = Codicons.ChevronRight,
+            contentDescription = if (expanded) "Collapse General" else "Expand General",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            size = 14.dp,
+            modifier = Modifier.rotate(chevronRotation)
+        )
+        Spacer(Modifier.size(8.dp))
+        Codicon(
+            glyph = Codicons.Folder,
+            contentDescription = null,
+            tint = if (selected) OrchIceTint else MaterialTheme.colorScheme.onSurfaceVariant,
+            size = 15.dp
+        )
+        Column(
             modifier = Modifier
                 .weight(1f)
-                .heightIn(min = 40.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .clickable(onClick = onSelect)
-                .padding(horizontal = 4.dp, vertical = 4.dp)
+                .padding(horizontal = 8.dp)
         ) {
-            Codicon(
-                glyph = Codicons.Folder,
-                contentDescription = null,
-                tint = if (selected) OrchIceTint else MaterialTheme.colorScheme.onSurfaceVariant,
-                size = 15.dp
+            Text(
+                text = "General",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "General",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "Scratch workspace · $count",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            Text(
+                text = "Scratch workspace · $count",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
         IconButton(onClick = onNewChat) {
             Codicon(
@@ -773,9 +793,9 @@ private fun ProjectHeader(
     count: Int,
     deleting: Boolean,
     onToggleExpand: () -> Unit,
-    onSelect: () -> Unit,
     onNewChat: () -> Unit,
-    onLongPressDelete: () -> Unit
+    onLongPressDelete: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val haptics = LocalHapticFeedback.current
     val chevronRotation by animateFloatAsState(
@@ -785,11 +805,11 @@ private fun ProjectHeader(
     )
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(top = 8.dp, bottom = 2.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) OrchIceTint.copy(alpha = 0.07f) else Color.Transparent)
+            .background(if (selected) OrchIceTint.copy(alpha = 0.08f) else Color.Transparent)
             .then(
                 if (selected) {
                     Modifier.border(OrchGlass.cardBorder(highlighted = true), RoundedCornerShape(12.dp))
@@ -797,64 +817,51 @@ private fun ProjectHeader(
                     Modifier
                 }
             )
-            .padding(vertical = 2.dp)
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(38.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .clickable(enabled = !deleting, onClick = onToggleExpand)
-        ) {
-            Codicon(
-                glyph = Codicons.ChevronRight,
-                contentDescription = if (expanded) "Collapse ${project.name}" else "Expand ${project.name}",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                size = 15.dp,
-                modifier = Modifier.rotate(chevronRotation)
+            .combinedClickable(
+                enabled = !deleting,
+                onClick = onToggleExpand,
+                onLongClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onLongPressDelete()
+                }
             )
-        }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
+    ) {
+        Codicon(
+            glyph = Codicons.ChevronRight,
+            contentDescription = if (expanded) "Collapse ${project.name}" else "Expand ${project.name}",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            size = 14.dp,
+            modifier = Modifier.rotate(chevronRotation)
+        )
+        Spacer(Modifier.size(8.dp))
+        Codicon(
+            glyph = Codicons.Folder,
+            contentDescription = null,
+            tint = if (selected) OrchIceTint else MaterialTheme.colorScheme.onSurfaceVariant,
+            size = 15.dp
+        )
+        Column(
             modifier = Modifier
                 .weight(1f)
-                .heightIn(min = 40.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .combinedClickable(
-                    enabled = !deleting,
-                    onClick = onSelect,
-                    onLongClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onLongPressDelete()
-                    }
-                )
-                .padding(horizontal = 4.dp, vertical = 4.dp)
+                .padding(horizontal = 8.dp)
         ) {
-            Codicon(
-                glyph = Codicons.Folder,
-                contentDescription = null,
-                tint = if (selected) OrchIceTint else MaterialTheme.colorScheme.onSurfaceVariant,
-                size = 15.dp
+            Text(
+                text = project.name,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = project.name,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                val subtitle = project.repoUrl.ifBlank { project.repoDir }
-                val meta = if (subtitle.isNotBlank()) "$subtitle · $count" else "$count chats"
-                Text(
-                    text = meta,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            val subtitle = project.repoUrl.ifBlank { project.repoDir }
+            val meta = if (subtitle.isNotBlank()) "$subtitle · $count" else "$count chats"
+            Text(
+                text = meta,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
         if (deleting) {
             Box(
@@ -886,14 +893,15 @@ private fun SessionItem(
     session: SessionSummary,
     selected: Boolean,
     onClick: () -> Unit,
-    onLongPressDelete: () -> Unit
+    onLongPressDelete: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val haptics = LocalHapticFeedback.current
     val shape = RoundedCornerShape(12.dp)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(start = 18.dp, end = 2.dp)
             .heightIn(min = 46.dp)

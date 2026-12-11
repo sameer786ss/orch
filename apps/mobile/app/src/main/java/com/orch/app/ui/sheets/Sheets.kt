@@ -1,5 +1,7 @@
 package com.orch.app.ui.sheets
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -7,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -14,6 +17,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -32,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -49,7 +55,10 @@ import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.icons.FileIcon
 import com.orch.app.ui.theme.OrchDimens
+import com.orch.app.ui.theme.OrchGlass
+import com.orch.app.ui.theme.OrchIceTint
 import com.orch.app.ui.theme.OrchMonoLabel
+import com.orch.app.ui.theme.OrchObsidianDeep
 import kotlinx.coroutines.delay
 import com.orch.app.protocol.BudgetDto
 import com.orch.app.protocol.ModelInfo
@@ -284,7 +293,7 @@ fun ModelSheet(
         Column(
             modifier = Modifier
                 .verticalScroll(rememberScrollState())
-                .padding(bottom = OrchDimens.ScreenPadding)
+                .padding(horizontal = OrchDimens.ScreenPadding, vertical = 12.dp)
         ) {
             if (models.isEmpty()) {
                 Box(
@@ -295,64 +304,96 @@ fun ModelSheet(
                     OrchEmptyMessage(text = "No models available")
                 }
             } else {
-                models.forEach { model ->
-                    val selected = model.id == selectedId
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 56.dp)
-                            .clickable {
-                                onSelectModel(model.id)
-                            }
-                            .padding(horizontal = OrchDimens.ScreenPadding, vertical = OrchDimens.CardPaddingV)
-                    ) {
-                        model.iconUrl?.trim()?.takeIf { it.isNotEmpty() }?.let { url ->
-                            AsyncImage(
-                                model = url,
-                                contentDescription = null,
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(
-                                text = model.name,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (model.contextWindow > 0uL) {
-                                Text(
-                                    text = "${formatContext(model.contextWindow.toLong())} context",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    models.forEach { model ->
+                        val selected = model.id == selectedId
+                        val rowShape = RoundedCornerShape(16.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 58.dp)
+                                .clip(rowShape)
+                                .background(
+                                    if (selected) OrchIceTint.copy(alpha = 0.11f)
+                                    else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.56f)
                                 )
+                                .border(
+                                    border = if (selected) {
+                                        OrchGlass.specularBorder(topAlpha = 0.28f, bottomAlpha = 0.08f)
+                                    } else {
+                                        OrchGlass.cardBorder()
+                                    },
+                                    shape = rowShape
+                                )
+                                .clickable { onSelectModel(model.id) }
+                                .padding(horizontal = 14.dp, vertical = 11.dp)
+                        ) {
+                            model.iconUrl?.trim()?.takeIf { it.isNotEmpty() }?.let { url ->
+                                OrchIconBadge(
+                                    size = 34.dp,
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    AsyncImage(
+                                        model = url,
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
-                        }
-                        if (selected) {
-                            Codicon(
-                                glyph = Codicons.Check,
-                                contentDescription = "Selected",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = model.name,
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (model.contextWindow > 0uL) {
+                                    Text(
+                                        text = "${formatContext(model.contextWindow.toLong())} context",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            if (selected) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary)
+                                ) {
+                                    Codicon(
+                                        glyph = Codicons.Check,
+                                        contentDescription = "Selected",
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        size = 15.dp
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
             if (selectedModel != null && selectedModel.thinkingEfforts.isNotEmpty()) {
                 HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outline,
-                    modifier = Modifier.padding(vertical = OrchDimens.ItemGap)
+                    thickness = 0.75.dp,
+                    color = OrchIceTint.copy(alpha = 0.08f),
+                    modifier = Modifier.padding(vertical = 14.dp)
                 )
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(OrchDimens.ItemGap),
-                    modifier = Modifier.padding(horizontal = OrchDimens.ScreenPadding, vertical = OrchDimens.ItemGap)
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(bottom = 4.dp)
                 ) {
                     Text(
                         text = "Thinking effort",
@@ -397,37 +438,44 @@ fun AccountSheet(
                 .verticalScroll(rememberScrollState())
                 .padding(OrchDimens.ScreenPadding)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(OrchDimens.CardPaddingH)
+            OrchCard(
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
+                border = OrchGlass.specularBorder(topAlpha = 0.20f, bottomAlpha = 0.05f)
             ) {
-                OrchIconBadge(size = OrchDimens.AvatarLarge) {
-                    Text(
-                        text = (name ?: email ?: "?").take(1).uppercase(),
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = name ?: "Signed in",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    email?.let {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(OrchDimens.CardPaddingH)
+                ) {
+                    OrchIconBadge(size = OrchDimens.AvatarLarge, shape = CircleShape) {
                         Text(
-                            text = it,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = (name ?: email ?: "?").take(1).uppercase(),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = name ?: "Signed in",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        email?.let {
+                            Text(
+                                text = it,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
             if (budget != null) {
                 val ratio = if (budget.limitUsd > 0) (budget.costUsd / budget.limitUsd).toFloat().coerceIn(0f, 1f) else 0f
-                OrchCard {
-                    Column(verticalArrangement = Arrangement.spacedBy(OrchDimens.ItemGap)) {
+                OrchCard(
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
+                    border = OrchGlass.cardBorder()
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth()
@@ -446,9 +494,12 @@ fun AccountSheet(
                         }
                         LinearProgressIndicator(
                             progress = { ratio },
-                            color = if (ratio > 0.9f) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                            trackColor = MaterialTheme.colorScheme.background,
-                            modifier = Modifier.fillMaxWidth()
+                            color = if (ratio > 0.9f) MaterialTheme.colorScheme.error else OrchIceTint,
+                            trackColor = OrchObsidianDeep,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(CircleShape)
                         )
                         if (budget.resetsOn.isNotBlank()) {
                             Text(

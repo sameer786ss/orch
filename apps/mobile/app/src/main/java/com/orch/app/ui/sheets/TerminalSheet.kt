@@ -1,6 +1,5 @@
 package com.orch.app.ui.sheets
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,7 +56,12 @@ import com.orch.app.ui.components.OrchSheetHeader
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchDimens
+import com.orch.app.ui.theme.OrchGlass
+import com.orch.app.ui.theme.OrchIceTint
 import com.orch.app.ui.theme.OrchMonoBody
+import com.orch.app.ui.theme.OrchObsidianDeep
+import com.orch.app.ui.theme.OrchPulsingDot
+import com.orch.app.ui.theme.OrchRunningPulse
 import com.orch.app.ui.theme.OrchSuccess
 
 private data class QuickKey(val label: String, val sequence: String)
@@ -152,7 +156,7 @@ fun TerminalPanelContent(
     Column(modifier = Modifier.fillMaxSize()) {
         val dotColor = when (terminal.status) {
             TerminalStatus.Connected -> OrchSuccess
-            TerminalStatus.Connecting -> MaterialTheme.colorScheme.primary
+            TerminalStatus.Connecting -> OrchRunningPulse
             TerminalStatus.Exited, TerminalStatus.Disconnected -> MaterialTheme.colorScheme.onSurfaceVariant
         }
         val statusLabel = when (terminal.status) {
@@ -169,7 +173,11 @@ fun TerminalPanelContent(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(dotColor))
+                    if (terminal.status == TerminalStatus.Connected || terminal.status == TerminalStatus.Connecting) {
+                        OrchPulsingDot(color = dotColor, size = 7.dp)
+                    } else {
+                        Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(dotColor))
+                    }
                     Text(
                         text = statusLabel,
                         style = MaterialTheme.typography.bodySmall,
@@ -211,7 +219,7 @@ fun TerminalPanelContent(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .background(OrchObsidianDeep)
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
             val density = LocalDensity.current
@@ -287,7 +295,10 @@ fun TerminalPanelContent(
             }
         }
 
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        HorizontalDivider(
+            thickness = 0.75.dp,
+            color = OrchIceTint.copy(alpha = 0.08f)
+        )
 
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -306,9 +317,9 @@ fun TerminalPanelContent(
         }
 
         Surface(
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            shape = MaterialTheme.shapes.medium,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            color = OrchObsidianDeep.copy(alpha = 0.92f),
+            shape = CircleShape,
+            border = OrchGlass.specularBorder(topAlpha = 0.22f, bottomAlpha = 0.06f),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)

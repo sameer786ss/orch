@@ -60,6 +60,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -132,6 +133,7 @@ fun Composer(
     onStopDictation: () -> Unit,
     onCancelDictation: () -> Unit,
     onSearchFiles: (suspend (String) -> List<CloudFileEntry>)? = null,
+    onCapsuleHeightChanged: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -204,7 +206,7 @@ fun Composer(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .padding(horizontal = 12.dp)
     ) {
         AnimatedVisibility(
             visible = activeMention != null && mentionSuggestions.isNotEmpty(),
@@ -263,18 +265,24 @@ fun Composer(
             }
         }
 
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .obsidianGlass(
-                    hazeState = hazeState,
-                    shape = capsuleShape,
-                    tintAlpha = if (micActive) 0.16f else 0.12f,
-                    borderTopAlpha = if (micActive) 0.36f else 0.28f
-                )
-                .animateContentSize(animationSpec = OrchMotion.GentleSize)
-                .padding(horizontal = 6.dp, vertical = 6.dp)
+                .onSizeChanged { onCapsuleHeightChanged(it.height) }
+                .padding(top = 4.dp, bottom = 10.dp)
         ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .obsidianGlass(
+                        hazeState = hazeState,
+                        shape = capsuleShape,
+                        tintAlpha = if (micActive) 0.16f else 0.12f,
+                        borderTopAlpha = if (micActive) 0.36f else 0.28f
+                    )
+                    .animateContentSize(animationSpec = OrchMotion.GentleSize)
+                    .padding(horizontal = 6.dp, vertical = 6.dp)
+            ) {
             if (attachments.isNotEmpty()) {
                 AttachmentStrip(attachments, onRemoveAttachment)
             }
@@ -448,6 +456,7 @@ fun Composer(
                     }
                 }
             }
+        }
         }
     }
 }

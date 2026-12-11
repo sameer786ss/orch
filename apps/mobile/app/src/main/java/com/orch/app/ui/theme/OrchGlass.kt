@@ -124,7 +124,7 @@ fun Modifier.obsidianGlass(
     val style = remember(shape, clear, tintAlpha) {
         val base = if (clear) GlassStyle.clear else GlassStyle.regular
         base.then {
-            backgroundColor(OrchSurface.copy(alpha = 0.52f))
+            backgroundColor(OrchSurface.copy(alpha = 0.50f))
             tint(OrchIceTint.copy(alpha = tintAlpha))
             shape(shape)
         }
@@ -143,28 +143,28 @@ fun Modifier.obsidianGlass(
 
 fun Modifier.obsidianFrostedBar(
     hazeState: HazeState,
-    blurRadius: Dp = 24.dp,
+    blurRadius: Dp = 26.dp,
     topEdgeFade: Boolean = true
 ): Modifier = composed {
     val style = remember(blurRadius) {
         HazeBlurStyle {
             blurRadius(blurRadius)
-            backgroundColor(OrchBackground.copy(alpha = 0.62f))
+            backgroundColor(OrchBackground.copy(alpha = 0.64f))
         }
     }
     val wash = remember(topEdgeFade) {
         if (topEdgeFade) {
             Brush.verticalGradient(
                 colors = listOf(
-                    OrchBackground.copy(alpha = 0.72f),
-                    OrchBackground.copy(alpha = 0.46f)
+                    OrchBackground.copy(alpha = 0.78f),
+                    OrchBackground.copy(alpha = 0.54f)
                 )
             )
         } else {
             Brush.verticalGradient(
                 colors = listOf(
-                    OrchBackground.copy(alpha = 0.46f),
-                    OrchBackground.copy(alpha = 0.78f)
+                    OrchBackground.copy(alpha = 0.54f),
+                    OrchBackground.copy(alpha = 0.80f)
                 )
             )
         }
@@ -177,21 +177,103 @@ fun Modifier.obsidianFrostedBar(
         .background(wash)
 }
 
+/**
+ * Feather-soft top scrim with NO blur pass, so floating [obsidianGlass] pills placed over it
+ * refract the live scrolling content cleanly without stacking glass-on-top-of-blur.
+ */
+fun Modifier.obsidianTopScrim(): Modifier = this.background(
+    brush = Brush.verticalGradient(
+        colors = listOf(
+            OrchBackground.copy(alpha = 0.84f),
+            OrchBackground.copy(alpha = 0.42f),
+            Color.Transparent
+        )
+    )
+)
+
+/**
+ * Real translucent frosted obsidian glass surface for modal navigation drawers.
+ * Falls back cleanly to layered ambient obsidian when [hazeState] is null (e.g., permanent tablet rail).
+ */
+fun Modifier.obsidianFrostedDrawer(
+    hazeState: HazeState?
+): Modifier = composed {
+    if (hazeState == null) {
+        this.obsidianAmbientBackdrop(intensity = 0.65f)
+    } else {
+        val style = remember {
+            HazeBlurStyle {
+                blurRadius(30.dp)
+                backgroundColor(OrchBackground.copy(alpha = 0.66f))
+            }
+        }
+        val tintWash = remember {
+            Brush.verticalGradient(
+                colors = listOf(
+                    OrchObsidianGlow.copy(alpha = 0.76f),
+                    OrchBackground.copy(alpha = 0.80f),
+                    OrchObsidianDeep.copy(alpha = 0.86f)
+                )
+            )
+        }
+        this
+            .hazeBlur(
+                input = HazeInput.Sources(hazeState),
+                style = style
+            )
+            .background(tintWash)
+    }
+}
+
+/**
+ * Layered obsidian canvas with whisper-subtle warm ember luminance depth
+ * so floating glass pills always have genuine depth to refract even in sparse dark chats.
+ */
 fun Modifier.obsidianAmbientBackdrop(intensity: Float = 1f): Modifier = this.drawBehind {
     drawRect(color = OrchBackground)
-    val radius = size.maxDimension * 0.72f
+
+    val topRadius = size.maxDimension * 0.66f
     drawCircle(
         brush = Brush.radialGradient(
             colors = listOf(
-                OrchIceSubtle.copy(alpha = 0.085f * intensity),
-                OrchObsidianGlow.copy(alpha = 0.24f * intensity),
+                OrchAccent.copy(alpha = 0.075f * intensity),
+                OrchObsidianGlow.copy(alpha = 0.34f * intensity),
                 Color.Transparent
             ),
-            center = Offset(size.width * 0.5f, size.height * 0.14f),
-            radius = radius
+            center = Offset(size.width * 0.5f, size.height * 0.08f),
+            radius = topRadius
         ),
-        radius = radius,
-        center = Offset(size.width * 0.5f, size.height * 0.14f)
+        radius = topRadius,
+        center = Offset(size.width * 0.5f, size.height * 0.08f)
+    )
+
+    val lowerRadius = size.maxDimension * 0.56f
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(
+                OrchAccentGlow.copy(alpha = 0.045f * intensity),
+                OrchObsidianGlow.copy(alpha = 0.22f * intensity),
+                Color.Transparent
+            ),
+            center = Offset(size.width * 0.86f, size.height * 0.86f),
+            radius = lowerRadius
+        ),
+        radius = lowerRadius,
+        center = Offset(size.width * 0.86f, size.height * 0.86f)
+    )
+
+    val leftRadius = size.maxDimension * 0.44f
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(
+                OrchIceTint.copy(alpha = 0.03f * intensity),
+                Color.Transparent
+            ),
+            center = Offset(size.width * 0.08f, size.height * 0.52f),
+            radius = leftRadius
+        ),
+        radius = leftRadius,
+        center = Offset(size.width * 0.08f, size.height * 0.52f)
     )
 }
 

@@ -37,7 +37,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -75,13 +74,13 @@ import com.orch.app.R
 import com.orch.app.ui.components.OrchBanner
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
+import com.orch.app.ui.theme.OrchAccent
+import com.orch.app.ui.theme.OrchAccentGlow
 import com.orch.app.ui.theme.OrchBackground
 import com.orch.app.ui.theme.OrchDimens
-import com.orch.app.ui.theme.OrchIceSubtle
 import com.orch.app.ui.theme.OrchIceTint
 import com.orch.app.ui.theme.OrchMotion
 import com.orch.app.ui.theme.OrchObsidianGlow
-import com.orch.app.ui.theme.OrchRunningPulse
 import com.orch.app.ui.theme.obsidianGlass
 import dev.chrisbanes.haze.glass.hazeGlassContainer
 import dev.chrisbanes.haze.hazeSource
@@ -140,7 +139,7 @@ fun AuthScreen(
             .fillMaxSize()
             .background(OrchBackground)
     ) {
-        // Living obsidian + cool silver-ice aurora field as real Haze glass source
+        // Living obsidian + subtle brand-ember aurora field as real Haze glass source
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
@@ -158,8 +157,8 @@ fun AuthScreen(
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        OrchIceSubtle.copy(alpha = 0.22f),
-                        OrchObsidianGlow.copy(alpha = 0.42f),
+                        OrchAccent.copy(alpha = 0.14f),
+                        OrchObsidianGlow.copy(alpha = 0.44f),
                         Color.Transparent
                     ),
                     center = primaryCenter,
@@ -177,7 +176,7 @@ fun AuthScreen(
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        OrchRunningPulse.copy(alpha = 0.11f),
+                        OrchAccentGlow.copy(alpha = 0.09f),
                         OrchObsidianGlow.copy(alpha = 0.28f),
                         Color.Transparent
                     ),
@@ -234,36 +233,25 @@ fun AuthScreen(
                         Box(contentAlignment = Alignment.Center) {
                             Box(
                                 modifier = Modifier
-                                    .size(124.dp)
+                                    .size(132.dp)
                                     .scale(haloBreath)
                                     .background(
                                         brush = Brush.radialGradient(
                                             colors = listOf(
-                                                OrchIceTint.copy(alpha = 0.16f),
+                                                OrchAccent.copy(alpha = 0.24f),
+                                                OrchObsidianGlow.copy(alpha = 0.16f),
                                                 Color.Transparent
                                             )
                                         ),
                                         shape = CircleShape
                                     )
                             )
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(88.dp)
-                                    .obsidianGlass(
-                                        hazeState = hazeState,
-                                        shape = RoundedCornerShape(26.dp),
-                                        tintAlpha = 0.14f,
-                                        borderTopAlpha = 0.34f
-                                    )
-                            ) {
-                                Image(
-                                    painter = painterResource(id = R.drawable.ic_orch_logo),
-                                    contentDescription = stringResource(R.string.app_name),
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier.size(52.dp)
-                                )
-                            }
+                            Image(
+                                painter = painterResource(id = R.drawable.ic_orch_logo),
+                                contentDescription = stringResource(R.string.app_name),
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.size(76.dp)
+                            )
                         }
 
                         Spacer(modifier = Modifier.height(26.dp))

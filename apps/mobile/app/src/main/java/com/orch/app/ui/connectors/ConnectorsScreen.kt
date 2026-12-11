@@ -3,6 +3,7 @@ package com.orch.app.ui.connectors
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -83,7 +84,6 @@ import com.orch.app.ui.theme.OrchShimmerBlock
 import com.orch.app.ui.theme.OrchSuccess
 import com.orch.app.ui.theme.obsidianAmbientBackdrop
 import com.orch.app.ui.theme.obsidianFrostedBar
-import com.orch.app.ui.theme.obsidianGlass
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 
@@ -266,7 +266,12 @@ fun ConnectorsScreen(
                         ConnectorCard(
                             item = item,
                             onConnect = { onConnect(item.definition.id) },
-                            onRequestDisconnect = { pendingDisconnect = item }
+                            onRequestDisconnect = { pendingDisconnect = item },
+                            modifier = Modifier.animateItem(
+                                fadeInSpec = tween(180),
+                                placementSpec = OrchMotion.GentleOffset,
+                                fadeOutSpec = tween(140)
+                            )
                         )
                     }
                 }
@@ -301,13 +306,9 @@ fun ConnectorsScreen(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .size(38.dp)
-                            .obsidianGlass(
-                                hazeState = hazeState,
-                                shape = CircleShape,
-                                clear = true,
-                                tintAlpha = 0.08f,
-                                borderTopAlpha = 0.22f
-                            )
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f))
+                            .border(OrchGlass.specularBorder(topAlpha = 0.22f, bottomAlpha = 0.06f), CircleShape)
                     ) {
                         Codicon(
                             glyph = Codicons.ArrowLeft,
@@ -359,13 +360,9 @@ fun ConnectorsScreen(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .size(38.dp)
-                                .obsidianGlass(
-                                    hazeState = hazeState,
-                                    shape = CircleShape,
-                                    clear = true,
-                                    tintAlpha = 0.08f,
-                                    borderTopAlpha = 0.22f
-                                )
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f))
+                                .border(OrchGlass.specularBorder(topAlpha = 0.22f, bottomAlpha = 0.06f), CircleShape)
                         ) {
                             Codicon(
                                 glyph = Codicons.Refresh,
@@ -590,7 +587,8 @@ private fun CategoryFilterPill(
 private fun ConnectorCard(
     item: ConnectorItemUi,
     onConnect: () -> Unit,
-    onRequestDisconnect: () -> Unit
+    onRequestDisconnect: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val def = item.definition
     val haptics = LocalHapticFeedback.current
@@ -600,7 +598,7 @@ private fun ConnectorCard(
         shape = cardShape,
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.86f),
         border = if (item.connected) OrchGlass.connectedBorder() else OrchGlass.cardBorder(),
-        modifier = Modifier.fillMaxWidth()
+        modifier = modifier.fillMaxWidth()
     ) {
         Column(
             modifier = Modifier

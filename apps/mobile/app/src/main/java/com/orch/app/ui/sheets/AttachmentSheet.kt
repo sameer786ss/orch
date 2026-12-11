@@ -1,6 +1,8 @@
 package com.orch.app.ui.sheets
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -8,6 +10,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -17,18 +21,23 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.orch.app.ui.ConnectorsUi
-import com.orch.app.ui.connectors.formatConnectorCategory
-import com.orch.app.ui.icons.Codicon
-import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.components.OrchBottomSheet
 import com.orch.app.ui.components.OrchCard
 import com.orch.app.ui.components.OrchIconBadge
 import com.orch.app.ui.components.OrchSheetHeader
+import com.orch.app.ui.connectors.formatConnectorCategory
+import com.orch.app.ui.icons.Codicon
+import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchDimens
+import com.orch.app.ui.theme.OrchGlass
+import com.orch.app.ui.theme.OrchIceTint
+import com.orch.app.ui.theme.OrchPulsingDot
 import com.orch.app.ui.theme.OrchSuccess
 
 @Composable
@@ -53,7 +62,7 @@ fun AttachmentSheet(
                 .padding(OrchDimens.ScreenPadding)
         ) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(OrchDimens.ItemGap),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 AttachmentSourceTile(
@@ -72,7 +81,10 @@ fun AttachmentSheet(
                 )
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            HorizontalDivider(
+                thickness = 0.75.dp,
+                color = OrchIceTint.copy(alpha = 0.08f)
+            )
 
             Column(verticalArrangement = Arrangement.spacedBy(OrchDimens.ItemGap)) {
                 Row(
@@ -98,29 +110,41 @@ fun AttachmentSheet(
                     )
                 } else {
                     connectedApps.forEach { item ->
-                        OrchCard {
+                        OrchCard(
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
+                            border = OrchGlass.connectedBorder()
+                        ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 OrchIconBadge(
-                                    size = 34.dp,
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                                    size = 38.dp,
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    shape = RoundedCornerShape(11.dp)
                                 ) {
-                                    item.definition.iconUrl?.trim()?.takeIf { it.isNotEmpty() }?.let { url ->
+                                    val iconUrl = item.definition.iconUrl?.trim()?.takeIf { it.isNotEmpty() }
+                                    if (iconUrl != null) {
                                         AsyncImage(
-                                            model = url,
+                                            model = iconUrl,
                                             contentDescription = null,
                                             contentScale = ContentScale.Fit,
-                                            modifier = Modifier.size(18.dp)
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    } else {
+                                        Codicon(
+                                            glyph = Codicons.Extensions,
+                                            contentDescription = null,
+                                            tint = OrchIceTint.copy(alpha = 0.78f),
+                                            size = 18.dp
                                         )
                                     }
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = item.definition.name,
-                                        style = MaterialTheme.typography.titleSmall,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     if (item.definition.category.isNotBlank()) {
@@ -131,15 +155,20 @@ fun AttachmentSheet(
                                         )
                                     }
                                 }
-                                Surface(
-                                    color = OrchSuccess.copy(alpha = 0.16f),
-                                    shape = MaterialTheme.shapes.extraSmall
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(OrchSuccess.copy(alpha = 0.14f))
+                                        .border(BorderStroke(1.dp, OrchSuccess.copy(alpha = 0.28f)), CircleShape)
+                                        .padding(horizontal = 9.dp, vertical = 4.dp)
                                 ) {
+                                    OrchPulsingDot(color = OrchSuccess, size = 6.dp)
                                     Text(
                                         text = "Connected",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = OrchSuccess,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                        color = OrchSuccess
                                     )
                                 }
                             }
@@ -161,9 +190,9 @@ private fun AttachmentSourceTile(
 ) {
     Surface(
         onClick = onClick,
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.80f),
+        border = OrchGlass.specularBorder(topAlpha = 0.20f, bottomAlpha = 0.05f),
         modifier = modifier
     ) {
         Column(
@@ -171,20 +200,21 @@ private fun AttachmentSourceTile(
             modifier = Modifier.padding(14.dp)
         ) {
             OrchIconBadge(
-                size = 36.dp,
-                containerColor = MaterialTheme.colorScheme.surfaceVariant
+                size = 38.dp,
+                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(11.dp)
             ) {
                 Codicon(
                     glyph = icon,
                     contentDescription = null,
                     size = 18.dp,
-                    tint = MaterialTheme.colorScheme.onSurface
+                    tint = OrchIceTint
                 )
             }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
