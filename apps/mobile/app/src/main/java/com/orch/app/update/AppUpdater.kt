@@ -6,13 +6,14 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
-import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.pm.PackageInfoCompat
+import androidx.core.net.toUri
 import com.orch.app.BuildConfig
 import com.orch.app.data.OrchHttp
 import com.orch.app.data.OrchJson
+import com.orch.app.data.executeCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
@@ -25,6 +26,7 @@ import okhttp3.Request
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
+import java.util.UUID
 
 data class UpdateInfo(
     val versionCode: Long,
@@ -60,21 +62,31 @@ class AppUpdater(private val context: Context) {
     private val dirMutex = Mutex()
 
     val installedVersion: Long
-        get() = PackageInfoCompat.getLongVersionCode(context.packageManager.getPackageInfo(context.packageName, 0))
+        get() {
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.getPackageInfo(
+                    context.packageName,
+                    PackageManager.PackageInfoFlags.of(0)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.getPackageInfo(context.packageName, 0)
+            }
+            return PackageInfoCompat.getLongVersionCode(info)
+        }
 
     fun isMeteredNetwork(): Boolean {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
-        return runCatching { cm.isActiveNetworkMetered }.getOrDefault(false)
+        return cm.isActiveNetworkMetered
     }
 
     suspend fun latest(): UpdateInfo? = withContext(Dispatchers.IO) {
-        val body = fetchLatestAppTag()?.let(::fetchManifestBody)
+        val body = fetchLatestAppTag()?.let { fetchManifestBody(it) }
             ?: return@withContext null
-        val manifest = runCatching { OrchJson.decodeFromString<ReleaseManifest>(body) }.getOrNull()
-            ?: return@withContext null
+        val manifest = OrchJson.decodeFromString<ReleaseManifest>(body)
         if (manifest.versionCode <= 0L) return@withContext null
         if (manifest.abi != TARGET_ABI) return@withContext null
-        if (manifest.apkUrl.isBlank() || manifest.sha256.length != 64) return@withContext null
+        if (!manifest.apkUrl.startsWith("https://") || !SHA256_RE.matches(manifest.sha256)) return@withContext null
 
         val label = manifest.versionName.takeIf { it.isNotBlank() }?.let { "v$it" }
             ?: displayVersion(manifest.versionCode)
@@ -87,17 +99,17 @@ class AppUpdater(private val context: Context) {
         )
     }
 
-    private fun fetchManifestBody(tag: String): String? = runCatching {
+    private suspend fun fetchManifestBody(tag: String): String? {
         val request = Request.Builder()
             .url("https://github.com/${BuildConfig.ORCH_UPDATE_REPO}/releases/download/$tag/$MANIFEST_NAME")
             .header("Accept", "application/json")
             .build()
-        http.newCall(request).execute().use { response ->
+        return http.executeCancellable(request) { response ->
             if (response.isSuccessful) response.body.string() else null
         }
-    }.getOrNull()
+    }
 
-    private fun fetchLatestAppTag(): String? {
+    private suspend fun fetchLatestAppTag(): String? {
         var nextUrl: String? = "https://api.github.com/repos/${BuildConfig.ORCH_UPDATE_REPO}/releases?per_page=100"
         var page = 0
         while (nextUrl != null && page < MAX_RELEASE_PAGES) {
@@ -107,7 +119,7 @@ class AppUpdater(private val context: Context) {
                 .header("Accept", "application/vnd.github+json")
                 .header("User-Agent", "Orch-Android/${BuildConfig.VERSION_NAME}")
                 .build()
-            val (found, linkNext) = http.newCall(apiRequest).execute().use { response ->
+            val (found, linkNext) = http.executeCancellable(apiRequest) { response ->
                 if (!response.isSuccessful) {
                     throw IOException("Update check failed (HTTP ${response.code}).")
                 }
@@ -129,43 +141,50 @@ class AppUpdater(private val context: Context) {
             val target = File(directory, "Orch-${info.versionCode}-$TARGET_ABI.apk")
             if (isValid(target, info) && verifySha256(target, info.sha256)) return@withLock target
 
-            directory.listFiles()?.forEach { it.delete() }
-            val partial = File(directory, target.name + ".part")
+            val partial = File(directory, "${target.name}.${UUID.randomUUID()}.part")
             val digest = MessageDigest.getInstance("SHA-256")
-            http.newCall(Request.Builder().url(info.apkUrl).build()).execute().use { response ->
-                if (!response.isSuccessful) throw IOException("Download failed (HTTP ${response.code}).")
-                val body = response.body
-                val total = body.contentLength().takeIf { it > 0 } ?: info.sizeBytes
-                var copied = 0L
-                body.byteStream().use { input ->
-                    partial.outputStream().use { output ->
-                        val buffer = ByteArray(BUFFER_BYTES)
-                        while (true) {
-                            val read = input.read(buffer)
-                            if (read < 0) break
-                            ensureActive()
-                            digest.update(buffer, 0, read)
-                            output.write(buffer, 0, read)
-                            copied += read
-                            if (total > 0) onProgress((copied.toFloat() / total).coerceIn(0f, 1f))
+            try {
+                http.executeCancellable(Request.Builder().url(info.apkUrl).build()) { response ->
+                    if (!response.isSuccessful) throw IOException("Download failed (HTTP ${response.code}).")
+                    val body = response.body
+                    val total = body.contentLength().takeIf { it > 0 } ?: info.sizeBytes
+                    var copied = 0L
+                    body.byteStream().use { input ->
+                        partial.outputStream().use { output ->
+                            val buffer = ByteArray(BUFFER_BYTES)
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read < 0) break
+                                ensureActive()
+                                digest.update(buffer, 0, read)
+                                output.write(buffer, 0, read)
+                                copied += read
+                                if (total > 0) onProgress((copied.toFloat() / total).coerceIn(0f, 1f))
+                            }
                         }
                     }
                 }
+                val actualSha = digest.toHex()
+                if (actualSha != info.sha256) {
+                    throw IOException("The downloaded update failed verification. Please try again.")
+                }
+                if (target.exists() && !target.delete()) {
+                    throw IOException("Unable to replace the previous update file.")
+                }
+                if (!partial.renameTo(target)) {
+                    throw IOException("Unable to store the update.")
+                }
+                if (!isValid(target, info)) {
+                    target.delete()
+                    throw IOException("The downloaded update failed package verification. Please try again.")
+                }
+                directory.listFiles()?.forEach { file ->
+                    if (file != target) file.delete()
+                }
+                target
+            } finally {
+                if (partial.exists()) runCatching { partial.delete() }
             }
-            val actualSha = digest.toHex()
-            if (actualSha != info.sha256) {
-                partial.delete()
-                throw IOException("The downloaded update failed verification. Please try again.")
-            }
-            if (!partial.renameTo(target)) {
-                partial.delete()
-                throw IOException("Unable to store the update.")
-            }
-            if (!isValid(target, info)) {
-                target.delete()
-                throw IOException("The downloaded update failed package verification. Please try again.")
-            }
-            target
         }
     }
 
@@ -181,7 +200,7 @@ class AppUpdater(private val context: Context) {
     fun canInstall(): Boolean = context.packageManager.canRequestPackageInstalls()
 
     fun openInstallSettings() {
-        val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+        val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${context.packageName}".toUri())
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)
     }
@@ -192,12 +211,18 @@ class AppUpdater(private val context: Context) {
         params.setAppPackageName(context.packageName)
         params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
         val sessionId = installer.createSession(params)
-        installer.openSession(sessionId).use { session ->
+        val session = try {
+            installer.openSession(sessionId)
+        } catch (failure: Throwable) {
+            runCatching { installer.abandonSession(sessionId) }
+            throw failure
+        }
+        session.use { activeSession ->
             try {
                 apk.inputStream().use { input ->
-                    session.openWrite(apk.name, 0, apk.length()).use { output ->
+                    activeSession.openWrite(apk.name, 0, apk.length()).use { output ->
                         input.copyTo(output)
-                        session.fsync(output)
+                        activeSession.fsync(output)
                     }
                 }
                 val callback = PendingIntent.getBroadcast(
@@ -206,16 +231,16 @@ class AppUpdater(private val context: Context) {
                     Intent(context, UpdateInstallReceiver::class.java),
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
                 )
-                session.commit(callback.intentSender)
+                activeSession.commit(callback.intentSender)
             } catch (failure: Throwable) {
-                session.abandon()
+                runCatching { activeSession.abandon() }
                 throw failure
             }
         }
     }
 
     private fun verifySha256(file: File, expected: String): Boolean {
-        if (expected.length != 64) return false
+        if (!SHA256_RE.matches(expected)) return false
         val digest = MessageDigest.getInstance("SHA-256")
         file.inputStream().use { input ->
             val buffer = ByteArray(BUFFER_BYTES)
@@ -250,12 +275,12 @@ class AppUpdater(private val context: Context) {
         const val MAX_RELEASE_PAGES = 5
 
         val NEXT_LINK_RE = Regex("""<([^>]+)>;\s*rel="next"""")
+        val SHA256_RE = Regex("^[0-9a-fA-F]{64}$")
 
         fun parseNextLink(linkHeader: String?): String? =
             linkHeader?.let { NEXT_LINK_RE.find(it)?.groupValues?.getOrNull(1) }
 
-        fun MessageDigest.toHex(): String =
-            digest().joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
+        fun MessageDigest.toHex(): String = digest().toHexString()
 
         fun displayVersion(versionCode: Long): String =
             "v${versionCode / 1_000_000}.${versionCode / 1_000 % 1_000}.${versionCode % 1_000}"

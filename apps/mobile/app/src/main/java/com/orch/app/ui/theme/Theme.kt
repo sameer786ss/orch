@@ -7,6 +7,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
@@ -47,22 +48,24 @@ val LocalOrchAdaptiveInfo = staticCompositionLocalOf { OrchAdaptiveInfo() }
 fun rememberOrchAdaptiveInfo(): OrchAdaptiveInfo {
     val containerSize = LocalWindowInfo.current.containerSize
     val density = LocalDensity.current
-    val widthDp = with(density) { containerSize.width.toDp() }
-    val heightDp = with(density) { containerSize.height.toDp() }
-    val widthClass = when {
-        widthDp < 600.dp -> OrchWindowWidthClass.Compact
-        widthDp < 840.dp -> OrchWindowWidthClass.Medium
-        else -> OrchWindowWidthClass.Expanded
+    return remember(containerSize, density) {
+        val widthDp = with(density) { containerSize.width.toDp() }
+        val heightDp = with(density) { containerSize.height.toDp() }
+        val widthClass = when {
+            widthDp < 600.dp -> OrchWindowWidthClass.Compact
+            widthDp < 840.dp -> OrchWindowWidthClass.Medium
+            else -> OrchWindowWidthClass.Expanded
+        }
+        val heightClass = when {
+            heightDp < 480.dp -> OrchWindowHeightClass.Compact
+            heightDp < 900.dp -> OrchWindowHeightClass.Medium
+            else -> OrchWindowHeightClass.Expanded
+        }
+        OrchAdaptiveInfo(
+            widthClass = widthClass,
+            heightClass = heightClass
+        )
     }
-    val heightClass = when {
-        heightDp < 480.dp -> OrchWindowHeightClass.Compact
-        heightDp < 900.dp -> OrchWindowHeightClass.Medium
-        else -> OrchWindowHeightClass.Expanded
-    }
-    return OrchAdaptiveInfo(
-        widthClass = widthClass,
-        heightClass = heightClass
-    )
 }
 
 object OrchDimens {

@@ -51,6 +51,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -437,6 +438,8 @@ private fun MessageList(
         val listState = rememberLazyListState()
         val scope = rememberCoroutineScope()
         val rows = chat.rows
+        val latestRows by rememberUpdatedState(rows)
+        val latestOnLoadEarlier by rememberUpdatedState(onLoadEarlier)
         var autoFollow by remember { mutableStateOf(true) }
 
         val scrollIntentConnection = remember(listState) {
@@ -461,15 +464,15 @@ private fun MessageList(
                 if (!scrolling && !canForward) {
                     autoFollow = true
                 } else if (!autoFollow && !scrolling && firstIdx == 0 && !listState.canScrollBackward) {
-                    val topRow = chat.rows.firstOrNull()
+                    val topRow = latestRows.firstOrNull()
                     if (topRow is EarlierRow && !topRow.loading && !topRow.failed) {
-                        onLoadEarlier()
+                        latestOnLoadEarlier()
                     }
                 }
             }
         }
 
-        val newestPromptKey = rows.lastOrNull { it is UserRow }?.key
+        val newestPromptKey = remember(rows) { rows.lastOrNull { it is UserRow }?.key }
         var lastSeenPromptKey by remember { mutableStateOf<String?>(null) }
         var initializedPrompt by remember { mutableStateOf(false) }
         LaunchedEffect(newestPromptKey) {
@@ -511,8 +514,10 @@ private fun MessageList(
             }
         }
 
-        val showPinToBottom by remember {
-            derivedStateOf { rows.isNotEmpty() && !autoFollow && listState.canScrollForward }
+        val showPinToBottom by remember(listState) {
+            derivedStateOf {
+                listState.layoutInfo.totalItemsCount > 0 && !autoFollow && listState.canScrollForward
+            }
         }
         val lift by animateDpAsState(
             targetValue = snackbarLift,

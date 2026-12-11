@@ -41,6 +41,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -75,6 +76,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import coil3.compose.AsyncImage
+import com.orch.app.data.runCatchingSuspend
 import com.orch.app.protocol.CloudFileEntry
 import com.orch.app.protocol.DictationEvent
 import com.orch.app.ui.PendingAttachment
@@ -96,11 +98,18 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 private data class MentionToken(
     val startIndex: Int,
     val endIndex: Int,
     val query: String
+)
+
+private data class DictationSpan(
+    val start: Int,
+    val endExclusive: Int,
+    val inserted: String
 )
 
 private fun extractActiveMention(text: CharSequence, selectionEnd: Int): MentionToken? {
@@ -153,7 +162,7 @@ fun Composer(
     val hasContent = hasText || attachments.isNotEmpty()
     val sendEnabled = canSend && hasContent
     var micActive by remember { mutableStateOf(false) }
-    var partialRange by remember { mutableStateOf<IntRange?>(null) }
+    var partialSpan by remember { mutableStateOf<DictationSpan?>(null) }
 
     val activeMention by remember {
         derivedStateOf { extractActiveMention(state.text, state.selection.end) }
@@ -168,7 +177,7 @@ fun Composer(
             return@LaunchedEffect
         }
         delay(150)
-        mentionSuggestions = runCatching { searcher(token.query) }.getOrDefault(emptyList()).take(6)
+        mentionSuggestions = runCatchingSuspend { searcher(token.query) }.getOrDefault(emptyList()).take(6)
     }
 
     fun dismissKeyboard() {
@@ -180,33 +189,33 @@ fun Composer(
 
     fun applyDictationText(text: String, isFinal: Boolean) {
         val clean = text.trim()
-        val prev = partialRange
+        val prev = partialSpan
         if (clean.isEmpty()) {
             if (!isFinal && prev != null) {
                 state.edit {
-                    if (prev.first >= 0 && prev.last <= length) {
-                        replace(prev.first, prev.last, "")
+                    if (
+                        prev.start >= 0 &&
+                        prev.endExclusive <= length &&
+                        asCharSequence().subSequence(prev.start, prev.endExclusive).toString() == prev.inserted
+                    ) {
+                        replace(prev.start, prev.endExclusive, "")
                     }
                 }
             }
-            partialRange = null
+            partialSpan = null
             return
         }
         state.edit {
-            val start = if (prev != null && prev.first >= 0 && prev.last <= length) {
-                prev.first
-            } else {
-                length
-            }
-            val end = if (prev != null && prev.first >= 0 && prev.last <= length) {
-                prev.last
-            } else {
-                length
-            }
+            val prevMatches = prev != null &&
+                prev.start >= 0 &&
+                prev.endExclusive <= length &&
+                asCharSequence().subSequence(prev.start, prev.endExclusive).toString() == prev.inserted
+            val start = if (prevMatches) prev.start else length
+            val end = if (prevMatches) prev.endExclusive else length
             val prefix = if (start > 0 && !asCharSequence()[start - 1].isWhitespace()) " " else ""
             val inserted = prefix + clean
             replace(start, end, inserted)
-            partialRange = if (isFinal) null else IntRange(start, start + inserted.length)
+            partialSpan = if (isFinal) null else DictationSpan(start, start + inserted.length, inserted)
         }
     }
 
@@ -436,7 +445,7 @@ fun Composer(
                                     onBusyChange = { micActive = it },
                                     onPartial = { text -> applyDictationText(text, isFinal = false) },
                                     onFinal = { text -> applyDictationText(text, isFinal = true) },
-                                    onResetPartial = { partialRange = null },
+                                    onResetPartial = { partialSpan = null },
                                     onNotify = onNotify
                                 )
                             } else {
@@ -492,6 +501,7 @@ private fun AttachmentStrip(attachments: List<PendingAttachment>, onRemove: (Uri
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .offset(x = 8.dp, y = (-8).dp)
+                            .minimumInteractiveComponentSize()
                             .size(32.dp)
                             .clip(CircleShape)
                             .clickable(role = Role.Button) { onRemove(attachment.uri) }
@@ -540,6 +550,7 @@ private fun AttachmentStrip(attachments: List<PendingAttachment>, onRemove: (Uri
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .size(36.dp)
                             .clip(CircleShape)
                             .clickable(role = Role.Button) { onRemove(attachment.uri) }
@@ -577,41 +588,48 @@ private fun MicButton(
     var recording by remember { mutableStateOf(false) }
     var connecting by remember { mutableStateOf(false) }
     var stopping by remember { mutableStateOf(false) }
+    var sessionToken by remember { mutableIntStateOf(0) }
+    var startJob by remember { mutableStateOf<Job?>(null) }
     var stopDrainJob by remember { mutableStateOf<Job?>(null) }
     var elapsedSeconds by remember { mutableIntStateOf(0) }
     val latestStart by rememberUpdatedState(onStartDictation)
     val latestPush by rememberUpdatedState(onPushDictationPcm)
     val latestStop by rememberUpdatedState(onStopDictation)
     val latestCancel by rememberUpdatedState(onCancelDictation)
+    val latestBusyChange by rememberUpdatedState(onBusyChange)
     val latestPartial by rememberUpdatedState(onPartial)
     val latestFinal by rememberUpdatedState(onFinal)
     val latestReset by rememberUpdatedState(onResetPartial)
     val latestNotify by rememberUpdatedState(onNotify)
 
-    LaunchedEffect(recording, connecting, stopping) {
-        onBusyChange(recording || connecting || stopping)
+    fun cancelSession() {
+        val wasActive = recording || connecting || stopping
+        sessionToken += 1
+        startJob?.cancel()
+        startJob = null
+        stopDrainJob?.cancel()
+        stopDrainJob = null
+        recorder.stop()
+        if (wasActive) {
+            latestCancel()
+        }
+        recording = false
+        connecting = false
+        stopping = false
+        latestReset()
+        latestBusyChange(false)
     }
 
     DisposableEffect(recorder) {
         onDispose {
-            stopDrainJob?.cancel()
-            recorder.stop()
-            latestCancel()
-            latestReset()
-            onBusyChange(false)
+            cancelSession()
+            recorder.shutdown()
         }
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
         if (recording || connecting || stopping) {
-            stopDrainJob?.cancel()
-            stopDrainJob = null
-            recorder.stop()
-            latestCancel()
-            latestReset()
-            recording = false
-            connecting = false
-            stopping = false
+            cancelSession()
         }
     }
 
@@ -625,6 +643,7 @@ private fun MicButton(
 
     fun finish() {
         if (!recording) return
+        val token = sessionToken
         recording = false
         stopping = true
         recorder.stop()
@@ -632,21 +651,25 @@ private fun MicButton(
         stopDrainJob?.cancel()
         stopDrainJob = scope.launch {
             delay(1500)
-            if (stopping) {
+            if (sessionToken == token && stopping) {
                 stopping = false
                 latestCancel()
                 latestReset()
+                latestBusyChange(false)
             }
         }
     }
 
     fun begin() {
         if (recording || connecting || stopping) return
+        val token = ++sessionToken
         connecting = true
+        latestBusyChange(true)
         latestReset()
-        scope.launch {
+        startJob = scope.launch {
             val started = latestStart { ev ->
                 scope.launch(Dispatchers.Main.immediate) {
+                    if (sessionToken != token) return@launch
                     when (ev) {
                         is DictationEvent.Partial -> latestPartial(ev.text)
                         is DictationEvent.Final -> latestFinal(ev.text)
@@ -658,6 +681,7 @@ private fun MicButton(
                             connecting = false
                             stopping = false
                             latestReset()
+                            latestBusyChange(false)
                         }
                         is DictationEvent.Error -> {
                             stopDrainJob?.cancel()
@@ -667,24 +691,48 @@ private fun MicButton(
                             connecting = false
                             stopping = false
                             latestReset()
+                            latestBusyChange(false)
                             latestNotify(ev.message)
                         }
                     }
                 }
             }
+            if (sessionToken != token) {
+                if (started.isSuccess) latestCancel()
+                return@launch
+            }
             if (started.isFailure) {
                 connecting = false
+                latestBusyChange(false)
                 latestNotify(started.exceptionOrNull()?.message ?: "Dictation connection failed.")
                 return@launch
             }
             val rec = recorder.start(
                 onChunk = { bytes -> latestPush(bytes) },
-                onLimit = { scope.launch(Dispatchers.Main.immediate) { finish() } }
+                onLimit = {
+                    scope.launch(Dispatchers.Main.immediate) {
+                        if (sessionToken == token) finish()
+                    }
+                },
+                onError = { message ->
+                    scope.launch(Dispatchers.Main.immediate) {
+                        if (sessionToken == token) {
+                            cancelSession()
+                            latestNotify(message)
+                        }
+                    }
+                }
             )
+            if (sessionToken != token) {
+                recorder.stop()
+                latestCancel()
+                return@launch
+            }
             connecting = false
             rec.onSuccess { recording = true }
                 .onFailure {
                     latestCancel()
+                    latestBusyChange(false)
                     latestNotify(it.message ?: "Microphone unavailable")
                 }
         }
@@ -697,7 +745,7 @@ private fun MicButton(
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         if (recording) {
             OrchShimmerText(
-                text = "%d:%02d".format(elapsedSeconds / 60, elapsedSeconds % 60),
+                text = String.format(Locale.US, "%d:%02d", elapsedSeconds / 60, elapsedSeconds % 60),
                 style = OrchMonoLabel,
                 baseColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
                 highlightColor = OrchGlassHighlight

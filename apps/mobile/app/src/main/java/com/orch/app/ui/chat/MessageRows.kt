@@ -26,6 +26,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -77,6 +78,7 @@ import com.orch.app.ui.theme.OrchSuccess
 import java.io.File
 import java.text.DateFormat
 import java.util.Date
+import java.util.Locale
 
 @Composable
 fun ChatRowView(
@@ -178,6 +180,7 @@ private fun UserBubble(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier
                             .padding(top = 4.dp)
+                            .minimumInteractiveComponentSize()
                             .heightIn(min = 34.dp)
                             .clip(MaterialTheme.shapes.extraSmall)
                             .clickable(role = Role.Button) { expanded = !expanded }
@@ -335,6 +338,7 @@ private fun WorkBlock(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
+                .minimumInteractiveComponentSize()
                 .heightIn(min = 34.dp)
                 .clip(MaterialTheme.shapes.extraSmall)
                 .clickable(role = Role.Button) { toggled = !open }
@@ -411,6 +415,7 @@ private fun ThinkingBlock(item: MessageItemView.Reasoning) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
+                .minimumInteractiveComponentSize()
                 .heightIn(min = 34.dp)
                 .clip(MaterialTheme.shapes.extraSmall)
                 .clickable(role = Role.Button) { toggled = !open }
@@ -449,7 +454,7 @@ private fun ThinkingBlock(item: MessageItemView.Reasoning) {
                     .verticalScroll(rememberScrollState())
             ) {
                 ChatMarkdown(
-                    text = item.text.trim(),
+                    text = if (item.active) item.text.trimStart('\n') else item.text.trim(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     compact = true,
                     incremental = item.active
@@ -483,6 +488,7 @@ private fun ToolRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
+                .then(if (expandable) Modifier.minimumInteractiveComponentSize() else Modifier)
                 .heightIn(min = 34.dp)
                 .clip(MaterialTheme.shapes.extraSmall)
                 .then(
@@ -588,7 +594,7 @@ private fun ToolTarget(
         return
     }
     val target = display.targetText
-    val connectorIconUrl = display.connector?.lowercase()?.let { connectorIcons[it] }
+    val connectorIconUrl = display.connector?.lowercase(Locale.ROOT)?.let { connectorIcons[it] }
     if (target == null && connectorIconUrl == null) return
 
     Row(
@@ -699,7 +705,7 @@ private fun CopyAction(
     if (!hasCopy && timeText == null) return
 
     val edgeOffset = if (hasCopy) {
-        if (alignEnd) 8.dp else (-8).dp
+        if (alignEnd) 16.dp else (-16).dp
     } else {
         0.dp
     }

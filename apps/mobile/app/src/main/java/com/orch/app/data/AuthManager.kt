@@ -2,7 +2,9 @@ package com.orch.app.data
 
 import android.content.Context
 import android.net.Uri
-import android.os.SystemClock
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
@@ -10,8 +12,14 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.orch.app.BuildConfig
+import com.orch.app.data.OrchHttp.executeCancellable
+import com.orch.app.protocol.AuthExchangeRequest
+import com.orch.app.protocol.AuthExchangeResponse
+import com.orch.app.protocol.AuthRefreshRequest
+import com.orch.app.protocol.AuthRefreshResponse
 import com.orch.app.ui.components.openOAuthBrowser
 import io.sentry.Sentry
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -24,18 +32,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
-import android.util.Base64
-import com.orch.app.data.OrchHttp.await
-import com.orch.app.protocol.AuthExchangeRequest
-import com.orch.app.protocol.AuthExchangeResponse
-import com.orch.app.protocol.AuthRefreshRequest
-import com.orch.app.protocol.AuthRefreshResponse
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import uniffi.orch_client_core.PkceChallenge
 import uniffi.orch_client_core.buildSigninUrl
 import uniffi.orch_client_core.generatePkce
 import uniffi.orch_client_core.jwtExpirySecs
@@ -51,8 +50,12 @@ private val Context.authDataStore: DataStore<Preferences> by preferencesDataStor
 data class AuthUser(
     val id: String,
     val email: String?,
-    val displayName: String?,
-    val avatarUrl: String?
+    val displayName: String?
+)
+
+private data class PendingPkce(
+    val codeVerifier: String,
+    val state: String
 )
 
 class AuthManager private constructor(context: Context) {
@@ -60,6 +63,7 @@ class AuthManager private constructor(context: Context) {
     private val store = appContext.authDataStore
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val tokenMutex = Mutex()
+    private val initReady = CompletableDeferred<Unit>()
 
     private val _user = MutableStateFlow<AuthUser?>(null)
     val user: StateFlow<AuthUser?> = _user.asStateFlow()
@@ -76,24 +80,25 @@ class AuthManager private constructor(context: Context) {
     @Volatile
     private var cachedIdToken: String? = null
     @Volatile
-    private var pendingPkce: Pair<PkceChallenge, Long>? = null
+    private var pendingPkce: PendingPkce? = null
 
     init {
         scope.launch {
-            val prefs = store.data.catch {
-                if (it is IOException) emit(emptyPreferences()) else throw it
-            }.first()
-            val uid = prefs[KEY_UID]
-            val refresh = prefs[KEY_REFRESH_TOKEN]?.let(::decryptToken)
-            if (!uid.isNullOrBlank() && !refresh.isNullOrBlank()) {
-                _user.value = AuthUser(
-                    id = uid,
-                    email = prefs[KEY_EMAIL],
-                    displayName = prefs[KEY_NAME],
-                    avatarUrl = prefs[KEY_AVATAR]
-                )
+            try {
+                val prefs = readPrefs()
+                val uid = prefs[KEY_UID]
+                val refresh = prefs[KEY_REFRESH_TOKEN]?.let(::decryptToken)
+                if (!uid.isNullOrBlank() && !refresh.isNullOrBlank()) {
+                    _user.value = AuthUser(
+                        id = uid,
+                        email = prefs[KEY_EMAIL],
+                        displayName = prefs[KEY_NAME]
+                    )
+                }
+            } finally {
+                _initialized.value = true
+                initReady.complete(Unit)
             }
-            _initialized.value = true
         }
     }
 
@@ -108,7 +113,12 @@ class AuthManager private constructor(context: Context) {
                 codeChallenge = pkce.codeChallenge,
                 state = pkce.state
             )
-            pendingPkce = pkce to SystemClock.elapsedRealtime()
+            val attempt = PendingPkce(
+                codeVerifier = pkce.codeVerifier,
+                state = pkce.state
+            )
+            pendingPkce = attempt
+            scope.launch { persistPendingPkce(attempt) }
             openOAuthBrowser(context, url)
         }.onFailure { err ->
             Sentry.captureException(err)
@@ -125,38 +135,48 @@ class AuthManager private constructor(context: Context) {
         val err = uri.getQueryParameter("error_description") ?: uri.getQueryParameter("error")
         if (!err.isNullOrBlank()) {
             pendingPkce = null
+            scope.launch { clearPendingPkce() }
             _signingIn.value = false
             _error.value = err
             return true
         }
         val code = uri.getQueryParameter("code")
         val state = uri.getQueryParameter("state")
-        val attempt = pendingPkce
+        val inMemoryAttempt = pendingPkce
         pendingPkce = null
-        if (attempt == null || SystemClock.elapsedRealtime() - attempt.second > PKCE_WINDOW_MS) {
-            _error.value = "This sign-in link has expired. Please try again."
-            return true
-        }
-        if (state.isNullOrBlank() || state != attempt.first.state || code.isNullOrBlank()) {
-            _error.value = "Sign-in verification failed. Please try again."
-            return true
-        }
         _error.value = null
         _signingIn.value = true
         scope.launch {
-            runCatching {
+            initReady.await()
+            val attempt = inMemoryAttempt ?: consumePersistedPkce()
+            clearPendingPkce()
+            if (attempt == null || state.isNullOrBlank() || state != attempt.state || code.isNullOrBlank()) {
+                _signingIn.value = false
+                _error.value = "Sign-in verification failed. Please try again."
+                return@launch
+            }
+            runCatchingSuspend {
                 withContext(Dispatchers.IO) {
                     exchangeCode(
                         gatewayBase = BuildConfig.GCP_FUNCTIONS_URL,
                         code = code,
-                        codeVerifier = attempt.first.codeVerifier
+                        codeVerifier = attempt.codeVerifier
                     )
                 }
             }.onSuccess { res ->
-                cachedIdToken = res.idToken
-                persistSession(res.refreshToken, res.user)
-                _user.value = res.user
-                _signingIn.value = false
+                val persisted = runCatchingSuspend {
+                    persistSession(res.refreshToken, res.user)
+                }
+                if (persisted.isSuccess) {
+                    cachedIdToken = res.idToken
+                    _user.value = res.user
+                    _signingIn.value = false
+                } else {
+                    val persistErr = persisted.exceptionOrNull()
+                    if (persistErr != null) Sentry.captureException(persistErr)
+                    _signingIn.value = false
+                    _error.value = "Unable to securely save your sign-in session. Please try again."
+                }
             }.onFailure { failure ->
                 Sentry.captureException(failure)
                 _signingIn.value = false
@@ -171,9 +191,7 @@ class AuthManager private constructor(context: Context) {
         if (!forceRefresh && !current.isNullOrBlank() && isTokenFresh(current)) {
             return current
         }
-        val prefs = store.data.catch {
-            if (it is IOException) emit(emptyPreferences()) else throw it
-        }.first()
+        val prefs = readPrefs()
         val refreshToken = prefs[KEY_REFRESH_TOKEN]
             ?.let(::decryptToken)
             ?.takeIf { it.isNotBlank() }
@@ -211,7 +229,7 @@ class AuthManager private constructor(context: Context) {
             .encodeToString(AuthExchangeRequest(code = code, codeVerifier = codeVerifier))
             .toRequestBody("application/json; charset=utf-8".toMediaType())
         val req = Request.Builder().url(url).post(jsonBody).build()
-        return OrchHttp.client.newCall(req).await().use { resp ->
+        return OrchHttp.client.executeCancellable(req) { resp ->
             val raw = resp.body.string()
             if (!resp.isSuccessful) throw OrchHttp.parseError(resp.code, raw)
             val decoded = OrchJson.decodeFromString<AuthExchangeResponse>(raw)
@@ -221,8 +239,7 @@ class AuthManager private constructor(context: Context) {
                 user = AuthUser(
                     id = decoded.user.id,
                     email = decoded.user.email?.takeIf { it.isNotBlank() },
-                    displayName = decoded.user.displayName?.takeIf { it.isNotBlank() },
-                    avatarUrl = decoded.user.photoUrl?.takeIf { it.isNotBlank() }
+                    displayName = decoded.user.displayName?.takeIf { it.isNotBlank() }
                 )
             )
         }
@@ -234,7 +251,7 @@ class AuthManager private constructor(context: Context) {
             .encodeToString(AuthRefreshRequest(refreshToken = refreshToken))
             .toRequestBody("application/json; charset=utf-8".toMediaType())
         val req = Request.Builder().url(url).post(jsonBody).build()
-        return OrchHttp.client.newCall(req).await().use { resp ->
+        return OrchHttp.client.executeCancellable(req) { resp ->
             val raw = resp.body.string()
             if (!resp.isSuccessful) throw OrchHttp.parseError(resp.code, raw)
             OrchJson.decodeFromString(raw)
@@ -245,14 +262,48 @@ class AuthManager private constructor(context: Context) {
         scope.launch { clearSession() }
     }
 
+    private suspend fun readPrefs(): Preferences =
+        store.data.catch {
+            if (it is IOException) emit(emptyPreferences()) else throw it
+        }.first()
+
+    private suspend fun persistPendingPkce(attempt: PendingPkce) {
+        val encVerifier = encryptToken(attempt.codeVerifier) ?: return
+        runCatchingSuspend {
+            store.edit { prefs ->
+                prefs[KEY_PKCE_VERIFIER] = encVerifier
+                prefs[KEY_PKCE_STATE] = attempt.state
+            }
+        }
+    }
+
+    private suspend fun consumePersistedPkce(): PendingPkce? {
+        val prefs = readPrefs()
+        val encVerifier = prefs[KEY_PKCE_VERIFIER] ?: return null
+        val state = prefs[KEY_PKCE_STATE] ?: return null
+        val verifier = decryptToken(encVerifier)?.takeIf { it.isNotBlank() } ?: return null
+        return PendingPkce(codeVerifier = verifier, state = state)
+    }
+
+    private suspend fun clearPendingPkce() {
+        runCatchingSuspend {
+            store.edit { prefs ->
+                prefs.remove(KEY_PKCE_VERIFIER)
+                prefs.remove(KEY_PKCE_STATE)
+            }
+        }
+    }
+
     private suspend fun persistSession(refreshToken: String, user: AuthUser) {
-        val storedToken = encryptToken(refreshToken) ?: return
+        val storedToken = encryptToken(refreshToken)
+            ?: throw IllegalStateException("Failed to encrypt refresh token.")
         store.edit { prefs ->
             prefs[KEY_REFRESH_TOKEN] = storedToken
             prefs[KEY_UID] = user.id
             if (user.email != null) prefs[KEY_EMAIL] = user.email else prefs.remove(KEY_EMAIL)
             if (user.displayName != null) prefs[KEY_NAME] = user.displayName else prefs.remove(KEY_NAME)
-            if (user.avatarUrl != null) prefs[KEY_AVATAR] = user.avatarUrl else prefs.remove(KEY_AVATAR)
+            prefs.remove(KEY_PKCE_VERIFIER)
+            prefs.remove(KEY_PKCE_STATE)
         }
     }
 
@@ -272,7 +323,8 @@ class AuthManager private constructor(context: Context) {
 
     private fun getOrCreateSecretKey(): SecretKey {
         val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        (ks.getEntry(KEYSTORE_ALIAS, null) as? KeyStore.SecretKeyEntry)?.secretKey?.let { return it }
+        val existing = (ks.getEntry(KEYSTORE_ALIAS, null) as? KeyStore.SecretKeyEntry)?.secretKey
+        if (existing != null) return existing
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
         generator.init(
             KeyGenParameterSpec.Builder(
@@ -315,13 +367,13 @@ class AuthManager private constructor(context: Context) {
         private const val AES_GCM_TRANSFORMATION = "AES/GCM/NoPadding"
         private const val ENC_PREFIX = "v1:"
         private const val CALLBACK_URI = "orch://auth-callback"
-        private const val PKCE_WINDOW_MS = 600_000L
         private const val REFRESH_SKEW_SECS = 300L
         private val KEY_REFRESH_TOKEN = stringPreferencesKey("refresh_token")
         private val KEY_UID = stringPreferencesKey("uid")
         private val KEY_EMAIL = stringPreferencesKey("email")
         private val KEY_NAME = stringPreferencesKey("name")
-        private val KEY_AVATAR = stringPreferencesKey("avatar")
+        private val KEY_PKCE_VERIFIER = stringPreferencesKey("pkce_verifier")
+        private val KEY_PKCE_STATE = stringPreferencesKey("pkce_state")
 
         @Volatile
         private var instance: AuthManager? = null

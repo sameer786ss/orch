@@ -1,8 +1,12 @@
 package com.orch.app.ui.icons
 
 import android.content.Context
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
@@ -11,58 +15,50 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import com.orch.app.data.OrchJson
 import com.orch.app.ui.theme.OrchOfficeExcel
 import com.orch.app.ui.theme.OrchOfficePowerPoint
 import com.orch.app.ui.theme.OrchOfficeWord
-import org.json.JSONObject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import java.util.Locale
 
+@Immutable
+@Serializable
 private data class SymbolIconIndex(
-    val fileNames: Map<String, String>,
-    val fileExtensions: Map<String, String>,
-    val folderNames: Map<String, String>,
-    val defaultFile: String,
-    val defaultFolder: String,
-    val defaultFolderOpened: String
+    val fileNames: Map<String, String> = emptyMap(),
+    val fileExtensions: Map<String, String> = emptyMap(),
+    val folderNames: Map<String, String> = emptyMap(),
+    val defaultFile: String = "document",
+    val defaultFolder: String = "folder",
+    val defaultFolderOpened: String = "folder-open"
 )
 
 private object SymbolIconRegistry {
     @Volatile
     private var cached: SymbolIconIndex? = null
+    private val loadMutex = Mutex()
 
-    fun get(context: Context): SymbolIconIndex {
+    fun peek(): SymbolIconIndex? = cached
+
+    suspend fun get(context: Context): SymbolIconIndex {
         cached?.let { return it }
-        return synchronized(this) {
-            cached ?: load(context.applicationContext).also { cached = it }
+        val appContext = context.applicationContext
+        return loadMutex.withLock {
+            cached?.let { return@withLock it }
+            withContext(Dispatchers.IO) {
+                val raw = appContext.assets.open("symbols/index.json").bufferedReader().use { it.readText() }
+                OrchJson.decodeFromString<SymbolIconIndex>(raw)
+            }.also { cached = it }
         }
-    }
-
-    private fun load(context: Context): SymbolIconIndex {
-        val raw = context.assets.open("symbols/index.json").bufferedReader().use { it.readText() }
-        val root = JSONObject(raw)
-        return SymbolIconIndex(
-            fileNames = root.optJSONObject("fileNames").toStringMap(),
-            fileExtensions = root.optJSONObject("fileExtensions").toStringMap(),
-            folderNames = root.optJSONObject("folderNames").toStringMap(),
-            defaultFile = root.optString("defaultFile", "document"),
-            defaultFolder = root.optString("defaultFolder", "folder"),
-            defaultFolderOpened = root.optString("defaultFolderOpened", "folder-open")
-        )
-    }
-
-    private fun JSONObject?.toStringMap(): Map<String, String> {
-        if (this == null) return emptyMap()
-        val map = HashMap<String, String>(length())
-        val keys = keys()
-        while (keys.hasNext()) {
-            val key = keys.next()
-            map[key] = optString(key)
-        }
-        return map
     }
 
     fun resolveSlug(index: SymbolIconIndex, rawName: String, isDir: Boolean, opened: Boolean): String {
         val base = extractBaseName(rawName)
-        val lower = base.lowercase()
+        val lower = base.lowercase(Locale.ROOT)
         if (isDir) {
             return index.folderNames[lower]
                 ?: if (opened) index.defaultFolderOpened else index.defaultFolder
@@ -98,7 +94,7 @@ private fun extractBaseName(rawName: String): String =
 private fun simpleExtension(rawName: String): String {
     val base = extractBaseName(rawName)
     val dot = base.lastIndexOf('.')
-    return if (dot in 1 until base.lastIndex) base.substring(dot + 1).lowercase() else ""
+    return if (dot in 1 until base.lastIndex) base.substring(dot + 1).lowercase(Locale.ROOT) else ""
 }
 
 @Composable
@@ -146,9 +142,21 @@ fun FileIcon(
     }
 
     val context = LocalContext.current
-    val slug = remember(name, isDir, opened, context) {
-        val index = SymbolIconRegistry.get(context)
-        SymbolIconRegistry.resolveSlug(index, name, isDir, opened)
+    val index by produceState(
+        initialValue = SymbolIconRegistry.peek(),
+        context
+    ) {
+        if (value == null) {
+            value = SymbolIconRegistry.get(context)
+        }
+    }
+    val resolved = index
+    if (resolved == null) {
+        Box(modifier = modifier.size(size))
+        return
+    }
+    val slug = remember(resolved, name, isDir, opened) {
+        SymbolIconRegistry.resolveSlug(resolved, name, isDir, opened)
     }
     val request = remember(slug, context) {
         ImageRequest.Builder(context)

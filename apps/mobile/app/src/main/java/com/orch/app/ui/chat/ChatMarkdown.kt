@@ -220,17 +220,16 @@ fun ChatMarkdown(
         var generation by remember { mutableIntStateOf(0) }
         val latestText by rememberUpdatedState(text)
         val streamingState = key(generation) { rememberStreamingMarkdownState() }
-        LaunchedEffect(generation, streamingState) {
+        LaunchedEffect(generation) {
             var synced = ""
             snapshotFlow { latestText }.collect { target ->
+                if (target == synced) return@collect
                 if (!target.startsWith(synced)) {
                     generation += 1
                     return@collect
                 }
-                if (target.length > synced.length) {
-                    streamingState.append(target.substring(synced.length))
-                    synced = target
-                }
+                streamingState.append(target.substring(synced.length))
+                synced = target
             }
         }
         Markdown(

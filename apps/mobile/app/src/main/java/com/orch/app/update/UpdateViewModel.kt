@@ -55,8 +55,16 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun check() {
-        if (state.value != UpdateState.Idle || job?.isActive == true) return
+        val current = state.value
         val now = SystemClock.elapsedRealtime()
+        if (hidden.value && (current is UpdateState.Available || current is UpdateState.Ready)) {
+            if (lastCheck != 0L && now - lastCheck >= MIN_CHECK_INTERVAL_MS) {
+                lastCheck = now
+                hidden.value = false
+            }
+            return
+        }
+        if (current != UpdateState.Idle || job?.isActive == true) return
         if (lastCheck != 0L && now - lastCheck < MIN_CHECK_INTERVAL_MS) return
         lastCheck = now
         job = viewModelScope.launch {
@@ -91,6 +99,7 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
             runCatchingSuspend { withContext(Dispatchers.IO) { updater.install(ready.file) } }
                 .onFailure {
                     Sentry.captureException(it)
+                    hidden.value = false
                     state.value = UpdateState.Failed(ready.info, it.message ?: "The update could not be started.")
                 }
         }
@@ -117,11 +126,13 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
             state.value = UpdateState.Ready(info, file)
+            hidden.value = false
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Throwable) {
             Sentry.captureException(failure)
             state.value = UpdateState.Failed(info, failure.toApiError().message)
+            hidden.value = false
         }
     }
 

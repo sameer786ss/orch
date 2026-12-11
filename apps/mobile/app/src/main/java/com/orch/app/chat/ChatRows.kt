@@ -138,8 +138,12 @@ fun rowsOf(
                 var end = index + 1
                 while (end < items.size && items[end] is MessageItemView.Text) end++
                 val run = items.subList(index, end).filterIsInstance<MessageItemView.Text>()
-                val text = run.joinToString("\n\n") { it.text.trim('\n') }
                 val live = message.streaming && (end == items.size || run.last().active)
+                val text = if (live) {
+                    run.joinToString("\n\n") { it.text.trimStart('\n') }
+                } else {
+                    run.joinToString("\n\n") { it.text.trim('\n') }
+                }
                 if (text.isNotBlank()) {
                     rows += TextRow("$rowPrefix:t:${textOrdinal++}", text, live)
                 }

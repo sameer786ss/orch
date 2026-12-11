@@ -2,6 +2,9 @@ package com.orch.app.data
 
 import com.orch.app.protocol.ApiErrorEnvelope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -11,6 +14,7 @@ import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import okhttp3.Response
 import java.io.IOException
 import java.net.SocketTimeoutException
@@ -75,6 +79,25 @@ object OrchHttp {
                 }
             }
         })
+    }
+
+    suspend fun <T> OkHttpClient.executeCancellable(
+        request: Request,
+        block: suspend (Response) -> T
+    ): T {
+        val call = newCall(request)
+        val ctx = currentCoroutineContext()
+        val handle = ctx.job.invokeOnCompletion { call.cancel() }
+        return try {
+            call.await().use { response ->
+                block(response)
+            }
+        } catch (failure: IOException) {
+            if (!ctx.isActive) throw CancellationException("Request cancelled", failure)
+            throw failure
+        } finally {
+            handle.dispose()
+        }
     }
 
     private fun looksLikeJson(text: String): Boolean {

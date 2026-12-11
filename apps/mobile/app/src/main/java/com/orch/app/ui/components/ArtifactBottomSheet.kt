@@ -76,12 +76,12 @@ import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchMonoBody
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 @Composable
 fun ArtifactModalBottomSheet(
@@ -405,34 +405,45 @@ private class PdfSession(
     private val renderer: PdfRenderer,
     val pageSizes: List<IntSize>
 ) {
-    private val lock = Mutex()
+    private val lock = Any()
+    @Volatile
     private var closed = false
 
-    suspend fun render(index: Int, widthPx: Int): ImageBitmap? = lock.withLock {
+    suspend fun render(index: Int, widthPx: Int): ImageBitmap? {
         currentCoroutineContext().ensureActive()
-        if (closed || index !in pageSizes.indices) return@withLock null
-        renderer.openPage(index).use { page ->
-            val pageW = page.width.coerceAtLeast(1)
-            val pageH = page.height.coerceAtLeast(1)
-            val ratio = pageH.toFloat() / pageW.toFloat()
-            var width = widthPx.coerceIn(1, MAX_PAGE_WIDTH_PX)
-            var height = (width * ratio).toInt().coerceAtLeast(1)
-            if (height > MAX_PAGE_HEIGHT_PX) {
-                height = MAX_PAGE_HEIGHT_PX
-                width = (height / ratio).toInt().coerceAtLeast(1)
+        if (closed || index !in pageSizes.indices) return null
+        return synchronized(lock) {
+            if (closed || index !in pageSizes.indices) return@synchronized null
+            renderer.openPage(index).use { page ->
+                val pageW = page.width.coerceAtLeast(1)
+                val pageH = page.height.coerceAtLeast(1)
+                val ratio = pageH.toFloat() / pageW.toFloat()
+                var width = widthPx.coerceIn(1, MAX_PAGE_WIDTH_PX)
+                var height = (width * ratio).toInt().coerceAtLeast(1)
+                if (height > MAX_PAGE_HEIGHT_PX) {
+                    height = MAX_PAGE_HEIGHT_PX
+                    width = (height / ratio).toInt().coerceAtLeast(1)
+                }
+                val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                bitmap.eraseColor(android.graphics.Color.WHITE)
+                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                bitmap.asImageBitmap()
             }
-            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            bitmap.eraseColor(android.graphics.Color.WHITE)
-            page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-            bitmap.asImageBitmap()
         }
     }
 
-    fun close() {
-        if (!closed) {
-            closed = true
+    fun closeBlocking() {
+        closed = true
+        synchronized(lock) {
             runCatching { renderer.close() }
             runCatching { descriptor.close() }
+        }
+    }
+
+    fun closeAsync() {
+        closed = true
+        Dispatchers.IO.asExecutor().execute {
+            closeBlocking()
         }
     }
 }
@@ -474,14 +485,40 @@ private fun openPdfSession(file: File): PdfLoad {
 @Composable
 private fun PdfViewer(file: File) {
     val fileKey = remember(file) { "${file.absolutePath}:${file.length()}:${file.lastModified()}" }
+    val sessionLock = remember(fileKey) { Any() }
+    val disposed = remember(fileKey) { AtomicBoolean(false) }
     var activeSession by remember(fileKey) { mutableStateOf<PdfSession?>(null) }
     val load by produceState<PdfLoad>(PdfLoad.Loading, fileKey) {
-        val opened = withContext(Dispatchers.IO) { openPdfSession(file) }
-        if (opened is PdfLoad.Ready) activeSession = opened.session
+        val opened = withContext(Dispatchers.IO) {
+            val result = openPdfSession(file)
+            if (result is PdfLoad.Ready) {
+                val keep = synchronized(sessionLock) {
+                    if (disposed.get()) {
+                        false
+                    } else {
+                        activeSession = result.session
+                        true
+                    }
+                }
+                if (!keep) {
+                    result.session.closeBlocking()
+                    return@withContext PdfLoad.Loading
+                }
+            }
+            result
+        }
         value = opened
     }
     DisposableEffect(fileKey) {
-        onDispose { activeSession?.close() }
+        onDispose {
+            val toClose = synchronized(sessionLock) {
+                disposed.set(true)
+                val current = activeSession
+                activeSession = null
+                current
+            }
+            toClose?.closeAsync()
+        }
     }
 
     when (val current = load) {
@@ -502,6 +539,10 @@ private fun PdfPages(session: PdfSession) {
         val contentWidth = (maxWidth - 16.dp).coerceAtLeast(1.dp)
         val widthPx = with(density) { contentWidth.roundToPx() }.coerceIn(1, MAX_PAGE_WIDTH_PX)
         val cache = remember(session, widthPx) { PageCache() }
+
+        DisposableEffect(cache) {
+            onDispose { cache.evictAll() }
+        }
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),

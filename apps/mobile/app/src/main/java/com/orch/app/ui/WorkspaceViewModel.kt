@@ -55,6 +55,7 @@ data class ArtifactUi(
 )
 
 data class FilesUi(
+    val workspace: String = "",
     val currentPath: String = "",
     val query: String = "",
     val treeEntries: List<CloudTreeEntry> = emptyList(),
@@ -75,6 +76,7 @@ class WorkspaceViewModel(
     private val isChatProjectLocked: () -> Boolean,
     private val onProjectChangedForChat: (CloudProjectDto?) -> Unit,
     private val onProjectDeleted: (deletedProjectId: String, deletedWorkspaceUri: String?, nextProject: CloudProjectDto?) -> Unit,
+    private val onMergeWorkspaceSessions: (List<SessionSummary>) -> Unit,
     private val onStartNewChat: (String?) -> Unit,
     private val emitNotice: (String) -> Unit,
     private val reportError: (Throwable) -> Unit
@@ -164,6 +166,11 @@ class WorkspaceViewModel(
         if (activeTerminalWorkspace.isNotEmpty() && activeTerminalWorkspace != workspace) {
             terminal.disconnect()
         }
+        if (_files.value.workspace.isNotEmpty() && _files.value.workspace != workspace) {
+            filesJob?.cancel()
+            fileRefreshJob?.cancel()
+            _files.value = FilesUi(workspace = workspace)
+        }
     }
 
     fun createProject(name: String, path: String?, repoUrl: String?, onSuccess: () -> Unit) {
@@ -229,11 +236,7 @@ class WorkspaceViewModel(
             val page = runCatchingSuspend {
                 core.sessionsPage(workspace = workspace, limit = SessionsViewModel.SESSIONS_PAGE_SIZE, cursor = null)
             }.getOrNull() ?: return@launch
-            workspaceState.update { state ->
-                val existing = state.sessions.mapTo(HashSet()) { it.id }
-                val merged = page.items.filter { existing.add(it.id) } + state.sessions
-                state.copy(sessions = merged)
-            }
+            onMergeWorkspaceSessions(page.items)
         }
     }
 
@@ -249,6 +252,9 @@ class WorkspaceViewModel(
                         remaining.firstOrNull()
                     } else {
                         workspaceState.value.projects.firstOrNull { it.id == workspaceState.value.activeProjectId }
+                    }
+                    if (workspaceState.value.activeProjectId == projectId) {
+                        generalSelected = nextActive == null
                     }
                     workspaceState.update { state ->
                         state.copy(
@@ -282,18 +288,34 @@ class WorkspaceViewModel(
         query: String = _files.value.query
     ) {
         val workspace = currentWorkspaceUri()
+        val workspaceChanged = _files.value.workspace.isNotEmpty() && _files.value.workspace != workspace
+        val targetPath = if (workspaceChanged) "" else path
+        val targetQuery = if (workspaceChanged) "" else query
         filesJob?.cancel()
-        _files.update { it.copy(currentPath = path, query = query, loading = true, error = null) }
+        _files.update {
+            it.copy(
+                workspace = workspace,
+                currentPath = targetPath,
+                query = targetQuery,
+                loading = true,
+                error = null
+            )
+        }
         filesJob = scope.launch {
-            if (query.isNotBlank()) {
-                runCatchingSuspend { core.files(workspace, query.trim(), FILE_LIST_LIMIT) }
-                    .onSuccess { hits -> _files.update { it.copy(searchEntries = hits, loading = false, error = null) } }
+            if (targetQuery.isNotBlank()) {
+                runCatchingSuspend { core.files(workspace, targetQuery.trim(), FILE_LIST_LIMIT) }
+                    .onSuccess { hits ->
+                        if (_files.value.workspace != workspace) return@onSuccess
+                        _files.update { it.copy(searchEntries = hits, loading = false, error = null) }
+                    }
                     .onFailure { err ->
+                        if (_files.value.workspace != workspace) return@onFailure
                         _files.update { it.copy(searchEntries = emptyList(), loading = false, error = err.toApiError().message) }
                     }
             } else {
-                runCatchingSuspend { core.fileTree(workspace, path) }
+                runCatchingSuspend { core.fileTree(workspace, targetPath) }
                     .onSuccess { listing ->
+                        if (_files.value.workspace != workspace) return@onSuccess
                         _files.update {
                             it.copy(
                                 treeEntries = listing.entries,
@@ -305,6 +327,7 @@ class WorkspaceViewModel(
                         }
                     }
                     .onFailure { err ->
+                        if (_files.value.workspace != workspace) return@onFailure
                         _files.update {
                             it.copy(treeEntries = emptyList(), treeTruncated = false, loading = false, error = err.toApiError().message)
                         }
@@ -340,12 +363,12 @@ class WorkspaceViewModel(
         }
 
         val current = _files.value
-        if (current.treeEntries.isEmpty() && current.searchEntries.isEmpty()) return
+        if (current.workspace != workspace || (current.treeEntries.isEmpty() && current.searchEntries.isEmpty())) return
         fileRefreshJob?.cancel()
         fileRefreshJob = scope.launch {
             delay(FILE_REFRESH_DEBOUNCE_MS)
             val latest = _files.value
-            if (latest.treeEntries.isNotEmpty() || latest.searchEntries.isNotEmpty()) {
+            if (latest.workspace == currentWorkspaceUri() && (latest.treeEntries.isNotEmpty() || latest.searchEntries.isNotEmpty())) {
                 browseFiles(latest.currentPath, latest.query)
             }
         }
@@ -443,6 +466,10 @@ class WorkspaceViewModel(
     fun disconnectTerminal() = terminal.disconnect()
 
     fun shutdown() {
+        filesJob?.cancel()
+        fileRefreshJob?.cancel()
+        artifactJob?.cancel()
+        projectsJob?.cancel()
         terminal.shutdown()
         artifactLoader.clear()
     }

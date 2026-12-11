@@ -22,10 +22,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -172,7 +172,6 @@ fun Modifier.obsidianGlass(
 
 fun Modifier.obsidianTopScrim(): Modifier = this.background(brush = TopScrimBrush)
 
-@Composable
 fun Modifier.obsidianFrostedDrawer(
     hazeState: HazeState?
 ): Modifier = if (hazeState == null) {
@@ -332,7 +331,7 @@ fun OrchShimmerBlock(
     shape: Shape = OrchShapes.extraSmall
 ) {
     val transition = rememberInfiniteTransition(label = "shimmerBlock")
-    val alpha by transition.animateFloat(
+    val alpha = transition.animateFloat(
         initialValue = 0.05f,
         targetValue = 0.14f,
         animationSpec = infiniteRepeatable(
@@ -344,6 +343,8 @@ fun OrchShimmerBlock(
     Box(
         modifier = modifier
             .clip(shape)
-            .background(OrchGlassHighlight.copy(alpha = alpha))
+            .drawBehind {
+                drawRect(OrchGlassHighlight.copy(alpha = alpha.value))
+            }
     )
 }

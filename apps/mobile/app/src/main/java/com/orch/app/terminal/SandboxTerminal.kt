@@ -64,12 +64,14 @@ class SandboxTerminal(private val core: CoreBridge) {
     private var activeId: String? = null
     private var connectionGen = 0L
     private var revisionCounter = 0L
+    private var closed = false
 
     fun connect(workspace: String, cols: Int, rows: Int) {
         val clampedCols = cols.coerceIn(MIN_COLS, MAX_COLS)
         val clampedRows = rows.coerceIn(MIN_ROWS, MAX_ROWS)
 
         synchronized(lock) {
+            if (closed) return
             val current = _state.value
             if (
                 current.workspace == workspace &&
@@ -80,16 +82,20 @@ class SandboxTerminal(private val core: CoreBridge) {
         }
 
         val prevId: String?
+        val oldVt: VtTerminal
         val gen: Long
         val sessionId = UUID.randomUUID().toString()
         synchronized(lock) {
+            if (closed) return
             prevId = activeId
             activeId = sessionId
             connectionGen += 1
             gen = connectionGen
+            oldVt = vt
             vt = VtTerminal(clampedCols.toUShort(), clampedRows.toUShort(), DEFAULT_SCROLLBACK.toUInt())
             dirty.set(false)
         }
+        runCatching { oldVt.close() }
         if (prevId != null) runCatching { core.terminalClose(prevId) }
 
         _state.update {
@@ -107,7 +113,7 @@ class SandboxTerminal(private val core: CoreBridge) {
                     cols = clampedCols,
                     rows = clampedRows,
                     onOpen = {
-                        val valid = synchronized(lock) { connectionGen == gen && activeId == sessionId }
+                        val valid = synchronized(lock) { !closed && connectionGen == gen && activeId == sessionId }
                         if (!valid) {
                             runCatching { core.terminalClose(sessionId) }
                         } else {
@@ -116,29 +122,32 @@ class SandboxTerminal(private val core: CoreBridge) {
                         }
                     },
                     onData = { bytes ->
-                        val valid = synchronized(lock) { connectionGen == gen }
-                        if (valid && bytes.isNotEmpty()) {
-                            synchronized(lock) {
-                                vt.feed(bytes)
-                                revisionCounter += 1
+                        if (bytes.isNotEmpty()) {
+                            val fed = synchronized(lock) {
+                                if (closed || connectionGen != gen) {
+                                    false
+                                } else {
+                                    vt.feed(bytes)
+                                    revisionCounter += 1
+                                    true
+                                }
                             }
-                            dirty.set(true)
+                            if (fed) dirty.set(true)
                         }
                     },
                     onExit = {
-                        val isCurrent = synchronized(lock) {
-                            if (connectionGen != gen) return@synchronized false
+                        val snap = synchronized(lock) {
+                            if (closed || connectionGen != gen) return@synchronized null
                             if (activeId == sessionId) activeId = null
-                            true
-                        }
-                        if (!isCurrent) return@terminalOpen
+                            vt.snapshot()
+                        } ?: return@terminalOpen
                         stopRenderLoop()
-                        publishSnapshot(synchronized(lock) { vt.snapshot() })
+                        publishSnapshot(snap)
                         _state.update { it.copy(status = TerminalStatus.Exited) }
                     },
                     onError = { message ->
                         val isCurrent = synchronized(lock) {
-                            if (connectionGen != gen) return@synchronized false
+                            if (closed || connectionGen != gen) return@synchronized false
                             if (activeId == sessionId) activeId = null
                             true
                         }
@@ -150,7 +159,7 @@ class SandboxTerminal(private val core: CoreBridge) {
             }
             res.onFailure { err ->
                 val isCurrent = synchronized(lock) {
-                    if (connectionGen != gen) return@synchronized false
+                    if (closed || connectionGen != gen) return@synchronized false
                     if (activeId == sessionId) activeId = null
                     true
                 }
@@ -165,7 +174,7 @@ class SandboxTerminal(private val core: CoreBridge) {
 
     fun sendInput(data: String) {
         if (data.isEmpty()) return
-        val id = synchronized(lock) { activeId } ?: return
+        val id = synchronized(lock) { if (closed) null else activeId } ?: return
         runCatching { core.terminalWrite(id, data.toByteArray(Charsets.UTF_8)) }
     }
 
@@ -173,6 +182,7 @@ class SandboxTerminal(private val core: CoreBridge) {
         val c = cols.coerceIn(MIN_COLS, MAX_COLS)
         val r = rows.coerceIn(MIN_ROWS, MAX_ROWS)
         val id = synchronized(lock) {
+            if (closed) return
             vt.resize(c.toUShort(), r.toUShort())
             revisionCounter += 1
             dirty.set(true)
@@ -183,6 +193,7 @@ class SandboxTerminal(private val core: CoreBridge) {
 
     fun clearOutput() {
         val snap = synchronized(lock) {
+            if (closed) return
             vt.clear()
             revisionCounter += 1
             dirty.set(false)
@@ -204,21 +215,26 @@ class SandboxTerminal(private val core: CoreBridge) {
     }
 
     private fun startRenderLoop() {
-        renderJob?.cancel()
-        renderJob = scope.launch {
-            while (isActive) {
-                delay(RENDER_INTERVAL_MS)
-                if (dirty.compareAndSet(true, false)) {
-                    val snap = synchronized(lock) { vt.snapshot() }
-                    publishSnapshot(snap)
+        synchronized(lock) {
+            if (closed) return
+            renderJob?.cancel()
+            renderJob = scope.launch {
+                while (isActive) {
+                    delay(RENDER_INTERVAL_MS)
+                    if (dirty.compareAndSet(true, false)) {
+                        val snap = synchronized(lock) { if (closed) null else vt.snapshot() } ?: break
+                        publishSnapshot(snap)
+                    }
                 }
             }
         }
     }
 
     private fun stopRenderLoop() {
-        renderJob?.cancel()
-        renderJob = null
+        synchronized(lock) {
+            renderJob?.cancel()
+            renderJob = null
+        }
     }
 
     private fun publishSnapshot(snap: VtSnapshot) {
@@ -263,7 +279,17 @@ class SandboxTerminal(private val core: CoreBridge) {
     }
 
     fun shutdown() {
-        disconnect()
+        val (id, toClose) = synchronized(lock) {
+            closed = true
+            connectionGen += 1
+            val prev = activeId
+            activeId = null
+            renderJob?.cancel()
+            renderJob = null
+            prev to vt
+        }
+        if (id != null) runCatching { core.terminalClose(id) }
+        runCatching { toClose.close() }
         scope.cancel()
     }
 

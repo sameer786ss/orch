@@ -44,6 +44,7 @@ class SessionReducer {
         committedMessages = page.messages.toMutableList()
         optimisticUser = null
         live = null
+        usage = null
         lastSeq = page.lastSeq
         earliestSeq = page.earliestSeq
         hasMore = page.hasMore
@@ -163,6 +164,10 @@ class SessionReducer {
 
     private fun pushCommittedLocked(incoming: List<ChatMessageView>): List<ChatMessageView> {
         if (incoming.isEmpty()) return emptyList()
+        val hasRealUser = incoming.any { it.role == MessageRole.USER && !it.id.startsWith("opt-") }
+        if (hasRealUser) {
+            committedMessages.removeAll { it.role == MessageRole.USER && it.id.startsWith("opt-") }
+        }
         val seen = committedMessages.asSequence().map { it.id }.toHashSet()
         val fresh = incoming.filter { it.id !in seen }
         if (fresh.isNotEmpty()) {
@@ -181,12 +186,16 @@ class SessionReducer {
                 if (event.seq < lastSeq) {
                     return ApplyOutcome(emptyList(), needsResync = false)
                 }
+                val isDuplicateSeq = event.seq == lastSeq
                 lastSeq = maxOf(lastSeq, event.seq)
                 if (earliestSeq == null) earliestSeq = event.seq
                 event.usage?.let { usage = it }
                 val fresh = pushCommittedLocked(event.messages)
                 if (optimisticUser != null && fresh.any { it.role == MessageRole.USER }) {
                     optimisticUser = null
+                }
+                if (isDuplicateSeq && fresh.isEmpty() && event.usage == null) {
+                    return ApplyOutcome(emptyList(), needsResync = false)
                 }
                 patches.add(
                     SessionPatch.TurnCommitted(
@@ -200,6 +209,14 @@ class SessionReducer {
             }
 
             is SessionStreamEvent.ActiveTurn -> {
+                val current = live
+                if (current != null &&
+                    current.runId == event.turn.runId &&
+                    event.turn.rev > 0uL &&
+                    event.turn.rev < current.rev
+                ) {
+                    return ApplyOutcome(emptyList(), needsResync = false)
+                }
                 event.turn.usage?.let { usage = it }
                 live = event.turn
                 patches.add(SessionPatch.ActiveTurnUpdated(turn = event.turn))

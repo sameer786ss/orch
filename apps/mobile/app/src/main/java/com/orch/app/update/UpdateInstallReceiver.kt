@@ -1,5 +1,6 @@
 package com.orch.app.update
 
+import android.app.ActivityOptions
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -31,7 +32,26 @@ class UpdateInstallReceiver : BroadcastReceiver() {
                     @Suppress("DEPRECATION")
                     intent.getParcelableExtra(Intent.EXTRA_INTENT)
                 }
-                confirm?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)?.let(context::startActivity)
+                if (confirm == null) {
+                    UpdateEvents.reportFailure("The update confirmation dialog could not be opened.")
+                    return
+                }
+                confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                val options = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    ActivityOptions.makeBasic()
+                        .setPendingIntentBackgroundActivityStartMode(
+                            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                        )
+                        .toBundle()
+                } else {
+                    null
+                }
+                runCatching {
+                    context.startActivity(confirm, options)
+                }.onFailure { error ->
+                    Sentry.captureException(error)
+                    UpdateEvents.reportFailure("Unable to open the system update installer.")
+                }
             }
             PackageInstaller.STATUS_SUCCESS -> Unit
             PackageInstaller.STATUS_FAILURE_ABORTED -> UpdateEvents.reportFailure("The update was cancelled.")

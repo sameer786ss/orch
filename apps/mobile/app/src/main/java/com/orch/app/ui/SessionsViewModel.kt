@@ -3,6 +3,8 @@ package com.orch.app.ui
 import com.orch.app.data.CoreBridge
 import com.orch.app.data.runCatchingSuspend
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -17,12 +19,29 @@ class SessionsViewModel(
     private val reportError: (Throwable) -> Unit
 ) {
     private val deleting: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private var refreshDebounceJob: Job? = null
+    private var refreshJob: Job? = null
+    private var loadMoreJob: Job? = null
+    private var listGeneration: Int = 0
+
+    fun scheduleRefreshSessions() {
+        refreshDebounceJob?.cancel()
+        refreshDebounceJob = scope.launch {
+            delay(REFRESH_DEBOUNCE_MS)
+            refreshSessions()
+        }
+    }
 
     fun refreshSessions() {
-        scope.launch {
+        refreshDebounceJob?.cancel()
+        loadMoreJob?.cancel()
+        refreshJob?.cancel()
+        val generation = ++listGeneration
+        refreshJob = scope.launch {
             val res = runCatchingSuspend {
                 core.sessionsPage(limit = SESSIONS_PAGE_SIZE, cursor = null)
             }
+            if (generation != listGeneration) return@launch
             res.onSuccess { page ->
                 val fresh = filterDeleting(page.items)
                 workspaceState.update { state ->
@@ -35,16 +54,23 @@ class SessionsViewModel(
                 }
             }.onFailure {
                 workspaceState.update { state ->
-                    state.copy(sessionsFailed = state.sessions.isEmpty())
+                    state.copy(
+                        sessionsFailed = state.sessions.isEmpty(),
+                        loadingMoreSessions = false
+                    )
                 }
             }
         }
     }
 
     suspend fun loadSessions(): List<SessionSummary>? {
+        refreshDebounceJob?.cancel()
+        loadMoreJob?.cancel()
+        val generation = ++listGeneration
         val page = runCatchingSuspend {
             core.sessionsPage(limit = SESSIONS_PAGE_SIZE, cursor = null)
         }.getOrNull() ?: return null
+        if (generation != listGeneration) return filterDeleting(page.items)
         val fresh = filterDeleting(page.items)
         workspaceState.update { state ->
             state.copy(
@@ -61,10 +87,12 @@ class SessionsViewModel(
         val current = workspaceState.value
         val cursor = current.sessionsNextCursor ?: return
         if (current.loadingMoreSessions) return
+        val generation = listGeneration
         workspaceState.update { it.copy(loadingMoreSessions = true) }
-        scope.launch {
+        loadMoreJob = scope.launch {
             runCatchingSuspend { core.sessionsPage(limit = SESSIONS_PAGE_SIZE, cursor = cursor) }
                 .onSuccess { page ->
+                    if (generation != listGeneration) return@onSuccess
                     val filtered = filterDeleting(page.items)
                     workspaceState.update { state ->
                         val existing = state.sessions.mapTo(HashSet()) { it.id }
@@ -78,9 +106,30 @@ class SessionsViewModel(
                     }
                 }
                 .onFailure { err ->
+                    if (generation != listGeneration) return@onFailure
                     workspaceState.update { it.copy(loadingMoreSessions = false) }
                     reportError(err)
                 }
+        }
+    }
+
+    fun mergeWorkspaceSessions(items: List<SessionSummary>) {
+        val filtered = filterDeleting(items)
+        if (filtered.isEmpty()) return
+        workspaceState.update { state ->
+            val byId = LinkedHashMap<String, SessionSummary>(state.sessions.size + filtered.size)
+            for (existing in state.sessions) {
+                if (existing.id !in deleting) byId[existing.id] = existing
+            }
+            for (incoming in filtered) {
+                val prev = byId[incoming.id]
+                byId[incoming.id] = if (prev == null || incoming.updatedAt >= prev.updatedAt) {
+                    incoming
+                } else {
+                    prev
+                }
+            }
+            state.copy(sessions = byId.values.sortedByDescending { it.updatedAt })
         }
     }
 
@@ -173,6 +222,12 @@ class SessionsViewModel(
         removeDeleted(event.sessionId)
     }
 
+    fun shutdown() {
+        refreshDebounceJob?.cancel()
+        refreshJob?.cancel()
+        loadMoreJob?.cancel()
+    }
+
     private fun mergePreservingWorkspaceSessions(
         fresh: List<SessionSummary>,
         previous: List<SessionSummary>
@@ -191,5 +246,6 @@ class SessionsViewModel(
 
     companion object {
         const val SESSIONS_PAGE_SIZE = 50
+        private const val REFRESH_DEBOUNCE_MS = 500L
     }
 }

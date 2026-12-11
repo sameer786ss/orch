@@ -17,10 +17,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
@@ -31,6 +34,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.orch.app.data.AuthManager
+import com.orch.app.data.AuthUser
 import com.orch.app.ui.OrchApp
 import com.orch.app.ui.UserScope
 import com.orch.app.ui.auth.AuthScreen
@@ -52,7 +56,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         authManager = AuthManager.get(applicationContext)
-        dispatchDeepLink(intent)
+        if (savedInstanceState == null) {
+            dispatchDeepLink(intent)
+        }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
@@ -76,6 +82,7 @@ class MainActivity : ComponentActivity() {
     private fun dispatchDeepLink(intent: Intent?) {
         val uri = intent?.data ?: return
         if (!uri.scheme.equals("orch", ignoreCase = true)) return
+        intent.data = null
         if (authManager.handleAuthCallback(uri)) return
         deepLinks.trySend(uri)
     }
@@ -96,6 +103,11 @@ private fun AppRoot(
     val user by authManager.user.collectAsStateWithLifecycle()
     val signingIn by authManager.signingIn.collectAsStateWithLifecycle()
     val authError by authManager.error.collectAsStateWithLifecycle()
+    var lastWorkspaceUser by remember { mutableStateOf<AuthUser?>(null) }
+
+    if (user != null) {
+        lastWorkspaceUser = user
+    }
 
     LaunchedEffect(user?.id) {
         Sentry.setUser(user?.let { User().apply { id = it.id } })
@@ -120,9 +132,6 @@ private fun AppRoot(
             when (currentStage) {
                 RootStage.Splash -> OrchSplashScreen()
                 RootStage.Auth -> {
-                    LaunchedEffect(Unit) {
-                        userScope.reset()
-                    }
                     AuthScreen(
                         isLoading = signingIn,
                         errorMessage = authError,
@@ -130,7 +139,14 @@ private fun AppRoot(
                     )
                 }
                 RootStage.Workspace -> {
-                    val current = user ?: return@Crossfade
+                    val current = user ?: lastWorkspaceUser ?: return@Crossfade
+                    DisposableEffect(current.id) {
+                        onDispose {
+                            if (authManager.user.value?.id != current.id) {
+                                userScope.reset()
+                            }
+                        }
+                    }
                     key(current.id) {
                         OrchApp(
                             authManager = authManager,

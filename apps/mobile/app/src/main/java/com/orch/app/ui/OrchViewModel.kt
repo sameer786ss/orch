@@ -91,6 +91,7 @@ class OrchViewModel(
                 }
                 chatController.onProjectDeleted(deletedId, nextProject)
             },
+            onMergeWorkspaceSessions = { items -> sessionsController.mergeWorkspaceSessions(items) },
             onStartNewChat = { projectId -> chatController.newChat(projectId) },
             emitNotice = ::emitNotice,
             reportError = ::report
@@ -163,33 +164,36 @@ class OrchViewModel(
     }
 
     private fun handleUserEvent(event: UserEvent) {
-        when (event) {
-            is UserEvent.SessionChanged -> {
-                sessionsController.onSessionChanged(event)
-                sessionsController.refreshSessions()
-                chatController.handleSessionChanged(event)
+        if (event is UserEvent.Heartbeat) return
+        viewModelScope.launch {
+            when (event) {
+                is UserEvent.SessionChanged -> {
+                    sessionsController.onSessionChanged(event)
+                    sessionsController.scheduleRefreshSessions()
+                    chatController.handleSessionChanged(event)
+                }
+                is UserEvent.SessionDeleted -> {
+                    sessionsController.onSessionDeleted(event)
+                    chatController.handleSessionDeleted(event)
+                }
+                is UserEvent.ProjectsChanged -> workspaceController.refreshProjects()
+                is UserEvent.BudgetChanged -> refreshBudget()
+                is UserEvent.ResyncRequired -> {
+                    Sentry.addBreadcrumb(
+                        Breadcrumb().apply {
+                            category = "sse.user_events"
+                            message = "User event stream requested full resync"
+                            level = SentryLevel.WARNING
+                        }
+                    )
+                    workspaceController.refreshProjects()
+                    sessionsController.refreshSessions()
+                    refreshBudget()
+                    connectorsController.loadConnectors()
+                    chatController.handleResyncRequired()
+                }
+                is UserEvent.Heartbeat -> Unit
             }
-            is UserEvent.SessionDeleted -> {
-                sessionsController.onSessionDeleted(event)
-                chatController.handleSessionDeleted(event)
-            }
-            is UserEvent.ProjectsChanged -> workspaceController.refreshProjects()
-            is UserEvent.BudgetChanged -> refreshBudget()
-            is UserEvent.ResyncRequired -> {
-                Sentry.addBreadcrumb(
-                    Breadcrumb().apply {
-                        category = "sse.user_events"
-                        message = "User event stream requested full resync"
-                        level = SentryLevel.WARNING
-                    }
-                )
-                workspaceController.refreshProjects()
-                sessionsController.refreshSessions()
-                refreshBudget()
-                connectorsController.loadConnectors()
-                chatController.handleResyncRequired()
-            }
-            is UserEvent.Heartbeat -> Unit
         }
     }
 
@@ -208,8 +212,7 @@ class OrchViewModel(
         if (!uri.scheme.equals("orch", ignoreCase = true)) return
         val host = uri.host?.lowercase().orEmpty()
         val route = uri.path?.trim('/') ?: ""
-        val isComposio = (host == "oauth" && route == "composio") || host == "oauth-callback"
-        if (!isComposio) return
+        if (host != "oauth" || route != "composio") return
         val status = uri.getQueryParameter("status")?.lowercase().orEmpty()
         if (status == "success" || status == "connected") {
             emitNotice("Connector connected")
@@ -224,9 +227,11 @@ class OrchViewModel(
     }
 
     override fun onCleared() {
-        core.stopUserEvents()
+        sessionsController.shutdown()
         chatController.shutdown()
         workspaceController.shutdown()
+        artifactLoader.shutdown()
+        core.shutdown()
     }
 
     companion object {

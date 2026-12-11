@@ -23,6 +23,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -71,10 +72,12 @@ import com.orch.app.ui.theme.OrchMonoLabel
 import com.orch.app.ui.theme.OrchShimmerBlock
 import com.orch.app.ui.theme.OrchWarning
 import kotlinx.coroutines.delay
+import java.util.Locale
 
 @Composable
 fun FilesSheet(
     repoName: String,
+    workspace: String,
     files: FilesUi,
     onBrowse: (path: String, query: String) -> Unit,
     onNavigateUp: () -> Unit,
@@ -84,6 +87,7 @@ fun FilesSheet(
     OrchBottomSheet(onDismiss = onDismiss) {
         FilesPanelContent(
             repoName = repoName,
+            workspace = workspace,
             files = files,
             docked = false,
             onBrowse = onBrowse,
@@ -97,6 +101,7 @@ fun FilesSheet(
 @Composable
 fun FilesPanelContent(
     repoName: String,
+    workspace: String,
     files: FilesUi,
     docked: Boolean = false,
     onBrowse: (path: String, query: String) -> Unit,
@@ -104,17 +109,19 @@ fun FilesPanelContent(
     onOpen: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var query by rememberSaveable(repoName) { mutableStateOf("") }
-    var loadedRepo by rememberSaveable { mutableStateOf(repoName) }
+    var query by rememberSaveable(workspace) { mutableStateOf("") }
+    var loadedWorkspace by rememberSaveable { mutableStateOf(workspace) }
     val latestPath by rememberUpdatedState(files.currentPath)
+    val latestFilesWorkspace by rememberUpdatedState(files.workspace)
     val latestOnBrowse by rememberUpdatedState(onBrowse)
-    LaunchedEffect(repoName, query) {
-        val repoChanged = loadedRepo != repoName
-        if (repoChanged) {
-            loadedRepo = repoName
+    LaunchedEffect(workspace, query) {
+        val workspaceChanged = loadedWorkspace != workspace ||
+            (latestFilesWorkspace.isNotEmpty() && latestFilesWorkspace != workspace)
+        if (loadedWorkspace != workspace) {
+            loadedWorkspace = workspace
         }
         if (query.isNotEmpty()) delay(250)
-        latestOnBrowse(if (repoChanged) "" else latestPath, query)
+        latestOnBrowse(if (workspaceChanged) "" else latestPath, query)
     }
 
     BackHandler(enabled = files.currentPath.isNotEmpty() && query.isBlank()) {
@@ -155,6 +162,7 @@ fun FilesPanelContent(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier
+                                .minimumInteractiveComponentSize()
                                 .heightIn(min = 44.dp)
                                 .clip(MaterialTheme.shapes.small)
                                 .clickable(role = Role.Button, onClick = onNavigateUp)
@@ -444,7 +452,7 @@ fun ModelSheet(
                     ) {
                         selectedModel.thinkingEfforts.forEach { effort ->
                             OrchActionChip(
-                                label = effort.replaceFirstChar(Char::uppercase),
+                                label = effort.replaceFirstChar { it.titlecase(Locale.US) },
                                 selected = effort.equals(thinkingEffort, ignoreCase = true),
                                 onClick = { onSelectThinkingEffort(effort) }
                             )
@@ -530,7 +538,7 @@ fun AccountSheet(
                                     modifier = Modifier.weight(1f)
                                 )
                                 Text(
-                                    text = "$%.2f / $%.2f".format(budget.costUsd, budget.limitUsd),
+                                    text = String.format(Locale.US, "$%.2f / $%.2f", budget.costUsd, budget.limitUsd),
                                     style = OrchMonoLabel,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -653,6 +661,6 @@ fun AccountSheet(
 
 private fun formatContext(tokens: Long): String = when {
     tokens >= 1_000_000 && tokens % 1_000_000 == 0L -> "${tokens / 1_000_000}M"
-    tokens >= 1_000_000 -> "%.1fM".format(tokens / 1_000_000.0)
+    tokens >= 1_000_000 -> String.format(Locale.US, "%.1fM", tokens / 1_000_000.0)
     else -> "${tokens / 1000}K"
 }

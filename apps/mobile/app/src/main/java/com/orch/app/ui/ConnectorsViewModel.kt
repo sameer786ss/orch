@@ -53,8 +53,11 @@ class ConnectorsViewModel(
             accountsDeferred.await()
                 .onSuccess { accounts ->
                     lastLoadedAccounts = accounts
+                    val busyIds = _connectors.value.items
+                        .filter { it.busy }
+                        .mapTo(HashSet()) { it.definition.id }
                     _connectors.value = ConnectorsUi(
-                        items = rebuildConnectors(definitions, accounts, emptySet()),
+                        items = rebuildConnectors(definitions, accounts, busyIds),
                         loading = false
                     )
                 }
@@ -82,6 +85,8 @@ class ConnectorsViewModel(
     }
 
     fun disconnectConnector(id: String, accountId: String) {
+        val current = _connectors.value.items.firstOrNull { it.definition.id == id } ?: return
+        if (current.busy) return
         setConnectorBusy(id, true)
         scope.launch {
             runCatchingSuspend { core.disconnectConnector(accountId) }

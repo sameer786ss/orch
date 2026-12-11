@@ -11,6 +11,7 @@ import com.orch.app.ui.theme.OrchSyntaxPunctuation
 import com.orch.app.ui.theme.OrchSyntaxString
 import com.orch.app.ui.theme.OrchSyntaxTag
 import com.orch.app.ui.theme.OrchSyntaxType
+import java.util.Locale
 
 private val StyleComment = SpanStyle(color = OrchSyntaxComment)
 private val StyleKeyword = SpanStyle(color = OrchSyntaxKeyword)
@@ -77,7 +78,7 @@ private enum class MultilineState {
 }
 
 fun highlightCodeLines(text: String, fileName: String): List<AnnotatedString> {
-    val cleanName = fileName.trim().lowercase()
+    val cleanName = fileName.trim().lowercase(Locale.ROOT)
     val ext = when {
         cleanName == "dockerfile" || cleanName.startsWith("dockerfile.") -> "dockerfile"
         cleanName == "makefile" || cleanName == "gnumakefile" -> "makefile"
@@ -106,37 +107,40 @@ fun highlightCodeBlock(text: String, language: String?): AnnotatedString {
     }
 }
 
-private fun languageToFileName(language: String?): String = when (language?.trim()?.lowercase().orEmpty()) {
-    "kotlin", "kt", "kts" -> "code.kt"
-    "java" -> "code.java"
-    "rust", "rs" -> "code.rs"
-    "typescript", "ts", "tsx" -> "code.ts"
-    "javascript", "js", "jsx", "mjs", "cjs" -> "code.js"
-    "python", "py" -> "code.py"
-    "go", "golang" -> "code.go"
-    "c", "h" -> "code.c"
-    "cpp", "c++", "cc", "cxx", "hpp" -> "code.cpp"
-    "csharp", "cs", "c#" -> "code.cs"
-    "swift" -> "code.swift"
-    "ruby", "rb" -> "code.rb"
-    "php" -> "code.php"
-    "sql", "postgres", "postgresql", "mysql", "sqlite" -> "code.sql"
-    "sh", "bash", "zsh", "shell", "console" -> "code.sh"
-    "json", "jsonc", "json5" -> "code.json"
-    "yaml", "yml" -> "code.yaml"
-    "toml" -> "code.toml"
-    "xml", "svg" -> "code.xml"
-    "html", "htm" -> "code.html"
-    "css", "scss", "sass", "less" -> "code.css"
-    "dockerfile", "docker" -> "dockerfile"
-    "makefile", "make" -> "makefile"
-    "diff", "patch" -> "code.diff"
-    "env", "dotenv" -> ".env"
-    "ini", "conf", "properties" -> "code.ini"
-    "graphql", "gql" -> "code.graphql"
-    "terraform", "tf", "hcl" -> "code.tf"
-    "" -> ""
-    else -> "code.${language!!.trim().lowercase()}"
+private fun languageToFileName(language: String?): String {
+    val normalized = language?.trim()?.lowercase(Locale.ROOT).orEmpty()
+    return when (normalized) {
+        "kotlin", "kt", "kts" -> "code.kt"
+        "java" -> "code.java"
+        "rust", "rs" -> "code.rs"
+        "typescript", "ts", "tsx" -> "code.ts"
+        "javascript", "js", "jsx", "mjs", "cjs" -> "code.js"
+        "python", "py" -> "code.py"
+        "go", "golang" -> "code.go"
+        "c", "h" -> "code.c"
+        "cpp", "c++", "cc", "cxx", "hpp" -> "code.cpp"
+        "csharp", "cs", "c#" -> "code.cs"
+        "swift" -> "code.swift"
+        "ruby", "rb" -> "code.rb"
+        "php" -> "code.php"
+        "sql", "postgres", "postgresql", "mysql", "sqlite" -> "code.sql"
+        "sh", "bash", "zsh", "shell", "console" -> "code.sh"
+        "json", "jsonc", "json5" -> "code.json"
+        "yaml", "yml" -> "code.yaml"
+        "toml" -> "code.toml"
+        "xml", "svg" -> "code.xml"
+        "html", "htm" -> "code.html"
+        "css", "scss", "sass", "less" -> "code.css"
+        "dockerfile", "docker" -> "dockerfile"
+        "makefile", "make" -> "makefile"
+        "diff", "patch" -> "code.diff"
+        "env", "dotenv" -> ".env"
+        "ini", "conf", "properties" -> "code.ini"
+        "graphql", "gql" -> "code.graphql"
+        "terraform", "tf", "hcl" -> "code.tf"
+        "" -> ""
+        else -> "code.$normalized"
+    }
 }
 
 private fun highlightSingleLine(

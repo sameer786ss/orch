@@ -79,12 +79,15 @@ import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchMotion
 import com.orch.app.ui.theme.drawerEndBorder
+import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import io.sentry.Sentry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 private enum class Sheet { None, Attach, Projects, NewProject, Files, Terminal, Models, Account }
@@ -118,13 +121,6 @@ fun OrchApp(
     var composerClearanceDp by remember { mutableStateOf(120.dp) }
     var snackbarHeightPx by remember { mutableIntStateOf(0) }
 
-    val workspace by vm.workspace.collectAsStateWithLifecycle()
-    val chat by vm.chat.collectAsStateWithLifecycle()
-    val modelUi by vm.modelUi.collectAsStateWithLifecycle()
-    val attachments by vm.attachments.collectAsStateWithLifecycle()
-    val connectors by vm.connectors.collectAsStateWithLifecycle()
-    val artifactUi by vm.artifactUi.collectAsStateWithLifecycle()
-
     val launchOAuth: (String) -> Unit = remember(context, vm) {
         { url ->
             runCatching {
@@ -148,84 +144,52 @@ fun OrchApp(
         vm.chatController.addAttachments(it)
     }
 
-    val title = remember(workspace.sessions, chat.sessionId) {
-        workspace.sessions.firstOrNull { it.id == chat.sessionId }?.title ?: "New chat"
+    BackHandler(enabled = !isExpanded && drawerState.isOpen) {
+        scope.launch { drawerState.close() }
+    }
+
+    val closeDrawerIfCompact = {
+        if (!isExpanded) {
+            scope.launch { drawerState.close() }
+        }
     }
 
     val drawerContent: @Composable () -> Unit = {
-        SessionsDrawer(
-            projects = workspace.projects,
-            projectsFailed = workspace.projectsFailed,
-            activeProjectId = workspace.activeProjectId,
-            deletingProjectId = workspace.deletingProjectId,
-            sessions = workspace.sessions,
-            hasMoreSessions = workspace.sessionsNextCursor != null,
-            loadingMoreSessions = workspace.loadingMoreSessions,
-            onLoadMoreSessions = vm.sessionsController::loadMoreSessions,
-            loadFailed = workspace.sessionsFailed,
-            onRetry = {
-                vm.workspaceController.refreshProjects()
-                vm.sessionsController.refreshSessions()
-            },
-            activeId = chat.sessionId,
+        DrawerHost(
+            vm = vm,
             userName = userName,
             onConnectorsScreen = screen == AppScreen.Connectors,
-            connectedConnectorCount = connectors.items.count { it.connected },
+            drawerHazeState = if (isExpanded) null else drawerHazeState,
             onNewProject = {
                 screen = AppScreen.Chat
                 vm.workspaceController.clearProjectError()
-                if (!isExpanded) scope.launch { drawerState.close() }
+                closeDrawerIfCompact()
                 sheet = Sheet.NewProject
             },
             onSelectProject = { projectId ->
                 vm.workspaceController.selectProject(projectId)
                 screen = AppScreen.Chat
-                if (!isExpanded) scope.launch { drawerState.close() }
+                closeDrawerIfCompact()
             },
             onNewChatInProject = { projectId ->
                 vm.chatController.newChat(projectId = projectId)
                 screen = AppScreen.Chat
-                if (!isExpanded) scope.launch { drawerState.close() }
+                closeDrawerIfCompact()
             },
-            onDeleteProject = vm.workspaceController::deleteProject,
             onConnectors = {
                 screen = AppScreen.Connectors
-                if (!isExpanded) scope.launch { drawerState.close() }
+                closeDrawerIfCompact()
             },
-            onOpen = {
-                vm.chatController.openSession(it)
+            onOpen = { sessionId ->
+                vm.chatController.openSession(sessionId)
                 screen = AppScreen.Chat
-                if (!isExpanded) scope.launch { drawerState.close() }
+                closeDrawerIfCompact()
             },
-            onDelete = vm.chatController::deleteSession,
             onAccount = {
-                if (!isExpanded) scope.launch { drawerState.close() }
+                closeDrawerIfCompact()
                 sheet = Sheet.Account
-            },
-            drawerHazeState = if (isExpanded) null else drawerHazeState
-        )
-    }
-
-    val hasDockedInspector = isExpanded && (
-        artifactUi.state !is ArtifactState.Hidden ||
-            sheet == Sheet.Files ||
-            sheet == Sheet.Terminal
-        )
-
-    BackHandler(enabled = hasDockedInspector) {
-        if (artifactUi.state !is ArtifactState.Hidden) {
-            vm.workspaceController.closeArtifact()
-        } else {
-            sheet = Sheet.None
-        }
-    }
-
-    val connectorIcons = remember(connectors.items) {
-        connectors.items.mapNotNull { item ->
-            item.definition.iconUrl?.trim()?.takeIf { it.isNotEmpty() }?.let {
-                item.definition.id.lowercase() to it
             }
-        }.toMap()
+        )
     }
 
     val snackbarLift = if (snackbar.currentSnackbarData != null && snackbarHeightPx > 0) {
@@ -241,20 +205,15 @@ fun OrchApp(
                 .then(if (isExpanded) Modifier else Modifier.hazeSource(state = drawerHazeState))
         ) {
             Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                ChatScreen(
-                    title = title,
-                    chat = chat,
-                    attachments = attachments,
-                    models = modelUi.models,
-                    selectedModelId = modelUi.selectedModelId,
-                    connectorIcons = connectorIcons,
+                ChatPaneHost(
+                    vm = vm,
+                    isExpanded = isExpanded,
                     snackbarLift = snackbarLift,
-                    showMenuButton = !isExpanded,
                     onMenu = { scope.launch { drawerState.open() } },
                     onPickProject = { sheet = Sheet.Projects },
                     onOpenExplorer = {
                         if (isExpanded) {
-                            val wasFiles = artifactUi.state is ArtifactState.Hidden && sheet == Sheet.Files
+                            val wasFiles = vm.artifactUi.value.state is ArtifactState.Hidden && sheet == Sheet.Files
                             vm.workspaceController.closeArtifact()
                             sheet = if (wasFiles) Sheet.None else Sheet.Files
                         } else {
@@ -263,95 +222,32 @@ fun OrchApp(
                     },
                     onOpenTerminal = {
                         if (isExpanded) {
-                            val wasTerminal = artifactUi.state is ArtifactState.Hidden && sheet == Sheet.Terminal
+                            val wasTerminal = vm.artifactUi.value.state is ArtifactState.Hidden && sheet == Sheet.Terminal
                             vm.workspaceController.closeArtifact()
                             sheet = if (wasTerminal) Sheet.None else Sheet.Terminal
                         } else {
                             sheet = Sheet.Terminal
                         }
                     },
-                    onSend = vm.chatController::send,
-                    onStop = vm.chatController::stop,
                     onAttach = { sheet = Sheet.Attach },
                     onPickModel = { sheet = Sheet.Models },
-                    onRemoveAttachment = vm.chatController::removeAttachment,
-                    onOpenFile = vm.workspaceController::openFile,
-                    onOpenDiff = vm.workspaceController::openDiff,
-                    onLoadEarlier = vm.chatController::loadEarlier,
-                    onRetryLoad = { vm.chatController.openSession(chat.sessionId, force = true) },
-                    loadBlob = vm.workspaceController::loadBlobFile,
-                    loadDiff = vm.workspaceController::loadDiffDocument,
-                    onStartDictation = vm.chatController::startDictation,
-                    onPushDictationPcm = vm.chatController::pushDictationPcm,
-                    onStopDictation = vm.chatController::stopDictation,
-                    onCancelDictation = vm.chatController::cancelDictation,
-                    onSearchFiles = vm.workspaceController::searchWorkspaceFiles,
-                    onNotify = vm::emitNotice,
                     onComposerClearanceChanged = { composerClearanceDp = it }
                 )
 
-                ConnectorsOverlay(
+                ConnectorsOverlayHost(
                     visible = screen == AppScreen.Connectors,
-                    connectors = connectors,
+                    vm = vm,
                     onBack = { screen = AppScreen.Chat },
-                    onRefresh = vm.connectorsController::loadConnectors,
-                    onConnect = { id -> vm.connectorsController.connectConnector(id, launchOAuth) },
-                    onDisconnect = vm.connectorsController::disconnectConnector
+                    launchOAuth = launchOAuth
                 )
             }
 
-            if (hasDockedInspector) {
-                VerticalDivider(
-                    thickness = OrchDimens.DividerThickness,
-                    color = OrchGlass.DividerColor
+            if (isExpanded) {
+                DockedInspectorHost(
+                    vm = vm,
+                    sheet = sheet,
+                    onDismissSheet = { sheet = Sheet.None }
                 )
-                Box(
-                    modifier = Modifier
-                        .width(OrchDimens.SupportingPaneWidth)
-                        .fillMaxHeight()
-                        .background(MaterialTheme.colorScheme.background)
-                        .statusBarsPadding()
-                        .navigationBarsPadding()
-                        .imePadding()
-                ) {
-                    when {
-                        artifactUi.state !is ArtifactState.Hidden -> {
-                            ArtifactPanelContent(
-                                state = artifactUi.state,
-                                saving = artifactUi.saving,
-                                onSave = vm.workspaceController::saveArtifact,
-                                onOpenFile = vm.workspaceController::openFile,
-                                onDismiss = vm.workspaceController::closeArtifact
-                            )
-                        }
-                        sheet == Sheet.Files -> {
-                            val files by vm.files.collectAsStateWithLifecycle()
-                            FilesPanelContent(
-                                repoName = chat.workspaceName,
-                                files = files,
-                                docked = true,
-                                onBrowse = vm.workspaceController::browseFiles,
-                                onNavigateUp = vm.workspaceController::browseUp,
-                                onOpen = vm.workspaceController::openFile,
-                                onDismiss = { sheet = Sheet.None }
-                            )
-                        }
-                        sheet == Sheet.Terminal -> {
-                            val terminal by vm.terminalState.collectAsStateWithLifecycle()
-                            TerminalPanelContent(
-                                repoName = chat.workspaceName,
-                                workspace = chat.workspaceUri,
-                                terminal = terminal,
-                                onConnect = vm.workspaceController::connectTerminal,
-                                onInput = vm.workspaceController::sendTerminalInput,
-                                onResize = vm.workspaceController::resizeTerminal,
-                                onClear = vm.workspaceController::clearTerminal,
-                                onDisconnect = vm.workspaceController::disconnectTerminal,
-                                onDismiss = { sheet = Sheet.None }
-                            )
-                        }
-                    }
-                }
             }
         }
     }
@@ -436,160 +332,374 @@ fun OrchApp(
         )
     }
 
+    SheetsHost(
+        vm = vm,
+        isExpanded = isExpanded,
+        sheet = sheet,
+        userName = userName,
+        userEmail = userEmail,
+        onSheetChange = { sheet = it },
+        onPickImages = {
+            sheet = Sheet.None
+            imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        },
+        onPickFiles = {
+            sheet = Sheet.None
+            filePicker.launch(arrayOf("*/*"))
+        },
+        onSignOut = {
+            sheet = Sheet.None
+            authManager.signOut()
+        }
+    )
+
+    if (!isExpanded) {
+        ArtifactModalHost(vm = vm)
+    }
+}
+
+@Composable
+private fun DrawerHost(
+    vm: OrchViewModel,
+    userName: String?,
+    onConnectorsScreen: Boolean,
+    drawerHazeState: HazeState?,
+    onNewProject: () -> Unit,
+    onSelectProject: (String?) -> Unit,
+    onNewChatInProject: (String?) -> Unit,
+    onConnectors: () -> Unit,
+    onOpen: (String) -> Unit,
+    onAccount: () -> Unit
+) {
+    val workspace by vm.workspace.collectAsStateWithLifecycle()
+    val activeSessionId by remember(vm) {
+        vm.chat.map { it.sessionId }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = vm.chat.value.sessionId)
+    val connectedCount by remember(vm) {
+        vm.connectors.map { state -> state.items.count { it.connected } }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = vm.connectors.value.items.count { it.connected })
+
+    SessionsDrawer(
+        projects = workspace.projects,
+        projectsFailed = workspace.projectsFailed,
+        activeProjectId = workspace.activeProjectId,
+        deletingProjectId = workspace.deletingProjectId,
+        sessions = workspace.sessions,
+        hasMoreSessions = workspace.sessionsNextCursor != null,
+        loadingMoreSessions = workspace.loadingMoreSessions,
+        onLoadMoreSessions = vm.sessionsController::loadMoreSessions,
+        loadFailed = workspace.sessionsFailed,
+        onRetry = {
+            vm.workspaceController.refreshProjects()
+            vm.sessionsController.refreshSessions()
+        },
+        activeId = activeSessionId,
+        userName = userName,
+        onConnectorsScreen = onConnectorsScreen,
+        connectedConnectorCount = connectedCount,
+        onNewProject = onNewProject,
+        onSelectProject = onSelectProject,
+        onNewChatInProject = onNewChatInProject,
+        onDeleteProject = vm.workspaceController::deleteProject,
+        onConnectors = onConnectors,
+        onOpen = onOpen,
+        onDelete = vm.chatController::deleteSession,
+        onAccount = onAccount,
+        drawerHazeState = drawerHazeState
+    )
+}
+
+@Composable
+private fun ChatPaneHost(
+    vm: OrchViewModel,
+    isExpanded: Boolean,
+    snackbarLift: androidx.compose.ui.unit.Dp,
+    onMenu: () -> Unit,
+    onPickProject: () -> Unit,
+    onOpenExplorer: () -> Unit,
+    onOpenTerminal: () -> Unit,
+    onAttach: () -> Unit,
+    onPickModel: () -> Unit,
+    onComposerClearanceChanged: (androidx.compose.ui.unit.Dp) -> Unit
+) {
+    val chat by vm.chat.collectAsStateWithLifecycle()
+    val attachments by vm.attachments.collectAsStateWithLifecycle()
+    val modelUi by vm.modelUi.collectAsStateWithLifecycle()
+    val sessions by remember(vm) {
+        vm.workspace.map { it.sessions }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = vm.workspace.value.sessions)
+    val connectorIcons by remember(vm) {
+        vm.connectors.map { state ->
+            state.items.mapNotNull { item ->
+                item.definition.iconUrl?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                    item.definition.id.lowercase() to it
+                }
+            }.toMap()
+        }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = emptyMap())
+
+    val title = remember(sessions, chat.sessionId) {
+        sessions.firstOrNull { it.id == chat.sessionId }?.title ?: "New chat"
+    }
+
+    ChatScreen(
+        title = title,
+        chat = chat,
+        attachments = attachments,
+        models = modelUi.models,
+        selectedModelId = modelUi.selectedModelId,
+        connectorIcons = connectorIcons,
+        snackbarLift = snackbarLift,
+        showMenuButton = !isExpanded,
+        onMenu = onMenu,
+        onPickProject = onPickProject,
+        onOpenExplorer = onOpenExplorer,
+        onOpenTerminal = onOpenTerminal,
+        onSend = vm.chatController::send,
+        onStop = vm.chatController::stop,
+        onAttach = onAttach,
+        onPickModel = onPickModel,
+        onRemoveAttachment = vm.chatController::removeAttachment,
+        onOpenFile = vm.workspaceController::openFile,
+        onOpenDiff = vm.workspaceController::openDiff,
+        onLoadEarlier = vm.chatController::loadEarlier,
+        onRetryLoad = { vm.chatController.openSession(chat.sessionId, force = true) },
+        loadBlob = vm.workspaceController::loadBlobFile,
+        loadDiff = vm.workspaceController::loadDiffDocument,
+        onStartDictation = vm.chatController::startDictation,
+        onPushDictationPcm = vm.chatController::pushDictationPcm,
+        onStopDictation = vm.chatController::stopDictation,
+        onCancelDictation = vm.chatController::cancelDictation,
+        onSearchFiles = vm.workspaceController::searchWorkspaceFiles,
+        onNotify = vm::emitNotice,
+        onComposerClearanceChanged = onComposerClearanceChanged
+    )
+}
+
+@Composable
+private fun DockedInspectorHost(
+    vm: OrchViewModel,
+    sheet: Sheet,
+    onDismissSheet: () -> Unit
+) {
+    val artifactUi by vm.artifactUi.collectAsStateWithLifecycle()
+    val hasDockedInspector = artifactUi.state !is ArtifactState.Hidden ||
+        sheet == Sheet.Files ||
+        sheet == Sheet.Terminal
+
+    BackHandler(enabled = hasDockedInspector) {
+        if (artifactUi.state !is ArtifactState.Hidden) {
+            vm.workspaceController.closeArtifact()
+        } else {
+            onDismissSheet()
+        }
+    }
+
+    if (!hasDockedInspector) return
+
+    val workspaceMeta by remember(vm) {
+        vm.chat.map { it.workspaceName to it.workspaceUri }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = vm.chat.value.workspaceName to vm.chat.value.workspaceUri)
+
+    VerticalDivider(
+        thickness = OrchDimens.DividerThickness,
+        color = OrchGlass.DividerColor
+    )
+    Box(
+        modifier = Modifier
+            .width(OrchDimens.SupportingPaneWidth)
+            .fillMaxHeight()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
+    ) {
+        when {
+            artifactUi.state !is ArtifactState.Hidden -> {
+                ArtifactPanelContent(
+                    state = artifactUi.state,
+                    saving = artifactUi.saving,
+                    onSave = vm.workspaceController::saveArtifact,
+                    onOpenFile = vm.workspaceController::openFile,
+                    onDismiss = vm.workspaceController::closeArtifact
+                )
+            }
+            sheet == Sheet.Files -> {
+                val files by vm.files.collectAsStateWithLifecycle()
+                FilesPanelContent(
+                    repoName = workspaceMeta.first,
+                    workspace = workspaceMeta.second,
+                    files = files,
+                    docked = true,
+                    onBrowse = vm.workspaceController::browseFiles,
+                    onNavigateUp = vm.workspaceController::browseUp,
+                    onOpen = vm.workspaceController::openFile,
+                    onDismiss = onDismissSheet
+                )
+            }
+            sheet == Sheet.Terminal -> {
+                val terminal by vm.terminalState.collectAsStateWithLifecycle()
+                TerminalPanelContent(
+                    repoName = workspaceMeta.first,
+                    workspace = workspaceMeta.second,
+                    terminal = terminal,
+                    onConnect = vm.workspaceController::connectTerminal,
+                    onInput = vm.workspaceController::sendTerminalInput,
+                    onResize = vm.workspaceController::resizeTerminal,
+                    onClear = vm.workspaceController::clearTerminal,
+                    onDisconnect = vm.workspaceController::disconnectTerminal,
+                    onDismiss = onDismissSheet
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SheetsHost(
+    vm: OrchViewModel,
+    isExpanded: Boolean,
+    sheet: Sheet,
+    userName: String?,
+    userEmail: String?,
+    onSheetChange: (Sheet) -> Unit,
+    onPickImages: () -> Unit,
+    onPickFiles: () -> Unit,
+    onSignOut: () -> Unit
+) {
     when (sheet) {
         Sheet.None -> Unit
-        Sheet.Projects -> ProjectPickerSheet(
-            projects = workspace.projects,
-            activeProjectId = chat.project?.id,
-            startsNewChat = chat.projectLocked,
-            onSelectProject = { projectId ->
-                if (projectId != chat.project?.id) {
-                    vm.workspaceController.selectProject(projectId)
-                }
-                sheet = Sheet.None
-            },
-            onNewProject = {
-                vm.workspaceController.clearProjectError()
-                sheet = Sheet.NewProject
-            },
-            onDismiss = { sheet = Sheet.None }
-        )
-        Sheet.NewProject -> NewProjectSheetHost(
-            vm = vm,
-            onDismiss = { sheet = Sheet.None }
-        )
+        Sheet.Projects -> {
+            val projects by remember(vm) {
+                vm.workspace.map { it.projects }.distinctUntilChanged()
+            }.collectAsStateWithLifecycle(initialValue = vm.workspace.value.projects)
+            val chatProjectState by remember(vm) {
+                vm.chat.map { it.project?.id to it.projectLocked }.distinctUntilChanged()
+            }.collectAsStateWithLifecycle(initialValue = vm.chat.value.project?.id to vm.chat.value.projectLocked)
+            ProjectPickerSheet(
+                projects = projects,
+                activeProjectId = chatProjectState.first,
+                startsNewChat = chatProjectState.second,
+                onSelectProject = { projectId ->
+                    if (projectId != chatProjectState.first) {
+                        vm.workspaceController.selectProject(projectId)
+                    }
+                    onSheetChange(Sheet.None)
+                },
+                onNewProject = {
+                    vm.workspaceController.clearProjectError()
+                    onSheetChange(Sheet.NewProject)
+                },
+                onDismiss = { onSheetChange(Sheet.None) }
+            )
+        }
+        Sheet.NewProject -> {
+            val workspace by vm.workspace.collectAsStateWithLifecycle()
+            NewProjectSheet(
+                projectBusy = workspace.projectBusy,
+                projectError = workspace.projectError,
+                onCreateProject = { name, path, repoUrl ->
+                    vm.workspaceController.createProject(name, path, repoUrl) {
+                        if (sheet == Sheet.NewProject) onSheetChange(Sheet.None)
+                    }
+                },
+                onClearError = vm.workspaceController::clearProjectError,
+                onDismiss = { onSheetChange(Sheet.None) }
+            )
+        }
         Sheet.Attach -> AttachmentSheet(
-            onPickImages = {
-                sheet = Sheet.None
-                imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-            },
-            onPickFiles = {
-                sheet = Sheet.None
-                filePicker.launch(arrayOf("*/*"))
-            },
-            onDismiss = { sheet = Sheet.None }
+            onPickImages = onPickImages,
+            onPickFiles = onPickFiles,
+            onDismiss = { onSheetChange(Sheet.None) }
         )
         Sheet.Files -> {
             if (!isExpanded) {
-                FilesSheetHost(
-                    repoName = chat.workspaceName,
-                    vm = vm,
-                    onDismiss = { sheet = Sheet.None }
+                val workspaceMeta by remember(vm) {
+                    vm.chat.map { it.workspaceName to it.workspaceUri }.distinctUntilChanged()
+                }.collectAsStateWithLifecycle(initialValue = vm.chat.value.workspaceName to vm.chat.value.workspaceUri)
+                val files by vm.files.collectAsStateWithLifecycle()
+                FilesSheet(
+                    repoName = workspaceMeta.first,
+                    workspace = workspaceMeta.second,
+                    files = files,
+                    onBrowse = vm.workspaceController::browseFiles,
+                    onNavigateUp = vm.workspaceController::browseUp,
+                    onOpen = vm.workspaceController::openFile,
+                    onDismiss = { onSheetChange(Sheet.None) }
                 )
             }
         }
         Sheet.Terminal -> {
             if (!isExpanded) {
-                TerminalSheetHost(
-                    repoName = chat.workspaceName,
-                    workspace = chat.workspaceUri,
-                    vm = vm,
-                    onDismiss = { sheet = Sheet.None }
+                val workspaceMeta by remember(vm) {
+                    vm.chat.map { it.workspaceName to it.workspaceUri }.distinctUntilChanged()
+                }.collectAsStateWithLifecycle(initialValue = vm.chat.value.workspaceName to vm.chat.value.workspaceUri)
+                val terminal by vm.terminalState.collectAsStateWithLifecycle()
+                TerminalSheet(
+                    repoName = workspaceMeta.first,
+                    workspace = workspaceMeta.second,
+                    terminal = terminal,
+                    onConnect = vm.workspaceController::connectTerminal,
+                    onInput = vm.workspaceController::sendTerminalInput,
+                    onResize = vm.workspaceController::resizeTerminal,
+                    onClear = vm.workspaceController::clearTerminal,
+                    onDisconnect = vm.workspaceController::disconnectTerminal,
+                    onDismiss = { onSheetChange(Sheet.None) }
                 )
             }
         }
-        Sheet.Models -> ModelSheet(
-            models = modelUi.models,
-            selectedId = modelUi.selectedModelId,
-            thinkingEffort = modelUi.thinkingEffort,
-            onSelectModel = vm.chatController::selectModel,
-            onSelectThinkingEffort = vm.chatController::selectThinkingEffort,
-            onDismiss = { sheet = Sheet.None }
-        )
-        Sheet.Account -> AccountSheetHost(
-            userName = userName,
-            userEmail = userEmail,
-            vm = vm,
-            onSignOut = {
-                sheet = Sheet.None
-                authManager.signOut()
-            },
-            onDismiss = { sheet = Sheet.None }
-        )
-    }
-
-    if (!isExpanded) {
-        ArtifactModalBottomSheet(
-            state = artifactUi.state,
-            saving = artifactUi.saving,
-            onSave = vm.workspaceController::saveArtifact,
-            onOpenFile = vm.workspaceController::openFile,
-            onDismiss = vm.workspaceController::closeArtifact
-        )
+        Sheet.Models -> {
+            val modelUi by vm.modelUi.collectAsStateWithLifecycle()
+            ModelSheet(
+                models = modelUi.models,
+                selectedId = modelUi.selectedModelId,
+                thinkingEffort = modelUi.thinkingEffort,
+                onSelectModel = vm.chatController::selectModel,
+                onSelectThinkingEffort = vm.chatController::selectThinkingEffort,
+                onDismiss = { onSheetChange(Sheet.None) }
+            )
+        }
+        Sheet.Account -> {
+            val budgetUi by vm.budget.collectAsStateWithLifecycle()
+            AccountSheet(
+                name = userName,
+                email = userEmail,
+                budgetUi = budgetUi,
+                onRetryBudget = vm::refreshBudget,
+                onSignOut = onSignOut,
+                onDismiss = { onSheetChange(Sheet.None) }
+            )
+        }
     }
 }
 
 @Composable
-private fun NewProjectSheetHost(
-    vm: OrchViewModel,
-    onDismiss: () -> Unit
-) {
-    val workspace by vm.workspace.collectAsStateWithLifecycle()
-    NewProjectSheet(
-        projectBusy = workspace.projectBusy,
-        projectError = workspace.projectError,
-        onCreateProject = { name, path, repoUrl ->
-            vm.workspaceController.createProject(name, path, repoUrl, onDismiss)
-        },
-        onClearError = vm.workspaceController::clearProjectError,
-        onDismiss = onDismiss
+private fun ArtifactModalHost(vm: OrchViewModel) {
+    val artifactUi by vm.artifactUi.collectAsStateWithLifecycle()
+    ArtifactModalBottomSheet(
+        state = artifactUi.state,
+        saving = artifactUi.saving,
+        onSave = vm.workspaceController::saveArtifact,
+        onOpenFile = vm.workspaceController::openFile,
+        onDismiss = vm.workspaceController::closeArtifact
     )
 }
 
 @Composable
-private fun FilesSheetHost(
-    repoName: String,
+private fun ConnectorsOverlayHost(
+    visible: Boolean,
     vm: OrchViewModel,
-    onDismiss: () -> Unit
+    onBack: () -> Unit,
+    launchOAuth: (String) -> Unit
 ) {
-    val files by vm.files.collectAsStateWithLifecycle()
-    FilesSheet(
-        repoName = repoName,
-        files = files,
-        onBrowse = vm.workspaceController::browseFiles,
-        onNavigateUp = vm.workspaceController::browseUp,
-        onOpen = vm.workspaceController::openFile,
-        onDismiss = onDismiss
-    )
-}
-
-@Composable
-private fun TerminalSheetHost(
-    repoName: String,
-    workspace: String,
-    vm: OrchViewModel,
-    onDismiss: () -> Unit
-) {
-    val terminal by vm.terminalState.collectAsStateWithLifecycle()
-    TerminalSheet(
-        repoName = repoName,
-        workspace = workspace,
-        terminal = terminal,
-        onConnect = vm.workspaceController::connectTerminal,
-        onInput = vm.workspaceController::sendTerminalInput,
-        onResize = vm.workspaceController::resizeTerminal,
-        onClear = vm.workspaceController::clearTerminal,
-        onDisconnect = vm.workspaceController::disconnectTerminal,
-        onDismiss = onDismiss
-    )
-}
-
-@Composable
-private fun AccountSheetHost(
-    userName: String?,
-    userEmail: String?,
-    vm: OrchViewModel,
-    onSignOut: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val budgetUi by vm.budget.collectAsStateWithLifecycle()
-    AccountSheet(
-        name = userName,
-        email = userEmail,
-        budgetUi = budgetUi,
-        onRetryBudget = vm::refreshBudget,
-        onSignOut = onSignOut,
-        onDismiss = onDismiss
+    val connectors by vm.connectors.collectAsStateWithLifecycle()
+    ConnectorsOverlay(
+        visible = visible,
+        connectors = connectors,
+        onBack = onBack,
+        onRefresh = vm.connectorsController::loadConnectors,
+        onConnect = { id -> vm.connectorsController.connectConnector(id, launchOAuth) },
+        onDisconnect = vm.connectorsController::disconnectConnector
     )
 }
 

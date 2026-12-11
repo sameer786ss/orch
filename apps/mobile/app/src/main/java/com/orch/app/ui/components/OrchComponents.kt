@@ -2,9 +2,9 @@ package com.orch.app.ui.components
 
 import android.content.ClipData
 import android.content.Context
-import android.net.Uri
 import androidx.browser.customtabs.CustomTabColorSchemeParams
 import androidx.browser.customtabs.CustomTabsIntent
+import androidx.core.net.toUri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
@@ -107,7 +107,7 @@ private val SheetTopHairlineBrush = Brush.horizontalGradient(
 )
 
 fun openOAuthBrowser(context: Context, url: String) {
-    val uri = Uri.parse(url)
+    val uri = url.toUri()
     if (!uri.scheme.equals("https", ignoreCase = true) || uri.host.isNullOrBlank()) return
     val colors = CustomTabColorSchemeParams.Builder()
         .setToolbarColor(OrchBackground.toArgb())
@@ -205,6 +205,7 @@ fun OrchCopyButton(
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .size(buttonSize)
             .clip(CircleShape)
             .clickable(role = Role.Button) {
@@ -608,8 +609,7 @@ fun OrchSearchBar(
         }
         AnimatedVisibility(visible = query.isNotEmpty()) {
             IconButton(
-                onClick = { onQueryChange("") },
-                modifier = Modifier.size(44.dp)
+                onClick = { onQueryChange("") }
             ) {
                 Codicon(
                     glyph = Codicons.Close,
@@ -642,7 +642,7 @@ fun OrchPrimaryButton(
             disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
         ),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-        modifier = modifier.height(OrchDimens.ButtonHeight)
+        modifier = modifier.heightIn(min = OrchDimens.ButtonHeight)
     ) {
         if (loading) {
             CircularProgressIndicator(
@@ -679,7 +679,7 @@ fun OrchSecondaryButton(
             disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
         ),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        modifier = modifier.height(OrchDimens.ButtonHeight)
+        modifier = modifier.heightIn(min = OrchDimens.ButtonHeight)
     ) {
         if (icon != null) {
             Codicon(glyph = icon, contentDescription = null, size = 18.dp, tint = MaterialTheme.colorScheme.onSurface)

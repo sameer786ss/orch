@@ -27,6 +27,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -204,6 +205,7 @@ fun InlineDiffCard(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .size(32.dp)
                     .clip(CircleShape)
                     .clickable(role = Role.Button) { onOpenFullDiff(summary) }
@@ -301,7 +303,7 @@ fun InlineDiffCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 44.dp)
+                            .heightIn(min = OrchDimens.TouchTarget)
                             .background(MaterialTheme.colorScheme.surfaceVariant)
                             .clickable(role = Role.Button) { onOpenFullDiff(summary) }
                             .padding(horizontal = 12.dp, vertical = 10.dp)

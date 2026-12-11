@@ -5,7 +5,9 @@ import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.gif.AnimatedImageDecoder
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.svg.SvgDecoder
+import com.orch.app.data.OrchHttp
 import io.sentry.Breadcrumb
 import io.sentry.SentryEvent
 import io.sentry.SentryOptions
@@ -63,6 +65,20 @@ private fun scrubEvent(event: SentryEvent): SentryEvent {
             }
         }
     }
+    event.tags?.entries?.forEach { entry ->
+        if (isSensitiveKey(entry.key)) {
+            entry.setValue("[REDACTED]")
+        } else if (entry.value != null) {
+            entry.setValue(scrubSecretText(entry.value))
+        }
+    }
+    event.extras?.entries?.forEach { entry ->
+        if (isSensitiveKey(entry.key)) {
+            entry.setValue("[REDACTED]")
+        } else if (entry.value is String) {
+            entry.setValue(scrubSecretText(entry.value as String))
+        }
+    }
     event.breadcrumbs?.forEach(::scrubBreadcrumb)
     return event
 }
@@ -97,6 +113,7 @@ class OrchApplication : Application(), SingletonImageLoader.Factory {
     override fun newImageLoader(context: PlatformContext): ImageLoader =
         ImageLoader.Builder(context)
             .components {
+                add(OkHttpNetworkFetcherFactory(callFactory = { OrchHttp.client }))
                 add(AnimatedImageDecoder.Factory())
                 add(SvgDecoder.Factory())
             }
