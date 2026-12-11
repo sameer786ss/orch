@@ -1,11 +1,12 @@
 package com.orch.app.ui.sheets
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,16 +18,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -34,23 +35,31 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
-import com.orch.app.protocol.BudgetDto
+import com.orch.app.BuildConfig
 import com.orch.app.protocol.CloudProjectDto
 import com.orch.app.protocol.ModelInfo
+import com.orch.app.ui.BudgetUi
+import com.orch.app.ui.DEFAULT_WORKSPACE_NAME
 import com.orch.app.ui.FilesUi
 import com.orch.app.ui.components.OrchActionChip
+import com.orch.app.ui.components.OrchAlertDialog
+import com.orch.app.ui.components.OrchBanner
 import com.orch.app.ui.components.OrchBottomSheet
 import com.orch.app.ui.components.OrchCard
 import com.orch.app.ui.components.OrchCenteredSpinner
+import com.orch.app.ui.components.OrchDivider
 import com.orch.app.ui.components.OrchEmptyMessage
 import com.orch.app.ui.components.OrchIconBadge
 import com.orch.app.ui.components.OrchPrimaryButton
 import com.orch.app.ui.components.OrchSearchBar
 import com.orch.app.ui.components.OrchSecondaryButton
+import com.orch.app.ui.components.OrchSelectableRow
 import com.orch.app.ui.components.OrchSheetHeader
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
@@ -60,6 +69,8 @@ import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchGlassHighlight
 import com.orch.app.ui.theme.OrchMonoLabel
 import com.orch.app.ui.theme.OrchObsidianDeep
+import com.orch.app.ui.theme.OrchShimmerBlock
+import com.orch.app.ui.theme.OrchWarning
 import kotlinx.coroutines.delay
 
 @Composable
@@ -107,6 +118,10 @@ fun FilesPanelContent(
         latestOnBrowse(if (repoChanged) "" else latestPath, query)
     }
 
+    BackHandler(enabled = files.currentPath.isNotEmpty() && query.isBlank()) {
+        onNavigateUp()
+    }
+
     val currentLocation = if (files.currentPath.isEmpty()) repoName else "$repoName/${files.currentPath}"
 
     Column(
@@ -142,16 +157,17 @@ fun FilesPanelContent(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier
-                                .heightIn(min = 38.dp)
+                                .heightIn(min = 44.dp)
                                 .clip(MaterialTheme.shapes.small)
-                                .clickable(onClick = onNavigateUp)
-                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                                .clickable(role = Role.Button, onClick = onNavigateUp)
+                                .padding(horizontal = 8.dp, vertical = 8.dp)
                         ) {
                             Codicon(
                                 glyph = Codicons.ArrowLeft,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurface,
-                                size = 15.dp
+                                size = 15.dp,
+                                autoMirror = true
                             )
                             Text(
                                 text = "Parent folder",
@@ -165,7 +181,7 @@ fun FilesPanelContent(
                         Text(
                             text = "Truncated",
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary
+                            color = OrchWarning
                         )
                     }
                 }
@@ -175,14 +191,19 @@ fun FilesPanelContent(
                     .fillMaxWidth()
                     .then(
                         if (docked) Modifier.weight(1f)
-                        else Modifier.height(360.dp)
+                        else Modifier.weight(1f, fill = false).heightIn(min = 220.dp, max = 440.dp)
                     )
                     .padding(top = OrchDimens.TightGap)
             ) {
                 val isEmpty = if (query.isNotBlank()) files.searchEntries.isEmpty() else files.treeEntries.isEmpty()
                 when {
                     files.loading -> OrchCenteredSpinner()
-                    files.error != null -> OrchEmptyMessage(text = files.error, isError = true)
+                    files.error != null -> OrchEmptyMessage(
+                        text = files.error,
+                        isError = true,
+                        actionLabel = "Retry",
+                        onAction = { onBrowse(files.currentPath, query) }
+                    )
                     isEmpty -> OrchEmptyMessage(text = if (query.isNotBlank()) "No files found" else "Empty folder")
                     query.isNotBlank() -> LazyColumn {
                         items(files.searchEntries, key = { it.path }) { entry ->
@@ -193,7 +214,7 @@ fun FilesPanelContent(
                                     .fillMaxWidth()
                                     .heightIn(min = OrchDimens.TouchTarget)
                                     .clip(MaterialTheme.shapes.small)
-                                    .clickable {
+                                    .clickable(role = Role.Button) {
                                         if (!docked) onDismiss()
                                         onOpen(entry.path)
                                     }
@@ -232,7 +253,7 @@ fun FilesPanelContent(
                                     .fillMaxWidth()
                                     .heightIn(min = OrchDimens.TouchTarget)
                                     .clip(MaterialTheme.shapes.small)
-                                    .clickable {
+                                    .clickable(role = Role.Button) {
                                         if (entry.isDir) {
                                             onBrowse(entry.path, "")
                                         } else {
@@ -260,7 +281,8 @@ fun FilesPanelContent(
                                         glyph = Codicons.ChevronRight,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        size = 16.dp
+                                        size = 16.dp,
+                                        autoMirror = true
                                     )
                                 }
                             }
@@ -276,6 +298,7 @@ fun FilesPanelContent(
 fun ProjectPickerSheet(
     projects: List<CloudProjectDto>,
     activeProjectId: String?,
+    startsNewChat: Boolean = false,
     onSelectProject: (String?) -> Unit,
     onNewProject: () -> Unit,
     onDismiss: () -> Unit
@@ -283,7 +306,11 @@ fun ProjectPickerSheet(
     OrchBottomSheet(onDismiss = onDismiss) {
         OrchSheetHeader(
             title = "Workspace",
-            subtitle = "Switch project or start a new one",
+            subtitle = if (startsNewChat) {
+                "Switching workspaces starts a new chat"
+            } else {
+                "Switch project or start a new one"
+            },
             onClose = onDismiss
         )
         Column(
@@ -292,18 +319,38 @@ fun ProjectPickerSheet(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = OrchDimens.ScreenPadding, vertical = 12.dp)
         ) {
-            WorkspaceOptionRow(
-                title = "General",
-                subtitle = "Scratch workspace",
+            if (startsNewChat) {
+                OrchBanner(text = "Choosing another workspace starts a new chat.")
+            }
+            OrchSelectableRow(
+                title = DEFAULT_WORKSPACE_NAME,
+                subtitle = "Default workspace",
                 selected = activeProjectId == null,
-                onClick = { onSelectProject(null) }
+                onClick = { onSelectProject(null) },
+                leading = {
+                    Codicon(
+                        glyph = Codicons.Folder,
+                        contentDescription = null,
+                        tint = if (activeProjectId == null) OrchGlassHighlight else MaterialTheme.colorScheme.onSurfaceVariant,
+                        size = 18.dp
+                    )
+                }
             )
             projects.forEach { project ->
-                WorkspaceOptionRow(
+                val selected = project.id == activeProjectId
+                OrchSelectableRow(
                     title = project.name,
                     subtitle = project.repoUrl.ifBlank { project.repoDir }.takeIf { it.isNotBlank() },
-                    selected = project.id == activeProjectId,
-                    onClick = { onSelectProject(project.id) }
+                    selected = selected,
+                    onClick = { onSelectProject(project.id) },
+                    leading = {
+                        Codicon(
+                            glyph = Codicons.Folder,
+                            contentDescription = null,
+                            tint = if (selected) OrchGlassHighlight else MaterialTheme.colorScheme.onSurfaceVariant,
+                            size = 18.dp
+                        )
+                    }
                 )
             }
             Spacer(Modifier.height(4.dp))
@@ -317,84 +364,7 @@ fun ProjectPickerSheet(
     }
 }
 
-@Composable
-private fun WorkspaceOptionRow(
-    title: String,
-    subtitle: String?,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    val rowShape = RoundedCornerShape(16.dp)
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 54.dp)
-            .clip(rowShape)
-            .background(
-                if (selected) OrchGlassHighlight.copy(alpha = 0.11f)
-                else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.56f)
-            )
-            .border(
-                border = if (selected) {
-                    OrchGlass.specularBorder(topAlpha = 0.26f, bottomAlpha = 0.08f)
-                } else {
-                    OrchGlass.cardBorder()
-                },
-                shape = rowShape
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 10.dp)
-    ) {
-        Codicon(
-            glyph = Codicons.Folder,
-            contentDescription = null,
-            tint = if (selected) OrchGlassHighlight else MaterialTheme.colorScheme.onSurfaceVariant,
-            size = 18.dp
-        )
-        Column(
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-            modifier = Modifier.weight(1f)
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall.copy(
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                ),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (!subtitle.isNullOrBlank()) {
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-        if (selected) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(26.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary)
-            ) {
-                Codicon(
-                    glyph = Codicons.Check,
-                    contentDescription = "Selected",
-                    tint = MaterialTheme.colorScheme.onPrimary,
-                    size = 15.dp
-                )
-            }
-        }
-    }
-}
-
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ModelSheet(
     models: List<ModelInfo>,
@@ -427,90 +397,43 @@ fun ModelSheet(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     models.forEach { model ->
                         val selected = model.id == selectedId
-                        val rowShape = RoundedCornerShape(16.dp)
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 58.dp)
-                                .clip(rowShape)
-                                .background(
-                                    if (selected) OrchGlassHighlight.copy(alpha = 0.11f)
-                                    else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.56f)
-                                )
-                                .border(
-                                    border = if (selected) {
-                                        OrchGlass.specularBorder(topAlpha = 0.28f, bottomAlpha = 0.08f)
-                                    } else {
-                                        OrchGlass.cardBorder()
-                                    },
-                                    shape = rowShape
-                                )
-                                .clickable { onSelectModel(model.id) }
-                                .padding(horizontal = 14.dp, vertical = 11.dp)
-                        ) {
-                            model.iconUrl?.trim()?.takeIf { it.isNotEmpty() }?.let { url ->
-                                OrchIconBadge(
-                                    size = 34.dp,
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    shape = RoundedCornerShape(10.dp)
-                                ) {
-                                    AsyncImage(
-                                        model = url,
-                                        contentDescription = null,
-                                        contentScale = ContentScale.Fit,
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                        val iconUrl = model.iconUrl?.trim()?.takeIf { it.isNotEmpty() }
+                        OrchSelectableRow(
+                            title = model.name,
+                            subtitle = if (model.contextWindow > 0uL) {
+                                "${formatContext(model.contextWindow.toLong())} context"
+                            } else {
+                                null
+                            },
+                            selected = selected,
+                            onClick = {
+                                onSelectModel(model.id)
+                                if (model.thinkingEfforts.isEmpty()) {
+                                    onDismiss()
+                                }
+                            },
+                            leading = iconUrl?.let { url ->
+                                {
+                                    OrchIconBadge(
+                                        size = 34.dp,
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        shape = MaterialTheme.shapes.small
+                                    ) {
+                                        AsyncImage(
+                                            model = url,
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Fit,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
                             }
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text(
-                                    text = model.name,
-                                    style = MaterialTheme.typography.titleMedium.copy(
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (model.contextWindow > 0uL) {
-                                    Text(
-                                        text = "${formatContext(model.contextWindow.toLong())} context",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            if (selected) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .size(26.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.primary)
-                                ) {
-                                    Codicon(
-                                        glyph = Codicons.Check,
-                                        contentDescription = "Selected",
-                                        tint = MaterialTheme.colorScheme.onPrimary,
-                                        size = 15.dp
-                                    )
-                                }
-                            }
-                        }
+                        )
                     }
                 }
             }
             if (selectedModel != null && selectedModel.thinkingEfforts.isNotEmpty()) {
-                HorizontalDivider(
-                    thickness = 0.75.dp,
-                    color = OrchGlassHighlight.copy(alpha = 0.08f),
-                    modifier = Modifier.padding(vertical = 14.dp)
-                )
+                OrchDivider(modifier = Modifier.padding(vertical = 14.dp))
                 Column(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.padding(bottom = 4.dp)
@@ -520,16 +443,16 @@ fun ModelSheet(
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    Row(
+                    FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(OrchDimens.ItemGap),
+                        verticalArrangement = Arrangement.spacedBy(OrchDimens.ItemGap),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         selectedModel.thinkingEfforts.forEach { effort ->
                             OrchActionChip(
                                 label = effort.replaceFirstChar(Char::uppercase),
                                 selected = effort.equals(thinkingEffort, ignoreCase = true),
-                                onClick = { onSelectThinkingEffort(effort) },
-                                modifier = Modifier.weight(1f)
+                                onClick = { onSelectThinkingEffort(effort) }
                             )
                         }
                     }
@@ -543,10 +466,13 @@ fun ModelSheet(
 fun AccountSheet(
     name: String?,
     email: String?,
-    budget: BudgetDto?,
+    budgetUi: BudgetUi,
+    onRetryBudget: () -> Unit,
     onSignOut: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    var confirmSignOut by remember { mutableStateOf(false) }
+
     OrchBottomSheet(onDismiss = onDismiss) {
         OrchSheetHeader(
             title = "Account",
@@ -560,7 +486,7 @@ fun AccountSheet(
         ) {
             OrchCard(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
-                border = OrchGlass.specularBorder(topAlpha = 0.20f, bottomAlpha = 0.05f)
+                border = OrchGlass.CardBorderHighlighted
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -589,55 +515,140 @@ fun AccountSheet(
                     }
                 }
             }
-            if (budget != null) {
-                val ratio = if (budget.limitUsd > 0) (budget.costUsd / budget.limitUsd).toFloat().coerceIn(0f, 1f) else 0f
-                OrchCard(
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
-                    border = OrchGlass.cardBorder()
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = "Monthly usage",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(1f)
+
+            val budget = budgetUi.budget
+            when {
+                budget != null -> {
+                    val ratio = if (budget.limitUsd > 0) (budget.costUsd / budget.limitUsd).toFloat().coerceIn(0f, 1f) else 0f
+                    OrchCard(
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
+                        border = OrchGlass.CardBorder
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Monthly usage",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "$%.2f / $%.2f".format(budget.costUsd, budget.limitUsd),
+                                    style = OrchMonoLabel,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            LinearProgressIndicator(
+                                progress = { ratio },
+                                color = if (ratio > 0.9f) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                trackColor = OrchObsidianDeep,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(CircleShape)
                             )
-                            Text(
-                                text = "$%.2f / $%.2f".format(budget.costUsd, budget.limitUsd),
-                                style = OrchMonoLabel,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            if (budget.resetsOn.isNotBlank()) {
+                                Text(
+                                    text = "Resets ${budget.resetsOn}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
-                        LinearProgressIndicator(
-                            progress = { ratio },
-                            color = if (ratio > 0.9f) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                            trackColor = OrchObsidianDeep,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(CircleShape)
-                        )
-                        if (budget.resetsOn.isNotBlank()) {
-                            Text(
-                                text = "Resets ${budget.resetsOn}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                }
+                budgetUi.loading -> {
+                    OrchCard(
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
+                        border = OrchGlass.CardBorder
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OrchShimmerBlock(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.45f)
+                                    .height(16.dp)
+                            )
+                            OrchShimmerBlock(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp),
+                                shape = CircleShape
+                            )
+                            OrchShimmerBlock(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.35f)
+                                    .height(12.dp)
                             )
                         }
                     }
                 }
+                budgetUi.error != null -> {
+                    OrchCard(
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
+                        border = OrchGlass.CardBorder
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = "Monthly usage unavailable",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = budgetUi.error,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            TextButton(onClick = onRetryBudget) {
+                                Text("Retry", style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
+                    }
+                }
             }
+
             OrchSecondaryButton(
                 text = "Sign out",
-                onClick = onSignOut,
+                onClick = { confirmSignOut = true },
                 icon = Codicons.SignOut,
                 modifier = Modifier.fillMaxWidth()
             )
+
+            Text(
+                text = "Orch ${BuildConfig.VERSION_NAME}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
+    }
+
+    if (confirmSignOut) {
+        OrchAlertDialog(
+            title = "Sign out?",
+            text = "You will need to sign in again to access your workspaces and chats.",
+            confirmLabel = "Sign out",
+            confirmColor = MaterialTheme.colorScheme.error,
+            onConfirm = {
+                confirmSignOut = false
+                onSignOut()
+            },
+            onDismiss = { confirmSignOut = false }
+        )
     }
 }
 
@@ -646,4 +657,3 @@ private fun formatContext(tokens: Long): String = when {
     tokens >= 1_000_000 -> "%.1fM".format(tokens / 1_000_000.0)
     else -> "${tokens / 1000}K"
 }
-

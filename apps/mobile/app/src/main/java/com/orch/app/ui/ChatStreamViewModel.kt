@@ -12,9 +12,7 @@ import com.orch.app.data.ArtifactLoader
 import com.orch.app.data.CoreBridge
 import com.orch.app.data.OrchPreferences
 import com.orch.app.data.runCatchingSuspend
-import com.orch.app.data.toApiError
 import io.sentry.Sentry
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -35,7 +33,6 @@ import com.orch.app.protocol.ChatMessageView
 import com.orch.app.protocol.ClientLimits
 import com.orch.app.protocol.CloudProjectDto
 import com.orch.app.protocol.DictationEvent
-import com.orch.app.protocol.MessageItemView
 import com.orch.app.protocol.MessageRole
 import com.orch.app.protocol.ModelInfo
 import com.orch.app.protocol.SessionPatch
@@ -44,6 +41,7 @@ import java.io.File
 import java.util.UUID
 
 const val CLOUD_SCRATCH_WORKSPACE = "cloud://scratch"
+const val DEFAULT_WORKSPACE_NAME = "General"
 
 private val ModelInfo.defaultThinkingEffort: String
     get() = thinkingEfforts.firstOrNull() ?: "low"
@@ -66,7 +64,7 @@ data class ChatUi(
 ) {
     val canSend: Boolean get() = !loadFailed
     val workspaceUri: String get() = project?.workspace ?: CLOUD_SCRATCH_WORKSPACE
-    val workspaceName: String get() = project?.name ?: "Scratch"
+    val workspaceName: String get() = project?.name ?: DEFAULT_WORKSPACE_NAME
 }
 
 data class PendingAttachment(

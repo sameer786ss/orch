@@ -12,13 +12,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.orch.app.ui.components.OrchAlertDialog
-import java.util.Locale
-
-private fun formatMegabytes(bytes: Long): String {
-    if (bytes <= 0L) return ""
-    val mb = bytes / (1024.0 * 1024.0)
-    return String.format(Locale.US, " (%.1f MB)", mb)
-}
+import com.orch.app.ui.components.formatByteSize
+import com.orch.app.ui.theme.OrchObsidianDeep
 
 @Composable
 fun UpdateDialog(
@@ -35,7 +30,7 @@ fun UpdateDialog(
     when (state) {
         is UpdateState.Available -> {
             title = "Update available"
-            val sizeLabel = formatMegabytes(state.info.sizeBytes)
+            val sizeLabel = if (state.info.sizeBytes > 0L) " (${formatByteSize(state.info.sizeBytes)})" else ""
             val meteredNote = if (state.isMetered) {
                 " You're on a metered network, so mobile data may be used."
             } else {
@@ -75,13 +70,22 @@ fun UpdateDialog(
         is UpdateState.Failed -> onRetry
         else -> null
     }
+    val dismissLabel = when (state) {
+        is UpdateState.Installing -> null
+        is UpdateState.Downloading -> "Hide"
+        is UpdateState.Failed -> "Close"
+        else -> "Later"
+    }
+    val cancellable = state !is UpdateState.Installing
 
     OrchAlertDialog(
         title = title,
         onDismiss = onLater,
         confirmLabel = confirmLabel,
         onConfirm = onConfirm,
-        dismissLabel = "Later"
+        confirmColor = MaterialTheme.colorScheme.primary,
+        dismissLabel = dismissLabel,
+        cancellable = cancellable
     ) {
         Text(
             text = message,
@@ -94,15 +98,15 @@ fun UpdateDialog(
                 if (progress == null) {
                     LinearProgressIndicator(
                         modifier = Modifier.fillMaxWidth(),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        trackColor = MaterialTheme.colorScheme.outline
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = OrchObsidianDeep
                     )
                 } else {
                     LinearProgressIndicator(
                         progress = { progress },
                         modifier = Modifier.fillMaxWidth(),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        trackColor = MaterialTheme.colorScheme.outline
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = OrchObsidianDeep
                     )
                 }
             }
@@ -110,7 +114,7 @@ fun UpdateDialog(
                 CircularProgressIndicator(
                     modifier = Modifier.size(20.dp),
                     strokeWidth = 2.dp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.primary
                 )
             }
             else -> Unit

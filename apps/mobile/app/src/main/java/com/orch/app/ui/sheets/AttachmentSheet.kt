@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -73,9 +72,9 @@ private fun AttachmentSourceTile(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(18.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.80f),
-        border = OrchGlass.cardBorder(),
+        border = OrchGlass.CardBorder,
         modifier = modifier
     ) {
         Column(
@@ -85,7 +84,7 @@ private fun AttachmentSourceTile(
             OrchIconBadge(
                 size = 38.dp,
                 containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                shape = RoundedCornerShape(11.dp)
+                shape = MaterialTheme.shapes.small
             ) {
                 Codicon(
                     glyph = icon,

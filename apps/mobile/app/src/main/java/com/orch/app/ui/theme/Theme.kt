@@ -5,23 +5,25 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 enum class OrchWindowWidthClass {
-    Compact,  // width < 600.dp (Phones in portrait)
-    Medium,   // 600.dp <= width < 840.dp (Tablets in portrait, large foldables unfolded)
-    Expanded  // width >= 840.dp (Tablets/Foldables in landscape, ChromeOS desktop windows)
+    Compact,
+    Medium,
+    Expanded
 }
 
 enum class OrchWindowHeightClass {
-    Compact,  // height < 480.dp (Phones in landscape)
-    Medium,   // 480.dp <= height < 900.dp
-    Expanded  // height >= 900.dp
+    Compact,
+    Medium,
+    Expanded
 }
 
 @Immutable
@@ -73,6 +75,8 @@ object OrchDimens {
     val ButtonHeight = 48.dp
     val TouchTarget = 48.dp
     val TopBarHeight = 60.dp
+    val DividerThickness = 0.75.dp
+    val BrandLogoSize = 72.dp
     val ComposerActionVisualSize = 40.dp
     val ComposerCapsuleRadius = 28.dp
     val DrawerCornerRadius = 24.dp
@@ -109,6 +113,10 @@ private val OrchColorScheme = darkColorScheme(
     onSurface = OrchTextPrimary,
     surfaceVariant = OrchSurface,
     onSurfaceVariant = OrchTextSecondary,
+    surfaceTint = Color.Transparent,
+    inverseSurface = OrchSurfaceElevated,
+    inverseOnSurface = OrchTextPrimary,
+    inversePrimary = OrchAccent,
     surfaceContainerLowest = OrchObsidianDeep,
     surfaceContainerLow = OrchSurface,
     surfaceContainer = OrchSurface,
@@ -116,8 +124,11 @@ private val OrchColorScheme = darkColorScheme(
     surfaceContainerHighest = OrchSurfaceRaised,
     outline = OrchBorder,
     outlineVariant = OrchBorderSubtle,
+    scrim = Color.Black,
     error = OrchError,
-    onError = OrchTextPrimary
+    onError = OrchOnAccent,
+    errorContainer = OrchErrorContainer,
+    onErrorContainer = OrchOnErrorContainer
 )
 
 @Composable
@@ -125,7 +136,7 @@ fun OrchTheme(
     content: @Composable () -> Unit
 ) {
     val adaptiveInfo = rememberOrchAdaptiveInfo()
-    androidx.compose.runtime.CompositionLocalProvider(
+    CompositionLocalProvider(
         LocalOrchAdaptiveInfo provides adaptiveInfo
     ) {
         MaterialTheme(

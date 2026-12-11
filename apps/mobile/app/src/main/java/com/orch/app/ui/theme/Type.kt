@@ -38,7 +38,6 @@ val OrchMonoLabel = TextStyle(
     lineHeight = 16.sp
 )
 
-// Material Design 3 Canonical Type Scale with Inter Variable Font
 val Typography = Typography(
     displayLarge = TextStyle(
         fontFamily = InterFontFamily,

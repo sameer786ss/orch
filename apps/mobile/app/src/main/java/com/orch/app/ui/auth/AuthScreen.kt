@@ -10,29 +10,31 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -47,6 +49,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
@@ -59,7 +62,6 @@ import androidx.compose.ui.unit.dp
 import com.orch.app.BuildConfig
 import com.orch.app.R
 import com.orch.app.ui.components.OrchBanner
-import com.orch.app.ui.theme.OrchBackground
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlassHighlight
 import com.orch.app.ui.theme.OrchMotion
@@ -80,11 +82,7 @@ fun AuthScreen(
     val privacyUrl = BuildConfig.ORCH_PRIVACY_URL
     val hazeState = rememberHazeState()
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(OrchBackground)
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -118,174 +116,181 @@ fun AuthScreen(
             }
         }
 
-        Column(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Spacer(modifier = Modifier.height(16.dp))
-
             Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.widthIn(max = 420.dp)
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.ic_orch_logo),
-                    contentDescription = stringResource(R.string.app_name),
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.size(76.dp)
-                )
-
-                Spacer(modifier = Modifier.height(26.dp))
-
-                Text(
-                    text = stringResource(R.string.app_name),
-                    style = MaterialTheme.typography.displaySmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.Center
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Text(
-                    text = "Your cloud coding workspace, everywhere.",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
-            }
-
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
-                    .widthIn(max = 420.dp)
                     .fillMaxWidth()
+                    .heightIn(min = maxHeight)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp, vertical = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween
             ) {
-                AnimatedVisibility(
-                    visible = !errorMessage.isNullOrBlank(),
-                    enter = OrchMotion.DisclosureEnter,
-                    exit = OrchMotion.DisclosureExit
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        errorMessage?.let { message ->
-                            OrchBanner(text = message, isError = true)
-                            Spacer(modifier = Modifier.height(OrchDimens.ScreenPadding))
-                        }
-                    }
-                }
+                Spacer(modifier = Modifier.height(16.dp))
 
-                val interactionSource = remember { MutableInteractionSource() }
-                val pressed by interactionSource.collectIsPressedAsState()
-                val scale by animateFloatAsState(
-                    targetValue = if (pressed && !isLoading) 0.975f else 1f,
-                    animationSpec = OrchMotion.SnappyFloat,
-                    label = "signInScale"
-                )
-
-                Box(
-                    contentAlignment = Alignment.Center,
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .scale(scale)
-                        .height(54.dp)
-                        .minimumInteractiveComponentSize()
-                        .obsidianGlass(
-                            hazeState = hazeState,
-                            shape = CircleShape,
-                            tintAlpha = 0.16f,
-                            borderTopAlpha = 0.36f
-                        )
-                        .clickable(
-                            interactionSource = interactionSource,
-                            indication = null,
-                            enabled = !isLoading
-                        ) {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSignIn(context)
-                        }
-                        .testTag("google_sign_in_button")
+                        .widthIn(max = 420.dp)
+                        .padding(vertical = 24.dp)
                 ) {
-                    AnimatedContent(
-                        targetState = isLoading,
-                        transitionSpec = {
-                            fadeIn(tween(180)) togetherWith fadeOut(tween(140))
-                        },
-                        label = "signInContent"
-                    ) { loading ->
-                        if (loading) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    strokeWidth = 2.dp
-                                )
-                                Text(
-                                    text = "Signing in…",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        } else {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Image(
-                                    painter = painterResource(id = R.drawable.ic_google_logo),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Text(
-                                    text = stringResource(R.string.sign_in_with_google),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(20.dp))
-
-                val linkStyles = TextLinkStyles(
-                    style = SpanStyle(
-                        color = MaterialTheme.colorScheme.primary,
-                        textDecoration = TextDecoration.Underline,
-                        fontWeight = FontWeight.Medium
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_orch_logo),
+                        contentDescription = stringResource(R.string.app_name),
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.size(OrchDimens.BrandLogoSize)
                     )
-                )
-                val annotatedConsent = buildAnnotatedString {
-                    append("By continuing, you agree to Orch's ")
-                    withLink(LinkAnnotation.Url(url = termsUrl, styles = linkStyles)) {
-                        append("Terms of Service")
-                    }
-                    append(" and ")
-                    withLink(LinkAnnotation.Url(url = privacyUrl, styles = linkStyles)) {
-                        append("Privacy Policy")
-                    }
-                    append(".")
-                }
 
-                Text(
-                    text = annotatedConsent,
-                    style = MaterialTheme.typography.bodySmall.copy(
+                    Spacer(modifier = Modifier.height(26.dp))
+
+                    Text(
+                        text = stringResource(R.string.app_name),
+                        style = MaterialTheme.typography.displaySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center
+                    )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Text(
+                        text = "Your cloud coding workspace, everywhere.",
+                        style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
-                    ),
+                    )
+                }
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
+                        .widthIn(max = 420.dp)
                         .fillMaxWidth()
-                        .testTag("legal_consent_text")
-                )
+                ) {
+                    AnimatedVisibility(
+                        visible = !errorMessage.isNullOrBlank(),
+                        enter = OrchMotion.DisclosureEnter,
+                        exit = OrchMotion.DisclosureExit
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            errorMessage?.let { message ->
+                                OrchBanner(text = message, isError = true)
+                                Spacer(modifier = Modifier.height(OrchDimens.ScreenPadding))
+                            }
+                        }
+                    }
+
+                    val interactionSource = remember { MutableInteractionSource() }
+                    val pressed by interactionSource.collectIsPressedAsState()
+                    val scale by animateFloatAsState(
+                        targetValue = if (pressed && !isLoading) 0.975f else 1f,
+                        animationSpec = OrchMotion.SnappyFloat,
+                        label = "signInScale"
+                    )
+
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .scale(scale)
+                            .height(54.dp)
+                            .obsidianGlass(
+                                hazeState = hazeState,
+                                shape = CircleShape,
+                                tintAlpha = 0.16f,
+                                strongBorder = true
+                            )
+                            .clickable(
+                                interactionSource = interactionSource,
+                                indication = null,
+                                enabled = !isLoading,
+                                role = Role.Button
+                            ) {
+                                haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                onSignIn(context)
+                            }
+                            .testTag("google_sign_in_button")
+                    ) {
+                        AnimatedContent(
+                            targetState = isLoading,
+                            transitionSpec = {
+                                fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+                            },
+                            label = "signInContent"
+                        ) { loading ->
+                            if (loading) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        strokeWidth = 2.dp
+                                    )
+                                    Text(
+                                        text = "Signing in…",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            } else {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Image(
+                                        painter = painterResource(id = R.drawable.ic_google_logo),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Text(
+                                        text = stringResource(R.string.sign_in_with_google),
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(20.dp))
+
+                    val linkStyles = TextLinkStyles(
+                        style = SpanStyle(
+                            color = MaterialTheme.colorScheme.primary,
+                            textDecoration = TextDecoration.Underline,
+                            fontWeight = FontWeight.Medium
+                        )
+                    )
+                    val annotatedConsent = buildAnnotatedString {
+                        append("By continuing, you agree to Orch's ")
+                        withLink(LinkAnnotation.Url(url = termsUrl, styles = linkStyles)) {
+                            append("Terms of Service")
+                        }
+                        append(" and ")
+                        withLink(LinkAnnotation.Url(url = privacyUrl, styles = linkStyles)) {
+                            append("Privacy Policy")
+                        }
+                        append(".")
+                    }
+
+                    Text(
+                        text = annotatedConsent,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("legal_consent_text")
+                    )
+                }
             }
         }
     }

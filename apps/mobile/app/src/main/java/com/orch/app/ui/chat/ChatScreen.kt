@@ -41,9 +41,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -88,12 +87,12 @@ import com.orch.app.protocol.FileDiffDocument
 import com.orch.app.protocol.ModelInfo
 import com.orch.app.protocol.ToolDiffSummary
 import com.orch.app.ui.ChatUi
+import com.orch.app.ui.DEFAULT_WORKSPACE_NAME
 import com.orch.app.ui.PendingAttachment
 import com.orch.app.ui.components.OrchCenteredSpinner
 import com.orch.app.ui.components.OrchEmptyMessage
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
-import com.orch.app.ui.theme.OrchBackground
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchGlassHighlight
@@ -114,7 +113,6 @@ private val WorkToReplyGap = 10.dp
 private val BlockGap = 10.dp
 private val CopyGap = 6.dp
 private val TurnGap = 28.dp
-private val SnackbarLift = 64.dp
 
 @Composable
 fun ChatScreen(
@@ -124,7 +122,7 @@ fun ChatScreen(
     models: List<ModelInfo>,
     selectedModelId: String,
     connectorIcons: Map<String, String> = emptyMap(),
-    snackbar: SnackbarHostState,
+    snackbarLift: Dp = 0.dp,
     showMenuButton: Boolean = true,
     onMenu: () -> Unit,
     onPickProject: () -> Unit,
@@ -145,7 +143,9 @@ fun ChatScreen(
     onPushDictationPcm: (ByteArray) -> Unit,
     onStopDictation: () -> Unit,
     onCancelDictation: () -> Unit,
-    onSearchFiles: (suspend (String) -> List<CloudFileEntry>)? = null
+    onSearchFiles: (suspend (String) -> List<CloudFileEntry>)? = null,
+    onNotify: (String) -> Unit = {},
+    onComposerClearanceChanged: (Dp) -> Unit = {}
 ) {
     val hazeState = rememberHazeState()
     val density = LocalDensity.current
@@ -158,6 +158,10 @@ fun ChatScreen(
         .asPaddingValues()
         .calculateBottomPadding()
     val composerBottomClearance = capsuleHeight + bottomSystemInset
+
+    LaunchedEffect(composerBottomClearance) {
+        onComposerClearanceChanged(composerBottomClearance)
+    }
 
     val model = remember(models, selectedModelId) { models.firstOrNull { it.id == selectedModelId } }
     val contextRatio = remember(chat.contextTokens, model) {
@@ -174,20 +178,16 @@ fun ChatScreen(
         model?.iconUrl?.trim()?.takeIf { it.isNotEmpty() }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(OrchBackground)
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
         MessageList(
             hazeState = hazeState,
             chat = chat,
             connectorIcons = connectorIcons,
             topContentPadding = topBarHeight + 8.dp,
-            bottomContentPadding = composerBottomClearance + 116.dp,
+            bottomContentPadding = composerBottomClearance + 24.dp,
             emptyBottomPadding = composerBottomClearance + 24.dp,
             floatingBottomClearance = composerBottomClearance + 10.dp,
-            snackbarVisible = snackbar.currentSnackbarData != null,
+            snackbarLift = snackbarLift,
             loadBlob = loadBlob,
             loadDiff = loadDiff,
             onPickProject = onPickProject,
@@ -211,17 +211,6 @@ fun ChatScreen(
                 .onSizeChanged { topBarHeightPx = it.height }
         )
 
-        SnackbarHost(
-            hostState = snackbar,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(
-                    start = 14.dp,
-                    end = 14.dp,
-                    bottom = composerBottomClearance + 8.dp
-                )
-        )
-
         Box(
             contentAlignment = Alignment.BottomCenter,
             modifier = Modifier
@@ -237,6 +226,7 @@ fun ChatScreen(
                         else -> "Ask anything"
                     },
                     streaming = chat.streaming,
+                    loading = chat.loading,
                     canSend = chat.canSend && !chat.loading,
                     attachments = attachments,
                     modelLabel = modelLabel,
@@ -252,6 +242,7 @@ fun ChatScreen(
                     onStopDictation = onStopDictation,
                     onCancelDictation = onCancelDictation,
                     onSearchFiles = onSearchFiles,
+                    onNotify = onNotify,
                     onCapsuleHeightChanged = { capsuleHeightPx = it },
                     modifier = Modifier
                         .widthIn(max = OrchDimens.ContentMaxWidth + 24.dp)
@@ -306,8 +297,7 @@ private fun TopBar(
                     .obsidianGlass(
                         hazeState = hazeState,
                         shape = RoundedCornerShape(22.dp),
-                        tintAlpha = 0.11f,
-                        borderTopAlpha = 0.26f
+                        tintAlpha = 0.11f
                     )
                     .clickable(role = Role.Button, onClick = onPickProject)
                     .padding(horizontal = 14.dp, vertical = 5.dp),
@@ -331,7 +321,7 @@ private fun TopBar(
                         size = 11.dp
                     )
                     Text(
-                        text = project?.name ?: "General workspace",
+                        text = project?.name ?: DEFAULT_WORKSPACE_NAME,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -393,7 +383,7 @@ private fun FloatingGlassOrb(
                     hazeState = hazeState,
                     shape = CircleShape,
                     tintAlpha = 0.12f,
-                    borderTopAlpha = 0.28f
+                    strongBorder = true
                 )
         ) {
             Codicon(
@@ -433,7 +423,7 @@ private fun MessageList(
     bottomContentPadding: Dp,
     emptyBottomPadding: Dp,
     floatingBottomClearance: Dp,
-    snackbarVisible: Boolean,
+    snackbarLift: Dp,
     loadBlob: suspend (String) -> File?,
     loadDiff: suspend (String) -> FileDiffDocument,
     onPickProject: () -> Unit,
@@ -521,10 +511,10 @@ private fun MessageList(
         }
 
         val showPinToBottom by remember {
-            derivedStateOf { !autoFollow && listState.canScrollForward }
+            derivedStateOf { rows.isNotEmpty() && !autoFollow && listState.canScrollForward }
         }
         val lift by animateDpAsState(
-            targetValue = if (snackbarVisible) SnackbarLift else 0.dp,
+            targetValue = snackbarLift,
             animationSpec = OrchMotion.GentleDp,
             label = "snackbarLift"
         )
@@ -544,48 +534,49 @@ private fun MessageList(
                         onPickProject = onPickProject,
                         onRetryLoad = onRetryLoad
                     )
-                }
-                LazyColumn(
-                    state = listState,
-                    contentPadding = PaddingValues(
-                        start = OrchDimens.ScreenPadding,
-                        end = OrchDimens.ScreenPadding,
-                        top = topContentPadding,
-                        bottom = bottomContentPadding
-                    ),
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .nestedScroll(scrollIntentConnection)
-                ) {
-                    itemsIndexed(
-                        items = rows,
-                        key = { _, row -> row.key },
-                        contentType = { _, row -> row::class }
-                    ) { index, row ->
-                        Box(
-                            contentAlignment = Alignment.TopCenter,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = gapAbove(rows.getOrNull(index - 1), row))
-                        ) {
+                } else {
+                    LazyColumn(
+                        state = listState,
+                        contentPadding = PaddingValues(
+                            start = OrchDimens.ScreenPadding,
+                            end = OrchDimens.ScreenPadding,
+                            top = topContentPadding,
+                            bottom = bottomContentPadding
+                        ),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .nestedScroll(scrollIntentConnection)
+                    ) {
+                        itemsIndexed(
+                            items = rows,
+                            key = { _, row -> row.key },
+                            contentType = { _, row -> row::class }
+                        ) { index, row ->
                             Box(
+                                contentAlignment = Alignment.TopCenter,
                                 modifier = Modifier
-                                    .widthIn(max = OrchDimens.ContentMaxWidth)
                                     .fillMaxWidth()
+                                    .padding(top = gapAbove(rows.getOrNull(index - 1), row))
                             ) {
-                                ChatRowView(
-                                    row = row,
-                                    connectorIcons = connectorIcons,
-                                    loadBlob = loadBlob,
-                                    loadDiff = loadDiff,
-                                    onOpenFile = onOpenFile,
-                                    onOpenDiff = onOpenDiff,
-                                    onLoadEarlier = onLoadEarlier
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .widthIn(max = OrchDimens.ContentMaxWidth)
+                                        .fillMaxWidth()
+                                ) {
+                                    ChatRowView(
+                                        row = row,
+                                        connectorIcons = connectorIcons,
+                                        loadBlob = loadBlob,
+                                        loadDiff = loadDiff,
+                                        onOpenFile = onOpenFile,
+                                        onOpenDiff = onOpenDiff,
+                                        onLoadEarlier = onLoadEarlier
+                                    )
+                                }
                             }
                         }
+                        item(key = "end") { Spacer(Modifier.height(1.dp)) }
                     }
-                    item(key = "end") { Spacer(Modifier.height(1.dp)) }
                 }
             }
 
@@ -620,7 +611,7 @@ private fun MessageList(
                                 hazeState = hazeState,
                                 shape = CircleShape,
                                 tintAlpha = 0.14f,
-                                borderTopAlpha = 0.30f
+                                strongBorder = true
                             )
                     ) {
                         Codicon(
@@ -696,11 +687,13 @@ private fun EmptyState(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .heightIn(min = 40.dp)
                             .clip(CircleShape)
                             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f))
-                            .border(OrchGlass.cardBorder(), CircleShape)
+                            .border(OrchGlass.CardBorder, CircleShape)
                             .clickable(role = Role.Button, onClick = onPickProject)
-                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
                     ) {
                         Codicon(
                             glyph = Codicons.Folder,
@@ -709,7 +702,7 @@ private fun EmptyState(
                             size = 13.dp
                         )
                         Text(
-                            text = chat.project?.name ?: "General workspace",
+                            text = chat.project?.name ?: DEFAULT_WORKSPACE_NAME,
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,

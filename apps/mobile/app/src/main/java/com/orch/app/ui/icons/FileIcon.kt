@@ -5,18 +5,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import com.orch.app.ui.theme.OrchOfficeExcel
+import com.orch.app.ui.theme.OrchOfficePowerPoint
+import com.orch.app.ui.theme.OrchOfficeWord
 import org.json.JSONObject
-
-private val OfficeWordBlue = Color(0xFF2F6FD1)
-private val OfficeExcelGreen = Color(0xFF1D8A4F)
-private val OfficePowerPointOrange = Color(0xFFD0532F)
 
 private data class SymbolIconIndex(
     val fileNames: Map<String, String>,
@@ -103,11 +101,6 @@ private fun simpleExtension(rawName: String): String {
     return if (dot in 1 until base.lastIndex) base.substring(dot + 1).lowercase() else ""
 }
 
-/**
- * Renders the official VS Code Symbols file or folder icon bundled from `@react-symbols/icons`,
- * matching `apps/ui/src/components/common/FileIcon.tsx` (including colored Codicon fallbacks
- * for Word, Excel, and PowerPoint files).
- */
 @Composable
 fun FileIcon(
     name: String,
@@ -123,7 +116,7 @@ fun FileIcon(
                 Codicon(
                     glyph = Codicons.FileText,
                     contentDescription = contentDescription,
-                    tint = OfficeWordBlue,
+                    tint = OrchOfficeWord,
                     size = size,
                     modifier = modifier
                 )
@@ -133,7 +126,7 @@ fun FileIcon(
                 Codicon(
                     glyph = Codicons.Table,
                     contentDescription = contentDescription,
-                    tint = OfficeExcelGreen,
+                    tint = OrchOfficeExcel,
                     size = size,
                     modifier = modifier
                 )
@@ -143,7 +136,7 @@ fun FileIcon(
                 Codicon(
                     glyph = Codicons.Graph,
                     contentDescription = contentDescription,
-                    tint = OfficePowerPointOrange,
+                    tint = OrchOfficePowerPoint,
                     size = size,
                     modifier = modifier
                 )

@@ -24,9 +24,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -43,10 +42,6 @@ import dev.chrisbanes.haze.glass.GlassStyle
 import dev.chrisbanes.haze.glass.hazeGlass
 
 object OrchMotion {
-    val GentleFloat = spring<Float>(
-        dampingRatio = 0.88f,
-        stiffness = 340f
-    )
     val SnappyFloat = spring<Float>(
         dampingRatio = 0.80f,
         stiffness = 560f
@@ -75,9 +70,9 @@ object OrchMotion {
 }
 
 object OrchGlass {
-    fun specularBorder(
-        topAlpha: Float = 0.22f,
-        bottomAlpha: Float = 0.05f,
+    private fun createSpecularBorder(
+        topAlpha: Float,
+        bottomAlpha: Float,
         width: Dp = 1.dp
     ): BorderStroke = BorderStroke(
         width = width,
@@ -90,14 +85,17 @@ object OrchGlass {
         )
     )
 
-    fun cardBorder(highlighted: Boolean = false): BorderStroke =
-        if (highlighted) {
-            specularBorder(topAlpha = 0.26f, bottomAlpha = 0.08f)
-        } else {
-            specularBorder(topAlpha = 0.13f, bottomAlpha = 0.04f)
-        }
+    val CardBorder: BorderStroke = createSpecularBorder(topAlpha = 0.13f, bottomAlpha = 0.04f)
+    val CardBorderHighlighted: BorderStroke = createSpecularBorder(topAlpha = 0.26f, bottomAlpha = 0.08f)
+    val ChipSelectedBorder: BorderStroke = createSpecularBorder(topAlpha = 0.38f, bottomAlpha = 0.14f)
+    val BadgeBorder: BorderStroke = createSpecularBorder(topAlpha = 0.16f, bottomAlpha = 0.04f)
+    val ButtonBorder: BorderStroke = createSpecularBorder(topAlpha = 0.18f, bottomAlpha = 0.05f)
+    val SurfaceBorderStrong: BorderStroke = createSpecularBorder(topAlpha = 0.24f, bottomAlpha = 0.06f)
+    val GlassBorderRegular: BorderStroke = createSpecularBorder(topAlpha = 0.28f, bottomAlpha = 0.06f)
+    val GlassBorderStrong: BorderStroke = createSpecularBorder(topAlpha = 0.36f, bottomAlpha = 0.08f)
+    val DividerColor: Color = OrchGlassHighlight.copy(alpha = 0.09f)
 
-    fun connectedBorder(): BorderStroke = BorderStroke(
+    val ConnectedBorder: BorderStroke = BorderStroke(
         width = 1.dp,
         brush = Brush.verticalGradient(
             colors = listOf(
@@ -106,174 +104,123 @@ object OrchGlass {
             )
         )
     )
+
+    fun cardBorder(highlighted: Boolean = false): BorderStroke =
+        if (highlighted) CardBorderHighlighted else CardBorder
 }
 
+private val TopScrimBrush = Brush.verticalGradient(
+    colors = listOf(
+        OrchBackground.copy(alpha = 0.84f),
+        OrchBackground.copy(alpha = 0.42f),
+        Color.Transparent
+    )
+)
+
+private val DrawerTintBrush = Brush.verticalGradient(
+    colors = listOf(
+        OrchObsidianGlow.copy(alpha = 0.30f),
+        OrchBackground.copy(alpha = 0.36f),
+        OrchObsidianDeep.copy(alpha = 0.44f)
+    )
+)
+
+private val DrawerBlurStyle = HazeBlurStyle {
+    blurRadius(28.dp)
+    backgroundColor(OrchBackground.copy(alpha = 0.56f))
+}
+
+@Composable
 fun Modifier.obsidianGlass(
     hazeState: HazeState,
     shape: RoundedCornerShape = RoundedCornerShape(OrchDimens.ComposerCapsuleRadius),
     clear: Boolean = false,
-    tintAlpha: Float = 0.10f,
-    borderTopAlpha: Float = 0.24f
-): Modifier = composed {
+    tintAlpha: Float = 0.12f,
+    strongBorder: Boolean = false
+): Modifier {
     val style = remember(shape, clear, tintAlpha) {
         val base = if (clear) GlassStyle.clear else GlassStyle.regular
         base.then {
-            backgroundColor(OrchSurface.copy(alpha = 0.50f))
+            backgroundColor(OrchSurface.copy(alpha = 0.48f))
             tint(OrchGlassHighlight.copy(alpha = tintAlpha))
             shape(shape)
         }
     }
-    this
+    return this
         .hazeGlass(
             input = HazeInput.Sources(hazeState),
             style = style
         )
         .clip(shape)
         .border(
-            border = OrchGlass.specularBorder(topAlpha = borderTopAlpha, bottomAlpha = 0.06f),
+            border = if (strongBorder) OrchGlass.GlassBorderStrong else OrchGlass.GlassBorderRegular,
             shape = shape
         )
 }
 
-fun Modifier.obsidianFrostedBar(
-    hazeState: HazeState,
-    blurRadius: Dp = 26.dp,
-    topEdgeFade: Boolean = true
-): Modifier = composed {
-    val style = remember(blurRadius) {
-        HazeBlurStyle {
-            blurRadius(blurRadius)
-            backgroundColor(OrchBackground.copy(alpha = 0.64f))
-        }
-    }
-    val wash = remember(topEdgeFade) {
-        if (topEdgeFade) {
-            Brush.verticalGradient(
-                colors = listOf(
-                    OrchBackground.copy(alpha = 0.78f),
-                    OrchBackground.copy(alpha = 0.54f)
-                )
-            )
-        } else {
-            Brush.verticalGradient(
-                colors = listOf(
-                    OrchBackground.copy(alpha = 0.54f),
-                    OrchBackground.copy(alpha = 0.80f)
-                )
-            )
-        }
-    }
+fun Modifier.obsidianTopScrim(): Modifier = this.background(brush = TopScrimBrush)
+
+@Composable
+fun Modifier.obsidianFrostedDrawer(
+    hazeState: HazeState?
+): Modifier = if (hazeState == null) {
+    this.obsidianAmbientBackdrop(intensity = 0.65f)
+} else {
     this
         .hazeBlur(
             input = HazeInput.Sources(hazeState),
-            style = style
+            style = DrawerBlurStyle
         )
-        .background(wash)
+        .background(DrawerTintBrush)
 }
 
-/**
- * Feather-soft top scrim with NO blur pass, so floating [obsidianGlass] pills placed over it
- * refract the live scrolling content cleanly without stacking glass-on-top-of-blur.
- */
-fun Modifier.obsidianTopScrim(): Modifier = this.background(
-    brush = Brush.verticalGradient(
-        colors = listOf(
-            OrchBackground.copy(alpha = 0.84f),
-            OrchBackground.copy(alpha = 0.42f),
-            Color.Transparent
-        )
-    )
-)
-
-/**
- * Real translucent frosted obsidian glass surface for modal navigation drawers.
- * Falls back cleanly to layered ambient obsidian when [hazeState] is null (e.g., permanent tablet rail).
- */
-fun Modifier.obsidianFrostedDrawer(
-    hazeState: HazeState?
-): Modifier = composed {
-    if (hazeState == null) {
-        this.obsidianAmbientBackdrop(intensity = 0.65f)
-    } else {
-        val style = remember {
-            HazeBlurStyle {
-                blurRadius(30.dp)
-                backgroundColor(OrchBackground.copy(alpha = 0.66f))
-            }
-        }
-        val tintWash = remember {
-            Brush.verticalGradient(
-                colors = listOf(
-                    OrchObsidianGlow.copy(alpha = 0.76f),
-                    OrchBackground.copy(alpha = 0.80f),
-                    OrchObsidianDeep.copy(alpha = 0.86f)
-                )
-            )
-        }
-        this
-            .hazeBlur(
-                input = HazeInput.Sources(hazeState),
-                style = style
-            )
-            .background(tintWash)
-    }
-}
-
-/**
- * Layered obsidian canvas with whisper-subtle warm ember luminance depth
- * so floating glass pills always have genuine depth to refract even in sparse dark chats.
- */
-fun Modifier.obsidianAmbientBackdrop(intensity: Float = 1f): Modifier = this.drawBehind {
-    drawRect(color = OrchBackground)
-
+fun Modifier.obsidianAmbientBackdrop(intensity: Float = 1f): Modifier = this.drawWithCache {
+    val topCenter = Offset(size.width * 0.5f, size.height * 0.08f)
     val topRadius = size.maxDimension * 0.66f
-    drawCircle(
-        brush = Brush.radialGradient(
-            colors = listOf(
-                OrchAccent.copy(alpha = 0.075f * intensity),
-                OrchObsidianGlow.copy(alpha = 0.34f * intensity),
-                Color.Transparent
-            ),
-            center = Offset(size.width * 0.5f, size.height * 0.08f),
-            radius = topRadius
+    val topBrush = Brush.radialGradient(
+        colors = listOf(
+            OrchAccent.copy(alpha = 0.075f * intensity),
+            OrchObsidianGlow.copy(alpha = 0.34f * intensity),
+            Color.Transparent
         ),
-        radius = topRadius,
-        center = Offset(size.width * 0.5f, size.height * 0.08f)
+        center = topCenter,
+        radius = topRadius
     )
 
+    val lowerCenter = Offset(size.width * 0.86f, size.height * 0.86f)
     val lowerRadius = size.maxDimension * 0.56f
-    drawCircle(
-        brush = Brush.radialGradient(
-            colors = listOf(
-                OrchAccentGlow.copy(alpha = 0.045f * intensity),
-                OrchObsidianGlow.copy(alpha = 0.22f * intensity),
-                Color.Transparent
-            ),
-            center = Offset(size.width * 0.86f, size.height * 0.86f),
-            radius = lowerRadius
+    val lowerBrush = Brush.radialGradient(
+        colors = listOf(
+            OrchAccentGlow.copy(alpha = 0.045f * intensity),
+            OrchObsidianGlow.copy(alpha = 0.22f * intensity),
+            Color.Transparent
         ),
-        radius = lowerRadius,
-        center = Offset(size.width * 0.86f, size.height * 0.86f)
+        center = lowerCenter,
+        radius = lowerRadius
     )
 
+    val leftCenter = Offset(size.width * 0.08f, size.height * 0.52f)
     val leftRadius = size.maxDimension * 0.44f
-    drawCircle(
-        brush = Brush.radialGradient(
-            colors = listOf(
-                OrchGlassHighlight.copy(alpha = 0.03f * intensity),
-                Color.Transparent
-            ),
-            center = Offset(size.width * 0.08f, size.height * 0.52f),
-            radius = leftRadius
+    val leftBrush = Brush.radialGradient(
+        colors = listOf(
+            OrchGlassHighlight.copy(alpha = 0.03f * intensity),
+            Color.Transparent
         ),
-        radius = leftRadius,
-        center = Offset(size.width * 0.08f, size.height * 0.52f)
+        center = leftCenter,
+        radius = leftRadius
     )
+
+    onDrawBehind {
+        drawRect(color = OrchBackground)
+        drawCircle(brush = topBrush, radius = topRadius, center = topCenter)
+        drawCircle(brush = lowerBrush, radius = lowerRadius, center = lowerCenter)
+        drawCircle(brush = leftBrush, radius = leftRadius, center = leftCenter)
+    }
 }
 
 @Composable
 fun OrchPulsingDot(
-    color: Color = OrchRunningPulse,
+    color: Color = OrchAccent,
     size: Dp = 8.dp,
     modifier: Modifier = Modifier
 ) {
@@ -298,7 +245,7 @@ fun OrchPulsingDot(
 @Composable
 fun OrchShimmerBlock(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(8.dp)
+    shape: Shape = OrchShapes.extraSmall
 ) {
     val transition = rememberInfiniteTransition(label = "shimmerBlock")
     val alpha by transition.animateFloat(

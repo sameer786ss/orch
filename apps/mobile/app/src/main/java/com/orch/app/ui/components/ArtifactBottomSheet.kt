@@ -1,7 +1,6 @@
 package com.orch.app.ui.components
 
 import android.app.Activity
-import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -9,29 +8,19 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.LruCache
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.rememberTransformableState
-import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -41,49 +30,33 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.ClipEntry
-import androidx.compose.ui.platform.LocalClipboard
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
-import coil3.compose.AsyncImage
-import coil3.request.CachePolicy
-import coil3.request.ImageRequest
 import com.orch.app.data.ArtifactContent
 import com.orch.app.data.ArtifactState
 import com.orch.app.ui.chat.ChatMarkdown
@@ -91,17 +64,14 @@ import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.icons.FileIcon
 import com.orch.app.ui.theme.OrchDimens
+import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchMonoBody
-import com.orch.app.ui.theme.OrchMonoLabel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayInputStream
 import java.io.File
 
 @Composable
@@ -148,16 +118,13 @@ fun ArtifactPanelContent(
     when (state) {
         is ArtifactState.Ready -> {
             name = state.name
-            subtitle = state.sizeBytes?.let { "${state.path}  ·  ${formatBytes(it)}" } ?: state.path
+            subtitle = state.sizeBytes?.let { "${state.path}  ·  ${formatByteSize(it)}" } ?: state.path
             mime = state.mime.ifBlank { DEFAULT_MIME }
             canDownload = true
             isDiff = state.content is ArtifactContent.Diff
             downloadName = if (isDiff) "${state.path.substringAfterLast('/')}.patch" else name
             copyableText = when (val c = state.content) {
                 is ArtifactContent.Text -> c.text
-                is ArtifactContent.Html -> c.text
-                is ArtifactContent.Svg -> c.text
-                is ArtifactContent.Table -> c.rawText
                 is ArtifactContent.Diff -> formatUnifiedPatch(c.document)
                 else -> null
             }
@@ -181,16 +148,6 @@ fun ArtifactPanelContent(
             copyableText = null
         }
         ArtifactState.Hidden -> return
-    }
-
-    val clipboard = LocalClipboard.current
-    val scope = rememberCoroutineScope()
-    var copied by remember(state) { mutableStateOf(false) }
-    LaunchedEffect(copied) {
-        if (copied) {
-            delay(1500)
-            copied = false
-        }
     }
 
     val saveContract = remember { CreateDocumentWithMime() }
@@ -222,27 +179,20 @@ fun ArtifactPanelContent(
             onClose = onDismiss,
             actions = {
                 if (copyableText != null) {
-                    IconButton(
-                        onClick = {
-                            scope.launch {
-                                clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(name, copyableText)))
-                                copied = true
-                            }
-                        }
-                    ) {
-                        Codicon(
-                            glyph = if (copied) Codicons.Check else Codicons.Copy,
-                            contentDescription = if (copied) "Copied" else if (isDiff) "Copy patch" else "Copy contents",
-                            tint = if (copied) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
-                        )
-                    }
+                    OrchCopyButton(
+                        text = copyableText,
+                        clipLabel = name,
+                        contentDescription = if (isDiff) "Copy patch" else "Copy contents",
+                        defaultTint = MaterialTheme.colorScheme.onSurface,
+                        resetKey = state
+                    )
                 }
                 if (saving) {
                     Box(modifier = Modifier.size(OrchDimens.TouchTarget), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(20.dp),
                             strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.primary
                         )
                     }
                 } else if (canDownload) {
@@ -270,10 +220,6 @@ fun ArtifactPanelContent(
                 )
                 is ArtifactState.Ready -> when (val content = state.content) {
                     is ArtifactContent.Pdf -> PdfViewer(content.file)
-                    is ArtifactContent.Image -> ImageViewer(content.file, name)
-                    is ArtifactContent.Svg -> SvgViewer(content, name, state.sourceKey)
-                    is ArtifactContent.Html -> HtmlViewer(content, name, state.sourceKey)
-                    is ArtifactContent.Table -> TableViewer(content, name, state.sourceKey)
                     is ArtifactContent.Text -> TextViewer(content, name, state.sourceKey)
                     is ArtifactContent.Diff -> DiffArtifactView(content.document, content.summary, onOpenFile)
                     ArtifactContent.DownloadOnly -> DownloadPanel(
@@ -316,7 +262,7 @@ private fun PreviewModeToolbar(
                 onClick = { onToggle(true) }
             )
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        OrchDivider()
         if (truncated) {
             TruncatedPreviewBanner()
         }
@@ -330,191 +276,6 @@ private fun TruncatedPreviewBanner() {
         isError = true,
         modifier = Modifier.padding(horizontal = OrchDimens.ScreenPadding, vertical = 6.dp)
     )
-}
-
-@Composable
-private fun SvgViewer(content: ArtifactContent.Svg, fileName: String, artifactKey: String) {
-    var showSource by rememberSaveable(artifactKey) { mutableStateOf(false) }
-    Column(modifier = Modifier.fillMaxSize()) {
-        PreviewModeToolbar(
-            showSource = showSource,
-            onToggle = { showSource = it },
-            truncated = content.truncated
-        )
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            if (showSource) {
-                CodeView(content.text, fileName)
-            } else {
-                ImageViewer(content.file, fileName)
-            }
-        }
-    }
-}
-
-@Composable
-private fun HtmlViewer(content: ArtifactContent.Html, fileName: String, artifactKey: String) {
-    var showSource by rememberSaveable(artifactKey) { mutableStateOf(false) }
-    val wrappedHtml = remember(content.text) {
-        val guardStyle = "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1\"><style>html,body{max-width:100%!important;overflow-x:hidden!important;overflow-wrap:anywhere;word-break:break-word;box-sizing:border-box}*,*::before,*::after{box-sizing:border-box;max-width:100%!important}pre,code{white-space:pre-wrap!important;overflow-wrap:anywhere!important;word-break:break-word!important}table{width:100%!important;table-layout:fixed!important}th,td{overflow-wrap:anywhere!important;word-break:break-word!important}</style>"
-        "$guardStyle${content.text}"
-    }
-    Column(modifier = Modifier.fillMaxSize()) {
-        PreviewModeToolbar(
-            showSource = showSource,
-            onToggle = { showSource = it },
-            truncated = content.truncated
-        )
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            if (showSource) {
-                CodeView(content.text, fileName)
-            } else {
-                AndroidView(
-                    factory = { ctx ->
-                        WebView(ctx).apply {
-                            isHorizontalScrollBarEnabled = false
-                            settings.javaScriptEnabled = false
-                            settings.allowFileAccess = false
-                            settings.allowContentAccess = false
-                            settings.blockNetworkLoads = true
-                            settings.useWideViewPort = false
-                            settings.loadWithOverviewMode = true
-                            settings.cacheMode = WebSettings.LOAD_NO_CACHE
-                            webViewClient = object : WebViewClient() {
-                                override fun shouldInterceptRequest(
-                                    view: WebView?,
-                                    request: WebResourceRequest?
-                                ): WebResourceResponse? {
-                                    val scheme = request?.url?.scheme?.lowercase()
-                                    if (scheme != "about" && scheme != "data") {
-                                        return WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
-                                    }
-                                    return super.shouldInterceptRequest(view, request)
-                                }
-
-                                override fun shouldOverrideUrlLoading(
-                                    view: WebView?,
-                                    request: WebResourceRequest?
-                                ): Boolean = true
-                            }
-                        }
-                    },
-                    update = { webView ->
-                        webView.loadDataWithBaseURL(null, wrappedHtml, "text/html", "UTF-8", null)
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun TableViewer(content: ArtifactContent.Table, fileName: String, artifactKey: String) {
-    var showSource by rememberSaveable(artifactKey) { mutableStateOf(false) }
-    Column(modifier = Modifier.fillMaxSize()) {
-        PreviewModeToolbar(
-            showSource = showSource,
-            onToggle = { showSource = it },
-            truncated = content.truncated
-        )
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            if (showSource) {
-                CodeView(content.rawText, fileName)
-            } else {
-                DataGridTable(headers = content.headers, rows = content.rows)
-            }
-        }
-    }
-}
-
-@Composable
-private fun DataGridTable(headers: List<String>, rows: List<List<String>>) {
-    val colCount = maxOf(headers.size, rows.maxOfOrNull { it.size } ?: 0)
-    if (colCount == 0) {
-        OrchEmptyMessage("Empty table")
-        return
-    }
-    val colWeights = remember(headers, rows, colCount) {
-        List(colCount) { col ->
-            val hLen = headers.getOrNull(col)?.length ?: 0
-            val rLen = rows.maxOfOrNull { it.getOrNull(col)?.length ?: 0 } ?: 0
-            maxOf(hLen, rLen).coerceIn(4, 28).toFloat()
-        }
-    }
-    val dividerColor = MaterialTheme.colorScheme.outline
-    val cellDivider = dividerColor.copy(alpha = 0.6f)
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize()
-    ) {
-        if (headers.isNotEmpty()) {
-            item(key = "header") {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(IntrinsicSize.Min)
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                    ) {
-                        colWeights.forEachIndexed { col, weight ->
-                            if (col > 0) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxHeight()
-                                        .width(1.dp)
-                                        .background(dividerColor)
-                                )
-                            }
-                            Text(
-                                text = headers.getOrNull(col).orEmpty(),
-                                style = OrchMonoLabel.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                softWrap = true,
-                                modifier = Modifier
-                                    .weight(weight)
-                                    .padding(horizontal = 8.dp, vertical = 8.dp)
-                            )
-                        }
-                    }
-                    HorizontalDivider(color = dividerColor, modifier = Modifier.fillMaxWidth())
-                }
-            }
-        }
-        itemsIndexed(rows, key = { idx, _ -> idx }) { rowIdx, row ->
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(IntrinsicSize.Min)
-                        .background(
-                            if (rowIdx % 2 == 1) MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.35f)
-                            else Color.Transparent
-                        )
-                ) {
-                    colWeights.forEachIndexed { col, weight ->
-                        if (col > 0) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxHeight()
-                                    .width(1.dp)
-                                    .background(cellDivider)
-                            )
-                        }
-                        Text(
-                            text = row.getOrNull(col).orEmpty(),
-                            style = OrchMonoBody,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            softWrap = true,
-                            modifier = Modifier
-                                .weight(weight)
-                                .padding(horizontal = 8.dp, vertical = 6.dp)
-                        )
-                    }
-                }
-                HorizontalDivider(color = cellDivider, modifier = Modifier.fillMaxWidth())
-            }
-        }
-    }
 }
 
 @Composable
@@ -714,7 +475,7 @@ private fun PdfPageItem(
             .aspectRatio(size.width.toFloat() / size.height.toFloat())
             .clip(shape)
             .background(Color.White)
-            .border(1.dp, MaterialTheme.colorScheme.outline, shape)
+            .border(OrchGlass.CardBorder, shape)
     ) {
         bitmap?.let {
             Image(
@@ -724,64 +485,6 @@ private fun PdfPageItem(
                 modifier = Modifier.fillMaxSize()
             )
         }
-    }
-}
-
-@Composable
-private fun ImageViewer(file: File, title: String) {
-    val context = LocalContext.current
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
-    var bounds by remember { mutableStateOf(IntSize.Zero) }
-
-    val transform = rememberTransformableState { zoom, pan, _ ->
-        val newScale = (scale * zoom).coerceIn(1f, MAX_ZOOM)
-        val limitX = bounds.width * (newScale - 1f) / 2f
-        val limitY = bounds.height * (newScale - 1f) / 2f
-        offset = Offset(
-            x = (offset.x + pan.x).coerceIn(-limitX, limitX),
-            y = (offset.y + pan.y).coerceIn(-limitY, limitY)
-        )
-        scale = newScale
-    }
-    val request = remember(file) {
-        ImageRequest.Builder(context)
-            .data(file)
-            .memoryCachePolicy(CachePolicy.DISABLED)
-            .diskCachePolicy(CachePolicy.DISABLED)
-            .build()
-    }
-
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .fillMaxSize()
-            .onSizeChanged { bounds = it }
-            .transformable(state = transform, canPan = { scale > 1f })
-            .pointerInput(Unit) {
-                detectTapGestures(onDoubleTap = {
-                    if (scale > 1f) {
-                        scale = 1f
-                        offset = Offset.Zero
-                    } else {
-                        scale = DOUBLE_TAP_ZOOM
-                    }
-                })
-            }
-    ) {
-        AsyncImage(
-            model = request,
-            contentDescription = title,
-            contentScale = ContentScale.Fit,
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                    translationX = offset.x
-                    translationY = offset.y
-                }
-        )
     }
 }
 
@@ -846,13 +549,15 @@ private fun CodeView(text: String, fileName: String) {
         ) {
             itemsIndexed(ready, key = { index, _ -> index }) { index, line ->
                 Row(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = (index + 1).toString(),
-                        style = style,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                        textAlign = TextAlign.End,
-                        modifier = Modifier.width(gutterWidth)
-                    )
+                    DisableSelection {
+                        Text(
+                            text = (index + 1).toString(),
+                            style = style,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                            textAlign = TextAlign.End,
+                            modifier = Modifier.width(gutterWidth)
+                        )
+                    }
                     Spacer(Modifier.width(12.dp))
                     Text(
                         text = if (line.isEmpty()) AnnotatedString(" ") else line,
@@ -867,17 +572,9 @@ private fun CodeView(text: String, fileName: String) {
     }
 }
 
-private fun formatBytes(bytes: Long): String = when {
-    bytes < 1024 -> "$bytes B"
-    bytes < 1024 * 1024 -> "%.1f KB".format(bytes / 1024.0)
-    else -> "%.2f MB".format(bytes / (1024.0 * 1024.0))
-}
-
 private const val DEFAULT_MIME = "application/octet-stream"
 private const val MAX_HIGHLIGHT_LINES = 5000
 private const val MAX_HIGHLIGHT_CHARS = 250_000
 private const val MAX_PAGE_WIDTH_PX = 1600
 private const val MAX_PAGE_HEIGHT_PX = 4096
 private const val PAGE_CACHE_BYTES = 32 * 1024 * 1024
-private const val MAX_ZOOM = 5f
-private const val DOUBLE_TAP_ZOOM = 2.5f

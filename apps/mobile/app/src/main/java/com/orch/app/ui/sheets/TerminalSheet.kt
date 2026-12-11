@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -21,11 +21,11 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -46,21 +46,22 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.orch.app.terminal.TerminalStatus
 import com.orch.app.terminal.TerminalUi
 import com.orch.app.ui.components.OrchBanner
 import com.orch.app.ui.components.OrchBottomSheet
+import com.orch.app.ui.components.OrchDivider
 import com.orch.app.ui.components.OrchSheetHeader
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
+import com.orch.app.ui.theme.OrchAccent
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
-import com.orch.app.ui.theme.OrchGlassHighlight
 import com.orch.app.ui.theme.OrchMonoBody
 import com.orch.app.ui.theme.OrchObsidianDeep
 import com.orch.app.ui.theme.OrchPulsingDot
-import com.orch.app.ui.theme.OrchRunningPulse
 import com.orch.app.ui.theme.OrchSuccess
 
 private data class QuickKey(val label: String, val sequence: String)
@@ -150,7 +151,7 @@ fun TerminalPanelContent(
     Column(modifier = Modifier.fillMaxSize()) {
         val dotColor = when (terminal.status) {
             TerminalStatus.Connected -> OrchSuccess
-            TerminalStatus.Connecting -> OrchRunningPulse
+            TerminalStatus.Connecting -> OrchAccent
             TerminalStatus.Exited, TerminalStatus.Disconnected -> MaterialTheme.colorScheme.onSurfaceVariant
         }
         val statusLabel = when (terminal.status) {
@@ -161,22 +162,23 @@ fun TerminalPanelContent(
         }
 
         OrchSheetHeader(
-            title = "Terminal · $repoName",
+            title = "Terminal",
             subtitleContent = {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    if (terminal.status == TerminalStatus.Connected || terminal.status == TerminalStatus.Connecting) {
+                    if (terminal.status == TerminalStatus.Connecting) {
                         OrchPulsingDot(color = dotColor, size = 7.dp)
                     } else {
                         Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(dotColor))
                     }
                     Text(
-                        text = statusLabel,
+                        text = "$repoName · $statusLabel",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             },
@@ -252,7 +254,7 @@ fun TerminalPanelContent(
             if (terminal.rows.isEmpty()) {
                 Text(
                     text = when (terminal.status) {
-                        TerminalStatus.Connecting -> "Connecting to cloud terminal..."
+                        TerminalStatus.Connecting -> "Connecting to cloud terminal…"
                         TerminalStatus.Connected -> "Shell ready."
                         TerminalStatus.Exited -> "Session exited. Tap refresh to reconnect."
                         TerminalStatus.Disconnected -> "Disconnected."
@@ -297,18 +299,16 @@ fun TerminalPanelContent(
             }
         }
 
-        HorizontalDivider(
-            thickness = 0.75.dp,
-            color = OrchGlassHighlight.copy(alpha = 0.08f)
-        )
+        OrchDivider()
 
         val terminalConnected = terminal.status == TerminalStatus.Connected
         Row(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 6.dp)
+                .padding(horizontal = 12.dp, vertical = 4.dp)
         ) {
             QUICK_KEYS.forEach { key ->
                 Surface(
@@ -316,8 +316,10 @@ fun TerminalPanelContent(
                     enabled = terminalConnected,
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-                    border = OrchGlass.cardBorder(),
-                    modifier = Modifier.height(32.dp)
+                    border = OrchGlass.CardBorder,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .heightIn(min = 38.dp)
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
@@ -340,7 +342,7 @@ fun TerminalPanelContent(
         Surface(
             color = OrchObsidianDeep.copy(alpha = 0.92f),
             shape = CircleShape,
-            border = OrchGlass.specularBorder(topAlpha = 0.22f, bottomAlpha = 0.06f),
+            border = OrchGlass.CardBorderHighlighted,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
@@ -352,7 +354,7 @@ fun TerminalPanelContent(
                 Box(modifier = Modifier.weight(1f).padding(vertical = 8.dp)) {
                     if (command.isEmpty()) {
                         Text(
-                            text = "Run command...",
+                            text = "Run command…",
                             style = OrchMonoBody,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

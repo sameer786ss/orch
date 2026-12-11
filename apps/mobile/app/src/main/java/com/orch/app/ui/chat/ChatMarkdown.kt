@@ -1,9 +1,7 @@
 package com.orch.app.ui.chat
 
-import android.content.ClipData
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -16,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -27,9 +24,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -37,8 +33,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.ClipEntry
-import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
@@ -62,16 +56,17 @@ import com.mikepenz.markdown.m3.markdownTypography
 import com.mikepenz.markdown.model.markdownPadding
 import com.mikepenz.markdown.model.rememberMarkdownState
 import com.mikepenz.markdown.model.rememberStreamingMarkdownState
+import com.orch.app.ui.components.OrchCopyButton
+import com.orch.app.ui.components.OrchDivider
 import com.orch.app.ui.components.highlightCodeBlock
-import com.orch.app.ui.icons.Codicon
-import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.InterFontFamily
+import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
-import com.orch.app.ui.theme.OrchGlassHighlight
 import com.orch.app.ui.theme.OrchMonoBody
 import com.orch.app.ui.theme.OrchMonoLabel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.intellij.markdown.ast.ASTNode
 import org.intellij.markdown.ast.getTextInNode
 import org.intellij.markdown.flavours.gfm.GFMElementTypes
@@ -180,8 +175,7 @@ fun ChatMarkdown(
         blockQuoteText = PaddingValues(vertical = 2.dp),
         blockQuoteBar = PaddingValues.Absolute(left = 4.dp, top = 2.dp, right = 10.dp, bottom = 2.dp)
     )
-    val components = remember(compact) {
-        val blockVerticalGap = 0.dp
+    val components = remember(incremental) {
         markdownComponents(
             codeFence = { model ->
                 MarkdownCodeFence(
@@ -193,7 +187,7 @@ fun ChatMarkdown(
                         code = code,
                         language = language,
                         style = style,
-                        verticalPadding = blockVerticalGap
+                        incremental = incremental
                     )
                 }
             },
@@ -207,7 +201,7 @@ fun ChatMarkdown(
                         code = code,
                         language = language,
                         style = style,
-                        verticalPadding = blockVerticalGap
+                        incremental = incremental
                     )
                 }
             },
@@ -215,8 +209,7 @@ fun ChatMarkdown(
                 ChatMarkdownTable(
                     content = model.content,
                     node = model.node,
-                    style = model.typography.table,
-                    verticalPadding = blockVerticalGap
+                    style = model.typography.table
                 )
             }
         )
@@ -265,42 +258,39 @@ private fun ChatCodeBlockCard(
     code: String,
     language: String?,
     style: TextStyle,
-    verticalPadding: Dp = 6.dp
+    incremental: Boolean
 ) {
     val trimmedCode = remember(code) { code.trimEnd('\n', '\r') }
-    val highlighted = remember(trimmedCode, language) {
-        highlightCodeBlock(trimmedCode, language)
+    val highlighted by produceState(
+        initialValue = AnnotatedString(trimmedCode),
+        trimmedCode,
+        language,
+        incremental
+    ) {
+        if (incremental) delay(80)
+        value = withContext(Dispatchers.Default) {
+            highlightCodeBlock(trimmedCode, language)
+        }
     }
     val label = remember(language) {
         language?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: "code"
-    }
-    val clipboard = LocalClipboard.current
-    val scope = rememberCoroutineScope()
-    var copied by remember { mutableStateOf(false) }
-
-    LaunchedEffect(copied) {
-        if (copied) {
-            delay(1500)
-            copied = false
-        }
     }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = verticalPadding)
             .clip(MaterialTheme.shapes.medium)
             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f))
-            .border(OrchGlass.cardBorder(), MaterialTheme.shapes.medium)
+            .border(OrchGlass.CardBorder, MaterialTheme.shapes.medium)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 34.dp)
+                .heightIn(min = 40.dp)
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.86f))
-                .padding(start = 12.dp, end = 4.dp)
+                .padding(start = 12.dp, end = 2.dp)
         ) {
             Text(
                 text = label,
@@ -310,27 +300,14 @@ private fun ChatCodeBlockCard(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(MaterialTheme.shapes.extraSmall)
-                    .clickable {
-                        scope.launch {
-                            clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("code", trimmedCode)))
-                            copied = true
-                        }
-                    }
-            ) {
-                Codicon(
-                    glyph = if (copied) Codicons.Check else Codicons.Copy,
-                    contentDescription = if (copied) "Copied" else "Copy code",
-                    tint = if (copied) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    size = 15.dp
-                )
-            }
+            OrchCopyButton(
+                text = trimmedCode,
+                clipLabel = "code",
+                contentDescription = "Copy code",
+                iconSize = 15.dp
+            )
         }
-        HorizontalDivider(color = OrchGlassHighlight.copy(alpha = 0.08f))
+        OrchDivider()
         Text(
             text = highlighted,
             style = style,
@@ -405,8 +382,7 @@ private fun trimAnnotatedString(source: AnnotatedString): AnnotatedString {
 private fun ChatMarkdownTable(
     content: String,
     node: ASTNode,
-    style: TextStyle,
-    verticalPadding: Dp = 6.dp
+    style: TextStyle
 ) {
     val parsed = remember(content, node) { parseTableNode(content, node) }
     if (parsed.columnCount == 0) return
@@ -415,8 +391,8 @@ private fun ChatMarkdownTable(
     val headerStyle = remember(style) {
         style.copy(fontWeight = FontWeight.SemiBold)
     }
-    val dividerColor = MaterialTheme.colorScheme.outline
-    val cellDividerColor = dividerColor.copy(alpha = 0.65f)
+    val dividerColor = OrchGlass.DividerColor
+    val cellDividerColor = dividerColor.copy(alpha = 0.72f)
 
     val naturalWidths: List<Dp> = remember(content, parsed) {
         List(parsed.columnCount) { col ->
@@ -426,16 +402,12 @@ private fun ChatMarkdownTable(
                 row.getOrNull(col)?.getTextInNode(content)?.toString()?.trim()?.length ?: 0
             } ?: 0
             val chars = maxOf(headerLen, maxBodyLen)
-            (chars * 7.8f + 28f).dp.coerceIn(76.dp, 220.dp)
+            (chars * 7.8f + 28f).dp.coerceIn(88.dp, 220.dp)
         }
     }
 
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = verticalPadding)
-    ) {
-        val verticalDividersWidth = 1.dp * (parsed.columnCount - 1).coerceAtLeast(0)
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val verticalDividersWidth = OrchDimens.DividerThickness * (parsed.columnCount - 1).coerceAtLeast(0)
         val availableWidth = (maxWidth - 2.dp - verticalDividersWidth).coerceAtLeast(0.dp)
         val totalNatural = naturalWidths.fold(0.dp) { acc, w -> acc + w }
         val columnWidths = if (totalNatural > 0.dp) {
@@ -449,46 +421,46 @@ private fun ChatMarkdownTable(
                 .fillMaxWidth()
                 .clip(MaterialTheme.shapes.medium)
                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f))
-                .border(OrchGlass.cardBorder(), MaterialTheme.shapes.medium)
+                .border(OrchGlass.CardBorder, MaterialTheme.shapes.medium)
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                if (parsed.headerCells.isNotEmpty()) {
-                    TableRowView(
-                        content = content,
-                        cells = parsed.headerCells,
-                        alignments = parsed.alignments,
-                        columnWidths = columnWidths,
-                        style = headerStyle,
-                        annotator = annotator,
-                        dividerColor = dividerColor,
-                        backgroundColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        centerVertically = true
+            if (parsed.headerCells.isNotEmpty()) {
+                TableRowView(
+                    content = content,
+                    cells = parsed.headerCells,
+                    alignments = parsed.alignments,
+                    columnWidths = columnWidths,
+                    style = headerStyle,
+                    annotator = annotator,
+                    dividerColor = dividerColor,
+                    backgroundColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    centerVertically = true
+                )
+                if (parsed.bodyRows.isNotEmpty()) {
+                    HorizontalDivider(
+                        thickness = OrchDimens.DividerThickness,
+                        color = dividerColor,
+                        modifier = Modifier.fillMaxWidth()
                     )
-                    if (parsed.bodyRows.isNotEmpty()) {
-                        HorizontalDivider(
-                            color = dividerColor,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
                 }
-                parsed.bodyRows.forEachIndexed { rowIndex, rowCells ->
-                    TableRowView(
-                        content = content,
-                        cells = rowCells,
-                        alignments = parsed.alignments,
-                        columnWidths = columnWidths,
-                        style = style,
-                        annotator = annotator,
-                        dividerColor = cellDividerColor,
-                        backgroundColor = Color.Transparent,
-                        centerVertically = false
+            }
+            parsed.bodyRows.forEachIndexed { rowIndex, rowCells ->
+                TableRowView(
+                    content = content,
+                    cells = rowCells,
+                    alignments = parsed.alignments,
+                    columnWidths = columnWidths,
+                    style = style,
+                    annotator = annotator,
+                    dividerColor = cellDividerColor,
+                    backgroundColor = Color.Transparent,
+                    centerVertically = false
+                )
+                if (rowIndex < parsed.bodyRows.lastIndex) {
+                    HorizontalDivider(
+                        thickness = OrchDimens.DividerThickness,
+                        color = cellDividerColor,
+                        modifier = Modifier.fillMaxWidth()
                     )
-                    if (rowIndex < parsed.bodyRows.lastIndex) {
-                        HorizontalDivider(
-                            color = cellDividerColor,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
                 }
             }
         }
@@ -517,7 +489,7 @@ private fun TableRowView(
                 Box(
                     modifier = Modifier
                         .fillMaxHeight()
-                        .width(1.dp)
+                        .width(OrchDimens.DividerThickness)
                         .background(dividerColor)
                 )
             }

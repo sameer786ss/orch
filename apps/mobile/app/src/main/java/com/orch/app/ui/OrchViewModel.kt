@@ -13,6 +13,8 @@ import com.orch.app.data.CoreBridge
 import com.orch.app.data.OrchPreferences
 import com.orch.app.data.runCatchingSuspend
 import com.orch.app.data.toApiError
+import com.orch.app.protocol.BudgetDto
+import com.orch.app.protocol.UserEvent
 import com.orch.app.terminal.TerminalUi
 import io.sentry.Breadcrumb
 import io.sentry.Sentry
@@ -27,10 +29,14 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import com.orch.app.protocol.BudgetDto
-import com.orch.app.protocol.UserEvent
 import java.io.File
 import java.net.UnknownHostException
+
+data class BudgetUi(
+    val budget: BudgetDto? = null,
+    val loading: Boolean = true,
+    val error: String? = null
+)
 
 class OrchViewModel(
     application: Application,
@@ -45,8 +51,8 @@ class OrchViewModel(
     private val _workspace = MutableStateFlow(WorkspaceUi())
     val workspace: StateFlow<WorkspaceUi> = _workspace.asStateFlow()
 
-    private val _budget = MutableStateFlow<BudgetDto?>(null)
-    val budget: StateFlow<BudgetDto?> = _budget.asStateFlow()
+    private val _budget = MutableStateFlow(BudgetUi())
+    val budget: StateFlow<BudgetUi> = _budget.asStateFlow()
 
     private val _notices = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val notices: SharedFlow<String> = _notices.asSharedFlow()
@@ -86,6 +92,7 @@ class OrchViewModel(
                 chatController.onProjectDeleted(deletedId, nextProject)
             },
             onStartNewChat = { projectId -> chatController.newChat(projectId) },
+            emitNotice = ::emitNotice,
             reportError = ::report
         )
 
@@ -104,7 +111,7 @@ class OrchViewModel(
             onFileWritten = { path -> workspaceController.onFileWritten(path) },
             onWorkspaceChanged = { workspace -> workspaceController.onChatWorkspaceChanged(workspace) },
             onSessionProjectResolved = { projectId -> workspaceController.syncActiveProject(projectId) },
-            emitNotice = ::notice,
+            emitNotice = ::emitNotice,
             reportError = ::report
         )
 
@@ -119,9 +126,8 @@ class OrchViewModel(
     val connectors: StateFlow<ConnectorsUi> get() = connectorsController.connectors
     val artifactUi: StateFlow<ArtifactUi> get() = workspaceController.artifactUi
     val terminalState: StateFlow<TerminalUi> get() = workspaceController.terminalState
-    val saveResults: SharedFlow<String> get() = workspaceController.saveResults
 
-    private fun notice(message: String) {
+    fun emitNotice(message: String) {
         _notices.tryEmit(message)
     }
 
@@ -133,21 +139,23 @@ class OrchViewModel(
 
     private fun report(error: Throwable) {
         captureUnexpected(error)
-        notice(error.toApiError().message)
+        emitNotice(error.toApiError().message)
     }
 
     private fun bootstrapAll() {
+        connectorsController.loadConnectors()
         viewModelScope.launch {
             val savedModelIdDeferred = async { preferences.modelId.first().takeIf { it.isNotBlank() } }
             val savedEffortDeferred = async { preferences.thinkingEffort.first() }
             val boot = runCatchingSuspend { core.bootstrap() }
                 .onFailure { err ->
                     captureUnexpected(err)
+                    _budget.value = BudgetUi(loading = false, error = err.toApiError().message)
                 }
                 .getOrNull() ?: return@launch
 
             chatController.setLimits(boot.limits)
-            _budget.value = boot.budget
+            _budget.value = BudgetUi(budget = boot.budget, loading = false)
             chatController.applyModels(boot.models, savedModelIdDeferred.await(), savedEffortDeferred.await())
             workspaceController.applyProjects(boot.projects)
             sessionsController.refreshSessions()
@@ -178,14 +186,22 @@ class OrchViewModel(
                 workspaceController.refreshProjects()
                 sessionsController.refreshSessions()
                 refreshBudget()
+                connectorsController.loadConnectors()
                 chatController.handleResyncRequired()
             }
             is UserEvent.Heartbeat -> Unit
         }
     }
 
-    private fun refreshBudget() {
-        viewModelScope.launch { runCatchingSuspend { core.budget() }.onSuccess { _budget.value = it } }
+    fun refreshBudget() {
+        viewModelScope.launch {
+            _budget.value = _budget.value.copy(loading = true, error = null)
+            runCatchingSuspend { core.budget() }
+                .onSuccess { _budget.value = BudgetUi(budget = it, loading = false) }
+                .onFailure { err ->
+                    _budget.value = _budget.value.copy(loading = false, error = err.toApiError().message)
+                }
+        }
     }
 
     fun onOAuthRedirect(uri: Uri) {
@@ -196,13 +212,13 @@ class OrchViewModel(
         if (!isComposio) return
         val status = uri.getQueryParameter("status")?.lowercase().orEmpty()
         if (status == "success" || status == "connected") {
-            notice("Connector connected")
+            emitNotice("Connector connected")
             connectorsController.loadConnectors()
         } else {
             val detail = uri.getQueryParameter("message")?.takeIf { it.isNotBlank() }
                 ?: uri.getQueryParameter("error")?.takeIf { it.isNotBlank() }
                 ?: "The connector sign-in was not completed."
-            notice(detail)
+            emitNotice(detail)
             connectorsController.loadConnectors()
         }
     }

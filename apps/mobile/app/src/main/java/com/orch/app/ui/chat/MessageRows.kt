@@ -1,6 +1,5 @@
 package com.orch.app.ui.chat
 
-import android.content.ClipData
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
@@ -15,13 +14,11 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -34,12 +31,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -53,15 +48,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.ClipEntry
-import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
-import com.orch.app.ui.icons.Codicon
-import com.orch.app.ui.icons.Codicons
-import com.orch.app.ui.icons.FileIcon
 import com.orch.app.chat.ChatRow
 import com.orch.app.chat.CompactionRow
 import com.orch.app.chat.CopyRow
@@ -71,19 +63,6 @@ import com.orch.app.chat.PendingRow
 import com.orch.app.chat.TextRow
 import com.orch.app.chat.UserRow
 import com.orch.app.chat.WorkRow
-import com.orch.app.ui.components.InlineDiffCard
-import com.orch.app.ui.components.OrchBanner
-import com.orch.app.ui.theme.OrchAdded
-import com.orch.app.ui.theme.OrchDimens
-import com.orch.app.ui.theme.OrchGlass
-import com.orch.app.ui.theme.OrchMonoBody
-import com.orch.app.ui.theme.OrchMonoLabel
-import com.orch.app.ui.theme.OrchMotion
-import com.orch.app.ui.theme.OrchPulsingDot
-import com.orch.app.ui.theme.OrchRemoved
-import com.orch.app.ui.theme.OrchRunningPulse
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import com.orch.app.protocol.AttachmentView
 import com.orch.app.protocol.FileDiffDocument
 import com.orch.app.protocol.MessageItemView
@@ -91,6 +70,21 @@ import com.orch.app.protocol.ToolDiffSummary
 import com.orch.app.protocol.ToolDisplayInfo
 import com.orch.app.protocol.ToolIcon
 import com.orch.app.protocol.ToolStatus
+import com.orch.app.ui.components.InlineDiffCard
+import com.orch.app.ui.components.OrchBanner
+import com.orch.app.ui.components.OrchCopyButton
+import com.orch.app.ui.icons.Codicon
+import com.orch.app.ui.icons.Codicons
+import com.orch.app.ui.icons.FileIcon
+import com.orch.app.ui.theme.OrchAccent
+import com.orch.app.ui.theme.OrchDimens
+import com.orch.app.ui.theme.OrchError
+import com.orch.app.ui.theme.OrchGlass
+import com.orch.app.ui.theme.OrchMonoBody
+import com.orch.app.ui.theme.OrchMonoLabel
+import com.orch.app.ui.theme.OrchMotion
+import com.orch.app.ui.theme.OrchPulsingDot
+import com.orch.app.ui.theme.OrchSuccess
 import java.io.File
 import java.text.DateFormat
 import java.util.Date
@@ -119,6 +113,15 @@ fun ChatRowView(
 
 private val Whitespace = Regex("\\s+")
 
+private fun Modifier.maxWidthFraction(fraction: Float, maxCap: androidx.compose.ui.unit.Dp) =
+    layout { measurable, constraints ->
+        val maxPx = (constraints.maxWidth * fraction).toInt().coerceAtMost(maxCap.roundToPx())
+        val placeable = measurable.measure(constraints.copy(minWidth = 0, maxWidth = maxPx))
+        layout(placeable.width, placeable.height) {
+            placeable.placeRelative(0, 0)
+        }
+    }
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun UserBubble(
@@ -126,54 +129,51 @@ private fun UserBubble(
     loadBlob: suspend (String) -> File?,
     onOpenFile: (String) -> Unit
 ) {
-    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        val bubbleMaxWidth = (maxWidth * 0.85f).coerceAtMost(460.dp)
-        Column(
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            horizontalAlignment = Alignment.End,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            if (row.attachments.isNotEmpty()) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(OrchDimens.ItemGap, Alignment.End),
-                    verticalArrangement = Arrangement.spacedBy(OrchDimens.ItemGap),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = if (row.text.isNotBlank()) 2.dp else 0.dp)
-                ) {
-                    row.attachments.forEachIndexed { index, attachment ->
-                        AttachmentChip(attachment, row.previewUris.getOrNull(index), loadBlob, onOpenFile)
-                    }
+    Column(
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalAlignment = Alignment.End,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        if (row.attachments.isNotEmpty()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(OrchDimens.ItemGap, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(OrchDimens.ItemGap),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = if (row.text.isNotBlank()) 2.dp else 0.dp)
+            ) {
+                row.attachments.forEachIndexed { index, attachment ->
+                    AttachmentChip(attachment, row.previewUris.getOrNull(index), loadBlob, onOpenFile)
                 }
             }
-            if (row.text.isNotBlank()) {
-                val bubbleShape = MaterialTheme.shapes.large
-                SelectionContainer {
-                    Text(
-                        text = row.text,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier
-                            .widthIn(max = bubbleMaxWidth)
-                            .clip(bubbleShape)
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f))
-                            .border(
-                                border = OrchGlass.specularBorder(topAlpha = 0.20f, bottomAlpha = 0.05f),
-                                shape = bubbleShape
-                            )
-                            .padding(horizontal = OrchDimens.CardPaddingH, vertical = OrchDimens.CardPaddingV)
-                    )
-                }
-            }
-            if (row.text.isNotBlank() || row.ts != null) {
-                CopyAction(
+        }
+        if (row.text.isNotBlank()) {
+            val bubbleShape = MaterialTheme.shapes.large
+            SelectionContainer {
+                Text(
                     text = row.text,
-                    ts = row.ts,
-                    contentDescription = "Copy prompt",
-                    clipLabel = "prompt",
-                    alignEnd = true
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier
+                        .maxWidthFraction(0.85f, 460.dp)
+                        .clip(bubbleShape)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f))
+                        .border(
+                            border = OrchGlass.CardBorderHighlighted,
+                            shape = bubbleShape
+                        )
+                        .padding(horizontal = OrchDimens.CardPaddingH, vertical = OrchDimens.CardPaddingV)
                 )
             }
+        }
+        if (row.text.isNotBlank() || row.ts != null) {
+            CopyAction(
+                text = row.text,
+                ts = row.ts,
+                contentDescription = "Copy prompt",
+                clipLabel = "prompt",
+                alignEnd = true
+            )
         }
     }
 }
@@ -200,12 +200,16 @@ private fun AttachmentChip(
         !previewUri.isNullOrBlank() -> "$previewUri#name=${Uri.encode(attachment.name)}"
         else -> null
     }
-    val openModifier = if (targetPath != null) Modifier.clickable { onOpenFile(targetPath) } else Modifier
+    val openModifier = if (targetPath != null) {
+        Modifier.clickable(role = Role.Button) { onOpenFile(targetPath) }
+    } else {
+        Modifier
+    }
     val imageTileModifier = Modifier
         .size(72.dp)
         .clip(MaterialTheme.shapes.medium)
         .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.84f))
-        .border(OrchGlass.cardBorder(), MaterialTheme.shapes.medium)
+        .border(OrchGlass.CardBorder, MaterialTheme.shapes.medium)
         .then(openModifier)
 
     when {
@@ -233,7 +237,7 @@ private fun AttachmentChip(
             modifier = Modifier
                 .clip(MaterialTheme.shapes.small)
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.84f))
-                .border(OrchGlass.cardBorder(), MaterialTheme.shapes.small)
+                .border(OrchGlass.CardBorder, MaterialTheme.shapes.small)
                 .then(openModifier)
                 .padding(horizontal = 10.dp, vertical = 6.dp)
         ) {
@@ -298,10 +302,10 @@ private fun WorkBlock(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
-                .heightIn(min = 28.dp)
+                .heightIn(min = 44.dp)
                 .clip(MaterialTheme.shapes.extraSmall)
-                .clickable { toggled = !open }
-                .padding(vertical = 4.dp, horizontal = 2.dp)
+                .clickable(role = Role.Button) { toggled = !open }
+                .padding(vertical = 8.dp, horizontal = 2.dp)
         ) {
             if (row.live) {
                 StatusLabel(title)
@@ -323,6 +327,7 @@ private fun WorkBlock(
                 contentDescription = if (open) "Collapse details" else "Expand details",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 size = 15.dp,
+                autoMirror = true,
                 modifier = Modifier.rotate(chevronRotation)
             )
         }
@@ -332,8 +337,8 @@ private fun WorkBlock(
             exit = OrchMotion.DisclosureExit
         ) {
             Column(
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.padding(start = 14.dp, top = 6.dp, bottom = 4.dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier.padding(start = 14.dp, top = 2.dp, bottom = 4.dp)
             ) {
                 row.items.forEach { item ->
                     when (item) {
@@ -413,10 +418,10 @@ private fun ThinkingBlock(item: MessageItemView.Reasoning) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
-                .heightIn(min = 28.dp)
+                .heightIn(min = 44.dp)
                 .clip(MaterialTheme.shapes.extraSmall)
-                .clickable { toggled = !open }
-                .padding(vertical = 3.dp, horizontal = 2.dp)
+                .clickable(role = Role.Button) { toggled = !open }
+                .padding(vertical = 8.dp, horizontal = 2.dp)
         ) {
             if (item.active) {
                 StatusLabel(label)
@@ -435,6 +440,7 @@ private fun ThinkingBlock(item: MessageItemView.Reasoning) {
                 contentDescription = if (open) "Collapse thinking" else "Expand thinking",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 size = 15.dp,
+                autoMirror = true,
                 modifier = Modifier.rotate(chevronRotation)
             )
         }
@@ -484,10 +490,16 @@ private fun ToolRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
-                .heightIn(min = 28.dp)
+                .heightIn(min = 44.dp)
                 .clip(MaterialTheme.shapes.extraSmall)
-                .then(if (expandable) Modifier.clickable { expanded = !expanded } else Modifier)
-                .padding(vertical = 3.dp, horizontal = 2.dp)
+                .then(
+                    if (expandable) {
+                        Modifier.clickable(role = Role.Button) { expanded = !expanded }
+                    } else {
+                        Modifier
+                    }
+                )
+                .padding(vertical = 8.dp, horizontal = 2.dp)
         ) {
             Text(
                 text = if (item.status == ToolStatus.RUNNING) item.display.activeLabel else item.display.label,
@@ -497,7 +509,7 @@ private fun ToolRow(
             ToolTarget(item.display, connectorIcons, onOpenFile, Modifier.weight(1f, fill = false))
             when {
                 item.status == ToolStatus.RUNNING -> OrchPulsingDot(
-                    color = OrchRunningPulse,
+                    color = OrchAccent,
                     size = 7.dp
                 )
                 item.status == ToolStatus.ERROR -> Codicon(
@@ -513,6 +525,7 @@ private fun ToolRow(
                     contentDescription = if (expanded) "Collapse details" else "Expand details",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     size = 15.dp,
+                    autoMirror = true,
                     modifier = Modifier.rotate(chevronRotation)
                 )
             }
@@ -526,7 +539,7 @@ private fun ToolRow(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 6.dp, bottom = 4.dp)
+                    .padding(top = 4.dp, bottom = 6.dp)
             ) {
                 if (diff != null) {
                     InlineDiffCard(
@@ -545,7 +558,7 @@ private fun ToolRow(
                             .heightIn(max = 220.dp)
                             .clip(MaterialTheme.shapes.small)
                             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f))
-                            .border(OrchGlass.cardBorder(), MaterialTheme.shapes.small)
+                            .border(OrchGlass.CardBorder, MaterialTheme.shapes.small)
                             .verticalScroll(rememberScrollState())
                             .padding(10.dp)
                     )
@@ -628,7 +641,13 @@ private fun FileTag(display: ToolDisplayInfo, filename: String, onOpenFile: (Str
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         modifier = modifier
             .clip(MaterialTheme.shapes.extraSmall)
-            .then(if (display.opensArtifact && path != null) Modifier.clickable { onOpenFile(path) } else Modifier)
+            .then(
+                if (display.opensArtifact && path != null) {
+                    Modifier.clickable(role = Role.Button) { onOpenFile(path) }
+                } else {
+                    Modifier
+                }
+            )
             .padding(horizontal = 2.dp, vertical = 1.dp)
     ) {
         FileIcon(
@@ -647,10 +666,10 @@ private fun FileTag(display: ToolDisplayInfo, filename: String, onOpenFile: (Str
             Text(it, style = OrchMonoLabel, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         display.addedLines?.takeIf { it > 0u }?.let {
-            Text("+$it", style = OrchMonoLabel, color = OrchAdded)
+            Text("+$it", style = OrchMonoLabel, color = OrchSuccess)
         }
         display.removedLines?.takeIf { it > 0u }?.let {
-            Text("-$it", style = OrchMonoLabel, color = OrchRemoved)
+            Text("-$it", style = OrchMonoLabel, color = OrchError)
         }
     }
 }
@@ -683,19 +702,9 @@ private fun CopyAction(
     val hasCopy = text.isNotBlank()
     if (!hasCopy && timeText == null) return
 
-    val clipboard = LocalClipboard.current
-    val scope = rememberCoroutineScope()
-    var copied by remember { mutableStateOf(false) }
-    LaunchedEffect(copied) {
-        if (copied) {
-            delay(1500)
-            copied = false
-        }
-    }
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        modifier = Modifier.heightIn(min = 36.dp)
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         if (alignEnd && timeText != null) {
             Text(
@@ -705,25 +714,12 @@ private fun CopyAction(
             )
         }
         if (hasCopy) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(MaterialTheme.shapes.small)
-                    .clickable {
-                        scope.launch {
-                            clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(clipLabel, text)))
-                            copied = true
-                        }
-                    }
-            ) {
-                Codicon(
-                    glyph = if (copied) Codicons.Check else Codicons.Copy,
-                    contentDescription = if (copied) "Copied" else contentDescription,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    size = 16.dp
-                )
-            }
+            OrchCopyButton(
+                text = text,
+                clipLabel = clipLabel,
+                contentDescription = contentDescription,
+                iconSize = 16.dp
+            )
         }
         if (!alignEnd && timeText != null) {
             Text(
@@ -742,7 +738,7 @@ private fun EarlierButton(loading: Boolean, failed: Boolean, onLoad: () -> Unit)
             CircularProgressIndicator(
                 modifier = Modifier.size(20.dp),
                 strokeWidth = 2.dp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.primary
             )
         } else {
             TextButton(onClick = onLoad) {
@@ -755,4 +751,3 @@ private fun EarlierButton(loading: Boolean, failed: Boolean, onLoad: () -> Unit)
         }
     }
 }
-

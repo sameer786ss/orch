@@ -11,6 +11,8 @@ import androidx.compose.ui.text.style.TextDecoration
 import com.orch.app.data.CoreBridge
 import com.orch.app.data.runCatchingSuspend
 import com.orch.app.data.toApiError
+import com.orch.app.ui.theme.OrchObsidianDeep
+import com.orch.app.ui.theme.OrchTextPrimary
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -274,7 +276,7 @@ class SandboxTerminal(private val core: CoreBridge) {
         const val DEFAULT_ROWS = 24
         const val DEFAULT_SCROLLBACK = 4000
         const val RENDER_INTERVAL_MS = 32L
-        val DEFAULT_FG = Color(0xFFF3F4F6)
-        val DEFAULT_BG = Color(0xFF0A0A0A)
+        val DEFAULT_FG = OrchTextPrimary
+        val DEFAULT_BG = OrchObsidianDeep
     }
 }

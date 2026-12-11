@@ -26,7 +26,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -35,6 +34,7 @@ import com.orch.app.data.AuthManager
 import com.orch.app.ui.OrchApp
 import com.orch.app.ui.UserScope
 import com.orch.app.ui.auth.AuthScreen
+import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchTheme
 import com.orch.app.ui.theme.obsidianAmbientBackdrop
 import com.orch.app.update.UpdateDialog
@@ -167,7 +167,7 @@ private fun OrchSplashScreen() {
             painter = painterResource(id = R.drawable.ic_orch_logo),
             contentDescription = stringResource(R.string.app_name),
             contentScale = ContentScale.Fit,
-            modifier = Modifier.size(72.dp)
+            modifier = Modifier.size(OrchDimens.BrandLogoSize)
         )
     }
 }

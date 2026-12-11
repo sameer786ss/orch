@@ -21,11 +21,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
@@ -79,6 +76,7 @@ class WorkspaceViewModel(
     private val onProjectChangedForChat: (CloudProjectDto?) -> Unit,
     private val onProjectDeleted: (deletedProjectId: String, deletedWorkspaceUri: String?, nextProject: CloudProjectDto?) -> Unit,
     private val onStartNewChat: (String?) -> Unit,
+    private val emitNotice: (String) -> Unit,
     private val reportError: (Throwable) -> Unit
 ) {
     private val _files = MutableStateFlow(FilesUi())
@@ -86,9 +84,6 @@ class WorkspaceViewModel(
 
     private val _artifactUi = MutableStateFlow(ArtifactUi())
     val artifactUi: StateFlow<ArtifactUi> = _artifactUi.asStateFlow()
-
-    private val _saveResults = MutableSharedFlow<String>(extraBufferCapacity = 4)
-    val saveResults: SharedFlow<String> = _saveResults.asSharedFlow()
 
     private val terminal = SandboxTerminal(core)
     val terminalState: StateFlow<TerminalUi> = terminal.state
@@ -427,7 +422,7 @@ class WorkspaceViewModel(
             } finally {
                 _artifactUi.update { it.copy(saving = false) }
             }
-            _saveResults.tryEmit(message)
+            emitNotice(message)
         }
     }
 
@@ -448,7 +443,6 @@ class WorkspaceViewModel(
     fun disconnectTerminal() = terminal.disconnect()
 
     fun shutdown() {
-        terminal.disconnect()
         terminal.shutdown()
         artifactLoader.clear()
     }
@@ -464,7 +458,7 @@ fun isScratchWorkspace(workspacePath: String?): Boolean {
     return trimmed.isEmpty() || trimmed == CLOUD_SCRATCH_WORKSPACE
 }
 
-private fun normalizeWorkspacePath(workspacePath: String?): String {
+fun normalizeWorkspacePath(workspacePath: String?): String {
     val trimmed = workspacePath?.trim().orEmpty()
     return if (trimmed.length > 1) trimmed.trimEnd('/') else trimmed
 }

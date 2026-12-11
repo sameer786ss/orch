@@ -1,20 +1,16 @@
 package com.orch.app.ui.components
 
-import android.content.ClipData
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -23,32 +19,26 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.ClipEntry
-import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -63,21 +53,20 @@ import com.orch.app.protocol.FileDiffDocument
 import com.orch.app.protocol.ToolDiffSummary
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
-import com.orch.app.ui.theme.OrchAdded
 import com.orch.app.ui.theme.OrchDimens
+import com.orch.app.ui.theme.OrchError
+import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchMonoBody
 import com.orch.app.ui.theme.OrchMonoLabel
-import com.orch.app.ui.theme.OrchRemoved
+import com.orch.app.ui.theme.OrchSuccess
+import com.orch.app.ui.theme.OrchWarning
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val MAX_INLINE_PREVIEW_LINES = 80
-private val AddedRowBg = OrchAdded.copy(alpha = 0.13f)
-private val RemovedRowBg = OrchRemoved.copy(alpha = 0.13f)
-private val ModifiedBadgeColor = Color(0xFFFF8A4C)
+private val AddedRowBg = OrchSuccess.copy(alpha = 0.13f)
+private val RemovedRowBg = OrchError.copy(alpha = 0.13f)
 
 fun diffChangeLabel(kind: DiffChangeKind): String = when (kind) {
     DiffChangeKind.CREATED -> "Created"
@@ -178,23 +167,13 @@ fun InlineDiffCard(
         }
     }
 
-    val clipboard = LocalClipboard.current
-    val scope = rememberCoroutineScope()
-    var copied by remember(summary.blobId) { mutableStateOf(false) }
-    LaunchedEffect(copied) {
-        if (copied) {
-            delay(1500)
-            copied = false
-        }
-    }
-
     val shape = MaterialTheme.shapes.small
     Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
             .background(MaterialTheme.colorScheme.background)
-            .border(1.dp, MaterialTheme.colorScheme.outline, shape)
+            .border(OrchGlass.CardBorder, shape)
             .testTag("inline_diff_card")
     ) {
         Row(
@@ -210,31 +189,19 @@ fun InlineDiffCard(
             Spacer(Modifier.weight(1f))
             val readyDoc = (state as? InlineDiffLoad.Ready)?.document
             if (readyDoc != null) {
-                IconButton(
-                    onClick = {
-                        val patch = formatUnifiedPatch(readyDoc)
-                        scope.launch {
-                            clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(summary.path, patch)))
-                            copied = true
-                        }
-                    },
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("inline_diff_copy_button")
-                ) {
-                    Codicon(
-                        glyph = if (copied) Codicons.Check else Codicons.Copy,
-                        contentDescription = if (copied) "Copied patch" else "Copy patch",
-                        tint = if (copied) OrchAdded else MaterialTheme.colorScheme.onSurfaceVariant,
-                        size = 16.dp
-                    )
-                }
+                val patch = remember(readyDoc) { formatUnifiedPatch(readyDoc) }
+                OrchCopyButton(
+                    text = patch,
+                    clipLabel = summary.path,
+                    contentDescription = "Copy patch",
+                    iconSize = 16.dp,
+                    resetKey = summary.blobId,
+                    modifier = Modifier.testTag("inline_diff_copy_button")
+                )
             }
             IconButton(
                 onClick = { onOpenFullDiff(summary) },
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("inline_diff_expand_button")
+                modifier = Modifier.testTag("inline_diff_expand_button")
             ) {
                 Codicon(
                     glyph = Codicons.ScreenFull,
@@ -244,7 +211,7 @@ fun InlineDiffCard(
                 )
             }
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        OrchDivider()
 
         when (val current = state) {
             InlineDiffLoad.Loading -> {
@@ -256,7 +223,7 @@ fun InlineDiffCard(
                     CircularProgressIndicator(
                         modifier = Modifier.size(14.dp),
                         strokeWidth = 1.5.dp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.primary
                     )
                     Text(
                         text = "Loading diff…",
@@ -308,7 +275,6 @@ fun InlineDiffCard(
                         .fillMaxWidth()
                         .heightIn(max = 280.dp)
                         .verticalScroll(rememberScrollState())
-                        .horizontalScroll(rememberScrollState())
                 ) {
                     preview.entries.forEach { entry ->
                         when (entry) {
@@ -317,22 +283,22 @@ fun InlineDiffCard(
                                 line = entry.line,
                                 highlighted = highlighted?.getOrNull(entry.highlightIndex),
                                 gutterWidth = preview.gutterWidth,
-                                softWrap = false
+                                modifier = Modifier.fillMaxWidth()
                             )
                         }
                     }
                 }
                 if (preview.clipped || doc.truncated) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                    OrchDivider()
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 44.dp)
                             .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .clickable { onOpenFullDiff(summary) }
-                            .minimumInteractiveComponentSize()
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                            .clickable(role = Role.Button) { onOpenFullDiff(summary) }
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
                             .testTag("inline_diff_open_full_footer")
                     ) {
                         Codicon(
@@ -364,7 +330,6 @@ fun DiffArtifactView(
     summary: ToolDiffSummary,
     onOpenFile: (String) -> Unit
 ) {
-    var wrapLines by rememberSaveable(summary.blobId) { mutableStateOf(true) }
     val allCode = remember(document) {
         buildList {
             for (hunk in document.hunks) {
@@ -398,7 +363,6 @@ fun DiffArtifactView(
             }
         }
     }
-    val horizontalScroll = rememberScrollState()
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -412,12 +376,6 @@ fun DiffArtifactView(
             ChangeKindPill(document.changeKind)
             DiffStatCounts(document.addedLines, document.removedLines)
             Spacer(Modifier.weight(1f))
-            OrchActionChip(
-                label = if (wrapLines) "Wrap" else "Scroll",
-                selected = wrapLines,
-                onClick = { wrapLines = !wrapLines },
-                modifier = Modifier.testTag("diff_wrap_toggle")
-            )
             if (document.changeKind != DiffChangeKind.DELETED) {
                 OrchActionChip(
                     label = "File",
@@ -427,7 +385,7 @@ fun DiffArtifactView(
                 )
             }
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        OrchDivider()
         if (document.truncated) {
             DiffTruncationBanner()
         }
@@ -451,19 +409,11 @@ fun DiffArtifactView(
                         items = hunk.lines,
                         key = { lineIdx, _ -> "line-$hunkIdx-$lineIdx" }
                     ) { lineIdx, line ->
-                        val rowModifier = if (wrapLines) {
-                            Modifier.fillMaxWidth()
-                        } else {
-                            Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(horizontalScroll)
-                        }
                         DiffCodeRow(
                             line = line,
                             highlighted = highlighted?.getOrNull(baseOffset + lineIdx),
                             gutterWidth = gutterWidth,
-                            softWrap = wrapLines,
-                            modifier = rowModifier
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
                 }
@@ -475,9 +425,9 @@ fun DiffArtifactView(
 @Composable
 private fun ChangeKindPill(kind: DiffChangeKind) {
     val fg = when (kind) {
-        DiffChangeKind.CREATED -> OrchAdded
-        DiffChangeKind.DELETED -> OrchRemoved
-        DiffChangeKind.MODIFIED -> ModifiedBadgeColor
+        DiffChangeKind.CREATED -> OrchSuccess
+        DiffChangeKind.DELETED -> OrchError
+        DiffChangeKind.MODIFIED -> OrchWarning
     }
     Text(
         text = diffChangeLabel(kind),
@@ -497,14 +447,14 @@ private fun DiffStatCounts(added: UInt, removed: UInt) {
             Text(
                 text = "+$added",
                 style = OrchMonoLabel.copy(fontFeatureSettings = "tnum"),
-                color = OrchAdded
+                color = OrchSuccess
             )
         }
         if (removed > 0u) {
             Text(
                 text = "-$removed",
                 style = OrchMonoLabel.copy(fontFeatureSettings = "tnum"),
-                color = OrchRemoved
+                color = OrchError
             )
         }
     }
@@ -539,7 +489,6 @@ private fun DiffCodeRow(
     line: DiffLine,
     highlighted: AnnotatedString?,
     gutterWidth: Dp,
-    softWrap: Boolean,
     modifier: Modifier = Modifier
 ) {
     val bg = when (line.kind) {
@@ -553,8 +502,8 @@ private fun DiffCodeRow(
         DiffLineKind.CONTEXT -> " "
     }
     val signColor = when (line.kind) {
-        DiffLineKind.ADD -> OrchAdded
-        DiffLineKind.REMOVE -> OrchRemoved
+        DiffLineKind.ADD -> OrchSuccess
+        DiffLineKind.REMOVE -> OrchError
         DiffLineKind.CONTEXT -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
     }
     val gutterStyle = OrchMonoBody.copy(fontFeatureSettings = "tnum")
@@ -566,38 +515,42 @@ private fun DiffCodeRow(
             .background(bg)
             .padding(vertical = 1.dp, horizontal = 4.dp)
     ) {
-        Text(
-            text = line.oldLine?.toString() ?: "",
-            style = gutterStyle,
-            color = gutterColor,
-            textAlign = TextAlign.End,
-            maxLines = 1,
-            modifier = Modifier.width(gutterWidth)
-        )
-        Text(
-            text = line.newLine?.toString() ?: "",
-            style = gutterStyle,
-            color = gutterColor,
-            textAlign = TextAlign.End,
-            maxLines = 1,
-            modifier = Modifier.width(gutterWidth)
-        )
-        Text(
-            text = sign,
-            style = OrchMonoBody.copy(
-                fontWeight = if (line.kind == DiffLineKind.CONTEXT) FontWeight.Normal else FontWeight.SemiBold
-            ),
-            color = signColor,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            modifier = Modifier.width(18.dp)
-        )
+        DisableSelection {
+            Text(
+                text = line.oldLine?.toString() ?: "",
+                style = gutterStyle,
+                color = gutterColor,
+                textAlign = TextAlign.End,
+                maxLines = 1,
+                modifier = Modifier.width(gutterWidth)
+            )
+            Text(
+                text = line.newLine?.toString() ?: "",
+                style = gutterStyle,
+                color = gutterColor,
+                textAlign = TextAlign.End,
+                maxLines = 1,
+                modifier = Modifier.width(gutterWidth)
+            )
+            Text(
+                text = sign,
+                style = OrchMonoBody.copy(
+                    fontWeight = if (line.kind == DiffLineKind.CONTEXT) FontWeight.Normal else FontWeight.SemiBold
+                ),
+                color = signColor,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                modifier = Modifier.width(18.dp)
+            )
+        }
         Text(
             text = if (content.isEmpty()) AnnotatedString(" ") else content,
             style = OrchMonoBody,
             color = MaterialTheme.colorScheme.onSurface,
-            softWrap = softWrap,
-            modifier = if (softWrap) Modifier.weight(1f).padding(end = 8.dp) else Modifier.padding(end = 12.dp)
+            softWrap = true,
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 8.dp)
         )
     }
 }

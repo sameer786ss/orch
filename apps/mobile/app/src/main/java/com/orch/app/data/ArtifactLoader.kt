@@ -20,15 +20,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 sealed interface ArtifactContent {
     data class Pdf(val file: File) : ArtifactContent
-    data class Image(val file: File) : ArtifactContent
-    data class Svg(val file: File, val text: String, val truncated: Boolean) : ArtifactContent
-    data class Html(val text: String, val truncated: Boolean) : ArtifactContent
-    data class Table(
-        val headers: List<String>,
-        val rows: List<List<String>>,
-        val rawText: String,
-        val truncated: Boolean
-    ) : ArtifactContent
     data class Text(val text: String, val truncated: Boolean, val markdown: Boolean) : ArtifactContent
     data class Diff(val document: FileDiffDocument, val summary: ToolDiffSummary) : ArtifactContent
     data object DownloadOnly : ArtifactContent
@@ -220,21 +211,6 @@ class ArtifactLoader(
                     sourceKey = path
                 )
             }
-            extension in RASTER_IMAGES -> {
-                val file = fetch(workspace, path, name)
-                ArtifactState.Ready(
-                    name = name,
-                    path = path,
-                    mime = mime,
-                    sizeBytes = file.length(),
-                    content = ArtifactContent.Image(file),
-                    sourceKey = path
-                )
-            }
-            extension == "svg" -> {
-                val file = fetch(workspace, path, name)
-                readySvg(file, name, path, path)
-            }
             else -> {
                 val text = try {
                     core.fileText(workspace, path)
@@ -265,13 +241,16 @@ class ArtifactLoader(
                 }
                 val displayPath = text.path.ifBlank { path }
                 val bytes = if (text.truncated) null else text.content.toByteArray().size.toLong()
-                val content = buildTextArtifactContent(extension, text.content, text.truncated)
                 ArtifactState.Ready(
                     name = name,
                     path = displayPath,
                     mime = mime,
                     sizeBytes = bytes,
-                    content = content,
+                    content = ArtifactContent.Text(
+                        text = text.content,
+                        truncated = text.truncated,
+                        markdown = extension == "md" || extension == "markdown"
+                    ),
                     sourceKey = path
                 )
             }
@@ -290,15 +269,6 @@ class ArtifactLoader(
                 content = ArtifactContent.Pdf(file),
                 sourceKey = sourceKey
             )
-            extension in RASTER_IMAGES -> ArtifactState.Ready(
-                name = name,
-                path = displayPath,
-                mime = mime,
-                sizeBytes = file.length(),
-                content = ArtifactContent.Image(file),
-                sourceKey = sourceKey
-            )
-            extension == "svg" -> readySvg(file, name, displayPath, sourceKey)
             extension in DOWNLOAD_ONLY -> ArtifactState.Ready(
                 name = name,
                 path = displayPath,
@@ -331,53 +301,17 @@ class ArtifactLoader(
                         path = displayPath,
                         mime = mime,
                         sizeBytes = totalLen,
-                        content = buildTextArtifactContent(extension, str, truncated),
+                        content = ArtifactContent.Text(
+                            text = str,
+                            truncated = truncated,
+                            markdown = extension == "md" || extension == "markdown"
+                        ),
                         sourceKey = sourceKey
                     )
                 }
             }
         }
     }
-
-    private fun readySvg(file: File, name: String, displayPath: String, sourceKey: String): ArtifactState.Ready {
-        val totalLen = file.length()
-        val truncated = totalLen > MAX_TEXT_PREVIEW_BYTES
-        val rawText = file.inputStream().use {
-            it.readNBytesCompat(totalLen.coerceAtMost(MAX_TEXT_PREVIEW_BYTES.toLong()).toInt()).toString(Charsets.UTF_8)
-        }
-        return ArtifactState.Ready(
-            name = name,
-            path = displayPath,
-            mime = "image/svg+xml",
-            sizeBytes = totalLen,
-            content = ArtifactContent.Svg(file, rawText, truncated),
-            sourceKey = sourceKey
-        )
-    }
-
-    private fun buildTextArtifactContent(extension: String, text: String, truncated: Boolean): ArtifactContent =
-        when (extension) {
-            "csv", "tsv" -> {
-                val delimiter = if (extension == "tsv") '\t' else ','
-                val parsed = parseDelimitedTable(text, delimiter)
-                if (parsed.first.isNotEmpty() || parsed.second.isNotEmpty()) {
-                    ArtifactContent.Table(
-                        headers = parsed.first,
-                        rows = parsed.second,
-                        rawText = text,
-                        truncated = truncated
-                    )
-                } else {
-                    ArtifactContent.Text(text = text, truncated = truncated, markdown = false)
-                }
-            }
-            "html", "htm" -> ArtifactContent.Html(text = text, truncated = truncated)
-            else -> ArtifactContent.Text(
-                text = text,
-                truncated = truncated,
-                markdown = extension == "md" || extension == "markdown"
-            )
-        }
 
     private fun copyContentUri(uri: Uri, key: String, name: String): File {
         val cr = resolver ?: throw ApiError(-1, "Unable to read $name.")
@@ -453,11 +387,10 @@ class ArtifactLoader(
 
     private companion object {
         const val MAX_TEXT_PREVIEW_BYTES = 512 * 1024
-        const val MAX_TABLE_ROWS = 500
         const val MAX_DIFF_CACHE = 64
         val UNSAFE = Regex("[^A-Za-z0-9._-]")
-        val RASTER_IMAGES = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp", "ico", "heic", "heif", "avif")
         val DOWNLOAD_ONLY = setOf(
+            "png", "jpg", "jpeg", "webp", "gif", "bmp", "ico", "heic", "heif", "avif",
             "doc", "docx", "docm", "dotx", "dotm",
             "xls", "xlsx", "xlsm", "xlsb", "xltx", "xltm",
             "ppt", "pptx", "pptm", "potx", "ppsx",
@@ -477,61 +410,6 @@ class ArtifactLoader(
                 read += n
             }
             return if (read == limit) buf else buf.copyOf(read)
-        }
-
-        fun parseDelimitedTable(text: String, delimiter: Char): Pair<List<String>, List<List<String>>> {
-            val allRows = ArrayList<List<String>>()
-            var currentRow = ArrayList<String>()
-            val cell = StringBuilder()
-            var inQuotes = false
-            var i = 0
-            val n = text.length
-            while (i < n && allRows.size <= MAX_TABLE_ROWS) {
-                val c = text[i]
-                when {
-                    inQuotes -> {
-                        if (c == '"') {
-                            if (i + 1 < n && text[i + 1] == '"') {
-                                cell.append('"')
-                                i += 2
-                                continue
-                            } else {
-                                inQuotes = false
-                            }
-                        } else {
-                            cell.append(c)
-                        }
-                    }
-                    c == '"' && cell.isEmpty() -> inQuotes = true
-                    c == delimiter -> {
-                        currentRow.add(cell.toString().trim())
-                        cell.setLength(0)
-                    }
-                    c == '\r' || c == '\n' -> {
-                        if (c == '\r' && i + 1 < n && text[i + 1] == '\n') i++
-                        currentRow.add(cell.toString().trim())
-                        cell.setLength(0)
-                        if (currentRow.any { it.isNotEmpty() }) {
-                            allRows.add(currentRow)
-                        }
-                        currentRow = ArrayList()
-                    }
-                    else -> cell.append(c)
-                }
-                i++
-            }
-            if (cell.isNotEmpty() || currentRow.isNotEmpty()) {
-                currentRow.add(cell.toString().trim())
-                if (currentRow.any { it.isNotEmpty() }) {
-                    allRows.add(currentRow)
-                }
-            }
-            if (allRows.isEmpty()) return emptyList<String>() to emptyList()
-            val cols = allRows.maxOf { it.size }
-            val normalized = allRows.map { row ->
-                if (row.size == cols) row else row + List(cols - row.size) { "" }
-            }
-            return normalized.first() to normalized.drop(1)
         }
     }
 }

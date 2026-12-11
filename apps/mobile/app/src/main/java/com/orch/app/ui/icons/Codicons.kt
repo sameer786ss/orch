@@ -7,8 +7,10 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -21,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.orch.app.R
 
@@ -28,9 +31,6 @@ private val CodiconFontFamily = FontFamily(
     Font(R.font.codicon, FontWeight.Normal)
 )
 
-/**
- * Official VS Code Codicons Unicode codepoints matching `@vscode/codicons` `codicon.ttf`.
- */
 object Codicons {
     const val Add: String = "\uEA60"
     const val ArrowDown: String = "\uEA9A"
@@ -66,6 +66,7 @@ object Codicons {
     const val SignOut: String = "\uEA6E"
     const val Table: String = "\uEBB7"
     const val Terminal: String = "\uEA85"
+    const val Trash: String = "\uEA81"
     const val Warning: String = "\uEA6C"
 }
 
@@ -75,10 +76,12 @@ fun Codicon(
     contentDescription: String?,
     modifier: Modifier = Modifier,
     size: Dp = 20.dp,
-    tint: Color = LocalContentColor.current
+    tint: Color = LocalContentColor.current,
+    autoMirror: Boolean = false
 ) {
     val density = LocalDensity.current
     val iconSp = with(density) { size.toSp() }
+    val mirror = autoMirror && LocalLayoutDirection.current == LayoutDirection.Rtl
     val semanticsModifier = if (contentDescription != null) {
         Modifier.clearAndSetSemantics {
             this.contentDescription = contentDescription
@@ -92,6 +95,7 @@ fun Codicon(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .size(size)
+            .then(if (mirror) Modifier.scale(scaleX = -1f, scaleY = 1f) else Modifier)
             .then(semanticsModifier)
     ) {
         BasicText(

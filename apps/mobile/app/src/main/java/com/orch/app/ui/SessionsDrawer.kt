@@ -1,24 +1,20 @@
 package com.orch.app.ui
 
 import android.text.format.DateUtils
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -27,16 +23,17 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -52,6 +49,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -61,20 +59,22 @@ import com.orch.app.protocol.CloudProjectDto
 import com.orch.app.protocol.SessionSummary
 import com.orch.app.ui.components.OrchAlertDialog
 import com.orch.app.ui.components.OrchBanner
+import com.orch.app.ui.components.OrchDivider
 import com.orch.app.ui.components.OrchHeaderIconButton
 import com.orch.app.ui.components.OrchIconBadge
 import com.orch.app.ui.components.OrchSearchBar
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
+import com.orch.app.ui.theme.OrchAccent
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchGlassHighlight
 import com.orch.app.ui.theme.OrchMotion
 import com.orch.app.ui.theme.OrchPulsingDot
-import com.orch.app.ui.theme.OrchRunningPulse
 import com.orch.app.ui.theme.OrchSuccess
 import com.orch.app.ui.theme.obsidianFrostedDrawer
 import dev.chrisbanes.haze.HazeState
+import kotlinx.coroutines.delay
 
 private const val GENERAL_SECTION_KEY = "__general__"
 
@@ -108,11 +108,21 @@ fun SessionsDrawer(
     var pendingDeleteProject by remember { mutableStateOf<CloudProjectDto?>(null) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var collapsedKeys by rememberSaveable { mutableStateOf(listOf<String>()) }
+    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(60_000L)
+            nowMillis = System.currentTimeMillis()
+        }
+    }
 
     val trimmedQuery = searchQuery.trim()
     val isSearching = trimmedQuery.isNotEmpty()
 
-    val sessionsByWorkspace = remember(sessions) { sessions.groupBy { it.workspacePath } }
+    val sessionsByWorkspace = remember(sessions) {
+        sessions.groupBy { normalizeWorkspacePath(it.workspacePath) }
+    }
     val allGeneralSessions = remember(sessions) {
         sessions.filter { isScratchWorkspace(it.workspacePath) }
     }
@@ -130,11 +140,11 @@ fun SessionsDrawer(
     val filteredProjects = remember(projects, sessionsByWorkspace, trimmedQuery) {
         if (trimmedQuery.isEmpty()) {
             projects.map { project ->
-                project to sessionsByWorkspace[project.workspace].orEmpty()
+                project to sessionsByWorkspace[normalizeWorkspacePath(project.workspace)].orEmpty()
             }
         } else {
             projects.mapNotNull { project ->
-                val projectSessions = sessionsByWorkspace[project.workspace].orEmpty()
+                val projectSessions = sessionsByWorkspace[normalizeWorkspacePath(project.workspace)].orEmpty()
                 val projectMatches = project.name.contains(trimmedQuery, ignoreCase = true) ||
                     project.repoUrl.contains(trimmedQuery, ignoreCase = true) ||
                     project.repoDir.contains(trimmedQuery, ignoreCase = true)
@@ -176,7 +186,7 @@ fun SessionsDrawer(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Image(
@@ -187,7 +197,7 @@ fun SessionsDrawer(
                 )
                 Text(
                     text = stringResource(R.string.app_name),
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                    style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f)
                 )
@@ -205,7 +215,8 @@ fun SessionsDrawer(
                     color = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier
-                        .heightIn(min = 38.dp)
+                        .heightIn(min = 40.dp)
+                        .minimumInteractiveComponentSize()
                         .testTag("drawer_new_chat_button")
                 ) {
                     Row(
@@ -237,20 +248,16 @@ fun SessionsDrawer(
 
             Surface(
                 onClick = onConnectors,
-                shape = RoundedCornerShape(14.dp),
+                shape = MaterialTheme.shapes.medium,
                 color = if (onConnectorsScreen) {
                     OrchGlassHighlight.copy(alpha = 0.12f)
                 } else {
-                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.78f)
+                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.84f)
                 },
-                border = if (onConnectorsScreen) {
-                    OrchGlass.specularBorder(topAlpha = 0.26f, bottomAlpha = 0.08f)
-                } else {
-                    OrchGlass.cardBorder()
-                },
+                border = OrchGlass.cardBorder(highlighted = onConnectorsScreen),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 46.dp)
+                    .heightIn(min = OrchDimens.TouchTarget)
                     .testTag("drawer_connectors_button")
             ) {
                 Row(
@@ -300,20 +307,18 @@ fun SessionsDrawer(
                         glyph = Codicons.ChevronRight,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        size = 14.dp
+                        size = 14.dp,
+                        autoMirror = true
                     )
                 }
             }
         }
 
-        HorizontalDivider(
-            thickness = 0.75.dp,
-            color = OrchGlassHighlight.copy(alpha = 0.08f)
-        )
+        OrchDivider()
 
         val generalExpanded = isSearching || GENERAL_SECTION_KEY !in collapsedKeys
         val showGeneralSection = !isSearching || filteredGeneralSessions.isNotEmpty() ||
-            "general".contains(trimmedQuery, ignoreCase = true)
+            DEFAULT_WORKSPACE_NAME.contains(trimmedQuery, ignoreCase = true)
         val noSearchResults = isSearching && !showGeneralSection && filteredProjects.isEmpty()
 
         LazyColumn(
@@ -367,42 +372,42 @@ fun SessionsDrawer(
                 if (showGeneralSection) {
                     item(key = "general-header") {
                         val isGeneralSelected = !onConnectorsScreen && activeProjectId == null
-                        GeneralHeader(
+                        val count = filteredGeneralSessions.size
+                        WorkspaceSectionHeader(
+                            title = DEFAULT_WORKSPACE_NAME,
+                            subtitle = if (count == 1) "1 chat" else "$count chats",
                             selected = isGeneralSelected,
                             expanded = generalExpanded,
-                            count = filteredGeneralSessions.size,
+                            deleting = false,
                             onSelect = {
                                 collapsedKeys = collapsedKeys - GENERAL_SECTION_KEY
                                 onSelectProject(null)
                             },
                             onToggleExpand = { toggleCollapse(GENERAL_SECTION_KEY) },
                             onNewChat = { onNewChatInProject(null) },
-                            modifier = Modifier.animateItem(
-                                fadeInSpec = tween(180),
-                                placementSpec = OrchMotion.GentleOffset,
-                                fadeOutSpec = tween(140)
-                            )
+                            onDelete = null,
+                            modifier = Modifier
+                                .padding(top = 4.dp, bottom = 2.dp)
+                                .animateItem(
+                                    fadeInSpec = tween(180),
+                                    placementSpec = OrchMotion.GentleOffset,
+                                    fadeOutSpec = tween(140)
+                                )
                         )
                     }
                     if (generalExpanded) {
                         if (filteredGeneralSessions.isEmpty()) {
                             item(key = "empty:general") {
-                                Text(
-                                    text = "No chats yet",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 32.dp, top = 4.dp, bottom = 6.dp)
-                                )
+                                EmptyWorkspaceHint()
                             }
                         } else {
                             items(filteredGeneralSessions, key = { it.id }) { session ->
                                 SessionItem(
                                     session = session,
+                                    nowMillis = nowMillis,
                                     selected = !onConnectorsScreen && session.id == activeId,
                                     onClick = { onOpen(session.id) },
-                                    onLongPressDelete = { pendingDeleteSession = session },
+                                    onDelete = { pendingDeleteSession = session },
                                     modifier = Modifier.animateItem(
                                         fadeInSpec = tween(180),
                                         placementSpec = OrchMotion.GentleOffset,
@@ -418,12 +423,20 @@ fun SessionsDrawer(
                     val projectKey = "project:${project.id}"
                     val projectExpanded = isSearching || projectKey !in collapsedKeys
                     val isProjectSelected = !onConnectorsScreen && project.id == activeProjectId
+                    val repoSubtitle = project.repoUrl.ifBlank { project.repoDir }
+                    val meta = if (repoSubtitle.isNotBlank()) {
+                        "$repoSubtitle · ${projectSessions.size}"
+                    } else if (projectSessions.size == 1) {
+                        "1 chat"
+                    } else {
+                        "${projectSessions.size} chats"
+                    }
                     item(key = projectKey) {
-                        ProjectHeader(
-                            project = project,
+                        WorkspaceSectionHeader(
+                            title = project.name,
+                            subtitle = meta,
                             selected = isProjectSelected,
                             expanded = projectExpanded,
-                            count = projectSessions.size,
                             deleting = deletingProjectId == project.id,
                             onSelect = {
                                 collapsedKeys = collapsedKeys - projectKey
@@ -431,33 +444,29 @@ fun SessionsDrawer(
                             },
                             onToggleExpand = { toggleCollapse(projectKey) },
                             onNewChat = { onNewChatInProject(project.id) },
-                            onLongPressDelete = { pendingDeleteProject = project },
-                            modifier = Modifier.animateItem(
-                                fadeInSpec = tween(180),
-                                placementSpec = OrchMotion.GentleOffset,
-                                fadeOutSpec = tween(140)
-                            )
+                            onDelete = { pendingDeleteProject = project },
+                            modifier = Modifier
+                                .padding(top = 8.dp, bottom = 2.dp)
+                                .animateItem(
+                                    fadeInSpec = tween(180),
+                                    placementSpec = OrchMotion.GentleOffset,
+                                    fadeOutSpec = tween(140)
+                                )
                         )
                     }
                     if (projectExpanded) {
                         if (projectSessions.isEmpty()) {
                             item(key = "empty:${project.id}") {
-                                Text(
-                                    text = "No chats yet",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 32.dp, top = 4.dp, bottom = 6.dp)
-                                )
+                                EmptyWorkspaceHint()
                             }
                         } else {
                             items(projectSessions, key = { it.id }) { session ->
                                 SessionItem(
                                     session = session,
+                                    nowMillis = nowMillis,
                                     selected = !onConnectorsScreen && session.id == activeId,
                                     onClick = { onOpen(session.id) },
-                                    onLongPressDelete = { pendingDeleteSession = session },
+                                    onDelete = { pendingDeleteSession = session },
                                     modifier = Modifier.animateItem(
                                         fadeInSpec = tween(180),
                                         placementSpec = OrchMotion.GentleOffset,
@@ -487,7 +496,7 @@ fun SessionsDrawer(
                             CircularProgressIndicator(
                                 modifier = Modifier.size(18.dp),
                                 strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.primary
                             )
                         } else {
                             TextButton(onClick = onLoadMoreSessions) {
@@ -501,31 +510,9 @@ fun SessionsDrawer(
                     }
                 }
             }
-
-            if (sessions.isNotEmpty() || projects.isNotEmpty()) {
-                item(key = "long-press-hint") {
-                    Text(
-                        text = "Hold a chat or project to delete",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.58f),
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .animateItem(
-                                fadeInSpec = tween(180),
-                                placementSpec = OrchMotion.GentleOffset,
-                                fadeOutSpec = tween(140)
-                            )
-                            .padding(top = 12.dp, bottom = 6.dp)
-                    )
-                }
-            }
         }
 
-        HorizontalDivider(
-            thickness = 0.75.dp,
-            color = OrchGlassHighlight.copy(alpha = 0.08f)
-        )
+        OrchDivider()
 
         Box(
             modifier = Modifier
@@ -535,9 +522,9 @@ fun SessionsDrawer(
         ) {
             Surface(
                 onClick = onAccount,
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.80f),
-                border = OrchGlass.cardBorder(),
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.84f),
+                border = OrchGlass.CardBorder,
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 54.dp)
@@ -579,7 +566,8 @@ fun SessionsDrawer(
                         glyph = Codicons.ChevronRight,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        size = 15.dp
+                        size = 15.dp,
+                        autoMirror = true
                     )
                 }
             }
@@ -591,6 +579,7 @@ fun SessionsDrawer(
             title = "Delete chat?",
             onDismiss = { pendingDeleteSession = null },
             confirmLabel = "Delete",
+            confirmColor = MaterialTheme.colorScheme.error,
             onConfirm = {
                 onDelete(session.id)
                 pendingDeleteSession = null
@@ -609,6 +598,7 @@ fun SessionsDrawer(
             title = "Remove project?",
             onDismiss = { pendingDeleteProject = null },
             confirmLabel = "Remove",
+            confirmColor = MaterialTheme.colorScheme.error,
             onConfirm = {
                 onDeleteProject(project.id)
                 pendingDeleteProject = null
@@ -624,150 +614,80 @@ fun SessionsDrawer(
 }
 
 @Composable
-private fun GeneralHeader(
-    selected: Boolean,
-    expanded: Boolean,
-    count: Int,
-    onSelect: () -> Unit,
-    onToggleExpand: () -> Unit,
-    onNewChat: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (expanded) 90f else 0f,
-        animationSpec = OrchMotion.SnappyFloat,
-        label = "generalChevron"
-    )
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier
+private fun EmptyWorkspaceHint() {
+    Text(
+        text = "No chats yet",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+        modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 4.dp, bottom = 2.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) OrchGlassHighlight.copy(alpha = 0.08f) else Color.Transparent)
-            .then(
-                if (selected) {
-                    Modifier.border(OrchGlass.cardBorder(highlighted = true), RoundedCornerShape(12.dp))
-                } else {
-                    Modifier
-                }
-            )
-            .clickable(onClick = { if (selected) onToggleExpand() else onSelect() })
-            .padding(start = 6.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(28.dp)
-                .clip(CircleShape)
-                .clickable(onClick = onToggleExpand)
-        ) {
-            Codicon(
-                glyph = Codicons.ChevronRight,
-                contentDescription = if (expanded) "Collapse General" else "Expand General",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                size = 14.dp,
-                modifier = Modifier.rotate(chevronRotation)
-            )
-        }
-        Spacer(Modifier.size(4.dp))
-        Codicon(
-            glyph = Codicons.Folder,
-            contentDescription = null,
-            tint = if (selected) OrchGlassHighlight else MaterialTheme.colorScheme.onSurfaceVariant,
-            size = 15.dp
-        )
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(horizontal = 8.dp)
-        ) {
-            Text(
-                text = "General",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = "Scratch workspace · $count",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        IconButton(onClick = onNewChat) {
-            Codicon(
-                glyph = Codicons.Add,
-                contentDescription = "New general chat",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                size = 17.dp
-            )
-        }
-    }
+            .padding(start = 42.dp, top = 4.dp, bottom = 6.dp)
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ProjectHeader(
-    project: CloudProjectDto,
+private fun WorkspaceSectionHeader(
+    title: String,
+    subtitle: String,
     selected: Boolean,
     expanded: Boolean,
-    count: Int,
     deleting: Boolean,
     onSelect: () -> Unit,
     onToggleExpand: () -> Unit,
     onNewChat: () -> Unit,
-    onLongPressDelete: () -> Unit,
+    onDelete: (() -> Unit)?,
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalHapticFeedback.current
+    val shape = MaterialTheme.shapes.medium
     val chevronRotation by animateFloatAsState(
         targetValue = if (expanded) 90f else 0f,
         animationSpec = OrchMotion.SnappyFloat,
-        label = "projectChevron"
+        label = "sectionChevron"
     )
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
-            .padding(top = 8.dp, bottom = 2.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .heightIn(min = OrchDimens.TouchTarget)
+            .clip(shape)
             .background(if (selected) OrchGlassHighlight.copy(alpha = 0.08f) else Color.Transparent)
             .then(
                 if (selected) {
-                    Modifier.border(OrchGlass.cardBorder(highlighted = true), RoundedCornerShape(12.dp))
+                    Modifier.border(OrchGlass.CardBorderHighlighted, shape)
                 } else {
                     Modifier
                 }
             )
             .combinedClickable(
                 enabled = !deleting,
-                onClick = { if (selected) onToggleExpand() else onSelect() },
-                onLongClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onLongPressDelete()
+                role = Role.Button,
+                onClick = onSelect,
+                onLongClickLabel = if (onDelete != null) "Remove $title" else null,
+                onLongClick = if (onDelete != null) {
+                    {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onDelete()
+                    }
+                } else {
+                    null
                 }
             )
-            .padding(start = 6.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
     ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(28.dp)
-                .clip(CircleShape)
-                .clickable(enabled = !deleting, onClick = onToggleExpand)
+        IconButton(
+            onClick = onToggleExpand,
+            enabled = !deleting
         ) {
             Codicon(
                 glyph = Codicons.ChevronRight,
-                contentDescription = if (expanded) "Collapse ${project.name}" else "Expand ${project.name}",
+                contentDescription = if (expanded) "Collapse $title" else "Expand $title",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 size = 14.dp,
+                autoMirror = true,
                 modifier = Modifier.rotate(chevronRotation)
             )
         }
-        Spacer(Modifier.size(4.dp))
         Codicon(
             glyph = Codicons.Folder,
             contentDescription = null,
@@ -777,19 +697,17 @@ private fun ProjectHeader(
         Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = 8.dp)
+                .padding(horizontal = 8.dp, vertical = 4.dp)
         ) {
             Text(
-                text = project.name,
+                text = title,
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            val subtitle = project.repoUrl.ifBlank { project.repoDir }
-            val meta = if (subtitle.isNotBlank()) "$subtitle · $count" else "$count chats"
             Text(
-                text = meta,
+                text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -808,10 +726,20 @@ private fun ProjectHeader(
                 )
             }
         } else {
+            if (selected && onDelete != null) {
+                IconButton(onClick = onDelete) {
+                    Codicon(
+                        glyph = Codicons.Trash,
+                        contentDescription = "Remove $title",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        size = 16.dp
+                    )
+                }
+            }
             IconButton(onClick = onNewChat) {
                 Codicon(
                     glyph = Codicons.Add,
-                    contentDescription = "New chat in ${project.name}",
+                    contentDescription = "New chat in $title",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     size = 17.dp
                 )
@@ -824,46 +752,53 @@ private fun ProjectHeader(
 @Composable
 private fun SessionItem(
     session: SessionSummary,
+    nowMillis: Long,
     selected: Boolean,
     onClick: () -> Unit,
-    onLongPressDelete: () -> Unit,
+    onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalHapticFeedback.current
-    val shape = RoundedCornerShape(12.dp)
+    val shape = MaterialTheme.shapes.medium
+    val relativeTime = remember(session.updatedAt, nowMillis) {
+        if (session.updatedAt > 0L) {
+            DateUtils.getRelativeTimeSpanString(
+                session.updatedAt,
+                nowMillis,
+                DateUtils.MINUTE_IN_MILLIS
+            ).toString()
+        } else {
+            null
+        }
+    }
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = modifier
             .fillMaxWidth()
             .padding(start = 18.dp, end = 2.dp)
-            .heightIn(min = 46.dp)
+            .heightIn(min = OrchDimens.TouchTarget)
             .clip(shape)
             .background(
-                if (selected) {
-                    OrchGlassHighlight.copy(alpha = 0.11f)
-                } else {
-                    Color.Transparent
-                }
+                if (selected) OrchGlassHighlight.copy(alpha = 0.11f) else Color.Transparent
             )
             .then(
                 if (selected) {
-                    Modifier.border(
-                        border = OrchGlass.specularBorder(topAlpha = 0.22f, bottomAlpha = 0.06f),
-                        shape = shape
-                    )
+                    Modifier.border(border = OrchGlass.CardBorderHighlighted, shape = shape)
                 } else {
                     Modifier
                 }
             )
             .combinedClickable(
+                role = Role.Button,
                 onClick = onClick,
+                onLongClickLabel = "Delete chat",
                 onLongClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onLongPressDelete()
+                    onDelete()
                 }
             )
-            .padding(horizontal = 12.dp, vertical = 7.dp)
+            .padding(start = 12.dp, end = if (selected) 2.dp else 12.dp, top = 4.dp, bottom = 4.dp)
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -879,13 +814,9 @@ private fun SessionItem(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            if (session.updatedAt > 0) {
+            if (relativeTime != null) {
                 Text(
-                    text = DateUtils.getRelativeTimeSpanString(
-                        session.updatedAt,
-                        System.currentTimeMillis(),
-                        DateUtils.MINUTE_IN_MILLIS
-                    ).toString(),
+                    text = relativeTime,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -893,9 +824,19 @@ private fun SessionItem(
         }
         if (session.running) {
             OrchPulsingDot(
-                color = OrchRunningPulse,
+                color = OrchAccent,
                 size = 8.dp
             )
+        }
+        if (selected) {
+            IconButton(onClick = onDelete) {
+                Codicon(
+                    glyph = Codicons.Trash,
+                    contentDescription = "Delete chat",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    size = 16.dp
+                )
+            }
         }
     }
 }

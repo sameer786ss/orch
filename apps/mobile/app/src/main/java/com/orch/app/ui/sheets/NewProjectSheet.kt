@@ -57,7 +57,7 @@ fun NewProjectSheet(
         )
 
         Column(
-            verticalArrangement = Arrangement.spacedBy(OrchDimens.ItemGap),
+            verticalArrangement = Arrangement.spacedBy(OrchDimens.SectionGap),
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
@@ -69,12 +69,13 @@ fun NewProjectSheet(
             }
 
             OrchTextField(
+                label = "Project name",
                 value = projectName,
                 onValueChange = {
                     projectName = it
                     onClearError()
                 },
-                placeholder = "Project name (e.g. my-app)",
+                placeholder = "e.g. my-app",
                 keyboardOptions = KeyboardOptions(
                     capitalization = KeyboardCapitalization.None,
                     imeAction = ImeAction.Next
@@ -82,9 +83,13 @@ fun NewProjectSheet(
             )
 
             OrchTextField(
+                label = "Workspace folder path (optional)",
                 value = folderPath,
-                onValueChange = { folderPath = it },
-                placeholder = "Workspace folder path (optional)",
+                onValueChange = {
+                    folderPath = it
+                    onClearError()
+                },
+                placeholder = "e.g. apps/my-app",
                 keyboardOptions = KeyboardOptions(
                     capitalization = KeyboardCapitalization.None,
                     imeAction = ImeAction.Next
@@ -92,9 +97,13 @@ fun NewProjectSheet(
             )
 
             OrchTextField(
+                label = "Git repository URL (optional)",
                 value = repoUrl,
-                onValueChange = { repoUrl = it },
-                placeholder = "Git repository URL to clone or link (optional)",
+                onValueChange = {
+                    repoUrl = it
+                    onClearError()
+                },
+                placeholder = "https://github.com/org/repo",
                 keyboardOptions = KeyboardOptions(
                     capitalization = KeyboardCapitalization.None,
                     imeAction = ImeAction.Done

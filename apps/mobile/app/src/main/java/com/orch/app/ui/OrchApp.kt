@@ -2,8 +2,8 @@ package com.orch.app.ui
 
 import android.app.Application
 import android.net.Uri
-import android.widget.Toast
 import androidx.activity.BackEventCompat
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -15,14 +15,17 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.MaterialTheme
@@ -37,16 +40,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -55,6 +62,7 @@ import com.orch.app.data.AuthManager
 import com.orch.app.ui.chat.ChatScreen
 import com.orch.app.ui.components.ArtifactModalBottomSheet
 import com.orch.app.ui.components.ArtifactPanelContent
+import com.orch.app.ui.components.OrchSnackbarHost
 import com.orch.app.ui.components.openOAuthBrowser
 import com.orch.app.ui.connectors.ConnectorsScreen
 import com.orch.app.ui.sheets.AccountSheet
@@ -69,7 +77,7 @@ import com.orch.app.ui.sheets.TerminalSheet
 import com.orch.app.ui.theme.LocalOrchAdaptiveInfo
 import com.orch.app.ui.theme.OrchBackground
 import com.orch.app.ui.theme.OrchDimens
-import com.orch.app.ui.theme.OrchGlassHighlight
+import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchMotion
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
@@ -92,6 +100,7 @@ fun OrchApp(
     deepLinks: Flow<Uri>
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
     val application = context.applicationContext as Application
     val vm: OrchViewModel = viewModel(
         viewModelStoreOwner = userScope,
@@ -106,6 +115,8 @@ fun OrchApp(
     val snackbar = remember { SnackbarHostState() }
     var sheet by rememberSaveable { mutableStateOf(Sheet.None) }
     var screen by rememberSaveable { mutableStateOf(AppScreen.Chat) }
+    var composerClearanceDp by remember { mutableStateOf(120.dp) }
+    var snackbarHeightPx by remember { mutableIntStateOf(0) }
 
     val workspace by vm.workspace.collectAsStateWithLifecycle()
     val chat by vm.chat.collectAsStateWithLifecycle()
@@ -114,21 +125,18 @@ fun OrchApp(
     val connectors by vm.connectors.collectAsStateWithLifecycle()
     val artifactUi by vm.artifactUi.collectAsStateWithLifecycle()
 
-    val launchOAuth: (String) -> Unit = remember(context) {
+    val launchOAuth: (String) -> Unit = remember(context, vm) {
         { url ->
             runCatching {
                 openOAuthBrowser(context, url)
             }.onFailure {
                 Sentry.captureException(it)
-                Toast.makeText(context, "Unable to open browser.", Toast.LENGTH_SHORT).show()
+                vm.emitNotice("Unable to open browser.")
             }
         }
     }
 
     LaunchedEffect(vm) { vm.notices.collectLatest { snackbar.showSnackbar(it) } }
-    LaunchedEffect(vm) {
-        vm.saveResults.collect { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
-    }
     LaunchedEffect(deepLinks, vm) {
         deepLinks.collect { uri -> vm.onOAuthRedirect(uri) }
     }
@@ -204,12 +212,26 @@ fun OrchApp(
             sheet == Sheet.Terminal
         )
 
+    BackHandler(enabled = hasDockedInspector) {
+        if (artifactUi.state !is ArtifactState.Hidden) {
+            vm.workspaceController.closeArtifact()
+        } else {
+            sheet = Sheet.None
+        }
+    }
+
     val connectorIcons = remember(connectors.items) {
         connectors.items.mapNotNull { item ->
             item.definition.iconUrl?.trim()?.takeIf { it.isNotEmpty() }?.let {
                 item.definition.id.lowercase() to it
             }
         }.toMap()
+    }
+
+    val snackbarLift = if (snackbar.currentSnackbarData != null && snackbarHeightPx > 0) {
+        with(density) { snackbarHeightPx.toDp() } + 8.dp
+    } else {
+        0.dp
     }
 
     val mainBody: @Composable () -> Unit = {
@@ -226,15 +248,27 @@ fun OrchApp(
                     models = modelUi.models,
                     selectedModelId = modelUi.selectedModelId,
                     connectorIcons = connectorIcons,
-                    snackbar = snackbar,
+                    snackbarLift = snackbarLift,
                     showMenuButton = !isExpanded,
                     onMenu = { scope.launch { drawerState.open() } },
                     onPickProject = { sheet = Sheet.Projects },
                     onOpenExplorer = {
-                        sheet = if (isExpanded && sheet == Sheet.Files) Sheet.None else Sheet.Files
+                        if (isExpanded) {
+                            val wasFiles = artifactUi.state is ArtifactState.Hidden && sheet == Sheet.Files
+                            vm.workspaceController.closeArtifact()
+                            sheet = if (wasFiles) Sheet.None else Sheet.Files
+                        } else {
+                            sheet = Sheet.Files
+                        }
                     },
                     onOpenTerminal = {
-                        sheet = if (isExpanded && sheet == Sheet.Terminal) Sheet.None else Sheet.Terminal
+                        if (isExpanded) {
+                            val wasTerminal = artifactUi.state is ArtifactState.Hidden && sheet == Sheet.Terminal
+                            vm.workspaceController.closeArtifact()
+                            sheet = if (wasTerminal) Sheet.None else Sheet.Terminal
+                        } else {
+                            sheet = Sheet.Terminal
+                        }
                     },
                     onSend = vm.chatController::send,
                     onStop = vm.chatController::stop,
@@ -251,7 +285,9 @@ fun OrchApp(
                     onPushDictationPcm = vm.chatController::pushDictationPcm,
                     onStopDictation = vm.chatController::stopDictation,
                     onCancelDictation = vm.chatController::cancelDictation,
-                    onSearchFiles = vm.workspaceController::searchWorkspaceFiles
+                    onSearchFiles = vm.workspaceController::searchWorkspaceFiles,
+                    onNotify = vm::emitNotice,
+                    onComposerClearanceChanged = { composerClearanceDp = it }
                 )
 
                 ConnectorsOverlay(
@@ -265,7 +301,10 @@ fun OrchApp(
             }
 
             if (hasDockedInspector) {
-                VerticalDivider(color = MaterialTheme.colorScheme.outline)
+                VerticalDivider(
+                    thickness = OrchDimens.DividerThickness,
+                    color = OrchGlass.DividerColor
+                )
                 Box(
                     modifier = Modifier
                         .width(OrchDimens.SupportingPaneWidth)
@@ -316,56 +355,81 @@ fun OrchApp(
         }
     }
 
-    if (isExpanded) {
-        PermanentNavigationDrawer(
-            drawerContent = {
-                PermanentDrawerSheet(
-                    drawerContainerColor = OrchBackground,
-                    windowInsets = WindowInsets(0),
-                    modifier = Modifier.width(OrchDimens.PermanentDrawerWidth)
-                ) {
-                    Row(modifier = Modifier.fillMaxSize()) {
-                        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                            drawerContent()
-                        }
-                        VerticalDivider(color = OrchGlassHighlight.copy(alpha = 0.09f))
-                    }
-                }
-            }
-        ) {
-            mainBody()
-        }
-    } else {
-        val drawerShape = RoundedCornerShape(
-            topEnd = OrchDimens.DrawerCornerRadius,
-            bottomEnd = OrchDimens.DrawerCornerRadius
-        )
-        ModalNavigationDrawer(
-            drawerState = drawerState,
-            gesturesEnabled = screen == AppScreen.Chat,
-            scrimColor = OrchBackground.copy(alpha = 0.45f),
-            drawerContent = {
-                ModalDrawerSheet(
-                    drawerContainerColor = Color.Transparent,
-                    drawerShape = drawerShape,
-                    windowInsets = WindowInsets(0),
-                    modifier = Modifier.width(OrchDimens.ModalDrawerMaxWidth)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(drawerShape)
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (isExpanded) {
+            PermanentNavigationDrawer(
+                drawerContent = {
+                    PermanentDrawerSheet(
+                        drawerContainerColor = OrchBackground,
+                        windowInsets = WindowInsets(0),
+                        modifier = Modifier.width(OrchDimens.PermanentDrawerWidth)
                     ) {
-                        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                            drawerContent()
+                        Row(modifier = Modifier.fillMaxSize()) {
+                            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                                drawerContent()
+                            }
+                            VerticalDivider(
+                                thickness = OrchDimens.DividerThickness,
+                                color = OrchGlass.DividerColor
+                            )
                         }
-                        VerticalDivider(color = OrchGlassHighlight.copy(alpha = 0.16f))
                     }
                 }
+            ) {
+                mainBody()
             }
-        ) {
-            mainBody()
+        } else {
+            val drawerShape = RoundedCornerShape(
+                topEnd = OrchDimens.DrawerCornerRadius,
+                bottomEnd = OrchDimens.DrawerCornerRadius
+            )
+            ModalNavigationDrawer(
+                drawerState = drawerState,
+                gesturesEnabled = screen == AppScreen.Chat,
+                scrimColor = OrchBackground.copy(alpha = 0.45f),
+                drawerContent = {
+                    ModalDrawerSheet(
+                        drawerContainerColor = Color.Transparent,
+                        drawerShape = drawerShape,
+                        windowInsets = WindowInsets(0),
+                        modifier = Modifier.width(OrchDimens.ModalDrawerMaxWidth)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(drawerShape)
+                                .border(OrchGlass.CardBorderHighlighted, drawerShape)
+                        ) {
+                            drawerContent()
+                        }
+                    }
+                }
+            ) {
+                mainBody()
+            }
         }
+
+        val snackbarModifier = if (screen == AppScreen.Chat) {
+            Modifier
+                .align(Alignment.BottomCenter)
+                .widthIn(max = OrchDimens.ContentMaxWidth)
+                .padding(
+                    start = 14.dp,
+                    end = 14.dp,
+                    bottom = composerClearanceDp + 8.dp
+                )
+        } else {
+            Modifier
+                .align(Alignment.BottomCenter)
+                .widthIn(max = OrchDimens.ContentMaxWidth)
+                .navigationBarsPadding()
+                .padding(horizontal = 14.dp, vertical = 12.dp)
+        }
+
+        OrchSnackbarHost(
+            hostState = snackbar,
+            modifier = snackbarModifier.onSizeChanged { snackbarHeightPx = it.height }
+        )
     }
 
     when (sheet) {
@@ -373,6 +437,7 @@ fun OrchApp(
         Sheet.Projects -> ProjectPickerSheet(
             projects = workspace.projects,
             activeProjectId = chat.project?.id,
+            startsNewChat = chat.projectLocked,
             onSelectProject = { projectId ->
                 if (projectId != chat.project?.id) {
                     vm.workspaceController.selectProject(projectId)
@@ -513,11 +578,12 @@ private fun AccountSheetHost(
     onSignOut: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val budget by vm.budget.collectAsStateWithLifecycle()
+    val budgetUi by vm.budget.collectAsStateWithLifecycle()
     AccountSheet(
         name = userName,
         email = userEmail,
-        budget = budget,
+        budgetUi = budgetUi,
+        onRetryBudget = vm::refreshBudget,
         onSignOut = onSignOut,
         onDismiss = onDismiss
     )

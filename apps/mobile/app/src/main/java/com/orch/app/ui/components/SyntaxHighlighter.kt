@@ -1,27 +1,25 @@
 package com.orch.app.ui.components
 
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import com.orch.app.ui.theme.OrchSyntaxComment
+import com.orch.app.ui.theme.OrchSyntaxConstant
+import com.orch.app.ui.theme.OrchSyntaxFunction
+import com.orch.app.ui.theme.OrchSyntaxKeyword
+import com.orch.app.ui.theme.OrchSyntaxPunctuation
+import com.orch.app.ui.theme.OrchSyntaxString
+import com.orch.app.ui.theme.OrchSyntaxTag
+import com.orch.app.ui.theme.OrchSyntaxType
 
-private val ColorComment = Color(0xFF8B949E)
-private val ColorKeyword = Color(0xFFFF7B72)
-private val ColorString = Color(0xFFA5D6FF)
-private val ColorFunction = Color(0xFFD2A8FF)
-private val ColorConstant = Color(0xFF79C0FF)
-private val ColorType = Color(0xFFFFA657)
-private val ColorTag = Color(0xFF7EE787)
-private val ColorPunctuation = Color(0xFFC9D1D9)
-
-private val StyleComment = SpanStyle(color = ColorComment)
-private val StyleKeyword = SpanStyle(color = ColorKeyword)
-private val StyleString = SpanStyle(color = ColorString)
-private val StyleFunction = SpanStyle(color = ColorFunction)
-private val StyleConstant = SpanStyle(color = ColorConstant)
-private val StyleType = SpanStyle(color = ColorType)
-private val StyleTag = SpanStyle(color = ColorTag)
-private val StylePunctuation = SpanStyle(color = ColorPunctuation)
+private val StyleComment = SpanStyle(color = OrchSyntaxComment)
+private val StyleKeyword = SpanStyle(color = OrchSyntaxKeyword)
+private val StyleString = SpanStyle(color = OrchSyntaxString)
+private val StyleFunction = SpanStyle(color = OrchSyntaxFunction)
+private val StyleConstant = SpanStyle(color = OrchSyntaxConstant)
+private val StyleType = SpanStyle(color = OrchSyntaxType)
+private val StyleTag = SpanStyle(color = OrchSyntaxTag)
+private val StylePunctuation = SpanStyle(color = OrchSyntaxPunctuation)
 
 private val Keywords = setOf(
     "abstract", "actual", "annotation", "as", "async", "await", "break", "by", "case", "catch",
