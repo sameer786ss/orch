@@ -25,8 +25,8 @@ android {
     applicationId = "com.orch.app"
     minSdk = 31
     targetSdk = 36
-    versionCode = providers.environmentVariable("VERSION_CODE").orNull?.toIntOrNull() ?: 1_000_000
-    versionName = providers.environmentVariable("VERSION_NAME").orNull ?: "1.0.1"
+    versionCode = providers.environmentVariable("VERSION_CODE").orNull?.toIntOrNull() ?: 1_000_002
+    versionName = providers.environmentVariable("VERSION_NAME").orNull ?: "1.0.2"
 
     val gcpFunctionsUrl = providers.environmentVariable("GCP_FUNCTIONS_URL").orNull?.trim()?.takeIf { it.isNotEmpty() }
       ?: error("GCP_FUNCTIONS_URL is not set")
