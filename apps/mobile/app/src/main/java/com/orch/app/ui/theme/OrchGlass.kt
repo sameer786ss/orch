@@ -29,12 +29,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -180,6 +184,53 @@ fun Modifier.obsidianFrostedDrawer(
             style = DrawerBlurStyle
         )
         .background(DrawerTintBrush)
+}
+
+fun Modifier.drawerEndBorder(
+    cornerRadius: Dp = OrchDimens.DrawerCornerRadius,
+    border: BorderStroke = OrchGlass.CardBorderHighlighted
+): Modifier = this.drawWithCache {
+    val strokeWidth = border.width.toPx()
+    val inset = strokeWidth / 2f
+    val r = cornerRadius.toPx().coerceAtMost(minOf(size.width, size.height / 2f))
+    val path = Path().apply {
+        if (layoutDirection == LayoutDirection.Ltr) {
+            val left = size.width - 2f * r + inset
+            val right = size.width - inset
+            arcTo(
+                rect = Rect(left, inset, right, 2f * r - inset),
+                startAngleDegrees = -90f,
+                sweepAngleDegrees = 90f,
+                forceMoveTo = true
+            )
+            arcTo(
+                rect = Rect(left, size.height - 2f * r + inset, right, size.height - inset),
+                startAngleDegrees = 0f,
+                sweepAngleDegrees = 90f,
+                forceMoveTo = false
+            )
+        } else {
+            val left = inset
+            val right = 2f * r - inset
+            arcTo(
+                rect = Rect(left, inset, right, 2f * r - inset),
+                startAngleDegrees = -90f,
+                sweepAngleDegrees = -90f,
+                forceMoveTo = true
+            )
+            arcTo(
+                rect = Rect(left, size.height - 2f * r + inset, right, size.height - inset),
+                startAngleDegrees = 180f,
+                sweepAngleDegrees = -90f,
+                forceMoveTo = false
+            )
+        }
+    }
+    val stroke = Stroke(width = strokeWidth)
+    onDrawWithContent {
+        drawContent()
+        drawPath(path = path, brush = border.brush, style = stroke)
+    }
 }
 
 fun Modifier.obsidianAmbientBackdrop(intensity: Float = 1f): Modifier = this.drawWithCache {

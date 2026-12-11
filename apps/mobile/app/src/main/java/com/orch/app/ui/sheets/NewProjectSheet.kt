@@ -61,8 +61,7 @@ fun NewProjectSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = OrchDimens.ScreenPadding)
-                .padding(top = OrchDimens.ItemGap, bottom = OrchDimens.ScreenPadding)
+                .padding(OrchDimens.ScreenPadding)
         ) {
             projectError?.let { err ->
                 OrchBanner(text = err, isError = true)

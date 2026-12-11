@@ -13,7 +13,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.orch.app.ui.components.OrchAlertDialog
 import com.orch.app.ui.components.formatByteSize
-import com.orch.app.ui.theme.OrchObsidianDeep
 
 @Composable
 fun UpdateDialog(
@@ -99,14 +98,14 @@ fun UpdateDialog(
                     LinearProgressIndicator(
                         modifier = Modifier.fillMaxWidth(),
                         color = MaterialTheme.colorScheme.primary,
-                        trackColor = OrchObsidianDeep
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerLowest
                     )
                 } else {
                     LinearProgressIndicator(
                         progress = { progress },
                         modifier = Modifier.fillMaxWidth(),
                         color = MaterialTheme.colorScheme.primary,
-                        trackColor = OrchObsidianDeep
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerLowest
                     )
                 }
             }

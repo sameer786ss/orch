@@ -68,7 +68,6 @@ import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchGlassHighlight
 import com.orch.app.ui.theme.OrchMonoLabel
-import com.orch.app.ui.theme.OrchObsidianDeep
 import com.orch.app.ui.theme.OrchShimmerBlock
 import com.orch.app.ui.theme.OrchWarning
 import kotlinx.coroutines.delay
@@ -136,8 +135,7 @@ fun FilesPanelContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .then(if (docked) Modifier.weight(1f) else Modifier)
-                .padding(horizontal = OrchDimens.ScreenPadding)
-                .padding(top = OrchDimens.ItemGap, bottom = OrchDimens.ScreenPadding)
+                .padding(OrchDimens.ScreenPadding)
         ) {
             OrchSearchBar(
                 query = query,
@@ -306,18 +304,14 @@ fun ProjectPickerSheet(
     OrchBottomSheet(onDismiss = onDismiss) {
         OrchSheetHeader(
             title = "Workspace",
-            subtitle = if (startsNewChat) {
-                "Switching workspaces starts a new chat"
-            } else {
-                "Switch project or start a new one"
-            },
+            subtitle = "Switch project or start a new one",
             onClose = onDismiss
         )
         Column(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = OrchDimens.ScreenPadding, vertical = 12.dp)
+                .padding(OrchDimens.ScreenPadding)
         ) {
             if (startsNewChat) {
                 OrchBanner(text = "Choosing another workspace starts a new chat.")
@@ -383,7 +377,7 @@ fun ModelSheet(
         Column(
             modifier = Modifier
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = OrchDimens.ScreenPadding, vertical = 12.dp)
+                .padding(OrchDimens.ScreenPadding)
         ) {
             if (models.isEmpty()) {
                 Box(
@@ -485,7 +479,7 @@ fun AccountSheet(
                 .padding(OrchDimens.ScreenPadding)
         ) {
             OrchCard(
-                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.76f),
                 border = OrchGlass.CardBorderHighlighted
             ) {
                 Row(
@@ -521,7 +515,7 @@ fun AccountSheet(
                 budget != null -> {
                     val ratio = if (budget.limitUsd > 0) (budget.costUsd / budget.limitUsd).toFloat().coerceIn(0f, 1f) else 0f
                     OrchCard(
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.76f),
                         border = OrchGlass.CardBorder
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -544,7 +538,7 @@ fun AccountSheet(
                             LinearProgressIndicator(
                                 progress = { ratio },
                                 color = if (ratio > 0.9f) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                                trackColor = OrchObsidianDeep,
+                                trackColor = MaterialTheme.colorScheme.surfaceContainerLowest,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(6.dp)
@@ -562,7 +556,7 @@ fun AccountSheet(
                 }
                 budgetUi.loading -> {
                     OrchCard(
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.76f),
                         border = OrchGlass.CardBorder
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -587,7 +581,7 @@ fun AccountSheet(
                 }
                 budgetUi.error != null -> {
                     OrchCard(
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.76f),
                         border = OrchGlass.CardBorder
                     ) {
                         Row(

@@ -7,6 +7,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,7 +25,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -214,7 +214,7 @@ fun SessionsDrawer(
                     color = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier
-                        .heightIn(min = 40.dp)
+                        .heightIn(min = OrchDimens.CompactButtonHeight)
                         .minimumInteractiveComponentSize()
                         .testTag("drawer_new_chat_button")
                 ) {
@@ -620,8 +620,25 @@ private fun EmptyWorkspaceHint() {
         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 42.dp, top = 4.dp, bottom = 6.dp)
+            .padding(start = 30.dp, top = 4.dp, bottom = 6.dp)
     )
+}
+
+@Composable
+private fun DrawerRowAction(
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    content: @Composable () -> Unit
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(36.dp)
+            .clip(CircleShape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+    ) {
+        content()
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -647,6 +664,7 @@ private fun WorkspaceSectionHeader(
     )
     Row(
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = OrchDimens.TouchTarget)
@@ -673,8 +691,9 @@ private fun WorkspaceSectionHeader(
                     null
                 }
             )
+            .padding(horizontal = 4.dp)
     ) {
-        IconButton(
+        DrawerRowAction(
             onClick = onToggleExpand,
             enabled = !deleting
         ) {
@@ -716,7 +735,7 @@ private fun WorkspaceSectionHeader(
         if (deleting) {
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier.size(OrchDimens.TouchTarget)
+                modifier = Modifier.size(36.dp)
             ) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(16.dp),
@@ -726,7 +745,7 @@ private fun WorkspaceSectionHeader(
             }
         } else {
             if (selected && onDelete != null) {
-                IconButton(onClick = onDelete) {
+                DrawerRowAction(onClick = onDelete) {
                     Codicon(
                         glyph = Codicons.Trash,
                         contentDescription = "Remove $title",
@@ -735,7 +754,7 @@ private fun WorkspaceSectionHeader(
                     )
                 }
             }
-            IconButton(onClick = onNewChat) {
+            DrawerRowAction(onClick = onNewChat) {
                 Codicon(
                     glyph = Codicons.Add,
                     contentDescription = "New chat in $title",
@@ -776,7 +795,7 @@ private fun SessionItem(
         modifier = modifier
             .fillMaxWidth()
             .padding(start = 18.dp, end = 2.dp)
-            .heightIn(min = OrchDimens.TouchTarget)
+            .heightIn(min = 52.dp)
             .clip(shape)
             .background(
                 if (selected) OrchGlassHighlight.copy(alpha = 0.11f) else Color.Transparent
@@ -797,7 +816,7 @@ private fun SessionItem(
                     onDelete()
                 }
             )
-            .padding(start = 12.dp, end = if (selected) 2.dp else 12.dp, top = 4.dp, bottom = 4.dp)
+            .padding(start = 12.dp, end = if (selected) 4.dp else 12.dp, top = 6.dp, bottom = 6.dp)
     ) {
         Column(modifier = Modifier.weight(1f)) {
             val titleStyle = MaterialTheme.typography.titleSmall.copy(
@@ -831,7 +850,7 @@ private fun SessionItem(
             }
         }
         if (selected) {
-            IconButton(onClick = onDelete) {
+            DrawerRowAction(onClick = onDelete) {
                 Codicon(
                     glyph = Codicons.Trash,
                     contentDescription = "Delete chat",

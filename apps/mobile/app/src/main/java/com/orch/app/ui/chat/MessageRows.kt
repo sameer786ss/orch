@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -119,7 +120,7 @@ private fun UserBubble(
     onOpenFile: (String) -> Unit
 ) {
     Column(
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
         horizontalAlignment = Alignment.End,
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -129,7 +130,7 @@ private fun UserBubble(
                 verticalArrangement = Arrangement.spacedBy(OrchDimens.ItemGap),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = if (row.text.isNotBlank()) 2.dp else 0.dp)
+                    .padding(bottom = if (row.text.isNotBlank()) 4.dp else 0.dp)
             ) {
                 row.attachments.forEachIndexed { index, attachment ->
                     AttachmentChip(attachment, row.previewUris.getOrNull(index), loadBlob, onOpenFile)
@@ -176,10 +177,11 @@ private fun UserBubble(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier
-                            .padding(top = 8.dp)
+                            .padding(top = 4.dp)
+                            .heightIn(min = 34.dp)
                             .clip(MaterialTheme.shapes.extraSmall)
                             .clickable(role = Role.Button) { expanded = !expanded }
-                            .padding(vertical = 2.dp, horizontal = 2.dp)
+                            .padding(horizontal = 4.dp, vertical = 4.dp)
                     ) {
                         Text(
                             text = if (expanded) "Show less" else "Show more",
@@ -333,9 +335,10 @@ private fun WorkBlock(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
+                .heightIn(min = 34.dp)
                 .clip(MaterialTheme.shapes.extraSmall)
                 .clickable(role = Role.Button) { toggled = !open }
-                .padding(vertical = 3.dp, horizontal = 2.dp)
+                .padding(horizontal = 4.dp, vertical = 4.dp)
         ) {
             if (row.live) {
                 OrchShimmerText(
@@ -408,9 +411,10 @@ private fun ThinkingBlock(item: MessageItemView.Reasoning) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
+                .heightIn(min = 34.dp)
                 .clip(MaterialTheme.shapes.extraSmall)
                 .clickable(role = Role.Button) { toggled = !open }
-                .padding(vertical = 3.dp, horizontal = 2.dp)
+                .padding(horizontal = 4.dp, vertical = 4.dp)
         ) {
             if (item.active) {
                 OrchShimmerText(label)
@@ -440,7 +444,7 @@ private fun ThinkingBlock(item: MessageItemView.Reasoning) {
         ) {
             Box(
                 modifier = Modifier
-                    .padding(start = 14.dp, top = 4.dp, bottom = 4.dp)
+                    .padding(start = 12.dp, top = 4.dp, bottom = 4.dp)
                     .heightIn(max = 260.dp)
                     .verticalScroll(rememberScrollState())
             ) {
@@ -479,6 +483,7 @@ private fun ToolRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
+                .heightIn(min = 34.dp)
                 .clip(MaterialTheme.shapes.extraSmall)
                 .then(
                     if (expandable) {
@@ -487,7 +492,7 @@ private fun ToolRow(
                         Modifier
                     }
                 )
-                .padding(vertical = 3.dp, horizontal = 2.dp)
+                .padding(horizontal = 4.dp, vertical = 4.dp)
         ) {
             if (item.status == ToolStatus.RUNNING) {
                 OrchShimmerText(
@@ -693,15 +698,21 @@ private fun CopyAction(
     val hasCopy = text.isNotBlank()
     if (!hasCopy && timeText == null) return
 
+    val edgeOffset = if (hasCopy) {
+        if (alignEnd) 8.dp else (-8).dp
+    } else {
+        0.dp
+    }
+
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(
-            space = 6.dp,
+            space = 2.dp,
             alignment = if (alignEnd) Alignment.End else Alignment.Start
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(end = if (alignEnd) 2.dp else 0.dp)
+            .offset(x = edgeOffset)
     ) {
         if (alignEnd && timeText != null) {
             Text(
@@ -716,10 +727,7 @@ private fun CopyAction(
                 clipLabel = clipLabel,
                 contentDescription = contentDescription,
                 iconSize = 16.dp,
-                buttonWidth = 24.dp,
-                buttonHeight = 28.dp,
-                contentAlignment = if (alignEnd) Alignment.CenterEnd else Alignment.CenterStart,
-                shape = MaterialTheme.shapes.extraSmall,
+                buttonSize = 32.dp,
                 defaultTint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
             )
         }

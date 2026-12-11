@@ -73,7 +73,7 @@ private fun AttachmentSourceTile(
     Surface(
         onClick = onClick,
         shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.80f),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.76f),
         border = OrchGlass.CardBorder,
         modifier = modifier
     ) {

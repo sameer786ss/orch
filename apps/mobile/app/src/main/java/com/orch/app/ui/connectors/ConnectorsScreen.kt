@@ -1,6 +1,5 @@
 package com.orch.app.ui.connectors
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -58,6 +57,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import coil3.compose.AsyncImage
 import com.orch.app.ui.ConnectorItemUi
 import com.orch.app.ui.ConnectorsUi
+import com.orch.app.ui.components.OrchActionChip
 import com.orch.app.ui.components.OrchAlertDialog
 import com.orch.app.ui.components.OrchBanner
 import com.orch.app.ui.components.OrchDivider
@@ -359,6 +359,7 @@ fun ConnectorsScreen(
                 items(filteredItems, key = { it.definition.id }) { item ->
                     ConnectorCard(
                         item = item,
+                        multiColumn = adaptive.isMediumOrWider,
                         onConnect = { onConnect(item.definition.id) },
                         onRequestDisconnect = { pendingDisconnect = item },
                         modifier = Modifier.animateItem(
@@ -404,54 +405,22 @@ private fun CategoryFilterPill(
     accentDotColor: Color? = null,
     onClick: () -> Unit
 ) {
-    val bg by animateColorAsState(
-        targetValue = if (selected) {
-            OrchGlassHighlight.copy(alpha = 0.16f)
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerHigh
-        },
-        animationSpec = OrchMotion.ColorSpec,
-        label = "pillBg"
-    )
-    val contentColor by animateColorAsState(
-        targetValue = if (selected) {
-            MaterialTheme.colorScheme.onSurface
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
-        },
-        animationSpec = OrchMotion.ColorSpec,
-        label = "pillFg"
-    )
-    Surface(
+    OrchActionChip(
+        label = label,
+        selected = selected,
         onClick = onClick,
-        shape = CircleShape,
-        color = bg,
-        border = if (selected) OrchGlass.ChipSelectedBorder else OrchGlass.CardBorder,
-        modifier = Modifier
-            .heightIn(min = 40.dp)
-            .minimumInteractiveComponentSize()
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp)
-        ) {
-            if (accentDotColor != null) {
+        labelStyle = MaterialTheme.typography.labelMedium,
+        leading = accentDotColor?.let { dotColor ->
+            {
                 Box(
                     modifier = Modifier
                         .size(6.dp)
                         .clip(CircleShape)
-                        .background(accentDotColor)
+                        .background(dotColor)
                 )
             }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                ),
-                color = contentColor,
-                maxLines = 1
-            )
+        },
+        trailing = { contentColor ->
             Text(
                 text = "$count",
                 style = MaterialTheme.typography.labelSmall,
@@ -459,12 +428,13 @@ private fun CategoryFilterPill(
                 maxLines = 1
             )
         }
-    }
+    )
 }
 
 @Composable
 private fun ConnectorCard(
     item: ConnectorItemUi,
+    multiColumn: Boolean,
     onConnect: () -> Unit,
     onRequestDisconnect: () -> Unit,
     modifier: Modifier = Modifier
@@ -524,7 +494,7 @@ private fun ConnectorCard(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier
-                                        .clip(CircleShape)
+                                        .clip(MaterialTheme.shapes.extraSmall)
                                         .background(OrchGlassHighlight.copy(alpha = 0.07f))
                                         .padding(horizontal = 8.dp, vertical = 2.dp)
                                 )
@@ -548,7 +518,7 @@ private fun ConnectorCard(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,
-                minLines = 2,
+                minLines = if (multiColumn) 2 else 1,
                 overflow = TextOverflow.Ellipsis
             )
 
@@ -628,7 +598,7 @@ private fun ConnectorActionButton(
         contentColor = contentColor,
         border = border,
         modifier = Modifier
-            .heightIn(min = 42.dp)
+            .heightIn(min = OrchDimens.CompactButtonHeight)
             .minimumInteractiveComponentSize()
             .testTag(testTag)
     ) {

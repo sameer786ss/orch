@@ -35,6 +35,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -197,7 +198,7 @@ fun AuthScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .scale(scale)
-                            .height(54.dp)
+                            .height(OrchDimens.ButtonHeight)
                             .obsidianGlass(
                                 hazeState = hazeState,
                                 shape = CircleShape,
@@ -206,7 +207,7 @@ fun AuthScreen(
                             )
                             .clickable(
                                 interactionSource = interactionSource,
-                                indication = null,
+                                indication = ripple(),
                                 enabled = !isLoading,
                                 role = Role.Button
                             ) {
@@ -261,23 +262,28 @@ fun AuthScreen(
 
                     Spacer(modifier = Modifier.height(20.dp))
 
-                    val linkStyles = TextLinkStyles(
-                        style = SpanStyle(
-                            color = MaterialTheme.colorScheme.primary,
-                            textDecoration = TextDecoration.Underline,
-                            fontWeight = FontWeight.Medium
+                    val primaryColor = MaterialTheme.colorScheme.primary
+                    val linkStyles = remember(primaryColor) {
+                        TextLinkStyles(
+                            style = SpanStyle(
+                                color = primaryColor,
+                                textDecoration = TextDecoration.Underline,
+                                fontWeight = FontWeight.Medium
+                            )
                         )
-                    )
-                    val annotatedConsent = buildAnnotatedString {
-                        append("By continuing, you agree to Orch's ")
-                        withLink(LinkAnnotation.Url(url = termsUrl, styles = linkStyles)) {
-                            append("Terms of Service")
+                    }
+                    val annotatedConsent = remember(termsUrl, privacyUrl, linkStyles) {
+                        buildAnnotatedString {
+                            append("By continuing, you agree to Orch's ")
+                            withLink(LinkAnnotation.Url(url = termsUrl, styles = linkStyles)) {
+                                append("Terms of Service")
+                            }
+                            append(" and ")
+                            withLink(LinkAnnotation.Url(url = privacyUrl, styles = linkStyles)) {
+                                append("Privacy Policy")
+                            }
+                            append(".")
                         }
-                        append(" and ")
-                        withLink(LinkAnnotation.Url(url = privacyUrl, styles = linkStyles)) {
-                            append("Privacy Policy")
-                        }
-                        append(".")
                     }
 
                     Text(

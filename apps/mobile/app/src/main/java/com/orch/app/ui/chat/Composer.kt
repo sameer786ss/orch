@@ -41,7 +41,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -84,7 +83,6 @@ import com.orch.app.ui.components.OrchDivider
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.icons.FileIcon
-import com.orch.app.ui.theme.OrchAccent
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchGlassHighlight
@@ -217,7 +215,7 @@ fun Composer(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp)
+            .padding(horizontal = OrchDimens.ScreenPadding)
     ) {
         AnimatedVisibility(
             visible = activeMention != null && mentionSuggestions.isNotEmpty(),
@@ -351,7 +349,6 @@ fun Composer(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier
-                                .minimumInteractiveComponentSize()
                                 .heightIn(min = OrchDimens.TouchTarget)
                                 .clip(CircleShape)
                                 .clickable(role = Role.Button, onClick = onPickModel)
@@ -479,7 +476,7 @@ private fun AttachmentStrip(attachments: List<PendingAttachment>, onRemove: (Uri
     ) {
         attachments.forEach { attachment ->
             if (attachment.isImage) {
-                Box(modifier = Modifier.padding(top = 6.dp, end = 6.dp)) {
+                Box(modifier = Modifier.padding(top = 8.dp, end = 8.dp)) {
                     AsyncImage(
                         model = attachment.uri,
                         contentDescription = attachment.name,
@@ -495,13 +492,14 @@ private fun AttachmentStrip(attachments: List<PendingAttachment>, onRemove: (Uri
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .offset(x = 8.dp, y = (-8).dp)
-                            .minimumInteractiveComponentSize()
+                            .size(32.dp)
+                            .clip(CircleShape)
                             .clickable(role = Role.Button) { onRemove(attachment.uri) }
                     ) {
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .size(24.dp)
+                                .size(22.dp)
                                 .clip(CircleShape)
                                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                                 .border(OrchGlass.CardBorderHighlighted, CircleShape)
@@ -510,7 +508,7 @@ private fun AttachmentStrip(attachments: List<PendingAttachment>, onRemove: (Uri
                                 glyph = Codicons.Close,
                                 contentDescription = "Remove ${attachment.name}",
                                 tint = MaterialTheme.colorScheme.onSurface,
-                                size = 14.dp
+                                size = 13.dp
                             )
                         }
                     }
@@ -542,8 +540,7 @@ private fun AttachmentStrip(attachments: List<PendingAttachment>, onRemove: (Uri
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .size(32.dp)
+                            .size(36.dp)
                             .clip(CircleShape)
                             .clickable(role = Role.Button) { onRemove(attachment.uri) }
                     ) {
@@ -721,12 +718,12 @@ private fun MicButton(
             icon = if (recording) Codicons.PrimitiveSquare else Codicons.Mic,
             contentDescription = if (recording) "Stop recording" else "Dictate",
             containerColor = if (recording) {
-                OrchAccent.copy(alpha = 0.22f)
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
             } else {
                 MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.86f)
             },
             contentColor = if (recording) {
-                OrchAccent
+                MaterialTheme.colorScheme.primary
             } else {
                 MaterialTheme.colorScheme.onSurfaceVariant
             },

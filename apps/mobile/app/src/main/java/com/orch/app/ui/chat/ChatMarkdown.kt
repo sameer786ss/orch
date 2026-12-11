@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -108,9 +107,9 @@ fun ChatMarkdown(
 
     val styles = remember(color, compact, baseBodyLarge, baseBodyMedium) {
         val body = if (compact) {
-            baseBodyMedium.copy(color = color, lineHeight = 20.sp)
+            baseBodyMedium.copy(color = color)
         } else {
-            baseBodyLarge.copy(color = color, lineHeight = 23.sp)
+            baseBodyLarge.copy(color = color)
         }
         val heading = { size: Int ->
             val scaled = if (compact) (size - 4).coerceAtLeast(13) else size
@@ -449,8 +448,7 @@ private fun ChatMarkdownTable(
                         centerVertically = true
                     )
                     if (parsed.bodyRows.isNotEmpty()) {
-                        HorizontalDivider(
-                            thickness = OrchDimens.DividerThickness,
+                        OrchDivider(
                             color = dividerColor,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -469,8 +467,7 @@ private fun ChatMarkdownTable(
                         centerVertically = false
                     )
                     if (rowIndex < parsed.bodyRows.lastIndex) {
-                        HorizontalDivider(
-                            thickness = OrchDimens.DividerThickness,
+                        OrchDivider(
                             color = cellDividerColor,
                             modifier = Modifier.fillMaxWidth()
                         )

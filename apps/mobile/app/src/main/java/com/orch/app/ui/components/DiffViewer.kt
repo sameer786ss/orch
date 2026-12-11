@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -12,18 +13,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -181,8 +181,9 @@ fun InlineDiffCard(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surfaceVariant)
-                .padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp)
+                .heightIn(min = 40.dp)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.86f))
+                .padding(start = 12.dp, end = 4.dp)
         ) {
             ChangeKindPill(summary.changeKind)
             DiffStatCounts(summary.addedLines, summary.removedLines)
@@ -194,20 +195,25 @@ fun InlineDiffCard(
                     text = patch,
                     clipLabel = summary.path,
                     contentDescription = "Copy patch",
-                    iconSize = 16.dp,
+                    iconSize = 15.dp,
+                    buttonSize = 32.dp,
                     resetKey = summary.blobId,
                     modifier = Modifier.testTag("inline_diff_copy_button")
                 )
             }
-            IconButton(
-                onClick = { onOpenFullDiff(summary) },
-                modifier = Modifier.testTag("inline_diff_expand_button")
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button) { onOpenFullDiff(summary) }
+                    .testTag("inline_diff_expand_button")
             ) {
                 Codicon(
                     glyph = Codicons.ScreenFull,
                     contentDescription = "Open full diff",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    size = 16.dp
+                    size = 15.dp
                 )
             }
         }
@@ -396,7 +402,6 @@ fun DiffArtifactView(
                     .weight(1f)
                     .fillMaxWidth()
                     .background(MaterialTheme.colorScheme.background)
-                    .navigationBarsPadding()
                     .testTag("diff_artifact_list"),
                 contentPadding = PaddingValues(bottom = 16.dp)
             ) {

@@ -73,6 +73,7 @@ object OrchDimens {
     val CardPaddingH = 16.dp
     val CardPaddingV = 12.dp
     val ButtonHeight = 48.dp
+    val CompactButtonHeight = 40.dp
     val TouchTarget = 48.dp
     val TopBarHeight = 60.dp
     val DividerThickness = 0.75.dp

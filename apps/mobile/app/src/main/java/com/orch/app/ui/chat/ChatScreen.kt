@@ -18,12 +18,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
@@ -32,6 +30,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
@@ -109,7 +108,7 @@ import java.io.File
 
 private val MessageGap = 16.dp
 private val BlockGap = 8.dp
-private val CopyGap = 6.dp
+private val CopyGap = 4.dp
 
 @Composable
 fun ChatScreen(
@@ -149,8 +148,17 @@ fun ChatScreen(
     var topBarHeightPx by remember { mutableIntStateOf(0) }
     var capsuleHeightPx by remember { mutableIntStateOf(0) }
 
-    val topBarHeight = with(density) { topBarHeightPx.toDp() }.coerceAtLeast(OrchDimens.TopBarHeight + 16.dp)
-    val capsuleHeight = with(density) { capsuleHeightPx.toDp() }.coerceAtLeast(108.dp)
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val topBarHeight = if (topBarHeightPx > 0) {
+        with(density) { topBarHeightPx.toDp() }
+    } else {
+        statusBarTop + OrchDimens.TopBarHeight + 16.dp
+    }
+    val capsuleHeight = if (capsuleHeightPx > 0) {
+        with(density) { capsuleHeightPx.toDp() }
+    } else {
+        112.dp
+    }
     val bottomSystemInset = WindowInsets.ime.union(WindowInsets.navigationBars)
         .asPaddingValues()
         .calculateBottomPadding()
@@ -242,7 +250,7 @@ fun ChatScreen(
                     onNotify = onNotify,
                     onCapsuleHeightChanged = { capsuleHeightPx = it },
                     modifier = Modifier
-                        .widthIn(max = OrchDimens.ContentMaxWidth + 24.dp)
+                        .widthIn(max = OrchDimens.ContentMaxWidth + OrchDimens.ScreenPadding * 2)
                         .navigationBarsPadding()
                         .imePadding()
                 )
@@ -268,7 +276,7 @@ private fun TopBar(
             .fillMaxWidth()
             .obsidianTopScrim()
             .statusBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .padding(horizontal = 13.dp, vertical = 8.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -568,7 +576,6 @@ private fun MessageList(
                                 }
                             }
                         }
-                        item(key = "end") { Spacer(Modifier.height(1.dp)) }
                     }
                 }
             }

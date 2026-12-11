@@ -219,7 +219,7 @@ fun ArtifactPanelContent(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .background(MaterialTheme.colorScheme.background)
         ) {
             when (state) {
                 is ArtifactState.Loading -> OrchCenteredSpinner()
@@ -496,7 +496,7 @@ private fun PdfPages(session: PdfSession) {
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .background(MaterialTheme.colorScheme.background)
     ) {
         val density = LocalDensity.current
         val contentWidth = (maxWidth - 16.dp).coerceAtLeast(1.dp)
@@ -610,6 +610,7 @@ private fun CodeView(text: String, fileName: String) {
         return
     }
     val style = OrchMonoBody
+    val gutterStyle = remember(style) { style.copy(fontFeatureSettings = "tnum") }
     val digits = remember(ready.size) { ready.size.toString().length.coerceAtLeast(2) }
     val gutterWidth = remember(digits) { (digits * 9 + 10).dp }
 
@@ -617,7 +618,7 @@ private fun CodeView(text: String, fileName: String) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .background(MaterialTheme.colorScheme.surfaceVariant),
+                .background(MaterialTheme.colorScheme.background),
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
         ) {
             itemsIndexed(ready, key = { index, _ -> index }) { index, line ->
@@ -625,7 +626,7 @@ private fun CodeView(text: String, fileName: String) {
                     DisableSelection {
                         Text(
                             text = (index + 1).toString(),
-                            style = style,
+                            style = gutterStyle,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
                             textAlign = TextAlign.End,
                             modifier = Modifier.width(gutterWidth)

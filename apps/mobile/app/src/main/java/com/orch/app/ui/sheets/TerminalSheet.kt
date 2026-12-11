@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -25,7 +24,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.orch.app.terminal.TerminalStatus
 import com.orch.app.terminal.TerminalUi
+import com.orch.app.ui.components.OrchActionChip
 import com.orch.app.ui.components.OrchBanner
 import com.orch.app.ui.components.OrchBottomSheet
 import com.orch.app.ui.components.OrchDivider
@@ -59,7 +58,6 @@ import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchMonoBody
-import com.orch.app.ui.theme.OrchObsidianDeep
 import com.orch.app.ui.theme.OrchShimmerText
 import com.orch.app.ui.theme.OrchSuccess
 
@@ -225,7 +223,7 @@ fun TerminalPanelContent(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .background(OrchObsidianDeep)
+                .background(MaterialTheme.colorScheme.surfaceContainerLowest)
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
             val density = LocalDensity.current
@@ -313,36 +311,17 @@ fun TerminalPanelContent(
                 .padding(horizontal = 12.dp, vertical = 4.dp)
         ) {
             QUICK_KEYS.forEach { key ->
-                Surface(
-                    onClick = { onInput(key.sequence) },
+                OrchActionChip(
+                    label = key.label,
                     enabled = terminalConnected,
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-                    border = OrchGlass.CardBorder,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .heightIn(min = 38.dp)
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 12.dp)
-                    ) {
-                        Text(
-                            text = key.label,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (terminalConnected) {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                            }
-                        )
-                    }
-                }
+                    onClick = { onInput(key.sequence) },
+                    labelStyle = MaterialTheme.typography.labelMedium
+                )
             }
         }
 
         Surface(
-            color = OrchObsidianDeep.copy(alpha = 0.92f),
+            color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.92f),
             shape = CircleShape,
             border = OrchGlass.CardBorderHighlighted,
             modifier = Modifier

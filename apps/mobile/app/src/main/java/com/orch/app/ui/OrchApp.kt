@@ -15,12 +15,12 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -75,10 +75,10 @@ import com.orch.app.ui.sheets.ProjectPickerSheet
 import com.orch.app.ui.sheets.TerminalPanelContent
 import com.orch.app.ui.sheets.TerminalSheet
 import com.orch.app.ui.theme.LocalOrchAdaptiveInfo
-import com.orch.app.ui.theme.OrchBackground
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchMotion
+import com.orch.app.ui.theme.drawerEndBorder
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import io.sentry.Sentry
@@ -312,6 +312,7 @@ fun OrchApp(
                         .background(MaterialTheme.colorScheme.background)
                         .statusBarsPadding()
                         .navigationBarsPadding()
+                        .imePadding()
                 ) {
                     when {
                         artifactUi.state !is ArtifactState.Hidden -> {
@@ -360,7 +361,7 @@ fun OrchApp(
             PermanentNavigationDrawer(
                 drawerContent = {
                     PermanentDrawerSheet(
-                        drawerContainerColor = OrchBackground,
+                        drawerContainerColor = MaterialTheme.colorScheme.background,
                         windowInsets = WindowInsets(0),
                         modifier = Modifier.width(OrchDimens.PermanentDrawerWidth)
                     ) {
@@ -386,7 +387,7 @@ fun OrchApp(
             ModalNavigationDrawer(
                 drawerState = drawerState,
                 gesturesEnabled = screen == AppScreen.Chat,
-                scrimColor = OrchBackground.copy(alpha = 0.45f),
+                scrimColor = MaterialTheme.colorScheme.background.copy(alpha = 0.45f),
                 drawerContent = {
                     ModalDrawerSheet(
                         drawerContainerColor = Color.Transparent,
@@ -398,7 +399,10 @@ fun OrchApp(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .clip(drawerShape)
-                                .border(OrchGlass.CardBorderHighlighted, drawerShape)
+                                .drawerEndBorder(
+                                    cornerRadius = OrchDimens.DrawerCornerRadius,
+                                    border = OrchGlass.CardBorderHighlighted
+                                )
                         ) {
                             drawerContent()
                         }
@@ -414,8 +418,8 @@ fun OrchApp(
                 .align(Alignment.BottomCenter)
                 .widthIn(max = OrchDimens.ContentMaxWidth)
                 .padding(
-                    start = 14.dp,
-                    end = 14.dp,
+                    start = OrchDimens.ScreenPadding,
+                    end = OrchDimens.ScreenPadding,
                     bottom = composerClearanceDp + 8.dp
                 )
         } else {
@@ -423,7 +427,7 @@ fun OrchApp(
                 .align(Alignment.BottomCenter)
                 .widthIn(max = OrchDimens.ContentMaxWidth)
                 .navigationBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 12.dp)
+                .padding(horizontal = OrchDimens.ScreenPadding, vertical = 12.dp)
         }
 
         OrchSnackbarHost(
@@ -648,7 +652,7 @@ private fun ConnectorsOverlay(
                         Modifier
                     }
                 )
-                .background(OrchBackground)
+                .background(MaterialTheme.colorScheme.background)
         ) {
             ConnectorsScreen(
                 connectors = connectors,
