@@ -6,6 +6,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -75,9 +76,13 @@ import com.orch.app.ui.components.InlineDiffCard
 import com.orch.app.ui.components.OrchBanner
 import com.orch.app.ui.theme.OrchAdded
 import com.orch.app.ui.theme.OrchDimens
+import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchMonoBody
 import com.orch.app.ui.theme.OrchMonoLabel
+import com.orch.app.ui.theme.OrchMotion
+import com.orch.app.ui.theme.OrchPulsingDot
 import com.orch.app.ui.theme.OrchRemoved
+import com.orch.app.ui.theme.OrchRunningPulse
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.orch.app.protocol.AttachmentView
@@ -152,8 +157,11 @@ private fun UserBubble(
                         modifier = Modifier
                             .widthIn(max = bubbleMaxWidth)
                             .clip(bubbleShape)
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .border(1.dp, MaterialTheme.colorScheme.outline, bubbleShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f))
+                            .border(
+                                border = OrchGlass.specularBorder(topAlpha = 0.20f, bottomAlpha = 0.05f),
+                                shape = bubbleShape
+                            )
                             .padding(horizontal = OrchDimens.CardPaddingH, vertical = OrchDimens.CardPaddingV)
                     )
                 }
@@ -279,6 +287,12 @@ private fun WorkBlock(
         else -> if (dur != null) "Worked for $dur" else "Worked"
     }
 
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (open) 90f else 0f,
+        animationSpec = OrchMotion.SnappyFloat,
+        label = "workChevron"
+    )
+
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -309,10 +323,14 @@ private fun WorkBlock(
                 contentDescription = if (open) "Collapse details" else "Expand details",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 size = 15.dp,
-                modifier = Modifier.rotate(if (open) 90f else 0f)
+                modifier = Modifier.rotate(chevronRotation)
             )
         }
-        if (open) {
+        AnimatedVisibility(
+            visible = open,
+            enter = OrchMotion.DisclosureEnter,
+            exit = OrchMotion.DisclosureExit
+        ) {
             Column(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.padding(start = 14.dp, top = 6.dp, bottom = 4.dp)
@@ -384,6 +402,12 @@ private fun ThinkingBlock(item: MessageItemView.Reasoning) {
         if (dur != null) "Thought for $dur" else "Thought"
     }
 
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (open) 90f else 0f,
+        animationSpec = OrchMotion.SnappyFloat,
+        label = "thinkingChevron"
+    )
+
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -411,10 +435,14 @@ private fun ThinkingBlock(item: MessageItemView.Reasoning) {
                 contentDescription = if (open) "Collapse thinking" else "Expand thinking",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 size = 15.dp,
-                modifier = Modifier.rotate(if (open) 90f else 0f)
+                modifier = Modifier.rotate(chevronRotation)
             )
         }
-        if (open) {
+        AnimatedVisibility(
+            visible = open,
+            enter = OrchMotion.DisclosureEnter,
+            exit = OrchMotion.DisclosureExit
+        ) {
             Box(
                 modifier = Modifier
                     .padding(start = 14.dp, top = 4.dp, bottom = 4.dp)
@@ -445,6 +473,12 @@ private fun ToolRow(
     val diff = item.diff
     val expandable = output.isNotEmpty() || diff != null
 
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 90f else 0f,
+        animationSpec = OrchMotion.SnappyFloat,
+        label = "toolChevron"
+    )
+
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -462,10 +496,9 @@ private fun ToolRow(
             )
             ToolTarget(item.display, connectorIcons, onOpenFile, Modifier.weight(1f, fill = false))
             when {
-                item.status == ToolStatus.RUNNING -> CircularProgressIndicator(
-                    modifier = Modifier.size(13.dp),
-                    strokeWidth = 1.5.dp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                item.status == ToolStatus.RUNNING -> OrchPulsingDot(
+                    color = OrchRunningPulse,
+                    size = 7.dp
                 )
                 item.status == ToolStatus.ERROR -> Codicon(
                     glyph = Codicons.Warning,
@@ -480,11 +513,15 @@ private fun ToolRow(
                     contentDescription = if (expanded) "Collapse details" else "Expand details",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     size = 15.dp,
-                    modifier = Modifier.rotate(if (expanded) 90f else 0f)
+                    modifier = Modifier.rotate(chevronRotation)
                 )
             }
         }
-        AnimatedVisibility(visible = expanded && expandable) {
+        AnimatedVisibility(
+            visible = expanded && expandable,
+            enter = OrchMotion.DisclosureEnter,
+            exit = OrchMotion.DisclosureExit
+        ) {
             Column(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
@@ -507,7 +544,8 @@ private fun ToolRow(
                             .fillMaxWidth()
                             .heightIn(max = 220.dp)
                             .clip(MaterialTheme.shapes.small)
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f))
+                            .border(OrchGlass.cardBorder(), MaterialTheme.shapes.small)
                             .verticalScroll(rememberScrollState())
                             .padding(10.dp)
                     )

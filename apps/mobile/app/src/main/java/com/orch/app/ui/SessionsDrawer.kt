@@ -1,23 +1,33 @@
 package com.orch.app.ui
 
 import android.text.format.DateUtils
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import com.orch.app.ui.icons.Codicon
-import com.orch.app.ui.icons.Codicons
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
@@ -29,22 +39,43 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.orch.app.R
+import com.orch.app.protocol.CloudProjectDto
+import com.orch.app.protocol.SessionSummary
 import com.orch.app.ui.components.OrchAlertDialog
 import com.orch.app.ui.components.OrchBanner
 import com.orch.app.ui.components.OrchIconBadge
-import com.orch.app.ui.components.OrchSecondaryButton
+import com.orch.app.ui.icons.Codicon
+import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchDimens
+import com.orch.app.ui.theme.OrchGlass
+import com.orch.app.ui.theme.OrchIceTint
+import com.orch.app.ui.theme.OrchMotion
+import com.orch.app.ui.theme.OrchObsidianDeep
+import com.orch.app.ui.theme.OrchPulsingDot
+import com.orch.app.ui.theme.OrchRunningPulse
 import com.orch.app.ui.theme.OrchSuccess
-import com.orch.app.protocol.CloudProjectDto
-import com.orch.app.protocol.SessionSummary
+import com.orch.app.ui.theme.obsidianAmbientBackdrop
+
+private const val GENERAL_SECTION_KEY = "__general__"
 
 @Composable
 fun SessionsDrawer(
@@ -73,64 +104,186 @@ fun SessionsDrawer(
 ) {
     var pendingDeleteSession by remember { mutableStateOf<SessionSummary?>(null) }
     var pendingDeleteProject by remember { mutableStateOf<CloudProjectDto?>(null) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var collapsedKeys by rememberSaveable { mutableStateOf(listOf<String>()) }
+
+    val trimmedQuery = searchQuery.trim()
+    val isSearching = trimmedQuery.isNotEmpty()
+
     val sessionsByWorkspace = remember(sessions) { sessions.groupBy { it.workspacePath } }
-    val generalSessions = remember(sessions) {
+    val allGeneralSessions = remember(sessions) {
         sessions.filter { isScratchWorkspace(it.workspacePath) }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    val filteredGeneralSessions = remember(allGeneralSessions, trimmedQuery) {
+        if (trimmedQuery.isEmpty()) {
+            allGeneralSessions
+        } else {
+            allGeneralSessions.filter { session ->
+                (session.title ?: "New chat").contains(trimmedQuery, ignoreCase = true)
+            }
+        }
+    }
+
+    val filteredProjects = remember(projects, sessionsByWorkspace, trimmedQuery) {
+        if (trimmedQuery.isEmpty()) {
+            projects.map { project ->
+                project to sessionsByWorkspace[project.workspace].orEmpty()
+            }
+        } else {
+            projects.mapNotNull { project ->
+                val projectSessions = sessionsByWorkspace[project.workspace].orEmpty()
+                val projectMatches = project.name.contains(trimmedQuery, ignoreCase = true) ||
+                    project.repoUrl.contains(trimmedQuery, ignoreCase = true) ||
+                    project.repoDir.contains(trimmedQuery, ignoreCase = true)
+                val matchingSessions = if (projectMatches) {
+                    projectSessions
+                } else {
+                    projectSessions.filter { session ->
+                        (session.title ?: "New chat").contains(trimmedQuery, ignoreCase = true)
+                    }
+                }
+                if (projectMatches || matchingSessions.isNotEmpty()) {
+                    project to matchingSessions
+                } else {
+                    null
+                }
+            }
+        }
+    }
+
+    fun toggleCollapse(key: String) {
+        collapsedKeys = if (key in collapsedKeys) {
+            collapsedKeys - key
+        } else {
+            collapsedKeys + key
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .obsidianAmbientBackdrop(intensity = 0.60f)
+    ) {
         Column(
-            verticalArrangement = Arrangement.spacedBy(OrchDimens.ItemGap),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = OrchDimens.ScreenPadding, vertical = OrchDimens.CardPaddingV)
+                .statusBarsPadding()
+                .padding(horizontal = 14.dp, vertical = 12.dp)
         ) {
-            Text(
-                text = "Conversations",
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface
-            )
             Row(
-                horizontalArrangement = Arrangement.spacedBy(OrchDimens.ItemGap),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                OrchSecondaryButton(
-                    text = "New chat",
-                    onClick = { onNewChatInProject(activeProjectId) },
-                    icon = Codicons.Add,
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .weight(1f)
-                        .testTag("drawer_new_chat_button")
+                        .size(30.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.9f))
+                        .border(OrchGlass.specularBorder(topAlpha = 0.22f, bottomAlpha = 0.06f), RoundedCornerShape(9.dp))
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_orch_logo),
+                        contentDescription = stringResource(R.string.app_name),
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.app_name),
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
                 )
-                OrchSecondaryButton(
-                    text = "New project",
+                IconButton(
                     onClick = onNewProject,
-                    icon = Codicons.NewFolder,
+                    modifier = Modifier.testTag("drawer_new_project_button")
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f))
+                            .border(OrchGlass.cardBorder(), CircleShape)
+                    ) {
+                        Codicon(
+                            glyph = Codicons.NewFolder,
+                            contentDescription = "New project",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            size = 17.dp
+                        )
+                    }
+                }
+                Surface(
+                    onClick = { onNewChatInProject(activeProjectId) },
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier
-                        .weight(1f)
-                        .testTag("drawer_new_project_button")
-                )
+                        .heightIn(min = 38.dp)
+                        .testTag("drawer_new_chat_button")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp)
+                    ) {
+                        Codicon(
+                            glyph = Codicons.Add,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            size = 15.dp
+                        )
+                        Text(
+                            text = "New",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                    }
+                }
             }
+
+            DrawerSearchBar(
+                query = searchQuery,
+                onQueryChange = { searchQuery = it }
+            )
+
             Surface(
                 onClick = onConnectors,
-                shape = MaterialTheme.shapes.medium,
-                color = if (onConnectorsScreen) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent,
-                border = if (onConnectorsScreen) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null,
+                shape = RoundedCornerShape(14.dp),
+                color = if (onConnectorsScreen) {
+                    OrchIceTint.copy(alpha = 0.12f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.78f)
+                },
+                border = if (onConnectorsScreen) {
+                    OrchGlass.specularBorder(topAlpha = 0.26f, bottomAlpha = 0.08f)
+                } else {
+                    OrchGlass.cardBorder()
+                },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = OrchDimens.ButtonHeight)
+                    .heightIn(min = 46.dp)
                     .testTag("drawer_connectors_button")
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                 ) {
                     Codicon(
                         glyph = Codicons.Extensions,
                         contentDescription = null,
-                        tint = if (onConnectorsScreen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        size = 20.dp
+                        tint = if (onConnectorsScreen) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            OrchIceTint.copy(alpha = 0.80f)
+                        },
+                        size = 18.dp
                     )
                     Text(
                         text = "Connectors",
@@ -139,25 +292,45 @@ fun SessionsDrawer(
                         modifier = Modifier.weight(1f)
                     )
                     if (connectedConnectorCount > 0) {
-                        Surface(
-                            color = OrchSuccess.copy(alpha = 0.16f),
-                            shape = MaterialTheme.shapes.extraSmall
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(OrchSuccess.copy(alpha = 0.15f))
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
                         ) {
+                            OrchPulsingDot(color = OrchSuccess, size = 6.dp)
                             Text(
-                                text = "$connectedConnectorCount connected",
+                                text = "$connectedConnectorCount",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = OrchSuccess,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                color = OrchSuccess
                             )
                         }
                     }
+                    Codicon(
+                        glyph = Codicons.ChevronRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        size = 14.dp
+                    )
                 }
             }
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+
+        HorizontalDivider(
+            thickness = 0.75.dp,
+            color = OrchIceTint.copy(alpha = 0.08f)
+        )
+
+        val generalExpanded = isSearching || GENERAL_SECTION_KEY !in collapsedKeys
+        val showGeneralSection = !isSearching || filteredGeneralSessions.isNotEmpty() ||
+            "general".contains(trimmedQuery, ignoreCase = true)
+        val noSearchResults = isSearching && !showGeneralSection && filteredProjects.isEmpty()
+
         LazyColumn(
-            contentPadding = PaddingValues(horizontal = OrchDimens.ItemGap, vertical = OrchDimens.ItemGap),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
             modifier = Modifier.weight(1f)
         ) {
             if (projectsFailed || loadFailed) {
@@ -171,73 +344,109 @@ fun SessionsDrawer(
                     )
                 }
             }
-            item(key = "general-header") {
-                GeneralHeader(
-                    selected = !onConnectorsScreen && activeProjectId == null,
-                    onSelect = { onSelectProject(null) },
-                    onNewChat = { onNewChatInProject(null) }
-                )
-            }
-            if (generalSessions.isEmpty()) {
-                item(key = "empty:general") {
-                    Text(
-                        text = "No general chats yet — tap + to start",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+
+            if (noSearchResults) {
+                item(key = "search-empty") {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(MaterialTheme.shapes.small)
-                            .clickable { onNewChatInProject(null) }
-                            .padding(horizontal = 16.dp, vertical = 8.dp)
-                    )
+                            .padding(horizontal = 16.dp, vertical = 32.dp)
+                    ) {
+                        Codicon(
+                            glyph = Codicons.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                            size = 22.dp
+                        )
+                        Text(
+                            text = "No matches for \"$trimmedQuery\"",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                        TextButton(onClick = { searchQuery = "" }) {
+                            Text(
+                                text = "Clear search",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
                 }
             } else {
-                items(generalSessions, key = { it.id }) { session ->
-                    SessionItem(
-                        session = session,
-                        selected = !onConnectorsScreen && session.id == activeId,
-                        onClick = { onOpen(session.id) },
-                        onDelete = { pendingDeleteSession = session }
-                    )
-                }
-            }
-            projects.forEach { project ->
-                item(key = "project:${project.id}") {
-                    ProjectHeader(
-                        project = project,
-                        selected = !onConnectorsScreen && project.id == activeProjectId,
-                        deleting = deletingProjectId == project.id,
-                        onSelect = { onSelectProject(project.id) },
-                        onNewChat = { onNewChatInProject(project.id) },
-                        onDelete = { pendingDeleteProject = project }
-                    )
-                }
-                val projectSessions = sessionsByWorkspace[project.workspace].orEmpty()
-                if (projectSessions.isEmpty()) {
-                    item(key = "empty:${project.id}") {
-                        Text(
-                            text = "No chats yet — tap + to start",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(MaterialTheme.shapes.small)
-                                .clickable { onNewChatInProject(project.id) }
-                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                if (showGeneralSection) {
+                    item(key = "general-header") {
+                        GeneralHeader(
+                            selected = !onConnectorsScreen && activeProjectId == null,
+                            expanded = generalExpanded,
+                            count = filteredGeneralSessions.size,
+                            onToggleExpand = { toggleCollapse(GENERAL_SECTION_KEY) },
+                            onSelect = { onSelectProject(null) },
+                            onNewChat = { onNewChatInProject(null) }
                         )
                     }
-                } else {
-                    items(projectSessions, key = { it.id }) { session ->
-                        SessionItem(
-                            session = session,
-                            selected = !onConnectorsScreen && session.id == activeId,
-                            onClick = { onOpen(session.id) },
-                            onDelete = { pendingDeleteSession = session }
+                    if (generalExpanded) {
+                        if (filteredGeneralSessions.isEmpty()) {
+                            item(key = "empty:general") {
+                                EmptyWorkspaceRow(
+                                    label = "No general chats yet — tap to start",
+                                    onClick = { onNewChatInProject(null) }
+                                )
+                            }
+                        } else {
+                            items(filteredGeneralSessions, key = { it.id }) { session ->
+                                SessionItem(
+                                    session = session,
+                                    selected = !onConnectorsScreen && session.id == activeId,
+                                    onClick = { onOpen(session.id) },
+                                    onLongPressDelete = { pendingDeleteSession = session }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                filteredProjects.forEach { (project, projectSessions) ->
+                    val projectKey = "project:${project.id}"
+                    val projectExpanded = isSearching || projectKey !in collapsedKeys
+                    item(key = projectKey) {
+                        ProjectHeader(
+                            project = project,
+                            selected = !onConnectorsScreen && project.id == activeProjectId,
+                            expanded = projectExpanded,
+                            count = projectSessions.size,
+                            deleting = deletingProjectId == project.id,
+                            onToggleExpand = { toggleCollapse(projectKey) },
+                            onSelect = { onSelectProject(project.id) },
+                            onNewChat = { onNewChatInProject(project.id) },
+                            onLongPressDelete = { pendingDeleteProject = project }
                         )
+                    }
+                    if (projectExpanded) {
+                        if (projectSessions.isEmpty()) {
+                            item(key = "empty:${project.id}") {
+                                EmptyWorkspaceRow(
+                                    label = "No chats yet — tap to start",
+                                    onClick = { onNewChatInProject(project.id) }
+                                )
+                            }
+                        } else {
+                            items(projectSessions, key = { it.id }) { session ->
+                                SessionItem(
+                                    session = session,
+                                    selected = !onConnectorsScreen && session.id == activeId,
+                                    onClick = { onOpen(session.id) },
+                                    onLongPressDelete = { pendingDeleteSession = session }
+                                )
+                            }
+                        }
                     }
                 }
             }
-            if (hasMoreSessions) {
+
+            if (hasMoreSessions && !isSearching) {
                 item(key = "load-more-sessions") {
                     Box(
                         contentAlignment = Alignment.Center,
@@ -263,35 +472,83 @@ fun SessionsDrawer(
                     }
                 }
             }
+
+            if (sessions.isNotEmpty() || projects.isNotEmpty()) {
+                item(key = "long-press-hint") {
+                    Text(
+                        text = "Hold a chat or project to delete",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.58f),
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 12.dp, bottom = 6.dp)
+                    )
+                }
+            }
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+
+        HorizontalDivider(
+            thickness = 0.75.dp,
+            color = OrchIceTint.copy(alpha = 0.08f)
+        )
+
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 56.dp)
-                .clickable(onClick = onAccount)
-                .padding(horizontal = OrchDimens.ScreenPadding, vertical = OrchDimens.ItemGap)
-                .testTag("drawer_account_row")
+                .navigationBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
-            OrchIconBadge(
-                size = OrchDimens.AvatarSmall,
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+            Surface(
+                onClick = onAccount,
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.80f),
+                border = OrchGlass.cardBorder(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 54.dp)
+                    .testTag("drawer_account_row")
             ) {
-                Text(
-                    text = (userName ?: "?").take(1).uppercase(),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    OrchIconBadge(
+                        size = OrchDimens.AvatarSmall,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = CircleShape
+                    ) {
+                        Text(
+                            text = (userName ?: "?").take(1).uppercase(),
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = userName ?: "Account",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Account & usage",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Codicon(
+                        glyph = Codicons.ChevronRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        size = 15.dp
+                    )
+                }
             }
-            Text(
-                text = userName ?: "Account",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
     }
 
@@ -333,99 +590,162 @@ fun SessionsDrawer(
 }
 
 @Composable
-private fun GeneralHeader(
-    selected: Boolean,
-    onSelect: () -> Unit,
-    onNewChat: () -> Unit
+private fun DrawerSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = OrchDimens.TightGap, bottom = OrchDimens.TightGap)
-            .clip(MaterialTheme.shapes.small)
-            .background(if (selected) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent)
-            .clickable(onClick = onSelect)
-            .padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
+            .height(42.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(OrchObsidianDeep.copy(alpha = 0.85f))
+            .border(
+                border = OrchGlass.cardBorder(highlighted = query.isNotEmpty()),
+                shape = RoundedCornerShape(14.dp)
+            )
+            .padding(horizontal = 12.dp)
     ) {
         Codicon(
-            glyph = Codicons.Folder,
+            glyph = Codicons.Search,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             size = 16.dp
         )
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(horizontal = 8.dp)
+        Box(
+            contentAlignment = Alignment.CenterStart,
+            modifier = Modifier.weight(1f)
         ) {
-            Text(
-                text = "General",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = "Scratch workspace",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+            if (query.isEmpty()) {
+                Text(
+                    text = "Search chats & projects…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            BasicTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("drawer_search_input")
             )
         }
-        IconButton(onClick = onNewChat) {
-            Codicon(
-                glyph = Codicons.Add,
-                contentDescription = "New general chat",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                size = 18.dp
-            )
+        AnimatedVisibility(visible = query.isNotEmpty()) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .clickable { onQueryChange("") }
+            ) {
+                Codicon(
+                    glyph = Codicons.Close,
+                    contentDescription = "Clear search",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    size = 15.dp
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun ProjectHeader(
-    project: CloudProjectDto,
-    selected: Boolean,
-    deleting: Boolean,
-    onSelect: () -> Unit,
-    onNewChat: () -> Unit,
-    onDelete: () -> Unit
+private fun EmptyWorkspaceRow(
+    label: String,
+    onClick: () -> Unit
 ) {
+    Text(
+        text = label,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 24.dp, end = 6.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 8.dp)
+    )
+}
+
+@Composable
+private fun GeneralHeader(
+    selected: Boolean,
+    expanded: Boolean,
+    count: Int,
+    onToggleExpand: () -> Unit,
+    onSelect: () -> Unit,
+    onNewChat: () -> Unit
+) {
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 90f else 0f,
+        animationSpec = OrchMotion.SnappyFloat,
+        label = "generalChevron"
+    )
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = OrchDimens.ItemGap, bottom = OrchDimens.TightGap)
-            .clip(MaterialTheme.shapes.small)
-            .background(if (selected) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent)
-            .clickable(enabled = !deleting, onClick = onSelect)
-            .padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
+            .padding(top = 4.dp, bottom = 2.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) OrchIceTint.copy(alpha = 0.07f) else Color.Transparent)
+            .then(
+                if (selected) {
+                    Modifier.border(OrchGlass.cardBorder(highlighted = true), RoundedCornerShape(12.dp))
+                } else {
+                    Modifier
+                }
+            )
+            .padding(vertical = 2.dp)
     ) {
-        Codicon(
-            glyph = Codicons.Folder,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            size = 16.dp
-        )
-        Column(
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(onClick = onToggleExpand)
+        ) {
+            Codicon(
+                glyph = Codicons.ChevronRight,
+                contentDescription = if (expanded) "Collapse General" else "Expand General",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                size = 15.dp,
+                modifier = Modifier.rotate(chevronRotation)
+            )
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = 8.dp)
+                .heightIn(min = 40.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(onClick = onSelect)
+                .padding(horizontal = 4.dp, vertical = 4.dp)
         ) {
-            Text(
-                text = project.name,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+            Codicon(
+                glyph = Codicons.Folder,
+                contentDescription = null,
+                tint = if (selected) OrchIceTint else MaterialTheme.colorScheme.onSurfaceVariant,
+                size = 15.dp
             )
-            val subtitle = project.repoUrl.ifBlank { project.repoDir }
-            if (subtitle.isNotBlank()) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = subtitle,
+                    text = "General",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "Scratch workspace · $count",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -433,59 +753,188 @@ private fun ProjectHeader(
                 )
             }
         }
-        IconButton(onClick = onNewChat, enabled = !deleting) {
+        IconButton(onClick = onNewChat) {
             Codicon(
                 glyph = Codicons.Add,
-                contentDescription = "New chat in ${project.name}",
+                contentDescription = "New general chat",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                size = 18.dp
+                size = 17.dp
             )
         }
-        IconButton(onClick = onDelete, enabled = !deleting) {
-            if (deleting) {
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ProjectHeader(
+    project: CloudProjectDto,
+    selected: Boolean,
+    expanded: Boolean,
+    count: Int,
+    deleting: Boolean,
+    onToggleExpand: () -> Unit,
+    onSelect: () -> Unit,
+    onNewChat: () -> Unit,
+    onLongPressDelete: () -> Unit
+) {
+    val haptics = LocalHapticFeedback.current
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 90f else 0f,
+        animationSpec = OrchMotion.SnappyFloat,
+        label = "projectChevron"
+    )
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp, bottom = 2.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) OrchIceTint.copy(alpha = 0.07f) else Color.Transparent)
+            .then(
+                if (selected) {
+                    Modifier.border(OrchGlass.cardBorder(highlighted = true), RoundedCornerShape(12.dp))
+                } else {
+                    Modifier
+                }
+            )
+            .padding(vertical = 2.dp)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(enabled = !deleting, onClick = onToggleExpand)
+        ) {
+            Codicon(
+                glyph = Codicons.ChevronRight,
+                contentDescription = if (expanded) "Collapse ${project.name}" else "Expand ${project.name}",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                size = 15.dp,
+                modifier = Modifier.rotate(chevronRotation)
+            )
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 40.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .combinedClickable(
+                    enabled = !deleting,
+                    onClick = onSelect,
+                    onLongClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onLongPressDelete()
+                    }
+                )
+                .padding(horizontal = 4.dp, vertical = 4.dp)
+        ) {
+            Codicon(
+                glyph = Codicons.Folder,
+                contentDescription = null,
+                tint = if (selected) OrchIceTint else MaterialTheme.colorScheme.onSurfaceVariant,
+                size = 15.dp
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = project.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val subtitle = project.repoUrl.ifBlank { project.repoDir }
+                val meta = if (subtitle.isNotBlank()) "$subtitle · $count" else "$count chats"
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (deleting) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.size(OrchDimens.TouchTarget)
+            ) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(16.dp),
                     strokeWidth = 2.dp,
                     color = MaterialTheme.colorScheme.error
                 )
-            } else {
+            }
+        } else {
+            IconButton(onClick = onNewChat) {
                 Codicon(
-                    glyph = Codicons.Trash,
-                    contentDescription = "Remove ${project.name}",
+                    glyph = Codicons.Add,
+                    contentDescription = "New chat in ${project.name}",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    size = 18.dp
+                    size = 17.dp
                 )
             }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SessionItem(
     session: SessionSummary,
     selected: Boolean,
     onClick: () -> Unit,
-    onDelete: () -> Unit
+    onLongPressDelete: () -> Unit
 ) {
+    val haptics = LocalHapticFeedback.current
+    val shape = RoundedCornerShape(12.dp)
     Row(
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = OrchDimens.TouchTarget)
-            .clip(MaterialTheme.shapes.small)
-            .background(if (selected) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(start = 12.dp, top = 4.dp, bottom = 4.dp)
+            .padding(start = 18.dp, end = 2.dp)
+            .heightIn(min = 46.dp)
+            .clip(shape)
+            .background(
+                if (selected) {
+                    OrchIceTint.copy(alpha = 0.11f)
+                } else {
+                    Color.Transparent
+                }
+            )
+            .then(
+                if (selected) {
+                    Modifier.border(
+                        border = OrchGlass.specularBorder(topAlpha = 0.22f, bottomAlpha = 0.06f),
+                        shape = shape
+                    )
+                } else {
+                    Modifier
+                }
+            )
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onLongPressDelete()
+                }
+            )
+            .padding(horizontal = 12.dp, vertical = 7.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(vertical = 4.dp)
-        ) {
+        Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = session.title ?: "New chat",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                ),
+                color = if (selected) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.90f)
+                },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -502,18 +951,9 @@ private fun SessionItem(
             }
         }
         if (session.running) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(16.dp),
-                strokeWidth = 2.dp,
-                color = MaterialTheme.colorScheme.primary
-            )
-        }
-        IconButton(onClick = onDelete) {
-            Codicon(
-                glyph = Codicons.Trash,
-                contentDescription = "Delete chat",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                size = 18.dp
+            OrchPulsingDot(
+                color = OrchRunningPulse,
+                size = 8.dp
             )
         }
     }

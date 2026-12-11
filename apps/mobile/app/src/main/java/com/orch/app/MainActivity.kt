@@ -8,11 +8,18 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -67,6 +74,8 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private enum class RootStage { Splash, Auth, Workspace }
+
 @Composable
 private fun AppRoot(
     authManager: AuthManager,
@@ -85,29 +94,47 @@ private fun AppRoot(
         Sentry.setUser(user?.let { User().apply { id = it.id } })
     }
 
-    when {
-        !initialized -> OrchCenteredSpinner()
-        user == null -> {
-            LaunchedEffect(Unit) {
-                userScope.reset()
-            }
-            AuthScreen(
-                isLoading = signingIn,
-                errorMessage = authError,
-                onSignIn = { ctx -> authManager.startSignIn(ctx) }
-            )
-        }
-        else -> {
-            val current = user!!
-            key(current.id) {
-                OrchApp(
-                    authManager = authManager,
-                    userScope = userScope,
-                    userId = current.id,
-                    userName = current.displayName,
-                    userEmail = current.email,
-                    deepLinks = deepLinks
-                )
+    val stage = when {
+        !initialized -> RootStage.Splash
+        user == null -> RootStage.Auth
+        else -> RootStage.Workspace
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        Crossfade(
+            targetState = stage,
+            animationSpec = tween(durationMillis = 280),
+            label = "appRootStage"
+        ) { currentStage ->
+            when (currentStage) {
+                RootStage.Splash -> OrchCenteredSpinner()
+                RootStage.Auth -> {
+                    LaunchedEffect(Unit) {
+                        userScope.reset()
+                    }
+                    AuthScreen(
+                        isLoading = signingIn,
+                        errorMessage = authError,
+                        onSignIn = { ctx -> authManager.startSignIn(ctx) }
+                    )
+                }
+                RootStage.Workspace -> {
+                    val current = user ?: return@Crossfade
+                    key(current.id) {
+                        OrchApp(
+                            authManager = authManager,
+                            userScope = userScope,
+                            userId = current.id,
+                            userName = current.displayName,
+                            userEmail = current.email,
+                            deepLinks = deepLinks
+                        )
+                    }
+                }
             }
         }
     }

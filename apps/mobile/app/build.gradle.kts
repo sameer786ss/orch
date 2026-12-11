@@ -99,5 +99,8 @@ dependencies {
   implementation(libs.coil.svg)
   implementation(libs.coil.network.okhttp)
   implementation(libs.markdown.renderer.m3)
+  implementation(libs.haze)
+  implementation(libs.haze.blur)
+  implementation(libs.haze.glass)
   debugImplementation(libs.androidx.compose.ui.tooling)
 }

@@ -70,22 +70,24 @@ object OrchDimens {
     val CardPaddingV = 12.dp
     val ButtonHeight = 48.dp
     val TouchTarget = 48.dp
-    val TopBarHeight = 64.dp
+    val TopBarHeight = 60.dp
     val ComposerActionVisualSize = 40.dp
-    val AvatarSmall = 32.dp
+    val ComposerCapsuleRadius = 28.dp
+    val DrawerCornerRadius = 24.dp
+    val AvatarSmall = 34.dp
     val AvatarLarge = 44.dp
     val ContentMaxWidth = 720.dp
     val SupportingPaneWidth = 380.dp
-    val PermanentDrawerWidth = 280.dp
-    val ModalDrawerMaxWidth = 320.dp
+    val PermanentDrawerWidth = 292.dp
+    val ModalDrawerMaxWidth = 324.dp
 }
 
 val OrchShapes = Shapes(
-    extraSmall = RoundedCornerShape(6.dp),
-    small = RoundedCornerShape(8.dp),
-    medium = RoundedCornerShape(12.dp),
-    large = RoundedCornerShape(16.dp),
-    extraLarge = RoundedCornerShape(20.dp)
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(10.dp),
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(20.dp),
+    extraLarge = RoundedCornerShape(26.dp)
 )
 
 private val OrchColorScheme = darkColorScheme(
@@ -93,9 +95,9 @@ private val OrchColorScheme = darkColorScheme(
     onPrimary = OrchBackground,
     primaryContainer = OrchSurfaceElevated,
     onPrimaryContainer = OrchTextPrimary,
-    secondary = OrchTextSecondary,
+    secondary = OrchIceSubtle,
     onSecondary = OrchBackground,
-    secondaryContainer = OrchSurfaceElevated,
+    secondaryContainer = OrchSurfaceRaised,
     onSecondaryContainer = OrchTextPrimary,
     tertiary = OrchSuccess,
     onTertiary = OrchBackground,
@@ -105,13 +107,13 @@ private val OrchColorScheme = darkColorScheme(
     onSurface = OrchTextPrimary,
     surfaceVariant = OrchSurface,
     onSurfaceVariant = OrchTextSecondary,
-    surfaceContainerLowest = OrchBackground,
+    surfaceContainerLowest = OrchObsidianDeep,
     surfaceContainerLow = OrchSurface,
     surfaceContainer = OrchSurface,
     surfaceContainerHigh = OrchSurfaceElevated,
-    surfaceContainerHighest = OrchSurfaceElevated,
+    surfaceContainerHighest = OrchSurfaceRaised,
     outline = OrchBorder,
-    outlineVariant = OrchBorder,
+    outlineVariant = OrchBorderSubtle,
     error = OrchError,
     onError = OrchTextPrimary
 )
