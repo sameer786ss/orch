@@ -74,7 +74,6 @@ import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.icons.FileIcon
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
-import com.orch.app.ui.theme.OrchMonoBody
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.currentCoroutineContext
@@ -650,7 +649,7 @@ private fun CodeView(text: String, fileName: String) {
         OrchCenteredSpinner()
         return
     }
-    val style = OrchMonoBody
+    val style = MaterialTheme.typography.bodyMedium
     val gutterStyle = remember(style) { style.copy(fontFeatureSettings = "tnum") }
     val digits = remember(ready.size) { ready.size.toString().length.coerceAtLeast(2) }
     val gutterWidth = remember(digits) { (digits * 9 + 10).dp }

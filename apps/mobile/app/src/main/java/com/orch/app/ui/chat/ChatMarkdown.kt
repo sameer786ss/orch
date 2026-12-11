@@ -63,8 +63,6 @@ import com.orch.app.ui.components.highlightCodeBlock
 import com.orch.app.ui.theme.InterFontFamily
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
-import com.orch.app.ui.theme.OrchMonoBody
-import com.orch.app.ui.theme.OrchMonoLabel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -98,6 +96,7 @@ fun ChatMarkdown(
 ) {
     val baseBodyLarge = MaterialTheme.typography.bodyLarge
     val baseBodyMedium = MaterialTheme.typography.bodyMedium
+    val baseBodySmall = MaterialTheme.typography.bodySmall
     val primaryColor = MaterialTheme.colorScheme.primary
     val linkStyles = remember(primaryColor) {
         TextLinkStyles(
@@ -105,7 +104,7 @@ fun ChatMarkdown(
         )
     }
 
-    val styles = remember(color, compact, baseBodyLarge, baseBodyMedium) {
+    val styles = remember(color, compact, baseBodyLarge, baseBodyMedium, baseBodySmall) {
         val body = if (compact) {
             baseBodyMedium.copy(color = color)
         } else {
@@ -121,11 +120,7 @@ fun ChatMarkdown(
                 color = color
             )
         }
-        val mono = (if (compact) OrchMonoLabel else OrchMonoBody).copy(color = color)
-        val inlineCode = (if (compact) OrchMonoLabel else OrchMonoBody).copy(
-            fontSize = if (compact) 12.5.sp else 14.sp,
-            color = color
-        )
+        val codeStyle = (if (compact) baseBodySmall else baseBodyMedium).copy(color = color)
         CachedMarkdownStyles(
             h1 = heading(22),
             h2 = heading(18),
@@ -134,8 +129,8 @@ fun ChatMarkdown(
             h5 = heading(14),
             h6 = heading(14),
             body = body,
-            mono = mono,
-            inlineCode = inlineCode,
+            mono = codeStyle,
+            inlineCode = codeStyle,
             quote = body.copy(color = color.copy(alpha = 0.78f)),
             table = baseBodyMedium.copy(color = color)
         )
@@ -294,7 +289,7 @@ private fun ChatCodeBlockCard(
         ) {
             Text(
                 text = label,
-                style = OrchMonoLabel,
+                style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

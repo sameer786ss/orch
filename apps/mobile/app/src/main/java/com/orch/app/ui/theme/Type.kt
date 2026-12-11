@@ -24,20 +24,6 @@ val InterFontFamily = FontFamily(
     interFont(FontWeight.Bold)
 )
 
-val OrchMonoBody = TextStyle(
-    fontFamily = FontFamily.Monospace,
-    fontWeight = FontWeight.Normal,
-    fontSize = 13.sp,
-    lineHeight = 20.sp
-)
-
-val OrchMonoLabel = TextStyle(
-    fontFamily = FontFamily.Monospace,
-    fontWeight = FontWeight.Medium,
-    fontSize = 12.sp,
-    lineHeight = 16.sp
-)
-
 val Typography = Typography(
     displayLarge = TextStyle(
         fontFamily = InterFontFamily,

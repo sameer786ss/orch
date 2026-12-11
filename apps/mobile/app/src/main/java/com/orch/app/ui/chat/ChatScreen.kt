@@ -99,7 +99,6 @@ import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchGlassHighlight
-import com.orch.app.ui.theme.OrchMonoLabel
 import com.orch.app.ui.theme.OrchMotion
 import com.orch.app.ui.theme.obsidianAmbientBackdrop
 import com.orch.app.ui.theme.obsidianGlass
@@ -811,7 +810,7 @@ private fun UsageMetricRow(label: String, value: String) {
         )
         Text(
             text = value,
-            style = OrchMonoLabel,
+            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
             color = MaterialTheme.colorScheme.onSurface
         )
     }

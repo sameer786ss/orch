@@ -57,8 +57,6 @@ import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchError
 import com.orch.app.ui.theme.OrchGlass
-import com.orch.app.ui.theme.OrchMonoBody
-import com.orch.app.ui.theme.OrchMonoLabel
 import com.orch.app.ui.theme.OrchSuccess
 import com.orch.app.ui.theme.OrchWarning
 import kotlinx.coroutines.CancellationException
@@ -451,18 +449,19 @@ private fun ChangeKindPill(kind: DiffChangeKind) {
 
 @Composable
 private fun DiffStatCounts(added: UInt, removed: UInt) {
+    val statStyle = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
     Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
         if (added > 0u) {
             Text(
                 text = "+$added",
-                style = OrchMonoLabel.copy(fontFeatureSettings = "tnum"),
+                style = statStyle,
                 color = OrchSuccess
             )
         }
         if (removed > 0u) {
             Text(
                 text = "-$removed",
-                style = OrchMonoLabel.copy(fontFeatureSettings = "tnum"),
+                style = statStyle,
                 color = OrchError
             )
         }
@@ -474,7 +473,7 @@ private fun DiffHunkCountLabel(hunkCount: UInt) {
     if (hunkCount == 0u) return
     Text(
         text = if (hunkCount == 1u) "1 hunk" else "$hunkCount hunks",
-        style = OrchMonoLabel.copy(fontFeatureSettings = "tnum"),
+        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
 }
@@ -492,7 +491,7 @@ private fun DiffTruncationBanner() {
 private fun DiffHunkHeaderRow(header: String) {
     Text(
         text = header,
-        style = OrchMonoLabel.copy(fontFeatureSettings = "tnum"),
+        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
@@ -525,7 +524,8 @@ private fun DiffCodeRow(
         DiffLineKind.REMOVE -> OrchError
         DiffLineKind.CONTEXT -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
     }
-    val gutterStyle = OrchMonoBody.copy(fontFeatureSettings = "tnum")
+    val bodyStyle = MaterialTheme.typography.bodyMedium
+    val gutterStyle = bodyStyle.copy(fontFeatureSettings = "tnum")
     val gutterColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
     val content = highlighted ?: AnnotatedString(line.text)
 
@@ -553,7 +553,7 @@ private fun DiffCodeRow(
             )
             Text(
                 text = sign,
-                style = OrchMonoBody.copy(
+                style = bodyStyle.copy(
                     fontWeight = if (line.kind == DiffLineKind.CONTEXT) FontWeight.Normal else FontWeight.SemiBold
                 ),
                 color = signColor,
@@ -564,7 +564,7 @@ private fun DiffCodeRow(
         }
         Text(
             text = if (content.isEmpty()) AnnotatedString(" ") else content,
-            style = OrchMonoBody,
+            style = bodyStyle,
             color = MaterialTheme.colorScheme.onSurface,
             softWrap = true,
             modifier = Modifier

@@ -59,7 +59,6 @@ import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
-import com.orch.app.ui.theme.OrchMonoBody
 import com.orch.app.ui.theme.OrchShimmerText
 import com.orch.app.ui.theme.OrchSuccess
 
@@ -129,8 +128,9 @@ fun TerminalPanelContent(
 
     val onSurfaceColor = MaterialTheme.colorScheme.onSurface
     val cursorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-    val termStyle = remember(onSurfaceColor) {
-        OrchMonoBody.copy(color = onSurfaceColor)
+    val baseTermStyle = MaterialTheme.typography.bodyMedium
+    val termStyle = remember(baseTermStyle, onSurfaceColor) {
+        baseTermStyle.copy(color = onSurfaceColor)
     }
 
     LaunchedEffect(listState) {
@@ -355,7 +355,7 @@ fun TerminalPanelContent(
                             if (commandState.text.isEmpty()) {
                                 Text(
                                     text = "Run command…",
-                                    style = OrchMonoBody,
+                                    style = baseTermStyle,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }

@@ -88,7 +88,6 @@ import com.orch.app.ui.icons.FileIcon
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchGlassHighlight
-import com.orch.app.ui.theme.OrchMonoLabel
 import com.orch.app.ui.theme.OrchMotion
 import com.orch.app.ui.theme.OrchShimmerText
 import com.orch.app.ui.theme.obsidianGlass
@@ -277,7 +276,7 @@ fun Composer(
                         )
                         Text(
                             text = entry.path,
-                            style = OrchMonoLabel,
+                            style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -557,7 +556,7 @@ private fun AttachmentStrip(attachments: List<PendingAttachment>, onRemove: (Uri
                     )
                     Text(
                         text = attachment.name,
-                        style = OrchMonoLabel,
+                        style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -764,7 +763,7 @@ private fun MicButton(
         if (recording) {
             OrchShimmerText(
                 text = String.format(Locale.US, "%d:%02d", elapsedSeconds / 60, elapsedSeconds % 60),
-                style = OrchMonoLabel,
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                 baseColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
                 highlightColor = OrchGlassHighlight
             )

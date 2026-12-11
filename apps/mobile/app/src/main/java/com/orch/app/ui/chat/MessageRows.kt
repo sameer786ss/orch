@@ -73,8 +73,6 @@ import com.orch.app.ui.icons.FileIcon
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchError
 import com.orch.app.ui.theme.OrchGlass
-import com.orch.app.ui.theme.OrchMonoBody
-import com.orch.app.ui.theme.OrchMonoLabel
 import com.orch.app.ui.theme.OrchMotion
 import com.orch.app.ui.theme.OrchShimmerText
 import com.orch.app.ui.theme.OrchSuccess
@@ -319,7 +317,7 @@ private fun AttachmentChip(
                 )
                 Text(
                     text = displayName,
-                    style = OrchMonoLabel,
+                    style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -328,7 +326,7 @@ private fun AttachmentChip(
                 if (detailLabel != null) {
                     Text(
                         text = detailLabel,
-                        style = OrchMonoLabel,
+                        style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1
                     )
@@ -616,7 +614,7 @@ private fun ToolRow(
                 if (output.isNotEmpty() && (diff == null || item.status == ToolStatus.ERROR)) {
                     Text(
                         text = output,
-                        style = OrchMonoBody,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -719,22 +717,23 @@ private fun FileTag(display: ToolDisplayInfo, filename: String, onOpenFile: (Str
             name = filename,
             size = 14.dp
         )
+        val metricStyle = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum")
         Text(
             text = filename,
-            style = OrchMonoLabel,
+            style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false)
         )
         display.lineRange?.let {
-            Text(it, style = OrchMonoLabel, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(it, style = metricStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         display.addedLines?.takeIf { it > 0u }?.let {
-            Text("+$it", style = OrchMonoLabel, color = OrchSuccess)
+            Text("+$it", style = metricStyle, color = OrchSuccess)
         }
         display.removedLines?.takeIf { it > 0u }?.let {
-            Text("-$it", style = OrchMonoLabel, color = OrchError)
+            Text("-$it", style = metricStyle, color = OrchError)
         }
     }
 }

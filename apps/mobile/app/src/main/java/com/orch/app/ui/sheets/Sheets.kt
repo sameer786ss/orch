@@ -69,7 +69,6 @@ import com.orch.app.ui.icons.FileIcon
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchGlassHighlight
-import com.orch.app.ui.theme.OrchMonoLabel
 import com.orch.app.ui.theme.OrchShimmerBlock
 import com.orch.app.ui.theme.OrchWarning
 import kotlinx.coroutines.delay
@@ -242,7 +241,7 @@ fun FilesPanelContent(
                                     )
                                     Text(
                                         text = entry.path,
-                                        style = OrchMonoLabel,
+                                        style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -545,7 +544,7 @@ fun AccountSheet(
                                     } else {
                                         String.format(Locale.US, "$%.2f", budget.costUsd)
                                     },
-                                    style = OrchMonoLabel,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
@@ -575,7 +574,7 @@ fun AccountSheet(
                                 if (budget.limitUsd > 0) {
                                     Text(
                                         text = String.format(Locale.US, "$%.2f left", budget.remaining.coerceAtLeast(0.0)),
-                                        style = OrchMonoLabel,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                                         color = if (!budget.allowed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
