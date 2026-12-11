@@ -13,14 +13,21 @@ export function ConnectorIcon({
   fallback?: ReactNode;
   className?: string;
 }) {
+  const storeIconUrl = useConnectorsStore((s) => s.connectors.find((c) => c.id === id)?.iconUrl);
+  const src = iconUrl ?? storeIconUrl ?? null;
+
   if (hasOfficialBrandLogo(id)) {
     return <BrandConnectorLogo id={id} className={className} />;
   }
 
-  const storeIconUrl = useConnectorsStore((s) => s.connectors.find((c) => c.id === id)?.iconUrl);
-  const src = iconUrl ?? storeIconUrl ?? null;
-
   if (!src) return <>{fallback}</>;
 
-  return <img src={src} alt="" className={className ?? "file-icon"} referrerPolicy="no-referrer" />;
+  return (
+    <img
+      src={src}
+      alt=""
+      className={className ? `img-icon ${className}` : "img-icon"}
+      referrerPolicy="no-referrer"
+    />
+  );
 }

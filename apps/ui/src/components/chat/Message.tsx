@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as m from "motion/react-m";
 import { Collapsible as CollapsiblePrimitive } from "radix-ui";
 import type { ChatMessageView, MessageItemView, ToolIcon } from "@orch/api-client";
@@ -71,6 +71,8 @@ function liveStatus(items: StepItem[]): string {
   return "Working";
 }
 
+const AUTO_SCROLL_THRESHOLD_PX = 24;
+
 function useAutoOpen(live: boolean) {
   const [toggled, setToggled] = useState<boolean | null>(null);
   const wasLive = useRef(live);
@@ -79,6 +81,54 @@ function useAutoOpen(live: boolean) {
     wasLive.current = live;
   }, [live]);
   return [toggled ?? live, setToggled] as const;
+}
+
+function useLiveAutoScroll<T extends HTMLElement>(active: boolean, open: boolean) {
+  const ref = useRef<T>(null);
+  const pinnedRef = useRef(true);
+  const lastScrollTopRef = useRef(0);
+
+  const onScroll = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= AUTO_SCROLL_THRESHOLD_PX;
+    if (atBottom) {
+      pinnedRef.current = true;
+    } else if (el.scrollTop < lastScrollTopRef.current - 2) {
+      pinnedRef.current = false;
+    }
+    lastScrollTopRef.current = el.scrollTop;
+  }, []);
+
+  useEffect(() => {
+    if (!active || !open) return;
+    const el = ref.current;
+    if (!el) return;
+    pinnedRef.current = true;
+    el.scrollTop = el.scrollHeight;
+    lastScrollTopRef.current = el.scrollTop;
+
+    let rafId = 0;
+    const sync = () => {
+      if (rafId !== 0) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        const node = ref.current;
+        if (!node || !pinnedRef.current) return;
+        node.scrollTop = node.scrollHeight;
+        lastScrollTopRef.current = node.scrollTop;
+      });
+    };
+
+    const observer = new MutationObserver(sync);
+    observer.observe(el, { childList: true, subtree: true, characterData: true });
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      observer.disconnect();
+    };
+  }, [active, open]);
+
+  return { ref, onScroll };
 }
 
 const Divider = memo(function Divider({ item }: { item: CompactedItem }) {
@@ -128,7 +178,9 @@ const ToolStep = memo(function ToolStep({ tool }: { tool: ToolCallItem }) {
   const [open, setOpen] = useState(false);
   const output = tool.output?.trim() ?? "";
   const diff = tool.diff ?? null;
+  const hasOutput = Boolean(output) && (!diff || tool.status === "error");
   const expandable = Boolean(output) || Boolean(diff);
+  const outputScroll = useLiveAutoScroll<HTMLPreElement>(tool.status === "running", open && hasOutput);
 
   if (!expandable) {
     return (
@@ -164,8 +216,10 @@ const ToolStep = memo(function ToolStep({ tool }: { tool: ToolCallItem }) {
       </CollapsiblePrimitive.Trigger>
       <CollapsiblePrimitive.Content className="step-body">
         {open && diff && <InlineDiffCard summary={diff} />}
-        {output && (!diff || tool.status === "error") && (
-          <pre className="step-output selectable">{output}</pre>
+        {hasOutput && (
+          <pre ref={outputScroll.ref} onScroll={outputScroll.onScroll} className="step-output selectable">
+            {output}
+          </pre>
         )}
       </CollapsiblePrimitive.Content>
     </CollapsiblePrimitive.Root>
@@ -174,6 +228,7 @@ const ToolStep = memo(function ToolStep({ tool }: { tool: ToolCallItem }) {
 
 const ThinkingStep = memo(function ThinkingStep({ item }: { item: ReasoningItem }) {
   const [open, setOpen] = useAutoOpen(item.active);
+  const scroll = useLiveAutoScroll<HTMLDivElement>(item.active, open);
   const liveMs = useLiveDurationMs(item.active, item.durationMs);
   const dur = formatDurationSeconds(liveMs);
 
@@ -191,7 +246,7 @@ const ThinkingStep = memo(function ThinkingStep({ item }: { item: ReasoningItem 
         <span className="disclosure-label">{label}</span>
         <Codicon name="chevron-right" className="chevron" />
       </CollapsiblePrimitive.Trigger>
-      <CollapsiblePrimitive.Content className="thinking">
+      <CollapsiblePrimitive.Content ref={scroll.ref} onScroll={scroll.onScroll} className="thinking">
         <Markdown>{item.text.trim()}</Markdown>
       </CollapsiblePrimitive.Content>
     </CollapsiblePrimitive.Root>
@@ -202,6 +257,7 @@ const WorkRun = memo(function WorkRun({ run, items }: { run: WorkRunItem; items:
   const live = run.active;
   const [autoOpen, setOpen] = useAutoOpen(live);
   const open = items.length > 0 && autoOpen;
+  const stepsScroll = useLiveAutoScroll<HTMLDivElement>(live, open);
   const liveMs = useLiveDurationMs(live, run.durationMs);
   const dur = formatDurationSeconds(liveMs);
   const stepSummary = !live && items.length > 0 ? `${items.length} ${items.length === 1 ? "step" : "steps"}` : null;
@@ -242,7 +298,7 @@ const WorkRun = memo(function WorkRun({ run, items }: { run: WorkRunItem; items:
         <span className="disclosure-label truncate">{label}</span>
         <Codicon name="chevron-right" className="chevron" />
       </CollapsiblePrimitive.Trigger>
-      <CollapsiblePrimitive.Content className="steps">
+      <CollapsiblePrimitive.Content ref={stepsScroll.ref} onScroll={stepsScroll.onScroll} className="steps">
         {items.map((item, index) =>
           item.type === "reasoning" ? (
             <ThinkingStep key={`reasoning-${index}`} item={item} />
@@ -285,12 +341,12 @@ function CopyAction({
   );
 }
 
-function UserMessage({ message }: { message: ChatMessageView }) {
+function UserMessage({ message, animate }: { message: ChatMessageView; animate: boolean }) {
   const text = message.text?.trim() ?? "";
   return (
     <m.div
       className="msg-user"
-      initial={{ opacity: 0, y: 5 }}
+      initial={animate ? { opacity: 0, y: 5 } : false}
       animate={{ opacity: 1, y: 0 }}
       transition={MOTION_FAST}
     >
@@ -314,7 +370,7 @@ function UserMessage({ message }: { message: ChatMessageView }) {
   );
 }
 
-function AssistantMessage({ message }: { message: ChatMessageView }) {
+function AssistantMessage({ message, animate }: { message: ChatMessageView; animate: boolean }) {
   const segments = useMemo(() => buildSegments(message.items), [message.items]);
   const fullText = useMemo(
     () =>
@@ -332,7 +388,7 @@ function AssistantMessage({ message }: { message: ChatMessageView }) {
     <m.div
       className="msg-bot"
       data-streaming={streaming || undefined}
-      initial={{ opacity: 0, y: 5 }}
+      initial={animate ? { opacity: 0, y: 5 } : false}
       animate={{ opacity: 1, y: 0 }}
       transition={MOTION_FAST}
     >
@@ -362,7 +418,7 @@ function AssistantMessage({ message }: { message: ChatMessageView }) {
   );
 }
 
-export const Message = memo(function Message({ message }: { message: ChatMessageView }) {
-  if (message.role === "user") return <UserMessage message={message} />;
-  return <AssistantMessage message={message} />;
+export const Message = memo(function Message({ message, animate = false }: { message: ChatMessageView; animate?: boolean }) {
+  if (message.role === "user") return <UserMessage message={message} animate={animate} />;
+  return <AssistantMessage message={message} animate={animate} />;
 });

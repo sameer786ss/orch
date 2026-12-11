@@ -329,7 +329,7 @@ export function Integrations() {
           )}
 
           <m.div
-            key={`${filter}:${query.trim()}`}
+            key={filter}
             className="int-sections"
             initial={{ opacity: 0, y: 4 }}
             animate={{ opacity: 1, y: 0 }}

@@ -34,7 +34,7 @@ export function Dialog({
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <AnimatePresence>
         {open && (
-          <DialogPrimitive.Portal forceMount>
+          <DialogPrimitive.Portal key="dialog-portal" forceMount>
             <DialogPrimitive.Overlay asChild forceMount>
               <m.div
                 className="scrim"
@@ -115,7 +115,7 @@ export function ConfirmDialog({
     <AlertDialogPrimitive.Root open={open} onOpenChange={(next) => !pending && onOpenChange(next)}>
       <AnimatePresence>
         {open && (
-          <AlertDialogPrimitive.Portal forceMount>
+          <AlertDialogPrimitive.Portal key="alert-dialog-portal" forceMount>
             <AlertDialogPrimitive.Overlay asChild forceMount>
               <m.div
                 className="scrim"

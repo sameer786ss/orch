@@ -1,0 +1,21 @@
+name: Stamp Desktop Version
+
+inputs:
+  version:
+    description: Release version to stamp
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        STAMP_VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        cd "$GITHUB_WORKSPACE"
+        perl -0777 -i -pe 's/("version"\s*:\s*")[^"]*(")/$1$ENV{STAMP_VERSION}$2/ or die "Failed to stamp tauri.conf.json\n"' apps/desktop/src-tauri/tauri.conf.json
+        perl -0777 -i -pe 's/^version = "[^"]*"/version = "$ENV{STAMP_VERSION}"/m or die "Failed to stamp Cargo.toml\n"' apps/desktop/src-tauri/Cargo.toml
+        if [[ -f Cargo.lock ]]; then
+          perl -0777 -i -pe 's/(\[\[package\]\]\r?\nname = "orch"\r?\nversion = ")[^"]*(")/$1$ENV{STAMP_VERSION}$2/ or die "Failed to stamp Cargo.lock\n"' Cargo.lock
+        fi

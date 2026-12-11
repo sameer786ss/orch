@@ -6,7 +6,7 @@ import StarterKit from "@tiptap/starter-kit";
 import Placeholder from "@tiptap/extension-placeholder";
 import { getBasename } from "../../lib/utils";
 import { revokeAttachmentPreviews } from "../../lib/native";
-import { HOME_ITEM, HOME_STAGGER, MOTION_FAST } from "../../lib/motion";
+import { MOTION_FAST, MOTION_HOME_LOWER, MOTION_SMOOTH } from "../../lib/motion";
 import { useChatStore } from "../../lib/store";
 import { useConnectorsStore } from "../../lib/connectors";
 import { useWorkspaceStore, workspaceMode } from "../../lib/workspaces";
@@ -326,81 +326,86 @@ export function Composer({ home }: { home: boolean }) {
     </div>
   );
 
-  if (!home) {
-    return <div className="dock-inner">{composerEl}</div>;
-  }
-
   return (
-    <m.div
-      className="dock-inner home-stage"
-      variants={HOME_STAGGER}
-      initial="hidden"
-      animate="show"
-    >
-      <m.div className="home-hero" variants={HOME_ITEM}>
-        <img src="/icon.png" alt="Orch" className="home-logo" />
-        <h1 className="home-title">
-          {currentProject ? `Build in ${currentProject.name}` : "What would you like to build?"}
-        </h1>
-        <div className="home-context">
-          <ProjectMenu />
-          <span className="home-meta">{workspaceMeta}</span>
-        </div>
-      </m.div>
+    <div className={home ? "dock-inner home-stage" : "dock-inner"}>
+      {home && (
+        <m.div
+          className="home-hero"
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={MOTION_SMOOTH}
+        >
+          <img src="/icon.png" alt="Orch" className="home-logo" />
+          <h1 className="home-title">
+            {currentProject ? `Build in ${currentProject.name}` : "What would you like to build?"}
+          </h1>
+          <div className="home-context">
+            <ProjectMenu />
+            <span className="home-meta">{workspaceMeta}</span>
+          </div>
+        </m.div>
+      )}
 
-      <m.div variants={HOME_ITEM}>{composerEl}</m.div>
+      {composerEl}
 
-      <m.div className="home-lower" variants={HOME_ITEM}>
-        <div className="home-prompts" role="group" aria-label="Suggested prompts">
-          {STARTERS.map((starter) => (
-            <button
-              key={starter.title}
-              type="button"
-              className="prompt-row"
-              onClick={() => prefillPrompt(starter.prompt)}
-            >
-              <span className="prompt-icon">
-                {starter.brand === "finder" ? (
-                  <FinderLogo />
-                ) : starter.brand === "chrome" ? (
-                  <ChromeLogo />
-                ) : starter.icon ? (
-                  <Codicon name={starter.icon} />
-                ) : null}
-              </span>
-              <span className="prompt-title truncate">{starter.title}</span>
-              <Codicon name="chevron-right" className="prompt-arrow" />
-            </button>
-          ))}
-        </div>
-
-        <div className="home-quickbar">
-          <div className="home-quick-actions">
-            <button type="button" className="home-action-link" onClick={() => setFinderOpen(true)}>
-              <FinderLogo />
-              <span>Browse files</span>
-            </button>
-            <span className="home-dot" aria-hidden="true">·</span>
-            <button type="button" className="home-action-link" onClick={openTerminal}>
-              <Codicon name="terminal" />
-              <span>Open terminal</span>
-            </button>
+      {home && (
+        <m.div
+          className="home-lower"
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={MOTION_HOME_LOWER}
+        >
+          <div className="home-prompts" role="group" aria-label="Suggested prompts">
+            {STARTERS.map((starter) => (
+              <button
+                key={starter.title}
+                type="button"
+                className="prompt-row"
+                onClick={() => prefillPrompt(starter.prompt)}
+              >
+                <span className="prompt-icon">
+                  {starter.brand === "finder" ? (
+                    <FinderLogo />
+                  ) : starter.brand === "chrome" ? (
+                    <ChromeLogo />
+                  ) : starter.icon ? (
+                    <Codicon name={starter.icon} />
+                  ) : null}
+                </span>
+                <span className="prompt-title truncate">{starter.title}</span>
+                <Codicon name="chevron-right" className="prompt-arrow" />
+              </button>
+            ))}
           </div>
 
-          {latestSession && (
-            <button
-              type="button"
-              className="home-resume"
-              title={latestSession.title || "Resume latest conversation"}
-              onClick={() => void selectSession(latestSession.id)}
-            >
-              <span className="home-resume-label">Resume</span>
-              <span className="home-resume-title truncate">{latestSession.title || "Recent session"}</span>
-              <Codicon name="chevron-right" />
-            </button>
-          )}
-        </div>
-      </m.div>
-    </m.div>
+          <div className="home-quickbar">
+            <div className="home-quick-actions">
+              <button type="button" className="home-action-link" onClick={() => setFinderOpen(true)}>
+                <FinderLogo />
+                <span>Browse files</span>
+              </button>
+              <span className="home-dot" aria-hidden="true">·</span>
+              <button type="button" className="home-action-link" onClick={openTerminal}>
+                <Codicon name="terminal" />
+                <span>Open terminal</span>
+              </button>
+            </div>
+
+            {latestSession && (
+              <button
+                type="button"
+                className="home-resume"
+                title={latestSession.title || "Resume latest conversation"}
+                onClick={() => void selectSession(latestSession.id)}
+              >
+                <span className="home-resume-label">Resume</span>
+                <span className="home-resume-title truncate">{latestSession.title || "Recent session"}</span>
+                <Codicon name="chevron-right" />
+              </button>
+            )}
+          </div>
+        </m.div>
+      )}
+    </div>
   );
 }

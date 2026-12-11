@@ -4,6 +4,7 @@ import * as Sentry from "@sentry/react";
 import App from "./App";
 import { native } from "./lib/native";
 import { initSentry } from "./lib/sentry";
+import "./assets/fonts.css";
 import "./assets/codicon.css";
 import "./global.css";
 

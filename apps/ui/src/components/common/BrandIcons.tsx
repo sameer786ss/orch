@@ -30,7 +30,7 @@ function SimpleBrandSvg({
 }) {
   return (
     <svg
-      viewBox="0 0 24 24"
+      viewBox="-2.5 -2.5 29 29"
       fill={color ?? `#${icon.hex}`}
       className={className ? `brand-svg ${className}` : "brand-svg"}
       aria-hidden="true"
@@ -43,7 +43,7 @@ function SimpleBrandSvg({
 export function FinderLogo({ className }: LogoProps) {
   return (
     <svg
-      viewBox="0 0 24 24"
+      viewBox="-1 -1 26 26"
       fill="none"
       className={className ? `brand-svg ${className}` : "brand-svg"}
       aria-hidden="true"
@@ -84,7 +84,7 @@ export function DesktopPcLogo({ className }: LogoProps) {
 export function ChromeLogo({ className }: LogoProps) {
   return (
     <svg
-      viewBox="0 0 24 24"
+      viewBox="-0.5 -0.5 25 25"
       fill="none"
       className={className ? `brand-svg ${className}` : "brand-svg"}
       aria-hidden="true"
@@ -101,7 +101,7 @@ export function ChromeLogo({ className }: LogoProps) {
 export function GoogleLogo({ className }: LogoProps) {
   return (
     <svg
-      viewBox="0 0 24 24"
+      viewBox="-0.5 -0.5 25 25"
       fill="none"
       className={className ? `brand-svg ${className}` : "brand-svg"}
       aria-hidden="true"

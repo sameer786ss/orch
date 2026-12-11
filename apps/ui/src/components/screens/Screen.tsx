@@ -7,19 +7,21 @@ export function Screen({ title, subtitle, children }: { title: string; subtitle:
   return (
     <div className="screen">
       <DotMatrixBackdrop />
-      <main className="screen-body">
-        <m.div
-          className="screen-content"
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={MOTION_SMOOTH}
-        >
-          <img src="/icon.png" alt="Orch" className="screen-logo" />
-          <h1>{title}</h1>
-          <p>{subtitle}</p>
-          <div className="screen-actions">{children}</div>
-        </m.div>
-      </main>
+      <div className="screen-scroll">
+        <main className="screen-body">
+          <m.div
+            className="screen-content"
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={MOTION_SMOOTH}
+          >
+            <img src="/icon.png" alt="Orch" className="screen-logo" />
+            <h1>{title}</h1>
+            <p>{subtitle}</p>
+            <div className="screen-actions">{children}</div>
+          </m.div>
+        </main>
+      </div>
     </div>
   );
 }

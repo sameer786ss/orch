@@ -1,0 +1,33 @@
+name: Prune Caches
+
+on:
+  workflow_call:
+    inputs:
+      prefixes:
+        description: Newline-separated cache key prefixes to prune
+        required: true
+        type: string
+
+permissions:
+  actions: write
+
+jobs:
+  prune:
+    name: Prune Superseded Caches
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      PREFIXES: ${{ inputs.prefixes }}
+    steps:
+      - name: Delete superseded caches
+        run: |
+          set -euo pipefail
+          while IFS= read -r prefix; do
+            [[ -z "$prefix" ]] && continue
+            while IFS= read -r id; do
+              if [[ -n "$id" ]]; then
+                gh cache delete "$id" --repo "$GITHUB_REPOSITORY"
+              fi
+            done < <(gh cache list --repo "$GITHUB_REPOSITORY" --key "$prefix" --sort created_at --order desc --limit 100 --json id --jq '.[1:][].id')
+          done <<< "$PREFIXES"

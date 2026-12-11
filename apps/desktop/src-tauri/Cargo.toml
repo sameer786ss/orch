@@ -76,5 +76,8 @@ tracing-subscriber = { workspace = true }
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = ["Win32_Graphics_Dwm", "Win32_Foundation"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+
 [lints]
 workspace = true

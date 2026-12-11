@@ -20,7 +20,7 @@
         },
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self' https://orchapi.duckdns.org wss://orchapi.duckdns.org https://orch.live https://*.sentry.io; frame-src 'none'; font-src 'self' data: blob: https://fonts.gstatic.com; object-src 'self' blob:; worker-src 'self' blob:; base-uri 'self'; form-action 'self'"
+          "value": "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self' https://orchapi.duckdns.org wss://orchapi.duckdns.org https://orch.live https://*.sentry.io; frame-src 'none'; font-src 'self' data: blob:; object-src 'self' blob:; worker-src 'self' blob:; base-uri 'self'; form-action 'self'"
         },
         {
           "key": "X-Content-Type-Options",

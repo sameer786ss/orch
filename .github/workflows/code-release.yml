@@ -70,10 +70,7 @@ jobs:
             build-essential pkg-config libssl-dev libasound2-dev \
             libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
 
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: "1.100.0"
-          components: ""
+      - uses: ./.github/actions/setup-rust
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -88,9 +85,6 @@ jobs:
         with:
           node-version: 22
           cache: "pnpm"
-
-      - name: Stamp version
-        run: node scripts/stamp-desktop-version.mjs "${{ inputs.version }}"
 
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile --prefer-offline --filter orch-ui... --filter @orch/api-client...
@@ -124,11 +118,9 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@master
+      - uses: ./.github/actions/setup-rust
         with:
-          toolchain: "1.100.0"
           targets: x86_64-apple-darwin
-          components: ""
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -142,23 +134,20 @@ jobs:
         with:
           tool: tauri-cli@2.13.0
 
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 22
-
       - uses: actions/download-artifact@v8
         with:
           name: desktop-ui-dist
           path: apps/ui/dist
 
       - name: Stamp version
-        shell: bash
-        run: node ../../scripts/stamp-desktop-version.mjs "${{ inputs.version }}"
+        uses: ./.github/actions/stamp-desktop-version
+        with:
+          version: ${{ inputs.version }}
 
       - name: Build macOS (Universal)
         run: |
           set -euo pipefail
-          printf '{"version":"%s","build":{"beforeBuildCommand":""},"bundle":{"createUpdaterArtifacts":false}}\n' "${{ inputs.version }}" > src-tauri/tauri.ci.conf.json
+          printf '{"build":{"beforeBuildCommand":""},"bundle":{"createUpdaterArtifacts":false}}\n' > src-tauri/tauri.ci.conf.json
           trap 'rm -f src-tauri/tauri.ci.conf.json' EXIT
           cargo tauri build --target universal-apple-darwin --bundles dmg --config src-tauri/tauri.ci.conf.json -- --profile dist
 
@@ -187,10 +176,7 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: "1.100.0"
-          components: ""
+      - uses: ./.github/actions/setup-rust
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -204,23 +190,20 @@ jobs:
         with:
           tool: tauri-cli@2.13.0
 
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 22
-
       - uses: actions/download-artifact@v8
         with:
           name: desktop-ui-dist
           path: apps/ui/dist
 
       - name: Stamp version
-        shell: bash
-        run: node ../../scripts/stamp-desktop-version.mjs "${{ inputs.version }}"
+        uses: ./.github/actions/stamp-desktop-version
+        with:
+          version: ${{ inputs.version }}
 
       - name: Build Windows Setup Executable
         shell: powershell
         run: |
-          Set-Content -Path src-tauri/tauri.ci.conf.json -Value '{"version":"${{ inputs.version }}","build":{"beforeBuildCommand":""}}'
+          Set-Content -Path src-tauri/tauri.ci.conf.json -Value '{"build":{"beforeBuildCommand":""}}'
           try {
             cargo tauri build --bundles nsis --config src-tauri/tauri.ci.conf.json -- --profile dist
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -285,14 +268,13 @@ jobs:
           done
           gh release edit "$tag" --draft=false --latest
 
-      - name: Delete superseded desktop caches
-        if: github.ref == 'refs/heads/main'
-        run: |
-          set -euo pipefail
-          for prefix in rust-frontend-codegen- rust-desktop-mac- rust-desktop-win- node-cache-Linux-pnpm-; do
-            while IFS= read -r id; do
-              if [[ -n "$id" ]]; then
-                gh cache delete "$id" --repo "$GITHUB_REPOSITORY"
-              fi
-            done < <(gh cache list --repo "$GITHUB_REPOSITORY" --key "$prefix" --sort created_at --order desc --limit 100 --json id --jq '.[1:][].id')
-          done
+  prune-cache:
+    needs: [publish-release]
+    if: success() && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/prune-caches.yml
+    with:
+      prefixes: |
+        rust-frontend-codegen-
+        rust-desktop-mac-
+        rust-desktop-win-
+        node-cache-Linux-pnpm-

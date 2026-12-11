@@ -5,8 +5,19 @@
 }
 
 .codicon[class*="codicon-"] {
-  font: normal normal normal 16px/1 codicon;
-  display: inline-block;
+  font-family: codicon;
+  font-style: normal;
+  font-weight: 400;
+  font-variant: normal;
+  font-size: var(--i, 16px);
+  line-height: 1;
+  width: var(--i, 16px);
+  height: var(--i, 16px);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  vertical-align: middle;
   text-decoration: none;
   text-rendering: auto;
   text-align: center;
@@ -14,6 +25,7 @@
   -moz-osx-font-smoothing: grayscale;
   user-select: none;
   -webkit-user-select: none;
+  pointer-events: none;
 }
 
 .codicon-add:before { content: "\ea60"; }

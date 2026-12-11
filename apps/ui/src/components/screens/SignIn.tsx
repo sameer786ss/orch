@@ -35,7 +35,7 @@ export function SignIn() {
       }
     >
       <Button variant="primary" size="xl" disabled={signingIn} aria-busy={signingIn} onClick={() => void signIn()}>
-        {signingIn ? <span className="spinner" /> : <GoogleLogo className="file-icon" />}
+        {signingIn ? <span className="spinner" /> : <GoogleLogo />}
         <span>{signingIn ? "Waiting for Google…" : "Continue with Google"}</span>
       </Button>
       {error && (

@@ -11,6 +11,10 @@ fn main() {
             .app_manifest(include_str!("orch.exe.manifest"));
         attrs = attrs.windows_attributes(windows);
         println!("cargo:rerun-if-changed=orch.exe.manifest");
+        if target.contains("msvc") {
+            println!("cargo:rustc-link-arg-bin=orch=/EXPORT:NvOptimusEnablement,DATA");
+            println!("cargo:rustc-link-arg-bin=orch=/EXPORT:AmdPowerXpressRequestHighPerformance,DATA");
+        }
     }
 
     tauri_build::try_build(attrs).expect("failed to run tauri build");

@@ -39,11 +39,9 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@master
+      - uses: ./.github/actions/setup-rust
         with:
-          toolchain: "1.100.0"
           targets: x86_64-unknown-linux-musl
-          components: ""
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -88,19 +86,8 @@ jobs:
           '
 
   prune-cache:
-    name: Prune Superseded Caches
-    runs-on: ubuntu-slim
-    timeout-minutes: 5
     needs: [deploy]
     if: success() && github.ref == 'refs/heads/main'
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-    steps:
-      - name: Delete superseded cloud caches
-        run: |
-          set -euo pipefail
-          while IFS= read -r id; do
-            if [[ -n "$id" ]]; then
-              gh cache delete "$id" --repo "$GITHUB_REPOSITORY"
-            fi
-          done < <(gh cache list --repo "$GITHUB_REPOSITORY" --key "rust-cloud-build-" --sort created_at --order desc --limit 100 --json id --jq '.[1:][].id')
+    uses: ./.github/workflows/prune-caches.yml
+    with:
+      prefixes: rust-cloud-build-

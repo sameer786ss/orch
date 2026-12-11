@@ -43,11 +43,9 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@master
+      - uses: ./.github/actions/setup-rust
         with:
-          toolchain: "1.100.0"
           targets: aarch64-linux-android
-          components: ""
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -161,21 +159,10 @@ jobs:
           gh release edit "$tag" --draft=false --latest=false
 
   prune-cache:
-    name: Prune Superseded Caches
-    runs-on: ubuntu-slim
-    timeout-minutes: 5
     needs: [release]
     if: success() && github.ref == 'refs/heads/main'
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-    steps:
-      - name: Delete superseded mobile caches
-        run: |
-          set -euo pipefail
-          for prefix in rust-app-release- "gradle-home-v1|"; do
-            while IFS= read -r id; do
-              if [[ -n "$id" ]]; then
-                gh cache delete "$id" --repo "$GITHUB_REPOSITORY"
-              fi
-            done < <(gh cache list --repo "$GITHUB_REPOSITORY" --key "$prefix" --sort created_at --order desc --limit 100 --json id --jq '.[1:][].id')
-          done
+    uses: ./.github/workflows/prune-caches.yml
+    with:
+      prefixes: |
+        rust-app-release-
+        gradle-home-v1|

@@ -20,11 +20,17 @@ function WindowControls() {
     if (!controls) return;
     let disposed = false;
     let unlisten: (() => void) | undefined;
+    let timer = 0;
     const sync = () => void controls.isMaximized().then((value) => !disposed && setMaximized(value));
+    const scheduleSync = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(sync, 60);
+    };
     sync();
-    void controls.onResized(sync).then((fn) => (disposed ? fn() : (unlisten = fn)));
+    void controls.onResized(scheduleSync).then((fn) => (disposed ? fn() : (unlisten = fn)));
     return () => {
       disposed = true;
+      window.clearTimeout(timer);
       unlisten?.();
     };
   }, [controls]);

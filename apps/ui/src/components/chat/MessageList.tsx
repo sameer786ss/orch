@@ -57,14 +57,22 @@ export function MessageList() {
   useEffect(() => {
     const inner = innerRef.current;
     if (!inner) return;
+    let rafId = 0;
     const observer = new ResizeObserver(() => {
-      const el = ref.current;
-      if (!el || prevHeight.current > 0 || !pinned.current) return;
-      el.scrollTop = el.scrollHeight;
-      lastScrollTop.current = el.scrollTop;
+      if (rafId !== 0) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        const el = ref.current;
+        if (!el || prevHeight.current > 0 || !pinned.current) return;
+        el.scrollTop = el.scrollHeight;
+        lastScrollTop.current = el.scrollTop;
+      });
     });
     observer.observe(inner);
-    return () => observer.disconnect();
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      observer.disconnect();
+    };
   }, []);
 
   const activeRev = activeTurn?.rev ?? -1;
@@ -113,9 +121,9 @@ export function MessageList() {
   }, [currentSessionId, messages, optimisticUser, activeRev, streaming, pinToBottom]);
 
   const rendered = [
-    ...messages,
-    ...(optimisticUser ? [optimisticUser] : []),
-    ...(activeTurn ? [activeTurn.message] : []),
+    ...messages.map((message) => ({ message, live: false })),
+    ...(optimisticUser ? [{ message: optimisticUser, live: true }] : []),
+    ...(activeTurn ? [{ message: activeTurn.message, live: true }] : []),
   ];
 
   return (
@@ -141,14 +149,15 @@ export function MessageList() {
               </Button>
             </div>
           )}
-          {rendered.map((message) => (
-            <Message key={renderKeys[message.id] ?? message.id} message={message} />
+          {rendered.map(({ message, live }) => (
+            <Message key={renderKeys[message.id] ?? message.id} message={message} animate={live} />
           ))}
         </div>
       </div>
       <AnimatePresence>
         {showJump && (
           <m.button
+            key="chat-jump"
             type="button"
             className="chat-jump"
             aria-label="Scroll to latest message"
@@ -156,6 +165,8 @@ export function MessageList() {
             initial={{ opacity: 0, y: 8, scale: 0.92 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 6, scale: 0.94 }}
+            whileHover={{ y: -1 }}
+            whileTap={{ scale: 0.95 }}
             transition={MOTION_FAST}
           >
             <Codicon name="arrow-down" />

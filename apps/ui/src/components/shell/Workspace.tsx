@@ -63,11 +63,16 @@ export function Workspace() {
         <section className="col">
           <ChatHeader />
           <div className="stage">
-            <div className="view" hidden={view !== "chat"}>
+            <div
+              className="view"
+              data-inactive={view !== "chat" || undefined}
+              aria-hidden={view !== "chat" || undefined}
+              inert={view !== "chat"}
+            >
               <ChatView visible={view === "chat"} />
             </div>
             {view === "integrations" && (
-              <div className="view">
+              <div className="view view-overlay">
                 <Integrations />
               </div>
             )}
