@@ -1,8 +1,10 @@
 use std::collections::hash_map::Entry as MapEntry;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::wire::events::{SessionRecordPage, ToolStatus};
-use crate::wire::views::{AttachmentView, ChatMessageView, MessageItemView, MessageRole};
+use crate::wire::views::{
+    AttachmentView, ChatMessageView, MessageItemView, MessageRole, ToolDiffSummary,
+};
 use rig::completion::Message;
 use rig::conversation::{
     is_attachment_text, Aside, AsideId, Author, CallRef, Conversation, EntryRef, Halt, MessageId,
@@ -41,12 +43,30 @@ pub fn project_tool_output<'a>(
 
 pub const ORCH_ATTACHMENTS_ASIDE: &str = "orch.attachments";
 pub const ORCH_COMPACTION_ASIDE: &str = "orch.compaction";
+pub const ORCH_TIMING_ASIDE: &str = "orch.timing";
+pub const ORCH_DIFFS_ASIDE: &str = "orch.diffs";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CompactionMetaAside {
     pub id: String,
     pub original_message_count: u64,
     pub ts: i64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnTimingAside {
+    #[serde(default)]
+    pub work_durations_ms: Vec<Option<u64>>,
+    #[serde(default)]
+    pub reasoning_durations_ms: Vec<Option<u64>>,
+}
+
+impl TurnTimingAside {
+    pub fn is_empty(&self) -> bool {
+        self.work_durations_ms.iter().all(Option::is_none)
+            && self.reasoning_durations_ms.iter().all(Option::is_none)
+    }
 }
 
 /// Stride between consecutive conversation entries (`1024, 2048, 3072, ...`),
@@ -78,6 +98,26 @@ pub fn set_attachments_aside(conv: &mut Conversation, after: MessageId, attachme
 pub fn set_compaction_aside(conv: &mut Conversation, after: MessageId, meta: &CompactionMetaAside) {
     let val = serde_json::to_value(meta).unwrap_or_default();
     conv.add_aside(Aside::new(ORCH_COMPACTION_ASIDE, Author::rig(), val).after(Some(after)));
+}
+
+pub fn set_timing_aside(conv: &mut Conversation, after: MessageId, timing: &TurnTimingAside) {
+    if timing.is_empty() {
+        return;
+    }
+    let val = serde_json::to_value(timing).unwrap_or_default();
+    conv.add_aside(Aside::new(ORCH_TIMING_ASIDE, Author::rig(), val).after(Some(after)));
+}
+
+pub fn set_diffs_aside(
+    conv: &mut Conversation,
+    after: MessageId,
+    diffs: &BTreeMap<String, ToolDiffSummary>,
+) {
+    if diffs.is_empty() {
+        return;
+    }
+    let val = serde_json::to_value(diffs).unwrap_or_default();
+    conv.add_aside(Aside::new(ORCH_DIFFS_ASIDE, Author::rig(), val).after(Some(after)));
 }
 
 fn collect_tool_results<'a>(
@@ -140,21 +180,38 @@ fn chronological_seqs(conv: &Conversation, summary_author: &Author) -> HashMap<M
     out
 }
 
-fn index_asides(conv: &Conversation) -> (
-    HashMap<MessageId, Vec<AttachmentView>>,
-    HashMap<MessageId, CompactionMetaAside>,
-) {
-    let mut attachments = HashMap::new();
-    let mut compactions = HashMap::new();
+struct IndexedAsides {
+    attachments: HashMap<MessageId, Vec<AttachmentView>>,
+    compactions: HashMap<MessageId, CompactionMetaAside>,
+    timings: HashMap<MessageId, TurnTimingAside>,
+    diffs_by_turn: HashMap<MessageId, HashMap<String, ToolDiffSummary>>,
+    diffs_global: HashMap<String, ToolDiffSummary>,
+}
+
+fn index_asides(conv: &Conversation) -> IndexedAsides {
+    let mut out = IndexedAsides {
+        attachments: HashMap::new(),
+        compactions: HashMap::new(),
+        timings: HashMap::new(),
+        diffs_by_turn: HashMap::new(),
+        diffs_global: HashMap::new(),
+    };
     for (_, aside) in conv.asides() {
         let Some(after) = aside.after else { continue };
         if let Some(a) = aside.read::<Vec<AttachmentView>>(ORCH_ATTACHMENTS_ASIDE) {
-            attachments.insert(after, a);
+            out.attachments.insert(after, a);
         } else if let Some(c) = aside.read::<CompactionMetaAside>(ORCH_COMPACTION_ASIDE) {
-            compactions.insert(after, c);
+            out.compactions.insert(after, c);
+        } else if let Some(t) = aside.read::<TurnTimingAside>(ORCH_TIMING_ASIDE) {
+            out.timings.insert(after, t);
+        } else if let Some(d) = aside.read::<HashMap<String, ToolDiffSummary>>(ORCH_DIFFS_ASIDE) {
+            for (k, v) in &d {
+                out.diffs_global.insert(k.clone(), v.clone());
+            }
+            out.diffs_by_turn.entry(after).or_default().extend(d);
         }
     }
-    (attachments, compactions)
+    out
 }
 
 fn extract_user_text(msg: &Message) -> String {
@@ -275,19 +332,32 @@ fn index_turn_outcomes(conv: &Conversation) -> TurnOutcomes {
     }
 }
 
-fn ensure_work_item(msg: &mut ChatMessageView, work_active: &mut bool) {
+fn ensure_work_item(
+    msg: &mut ChatMessageView,
+    work_active: &mut bool,
+    timing: Option<&TurnTimingAside>,
+    work_timing_idx: &mut usize,
+) {
     if !*work_active {
         let work_id = format!("{}-work-{}", msg.id, msg.items.len());
+        let duration_ms = timing
+            .and_then(|t| t.work_durations_ms.get(*work_timing_idx).copied().flatten());
+        *work_timing_idx += 1;
         msg.items.push(MessageItemView::Work {
             id: work_id,
             active: false,
             stopped: false,
+            duration_ms,
         });
         *work_active = true;
     }
 }
 
-fn mark_work_stopped(msg: &mut ChatMessageView) {
+fn mark_work_stopped(
+    msg: &mut ChatMessageView,
+    timing: Option<&TurnTimingAside>,
+    work_timing_idx: &mut usize,
+) {
     if let Some(MessageItemView::Work { stopped, .. }) = msg
         .items
         .iter_mut()
@@ -296,22 +366,29 @@ fn mark_work_stopped(msg: &mut ChatMessageView) {
     {
         *stopped = true;
     } else {
+        let duration_ms = timing
+            .and_then(|t| t.work_durations_ms.get(*work_timing_idx).copied().flatten());
+        *work_timing_idx += 1;
         msg.items.insert(
             0,
             MessageItemView::Work {
                 id: format!("{}-stopped", msg.id),
                 active: false,
                 stopped: true,
+                duration_ms,
             },
         );
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_turn_end(
     end: Option<TurnEnd>,
     turn_id: MessageId,
     turn_seq: i64,
     turn_ts: Option<i64>,
+    timing: Option<&TurnTimingAside>,
+    work_timing_idx: &mut usize,
     current: &mut Option<(i64, i64, ChatMessageView)>,
     out: &mut Vec<(i64, i64, ChatMessageView)>,
 ) {
@@ -341,9 +418,12 @@ fn apply_turn_end(
         }
         Some(TurnEnd::Stopped { .. }) => {
             if let Some((_, last, msg)) = current.as_mut() {
-                mark_work_stopped(msg);
+                mark_work_stopped(msg, timing, work_timing_idx);
                 *last = (*last).max(turn_seq) + 1;
             } else {
+                let duration_ms = timing
+                    .and_then(|t| t.work_durations_ms.get(*work_timing_idx).copied().flatten());
+                *work_timing_idx += 1;
                 let end_seq = turn_seq + 1;
                 out.push((
                     end_seq,
@@ -356,6 +436,7 @@ fn apply_turn_end(
                             id: format!("m{}-stopped", turn_id.get()),
                             active: false,
                             stopped: true,
+                            duration_ms,
                         }],
                         attachments: Vec::new(),
                         streaming: false,
@@ -406,6 +487,7 @@ fn emit_standalone_turn_end(
                         id: format!("m-stopped-{}", aside_id.get()),
                         active: false,
                         stopped: true,
+                        duration_ms: None,
                     }],
                     attachments: Vec::new(),
                     streaming: false,
@@ -443,7 +525,7 @@ pub fn project_conversation(conv: &Conversation) -> Vec<(i64, i64, ChatMessageVi
     let summary_author = rig_memory::summary_author();
     let seqs = chronological_seqs(conv, &summary_author);
     let tool_results = collect_tool_results(conv, &summary_author);
-    let (attachment_metas, compaction_metas) = index_asides(conv);
+    let asides = index_asides(conv);
     let mut turn_outcomes = index_turn_outcomes(conv);
 
     let mut out = Vec::new();
@@ -451,6 +533,8 @@ pub fn project_conversation(conv: &Conversation) -> Vec<(i64, i64, ChatMessageVi
     let mut active_turn: Option<(MessageId, i64, Option<i64>)> = None;
     let mut pending_anchors: Vec<(MessageId, i64)> = Vec::new();
     let mut work_open = false;
+    let mut work_timing_idx = 0usize;
+    let mut reasoning_timing_idx = 0usize;
 
     if let Some(early) = turn_outcomes.standalone_after.remove(&None) {
         let mut seq = 0i64;
@@ -466,7 +550,7 @@ pub fn project_conversation(conv: &Conversation) -> Vec<(i64, i64, ChatMessageVi
             let slot = ensure_assistant(&mut current, &entry, seq);
             slot.1 = seq;
             work_open = false;
-            let meta = compaction_metas.get(&entry.id);
+            let meta = asides.compactions.get(&entry.id);
             slot.2.items.push(MessageItemView::Compacted {
                 id: meta.map(|m| m.id.clone()).unwrap_or_else(|| format!("cmp-{}", entry.id.get())),
                 original_message_count: meta.map_or(0, |m| m.original_message_count),
@@ -496,6 +580,8 @@ pub fn project_conversation(conv: &Conversation) -> Vec<(i64, i64, ChatMessageVi
                         prev_id,
                         prev_seq,
                         prev_ts,
+                        asides.timings.get(&prev_id),
+                        &mut work_timing_idx,
                         &mut current,
                         &mut out,
                     );
@@ -507,8 +593,10 @@ pub fn project_conversation(conv: &Conversation) -> Vec<(i64, i64, ChatMessageVi
                     &mut out,
                 );
                 work_open = false;
+                work_timing_idx = 0;
+                reasoning_timing_idx = 0;
                 let text = extract_user_text(entry.message);
-                let attachments = attachment_metas.get(&entry.id).cloned().unwrap_or_default();
+                let attachments = asides.attachments.get(&entry.id).cloned().unwrap_or_default();
                 let user_ts = entry_ts_ms(entry.made);
                 out.push((
                     seq,
@@ -534,17 +622,27 @@ pub fn project_conversation(conv: &Conversation) -> Vec<(i64, i64, ChatMessageVi
                 if let Some(ts) = entry_ts_ms(entry.made) {
                     slot.2.ts = Some(ts);
                 }
+                let turn_timing = active_turn.and_then(|(id, _, _)| asides.timings.get(&id));
+                let turn_diffs = active_turn.and_then(|(id, _, _)| asides.diffs_by_turn.get(&id));
                 let msg = &mut slot.2;
                 let mut idx = msg.items.len();
                 let mut call_index = 0u32;
                 for block in &reply.content {
                     match block {
                         AssistantContent::Reasoning(r) if !r.text.trim().is_empty() => {
-                            ensure_work_item(msg, &mut work_open);
+                            ensure_work_item(msg, &mut work_open, turn_timing, &mut work_timing_idx);
+                            let duration_ms = turn_timing.and_then(|t| {
+                                t.reasoning_durations_ms
+                                    .get(reasoning_timing_idx)
+                                    .copied()
+                                    .flatten()
+                            });
+                            reasoning_timing_idx += 1;
                             msg.items.push(MessageItemView::Reasoning {
                                 id: format!("{}-{idx}", msg.id),
                                 text: r.text.clone(),
                                 active: false,
+                                duration_ms,
                             });
                             idx += 1;
                         }
@@ -554,9 +652,10 @@ pub fn project_conversation(conv: &Conversation) -> Vec<(i64, i64, ChatMessageVi
                                 index: call_index,
                             };
                             call_index += 1;
+                            let call_id = tc.id.to_string();
                             let name = tc.function.name.to_string();
                             let args = Value::Object(tc.function.arguments.clone());
-                            let display = tool_display_info(&name, &args);
+                            let mut display = tool_display_info(&name, &args);
                             let (output, status) = match tool_results.get(&call_ref) {
                                 Some(tr) => (
                                     project_tool_output(&name, &tr.content),
@@ -564,13 +663,22 @@ pub fn project_conversation(conv: &Conversation) -> Vec<(i64, i64, ChatMessageVi
                                 ),
                                 None => (None, ToolStatus::Error),
                             };
-                            ensure_work_item(msg, &mut work_open);
+                            let diff = turn_diffs
+                                .and_then(|m| m.get(&call_id).cloned())
+                                .or_else(|| asides.diffs_global.get(&call_id).cloned());
+                            if let Some(ref d) = diff {
+                                display.added_lines = (d.added_lines > 0).then_some(d.added_lines);
+                                display.removed_lines =
+                                    (d.removed_lines > 0).then_some(d.removed_lines);
+                            }
+                            ensure_work_item(msg, &mut work_open, turn_timing, &mut work_timing_idx);
                             msg.items.push(MessageItemView::ToolCall {
-                                id: tc.id.to_string(),
+                                id: call_id,
                                 name,
                                 display,
                                 output,
                                 status,
+                                diff,
                             });
                             idx += 1;
                         }
@@ -591,12 +699,15 @@ pub fn project_conversation(conv: &Conversation) -> Vec<(i64, i64, ChatMessageVi
         }
     }
 
+    let last_turn_timing = active_turn.and_then(|(id, _, _)| asides.timings.get(&id));
     if let Some((turn_id, turn_seq, turn_ts)) = active_turn.take() {
         apply_turn_end(
             turn_outcomes.by_request.get(&turn_id).cloned(),
             turn_id,
             turn_seq,
             turn_ts,
+            last_turn_timing,
+            &mut work_timing_idx,
             &mut current,
             &mut out,
         );
@@ -605,7 +716,7 @@ pub fn project_conversation(conv: &Conversation) -> Vec<(i64, i64, ChatMessageVi
     if conv.halted() == Some(Halt::Stopped)
         && let Some((_, _, msg)) = current.as_mut()
     {
-        mark_work_stopped(msg);
+        mark_work_stopped(msg, last_turn_timing, &mut work_timing_idx);
     }
 
     finish_assistant(&mut current, &mut out);

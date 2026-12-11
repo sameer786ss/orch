@@ -27,12 +27,6 @@ fn arg_str_list(args: &Value, key: &str) -> Option<String> {
     })
 }
 
-fn line_count(value: Option<&str>) -> Option<u32> {
-    let text = value.filter(|s| !s.is_empty())?;
-    let count = text.split('\n').count().saturating_sub(usize::from(text.ends_with('\n')));
-    u32::try_from(count).ok().filter(|&n| n > 0)
-}
-
 fn file_display_info(
     label: &str,
     active_label: &str,
@@ -91,31 +85,8 @@ pub fn tool_display_info(name: &str, args: &Value) -> ToolDisplayInfo {
             };
             file_display_info("Read", "Reading", arg_str(args, "path"), line_range, None, None)
         }
-        "write" => file_display_info(
-            "Wrote",
-            "Writing",
-            arg_str(args, "path"),
-            None,
-            line_count(args.get("content").and_then(Value::as_str)),
-            None,
-        ),
-        "edit" => {
-            let (mut added, mut removed) = (0u32, 0u32);
-            if let Some(edits) = args.get("edits").and_then(Value::as_array) {
-                for e in edits {
-                    added = added.saturating_add(line_count(e.get("new_text").and_then(Value::as_str)).unwrap_or(0));
-                    removed = removed.saturating_add(line_count(e.get("old_text").and_then(Value::as_str)).unwrap_or(0));
-                }
-            }
-            file_display_info(
-                "Edited",
-                "Editing",
-                arg_str(args, "path"),
-                None,
-                (added > 0).then_some(added),
-                (removed > 0).then_some(removed),
-            )
-        }
+        "write" => file_display_info("Wrote", "Writing", arg_str(args, "path"), None, None, None),
+        "edit" => file_display_info("Edited", "Editing", arg_str(args, "path"), None, None, None),
         "delete" => file_display_info("Deleted", "Deleting", arg_str(args, "path"), None, None, None),
         "search" => ToolDisplayInfo {
             label: "Searched Code".to_string(),

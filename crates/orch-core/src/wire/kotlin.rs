@@ -629,5 +629,11 @@ mod tests {
         assert!(kt.contains("val toolCount: UInt = 0u"));
         assert!(kt.contains("val ts: Long? = null"));
         assert!(kt.contains("val usage: TurnUsage? = null"));
+        assert!(kt.contains("enum class DiffChangeKind"));
+        assert!(kt.contains("enum class DiffLineKind"));
+        assert!(kt.contains("data class FileDiffDocument("));
+        assert!(kt.contains("data class ToolDiffSummary("));
+        assert!(kt.contains("val durationMs: ULong? = null"));
+        assert!(kt.contains("val diff: ToolDiffSummary? = null"));
     }
 }

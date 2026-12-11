@@ -12,6 +12,7 @@ import { useFileFinder } from "./FileFinder";
 import { TerminalView } from "./TerminalView";
 
 const FileViewer = lazy(() => import("./FileViewer").then((m) => ({ default: m.FileViewer })));
+const DiffView = lazy(() => import("./DiffView").then((m) => ({ default: m.DiffView })));
 const PdfViewer = lazy(() => import("./viewers/PdfViewer").then((m) => ({ default: m.PdfViewer })));
 const DocxViewer = lazy(() => import("./viewers/DocxViewer").then((m) => ({ default: m.DocxViewer })));
 const XlsxViewer = lazy(() => import("./viewers/XlsxViewer").then((m) => ({ default: m.XlsxViewer })));
@@ -25,11 +26,13 @@ const LOADING = (
 
 function tabName(tab: ArtifactTab): string {
   if (tab.kind === "terminal") return tab.label ?? "Terminal";
+  if (tab.kind === "diff") return tab.label ?? (tab.path ? `${getBasename(tab.path)} (diff)` : "Diff");
   return tab.label ?? (tab.path ? getBasename(tab.path) : tab.kind.toUpperCase());
 }
 
 function TabIcon({ tab }: { tab: ArtifactTab }) {
   if (tab.kind === "terminal") return <Codicon name="terminal" />;
+  if (tab.kind === "diff") return <Codicon name="diff" />;
   return <FileIcon name={tab.path ? getBasename(tab.path) : `file.${tab.kind}`} />;
 }
 
@@ -140,6 +143,10 @@ function TabBody({ tab, active }: { tab: ArtifactTab; active: boolean }) {
       >
         {tab.kind === "terminal" ? (
           <TerminalView id={tab.id} />
+        ) : tab.kind === "diff" && tab.diff ? (
+          <Suspense fallback={LOADING}>
+            <DiffView summary={tab.diff} />
+          </Suspense>
         ) : (
           tab.path && (
             <Suspense fallback={LOADING}>

@@ -3,6 +3,7 @@ package com.orch.app.ui
 import android.content.ContentResolver
 import android.net.Uri
 import com.orch.app.data.ApiError
+import com.orch.app.data.ArtifactContent
 import com.orch.app.data.ArtifactLoader
 import com.orch.app.data.ArtifactState
 import com.orch.app.data.CoreBridge
@@ -13,6 +14,7 @@ import com.orch.app.data.runCatchingSuspend
 import com.orch.app.data.toApiError
 import com.orch.app.terminal.SandboxTerminal
 import com.orch.app.terminal.TerminalUi
+import com.orch.app.ui.components.formatUnifiedPatch
 import io.sentry.Sentry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -32,7 +34,9 @@ import kotlinx.coroutines.withContext
 import com.orch.app.protocol.CloudFileEntry
 import com.orch.app.protocol.CloudProjectDto
 import com.orch.app.protocol.CloudTreeEntry
+import com.orch.app.protocol.FileDiffDocument
 import com.orch.app.protocol.SessionSummary
+import com.orch.app.protocol.ToolDiffSummary
 import java.io.File
 
 data class WorkspaceUi(
@@ -309,6 +313,7 @@ class WorkspaceViewModel(
             openSourceKey != null &&
             !openSourceKey.startsWith("blob://") &&
             !openSourceKey.startsWith("content://") &&
+            !openSourceKey.startsWith("diff://") &&
             (path == "." || normalizeFilePath(path) == normalizeFilePath(openSourceKey))
         ) {
             openFile(openSourceKey)
@@ -345,6 +350,22 @@ class WorkspaceViewModel(
         }
     }
 
+    fun openDiff(summary: ToolDiffSummary) {
+        val name = "${artifactDisplayName(summary.path)} (diff)"
+        artifactJob?.cancel()
+        _artifactUi.update { it.copy(state = ArtifactState.Loading(name, summary.path)) }
+        artifactJob = scope.launch {
+            val state = try {
+                artifactLoader.loadDiff(summary)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Throwable) {
+                ArtifactState.Failed(name, summary.path, failure.toApiError().message)
+            }
+            _artifactUi.update { it.copy(state = state) }
+        }
+    }
+
     fun closeArtifact() {
         artifactJob?.cancel()
         _artifactUi.update { it.copy(state = ArtifactState.Hidden) }
@@ -361,10 +382,16 @@ class WorkspaceViewModel(
         scope.launch {
             val message = try {
                 withContext(Dispatchers.IO) {
-                    val file = artifactLoader.download(workspace, path, name)
                     val output = resolver.openOutputStream(destination, "wt")
                         ?: throw ApiError(-1, "Unable to write the file.")
-                    output.use { sink -> file.inputStream().use { it.copyTo(sink) } }
+                    val content = state.content
+                    if (content is ArtifactContent.Diff) {
+                        val patchBytes = formatUnifiedPatch(content.document).toByteArray(Charsets.UTF_8)
+                        output.use { sink -> sink.write(patchBytes) }
+                    } else {
+                        val file = artifactLoader.download(workspace, path, name)
+                        output.use { sink -> file.inputStream().use { it.copyTo(sink) } }
+                    }
                 }
                 "Saved $name"
             } catch (cancelled: CancellationException) {
@@ -386,6 +413,8 @@ class WorkspaceViewModel(
     }
 
     suspend fun loadBlobFile(blobId: String): File? = artifactLoader.loadBlobFile(blobId)
+
+    suspend fun loadDiffDocument(blobId: String): FileDiffDocument = artifactLoader.loadDiffDocument(blobId)
 
     fun connectTerminal(workspace: String, cols: Int, rows: Int) = terminal.connect(workspace, cols, rows)
     fun sendTerminalInput(data: String) = terminal.sendInput(data)

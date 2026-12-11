@@ -219,9 +219,11 @@ fun OrchApp(
                             onPickModel = { sheet = Sheet.Models },
                             onRemoveAttachment = vm::removeAttachment,
                             onOpenFile = vm::openFile,
+                            onOpenDiff = vm::openDiff,
                             onLoadEarlier = vm::loadEarlier,
                             onRetryLoad = { vm.openSession(chat.sessionId, force = true) },
                             loadBlob = vm::loadBlobFile,
+                            loadDiff = vm::loadDiffDocument,
                             onStartDictation = vm::startDictation,
                             onPushDictationPcm = vm::pushDictationPcm,
                             onStopDictation = vm::stopDictation,
@@ -255,6 +257,7 @@ fun OrchApp(
                                 state = artifactUi.state,
                                 saving = artifactUi.saving,
                                 onSave = vm::saveArtifact,
+                                onOpenFile = vm::openFile,
                                 onDismiss = vm::closeArtifact
                             )
                         }
@@ -391,6 +394,7 @@ fun OrchApp(
             state = artifactUi.state,
             saving = artifactUi.saving,
             onSave = vm::saveArtifact,
+            onOpenFile = vm::openFile,
             onDismiss = vm::closeArtifact
         )
     }

@@ -3,6 +3,8 @@ package com.orch.app.data
 import android.content.ContentResolver
 import android.net.Uri
 import android.webkit.MimeTypeMap
+import com.orch.app.protocol.FileDiffDocument
+import com.orch.app.protocol.ToolDiffSummary
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -28,6 +30,7 @@ sealed interface ArtifactContent {
         val truncated: Boolean
     ) : ArtifactContent
     data class Text(val text: String, val truncated: Boolean, val markdown: Boolean) : ArtifactContent
+    data class Diff(val document: FileDiffDocument, val summary: ToolDiffSummary) : ArtifactContent
     data object DownloadOnly : ArtifactContent
 }
 
@@ -56,10 +59,12 @@ class ArtifactLoader(
     private val initialized = AtomicBoolean(false)
     private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val inflightBlobs = ConcurrentHashMap<String, Deferred<File?>>()
+    private val diffCache = ConcurrentHashMap<String, FileDiffDocument>()
 
     fun clear() {
         inflightBlobs.values.forEach { it.cancel() }
         inflightBlobs.clear()
+        diffCache.clear()
         cleanupScope.launch {
             synchronized(fsLock) {
                 root.deleteRecursively()
@@ -151,6 +156,31 @@ class ArtifactLoader(
     private fun blobFile(blobId: String): File {
         val safe = blobId.replace(UNSAFE, "_").take(128).ifEmpty { "blob" }
         return File(blobRoot, safe)
+    }
+
+    suspend fun loadDiffDocument(blobId: String): FileDiffDocument = withContext(Dispatchers.IO) {
+        diffCache[blobId]?.let { return@withContext it }
+        val file = loadBlobFile(blobId) ?: throw ApiError(404, "Diff payload is unavailable.")
+        val raw = file.readText(Charsets.UTF_8)
+        val decoded = OrchJson.decodeFromString<FileDiffDocument>(raw)
+        if (diffCache.size >= MAX_DIFF_CACHE) {
+            diffCache.clear()
+        }
+        diffCache[blobId] = decoded
+        decoded
+    }
+
+    suspend fun loadDiff(summary: ToolDiffSummary): ArtifactState.Ready = withContext(Dispatchers.IO) {
+        val document = loadDiffDocument(summary.blobId)
+        val baseName = artifactDisplayName(summary.path)
+        ArtifactState.Ready(
+            name = "$baseName (diff)",
+            path = summary.path,
+            mime = "text/x-diff",
+            sizeBytes = null,
+            content = ArtifactContent.Diff(document = document, summary = summary),
+            sourceKey = "diff://${summary.blobId}"
+        )
     }
 
     suspend fun load(workspace: String, path: String): ArtifactState.Ready = withContext(Dispatchers.IO) {
@@ -424,6 +454,7 @@ class ArtifactLoader(
     private companion object {
         const val MAX_TEXT_PREVIEW_BYTES = 512 * 1024
         const val MAX_TABLE_ROWS = 500
+        const val MAX_DIFF_CACHE = 64
         val UNSAFE = Regex("[^A-Za-z0-9._-]")
         val RASTER_IMAGES = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp", "ico", "heic", "heif", "avif")
         val DOWNLOAD_ONLY = setOf(

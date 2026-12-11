@@ -78,7 +78,9 @@ import kotlinx.coroutines.launch
 import com.orch.app.protocol.CloudFileEntry
 import com.orch.app.protocol.CloudProjectDto
 import com.orch.app.protocol.DictationEvent
+import com.orch.app.protocol.FileDiffDocument
 import com.orch.app.protocol.ModelInfo
+import com.orch.app.protocol.ToolDiffSummary
 import java.io.File
 
 private val BottomGap = 120.dp
@@ -110,9 +112,11 @@ fun ChatScreen(
     onPickModel: () -> Unit,
     onRemoveAttachment: (Uri) -> Unit,
     onOpenFile: (String) -> Unit,
+    onOpenDiff: (ToolDiffSummary) -> Unit,
     onLoadEarlier: () -> Unit,
     onRetryLoad: () -> Unit,
     loadBlob: suspend (String) -> File?,
+    loadDiff: suspend (String) -> FileDiffDocument,
     onStartDictation: suspend ((DictationEvent) -> Unit) -> Result<Unit>,
     onPushDictationPcm: (ByteArray) -> Unit,
     onStopDictation: () -> Unit,
@@ -160,7 +164,9 @@ fun ChatScreen(
                 connectorIcons = connectorIcons,
                 snackbarVisible = snackbar.currentSnackbarData != null,
                 loadBlob = loadBlob,
+                loadDiff = loadDiff,
                 onOpenFile = onOpenFile,
+                onOpenDiff = onOpenDiff,
                 onLoadEarlier = onLoadEarlier,
                 onRetryLoad = onRetryLoad
             )
@@ -326,7 +332,9 @@ private fun MessageList(
     connectorIcons: Map<String, String>,
     snackbarVisible: Boolean,
     loadBlob: suspend (String) -> File?,
+    loadDiff: suspend (String) -> FileDiffDocument,
     onOpenFile: (String) -> Unit,
+    onOpenDiff: (ToolDiffSummary) -> Unit,
     onLoadEarlier: () -> Unit,
     onRetryLoad: () -> Unit
 ) {
@@ -441,7 +449,7 @@ private fun MessageList(
                                 .widthIn(max = OrchDimens.ContentMaxWidth)
                                 .fillMaxWidth()
                         ) {
-                            ChatRowView(row, connectorIcons, loadBlob, onOpenFile, onLoadEarlier)
+                            ChatRowView(row, connectorIcons, loadBlob, loadDiff, onOpenFile, onOpenDiff, onLoadEarlier)
                         }
                     }
                 }

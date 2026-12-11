@@ -25,7 +25,8 @@ data class WorkRow(
     override val key: String,
     val items: List<MessageItemView>,
     val stopped: Boolean,
-    val live: Boolean
+    val live: Boolean,
+    val durationMs: ULong? = null
 ) : ChatRow
 
 @Immutable
@@ -82,6 +83,7 @@ fun rowsOf(
     var openWorkItems = ArrayList<MessageItemView>()
     var openWorkStopped = false
     var openWorkActive = false
+    var openWorkDurationMs: ULong? = null
     var workOrdinal = 0
     var compactionOrdinal = 0
     var textOrdinal = 0
@@ -93,13 +95,15 @@ fun rowsOf(
                 key = "$rowPrefix:w:${workOrdinal++}",
                 items = openWorkItems,
                 stopped = openWorkStopped,
-                live = message.streaming && openWorkActive
+                live = message.streaming && openWorkActive,
+                durationMs = openWorkDurationMs
             )
         }
         openWorkId = null
         openWorkItems = ArrayList()
         openWorkStopped = false
         openWorkActive = false
+        openWorkDurationMs = null
     }
 
     var index = 0
@@ -110,6 +114,7 @@ fun rowsOf(
                 openWorkId = item.id
                 openWorkStopped = item.stopped
                 openWorkActive = item.active
+                openWorkDurationMs = item.durationMs
                 index++
             }
             is MessageItemView.Reasoning -> {

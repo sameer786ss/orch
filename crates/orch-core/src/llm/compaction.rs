@@ -23,7 +23,8 @@ use crate::error::AppResult;
 use crate::llm::attachments::BuiltUserMessage;
 use crate::models::ModelInfo;
 use crate::projection::{
-    last_seq_of, project_after, set_attachments_aside, set_compaction_aside, CompactionMetaAside,
+    last_seq_of, project_after, set_attachments_aside, set_compaction_aside, set_diffs_aside,
+    set_timing_aside, CompactionMetaAside,
 };
 use crate::traits::SessionStore;
 use crate::turn::live_run::LiveRun;
@@ -243,6 +244,7 @@ impl ChatRun {
         let mut next = state.conversation.clone();
         let mut synced = state.run_messages_synced;
 
+        let mut turn_anchor_id = state.user_msg_id;
         if let Some(messages) = result.final_messages.take() {
             let mut count = 0usize;
             for (idx, msg) in messages.into_iter().enumerate() {
@@ -253,7 +255,7 @@ impl ChatRun {
             }
             synced = synced.max(count);
         } else if result.outcome != RunOutcome::Completed && synced == 0 {
-            next.push(prompt.clone());
+            turn_anchor_id = Some(next.push(prompt.clone()));
             next.open_turn();
             synced = 1;
         }
@@ -298,6 +300,19 @@ impl ChatRun {
                 }
                 next.end_turn(TurnEnd::Failed { why: reason.clone() });
             }
+        }
+
+        let anchor_id = turn_anchor_id.or_else(|| {
+            next.entries()
+                .rev()
+                .find(|e| e.is_request())
+                .map(|e| e.id)
+        });
+        if let (Some(live), Some(anchor)) = (&self.deps.live_run, anchor_id) {
+            let timing = live.export_turn_timing();
+            set_timing_aside(&mut next, anchor, &timing);
+            let diffs = live.export_turn_diffs();
+            set_diffs_aside(&mut next, anchor, &diffs);
         }
 
         let usage = result.pending_usage.take();

@@ -14,7 +14,8 @@ use super::models::{
     TranscribeTicketResponse,
 };
 use super::views::{
-    ActiveTurnView, AttachmentView, ChatMessageView, MessageItemView, MessageRole,
+    ActiveTurnView, AttachmentView, ChatMessageView, DiffChangeKind, DiffHunk, DiffLine,
+    DiffLineKind, FileDiffDocument, MessageItemView, MessageRole, ToolDiffSummary,
 };
 
 #[derive(OpenApi)]
@@ -46,6 +47,12 @@ use super::views::{
     ConnectorConnectRequest,
     MessageRole,
     AttachmentView,
+    DiffChangeKind,
+    DiffLineKind,
+    DiffLine,
+    DiffHunk,
+    FileDiffDocument,
+    ToolDiffSummary,
     MessageItemView,
     ChatMessageView,
     ActiveTurnView,

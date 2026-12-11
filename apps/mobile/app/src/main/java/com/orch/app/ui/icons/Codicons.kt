@@ -44,6 +44,7 @@ object Codicons {
     const val ClearAll: String = "\uEABF"
     const val Close: String = "\uEA76"
     const val Copy: String = "\uEBCC"
+    const val Diff: String = "\uEAE1"
     const val Download: String = "\uEC74"
     const val Extensions: String = "\uEAE6"
     const val File: String = "\uEA7B"
@@ -53,6 +54,7 @@ object Codicons {
     const val Folder: String = "\uEA83"
     const val FolderOpened: String = "\uEAF7"
     const val Globe: String = "\uEB01"
+    const val GoToFile: String = "\uEA94"
     const val Graph: String = "\uEB03"
     const val Menu: String = "\uEB94"
     const val Mic: String = "\uEC12"
@@ -60,12 +62,14 @@ object Codicons {
     const val Newline: String = "\uEBEA"
     const val PrimitiveSquare: String = "\uEA72"
     const val Refresh: String = "\uEB37"
+    const val ScreenFull: String = "\uEB4C"
     const val Search: String = "\uEA6D"
     const val SignOut: String = "\uEA6E"
     const val Table: String = "\uEBB7"
     const val Terminal: String = "\uEA85"
     const val Trash: String = "\uEA81"
     const val Warning: String = "\uEA6C"
+    const val WordWrap: String = "\uEB80"
 }
 
 @Composable

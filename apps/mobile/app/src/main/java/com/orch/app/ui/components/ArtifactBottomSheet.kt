@@ -109,6 +109,7 @@ fun ArtifactModalBottomSheet(
     state: ArtifactState,
     saving: Boolean,
     onSave: (Uri) -> Unit,
+    onOpenFile: (String) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     if (state is ArtifactState.Hidden) return
@@ -121,6 +122,7 @@ fun ArtifactModalBottomSheet(
             state = state,
             saving = saving,
             onSave = onSave,
+            onOpenFile = onOpenFile,
             onDismiss = onDismiss
         )
     }
@@ -131,14 +133,17 @@ fun ArtifactPanelContent(
     state: ArtifactState,
     saving: Boolean,
     onSave: (Uri) -> Unit,
+    onOpenFile: (String) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     if (state is ArtifactState.Hidden) return
 
     val name: String
+    val downloadName: String
     val subtitle: String
     val mime: String
     val canDownload: Boolean
+    val isDiff: Boolean
     val copyableText: String?
     when (state) {
         is ArtifactState.Ready -> {
@@ -146,26 +151,33 @@ fun ArtifactPanelContent(
             subtitle = state.sizeBytes?.let { "${state.path}  ·  ${formatBytes(it)}" } ?: state.path
             mime = state.mime.ifBlank { DEFAULT_MIME }
             canDownload = true
+            isDiff = state.content is ArtifactContent.Diff
+            downloadName = if (isDiff) "${state.path.substringAfterLast('/')}.patch" else name
             copyableText = when (val c = state.content) {
                 is ArtifactContent.Text -> c.text
                 is ArtifactContent.Html -> c.text
                 is ArtifactContent.Svg -> c.text
                 is ArtifactContent.Table -> c.rawText
+                is ArtifactContent.Diff -> formatUnifiedPatch(c.document)
                 else -> null
             }
         }
         is ArtifactState.Failed -> {
             name = state.name
+            downloadName = state.name
             subtitle = state.path
             mime = DEFAULT_MIME
             canDownload = false
+            isDiff = false
             copyableText = null
         }
         is ArtifactState.Loading -> {
             name = state.name
+            downloadName = state.name
             subtitle = state.path
             mime = DEFAULT_MIME
             canDownload = false
+            isDiff = false
             copyableText = null
         }
         ArtifactState.Hidden -> return
@@ -187,7 +199,7 @@ fun ArtifactPanelContent(
     }
     val download = {
         if (canDownload) {
-            saveLauncher.launch(name to mime)
+            saveLauncher.launch(downloadName to mime)
         }
     }
 
@@ -195,7 +207,18 @@ fun ArtifactPanelContent(
         OrchSheetHeader(
             title = name,
             subtitle = subtitle,
-            leading = { FileIcon(name = name, size = 22.dp) },
+            leading = {
+                if (isDiff) {
+                    Codicon(
+                        glyph = Codicons.Diff,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        size = 20.dp
+                    )
+                } else {
+                    FileIcon(name = name, size = 22.dp)
+                }
+            },
             onClose = onDismiss,
             actions = {
                 if (copyableText != null) {
@@ -209,7 +232,7 @@ fun ArtifactPanelContent(
                     ) {
                         Codicon(
                             glyph = if (copied) Codicons.Check else Codicons.Copy,
-                            contentDescription = if (copied) "Copied" else "Copy contents",
+                            contentDescription = if (copied) "Copied" else if (isDiff) "Copy patch" else "Copy contents",
                             tint = if (copied) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
                         )
                     }
@@ -226,7 +249,7 @@ fun ArtifactPanelContent(
                     IconButton(onClick = download) {
                         Codicon(
                             glyph = Codicons.Download,
-                            contentDescription = "Download",
+                            contentDescription = if (isDiff) "Download patch" else "Download",
                             tint = MaterialTheme.colorScheme.onSurface
                         )
                     }
@@ -252,6 +275,7 @@ fun ArtifactPanelContent(
                     is ArtifactContent.Html -> HtmlViewer(content, name)
                     is ArtifactContent.Table -> TableViewer(content, name)
                     is ArtifactContent.Text -> TextViewer(content, name)
+                    is ArtifactContent.Diff -> DiffArtifactView(content.document, content.summary, onOpenFile)
                     ArtifactContent.DownloadOnly -> DownloadPanel(
                         fileName = name,
                         title = name,

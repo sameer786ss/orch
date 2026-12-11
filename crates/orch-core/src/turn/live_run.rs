@@ -1,7 +1,11 @@
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Instant;
 
 use crate::wire::events::{SessionStreamEvent, ToolDisplayInfo, ToolStatus, TurnUsage};
-use crate::wire::views::{ActiveTurnView, ChatMessageView, MessageItemView, MessageRole};
+use crate::wire::views::{
+    ActiveTurnView, ChatMessageView, MessageItemView, MessageRole, ToolDiffSummary,
+};
 use rig::message::{AssistantContent, ToolCall, ToolResult};
 use rig::streaming::StreamEvent;
 use serde_json::Value;
@@ -9,8 +13,8 @@ use tokio::sync::{broadcast, mpsc, watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::config;
-use crate::projection::project_tool_output;
-use crate::tools::tool_display_info;
+use crate::projection::{project_tool_output, TurnTimingAside};
+use crate::tools::{tool_display_info, DiffRecorder};
 use crate::traits::SessionStore;
 
 const LIVE_BROADCAST_CAPACITY: usize = 512;
@@ -29,6 +33,10 @@ pub enum LiveBroadcast {
 
 struct LiveState {
     turn: ActiveTurnView,
+    turn_started: Instant,
+    work_starts: HashMap<String, Instant>,
+    reasoning_starts: HashMap<String, Instant>,
+    tool_diffs: BTreeMap<String, ToolDiffSummary>,
     work_open: bool,
     finished: bool,
     save_failed: bool,
@@ -41,6 +49,7 @@ pub struct LiveRun {
     pub run_id: String,
     pub idempotency_key: Option<String>,
     pub cancel: CancellationToken,
+    pub diff_recorder: Arc<DiffRecorder>,
     inner: Mutex<LiveState>,
     tx: broadcast::Sender<LiveBroadcast>,
     done: watch::Sender<bool>,
@@ -60,6 +69,7 @@ impl LiveRun {
             run_id: run_id.clone(),
             idempotency_key,
             cancel: CancellationToken::new(),
+            diff_recorder: Arc::new(DiffRecorder::new()),
             inner: Mutex::new(LiveState {
                 turn: ActiveTurnView {
                     run_id: run_id.clone(),
@@ -78,6 +88,10 @@ impl LiveRun {
                     },
                     usage: None,
                 },
+                turn_started: Instant::now(),
+                work_starts: HashMap::new(),
+                reasoning_starts: HashMap::new(),
+                tool_diffs: BTreeMap::new(),
                 work_open: false,
                 finished: false,
                 save_failed: false,
@@ -105,21 +119,56 @@ impl LiveRun {
         format!("{}-{turn_idx}-{part_idx}", self.run_id)
     }
 
+    fn snapshot_turn(inner: &LiveState) -> ActiveTurnView {
+        let mut turn = inner.turn.clone();
+        for item in &mut turn.message.items {
+            match item {
+                MessageItemView::Work {
+                    id,
+                    active: true,
+                    duration_ms,
+                    ..
+                } => {
+                    if let Some(started) = inner.work_starts.get(id) {
+                        *duration_ms = Some(started.elapsed().as_millis() as u64);
+                    }
+                }
+                MessageItemView::Reasoning {
+                    id,
+                    active: true,
+                    duration_ms,
+                    ..
+                } => {
+                    if let Some(started) = inner.reasoning_starts.get(id) {
+                        *duration_ms = Some(started.elapsed().as_millis() as u64);
+                    }
+                }
+                _ => {}
+            }
+        }
+        turn
+    }
+
     fn emit_snapshot(tx: &broadcast::Sender<LiveBroadcast>, inner: &mut LiveState) {
         inner.turn.rev = inner.turn.rev.saturating_add(1);
-        let _ = tx.send(LiveBroadcast::Event(SessionStreamEvent::ActiveTurn {
-            turn: inner.turn.clone(),
-        }));
+        let turn = Self::snapshot_turn(inner);
+        let _ = tx.send(LiveBroadcast::Event(SessionStreamEvent::ActiveTurn { turn }));
     }
 
     fn ensure_work(inner: &mut LiveState, turn_idx: usize) {
         if !inner.work_open {
             inner.work_open = true;
-            let work_id = format!("{}-work-{turn_idx}-{}", inner.turn.run_id, inner.turn.message.items.len());
+            let work_id = format!(
+                "{}-work-{turn_idx}-{}",
+                inner.turn.run_id,
+                inner.turn.message.items.len()
+            );
+            inner.work_starts.insert(work_id.clone(), Instant::now());
             inner.turn.message.items.push(MessageItemView::Work {
                 id: work_id,
                 active: true,
                 stopped: false,
+                duration_ms: Some(0),
             });
         }
     }
@@ -134,22 +183,26 @@ impl LiveRun {
                     .iter()
                     .any(|i| matches!(i, MessageItemView::Work { .. }))
             {
+                let elapsed = inner.turn_started.elapsed().as_millis() as u64;
                 inner.turn.message.items.insert(
                     0,
                     MessageItemView::Work {
                         id: format!("{}-stopped", inner.turn.run_id),
                         active: false,
                         stopped: true,
+                        duration_ms: Some(elapsed),
                     },
                 );
             }
             return;
         }
         inner.work_open = false;
+        let mut closed_id = None;
         if let Some(MessageItemView::Work {
+            id,
             active,
             stopped: st,
-            ..
+            duration_ms,
         }) = inner
             .turn
             .message
@@ -160,21 +213,44 @@ impl LiveRun {
         {
             *active = false;
             *st = stopped;
+            if let Some(started) = inner.work_starts.get(id) {
+                *duration_ms = Some(started.elapsed().as_millis() as u64);
+            }
+            closed_id = Some(id.clone());
+        }
+        if let Some(id) = closed_id {
+            inner.work_starts.remove(&id);
         }
     }
 
     fn deactivate_open_items(inner: &mut LiveState, interrupted: bool) {
         Self::close_work(inner, interrupted);
+        let mut finished_reasoning = Vec::new();
         for item in &mut inner.turn.message.items {
             match item {
-                MessageItemView::Text { active, .. } | MessageItemView::Reasoning { active, .. } if *active => {
+                MessageItemView::Text { active, .. } if *active => {
                     *active = false;
+                }
+                MessageItemView::Reasoning {
+                    id,
+                    active,
+                    duration_ms,
+                    ..
+                } if *active => {
+                    *active = false;
+                    if let Some(started) = inner.reasoning_starts.get(id) {
+                        *duration_ms = Some(started.elapsed().as_millis() as u64);
+                    }
+                    finished_reasoning.push(id.clone());
                 }
                 MessageItemView::ToolCall { status, .. } if *status == ToolStatus::Running => {
                     *status = if interrupted { ToolStatus::Error } else { ToolStatus::Done };
                 }
                 _ => {}
             }
+        }
+        for id in finished_reasoning {
+            inner.reasoning_starts.remove(&id);
         }
     }
 
@@ -208,10 +284,12 @@ impl LiveRun {
                         return;
                     }
                     Self::ensure_work(&mut inner, turn_idx);
+                    inner.reasoning_starts.insert(id.clone(), Instant::now());
                     inner.turn.message.items.push(MessageItemView::Reasoning {
                         id,
                         text,
                         active: true,
+                        duration_ms: Some(0),
                     });
                     Self::emit_snapshot(&self.tx, &mut inner);
                 }
@@ -293,6 +371,10 @@ impl LiveRun {
                         Self::emit_snapshot(&self.tx, &mut inner);
                     }
                     AssistantContent::Reasoning(r) => {
+                        let elapsed = inner
+                            .reasoning_starts
+                            .remove(&id)
+                            .map(|s| s.elapsed().as_millis() as u64);
                         if let Some(pos) = inner
                             .turn
                             .message
@@ -304,11 +386,15 @@ impl LiveRun {
                                 if let Some(MessageItemView::Reasoning {
                                     text,
                                     active,
+                                    duration_ms,
                                     ..
                                 }) = inner.turn.message.items.get_mut(pos)
                                 {
                                     *text = r.text;
                                     *active = false;
+                                    if elapsed.is_some() {
+                                        *duration_ms = elapsed;
+                                    }
                                 }
                             } else {
                                 inner.turn.message.items.remove(pos);
@@ -319,6 +405,7 @@ impl LiveRun {
                                 id,
                                 text: r.text,
                                 active: false,
+                                duration_ms: elapsed,
                             });
                         }
                         Self::emit_snapshot(&self.tx, &mut inner);
@@ -360,6 +447,7 @@ impl LiveRun {
             display,
             output: None,
             status: ToolStatus::Running,
+            diff: None,
         });
         Self::emit_snapshot(&self.tx, &mut inner);
     }
@@ -367,26 +455,45 @@ impl LiveRun {
     pub fn on_tool_committed(&self, call: &ToolCall) {
         let mut inner = self.lock();
         let id = call.id.to_string();
-        let (next_name, next_display) = Self::display_for_call(call);
-        if let Some(MessageItemView::ToolCall { name, display, .. }) = inner
+        let (next_name, mut next_display) = Self::display_for_call(call);
+        if let Some(MessageItemView::ToolCall {
+            name,
+            display,
+            diff,
+            ..
+        }) = inner
             .turn
             .message
             .items
             .iter_mut()
             .rev()
             .find(|i| matches!(i, MessageItemView::ToolCall { id: eid, .. } if *eid == id))
-            && (*name != next_name || *display != next_display)
         {
-            *name = next_name;
-            *display = next_display;
-            Self::emit_snapshot(&self.tx, &mut inner);
+            if let Some(ref d) = *diff {
+                next_display.added_lines = (d.added_lines > 0).then_some(d.added_lines);
+                next_display.removed_lines = (d.removed_lines > 0).then_some(d.removed_lines);
+            }
+            if *name != next_name || *display != next_display {
+                *name = next_name;
+                *display = next_display;
+                Self::emit_snapshot(&self.tx, &mut inner);
+            }
         }
     }
 
     pub fn on_tool_result(&self, result: &ToolResult) {
         let mut inner = self.lock();
         let call_id = result.call.to_string();
-        if let Some(MessageItemView::ToolCall { name, output, status, .. }) = inner
+        let mut recorded_diff: Option<ToolDiffSummary> = None;
+        let mut updated = false;
+        if let Some(MessageItemView::ToolCall {
+            name,
+            display,
+            output,
+            status,
+            diff,
+            ..
+        }) = inner
             .turn
             .message
             .items
@@ -396,6 +503,22 @@ impl LiveRun {
         {
             *output = project_tool_output(name, &result.content);
             *status = if result.is_error { ToolStatus::Error } else { ToolStatus::Done };
+            if !result.is_error
+                && matches!(name.as_str(), "write" | "edit" | "delete")
+                && let Some(raw_path) = display.full_path.as_deref()
+                && let Some(summary) = self.diff_recorder.take(name, raw_path)
+            {
+                display.added_lines = (summary.added_lines > 0).then_some(summary.added_lines);
+                display.removed_lines = (summary.removed_lines > 0).then_some(summary.removed_lines);
+                *diff = Some(summary.clone());
+                recorded_diff = Some(summary);
+            }
+            updated = true;
+        }
+        if let Some(summary) = recorded_diff {
+            inner.tool_diffs.insert(call_id, summary);
+        }
+        if updated {
             Self::emit_snapshot(&self.tx, &mut inner);
         }
     }
@@ -411,6 +534,8 @@ impl LiveRun {
             MessageItemView::Work { id, .. } => !id.starts_with(&work_prefix),
             _ => true,
         });
+        inner.work_starts.retain(|id, _| !id.starts_with(&work_prefix));
+        inner.reasoning_starts.retain(|id, _| !id.starts_with(&prefix));
         if !inner
             .turn
             .message
@@ -464,6 +589,54 @@ impl LiveRun {
             inner.turn.message.error = error;
         }
         Self::emit_snapshot(&self.tx, &mut inner);
+    }
+
+    pub fn export_turn_timing(&self) -> TurnTimingAside {
+        let inner = self.lock();
+        let mut work_durations_ms = Vec::new();
+        let mut reasoning_durations_ms = Vec::new();
+        for item in &inner.turn.message.items {
+            match item {
+                MessageItemView::Work {
+                    id,
+                    active,
+                    duration_ms,
+                    ..
+                } => {
+                    let ms = if *active {
+                        inner.work_starts.get(id).map(|s| s.elapsed().as_millis() as u64)
+                    } else {
+                        *duration_ms
+                    };
+                    work_durations_ms.push(ms);
+                }
+                MessageItemView::Reasoning {
+                    id,
+                    active,
+                    duration_ms,
+                    ..
+                } => {
+                    let ms = if *active {
+                        inner
+                            .reasoning_starts
+                            .get(id)
+                            .map(|s| s.elapsed().as_millis() as u64)
+                    } else {
+                        *duration_ms
+                    };
+                    reasoning_durations_ms.push(ms);
+                }
+                _ => {}
+            }
+        }
+        TurnTimingAside {
+            work_durations_ms,
+            reasoning_durations_ms,
+        }
+    }
+
+    pub fn export_turn_diffs(&self) -> BTreeMap<String, ToolDiffSummary> {
+        self.lock().tool_diffs.clone()
     }
 
     pub fn record_committed_seq(&self, seq: i64) {
@@ -542,7 +715,7 @@ impl LiveRun {
     ) {
         let inner = self.lock();
         (
-            inner.turn.clone(),
+            Self::snapshot_turn(&inner),
             inner.finished,
             inner.save_failed,
             inner.save_error.clone(),
@@ -554,7 +727,7 @@ impl LiveRun {
     pub fn current_state(&self) -> (ActiveTurnView, bool, bool, Option<String>, Option<i64>) {
         let inner = self.lock();
         (
-            inner.turn.clone(),
+            Self::snapshot_turn(&inner),
             inner.finished,
             inner.save_failed,
             inner.save_error.clone(),

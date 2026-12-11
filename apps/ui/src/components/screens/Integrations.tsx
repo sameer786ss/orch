@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Tabs as TabsPrimitive } from "radix-ui";
 import { useConnectorsStore, type ConnectorDto } from "../../lib/connectors";
 import { errorMessage } from "../../lib/transport";
@@ -72,6 +72,8 @@ export function Integrations() {
   const setError = useConnectorsStore((s) => s.setError);
   const [pending, setPending] = useState<Pending | null>(null);
   const [filter, setFilter] = useState("all");
+  const tabsRef = useRef<HTMLDivElement>(null);
+  const [scrollEdges, setScrollEdges] = useState({ left: false, right: false });
 
   useEffect(() => {
     void refresh();
@@ -141,6 +143,51 @@ export function Integrations() {
     ];
   }, [connectors]);
 
+  const updateScrollEdges = useCallback(() => {
+    const el = tabsRef.current;
+    if (!el) return;
+    const left = el.scrollLeft > 2;
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+    setScrollEdges((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+  }, []);
+
+  useEffect(() => {
+    const el = tabsRef.current;
+    if (!el) return;
+    updateScrollEdges();
+    const onScroll = () => updateScrollEdges();
+    const onWheel = (e: WheelEvent) => {
+      if (el.scrollWidth <= el.clientWidth) return;
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        el.scrollLeft += e.deltaY;
+        e.preventDefault();
+      }
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    el.addEventListener("wheel", onWheel, { passive: false });
+    const ro = new ResizeObserver(updateScrollEdges);
+    ro.observe(el);
+    return () => {
+      el.removeEventListener("scroll", onScroll);
+      el.removeEventListener("wheel", onWheel);
+      ro.disconnect();
+    };
+  }, [loaded, filters.length, updateScrollEdges]);
+
+  useEffect(() => {
+    const el = tabsRef.current;
+    if (!el) return;
+    const active = el.querySelector<HTMLElement>('[data-state="active"]');
+    active?.scrollIntoView({ behavior: "smooth", inline: "nearest", block: "nearest" });
+  }, [filter]);
+
+  const scrollTabsBy = useCallback((dir: -1 | 1) => {
+    const el = tabsRef.current;
+    if (!el) return;
+    const step = Math.max(160, Math.round(el.clientWidth * 0.6));
+    el.scrollBy({ left: dir * step, behavior: "smooth" });
+  }, []);
+
   const visible = useMemo(
     () =>
       filter === "all"
@@ -162,7 +209,23 @@ export function Integrations() {
   return (
     <TabsPrimitive.Root value={filter} onValueChange={setFilter} className="view">
       <div className="toolbar integrations-bar">
-        <TabsPrimitive.List className="tabs" aria-label="Filter integrations">
+        {scrollEdges.left && (
+          <IconButton
+            label="Scroll categories left"
+            size="xs"
+            className="integrations-scroll-btn"
+            onClick={() => scrollTabsBy(-1)}
+          >
+            <Codicon name="chevron-left" />
+          </IconButton>
+        )}
+        <TabsPrimitive.List
+          ref={tabsRef}
+          className="tabs"
+          aria-label="Filter integrations"
+          data-fade-left={scrollEdges.left || undefined}
+          data-fade-right={scrollEdges.right || undefined}
+        >
           {filters.map((f) => (
             <TabsPrimitive.Trigger key={f.id} value={f.id} className="tab">
               {f.label}
@@ -170,6 +233,16 @@ export function Integrations() {
             </TabsPrimitive.Trigger>
           ))}
         </TabsPrimitive.List>
+        {scrollEdges.right && (
+          <IconButton
+            label="Scroll categories right"
+            size="xs"
+            className="integrations-scroll-btn"
+            onClick={() => scrollTabsBy(1)}
+          >
+            <Codicon name="chevron-right" />
+          </IconButton>
+        )}
       </div>
       <div className="list" data-grid="">
         {error && (

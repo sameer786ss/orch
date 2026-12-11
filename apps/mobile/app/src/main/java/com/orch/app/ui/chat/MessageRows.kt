@@ -2,6 +2,7 @@ package com.orch.app.ui.chat
 
 import android.content.ClipData
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -70,6 +71,7 @@ import com.orch.app.chat.PendingRow
 import com.orch.app.chat.TextRow
 import com.orch.app.chat.UserRow
 import com.orch.app.chat.WorkRow
+import com.orch.app.ui.components.InlineDiffCard
 import com.orch.app.ui.components.OrchBanner
 import com.orch.app.ui.theme.OrchAdded
 import com.orch.app.ui.theme.OrchDimens
@@ -79,7 +81,9 @@ import com.orch.app.ui.theme.OrchRemoved
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.orch.app.protocol.AttachmentView
+import com.orch.app.protocol.FileDiffDocument
 import com.orch.app.protocol.MessageItemView
+import com.orch.app.protocol.ToolDiffSummary
 import com.orch.app.protocol.ToolDisplayInfo
 import com.orch.app.protocol.ToolIcon
 import com.orch.app.protocol.ToolStatus
@@ -92,12 +96,14 @@ fun ChatRowView(
     row: ChatRow,
     connectorIcons: Map<String, String> = emptyMap(),
     loadBlob: suspend (String) -> File?,
+    loadDiff: suspend (String) -> FileDiffDocument,
     onOpenFile: (String) -> Unit,
+    onOpenDiff: (ToolDiffSummary) -> Unit,
     onLoadEarlier: () -> Unit
 ) {
     when (row) {
         is UserRow -> UserBubble(row, loadBlob, onOpenFile)
-        is WorkRow -> WorkBlock(row, connectorIcons, onOpenFile)
+        is WorkRow -> WorkBlock(row, connectorIcons, loadDiff, onOpenFile, onOpenDiff)
         is TextRow -> ChatMarkdown(row.text, incremental = row.live)
         is PendingRow -> StatusLabel(row.label)
         is CompactionRow -> CompactionNotice(row)
@@ -239,11 +245,39 @@ private fun AttachmentChip(
     }
 }
 
+private fun liveWorkStatus(items: List<MessageItemView>): String {
+    for (i in items.indices.reversed()) {
+        val item = items[i]
+        if (item is MessageItemView.ToolCall && item.status == ToolStatus.RUNNING) {
+            val target = (item.display.filename ?: item.display.targetText ?: "")
+                .replace(Whitespace, " ")
+                .trim()
+            return if (target.isNotEmpty()) "${item.display.activeLabel} $target" else item.display.activeLabel
+        }
+    }
+    return "Working"
+}
+
 @Composable
-private fun WorkBlock(row: WorkRow, connectorIcons: Map<String, String>, onOpenFile: (String) -> Unit) {
+private fun WorkBlock(
+    row: WorkRow,
+    connectorIcons: Map<String, String>,
+    loadDiff: suspend (String) -> FileDiffDocument,
+    onOpenFile: (String) -> Unit,
+    onOpenDiff: (ToolDiffSummary) -> Unit
+) {
     var toggled by rememberSaveable(row.key, row.live) { mutableStateOf<Boolean?>(null) }
     val open = toggled ?: row.live
-    val title = if (row.stopped) "Worked · Stopped" else "Worked"
+    val liveMs = rememberLiveDurationMs(row.live, row.durationMs)
+    val dur = formatDurationSeconds(liveMs)
+    val title = when {
+        row.live -> {
+            val status = liveWorkStatus(row.items)
+            if (dur != null) "$status · $dur" else status
+        }
+        row.stopped -> if (dur != null) "Stopped · $dur" else "Stopped"
+        else -> if (dur != null) "Worked for $dur" else "Worked"
+    }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -256,12 +290,18 @@ private fun WorkBlock(row: WorkRow, connectorIcons: Map<String, String>, onOpenF
                 .padding(vertical = 4.dp, horizontal = 2.dp)
         ) {
             if (row.live) {
-                StatusLabel("Working")
+                StatusLabel(title)
             } else {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontWeight = FontWeight.Medium,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
             }
             Codicon(
@@ -280,7 +320,7 @@ private fun WorkBlock(row: WorkRow, connectorIcons: Map<String, String>, onOpenF
                 row.items.forEach { item ->
                     when (item) {
                         is MessageItemView.Reasoning -> ThinkingBlock(item)
-                        is MessageItemView.ToolCall -> ToolRow(item, connectorIcons, onOpenFile)
+                        is MessageItemView.ToolCall -> ToolRow(item, connectorIcons, loadDiff, onOpenFile, onOpenDiff)
                         else -> Unit
                     }
                 }
@@ -306,7 +346,10 @@ private fun StatusLabel(text: String) {
     val shimmerColors = remember(baseColor, highlightColor) { listOf(baseColor, highlightColor, baseColor) }
     Text(
         text = text,
-        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+        style = MaterialTheme.typography.bodyMedium.copy(
+            fontWeight = FontWeight.Medium,
+            fontFeatureSettings = "tnum"
+        ),
         color = baseColor,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
@@ -333,7 +376,13 @@ private fun StatusLabel(text: String) {
 private fun ThinkingBlock(item: MessageItemView.Reasoning) {
     var toggled by rememberSaveable(item.id, item.active) { mutableStateOf<Boolean?>(null) }
     val open = toggled ?: item.active
-    val label = if (item.active) "Thinking" else "Thought"
+    val liveMs = rememberLiveDurationMs(item.active, item.durationMs)
+    val dur = formatDurationSeconds(liveMs)
+    val label = if (item.active) {
+        if (dur != null) "Thinking · $dur" else "Thinking"
+    } else {
+        if (dur != null) "Thought for $dur" else "Thought"
+    }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -350,7 +399,10 @@ private fun ThinkingBlock(item: MessageItemView.Reasoning) {
             } else {
                 Text(
                     text = label,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontWeight = FontWeight.Medium,
+                        fontFeatureSettings = "tnum"
+                    ),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -381,10 +433,17 @@ private fun ThinkingBlock(item: MessageItemView.Reasoning) {
 }
 
 @Composable
-private fun ToolRow(item: MessageItemView.ToolCall, connectorIcons: Map<String, String>, onOpenFile: (String) -> Unit) {
+private fun ToolRow(
+    item: MessageItemView.ToolCall,
+    connectorIcons: Map<String, String>,
+    loadDiff: suspend (String) -> FileDiffDocument,
+    onOpenFile: (String) -> Unit,
+    onOpenDiff: (ToolDiffSummary) -> Unit
+) {
     var expanded by rememberSaveable(item.id) { mutableStateOf(false) }
     val output = item.output?.trim().orEmpty()
-    val expandable = output.isNotEmpty()
+    val diff = item.diff
+    val expandable = output.isNotEmpty() || diff != null
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -418,27 +477,42 @@ private fun ToolRow(item: MessageItemView.ToolCall, connectorIcons: Map<String, 
             if (expandable) {
                 Codicon(
                     glyph = Codicons.ChevronRight,
-                    contentDescription = if (expanded) "Collapse output" else "Expand output",
+                    contentDescription = if (expanded) "Collapse details" else "Expand details",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     size = 15.dp,
                     modifier = Modifier.rotate(if (expanded) 90f else 0f)
                 )
             }
         }
-        if (expanded && expandable) {
-            Text(
-                text = output,
-                style = OrchMonoBody,
-                color = MaterialTheme.colorScheme.onSurface,
+        AnimatedVisibility(visible = expanded && expandable) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 6.dp, bottom = 4.dp)
-                    .heightIn(max = 220.dp)
-                    .clip(MaterialTheme.shapes.small)
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .verticalScroll(rememberScrollState())
-                    .padding(10.dp)
-            )
+            ) {
+                if (diff != null) {
+                    InlineDiffCard(
+                        summary = diff,
+                        loadDiff = loadDiff,
+                        onOpenFullDiff = onOpenDiff
+                    )
+                }
+                if (output.isNotEmpty() && (diff == null || item.status == ToolStatus.ERROR)) {
+                    Text(
+                        text = output,
+                        style = OrchMonoBody,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 220.dp)
+                            .clip(MaterialTheme.shapes.small)
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .verticalScroll(rememberScrollState())
+                            .padding(10.dp)
+                    )
+                }
+            }
         }
     }
 }

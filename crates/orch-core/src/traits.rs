@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use bytes::Bytes;
 use crate::wire::views::ChatMessageView;
 use rig::conversation::Conversation;
 use rig::operation::Completion;
@@ -7,7 +8,17 @@ use rig::DynModel;
 use crate::error::AppResult;
 use crate::llm::client::ChatClient;
 use crate::tools::{ConnectorArgs, WebSearchArgs};
-use crate::wire::events::{SessionRecordPage, TurnUsage};
+use crate::wire::events::{BlobRef, SessionRecordPage, TurnUsage};
+
+#[async_trait]
+pub trait BlobWriter: Send + Sync {
+    async fn store_blob(
+        &self,
+        name: Option<&str>,
+        mime_type: Option<&str>,
+        bytes: Bytes,
+    ) -> AppResult<BlobRef>;
+}
 
 #[async_trait]
 pub trait RemoteShell: Send + Sync {

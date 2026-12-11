@@ -36,6 +36,7 @@ runtime = [
     "dep:rig-memory",
     "dep:rig-tools",
     "dep:sha2",
+    "dep:similar",
     "dep:thiserror",
     "dep:tokio",
     "dep:tokio-stream",
@@ -69,6 +70,7 @@ rig-core           = { workspace = true, optional = true }
 rig-memory         = { workspace = true, optional = true }
 rig-tools          = { workspace = true, optional = true }
 sha2               = { workspace = true, optional = true }
+similar            = { workspace = true, optional = true }
 thiserror          = { workspace = true, optional = true }
 tokio              = { workspace = true, features = ["net", "rt", "sync", "time"], optional = true }
 tokio-stream       = { workspace = true, features = ["sync"], optional = true }

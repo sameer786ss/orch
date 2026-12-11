@@ -8,7 +8,7 @@ use moka::future::Cache;
 use crate::error::{AppError, AppResult};
 use crate::llm::parse_thinking_effort;
 use crate::models::ModelInfo;
-use crate::traits::{LlmProvider, SessionStore};
+use crate::traits::{BlobWriter, LlmProvider, SessionStore};
 use crate::turn::{StartTurnParams, TurnCallbacks, TurnRuntimeResolver, TurnSupervisor};
 use crate::util::{is_safe_session_id, now_ms};
 use crate::wire::events::{
@@ -107,6 +107,25 @@ pub trait OrchEnvironment: Send + Sync + 'static {
         cols: u16,
         rows: u16,
     ) -> AppResult<OpenedTerminal>;
+}
+
+struct ServiceBlobWriter<E: OrchEnvironment> {
+    env: Arc<E>,
+    user: OrchUser,
+}
+
+#[async_trait]
+impl<E: OrchEnvironment> BlobWriter for ServiceBlobWriter<E> {
+    async fn store_blob(
+        &self,
+        name: Option<&str>,
+        mime_type: Option<&str>,
+        bytes: Bytes,
+    ) -> AppResult<BlobRef> {
+        self.env
+            .upload_blob(&self.user, name, mime_type, None, None, bytes)
+            .await
+    }
 }
 
 struct ServiceTurnCallbacks<E: OrchEnvironment> {
@@ -342,6 +361,11 @@ impl<E: OrchEnvironment> OrchBackend for OrchService<E> {
             file_index_cache: self.file_index_cache.clone(),
         });
 
+        let blobs: Arc<dyn BlobWriter> = Arc::new(ServiceBlobWriter {
+            env: self.env.clone(),
+            user: user.clone(),
+        });
+
         self.supervisor
             .start_turn(StartTurnParams {
                 user_id: user.id.clone(),
@@ -360,6 +384,7 @@ impl<E: OrchEnvironment> OrchBackend for OrchService<E> {
                 runtime: prepared.runtime,
                 store: prepared.store,
                 llm: prepared.llm,
+                blobs,
                 callbacks,
             })
             .await

@@ -29,6 +29,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import com.orch.app.protocol.BudgetDto
 import com.orch.app.protocol.DictationEvent
+import com.orch.app.protocol.FileDiffDocument
+import com.orch.app.protocol.ToolDiffSummary
 import com.orch.app.protocol.UserEvent
 import java.io.File
 import java.net.UnknownHostException
@@ -212,10 +214,12 @@ class OrchViewModel(
         workspaceController.browseFiles(path, query)
     fun browseUp() = workspaceController.browseUp()
     fun openFile(path: String) = workspaceController.openFile(path)
+    fun openDiff(summary: ToolDiffSummary) = workspaceController.openDiff(summary)
     fun closeArtifact() = workspaceController.closeArtifact()
     fun saveArtifact(destination: Uri) = workspaceController.saveArtifact(destination)
     suspend fun searchWorkspaceFiles(query: String) = workspaceController.searchWorkspaceFiles(query)
     suspend fun loadBlobFile(blobId: String): File? = workspaceController.loadBlobFile(blobId)
+    suspend fun loadDiffDocument(blobId: String): FileDiffDocument = workspaceController.loadDiffDocument(blobId)
     fun connectTerminal(workspace: String, cols: Int, rows: Int) =
         workspaceController.connectTerminal(workspace, cols, rows)
     fun sendTerminalInput(data: String) = workspaceController.sendTerminalInput(data)

@@ -20,7 +20,7 @@ use crate::llm::{
     ChatRun, Effort, RunParams,
 };
 use crate::tools::ToolContext;
-use crate::traits::{LlmProvider, RemoteShell, SessionStore};
+use crate::traits::{BlobWriter, LlmProvider, RemoteShell, SessionStore};
 use crate::turn::live_run::{spawn_session_stream, LiveRun};
 
 #[async_trait]
@@ -60,6 +60,7 @@ pub struct StartTurnParams {
     pub runtime: Arc<dyn TurnRuntimeResolver>,
     pub store: Arc<dyn SessionStore>,
     pub llm: Arc<dyn LlmProvider>,
+    pub blobs: Arc<dyn BlobWriter>,
     pub callbacks: Arc<dyn TurnCallbacks>,
 }
 
@@ -237,9 +238,10 @@ impl TurnSupervisor {
                     run.on_run_ended_uncommitted($cancelled, err_opt.clone());
                     let saved = match params.store.load_conversation(&session_id).await {
                         Ok(mut conv) => {
+                            let mut anchor_id = None;
                             if conv.turns().next_back().is_none_or(|(_, r)| r.end.is_some()) {
                                 if !params.prompt.trim().is_empty() {
-                                    conv.push(rig::completion::Message::user(params.prompt.clone()));
+                                    anchor_id = Some(conv.push(rig::completion::Message::user(params.prompt.clone())));
                                 }
                                 conv.open_turn();
                             }
@@ -252,6 +254,12 @@ impl TurnSupervisor {
                                 });
                             } else {
                                 conv.end_turn(TurnEnd::Failed { why: msg.clone() });
+                            }
+                            if let Some(anchor) = anchor_id.or_else(|| {
+                                conv.entries().rev().find(|e| e.is_request()).map(|e| e.id)
+                            }) {
+                                let timing = run.export_turn_timing();
+                                crate::projection::set_timing_aside(&mut conv, anchor, &timing);
                             }
                             match params.store.save_conversation(&session_id, &mut conv).await {
                                 Ok(seq) => {
@@ -388,6 +396,8 @@ impl TurnSupervisor {
                 resolved.root.clone(),
                 resolved.remote_shell.clone(),
                 params.llm.clone(),
+                params.blobs.clone(),
+                run.diff_recorder.clone(),
                 params.platform.clone(),
             );
             let built_agent = build_agent(AgentInputs {

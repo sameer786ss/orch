@@ -1,10 +1,12 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
+import type { ToolDiffSummary } from "@orch/api-client";
+import { clearDiffCache } from "./diffs";
 import { clearMediaUrlCache } from "./images";
 import type { DocumentArtifactKind } from "./native";
 import { addSentryBreadcrumb } from "./sentry";
 import { newId } from "./transport";
-import { getExt, toRelativeWorkspacePath } from "./utils";
+import { getBasename, getExt, toRelativeWorkspacePath } from "./utils";
 import { useWorkspaceStore } from "./workspaces";
 
 function normalizeWorkspacePath(path: string): string {
@@ -12,7 +14,7 @@ function normalizeWorkspacePath(path: string): string {
   return toRelativeWorkspacePath(path, current?.path, current?.repoDir);
 }
 
-export type ArtifactKind = "file" | "terminal" | DocumentArtifactKind;
+export type ArtifactKind = "file" | "diff" | "terminal" | DocumentArtifactKind;
 
 function resolveArtifactKind(path: string): ArtifactKind {
   const ext = getExt(path);
@@ -28,6 +30,7 @@ export interface ArtifactTab {
   kind: ArtifactKind;
   path?: string;
   label?: string;
+  diff?: ToolDiffSummary;
 }
 
 interface ArtifactsState {
@@ -41,6 +44,7 @@ interface ArtifactsState {
 
 interface ArtifactsActions {
   openFile: (path: string) => void;
+  openDiff: (summary: ToolDiffSummary) => void;
   openTerminal: () => void;
   fileWritten: (path: string) => void;
   bumpTreeVersion: () => void;
@@ -89,6 +93,31 @@ export const useArtifactsStore = create(
       });
     },
 
+    openDiff: (summary: ToolDiffSummary) => {
+      const path = normalizeWorkspacePath(summary.path);
+      const ext = getExt(path) || "none";
+      addSentryBreadcrumb("artifact.open", "Opened diff tab", { kind: "diff", extension: ext });
+      set((s) => {
+        const existing = s.tabs.find((t) => t.kind === "diff" && t.diff?.blobId === summary.blobId);
+        if (existing) {
+          s.activeId = existing.id;
+          s.panelOpen = true;
+          return;
+        }
+        const base = getBasename(path || summary.path) || "Diff";
+        const tab: ArtifactTab = {
+          id: newId(),
+          kind: "diff",
+          path: path || summary.path,
+          label: `${base} (diff)`,
+          diff: summary,
+        };
+        s.tabs.push(tab);
+        s.activeId = tab.id;
+        s.panelOpen = true;
+      });
+    },
+
     openTerminal: () => {
       addSentryBreadcrumb("artifact.open", "Opened terminal tab", { kind: "terminal" });
       set((s) => {
@@ -128,6 +157,7 @@ export const useArtifactsStore = create(
 
     dropWorkspaceTabs: () => {
       clearMediaUrlCache();
+      clearDiffCache();
       set((s) => {
         s.tabs = [];
         s.activeId = null;
@@ -176,6 +206,7 @@ export const useArtifactsStore = create(
 
     reset: () => {
       clearMediaUrlCache();
+      clearDiffCache();
       set((s) => {
         Object.assign(s, INITIAL_STATE);
       });

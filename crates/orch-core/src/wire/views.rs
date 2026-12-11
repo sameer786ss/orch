@@ -32,6 +32,73 @@ pub struct AttachmentView {
     pub is_image: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum DiffChangeKind {
+    Modified,
+    Created,
+    Deleted,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum DiffLineKind {
+    Context,
+    Add,
+    Remove,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct DiffLine {
+    pub kind: DiffLineKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_line: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_line: Option<u32>,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct DiffHunk {
+    pub header: String,
+    pub old_start: u32,
+    pub old_lines: u32,
+    pub new_start: u32,
+    pub new_lines: u32,
+    pub lines: Vec<DiffLine>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct FileDiffDocument {
+    pub path: String,
+    pub change_kind: DiffChangeKind,
+    pub added_lines: u32,
+    pub removed_lines: u32,
+    pub truncated: bool,
+    pub hunks: Vec<DiffHunk>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ToolDiffSummary {
+    pub blob_id: String,
+    pub path: String,
+    pub change_kind: DiffChangeKind,
+    pub added_lines: u32,
+    pub removed_lines: u32,
+    pub hunk_count: u32,
+    pub truncated: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -40,11 +107,15 @@ pub enum MessageItemView {
         id: String,
         active: bool,
         stopped: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none", rename = "durationMs")]
+        duration_ms: Option<u64>,
     },
     Reasoning {
         id: String,
         text: String,
         active: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none", rename = "durationMs")]
+        duration_ms: Option<u64>,
     },
     ToolCall {
         id: String,
@@ -52,6 +123,8 @@ pub enum MessageItemView {
         display: ToolDisplayInfo,
         output: Option<String>,
         status: ToolStatus,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        diff: Option<ToolDiffSummary>,
     },
     Text {
         id: String,
