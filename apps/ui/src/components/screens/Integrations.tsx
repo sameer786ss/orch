@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { motion } from "motion/react";
 import { Tabs as TabsPrimitive } from "radix-ui";
 import { useConnectorsStore, type ConnectorDto } from "../../lib/connectors";
+import { MOTION_FAST } from "../../lib/motion";
 import { errorMessage } from "../../lib/transport";
 import { ConnectorIcon } from "../common/ConnectorIcon";
 import { Button, IconButton } from "../ui/Button";
@@ -10,7 +12,17 @@ type Pending = { id: string; kind: "connect" | "disconnect" };
 
 const CONNECT_WAIT_MS = 120_000;
 
-const titleCase = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const CATEGORY_LABELS: Record<string, string> = {
+  code: "Engineering",
+  web: "Web & Browser",
+  design: "Design",
+  productivity: "Workspace",
+  communication: "Communication",
+  cloud: "Cloud & Ops",
+};
+
+const formatCategory = (s: string) =>
+  CATEGORY_LABELS[s.toLowerCase()] ?? (s.charAt(0).toUpperCase() + s.slice(1));
 
 function ConnectorCard({
   connector,
@@ -25,39 +37,59 @@ function ConnectorCard({
 }) {
   const own = pending?.id === connector.id ? pending.kind : null;
   const busy = pending !== null && (pending.id === connector.id || pending.kind === "disconnect");
+  const meta = [
+    connector.category ? formatCategory(connector.category) : "",
+    connector.toolCount > 0 ? `${connector.toolCount} tools` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
   return (
-    <article className="card">
-      <div className="card-head">
-        <span className="card-icon">
-          <ConnectorIcon id={connector.id} iconUrl={connector.iconUrl} />
+    <article className="int-card" data-connected={connector.connected || undefined}>
+      <div className="int-card-top">
+        <span className="int-logo">
+          <ConnectorIcon id={connector.id} iconUrl={connector.iconUrl} fallback={<Codicon name="extensions" />} />
         </span>
-        <span className="row-body">
-          <span className="truncate">{connector.name}</span>
-          <span className="truncate">
-            {[
-              connector.category ? titleCase(connector.category) : "",
-              connector.toolCount > 0 ? `${connector.toolCount} tools` : "",
-            ]
-              .filter(Boolean)
-              .join(", ")}
-          </span>
+        <div className="int-card-heading">
+          <h3 className="truncate">{connector.name}</h3>
+          {meta && <span className="int-card-meta truncate">{meta}</span>}
+        </div>
+      </div>
+
+      <p className="int-card-desc">{connector.description}</p>
+
+      <div className="int-card-foot">
+        <span className="int-status" data-state={own ? "pending" : connector.connected ? "connected" : "idle"}>
+          {own === "connect" ? (
+            <>
+              <span className="spinner int-spinner" aria-hidden="true" />
+              <span className="shimmer-text">Authorizing…</span>
+            </>
+          ) : own === "disconnect" ? (
+            <>
+              <span className="spinner int-spinner" aria-hidden="true" />
+              <span className="shimmer-text">Disconnecting…</span>
+            </>
+          ) : connector.connected ? (
+            <>
+              <Codicon name="check" />
+              <span>Connected</span>
+            </>
+          ) : (
+            <span>OAuth ready</span>
+          )}
         </span>
-        {connector.connected && (
-          <span className="badge" data-tone="ok">
-            Connected
-          </span>
+
+        {connector.connected ? (
+          <Button size="sm" variant="subtle" disabled={busy} onClick={() => onDisconnect(connector.id)}>
+            Disconnect
+          </Button>
+        ) : (
+          <Button size="sm" variant="primary" disabled={busy} onClick={() => onConnect(connector.id)}>
+            Connect
+          </Button>
         )}
       </div>
-      <p className="card-text">{connector.description}</p>
-      {connector.connected ? (
-        <Button size="sm" variant="subtle" disabled={busy} onClick={() => onDisconnect(connector.id)}>
-          {own === "disconnect" ? "Disconnecting…" : "Disconnect"}
-        </Button>
-      ) : (
-        <Button size="sm" variant="primary" disabled={busy} onClick={() => onConnect(connector.id)}>
-          {own === "connect" ? "Waiting for sign-in…" : "Connect"}
-        </Button>
-      )}
     </article>
   );
 }
@@ -72,6 +104,7 @@ export function Integrations() {
   const setError = useConnectorsStore((s) => s.setError);
   const [pending, setPending] = useState<Pending | null>(null);
   const [filter, setFilter] = useState("all");
+  const [query, setQuery] = useState("");
   const tabsRef = useRef<HTMLDivElement>(null);
   const [scrollEdges, setScrollEdges] = useState({ left: false, right: false });
 
@@ -134,14 +167,24 @@ export function Integrations() {
     [disconnectAction, setError]
   );
 
+  const connectedCount = useMemo(() => connectors.filter((c) => c.connected).length, [connectors]);
+  const activeToolCount = useMemo(
+    () => connectors.filter((c) => c.connected).reduce((acc, c) => acc + c.toolCount, 0),
+    [connectors]
+  );
+
   const filters = useMemo(() => {
     const categories = Array.from(new Set(connectors.map((c) => c.category).filter(Boolean))).sort();
     return [
       { id: "all", label: "All", count: connectors.length },
-      { id: "connected", label: "Connected", count: connectors.filter((c) => c.connected).length },
-      ...categories.map((id) => ({ id, label: titleCase(id), count: connectors.filter((c) => c.category === id).length })),
+      { id: "connected", label: "Connected", count: connectedCount },
+      ...categories.map((id) => ({
+        id,
+        label: formatCategory(id),
+        count: connectors.filter((c) => c.category === id).length,
+      })),
     ];
-  }, [connectors]);
+  }, [connectors, connectedCount]);
 
   const updateScrollEdges = useCallback(() => {
     const el = tabsRef.current;
@@ -174,13 +217,6 @@ export function Integrations() {
     };
   }, [loaded, filters.length, updateScrollEdges]);
 
-  useEffect(() => {
-    const el = tabsRef.current;
-    if (!el) return;
-    const active = el.querySelector<HTMLElement>('[data-state="active"]');
-    active?.scrollIntoView({ behavior: "smooth", inline: "nearest", block: "nearest" });
-  }, [filter]);
-
   const scrollTabsBy = useCallback((dir: -1 | 1) => {
     const el = tabsRef.current;
     if (!el) return;
@@ -188,15 +224,24 @@ export function Integrations() {
     el.scrollBy({ left: dir * step, behavior: "smooth" });
   }, []);
 
-  const visible = useMemo(
-    () =>
-      filter === "all"
-        ? connectors
-        : filter === "connected"
-          ? connectors.filter((c) => c.connected)
-          : connectors.filter((c) => c.category === filter),
-    [connectors, filter]
-  );
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return connectors.filter((c) => {
+      if (filter === "connected" && !c.connected) return false;
+      if (filter !== "all" && filter !== "connected" && c.category !== filter) return false;
+      if (!q) return true;
+      return (
+        c.name.toLowerCase().includes(q) ||
+        c.description.toLowerCase().includes(q) ||
+        c.category.toLowerCase().includes(q) ||
+        formatCategory(c.category).toLowerCase().includes(q)
+      );
+    });
+  }, [connectors, filter, query]);
+
+  const splitView = filter === "all" && !query.trim() && connectedCount > 0;
+  const connectedList = useMemo(() => (splitView ? visible.filter((c) => c.connected) : []), [splitView, visible]);
+  const availableList = useMemo(() => (splitView ? visible.filter((c) => !c.connected) : visible), [splitView, visible]);
 
   if (!loaded) {
     return (
@@ -207,63 +252,160 @@ export function Integrations() {
   }
 
   return (
-    <TabsPrimitive.Root value={filter} onValueChange={setFilter} className="view">
-      <div className="toolbar integrations-bar">
-        {scrollEdges.left && (
-          <IconButton
-            label="Scroll categories left"
-            size="xs"
-            className="integrations-scroll-btn"
-            onClick={() => scrollTabsBy(-1)}
-          >
-            <Codicon name="chevron-left" />
-          </IconButton>
-        )}
-        <TabsPrimitive.List
-          ref={tabsRef}
-          className="tabs"
-          aria-label="Filter integrations"
-          data-fade-left={scrollEdges.left || undefined}
-          data-fade-right={scrollEdges.right || undefined}
-        >
-          {filters.map((f) => (
-            <TabsPrimitive.Trigger key={f.id} value={f.id} className="tab">
-              {f.label}
-              <span className="badge">{f.count}</span>
-            </TabsPrimitive.Trigger>
-          ))}
-        </TabsPrimitive.List>
-        {scrollEdges.right && (
-          <IconButton
-            label="Scroll categories right"
-            size="xs"
-            className="integrations-scroll-btn"
-            onClick={() => scrollTabsBy(1)}
-          >
-            <Codicon name="chevron-right" />
-          </IconButton>
-        )}
-      </div>
-      <div className="list" data-grid="">
-        {error && (
-          <div className="alert" role="alert">
-            <span>{error}</span>
-            <IconButton label="Dismiss" size="xs" onClick={() => setError(null)}>
-              <Codicon name="close" />
-            </IconButton>
+    <TabsPrimitive.Root value={filter} onValueChange={setFilter} className="view int-view">
+      <div className="int-scroll">
+        <div className="int-container">
+          <header className="int-header">
+            <div className="int-header-copy">
+              <h1>Integrations</h1>
+              <p className="int-header-meta">
+                <span>{connectedCount} of {connectors.length} connected</span>
+                <span aria-hidden="true">·</span>
+                <span>{activeToolCount} active tools available across sessions</span>
+              </p>
+            </div>
+            <label className="int-search">
+              <Codicon name="search" className="int-search-icon" />
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search connectors…"
+                aria-label="Search integrations"
+                spellCheck={false}
+              />
+              {query && (
+                <IconButton label="Clear search" size="xs" onClick={() => setQuery("")}>
+                  <Codicon name="close" />
+                </IconButton>
+              )}
+            </label>
+          </header>
+
+          <div className="int-bar">
+            {scrollEdges.left && (
+              <IconButton
+                label="Scroll categories left"
+                size="xs"
+                className="integrations-scroll-btn"
+                onClick={() => scrollTabsBy(-1)}
+              >
+                <Codicon name="chevron-left" />
+              </IconButton>
+            )}
+            <TabsPrimitive.List
+              ref={tabsRef}
+              className="int-tabs"
+              aria-label="Filter integrations"
+              data-fade-left={scrollEdges.left || undefined}
+              data-fade-right={scrollEdges.right || undefined}
+            >
+              {filters.map((f) => (
+                <TabsPrimitive.Trigger key={f.id} value={f.id} className="int-tab">
+                  <span>{f.label}</span>
+                  <span className="int-tab-count">{f.count}</span>
+                </TabsPrimitive.Trigger>
+              ))}
+            </TabsPrimitive.List>
+            {scrollEdges.right && (
+              <IconButton
+                label="Scroll categories right"
+                size="xs"
+                className="integrations-scroll-btn"
+                onClick={() => scrollTabsBy(1)}
+              >
+                <Codicon name="chevron-right" />
+              </IconButton>
+            )}
           </div>
-        )}
-        {visible.map((c) => (
-          <ConnectorCard key={c.id} connector={c} pending={pending} onConnect={connect} onDisconnect={disconnect} />
-        ))}
-        {visible.length === 0 && (
-          <p className="empty">
-            {filter === "all" ? "No integrations available" : "No integrations in this category"}
-          </p>
-        )}
-      </div>
-      <div className="foot integrations-foot">
-        Connected accounts are available automatically in every conversation.
+
+          {error && (
+            <div className="alert" role="alert">
+              <span>{error}</span>
+              <IconButton label="Dismiss" size="xs" onClick={() => setError(null)}>
+                <Codicon name="close" />
+              </IconButton>
+            </div>
+          )}
+
+          <motion.div
+            key={`${filter}:${query.trim()}`}
+            className="int-sections"
+            initial={{ opacity: 0, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={MOTION_FAST}
+          >
+            {splitView && connectedList.length > 0 && (
+              <section className="int-section">
+                <div className="int-section-head">
+                  <h2>Connected</h2>
+                  <span className="int-section-count">{connectedList.length} active</span>
+                </div>
+                <div className="int-grid">
+                  {connectedList.map((c) => (
+                    <ConnectorCard
+                      key={c.id}
+                      connector={c}
+                      pending={pending}
+                      onConnect={connect}
+                      onDisconnect={disconnect}
+                    />
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {availableList.length > 0 && (
+              <section className="int-section">
+                {splitView && (
+                  <div className="int-section-head">
+                    <h2>Directory</h2>
+                    <span className="int-section-count">{availableList.length} available</span>
+                  </div>
+                )}
+                <div className="int-grid">
+                  {availableList.map((c) => (
+                    <ConnectorCard
+                      key={c.id}
+                      connector={c}
+                      pending={pending}
+                      onConnect={connect}
+                      onDisconnect={disconnect}
+                    />
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {visible.length === 0 && (
+              <div className="int-empty">
+                <p>
+                  {query.trim()
+                    ? `No integrations match "${query.trim()}".`
+                    : filter === "connected"
+                      ? "No integrations connected yet."
+                      : "No integrations in this category."}
+                </p>
+                {(query.trim() || filter !== "all") && (
+                  <Button
+                    size="sm"
+                    variant="subtle"
+                    onClick={() => {
+                      setQuery("");
+                      setFilter("all");
+                    }}
+                  >
+                    Reset filters
+                  </Button>
+                )}
+              </div>
+            )}
+          </motion.div>
+
+          <footer className="int-note">
+            Connected accounts authenticate via OAuth and become available across every workspace conversation.
+          </footer>
+        </div>
       </div>
     </TabsPrimitive.Root>
   );

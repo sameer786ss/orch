@@ -116,6 +116,9 @@ export const InlineDiffCard = memo(function InlineDiffCard({ summary }: { summar
         <span className="diff-badge" data-change={summary.changeKind}>
           {diffChangeLabel(summary.changeKind)}
         </span>
+        <span className="inline-diff-path" title={summary.path}>
+          {summary.path}
+        </span>
         <span className="inline-diff-stats">
           {summary.addedLines > 0 && <span className="chip-add">+{summary.addedLines}</span>}
           {summary.removedLines > 0 && <span className="chip-del">-{summary.removedLines}</span>}

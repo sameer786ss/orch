@@ -1,9 +1,12 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { motion } from "motion/react";
 import { Collapsible as CollapsiblePrimitive } from "radix-ui";
 import type { ChatMessageView, MessageItemView, ToolIcon } from "@orch/api-client";
 import { formatDurationSeconds, useLiveDurationMs } from "../../lib/diffs";
+import { MOTION_FAST } from "../../lib/motion";
 import { useCopy } from "../../lib/utils";
 import { Attachment } from "../common/Attachment";
+import { ChromeLogo } from "../common/BrandIcons";
 import { ConnectorIcon } from "../common/ConnectorIcon";
 import { FileChip } from "../common/FileChip";
 import { FileIcon } from "../common/FileIcon";
@@ -109,6 +112,8 @@ function ToolTarget({ tool }: { tool: ToolCallItem }) {
     <span className="step-target">
       {info.connector ? (
         <ConnectorIcon id={info.connector} fallback={iconName ? <Codicon name={iconName} /> : null} />
+      ) : info.icon === "globe" ? (
+        <ChromeLogo />
       ) : iconName ? (
         <Codicon name={iconName} />
       ) : (
@@ -190,7 +195,7 @@ const ThinkingStep = memo(function ThinkingStep({ item }: { item: ReasoningItem 
   return (
     <CollapsiblePrimitive.Root open={open} onOpenChange={setOpen} className="step">
       <CollapsiblePrimitive.Trigger type="button" className="disclosure" data-live={item.active || undefined}>
-        <span>{label}</span>
+        <span className="disclosure-label">{label}</span>
         <Codicon name="chevron-right" className="chevron" />
       </CollapsiblePrimitive.Trigger>
       <CollapsiblePrimitive.Content
@@ -213,7 +218,8 @@ const WorkRun = memo(function WorkRun({ run, items }: { run: WorkRunItem; items:
   const open = items.length > 0 && autoOpen;
   const liveMs = useLiveDurationMs(live, run.durationMs);
   const dur = formatDurationSeconds(liveMs);
-  const label = live
+  const stepSummary = !live && items.length > 0 ? `${items.length} ${items.length === 1 ? "step" : "steps"}` : null;
+  const baseLabel = live
     ? dur
       ? `${liveStatus(items)} · ${dur}`
       : liveStatus(items)
@@ -224,21 +230,30 @@ const WorkRun = memo(function WorkRun({ run, items }: { run: WorkRunItem; items:
       : dur
         ? `Worked for ${dur}`
         : "Worked";
+  const label = stepSummary ? `${baseLabel} · ${stepSummary}` : baseLabel;
+
+  const statusGlyph = live ? (
+    <span className="spinner disclosure-spinner" aria-hidden="true" />
+  ) : (
+    <Codicon name={run.stopped ? "warning" : "check"} className="disclosure-state" />
+  );
 
   if (items.length === 0) {
     return (
-      <div className="step">
+      <div className="work-card" data-live={live || undefined}>
         <div className="disclosure" data-live={live || undefined} role="status">
-          <span className="truncate">{label}</span>
+          {statusGlyph}
+          <span className="disclosure-label truncate">{label}</span>
         </div>
       </div>
     );
   }
 
   return (
-    <CollapsiblePrimitive.Root open={open} onOpenChange={setOpen} className="step">
+    <CollapsiblePrimitive.Root open={open} onOpenChange={setOpen} className="work-card" data-live={live || undefined}>
       <CollapsiblePrimitive.Trigger type="button" className="disclosure" data-live={live || undefined}>
-        <span className="truncate">{label}</span>
+        {statusGlyph}
+        <span className="disclosure-label truncate">{label}</span>
         <Codicon name="chevron-right" className="chevron" />
       </CollapsiblePrimitive.Trigger>
       <CollapsiblePrimitive.Content className="steps">
@@ -283,7 +298,12 @@ function CopyAction({
 function UserMessage({ message }: { message: ChatMessageView }) {
   const text = message.text?.trim() ?? "";
   return (
-    <div className="msg-user">
+    <motion.div
+      className="msg-user"
+      initial={{ opacity: 0, y: 5 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={MOTION_FAST}
+    >
       {message.attachments.length > 0 && (
         <div className="msg-files">
           {message.attachments.map((a, i) => (
@@ -300,7 +320,7 @@ function UserMessage({ message }: { message: ChatMessageView }) {
       )}
       {text && <div className="msg-bubble selectable">{renderTextWithMentions(text)}</div>}
       <CopyAction text={text || undefined} ts={message.ts} label="Copy prompt" />
-    </div>
+    </motion.div>
   );
 }
 
@@ -319,7 +339,12 @@ function AssistantMessage({ message }: { message: ChatMessageView }) {
   const pending = !message.notice && streaming && !runActive && segments.length === 0;
 
   return (
-    <div className="msg-bot">
+    <motion.div
+      className="msg-bot"
+      initial={{ opacity: 0, y: 5 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={MOTION_FAST}
+    >
       {segments.map((segment) =>
         segment.kind === "work" ? (
           <WorkRun key={`work-${segment.id}`} run={segment.run} items={segment.items} />
@@ -342,7 +367,7 @@ function AssistantMessage({ message }: { message: ChatMessageView }) {
         </div>
       )}
       {!streaming && <CopyAction text={fullText || undefined} ts={message.ts} />}
-    </div>
+    </motion.div>
   );
 }
 

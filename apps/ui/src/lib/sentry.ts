@@ -24,6 +24,7 @@ function scrubRecord(record: Record<string, unknown>): Record<string, unknown> {
 }
 
 export function initSentry(): void {
+  if (!SENTRY_DSN_UI) return;
   Sentry.init({
     dsn: SENTRY_DSN_UI,
     environment: import.meta.env.MODE,

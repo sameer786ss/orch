@@ -20,20 +20,31 @@ export function AccountDialog() {
   const signOut = useAuthStore((s) => s.signOut);
   const budget = useChatStore((s) => s.budget);
   const ratio = budget && budget.limitUsd > 0 ? Math.min(1, Math.max(0, budget.costUsd / budget.limitUsd)) : 0;
+  const pct = Math.round(ratio * 100);
+  const level = pct >= 90 ? "danger" : pct >= 75 ? "warn" : undefined;
 
   return (
-    <Dialog open={open} onOpenChange={setOpen} title="Account">
+    <Dialog
+      open={open}
+      onOpenChange={setOpen}
+      title="Account"
+      subtitle="Manage your profile and monthly workspace usage."
+    >
       <div className="dialog-body">
-        <div className="account">
+        <div className="account-card">
           <Avatar src={user?.avatarUrl} fallback={user?.initial ?? "?"} />
           <span className="account-text">
             <span className="account-name truncate">{user?.displayName ?? "You"}</span>
             <span className="account-mail truncate">{user?.email ?? "Signed in"}</span>
           </span>
+          <span className="badge" data-tone="ok">
+            <Codicon name="check" />
+            <span>Active</span>
+          </span>
         </div>
 
         {budget && (
-          <div className="usage">
+          <div className="usage usage-dialog" data-level={level}>
             <div className="usage-top">
               <span>Usage this {budget.period}</span>
               <span>
@@ -42,16 +53,19 @@ export function AccountDialog() {
                   : formatUsd(budget.costUsd)}
               </span>
             </div>
-            <ProgressPrimitive.Root className="usage-track" value={Math.round(ratio * 100)} max={100}>
+            <ProgressPrimitive.Root className="usage-track" value={pct} max={100}>
               <ProgressPrimitive.Indicator className="usage-fill" style={{ transform: `scaleX(${ratio})` }} />
             </ProgressPrimitive.Root>
-            {budget.resetsOn && <span className="usage-reset">Resets {budget.resetsOn}</span>}
+            <div className="usage-meta">
+              <span>{pct}% of limit used</span>
+              {budget.resetsOn && <span>Resets {budget.resetsOn}</span>}
+            </div>
           </div>
         )}
       </div>
-      <div className="dialog-foot">
+      <div className="dialog-foot dialog-foot-split">
         <Button
-          variant="subtle"
+          variant="danger"
           onClick={() => {
             setOpen(false);
             void signOut();
@@ -59,6 +73,9 @@ export function AccountDialog() {
         >
           <Codicon name="sign-out" />
           <span>Sign out</span>
+        </Button>
+        <Button variant="subtle" onClick={() => setOpen(false)}>
+          Done
         </Button>
       </div>
     </Dialog>

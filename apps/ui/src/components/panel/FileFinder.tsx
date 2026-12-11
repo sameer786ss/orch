@@ -3,8 +3,10 @@ import { Command } from "cmdk";
 import { create } from "zustand";
 import { activeTabId, useArtifactsStore } from "../../lib/artifacts";
 import { getBasename, getDirname, IS_MAC } from "../../lib/utils";
+import { FinderLogo } from "../common/BrandIcons";
 import { FileIcon } from "../common/FileIcon";
 import { useShell } from "../shell/shellStore";
+import { IconButton } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
 import { Dialog } from "../ui/Dialog";
 import { useOverlayStore } from "../ui/overlay";
@@ -73,7 +75,7 @@ function FinderBody({ onDone }: { onDone: () => void }) {
   const message = busy
     ? null
     : search.active
-      ? (search.error ?? (items.length ? null : "No files found"))
+      ? (search.error ?? (items.length ? null : "No matching files"))
       : (tree.error ?? (items.length ? null : "This workspace is empty"));
 
   useEffect(() => {
@@ -127,15 +129,21 @@ function FinderBody({ onDone }: { onDone: () => void }) {
       onValueChange={setValue}
       onKeyDown={onKeyDown}
     >
-      <div className="dialog-search">
+      <div className="finder-search">
+        <Codicon name="search" className="finder-search-icon" />
         <Command.Input
-          className="field"
+          className="finder-input"
           value={query}
           onValueChange={setQuery}
-          placeholder="Search files"
+          placeholder="Search files by name or path…"
           spellCheck={false}
           autoFocus
         />
+        {query && (
+          <IconButton label="Clear search" size="xs" onClick={() => setQuery("")}>
+            <Codicon name="close" />
+          </IconButton>
+        )}
       </div>
       <Command.List className="tree">
         {busy && (
@@ -168,7 +176,21 @@ function FinderBody({ onDone }: { onDone: () => void }) {
           );
         })}
       </Command.List>
-      {!search.active && tree.truncated && <div className="foot">Some folders are too large to list in full.</div>}
+      <div className="foot finder-foot">
+        {!search.active && tree.truncated ? (
+          <span>Some folders are too large to list in full.</span>
+        ) : (
+          <span className="finder-keys">
+            <span><kbd>↑↓</kbd> navigate</span>
+            <span>·</span>
+            <span><kbd>↵</kbd> open</span>
+            <span>·</span>
+            <span><kbd>Esc</kbd> close</span>
+          </span>
+        )}
+        <span className="grow" />
+        <span className="finder-count">{items.length} {items.length === 1 ? "item" : "items"}</span>
+      </div>
     </Command>
   );
 }
@@ -182,7 +204,8 @@ export function FileFinder() {
     <Dialog
       open={open}
       onOpenChange={setOpen}
-      title="Files"
+      title="Workspace files"
+      iconNode={<FinderLogo />}
       className="finder"
       onOpenAutoFocus={(e) => e.preventDefault()}
     >

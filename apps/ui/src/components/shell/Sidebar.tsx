@@ -22,7 +22,7 @@ import { useShell } from "./shellStore";
 const showChat = () => {
   const s = useShell.getState();
   s.setView("chat");
-  if (s.viewportClass !== "expanded") {
+  if (s.viewportClass === "compact") {
     s.setSidebarOpen(false);
   }
 };
@@ -364,6 +364,7 @@ function Account() {
         <span className="account-name truncate">{user?.displayName ?? "You"}</span>
         <span className="account-mail truncate">{subtitle}</span>
       </span>
+      <Codicon name="chevron-right" className="account-chevron" />
     </button>
   );
 }
@@ -379,11 +380,17 @@ export function Sidebar() {
   }, []);
 
   return (
-    <aside className="side" hidden={!sidebarOpen}>
+    <aside
+      className="side"
+      data-open={sidebarOpen || undefined}
+      aria-hidden={!sidebarOpen || undefined}
+      inert={!sidebarOpen}
+    >
       <div className="side-body">
         <Button
           variant="subtle"
           block
+          className="side-new-btn"
           onClick={() => {
             newChat();
             showChat();
@@ -400,7 +407,7 @@ export function Sidebar() {
             onClick={() => {
               const nextView = view === "integrations" ? "chat" : "integrations";
               setView(nextView);
-              if (useShell.getState().viewportClass !== "expanded") {
+              if (useShell.getState().viewportClass === "compact") {
                 useShell.getState().setSidebarOpen(false);
               }
             }}

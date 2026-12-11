@@ -45,7 +45,7 @@ export function ProjectMenu() {
   return (
     <Menu>
       <MenuTrigger asChild>
-        <Button size="sm" aria-label="Switch workspace or project" title={current?.path ?? "General conversations"}>
+        <Button size="sm" className="composer-control" aria-label="Switch workspace or project" title={current?.path ?? "General conversations"}>
           {current ? <ProjectIcon project={current} /> : <Codicon name="comment" />}
           <span>{current?.name ?? "General conversations"}</span>
           <Codicon name="chevron-down" className="chevron" />

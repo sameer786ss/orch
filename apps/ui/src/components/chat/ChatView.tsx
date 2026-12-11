@@ -1,4 +1,5 @@
 import { useChatStore } from "../../lib/store";
+import { AuroraBackdrop } from "../common/Backdrops";
 import { IconButton } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
 import { Composer } from "../composer/Composer";
@@ -12,6 +13,7 @@ export function ChatView() {
 
   return (
     <div className="chat" data-home={!hasMessages || undefined}>
+      {!hasMessages && <AuroraBackdrop />}
       {hasMessages ? <MessageList key={sessionId} /> : null}
       <div className="dock">
         {error && (

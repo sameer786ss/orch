@@ -213,10 +213,7 @@ async function cloudFetch(input: RequestInfo | URL, init?: RequestInit): Promise
 }
 
 export const cloudApi = createOrchClient(cloudFetch, GCP_FUNCTIONS_URL);
-export const publicCloudApi = createOrchClient(
-  (input, init) => globalThis.fetch(input, init),
-  GCP_FUNCTIONS_URL,
-);
+export const publicCloudApi = createOrchClient(globalThis.fetch, GCP_FUNCTIONS_URL);
 export const localApi = createOrchClient(localFetch, "");
 
 export function apiFor(target: OrchTarget) {

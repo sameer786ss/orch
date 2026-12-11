@@ -1,5 +1,6 @@
 import type { ComponentProps, ReactNode } from "react";
 import { DropdownMenu as Primitive } from "radix-ui";
+import { Codicon } from "./Codicon";
 import { OverlayPresence } from "./overlay";
 
 export function Menu(props: ComponentProps<typeof Primitive.Root>) {
@@ -12,7 +13,7 @@ const cls = (base: string, extra?: string) => (extra ? `${base} ${extra}` : base
 export function MenuContent({
   className,
   children,
-  sideOffset = 6,
+  sideOffset = 8,
   ...props
 }: ComponentProps<typeof Primitive.Content>) {
   return (
@@ -20,7 +21,7 @@ export function MenuContent({
       <Primitive.Content
         className={cls("menu", className)}
         sideOffset={sideOffset}
-        collisionPadding={8}
+        collisionPadding={10}
         onCloseAutoFocus={(e) => e.preventDefault()}
         {...props}
       >
@@ -40,6 +41,11 @@ export function MenuItem({
   return (
     <Primitive.Item className={cls("row", className)} data-selected={selected || undefined} {...props}>
       {children}
+      {selected && (
+        <span className="row-end" aria-hidden="true">
+          <Codicon name="check" />
+        </span>
+      )}
     </Primitive.Item>
   );
 }

@@ -4,6 +4,8 @@ import { IS_WEB } from "../../lib/env";
 import { native } from "../../lib/native";
 import { IS_MAC, IS_WIN } from "../../lib/utils";
 import { useWorkspaceStore } from "../../lib/workspaces";
+import { FinderLogo } from "../common/BrandIcons";
+import { useFileFinder } from "../panel/FileFinder";
 import { IconButton } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
 import { TrafficSpacer } from "../ui/TrafficSpacer";
@@ -50,7 +52,7 @@ function WindowControls() {
 
 function Title() {
   const project = useWorkspaceStore((s) => s.current?.name);
-  return <div className="titlebar-title">{project ?? "Orch"}</div>;
+  return <div className="titlebar-title">{project ?? "General Workspace"}</div>;
 }
 
 function SidebarToggle() {
@@ -59,6 +61,17 @@ function SidebarToggle() {
   return (
     <IconButton size="sm" label={sidebarOpen ? "Hide sidebar" : "Show sidebar"} onClick={toggleSidebar}>
       <Codicon name={sidebarOpen ? "layout-sidebar-left" : "layout-sidebar-left-off"} />
+    </IconButton>
+  );
+}
+
+function QuickFilesButton() {
+  const view = useShell((s) => s.view);
+  const setFinderOpen = useFileFinder((s) => s.setOpen);
+  if (view !== "chat") return null;
+  return (
+    <IconButton size="sm" label="Browse workspace files" tip="Workspace files (⌘K)" onClick={() => setFinderOpen(true)}>
+      <FinderLogo />
     </IconButton>
   );
 }
@@ -72,7 +85,8 @@ function PanelToggle() {
     <IconButton
       size="sm"
       label={panelOpen ? "Hide panel" : "Show panel"}
-      tip={panelOpen ? "Hide panel" : "Files and terminal"}
+      tip={panelOpen ? "Hide files & terminal" : "Open files & terminal"}
+      active={panelOpen}
       onClick={() => setPanelOpen(!panelOpen)}
     >
       <Codicon name={panelOpen ? "layout-sidebar-right" : "layout-sidebar-right-off"} />
@@ -85,7 +99,12 @@ export function TitleBar({ shell = false }: { shell?: boolean }) {
     <header className="titlebar" data-tauri-drag-region>
       <div className="titlebar-side" data-tauri-drag-region>
         <TrafficSpacer />
-        {(IS_WEB || !IS_MAC) && <img src="/icon.png" alt="" className="titlebar-icon" data-tauri-drag-region />}
+        {(IS_WEB || !IS_MAC) && (
+          <span className="titlebar-brand" data-tauri-drag-region>
+            <img src="/icon.png" alt="" className="titlebar-icon" data-tauri-drag-region />
+            <span className="titlebar-wordmark">Orch</span>
+          </span>
+        )}
         {shell && <SidebarToggle />}
       </div>
       <div className="titlebar-center" data-tauri-drag-region>
@@ -93,6 +112,7 @@ export function TitleBar({ shell = false }: { shell?: boolean }) {
       </div>
       <div className="titlebar-side titlebar-end" data-tauri-drag-region>
         {shell && !IS_WEB && <UpdateBadge />}
+        {shell && <QuickFilesButton />}
         {shell && <PanelToggle />}
         {!IS_WEB && IS_WIN && <WindowControls />}
       </div>

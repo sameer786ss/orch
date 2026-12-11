@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { useAuthStore } from "../../lib/auth";
 import { IS_WEB } from "../../lib/env";
 import { native } from "../../lib/native";
+import { GoogleLogo } from "../common/BrandIcons";
 import { Button } from "../ui/Button";
 import { Screen } from "./Screen";
 
@@ -34,7 +35,7 @@ export function SignIn() {
       }
     >
       <Button variant="primary" size="xl" disabled={signingIn} aria-busy={signingIn} onClick={() => void signIn()}>
-        {signingIn ? <span className="spinner" /> : <img src="/google.svg" alt="" className="file-icon" />}
+        {signingIn ? <span className="spinner" /> : <GoogleLogo className="file-icon" />}
         <span>{signingIn ? "Waiting for Google…" : "Continue with Google"}</span>
       </Button>
       {error && (

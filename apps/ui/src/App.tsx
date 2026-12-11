@@ -1,4 +1,5 @@
 import { useEffect, type ReactNode } from "react";
+import { MotionConfig } from "motion/react";
 import { ErrorBoundary, type FallbackProps } from "react-error-boundary";
 import { useAuthStore } from "./lib/auth";
 import { IS_WEB } from "./lib/env";
@@ -115,9 +116,11 @@ export default function App() {
         });
       }}
     >
-      <TooltipProvider delayDuration={400} skipDelayDuration={150} disableHoverableContent>
-        <Root />
-      </TooltipProvider>
+      <MotionConfig reducedMotion="user">
+        <TooltipProvider delayDuration={400} skipDelayDuration={150} disableHoverableContent>
+          <Root />
+        </TooltipProvider>
+      </MotionConfig>
     </ErrorBoundary>
   );
 }

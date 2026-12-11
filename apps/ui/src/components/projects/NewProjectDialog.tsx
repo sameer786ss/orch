@@ -4,6 +4,7 @@ import { Checkbox as CheckboxPrimitive, Label as LabelPrimitive, Tabs as TabsPri
 import { IS_WEB } from "../../lib/env";
 import { native } from "../../lib/native";
 import { useWorkspaceStore } from "../../lib/workspaces";
+import { DesktopPcLogo, FinderLogo } from "../common/BrandIcons";
 import { Button } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
 import { Dialog } from "../ui/Dialog";
@@ -27,15 +28,19 @@ export const useNewProjectDialog = create<{
 function ModeChooser({ onSelect }: { onSelect: (mode: "local" | "cloud") => void }) {
   return (
     <div className="mode-grid">
-      <button type="button" className="card" onClick={() => onSelect("local")}>
-        <Codicon name="folder-opened" />
+      <button type="button" className="card mode-card" onClick={() => onSelect("local")}>
+        <span className="card-icon">
+          <DesktopPcLogo />
+        </span>
         <strong>Local project</strong>
-        <span className="card-text">Open or create a folder on this computer</span>
+        <span className="card-text">Open or create a repository folder directly on this computer.</span>
       </button>
-      <button type="button" className="card" onClick={() => onSelect("cloud")}>
-        <Codicon name="cloud" />
+      <button type="button" className="card mode-card" onClick={() => onSelect("cloud")}>
+        <span className="card-icon">
+          <Codicon name="cloud" />
+        </span>
         <strong>Cloud project</strong>
-        <span className="card-text">Create a cloud workspace for your project</span>
+        <span className="card-text">Spin up an isolated cloud workspace with terminal and git sync.</span>
       </button>
     </div>
   );
@@ -104,7 +109,9 @@ function LocalView({ onDone }: { onDone: () => void }) {
 
       {tab === "open" ? (
         <div className="connect">
-          <Codicon name="folder-opened" />
+          <span className="card-icon">
+            <FinderLogo />
+          </span>
           <p>Select an existing project directory on this computer.</p>
           <Button variant="primary" size="lg" disabled={busy} onClick={() => void handleOpenExisting()}>
             {busy && <span className="spinner" />}
@@ -113,51 +120,56 @@ function LocalView({ onDone }: { onDone: () => void }) {
           {shownError && <div className="alert">{shownError}</div>}
         </div>
       ) : (
-        <form className="form-stack" onSubmit={(e) => void handleCreate(e)}>
-          {shownError && <div className="alert">{shownError}</div>}
-          <LabelPrimitive.Root className="form-field">
-            <span className="form-label">Location</span>
-            <div className="form-path">
+        <form onSubmit={(e) => void handleCreate(e)}>
+          <div className="form-stack">
+            {shownError && <div className="alert">{shownError}</div>}
+            <LabelPrimitive.Root className="form-field">
+              <span className="form-label">Location</span>
+              <div className="form-path">
+                <input
+                  className="field"
+                  value={parentDir}
+                  readOnly
+                  placeholder="Choose parent directory"
+                  onClick={() => void chooseParent()}
+                />
+                <Button variant="subtle" size="lg" disabled={busy} onClick={() => void chooseParent()}>
+                  Browse…
+                </Button>
+              </div>
+            </LabelPrimitive.Root>
+            <LabelPrimitive.Root className="form-field">
+              <span className="form-label">Folder name</span>
               <input
                 className="field"
-                value={parentDir}
-                readOnly
-                placeholder="Choose parent directory"
-                onClick={() => void chooseParent()}
+                value={folderName}
+                onChange={(e) => {
+                  setFolderName(e.target.value);
+                  setLocalError(null);
+                }}
+                placeholder="my-project"
+                spellCheck={false}
+                autoFocus
               />
-              <Button variant="subtle" size="lg" disabled={busy} onClick={() => void chooseParent()}>
-                Browse…
-              </Button>
-            </div>
-          </LabelPrimitive.Root>
-          <LabelPrimitive.Root className="form-field">
-            <span className="form-label">Folder name</span>
-            <input
-              className="field"
-              value={folderName}
-              onChange={(e) => {
-                setFolderName(e.target.value);
-                setLocalError(null);
-              }}
-              placeholder="my-project"
-              spellCheck={false}
-              autoFocus
-            />
-          </LabelPrimitive.Root>
-          <LabelPrimitive.Root className="form-check">
-            <CheckboxPrimitive.Root
-              className="checkbox"
-              checked={initGit}
-              onCheckedChange={(checked) => setInitGit(checked === true)}
-            >
-              <CheckboxPrimitive.Indicator className="checkbox-indicator">
-                <Codicon name="check" />
-              </CheckboxPrimitive.Indicator>
-            </CheckboxPrimitive.Root>
-            <span>Initialize Git repository</span>
-          </LabelPrimitive.Root>
-          <div className="form-actions">
-            <Button type="submit" variant="primary" size="lg" disabled={busy || !parentDir || !folderName.trim()}>
+            </LabelPrimitive.Root>
+            <LabelPrimitive.Root className="form-check">
+              <CheckboxPrimitive.Root
+                className="checkbox"
+                checked={initGit}
+                onCheckedChange={(checked) => setInitGit(checked === true)}
+              >
+                <CheckboxPrimitive.Indicator className="checkbox-indicator">
+                  <Codicon name="check" />
+                </CheckboxPrimitive.Indicator>
+              </CheckboxPrimitive.Root>
+              <span>Initialize Git repository</span>
+            </LabelPrimitive.Root>
+          </div>
+          <div className="dialog-foot">
+            <Button variant="subtle" onClick={onDone} disabled={busy}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" disabled={busy || !parentDir || !folderName.trim()}>
               {busy && <span className="spinner" />}
               <span>Create &amp; open</span>
             </Button>
@@ -196,46 +208,51 @@ function CloudView({ onDone }: { onDone: () => void }) {
   const shownError = localError || workspaceError;
 
   return (
-    <form className="form-stack" onSubmit={(e) => void handleCreate(e)}>
-      {shownError && <div className="alert">{shownError}</div>}
-      <LabelPrimitive.Root className="form-field">
-        <span className="form-label">Project name</span>
-        <input
-          className="field"
-          value={name}
-          onChange={(e) => {
-            setName(e.target.value);
-            setLocalError(null);
-          }}
-          placeholder="my-project"
-          spellCheck={false}
-          autoFocus
-        />
-      </LabelPrimitive.Root>
-      <LabelPrimitive.Root className="form-field">
-        <span className="form-label">Workspace folder path (optional)</span>
-        <input
-          className="field"
-          value={folderPath}
-          onChange={(e) => setFolderPath(e.target.value)}
-          placeholder="Optional custom folder path"
-          spellCheck={false}
-        />
-      </LabelPrimitive.Root>
-      <LabelPrimitive.Root className="form-field">
-        <span className="form-label">Git repository URL to clone (optional)</span>
-        <input
-          className="field"
-          value={repoUrl}
-          onChange={(e) => setRepoUrl(e.target.value)}
-          placeholder="https://github.com/owner/repo.git"
-          spellCheck={false}
-        />
-      </LabelPrimitive.Root>
-      <div className="form-actions">
-        <Button type="submit" variant="primary" size="lg" disabled={busy || !name.trim()}>
+    <form onSubmit={(e) => void handleCreate(e)}>
+      <div className="form-stack">
+        {shownError && <div className="alert">{shownError}</div>}
+        <LabelPrimitive.Root className="form-field">
+          <span className="form-label">Project name</span>
+          <input
+            className="field"
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value);
+              setLocalError(null);
+            }}
+            placeholder="my-project"
+            spellCheck={false}
+            autoFocus
+          />
+        </LabelPrimitive.Root>
+        <LabelPrimitive.Root className="form-field">
+          <span className="form-label">Workspace folder path (optional)</span>
+          <input
+            className="field"
+            value={folderPath}
+            onChange={(e) => setFolderPath(e.target.value)}
+            placeholder="cloud://my-project"
+            spellCheck={false}
+          />
+        </LabelPrimitive.Root>
+        <LabelPrimitive.Root className="form-field">
+          <span className="form-label">Git repository URL to clone (optional)</span>
+          <input
+            className="field"
+            value={repoUrl}
+            onChange={(e) => setRepoUrl(e.target.value)}
+            placeholder="https://github.com/owner/repo.git"
+            spellCheck={false}
+          />
+        </LabelPrimitive.Root>
+      </div>
+      <div className="dialog-foot">
+        <Button variant="subtle" onClick={onDone} disabled={busy}>
+          Cancel
+        </Button>
+        <Button type="submit" variant="primary" disabled={busy || !name.trim()}>
           {busy && <span className="spinner" />}
-          <span>Create &amp; open</span>
+          <span>Create workspace</span>
         </Button>
       </div>
     </form>
@@ -260,10 +277,23 @@ export function NewProjectDialog() {
       ? "New project"
       : mode === "local"
         ? "Local project"
-        : "Cloud project";
+        : "New cloud workspace";
+  const subtitle =
+    mode === "mode"
+      ? "Choose where your project files and terminal should live."
+      : mode === "local"
+        ? "Connect a local directory from this machine."
+        : "Provision a workspace synced across sessions and devices.";
 
   return (
-    <Dialog open={open} onOpenChange={(next) => setOpen(next)} title={title}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => setOpen(next)}
+      title={title}
+      subtitle={subtitle}
+      iconNode={mode === "local" ? <DesktopPcLogo /> : undefined}
+      icon={mode === "local" ? undefined : "cloud"}
+    >
       {!IS_WEB && mode !== "mode" && (
         <TabsPrimitive.Root value={mode} onValueChange={(v) => setOpen(true, v as "local" | "cloud")}>
           <div className="dialog-bar">

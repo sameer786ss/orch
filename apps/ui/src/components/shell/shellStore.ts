@@ -8,7 +8,7 @@ function computeViewportClass(): ViewportClass {
   if (typeof window === "undefined") return "expanded";
   const w = window.innerWidth;
   if (w <= 640) return "compact";
-  if (w <= 1007) return "medium";
+  if (w <= 1024) return "medium";
   return "expanded";
 }
 
@@ -25,7 +25,9 @@ interface ShellStore {
 const initialViewport = computeViewportClass();
 
 export const useShell = create<ShellStore>((set) => ({
-  sidebarOpen: initialViewport === "expanded",
+  // On desktop and medium viewports (>640px), sidebar pushes the workspace and starts open.
+  // Only on compact mobile phones (<=640px) does it start closed as a slide-over drawer.
+  sidebarOpen: initialViewport !== "compact",
   view: "chat",
   viewportClass: initialViewport,
   toggleSidebar: () => set((s) => ({ sidebarOpen: !s.sidebarOpen })),
@@ -34,13 +36,11 @@ export const useShell = create<ShellStore>((set) => ({
   setViewportClass: (viewportClass) =>
     set((prev) => {
       if (prev.viewportClass === viewportClass) return prev;
-      // Automatically collapse sidebar into overlay when crossing down from expanded,
-      // and restore permanent sidebar when returning to expanded.
       const nextSidebarOpen =
-        viewportClass === "expanded" && prev.viewportClass !== "expanded"
-          ? true
-          : viewportClass !== "expanded" && prev.viewportClass === "expanded"
-            ? false
+        viewportClass === "compact"
+          ? false
+          : prev.viewportClass === "compact"
+            ? true
             : prev.sidebarOpen;
       return { viewportClass, sidebarOpen: nextSidebarOpen };
     }),

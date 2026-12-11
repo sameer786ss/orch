@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { MOTION_FAST } from "../../lib/motion";
 import { useChatStore } from "../../lib/store";
 import { Button } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
@@ -120,7 +122,8 @@ export function MessageList() {
                   void loadEarlier();
                 }}
               >
-                {loadingEarlier ? "Loading…" : "Load earlier messages"}
+                {loadingEarlier && <span className="spinner" />}
+                <span>{loadingEarlier ? "Loading earlier…" : "Load earlier messages"}</span>
               </Button>
             </div>
           )}
@@ -131,11 +134,23 @@ export function MessageList() {
           {activeTurn && <Message key={activeTurn.message.id} message={activeTurn.message} />}
         </div>
       </div>
-      {showJump && (
-        <button type="button" className="chat-jump" aria-label="Scroll to latest message" onClick={pinToBottom}>
-          <Codicon name="arrow-down" />
-        </button>
-      )}
+      <AnimatePresence>
+        {showJump && (
+          <motion.button
+            type="button"
+            className="chat-jump"
+            aria-label="Scroll to latest message"
+            onClick={pinToBottom}
+            initial={{ opacity: 0, y: 8, scale: 0.92 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 6, scale: 0.94 }}
+            transition={MOTION_FAST}
+            whileTap={{ scale: 0.94 }}
+          >
+            <Codicon name="arrow-down" />
+          </motion.button>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

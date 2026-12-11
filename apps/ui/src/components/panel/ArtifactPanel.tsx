@@ -3,6 +3,7 @@ import { Tabs as TabsPrimitive } from "radix-ui";
 import { activeTabId, useArtifactsStore, type ArtifactTab } from "../../lib/artifacts";
 import { Sentry } from "../../lib/sentry";
 import { getBasename, getExt } from "../../lib/utils";
+import { FinderLogo } from "../common/BrandIcons";
 import { FileIcon } from "../common/FileIcon";
 import { Button, IconButton } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
@@ -92,7 +93,7 @@ function Tabs() {
               <span className="row-label">Terminal</span>
             </MenuItem>
             <MenuItem onSelect={() => setFinderOpen(true)}>
-              <Codicon name="list-tree" />
+              <FinderLogo />
               <span className="row-label">Files</span>
             </MenuItem>
           </MenuContent>
@@ -166,15 +167,15 @@ function Launcher() {
     <div className="launch">
       <div className="launch-grid">
         <button type="button" className="card" data-center="" onClick={() => setFinderOpen(true)}>
-          <Codicon name="list-tree" />
-          Files
+          <FinderLogo />
+          <span>Browse files</span>
         </button>
         <button type="button" className="card" data-center="" onClick={openTerminal}>
           <Codicon name="terminal" />
-          Terminal
+          <span>New terminal</span>
         </button>
       </div>
-      <p>Files the agent edits open here automatically.</p>
+      <p>Files, diffs, and terminals the agent touches open here automatically.</p>
     </div>
   );
 }
@@ -191,8 +192,8 @@ export function ArtifactPanel({ visible }: { visible: boolean }) {
     <>
       <div className="bar">
         <Tabs />
-        <IconButton size="sm" label="Search files" onClick={() => setFinderOpen(true)}>
-          <Codicon name="list-tree" />
+        <IconButton size="sm" label="Workspace files" onClick={() => setFinderOpen(true)}>
+          <FinderLogo />
         </IconButton>
         <IconButton size="sm" label={maximized ? "Restore" : "Maximize"} onClick={toggleMaximized}>
           {maximized ? <Codicon name="screen-normal" /> : <Codicon name="screen-full" />}
