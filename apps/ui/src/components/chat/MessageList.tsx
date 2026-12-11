@@ -14,6 +14,7 @@ export function MessageList() {
   const messages = useChatStore((s) => s.messages);
   const optimisticUser = useChatStore((s) => s.optimisticUser);
   const activeTurn = useChatStore((s) => s.activeTurn);
+  const renderKeys = useChatStore((s) => s.renderKeys);
   const streaming = useChatStore((s) => s.streaming);
   const hasMore = useChatStore((s) => s.hasMoreMessages);
   const loadingEarlier = useChatStore((s) => s.loadingEarlierMessages);
@@ -27,6 +28,7 @@ export function MessageList() {
   const lastSessionId = useRef(currentSessionId);
   const lastCommittedCount = useRef(0);
   const prevHeight = useRef(0);
+  const prevScrollTop = useRef(0);
   const lastOptimisticId = useRef<string | null>(null);
 
   const pinToBottom = useCallback(() => {
@@ -74,6 +76,7 @@ export function MessageList() {
       lastSessionId.current = currentSessionId;
       lastCommittedCount.current = 0;
       prevHeight.current = 0;
+      prevScrollTop.current = 0;
       lastOptimisticId.current = null;
       pinned.current = true;
     }
@@ -82,21 +85,22 @@ export function MessageList() {
     lastCommittedCount.current = messages.length;
 
     if (delta > 0 && !pinned.current && prevHeight.current > 0) {
-      el.scrollTop += el.scrollHeight - prevHeight.current;
+      el.scrollTop = prevScrollTop.current + (el.scrollHeight - prevHeight.current);
       lastScrollTop.current = el.scrollTop;
       prevHeight.current = 0;
+      prevScrollTop.current = 0;
       return;
     }
     prevHeight.current = 0;
+    prevScrollTop.current = 0;
 
     const optId = optimisticUser?.id ?? null;
+    const hadOptimistic = lastOptimisticId.current !== null;
     const newOptimistic = optId !== null && optId !== lastOptimisticId.current;
     lastOptimisticId.current = optId;
 
     const userJustSent =
-      newOptimistic ||
-      (delta > 0 &&
-        (messages[messages.length - 1]?.role === "user" || messages[messages.length - 2]?.role === "user"));
+      newOptimistic || (!hadOptimistic && delta > 0 && messages[messages.length - 1]?.role === "user");
     if (userJustSent && streaming) {
       pinToBottom();
       return;
@@ -107,6 +111,12 @@ export function MessageList() {
       setShowJump(true);
     }
   }, [currentSessionId, messages, optimisticUser, activeRev, streaming, pinToBottom]);
+
+  const rendered = [
+    ...messages,
+    ...(optimisticUser ? [optimisticUser] : []),
+    ...(activeTurn ? [activeTurn.message] : []),
+  ];
 
   return (
     <div className="chat-body">
@@ -119,7 +129,10 @@ export function MessageList() {
                 size="sm"
                 disabled={loadingEarlier}
                 onClick={() => {
-                  if (ref.current) prevHeight.current = ref.current.scrollHeight;
+                  if (ref.current) {
+                    prevHeight.current = ref.current.scrollHeight;
+                    prevScrollTop.current = ref.current.scrollTop;
+                  }
                   void loadEarlier();
                 }}
               >
@@ -128,11 +141,9 @@ export function MessageList() {
               </Button>
             </div>
           )}
-          {messages.map((message) => (
-            <Message key={message.id} message={message} />
+          {rendered.map((message) => (
+            <Message key={renderKeys[message.id] ?? message.id} message={message} />
           ))}
-          {optimisticUser && <Message key={optimisticUser.id} message={optimisticUser} />}
-          {activeTurn && <Message key={activeTurn.message.id} message={activeTurn.message} />}
         </div>
       </div>
       <AnimatePresence>

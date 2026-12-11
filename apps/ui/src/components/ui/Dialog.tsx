@@ -44,41 +44,43 @@ export function Dialog({
                 transition={MOTION_FAST}
               />
             </DialogPrimitive.Overlay>
-            <DialogPrimitive.Content
-              asChild
-              forceMount
-              aria-describedby={undefined}
-              onOpenAutoFocus={onOpenAutoFocus}
-            >
-              <m.div
-                className={className ? `dialog ${className}` : "dialog"}
-                initial={{ opacity: 0, scale: 0.97, y: 8 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.98, y: 4 }}
-                transition={MOTION_DIALOG}
+            <div className="dialog-wrap">
+              <DialogPrimitive.Content
+                asChild
+                forceMount
+                aria-describedby={undefined}
+                onOpenAutoFocus={onOpenAutoFocus}
               >
-                <OverlayPresence />
-                <div className="dialog-head">
-                  <div className="dialog-head-main">
-                    {(iconNode || icon) && (
-                      <span className="dialog-icon" aria-hidden="true">
-                        {iconNode ?? (icon ? <Codicon name={icon} /> : null)}
-                      </span>
-                    )}
-                    <div className="dialog-titles">
-                      {title && <DialogPrimitive.Title>{title}</DialogPrimitive.Title>}
-                      {subtitle && <p className="dialog-sub">{subtitle}</p>}
+                <m.div
+                  className={className ? `dialog ${className}` : "dialog"}
+                  initial={{ opacity: 0, scale: 0.97, y: 8 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={{ opacity: 0, scale: 0.98, y: 4 }}
+                  transition={MOTION_DIALOG}
+                >
+                  <OverlayPresence />
+                  <div className="dialog-head">
+                    <div className="dialog-head-main">
+                      {(iconNode || icon) && (
+                        <span className="dialog-icon" aria-hidden="true">
+                          {iconNode ?? (icon ? <Codicon name={icon} /> : null)}
+                        </span>
+                      )}
+                      <div className="dialog-titles">
+                        {title && <DialogPrimitive.Title>{title}</DialogPrimitive.Title>}
+                        {subtitle && <p className="dialog-sub">{subtitle}</p>}
+                      </div>
                     </div>
+                    <DialogPrimitive.Close asChild>
+                      <IconButton label="Close" size="sm">
+                        <Codicon name="close" />
+                      </IconButton>
+                    </DialogPrimitive.Close>
                   </div>
-                  <DialogPrimitive.Close asChild>
-                    <IconButton label="Close" size="sm">
-                      <Codicon name="close" />
-                    </IconButton>
-                  </DialogPrimitive.Close>
-                </div>
-                {children}
-              </m.div>
-            </DialogPrimitive.Content>
+                  {children}
+                </m.div>
+              </DialogPrimitive.Content>
+            </div>
           </DialogPrimitive.Portal>
         )}
       </AnimatePresence>
@@ -123,63 +125,65 @@ export function ConfirmDialog({
                 transition={MOTION_FAST}
               />
             </AlertDialogPrimitive.Overlay>
-            <AlertDialogPrimitive.Content
-              asChild
-              forceMount
-              onEscapeKeyDown={pending ? (e) => e.preventDefault() : undefined}
-            >
-              <m.div
-                className="dialog"
-                data-size="sm"
-                initial={{ opacity: 0, scale: 0.97, y: 8 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.98, y: 4 }}
-                transition={MOTION_DIALOG}
+            <div className="dialog-wrap">
+              <AlertDialogPrimitive.Content
+                asChild
+                forceMount
+                onEscapeKeyDown={pending ? (e) => e.preventDefault() : undefined}
               >
-                <OverlayPresence />
-                <div className="dialog-head">
-                  <div className="dialog-head-main">
-                    <span className="dialog-icon" data-tone={variant} aria-hidden="true">
-                      <Codicon name={variant === "danger" ? "warning" : "check"} />
-                    </span>
-                    <div className="dialog-titles">
-                      <AlertDialogPrimitive.Title>{title}</AlertDialogPrimitive.Title>
+                <m.div
+                  className="dialog"
+                  data-size="sm"
+                  initial={{ opacity: 0, scale: 0.97, y: 8 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={{ opacity: 0, scale: 0.98, y: 4 }}
+                  transition={MOTION_DIALOG}
+                >
+                  <OverlayPresence />
+                  <div className="dialog-head">
+                    <div className="dialog-head-main">
+                      <span className="dialog-icon" data-tone={variant} aria-hidden="true">
+                        <Codicon name={variant === "danger" ? "warning" : "check"} />
+                      </span>
+                      <div className="dialog-titles">
+                        <AlertDialogPrimitive.Title>{title}</AlertDialogPrimitive.Title>
+                      </div>
                     </div>
+                    {!pending && (
+                      <AlertDialogPrimitive.Cancel asChild>
+                        <IconButton label="Close" size="sm">
+                          <Codicon name="close" />
+                        </IconButton>
+                      </AlertDialogPrimitive.Cancel>
+                    )}
                   </div>
-                  {!pending && (
+                  <div className="dialog-body">
+                    <AlertDialogPrimitive.Description className="dialog-copy">{description}</AlertDialogPrimitive.Description>
+                  </div>
+                  <div className="dialog-foot">
                     <AlertDialogPrimitive.Cancel asChild>
-                      <IconButton label="Close" size="sm">
-                        <Codicon name="close" />
-                      </IconButton>
+                      <Button variant="subtle" disabled={pending}>
+                        {cancelLabel}
+                      </Button>
                     </AlertDialogPrimitive.Cancel>
-                  )}
-                </div>
-                <div className="dialog-body">
-                  <AlertDialogPrimitive.Description className="dialog-copy">{description}</AlertDialogPrimitive.Description>
-                </div>
-                <div className="dialog-foot">
-                  <AlertDialogPrimitive.Cancel asChild>
-                    <Button variant="subtle" disabled={pending}>
-                      {cancelLabel}
-                    </Button>
-                  </AlertDialogPrimitive.Cancel>
-                  <AlertDialogPrimitive.Action asChild>
-                    <Button
-                      variant={variant}
-                      className={variant === "danger" ? "btn-danger-solid" : undefined}
-                      disabled={pending}
-                      onClick={(e) => {
-                        e.preventDefault();
-                        void onConfirm();
-                      }}
-                    >
-                      {pending && <span className="spinner" />}
-                      <span>{confirmLabel}</span>
-                    </Button>
-                  </AlertDialogPrimitive.Action>
-                </div>
-              </m.div>
-            </AlertDialogPrimitive.Content>
+                    <AlertDialogPrimitive.Action asChild>
+                      <Button
+                        variant={variant}
+                        className={variant === "danger" ? "btn-danger-solid" : undefined}
+                        disabled={pending}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          void onConfirm();
+                        }}
+                      >
+                        {pending && <span className="spinner" />}
+                        <span>{confirmLabel}</span>
+                      </Button>
+                    </AlertDialogPrimitive.Action>
+                  </div>
+                </m.div>
+              </AlertDialogPrimitive.Content>
+            </div>
           </AlertDialogPrimitive.Portal>
         )}
       </AnimatePresence>

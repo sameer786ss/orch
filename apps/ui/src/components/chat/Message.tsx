@@ -174,15 +174,8 @@ const ToolStep = memo(function ToolStep({ tool }: { tool: ToolCallItem }) {
 
 const ThinkingStep = memo(function ThinkingStep({ item }: { item: ReasoningItem }) {
   const [open, setOpen] = useAutoOpen(item.active);
-  const bodyRef = useRef<HTMLDivElement>(null);
-  const pinned = useRef(true);
   const liveMs = useLiveDurationMs(item.active, item.durationMs);
   const dur = formatDurationSeconds(liveMs);
-
-  useEffect(() => {
-    const el = bodyRef.current;
-    if (item.active && open && el && pinned.current) el.scrollTop = el.scrollHeight;
-  }, [item.text, item.active, open]);
 
   const label = item.active
     ? dur
@@ -198,14 +191,7 @@ const ThinkingStep = memo(function ThinkingStep({ item }: { item: ReasoningItem 
         <span className="disclosure-label">{label}</span>
         <Codicon name="chevron-right" className="chevron" />
       </CollapsiblePrimitive.Trigger>
-      <CollapsiblePrimitive.Content
-        ref={bodyRef}
-        className="thinking"
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 36;
-        }}
-      >
+      <CollapsiblePrimitive.Content className="thinking">
         <Markdown>{item.text.trim()}</Markdown>
       </CollapsiblePrimitive.Content>
     </CollapsiblePrimitive.Root>
@@ -257,8 +243,12 @@ const WorkRun = memo(function WorkRun({ run, items }: { run: WorkRunItem; items:
         <Codicon name="chevron-right" className="chevron" />
       </CollapsiblePrimitive.Trigger>
       <CollapsiblePrimitive.Content className="steps">
-        {items.map((item) =>
-          item.type === "reasoning" ? <ThinkingStep key={item.id} item={item} /> : <ToolStep key={item.id} tool={item} />
+        {items.map((item, index) =>
+          item.type === "reasoning" ? (
+            <ThinkingStep key={`reasoning-${index}`} item={item} />
+          ) : (
+            <ToolStep key={item.id} tool={item} />
+          )
         )}
       </CollapsiblePrimitive.Content>
     </CollapsiblePrimitive.Root>
@@ -346,13 +336,13 @@ function AssistantMessage({ message }: { message: ChatMessageView }) {
       animate={{ opacity: 1, y: 0 }}
       transition={MOTION_FAST}
     >
-      {segments.map((segment) =>
+      {segments.map((segment, index) =>
         segment.kind === "work" ? (
-          <WorkRun key={`work-${segment.id}`} run={segment.run} items={segment.items} />
+          <WorkRun key={`work-${index}`} run={segment.run} items={segment.items} />
         ) : segment.kind === "compacted" ? (
-          <Divider key={`cmp-${segment.id}`} item={segment.item} />
+          <Divider key={`cmp-${index}`} item={segment.item} />
         ) : (
-          <Markdown key={segment.id} streaming={streaming}>{segment.text}</Markdown>
+          <Markdown key={`text-${index}`} streaming={streaming}>{segment.text}</Markdown>
         )
       )}
       {pending && <WorkRun run={PENDING_RUN} items={[]} />}

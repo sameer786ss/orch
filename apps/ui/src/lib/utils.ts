@@ -6,7 +6,7 @@ export const IS_MAC =
 
 export const IS_WIN = typeof navigator !== "undefined" && /Windows/.test(navigator.userAgent);
 
-export function normalizePath(pathStr: string): string {
+function normalizePath(pathStr: string): string {
   if (!pathStr) return "";
   const normalized = pathStr.replace(/\\/g, "/");
   const isAbs = normalized.startsWith("/");
@@ -27,7 +27,7 @@ export function normalizePath(pathStr: string): string {
   return isAbs ? "/" + res : res || ".";
 }
 
-export function isCloudWorkspace(path?: string | null): boolean {
+function isCloudWorkspace(path?: string | null): boolean {
   return Boolean(path && path.trim().startsWith("cloud://"));
 }
 

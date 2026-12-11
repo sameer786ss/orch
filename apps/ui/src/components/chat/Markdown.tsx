@@ -177,7 +177,7 @@ export const Markdown = memo(function Markdown({
       <Streamdown
         plugins={PLUGINS}
         components={COMPONENTS}
-        mode={streaming ? "streaming" : "static"}
+        mode="streaming"
         isAnimating={streaming}
         lineNumbers={false}
         codeBlockMaxHeight={0}

@@ -2,8 +2,8 @@ import { useEffect } from "react";
 import { create } from "zustand";
 import { IS_WEB } from "../../lib/env";
 
-export type AppView = "chat" | "integrations";
-export type ViewportClass = "compact" | "medium" | "expanded";
+type AppView = "chat" | "integrations";
+type ViewportClass = "compact" | "medium" | "expanded";
 
 function computeViewportClass(): ViewportClass {
   if (typeof window === "undefined") return "expanded";
@@ -45,8 +45,6 @@ interface ShellStore {
 const initialViewport = computeViewportClass();
 
 export const useShell = create<ShellStore>((set) => ({
-  // On desktop and medium viewports (>640px), sidebar pushes the workspace and starts open.
-  // Only on compact mobile phones (<=640px) does it start closed as a slide-over drawer.
   sidebarOpen: initialViewport !== "compact",
   view: initialWebView(),
   viewportClass: initialViewport,

@@ -7,9 +7,9 @@ import { addSentryBreadcrumb, syncSentryScopeContext } from "./sentry";
 import { apiFor, cloudApi, errorMessage, localApi, type OrchTarget } from "./transport";
 import { getBasename } from "./utils";
 
-export const LOCAL_SCRATCH = "local://scratch";
-export const CLOUD_SCRATCH = "cloud://scratch";
-export const ACTIVE_STORAGE_KEY = "orch.workspace.active";
+const LOCAL_SCRATCH = "local://scratch";
+const CLOUD_SCRATCH = "cloud://scratch";
+const ACTIVE_STORAGE_KEY = "orch.workspace.active";
 
 export interface WorkspaceRef {
   id: string;
@@ -20,7 +20,7 @@ export interface WorkspaceRef {
   repoUrl?: string;
 }
 
-export function projectToWorkspace(p: CloudProjectDto): WorkspaceRef {
+function projectToWorkspace(p: CloudProjectDto): WorkspaceRef {
   const isLocal = p.workspace.startsWith("/") || p.workspace.startsWith("local://") || /^[a-zA-Z]:/.test(p.workspace);
   return {
     id: p.id,
@@ -37,7 +37,7 @@ export function workspaceMode(ws: WorkspaceRef | null): OrchTarget {
   return ws?.kind ?? "local";
 }
 
-export type WorkspaceStatus = "idle" | "loading" | "ready";
+type WorkspaceStatus = "idle" | "loading" | "ready";
 
 interface WorkspaceState {
   status: WorkspaceStatus;

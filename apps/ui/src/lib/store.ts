@@ -61,6 +61,7 @@ function showSession(s: ChatState, id: string, usage: TurnUsage) {
   s.lastSeq = 0;
   s.sessionTokens = usage;
   s.error = null;
+  s.renderKeys = {};
   syncSentryScopeContext({
     sessionId: id,
     contextTokens: usage.contextTokens,
@@ -94,6 +95,12 @@ function applySessionEvent(s: ChatState, sessionId: string, ev: SessionStreamEve
   switch (ev.type) {
     case "committed":
       if (ev.seq >= s.lastSeq) {
+        if (s.optimisticUser) {
+          const optKey = s.renderKeys[s.optimisticUser.id] ?? s.optimisticUser.id;
+          const existingIds = new Set(s.messages.map((m) => m.id));
+          const committedUser = ev.messages.find((m) => m.role === "user" && !existingIds.has(m.id));
+          if (committedUser) s.renderKeys[committedUser.id] = optKey;
+        }
         appendUniqueMessages(s.messages, ev.messages);
         s.lastSeq = Math.max(s.lastSeq, ev.seq);
       }
@@ -110,6 +117,19 @@ function applySessionEvent(s: ChatState, sessionId: string, ev: SessionStreamEve
       break;
     case "turnCommitted":
       if (ev.lastSeq >= s.lastSeq) {
+        const existingIds = new Set(s.messages.map((m) => m.id));
+        if (s.optimisticUser) {
+          const optKey = s.renderKeys[s.optimisticUser.id] ?? s.optimisticUser.id;
+          const committedUser = ev.messages.find((m) => m.role === "user" && !existingIds.has(m.id));
+          if (committedUser) s.renderKeys[committedUser.id] = optKey;
+        }
+        if (s.activeTurn?.runId === ev.runId) {
+          const turnKey = s.renderKeys[s.activeTurn.message.id] ?? s.activeTurn.message.id;
+          const committedAssistant = [...ev.messages]
+            .reverse()
+            .find((m) => m.role === "assistant" && !existingIds.has(m.id));
+          if (committedAssistant) s.renderKeys[committedAssistant.id] = turnKey;
+        }
         appendUniqueMessages(s.messages, ev.messages);
         s.lastSeq = Math.max(s.lastSeq, ev.lastSeq);
       }
@@ -144,6 +164,7 @@ interface ChatState {
   messages: ChatMessageView[];
   optimisticUser: ChatMessageView | null;
   activeTurn: ActiveTurnView | null;
+  renderKeys: Record<string, string>;
   hasMoreMessages: boolean;
   earliestSeq: number | null;
   lastSeq: number;
@@ -190,6 +211,7 @@ const INITIAL_STATE: ChatState = {
   messages: [],
   optimisticUser: null,
   activeTurn: null,
+  renderKeys: {},
   hasMoreMessages: false,
   earliestSeq: null,
   lastSeq: 0,
@@ -811,9 +833,11 @@ export const useChatStore = create(
 
           set((s) => {
             if (s.currentSessionId !== sessionId || !s.activeTurn) return;
+            const prevKey = s.renderKeys[s.activeTurn.message.id] ?? s.activeTurn.message.id;
             s.activeTurn.runId = data.runId;
             s.activeTurn.baseSeq = data.baseSeq;
             s.activeTurn.message.id = data.runId;
+            s.renderKeys[data.runId] = prevKey;
           });
 
           await subscribeSession(sessionId, wsTarget, myEpoch);

@@ -10,7 +10,7 @@ export function ProjectIcon({ project, open }: { project: WorkspaceRef; open?: b
   return open ? <Codicon name="folder-opened" /> : <Codicon name="folder" />;
 }
 
-export function OpenProjectItems() {
+function OpenProjectItems() {
   const locked = useWorkspaceStore((s) => s.busy);
   const openProjectDialog = useNewProjectDialog((s) => s.setOpen);
   return (

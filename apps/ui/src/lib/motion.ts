@@ -1,6 +1,6 @@
 import type { Transition, Variants } from "motion/react";
 
-export const EASE_OUT = [0.16, 1, 0.3, 1] as const;
+const EASE_OUT = [0.16, 1, 0.3, 1] as const;
 
 export const MOTION_FAST: Transition = {
   duration: 0.14,

@@ -28,7 +28,7 @@ import { useComposerAttachments } from "./hooks/useComposerAttachments";
 import { useDictation } from "./hooks/useDictation";
 import { useSuggestions } from "./hooks/useSuggestions";
 
-const PLACEHOLDER = "Ask Orch to build, refactor, or explain… (@ to mention files)";
+const PLACEHOLDER = "Ask Orch… (@ to mention files)";
 
 const STARTERS: { icon?: CodiconName; brand?: "chrome" | "finder"; title: string; prompt: string }[] = [
   {

@@ -4,7 +4,6 @@ import {
   siGithub,
   siGoogle,
   siGooglecalendar,
-  siGooglechrome,
   siGmail,
   siJira,
   siLinear,
@@ -41,7 +40,6 @@ function SimpleBrandSvg({
   );
 }
 
-/** Official-style macOS Finder dual-tone icon for Workspace Files / Command Palette */
 export function FinderLogo({ className }: LogoProps) {
   return (
     <svg
@@ -67,7 +65,6 @@ export function FinderLogo({ className }: LogoProps) {
   );
 }
 
-/** Clean desktop workstation monitor icon for local machine workspaces */
 export function DesktopPcLogo({ className }: LogoProps) {
   return (
     <svg
@@ -84,7 +81,6 @@ export function DesktopPcLogo({ className }: LogoProps) {
   );
 }
 
-/** Official 4-color Google Chrome SVG */
 export function ChromeLogo({ className }: LogoProps) {
   return (
     <svg
@@ -102,7 +98,6 @@ export function ChromeLogo({ className }: LogoProps) {
   );
 }
 
-/** Official 4-color Google "G" SVG */
 export function GoogleLogo({ className }: LogoProps) {
   return (
     <svg
@@ -131,8 +126,7 @@ export function GoogleLogo({ className }: LogoProps) {
   );
 }
 
-/** Official 4-color Slack octothorpe SVG */
-export function SlackLogo({ className }: LogoProps) {
+function SlackLogo({ className }: LogoProps) {
   return (
     <svg
       viewBox="0 0 24 24"
@@ -148,8 +142,7 @@ export function SlackLogo({ className }: LogoProps) {
   );
 }
 
-/** Official multi-color Google Drive SVG */
-export function GoogleDriveLogo({ className }: LogoProps) {
+function GoogleDriveLogo({ className }: LogoProps) {
   return (
     <svg
       viewBox="0 0 24 24"
@@ -164,8 +157,7 @@ export function GoogleDriveLogo({ className }: LogoProps) {
   );
 }
 
-/** Official multi-color Figma SVG */
-export function FigmaLogo({ className }: LogoProps) {
+function FigmaLogo({ className }: LogoProps) {
   return (
     <svg
       viewBox="0 0 24 24"
@@ -182,11 +174,39 @@ export function FigmaLogo({ className }: LogoProps) {
   );
 }
 
-/** Official brand SVG resolver for connectors and web tools */
-export function BrandConnectorLogo({ id, className }: { id: string; className?: string }) {
-  const key = id.toLowerCase().replace(/[^a-z0-9]/g, "");
+const BRAND_KEYS = new Set([
+  "github",
+  "linear",
+  "slack",
+  "googledrive",
+  "drive",
+  "gmail",
+  "googlemail",
+  "googlecalendar",
+  "calendar",
+  "jira",
+  "figma",
+  "notion",
+  "vercel",
+  "sentry",
+  "supabase",
+  "docker",
+  "discord",
+  "stripe",
+  "chrome",
+  "googlechrome",
+  "browser",
+  "web",
+  "google",
+  "googlesearch",
+]);
 
-  switch (key) {
+function normalizeBrandKey(id: string): string {
+  return id.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+export function BrandConnectorLogo({ id, className }: { id: string; className?: string }) {
+  switch (normalizeBrandKey(id)) {
     case "github":
       return <SimpleBrandSvg icon={siGithub} color="#f5f5f7" className={className} />;
     case "linear":
@@ -229,39 +249,11 @@ export function BrandConnectorLogo({ id, className }: { id: string; className?: 
       return <GoogleLogo className={className} />;
     case "googlesearch":
       return <SimpleBrandSvg icon={siGoogle} color="#4285F4" className={className} />;
-    case "chromeicon":
-      return <SimpleBrandSvg icon={siGooglechrome} color="#4285F4" className={className} />;
     default:
       return null;
   }
 }
 
 export function hasOfficialBrandLogo(id: string): boolean {
-  const key = id.toLowerCase().replace(/[^a-z0-9]/g, "");
-  return [
-    "github",
-    "linear",
-    "slack",
-    "googledrive",
-    "drive",
-    "gmail",
-    "googlemail",
-    "googlecalendar",
-    "calendar",
-    "jira",
-    "figma",
-    "notion",
-    "vercel",
-    "sentry",
-    "supabase",
-    "docker",
-    "discord",
-    "stripe",
-    "chrome",
-    "googlechrome",
-    "browser",
-    "web",
-    "google",
-    "googlesearch",
-  ].includes(key);
+  return BRAND_KEYS.has(normalizeBrandKey(id));
 }
