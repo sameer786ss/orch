@@ -73,6 +73,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.orch.app.R
 import com.orch.app.chat.ChatRow
 import com.orch.app.chat.CopyRow
@@ -94,13 +95,11 @@ import com.orch.app.ui.components.OrchEmptyMessage
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchDimens
-import com.orch.app.ui.theme.OrchGlassHighlight
 import com.orch.app.ui.theme.OrchMotion
 import com.orch.app.ui.theme.obsidianAmbientBackdrop
 import com.orch.app.ui.theme.obsidianGlass
 import com.orch.app.ui.theme.obsidianTopScrim
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.glass.hazeGlassContainer
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -286,22 +285,34 @@ private fun TopBar(
     modifier: Modifier = Modifier
 ) {
     Box(
+        contentAlignment = Alignment.Center,
         modifier = modifier
             .fillMaxWidth()
             .obsidianTopScrim()
             .statusBarsPadding()
-            .padding(horizontal = 13.dp, vertical = 8.dp)
+            .padding(horizontal = OrchDimens.ScreenPadding, vertical = 8.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
+                .widthIn(max = OrchDimens.ContentMaxWidth)
                 .fillMaxWidth()
-                .hazeGlassContainer(mergeDistance = 10.dp)
+                .heightIn(min = OrchDimens.TopBarHeight)
+                .obsidianGlass(
+                    hazeState = hazeState,
+                    shape = CircleShape,
+                    tintAlpha = 0.12f,
+                    strongBorder = true
+                )
+                .padding(
+                    start = if (showMenuButton) 6.dp else 14.dp,
+                    end = 6.dp,
+                    top = 6.dp,
+                    bottom = 6.dp
+                )
         ) {
             if (showMenuButton) {
-                FloatingGlassOrb(
-                    hazeState = hazeState,
+                TopBarIconButton(
                     icon = Codicons.Menu,
                     contentDescription = "Projects and chats",
                     onClick = onMenu,
@@ -312,36 +323,20 @@ private fun TopBar(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 44.dp)
-                    .obsidianGlass(
-                        hazeState = hazeState,
-                        shape = RoundedCornerShape(22.dp),
-                        tintAlpha = 0.11f
-                    )
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(14.dp))
                     .clickable(role = Role.Button, onClick = onPickProject)
-                    .padding(horizontal = 14.dp, vertical = 5.dp),
+                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                    .testTag("topbar_project_picker"),
                 verticalArrangement = Arrangement.Center
             ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Codicon(
-                        glyph = Codicons.Folder,
-                        contentDescription = null,
-                        tint = OrchGlassHighlight.copy(alpha = 0.76f),
-                        size = 11.dp
-                    )
                     Text(
                         text = project?.name ?: DEFAULT_WORKSPACE_NAME,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -350,25 +345,32 @@ private fun TopBar(
                     Codicon(
                         glyph = Codicons.ChevronDown,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
-                        size = 11.dp
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        size = 13.dp
                     )
                 }
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        lineHeight = 20.sp
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                FloatingGlassOrb(
-                    hazeState = hazeState,
+                TopBarIconButton(
                     icon = Codicons.FolderOpened,
                     contentDescription = "File explorer",
                     onClick = onOpenExplorer,
                     modifier = Modifier.testTag("topbar_explorer_button")
                 )
-                FloatingGlassOrb(
-                    hazeState = hazeState,
+                TopBarIconButton(
                     icon = Codicons.Terminal,
                     contentDescription = "Terminal",
                     onClick = onOpenTerminal,
@@ -380,12 +382,12 @@ private fun TopBar(
 }
 
 @Composable
-private fun FloatingGlassOrb(
-    hazeState: HazeState,
+private fun TopBarIconButton(
     icon: String,
     contentDescription: String,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    iconSize: Dp = 20.dp
 ) {
     Box(
         contentAlignment = Alignment.Center,
@@ -394,24 +396,12 @@ private fun FloatingGlassOrb(
             .clip(CircleShape)
             .clickable(role = Role.Button, onClick = onClick)
     ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(42.dp)
-                .obsidianGlass(
-                    hazeState = hazeState,
-                    shape = CircleShape,
-                    tintAlpha = 0.12f,
-                    strongBorder = true
-                )
-        ) {
-            Codicon(
-                glyph = icon,
-                contentDescription = contentDescription,
-                tint = MaterialTheme.colorScheme.onSurface,
-                size = 18.dp
-            )
-        }
+        Codicon(
+            glyph = icon,
+            contentDescription = contentDescription,
+            tint = MaterialTheme.colorScheme.onSurface,
+            size = iconSize
+        )
     }
 }
 

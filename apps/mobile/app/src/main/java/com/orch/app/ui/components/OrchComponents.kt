@@ -11,6 +11,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -241,9 +242,28 @@ fun OrchSelectableRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
-    leading: (@Composable () -> Unit)? = null
+    leading: (@Composable () -> Unit)? = null,
+    enabled: Boolean = true,
+    onLongClick: (() -> Unit)? = null,
+    onLongClickLabel: String? = null,
+    trailing: (@Composable () -> Unit)? = null
 ) {
     val rowShape = MaterialTheme.shapes.medium
+    val clickModifier = if (onLongClick != null) {
+        Modifier.combinedClickable(
+            enabled = enabled,
+            role = Role.RadioButton,
+            onClick = onClick,
+            onLongClick = onLongClick,
+            onLongClickLabel = onLongClickLabel
+        )
+    } else {
+        Modifier.clickable(
+            enabled = enabled,
+            role = Role.RadioButton,
+            onClick = onClick
+        )
+    }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -260,7 +280,7 @@ fun OrchSelectableRow(
                 shape = rowShape
             )
             .semantics { this.selected = selected }
-            .clickable(role = Role.RadioButton, onClick = onClick)
+            .then(clickModifier)
             .padding(horizontal = 14.dp, vertical = 10.dp)
     ) {
         if (leading != null) {
@@ -289,7 +309,9 @@ fun OrchSelectableRow(
                 )
             }
         }
-        if (selected) {
+        if (trailing != null) {
+            trailing()
+        } else if (selected) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier

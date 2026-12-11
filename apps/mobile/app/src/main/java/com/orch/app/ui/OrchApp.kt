@@ -162,17 +162,6 @@ fun OrchApp(
             userPhotoUrl = userPhotoUrl,
             onConnectorsScreen = screen == AppScreen.Connectors,
             drawerHazeState = if (isExpanded) null else drawerHazeState,
-            onNewProject = {
-                screen = AppScreen.Chat
-                vm.workspaceController.clearProjectError()
-                closeDrawerIfCompact()
-                sheet = Sheet.NewProject
-            },
-            onSelectProject = { projectId ->
-                vm.workspaceController.selectProject(projectId)
-                screen = AppScreen.Chat
-                closeDrawerIfCompact()
-            },
             onNewChat = {
                 vm.chatController.newChat(projectId = vm.workspace.value.activeProjectId)
                 screen = AppScreen.Chat
@@ -368,8 +357,6 @@ private fun DrawerHost(
     userPhotoUrl: String?,
     onConnectorsScreen: Boolean,
     drawerHazeState: HazeState?,
-    onNewProject: () -> Unit,
-    onSelectProject: (String?) -> Unit,
     onNewChat: () -> Unit,
     onConnectors: () -> Unit,
     onOpen: (String) -> Unit,
@@ -389,8 +376,6 @@ private fun DrawerHost(
     SessionsDrawer(
         projects = workspace.projects,
         projectsFailed = workspace.projectsFailed,
-        activeProjectId = workspace.activeProjectId,
-        deletingProjectId = workspace.deletingProjectId,
         sessions = workspace.sessions,
         hasMoreSessions = workspace.sessionsNextCursor != null,
         loadingMoreSessions = workspace.loadingMoreSessions,
@@ -406,10 +391,7 @@ private fun DrawerHost(
         budget = budget,
         onConnectorsScreen = onConnectorsScreen,
         connectedConnectorCount = connectedCount,
-        onNewProject = onNewProject,
-        onSelectProject = onSelectProject,
         onNewChat = onNewChat,
-        onDeleteProject = vm.workspaceController::deleteProject,
         onConnectors = onConnectors,
         onOpen = onOpen,
         onDelete = vm.chatController::deleteSession,
@@ -580,15 +562,16 @@ private fun SheetsHost(
     when (sheet) {
         Sheet.None -> Unit
         Sheet.Projects -> {
-            val projects by remember(vm) {
-                vm.workspace.map { it.projects }.distinctUntilChanged()
-            }.collectAsStateWithLifecycle(initialValue = vm.workspace.value.projects)
+            val projectsState by remember(vm) {
+                vm.workspace.map { it.projects to it.deletingProjectId }.distinctUntilChanged()
+            }.collectAsStateWithLifecycle(initialValue = vm.workspace.value.projects to vm.workspace.value.deletingProjectId)
             val chatProjectState by remember(vm) {
                 vm.chat.map { it.project?.id to it.projectLocked }.distinctUntilChanged()
             }.collectAsStateWithLifecycle(initialValue = vm.chat.value.project?.id to vm.chat.value.projectLocked)
             ProjectPickerSheet(
-                projects = projects,
+                projects = projectsState.first,
                 activeProjectId = chatProjectState.first,
+                deletingProjectId = projectsState.second,
                 startsNewChat = chatProjectState.second,
                 onSelectProject = { projectId ->
                     if (projectId != chatProjectState.first) {
@@ -596,6 +579,7 @@ private fun SheetsHost(
                     }
                     onSheetChange(Sheet.None)
                 },
+                onDeleteProject = vm.workspaceController::deleteProject,
                 onNewProject = {
                     vm.workspaceController.clearProjectError()
                     onSheetChange(Sheet.NewProject)

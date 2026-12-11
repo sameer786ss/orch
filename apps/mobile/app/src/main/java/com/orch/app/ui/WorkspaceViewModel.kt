@@ -145,7 +145,7 @@ class WorkspaceViewModel(
         preferredId: String?
     ): CloudProjectDto? {
         if (generalSelected) return null
-        return preferredId?.let { id -> list.firstOrNull { it.id == id } } ?: list.firstOrNull()
+        return preferredId?.let { id -> list.firstOrNull { it.id == id } }
     }
 
     fun clearProjectError() {
@@ -249,12 +249,12 @@ class WorkspaceViewModel(
                 .onSuccess {
                     val remaining = workspaceState.value.projects.filterNot { it.id == projectId }
                     val nextActive = if (workspaceState.value.activeProjectId == projectId) {
-                        remaining.firstOrNull()
+                        null
                     } else {
                         workspaceState.value.projects.firstOrNull { it.id == workspaceState.value.activeProjectId }
                     }
                     if (workspaceState.value.activeProjectId == projectId) {
-                        generalSelected = nextActive == null
+                        generalSelected = true
                     }
                     workspaceState.update { state ->
                         state.copy(

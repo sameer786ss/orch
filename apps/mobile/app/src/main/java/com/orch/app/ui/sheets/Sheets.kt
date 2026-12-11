@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -304,15 +305,23 @@ fun FilesPanelContent(
 fun ProjectPickerSheet(
     projects: List<CloudProjectDto>,
     activeProjectId: String?,
+    deletingProjectId: String? = null,
     startsNewChat: Boolean = false,
     onSelectProject: (String?) -> Unit,
+    onDeleteProject: ((String) -> Unit)? = null,
     onNewProject: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    var pendingDeleteProject by remember { mutableStateOf<CloudProjectDto?>(null) }
+
     OrchBottomSheet(onDismiss = onDismiss) {
         OrchSheetHeader(
             title = "Workspace",
-            subtitle = "Switch project or start a new one",
+            subtitle = if (projects.isNotEmpty() && onDeleteProject != null) {
+                "Switch workspace or hold a project to remove"
+            } else {
+                "Switch project or start a new one"
+            },
             onClose = onDismiss
         )
         Column(
@@ -328,6 +337,7 @@ fun ProjectPickerSheet(
                 title = DEFAULT_WORKSPACE_NAME,
                 subtitle = "Default workspace",
                 selected = activeProjectId == null,
+                enabled = deletingProjectId == null,
                 onClick = { onSelectProject(null) },
                 leading = {
                     Codicon(
@@ -340,11 +350,19 @@ fun ProjectPickerSheet(
             )
             projects.forEach { project ->
                 val selected = project.id == activeProjectId
+                val deleting = project.id == deletingProjectId
                 OrchSelectableRow(
                     title = project.name,
                     subtitle = project.repoUrl.ifBlank { project.repoDir }.takeIf { it.isNotBlank() },
                     selected = selected,
+                    enabled = deletingProjectId == null,
                     onClick = { onSelectProject(project.id) },
+                    onLongClick = if (onDeleteProject != null) {
+                        { pendingDeleteProject = project }
+                    } else {
+                        null
+                    },
+                    onLongClickLabel = "Remove ${project.name}",
                     leading = {
                         Codicon(
                             glyph = Codicons.Folder,
@@ -352,6 +370,17 @@ fun ProjectPickerSheet(
                             tint = if (selected) OrchGlassHighlight else MaterialTheme.colorScheme.onSurfaceVariant,
                             size = 18.dp
                         )
+                    },
+                    trailing = if (deleting) {
+                        {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    } else {
+                        null
                     }
                 )
             }
@@ -359,8 +388,28 @@ fun ProjectPickerSheet(
             OrchPrimaryButton(
                 text = "New project",
                 onClick = onNewProject,
+                enabled = deletingProjectId == null,
                 icon = Codicons.NewFolder,
                 modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+
+    pendingDeleteProject?.let { project ->
+        OrchAlertDialog(
+            title = "Remove project?",
+            onDismiss = { pendingDeleteProject = null },
+            confirmLabel = "Remove",
+            confirmColor = MaterialTheme.colorScheme.error,
+            onConfirm = {
+                onDeleteProject?.invoke(project.id)
+                pendingDeleteProject = null
+            }
+        ) {
+            Text(
+                text = "This deletes all conversations in ${project.name} and removes its workspace folder from Orch.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
