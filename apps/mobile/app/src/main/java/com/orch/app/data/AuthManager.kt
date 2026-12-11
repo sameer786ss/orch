@@ -50,7 +50,8 @@ private val Context.authDataStore: DataStore<Preferences> by preferencesDataStor
 data class AuthUser(
     val id: String,
     val email: String?,
-    val displayName: String?
+    val displayName: String?,
+    val photoUrl: String? = null
 )
 
 private data class PendingPkce(
@@ -92,7 +93,8 @@ class AuthManager private constructor(context: Context) {
                     _user.value = AuthUser(
                         id = uid,
                         email = prefs[KEY_EMAIL],
-                        displayName = prefs[KEY_NAME]
+                        displayName = prefs[KEY_NAME],
+                        photoUrl = prefs[KEY_PHOTO_URL]
                     )
                 }
             } finally {
@@ -239,7 +241,8 @@ class AuthManager private constructor(context: Context) {
                 user = AuthUser(
                     id = decoded.user.id,
                     email = decoded.user.email?.takeIf { it.isNotBlank() },
-                    displayName = decoded.user.displayName?.takeIf { it.isNotBlank() }
+                    displayName = decoded.user.displayName?.takeIf { it.isNotBlank() },
+                    photoUrl = decoded.user.photoUrl?.trim()?.takeIf { it.isNotEmpty() }
                 )
             )
         }
@@ -302,6 +305,7 @@ class AuthManager private constructor(context: Context) {
             prefs[KEY_UID] = user.id
             if (user.email != null) prefs[KEY_EMAIL] = user.email else prefs.remove(KEY_EMAIL)
             if (user.displayName != null) prefs[KEY_NAME] = user.displayName else prefs.remove(KEY_NAME)
+            if (user.photoUrl != null) prefs[KEY_PHOTO_URL] = user.photoUrl else prefs.remove(KEY_PHOTO_URL)
             prefs.remove(KEY_PKCE_VERIFIER)
             prefs.remove(KEY_PKCE_STATE)
         }
@@ -372,6 +376,7 @@ class AuthManager private constructor(context: Context) {
         private val KEY_UID = stringPreferencesKey("uid")
         private val KEY_EMAIL = stringPreferencesKey("email")
         private val KEY_NAME = stringPreferencesKey("name")
+        private val KEY_PHOTO_URL = stringPreferencesKey("photo_url")
         private val KEY_PKCE_VERIFIER = stringPreferencesKey("pkce_verifier")
         private val KEY_PKCE_STATE = stringPreferencesKey("pkce_state")
 

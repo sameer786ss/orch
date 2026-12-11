@@ -55,14 +55,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.orch.app.R
+import com.orch.app.protocol.BudgetDto
 import com.orch.app.protocol.CloudProjectDto
 import com.orch.app.protocol.SessionSummary
 import com.orch.app.ui.components.OrchAlertDialog
 import com.orch.app.ui.components.OrchBanner
 import com.orch.app.ui.components.OrchDivider
 import com.orch.app.ui.components.OrchHeaderIconButton
-import com.orch.app.ui.components.OrchIconBadge
 import com.orch.app.ui.components.OrchSearchBar
+import com.orch.app.ui.components.OrchUserAvatar
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchDimens
@@ -91,6 +92,8 @@ fun SessionsDrawer(
     onRetry: () -> Unit,
     activeId: String,
     userName: String?,
+    userPhotoUrl: String? = null,
+    budget: BudgetDto? = null,
     onConnectorsScreen: Boolean,
     connectedConnectorCount: Int,
     onNewProject: () -> Unit,
@@ -534,17 +537,12 @@ fun SessionsDrawer(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                 ) {
-                    OrchIconBadge(
+                    OrchUserAvatar(
+                        photoUrl = userPhotoUrl,
+                        fallbackLabel = userName,
                         size = OrchDimens.AvatarSmall,
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        shape = CircleShape
-                    ) {
-                        Text(
-                            text = (userName ?: "?").take(1).uppercase(),
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
+                        initialStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                    )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = userName ?: "Account",
@@ -553,10 +551,11 @@ fun SessionsDrawer(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        val limitReached = budget != null && !budget.allowed
                         Text(
-                            text = "Account & usage",
+                            text = if (limitReached) "Usage limit reached" else "Account & usage",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (limitReached) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )

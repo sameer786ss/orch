@@ -37,7 +37,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
@@ -64,6 +66,7 @@ import com.orch.app.protocol.ToolStatus
 import com.orch.app.ui.components.InlineDiffCard
 import com.orch.app.ui.components.OrchBanner
 import com.orch.app.ui.components.OrchCopyButton
+import com.orch.app.ui.components.formatByteSize
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.icons.FileIcon
@@ -241,8 +244,27 @@ private fun AttachmentChip(
     } else {
         Modifier
     }
+    val tileWidth = remember(attachment.width, attachment.height) {
+        val w = attachment.width?.toFloat()
+        val h = attachment.height?.toFloat()
+        if (w != null && h != null && w > 0f && h > 0f) {
+            (72f * (w / h)).coerceIn(56f, 120f).dp
+        } else {
+            72.dp
+        }
+    }
+    val imageDescription = remember(attachment) {
+        buildList {
+            add(attachment.name)
+            val w = attachment.width
+            val h = attachment.height
+            if (w != null && h != null && w > 0u && h > 0u) add("${w}x${h}")
+            attachment.sizeBytes?.takeIf { it > 0uL }?.let { add(formatByteSize(it.toLong())) }
+            attachment.mimeType?.takeIf { it.isNotBlank() }?.let { add(it) }
+        }.joinToString(", ")
+    }
     val imageTileModifier = Modifier
-        .size(72.dp)
+        .size(width = tileWidth, height = 72.dp)
         .clip(MaterialTheme.shapes.medium)
         .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.84f))
         .border(OrchGlass.CardBorder, MaterialTheme.shapes.medium)
@@ -251,7 +273,7 @@ private fun AttachmentChip(
     when {
         attachment.isImage && previewUri != null -> AsyncImage(
             model = previewUri,
-            contentDescription = attachment.name,
+            contentDescription = imageDescription,
             contentScale = ContentScale.Crop,
             modifier = imageTileModifier
         )
@@ -259,7 +281,7 @@ private fun AttachmentChip(
             if (blobFile != null) {
                 AsyncImage(
                     model = blobFile,
-                    contentDescription = attachment.name,
+                    contentDescription = imageDescription,
                     contentScale = ContentScale.Crop,
                     modifier = imageTileModifier
                 )
@@ -267,28 +289,51 @@ private fun AttachmentChip(
                 Box(modifier = imageTileModifier)
             }
         }
-        else -> Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier
-                .clip(MaterialTheme.shapes.small)
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.84f))
-                .border(OrchGlass.CardBorder, MaterialTheme.shapes.small)
-                .then(openModifier)
-                .padding(horizontal = 10.dp, vertical = 6.dp)
-        ) {
-            FileIcon(
-                name = attachment.name,
-                size = 15.dp
-            )
-            Text(
-                text = attachment.name,
-                style = OrchMonoLabel,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 200.dp)
-            )
+        else -> {
+            val displayName = attachment.lineRange?.takeIf { it.isNotBlank() }
+                ?.let { "${attachment.name}:$it" }
+                ?: attachment.name
+            val detailLabel = remember(attachment.sizeBytes, attachment.mimeType) {
+                val sizeLabel = attachment.sizeBytes?.takeIf { it > 0uL }?.let { formatByteSize(it.toLong()) }
+                val mimeLabel = attachment.mimeType
+                    ?.substringAfter('/', "")
+                    ?.substringBefore(';')
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() && it != "octet-stream" }
+                    ?.uppercase(Locale.US)
+                sizeLabel ?: mimeLabel
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .clip(MaterialTheme.shapes.small)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.84f))
+                    .border(OrchGlass.CardBorder, MaterialTheme.shapes.small)
+                    .then(openModifier)
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                FileIcon(
+                    name = attachment.name,
+                    size = 15.dp
+                )
+                Text(
+                    text = displayName,
+                    style = OrchMonoLabel,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 200.dp)
+                )
+                if (detailLabel != null) {
+                    Text(
+                        text = detailLabel,
+                        style = OrchMonoLabel,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+            }
         }
     }
 }
@@ -333,16 +378,24 @@ private fun WorkBlock(
         label = "workChevron"
     )
 
+    val hasItems = row.items.isNotEmpty()
+    val dividerColor = OrchGlass.DividerColor
+
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
-                .minimumInteractiveComponentSize()
-                .heightIn(min = 34.dp)
+                .heightIn(min = 32.dp)
                 .clip(MaterialTheme.shapes.extraSmall)
-                .clickable(role = Role.Button) { toggled = !open }
-                .padding(horizontal = 4.dp, vertical = 4.dp)
+                .then(
+                    if (hasItems) {
+                        Modifier.clickable(role = Role.Button) { toggled = !open }
+                    } else {
+                        Modifier
+                    }
+                )
+                .padding(vertical = 4.dp)
         ) {
             if (row.live) {
                 OrchShimmerText(
@@ -362,23 +415,35 @@ private fun WorkBlock(
                     modifier = Modifier.weight(1f, fill = false)
                 )
             }
-            Codicon(
-                glyph = Codicons.ChevronRight,
-                contentDescription = if (open) "Collapse details" else "Expand details",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                size = 15.dp,
-                autoMirror = true,
-                modifier = Modifier.rotate(chevronRotation)
-            )
+            if (hasItems) {
+                Codicon(
+                    glyph = Codicons.ChevronRight,
+                    contentDescription = if (open) "Collapse details" else "Expand details",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    size = 15.dp,
+                    autoMirror = true,
+                    modifier = Modifier.rotate(chevronRotation)
+                )
+            }
         }
         AnimatedVisibility(
-            visible = open,
+            visible = open && hasItems,
             enter = OrchMotion.DisclosureEnter,
             exit = OrchMotion.DisclosureExit
         ) {
             Column(
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-                modifier = Modifier.padding(start = 12.dp, top = 4.dp, bottom = 2.dp)
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                    .padding(start = 6.dp, top = 4.dp, bottom = 4.dp)
+                    .drawBehind {
+                        drawLine(
+                            color = dividerColor,
+                            start = Offset(0f, 0f),
+                            end = Offset(0f, size.height),
+                            strokeWidth = 1.dp.toPx()
+                        )
+                    }
+                    .padding(start = 12.dp)
             ) {
                 row.items.forEach { item ->
                     when (item) {
@@ -415,11 +480,10 @@ private fun ThinkingBlock(item: MessageItemView.Reasoning) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
-                .minimumInteractiveComponentSize()
-                .heightIn(min = 34.dp)
+                .heightIn(min = 32.dp)
                 .clip(MaterialTheme.shapes.extraSmall)
                 .clickable(role = Role.Button) { toggled = !open }
-                .padding(horizontal = 4.dp, vertical = 4.dp)
+                .padding(vertical = 4.dp)
         ) {
             if (item.active) {
                 OrchShimmerText(label)
@@ -488,8 +552,7 @@ private fun ToolRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
-                .then(if (expandable) Modifier.minimumInteractiveComponentSize() else Modifier)
-                .heightIn(min = 34.dp)
+                .heightIn(min = 32.dp)
                 .clip(MaterialTheme.shapes.extraSmall)
                 .then(
                     if (expandable) {
@@ -498,7 +561,7 @@ private fun ToolRow(
                         Modifier
                     }
                 )
-                .padding(horizontal = 4.dp, vertical = 4.dp)
+                .padding(vertical = 4.dp)
         ) {
             if (item.status == ToolStatus.RUNNING) {
                 OrchShimmerText(

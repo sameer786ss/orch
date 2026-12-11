@@ -138,6 +138,8 @@ fun Composer(
     modelLabel: String,
     modelIconUrl: String? = null,
     contextRatio: Float,
+    cacheHitPercent: Int? = null,
+    onOpenUsage: (() -> Unit)? = null,
     onSend: (String) -> Boolean,
     onStop: () -> Unit,
     onAttach: () -> Unit,
@@ -390,22 +392,38 @@ fun Composer(
                     }
                     if (contextRatio > 0f) {
                         val contextPercent = (contextRatio * 100f).toInt().coerceIn(0, 100)
-                        CircularProgressIndicator(
-                            progress = { contextRatio },
+                        val usageDescription = buildString {
+                            append("Context window $contextPercent% used")
+                            if (cacheHitPercent != null) append(", $cacheHitPercent% cached")
+                        }
+                        Box(
+                            contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .padding(end = 6.dp)
-                                .size(16.dp)
-                                .semantics {
-                                    contentDescription = "Context window $contextPercent% used"
+                                .minimumInteractiveComponentSize()
+                                .clip(CircleShape)
+                                .then(
+                                    if (onOpenUsage != null) {
+                                        Modifier.clickable(role = Role.Button, onClick = onOpenUsage)
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .padding(horizontal = 6.dp, vertical = 6.dp)
+                                .semantics { contentDescription = usageDescription }
+                                .testTag("composer_context_ring")
+                        ) {
+                            CircularProgressIndicator(
+                                progress = { contextRatio },
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = if (contextRatio > 0.85f) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    OrchGlassHighlight.copy(alpha = 0.72f)
                                 },
-                            strokeWidth = 2.dp,
-                            color = if (contextRatio > 0.85f) {
-                                MaterialTheme.colorScheme.error
-                            } else {
-                                OrchGlassHighlight.copy(alpha = 0.72f)
-                            },
-                            trackColor = OrchGlassHighlight.copy(alpha = 0.14f)
-                        )
+                                trackColor = OrchGlassHighlight.copy(alpha = 0.14f)
+                            )
+                        }
                     }
                     val showMic = (canSend || loading) && (micActive || !hasContent)
                     Row(

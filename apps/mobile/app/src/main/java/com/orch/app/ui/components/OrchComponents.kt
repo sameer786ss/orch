@@ -35,6 +35,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -47,20 +51,23 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -71,6 +78,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -86,6 +94,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import coil3.compose.AsyncImage
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchBackground
@@ -307,7 +316,10 @@ fun OrchBottomSheet(
     fullScreen: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+    )
     val sheetShape = if (fullScreen) RectangleShape else RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -319,7 +331,7 @@ fun OrchBottomSheet(
         scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = 0.62f),
         shape = sheetShape,
         contentWindowInsets = {
-            if (fullScreen) WindowInsets(0) else BottomSheetDefaults.windowInsets
+            if (fullScreen) WindowInsets(0) else BottomSheetDefaults.modalWindowInsets
         },
         dragHandle = if (!fullScreen) {
             {
@@ -467,6 +479,42 @@ fun OrchIconBadge(
 }
 
 @Composable
+fun OrchUserAvatar(
+    photoUrl: String?,
+    fallbackLabel: String?,
+    size: Dp,
+    initialStyle: TextStyle,
+    modifier: Modifier = Modifier
+) {
+    val initial = (fallbackLabel?.trim()?.takeIf { it.isNotEmpty() } ?: "?").take(1).uppercase()
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .border(OrchGlass.BadgeBorder, CircleShape)
+    ) {
+        Text(
+            text = initial,
+            style = initialStyle,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        val url = photoUrl?.trim()?.takeIf { it.isNotEmpty() }
+        if (url != null) {
+            AsyncImage(
+                model = url,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(CircleShape)
+            )
+        }
+    }
+}
+
+@Composable
 fun OrchCircleIconButton(
     onClick: () -> Unit,
     icon: String,
@@ -560,6 +608,26 @@ fun OrchSearchBar(
     modifier: Modifier = Modifier,
     inputTestTag: String? = null
 ) {
+    val state = rememberTextFieldState(initialText = query)
+    val latestQuery by rememberUpdatedState(query)
+    val latestOnQueryChange by rememberUpdatedState(onQueryChange)
+
+    LaunchedEffect(query) {
+        if (state.text.toString() != query) {
+            state.setTextAndPlaceCursorAtEnd(query)
+        }
+    }
+
+    LaunchedEffect(state) {
+        snapshotFlow { state.text.toString() }
+            .collect { current ->
+                if (current != latestQuery) {
+                    latestOnQueryChange(current)
+                }
+            }
+    }
+
+    val hasQuery = state.text.isNotEmpty()
     val shape = MaterialTheme.shapes.medium
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -570,10 +638,10 @@ fun OrchSearchBar(
             .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceContainerLowest)
             .border(
-                border = OrchGlass.cardBorder(highlighted = query.isNotEmpty()),
+                border = OrchGlass.cardBorder(highlighted = hasQuery),
                 shape = shape
             )
-            .padding(start = 12.dp, end = if (query.isNotEmpty()) 2.dp else 12.dp)
+            .padding(start = 12.dp, end = if (hasQuery) 2.dp else 12.dp)
     ) {
         Codicon(
             glyph = Codicons.Search,
@@ -581,35 +649,38 @@ fun OrchSearchBar(
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             size = 16.dp
         )
-        Box(
-            contentAlignment = Alignment.CenterStart,
+        BasicTextField(
+            state = state,
+            lineLimits = TextFieldLineLimits.SingleLine,
+            textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+            decorator = { inner ->
+                Box(
+                    contentAlignment = Alignment.CenterStart,
+                    modifier = Modifier.padding(vertical = 10.dp)
+                ) {
+                    if (!hasQuery) {
+                        Text(
+                            text = placeholder,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    inner()
+                }
+            },
             modifier = Modifier
                 .weight(1f)
-                .padding(vertical = 10.dp)
-        ) {
-            if (query.isEmpty()) {
-                Text(
-                    text = placeholder,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            BasicTextField(
-                value = query,
-                onValueChange = onQueryChange,
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .then(if (inputTestTag != null) Modifier.testTag(inputTestTag) else Modifier)
-            )
-        }
-        AnimatedVisibility(visible = query.isNotEmpty()) {
+                .then(if (inputTestTag != null) Modifier.testTag(inputTestTag) else Modifier)
+        )
+        AnimatedVisibility(visible = hasQuery) {
             IconButton(
-                onClick = { onQueryChange("") }
+                onClick = {
+                    state.clearText()
+                    onQueryChange("")
+                }
             ) {
                 Codicon(
                     glyph = Codicons.Close,

@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
@@ -39,6 +40,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -88,6 +90,8 @@ import com.orch.app.protocol.ToolDiffSummary
 import com.orch.app.ui.ChatUi
 import com.orch.app.ui.DEFAULT_WORKSPACE_NAME
 import com.orch.app.ui.PendingAttachment
+import com.orch.app.ui.SessionTokenUsage
+import com.orch.app.ui.components.OrchAlertDialog
 import com.orch.app.ui.components.OrchCenteredSpinner
 import com.orch.app.ui.components.OrchEmptyMessage
 import com.orch.app.ui.icons.Codicon
@@ -95,6 +99,7 @@ import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchGlassHighlight
+import com.orch.app.ui.theme.OrchMonoLabel
 import com.orch.app.ui.theme.OrchMotion
 import com.orch.app.ui.theme.obsidianAmbientBackdrop
 import com.orch.app.ui.theme.obsidianGlass
@@ -106,6 +111,7 @@ import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.Locale
 
 private val MessageGap = 16.dp
 private val BlockGap = 8.dp
@@ -184,6 +190,8 @@ fun ChatScreen(
         model?.iconUrl?.trim()?.takeIf { it.isNotEmpty() }
     }
 
+    var showUsageDialog by remember(chat.sessionId) { mutableStateOf(false) }
+
     Box(modifier = Modifier.fillMaxSize()) {
         MessageList(
             hazeState = hazeState,
@@ -238,6 +246,8 @@ fun ChatScreen(
                     modelLabel = modelLabel,
                     modelIconUrl = modelIconUrl,
                     contextRatio = contextRatio,
+                    cacheHitPercent = chat.usage.cacheHitPercent,
+                    onOpenUsage = { showUsageDialog = true },
                     onSend = onSend,
                     onStop = onStop,
                     onAttach = onAttach,
@@ -257,6 +267,15 @@ fun ChatScreen(
                 )
             }
         }
+    }
+
+    if (showUsageDialog) {
+        TokenUsageDialog(
+            usage = chat.usage,
+            contextWindow = model?.contextWindow?.toLong() ?: 0L,
+            contextRatio = contextRatio,
+            onDismiss = { showUsageDialog = false }
+        )
     }
 }
 
@@ -732,3 +751,75 @@ private fun EmptyState(
         }
     }
 }
+
+@Composable
+private fun TokenUsageDialog(
+    usage: SessionTokenUsage,
+    contextWindow: Long,
+    contextRatio: Float,
+    onDismiss: () -> Unit
+) {
+    val pct = (contextRatio * 100f).toInt().coerceIn(0, 100)
+    val contextLabel = if (contextWindow > 0L) {
+        "${formatTokenCount(usage.contextTokens)} / ${formatTokenCount(contextWindow)} ($pct%)"
+    } else {
+        formatTokenCount(usage.contextTokens)
+    }
+    val cachedLabel = usage.cacheHitPercent?.let {
+        "${formatTokenCount(usage.cachedTokens)} ($it%)"
+    } ?: formatTokenCount(usage.cachedTokens)
+
+    OrchAlertDialog(
+        title = "Token usage",
+        dismissLabel = "Close",
+        onDismiss = onDismiss
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            UsageMetricRow(label = "Context", value = contextLabel)
+            if (contextWindow > 0L) {
+                LinearProgressIndicator(
+                    progress = { contextRatio },
+                    color = if (contextRatio > 0.85f) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .clip(CircleShape)
+                )
+            }
+            UsageMetricRow(label = "Input", value = formatTokenCount(usage.inputTokens))
+            UsageMetricRow(label = "Cached", value = cachedLabel)
+            UsageMetricRow(label = "Output", value = formatTokenCount(usage.outputTokens))
+            if (usage.reasoningTokens > 0L) {
+                UsageMetricRow(label = "Reasoning", value = formatTokenCount(usage.reasoningTokens))
+            }
+        }
+    }
+}
+
+@Composable
+private fun UsageMetricRow(label: String, value: String) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = value,
+            style = OrchMonoLabel,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+    }
+}
+
+private fun formatTokenCount(tokens: Long): String = when {
+    tokens >= 1_000_000L -> String.format(Locale.US, "%.1fM", tokens / 1_000_000.0)
+    tokens >= 1_000L -> String.format(Locale.US, "%.1fK", tokens / 1_000.0)
+    else -> tokens.toString()
+}
+

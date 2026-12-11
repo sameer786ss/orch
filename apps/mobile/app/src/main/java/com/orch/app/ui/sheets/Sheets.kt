@@ -62,6 +62,7 @@ import com.orch.app.ui.components.OrchSearchBar
 import com.orch.app.ui.components.OrchSecondaryButton
 import com.orch.app.ui.components.OrchSelectableRow
 import com.orch.app.ui.components.OrchSheetHeader
+import com.orch.app.ui.components.OrchUserAvatar
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.icons.FileIcon
@@ -468,6 +469,7 @@ fun ModelSheet(
 fun AccountSheet(
     name: String?,
     email: String?,
+    photoUrl: String? = null,
     budgetUi: BudgetUi,
     onRetryBudget: () -> Unit,
     onSignOut: () -> Unit,
@@ -494,13 +496,12 @@ fun AccountSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(OrchDimens.CardPaddingH)
                 ) {
-                    OrchIconBadge(size = OrchDimens.AvatarLarge, shape = CircleShape) {
-                        Text(
-                            text = (name ?: email ?: "?").take(1).uppercase(),
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
+                    OrchUserAvatar(
+                        photoUrl = photoUrl,
+                        fallbackLabel = name ?: email,
+                        size = OrchDimens.AvatarLarge,
+                        initialStyle = MaterialTheme.typography.titleLarge
+                    )
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = name ?: "Signed in",
@@ -522,6 +523,7 @@ fun AccountSheet(
             when {
                 budget != null -> {
                     val ratio = if (budget.limitUsd > 0) (budget.costUsd / budget.limitUsd).toFloat().coerceIn(0f, 1f) else 0f
+                    val usageHeading = budget.period.trim().takeIf { it.isNotEmpty() }?.let { "Usage this $it" } ?: "Usage"
                     OrchCard(
                         color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.76f),
                         border = OrchGlass.CardBorder
@@ -532,31 +534,60 @@ fun AccountSheet(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    text = "Monthly usage",
+                                    text = usageHeading,
                                     style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.weight(1f)
                                 )
                                 Text(
-                                    text = String.format(Locale.US, "$%.2f / $%.2f", budget.costUsd, budget.limitUsd),
+                                    text = if (budget.limitUsd > 0) {
+                                        String.format(Locale.US, "$%.2f / $%.2f", budget.costUsd, budget.limitUsd)
+                                    } else {
+                                        String.format(Locale.US, "$%.2f", budget.costUsd)
+                                    },
                                     style = OrchMonoLabel,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                             LinearProgressIndicator(
                                 progress = { ratio },
-                                color = if (ratio > 0.9f) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                color = if (!budget.allowed || ratio > 0.9f) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                                 trackColor = MaterialTheme.colorScheme.surfaceContainerLowest,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(6.dp)
                                     .clip(CircleShape)
                             )
-                            if (budget.resetsOn.isNotBlank()) {
-                                Text(
-                                    text = "Resets ${budget.resetsOn}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                if (budget.resetsOn.isNotBlank()) {
+                                    Text(
+                                        text = "Resets ${budget.resetsOn}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else {
+                                    Spacer(Modifier.size(0.dp))
+                                }
+                                if (budget.limitUsd > 0) {
+                                    Text(
+                                        text = String.format(Locale.US, "$%.2f left", budget.remaining.coerceAtLeast(0.0)),
+                                        style = OrchMonoLabel,
+                                        color = if (!budget.allowed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            if (!budget.allowed) {
+                                OrchBanner(
+                                    text = if (budget.resetsOn.isNotBlank()) {
+                                        "Usage limit reached until ${budget.resetsOn}."
+                                    } else {
+                                        "Usage limit reached."
+                                    },
+                                    isError = true
                                 )
                             }
                         }

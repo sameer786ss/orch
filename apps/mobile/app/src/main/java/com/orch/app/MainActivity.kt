@@ -154,6 +154,7 @@ private fun AppRoot(
                             userId = current.id,
                             userName = current.displayName,
                             userEmail = current.email,
+                            userPhotoUrl = current.photoUrl,
                             deepLinks = deepLinks
                         )
                     }

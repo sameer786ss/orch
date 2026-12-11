@@ -17,8 +17,10 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -119,7 +121,7 @@ fun TerminalPanelContent(
     onDisconnect: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    var command by rememberSaveable { mutableStateOf("") }
+    val commandState = rememberTextFieldState()
     var measuredCols by remember { mutableIntStateOf(80) }
     var measuredRows by remember { mutableIntStateOf(24) }
     val listState = rememberLazyListState()
@@ -328,45 +330,43 @@ fun TerminalPanelContent(
                 .fillMaxWidth()
                 .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
         ) {
+            val submitCommand = {
+                if (terminal.status == TerminalStatus.Connected) {
+                    onInput(commandState.text.toString() + "\r")
+                    commandState.clearText()
+                }
+            }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
             ) {
-                Box(modifier = Modifier.weight(1f).padding(vertical = 8.dp)) {
-                    if (command.isEmpty()) {
-                        Text(
-                            text = "Run command…",
-                            style = OrchMonoBody,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    BasicTextField(
-                        value = command,
-                        onValueChange = { command = it },
-                        singleLine = true,
-                        textStyle = termStyle,
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        keyboardOptions = KeyboardOptions(
-                            capitalization = KeyboardCapitalization.None,
-                            imeAction = ImeAction.Send
-                        ),
-                        keyboardActions = KeyboardActions(
-                            onSend = {
-                                if (terminal.status == TerminalStatus.Connected) {
-                                    onInput(command + "\r")
-                                    command = ""
-                                }
+                BasicTextField(
+                    state = commandState,
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    textStyle = termStyle,
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.None,
+                        imeAction = ImeAction.Send
+                    ),
+                    onKeyboardAction = { submitCommand() },
+                    decorator = { inner ->
+                        Box(modifier = Modifier.padding(vertical = 8.dp)) {
+                            if (commandState.text.isEmpty()) {
+                                Text(
+                                    text = "Run command…",
+                                    style = OrchMonoBody,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
+                            inner()
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                )
                 IconButton(
                     enabled = terminal.status == TerminalStatus.Connected,
-                    onClick = {
-                        onInput(command + "\r")
-                        command = ""
-                    }
+                    onClick = submitCommand
                 ) {
                     Codicon(
                         glyph = Codicons.Newline,

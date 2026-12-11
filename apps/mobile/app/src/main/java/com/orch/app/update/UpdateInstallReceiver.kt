@@ -1,6 +1,5 @@
 package com.orch.app.update
 
-import android.app.ActivityOptions
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -37,17 +36,8 @@ class UpdateInstallReceiver : BroadcastReceiver() {
                     return
                 }
                 confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                val options = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    ActivityOptions.makeBasic()
-                        .setPendingIntentBackgroundActivityStartMode(
-                            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
-                        )
-                        .toBundle()
-                } else {
-                    null
-                }
                 runCatching {
-                    context.startActivity(confirm, options)
+                    context.startActivity(confirm)
                 }.onFailure { error ->
                     Sentry.captureException(error)
                     UpdateEvents.reportFailure("Unable to open the system update installer.")

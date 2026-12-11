@@ -36,6 +36,8 @@ import com.orch.app.protocol.DictationEvent
 import com.orch.app.protocol.MessageRole
 import com.orch.app.protocol.ModelInfo
 import com.orch.app.protocol.SessionPatch
+import com.orch.app.protocol.SessionSummary
+import com.orch.app.protocol.TurnUsage
 import com.orch.app.protocol.UserEvent
 import java.io.File
 import java.util.UUID
@@ -54,6 +56,41 @@ data class ModelUi(
     val thinkingEffort: String = "low"
 )
 
+data class SessionTokenUsage(
+    val contextTokens: Long = 0L,
+    val inputTokens: Long = 0L,
+    val outputTokens: Long = 0L,
+    val cachedTokens: Long = 0L,
+    val reasoningTokens: Long = 0L
+) {
+    val cacheHitPercent: Int?
+        get() = if (inputTokens > 0L) {
+            ((cachedTokens * 100.0) / inputTokens.toDouble()).toInt().coerceIn(0, 100)
+        } else {
+            null
+        }
+
+    companion object {
+        val ZERO = SessionTokenUsage()
+
+        fun from(usage: TurnUsage): SessionTokenUsage = SessionTokenUsage(
+            contextTokens = usage.contextTokens.toLong(),
+            inputTokens = usage.inputTokens.toLong(),
+            outputTokens = usage.outputTokens.toLong(),
+            cachedTokens = usage.cachedTokens.toLong(),
+            reasoningTokens = usage.reasoningTokens.toLong()
+        )
+
+        fun from(summary: SessionSummary): SessionTokenUsage = SessionTokenUsage(
+            contextTokens = summary.contextTokens,
+            inputTokens = summary.inputTokens,
+            outputTokens = summary.outputTokens,
+            cachedTokens = summary.cachedTokens,
+            reasoningTokens = summary.reasoningTokens
+        )
+    }
+}
+
 data class ChatUi(
     val sessionId: String,
     val rows: List<ChatRow> = emptyList(),
@@ -62,8 +99,9 @@ data class ChatUi(
     val loadFailed: Boolean = false,
     val project: CloudProjectDto? = null,
     val projectLocked: Boolean = false,
-    val contextTokens: Long = 0
+    val usage: SessionTokenUsage = SessionTokenUsage.ZERO
 ) {
+    val contextTokens: Long get() = usage.contextTokens
     val canSend: Boolean get() = !loadFailed
     val workspaceUri: String get() = project?.workspace ?: CLOUD_SCRATCH_WORKSPACE
     val workspaceName: String get() = project?.name ?: DEFAULT_WORKSPACE_NAME
@@ -123,7 +161,7 @@ class ChatStreamViewModel(
     private var lastSeq: Long = 0L
     private var earliestSeq: Long? = null
     private var hasMore: Boolean = false
-    private var usageContextTokens: Long? = null
+    private var sessionUsage: SessionTokenUsage = SessionTokenUsage.ZERO
 
     private var loadingEarlier = false
     private var earlierFailed = false
@@ -153,7 +191,11 @@ class ChatStreamViewModel(
                     "project_id" to (chatState.project?.id ?: ""),
                     "model" to modelState.selectedModelId,
                     "thinking_effort" to modelState.thinkingEffort,
-                    "context_tokens" to chatState.contextTokens
+                    "context_tokens" to chatState.usage.contextTokens,
+                    "input_tokens" to chatState.usage.inputTokens,
+                    "output_tokens" to chatState.usage.outputTokens,
+                    "cached_tokens" to chatState.usage.cachedTokens,
+                    "reasoning_tokens" to chatState.usage.reasoningTokens
                 )
             )
         }
@@ -241,12 +283,12 @@ class ChatStreamViewModel(
         val initialProject = findProjectForWorkspace(summary?.workspacePath, workspaceState.value.projects)
             ?: _chat.value.project.takeIf { sameSession }
         onSessionProjectResolved(initialProject?.id)
-        usageContextTokens = summary?.contextTokens
+        sessionUsage = summary?.let(SessionTokenUsage::from) ?: SessionTokenUsage.ZERO
         val nextChat = ChatUi(
             sessionId = id,
             loading = true,
             project = initialProject,
-            contextTokens = usageContextTokens ?: 0L
+            usage = sessionUsage
         )
         onWorkspaceChanged(nextChat.workspaceUri)
         _chat.value = nextChat
@@ -266,6 +308,7 @@ class ChatStreamViewModel(
                 return@launch
             }
             val freshSummary = listDeferred.await()?.firstOrNull { it.id == id } ?: summary
+            freshSummary?.let { sessionUsage = SessionTokenUsage.from(it) }
             val projectList = projectsDeferred.await() ?: workspaceState.value.projects
             val matchedProject = findProjectForWorkspace(freshSummary?.workspacePath, projectList)
                 ?: _chat.value.project
@@ -702,7 +745,11 @@ class ChatStreamViewModel(
                 lastSeq = patch.lastSeq
                 earliestSeq = patch.earliestSeq
                 hasMore = patch.hasMore
-                usageContextTokens = patch.usage?.contextTokens?.toLong()
+                if (!fromServer) {
+                    sessionUsage = SessionTokenUsage.ZERO
+                } else if (patch.usage != null) {
+                    sessionUsage = SessionTokenUsage.from(patch.usage)
+                }
             }
             is SessionPatch.HistoryPrepended -> {
                 if (patch.messages.isNotEmpty()) {
@@ -726,7 +773,7 @@ class ChatStreamViewModel(
                 }
                 activeTurnCancelled = false
                 activeTurn = patch.turn
-                patch.turn.usage?.contextTokens?.toLong()?.let { usageContextTokens = it }
+                patch.turn.usage?.let { sessionUsage = SessionTokenUsage.from(it) }
             }
             is SessionPatch.TurnCommitted -> {
                 turnPhase = if (patch.stillStreaming) TurnPhase.STREAMING else TurnPhase.IDLE
@@ -757,7 +804,7 @@ class ChatStreamViewModel(
                     }
                 }
                 lastSeq = maxOf(lastSeq, patch.lastSeq)
-                patch.usage?.contextTokens?.toLong()?.let { usageContextTokens = it }
+                patch.usage?.let { sessionUsage = SessionTokenUsage.from(it) }
                 if (!patch.stillStreaming || patch.messages.any { it.role == MessageRole.USER }) {
                     optimisticUser = null
                     optimisticPreviewUris = emptyList()
@@ -850,13 +897,13 @@ class ChatStreamViewModel(
         }
         val isStreaming = (currentTurn?.message?.streaming == true) || isPendingLocal
         val hasUser = optimisticUser != null || committedMessages.any { it.role == MessageRole.USER }
-        val tokens = currentTurn?.usage?.contextTokens?.toLong() ?: usageContextTokens ?: 0L
+        val usage = currentTurn?.usage?.let(SessionTokenUsage::from) ?: sessionUsage
         _chat.update {
             it.copy(
                 rows = rows,
                 streaming = isStreaming,
                 projectLocked = hasUser,
-                contextTokens = tokens
+                usage = usage
             )
         }
     }

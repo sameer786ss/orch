@@ -100,6 +100,7 @@ fun OrchApp(
     userId: String,
     userName: String?,
     userEmail: String?,
+    userPhotoUrl: String?,
     deepLinks: Flow<Uri>
 ) {
     val context = LocalContext.current
@@ -158,6 +159,7 @@ fun OrchApp(
         DrawerHost(
             vm = vm,
             userName = userName,
+            userPhotoUrl = userPhotoUrl,
             onConnectorsScreen = screen == AppScreen.Connectors,
             drawerHazeState = if (isExpanded) null else drawerHazeState,
             onNewProject = {
@@ -338,6 +340,7 @@ fun OrchApp(
         sheet = sheet,
         userName = userName,
         userEmail = userEmail,
+        userPhotoUrl = userPhotoUrl,
         onSheetChange = { sheet = it },
         onPickImages = {
             sheet = Sheet.None
@@ -362,6 +365,7 @@ fun OrchApp(
 private fun DrawerHost(
     vm: OrchViewModel,
     userName: String?,
+    userPhotoUrl: String?,
     onConnectorsScreen: Boolean,
     drawerHazeState: HazeState?,
     onNewProject: () -> Unit,
@@ -372,6 +376,9 @@ private fun DrawerHost(
     onAccount: () -> Unit
 ) {
     val workspace by vm.workspace.collectAsStateWithLifecycle()
+    val budget by remember(vm) {
+        vm.budget.map { it.budget }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = vm.budget.value.budget)
     val activeSessionId by remember(vm) {
         vm.chat.map { it.sessionId }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = vm.chat.value.sessionId)
@@ -395,6 +402,8 @@ private fun DrawerHost(
         },
         activeId = activeSessionId,
         userName = userName,
+        userPhotoUrl = userPhotoUrl,
+        budget = budget,
         onConnectorsScreen = onConnectorsScreen,
         connectedConnectorCount = connectedCount,
         onNewProject = onNewProject,
@@ -562,6 +571,7 @@ private fun SheetsHost(
     sheet: Sheet,
     userName: String?,
     userEmail: String?,
+    userPhotoUrl: String?,
     onSheetChange: (Sheet) -> Unit,
     onPickImages: () -> Unit,
     onPickFiles: () -> Unit,
@@ -664,6 +674,7 @@ private fun SheetsHost(
             AccountSheet(
                 name = userName,
                 email = userEmail,
+                photoUrl = userPhotoUrl,
                 budgetUi = budgetUi,
                 onRetryBudget = vm::refreshBudget,
                 onSignOut = onSignOut,

@@ -188,6 +188,7 @@ fun InlineDiffCard(
         ) {
             ChangeKindPill(summary.changeKind)
             DiffStatCounts(summary.addedLines, summary.removedLines)
+            DiffHunkCountLabel(summary.hunkCount)
             Spacer(Modifier.weight(1f))
             val readyDoc = (state as? InlineDiffLoad.Ready)?.document
             if (readyDoc != null) {
@@ -383,6 +384,7 @@ fun DiffArtifactView(
         ) {
             ChangeKindPill(document.changeKind)
             DiffStatCounts(document.addedLines, document.removedLines)
+            DiffHunkCountLabel(summary.hunkCount)
             Spacer(Modifier.weight(1f))
             if (document.changeKind != DiffChangeKind.DELETED) {
                 OrchActionChip(
@@ -465,6 +467,16 @@ private fun DiffStatCounts(added: UInt, removed: UInt) {
             )
         }
     }
+}
+
+@Composable
+private fun DiffHunkCountLabel(hunkCount: UInt) {
+    if (hunkCount == 0u) return
+    Text(
+        text = if (hunkCount == 1u) "1 hunk" else "$hunkCount hunks",
+        style = OrchMonoLabel.copy(fontFeatureSettings = "tnum"),
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
 }
 
 @Composable
