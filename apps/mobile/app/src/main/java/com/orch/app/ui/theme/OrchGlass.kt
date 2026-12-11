@@ -116,7 +116,7 @@ object OrchGlass {
 
 fun Modifier.obsidianGlass(
     hazeState: HazeState,
-    shape: Shape = RoundedCornerShape(OrchDimens.ComposerCapsuleRadius),
+    shape: RoundedCornerShape = RoundedCornerShape(OrchDimens.ComposerCapsuleRadius),
     clear: Boolean = false,
     tintAlpha: Float = 0.10f,
     borderTopAlpha: Float = 0.24f

@@ -217,7 +217,7 @@ fun Composer(
                     .padding(bottom = 8.dp)
                     .obsidianGlass(
                         hazeState = hazeState,
-                        shape = MaterialTheme.shapes.large,
+                        shape = RoundedCornerShape(20.dp),
                         tintAlpha = 0.14f,
                         borderTopAlpha = 0.28f
                     )
