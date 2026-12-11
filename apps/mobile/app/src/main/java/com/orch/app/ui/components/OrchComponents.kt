@@ -183,6 +183,7 @@ fun OrchCopyButton(
     contentDescription: String,
     modifier: Modifier = Modifier,
     iconSize: Dp = 18.dp,
+    buttonSize: Dp = 48.dp,
     defaultTint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     resetKey: Any? = text
 ) {
@@ -198,15 +199,18 @@ fun OrchCopyButton(
         }
     }
 
-    IconButton(
-        onClick = {
-            haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-            scope.launch {
-                clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(clipLabel, text)))
-                copied = true
-            }
-        },
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = modifier
+            .size(buttonSize)
+            .clip(CircleShape)
+            .clickable(role = Role.Button) {
+                haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                scope.launch {
+                    clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(clipLabel, text)))
+                    copied = true
+                }
+            }
     ) {
         Codicon(
             glyph = if (copied) Codicons.Check else Codicons.Copy,

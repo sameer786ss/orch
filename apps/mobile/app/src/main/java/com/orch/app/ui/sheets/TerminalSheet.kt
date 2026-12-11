@@ -56,12 +56,11 @@ import com.orch.app.ui.components.OrchDivider
 import com.orch.app.ui.components.OrchSheetHeader
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
-import com.orch.app.ui.theme.OrchAccent
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchMonoBody
 import com.orch.app.ui.theme.OrchObsidianDeep
-import com.orch.app.ui.theme.OrchPulsingDot
+import com.orch.app.ui.theme.OrchShimmerText
 import com.orch.app.ui.theme.OrchSuccess
 
 private data class QuickKey(val label: String, val sequence: String)
@@ -149,11 +148,6 @@ fun TerminalPanelContent(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        val dotColor = when (terminal.status) {
-            TerminalStatus.Connected -> OrchSuccess
-            TerminalStatus.Connecting -> OrchAccent
-            TerminalStatus.Exited, TerminalStatus.Disconnected -> MaterialTheme.colorScheme.onSurfaceVariant
-        }
         val statusLabel = when (terminal.status) {
             TerminalStatus.Connected -> terminal.title.ifBlank { "Connected" }
             TerminalStatus.Connecting -> "Connecting"
@@ -164,22 +158,30 @@ fun TerminalPanelContent(
         OrchSheetHeader(
             title = "Terminal",
             subtitleContent = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    if (terminal.status == TerminalStatus.Connecting) {
-                        OrchPulsingDot(color = dotColor, size = 7.dp)
-                    } else {
-                        Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(dotColor))
-                    }
-                    Text(
+                if (terminal.status == TerminalStatus.Connecting) {
+                    OrchShimmerText(
                         text = "$repoName · $statusLabel",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        style = MaterialTheme.typography.bodySmall
                     )
+                } else {
+                    val dotColor = if (terminal.status == TerminalStatus.Connected) {
+                        OrchSuccess
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(dotColor))
+                        Text(
+                            text = "$repoName · $statusLabel",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             },
             onClose = onDismiss,

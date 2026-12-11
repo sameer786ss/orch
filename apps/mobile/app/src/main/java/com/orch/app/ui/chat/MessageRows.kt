@@ -2,13 +2,7 @@ package com.orch.app.ui.chat
 
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -40,13 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
@@ -76,14 +64,13 @@ import com.orch.app.ui.components.OrchCopyButton
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.icons.FileIcon
-import com.orch.app.ui.theme.OrchAccent
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchError
 import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchMonoBody
 import com.orch.app.ui.theme.OrchMonoLabel
 import com.orch.app.ui.theme.OrchMotion
-import com.orch.app.ui.theme.OrchPulsingDot
+import com.orch.app.ui.theme.OrchShimmerText
 import com.orch.app.ui.theme.OrchSuccess
 import java.io.File
 import java.text.DateFormat
@@ -103,7 +90,7 @@ fun ChatRowView(
         is UserRow -> UserBubble(row, loadBlob, onOpenFile)
         is WorkRow -> WorkBlock(row, connectorIcons, loadDiff, onOpenFile, onOpenDiff)
         is TextRow -> ChatMarkdown(row.text, incremental = row.live)
-        is PendingRow -> StatusLabel(row.label)
+        is PendingRow -> OrchShimmerText(row.label)
         is CompactionRow -> CompactionNotice(row)
         is NoticeRow -> OrchBanner(text = row.text, isError = row.isError)
         is CopyRow -> CopyAction(row.text, ts = row.ts)
@@ -130,7 +117,7 @@ private fun UserBubble(
     onOpenFile: (String) -> Unit
 ) {
     Column(
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
         horizontalAlignment = Alignment.End,
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -140,7 +127,7 @@ private fun UserBubble(
                 verticalArrangement = Arrangement.spacedBy(OrchDimens.ItemGap),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = if (row.text.isNotBlank()) 2.dp else 0.dp)
+                    .padding(bottom = if (row.text.isNotBlank()) 6.dp else 0.dp)
             ) {
                 row.attachments.forEachIndexed { index, attachment ->
                     AttachmentChip(attachment, row.previewUris.getOrNull(index), loadBlob, onOpenFile)
@@ -302,13 +289,16 @@ private fun WorkBlock(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
-                .heightIn(min = 44.dp)
+                .heightIn(min = 36.dp)
                 .clip(MaterialTheme.shapes.extraSmall)
                 .clickable(role = Role.Button) { toggled = !open }
-                .padding(vertical = 8.dp, horizontal = 2.dp)
+                .padding(vertical = 6.dp, horizontal = 2.dp)
         ) {
             if (row.live) {
-                StatusLabel(title)
+                OrchShimmerText(
+                    text = title,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
             } else {
                 Text(
                     text = title,
@@ -353,49 +343,6 @@ private fun WorkBlock(
 }
 
 @Composable
-private fun StatusLabel(text: String) {
-    val transition = rememberInfiniteTransition(label = "shimmer")
-    val progress = transition.animateFloat(
-        initialValue = -0.5f,
-        targetValue = 1.5f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1400, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "shimmerProgress"
-    )
-    val baseColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
-    val highlightColor = MaterialTheme.colorScheme.onSurface
-    val shimmerColors = remember(baseColor, highlightColor) { listOf(baseColor, highlightColor, baseColor) }
-    Text(
-        text = text,
-        style = MaterialTheme.typography.bodyMedium.copy(
-            fontWeight = FontWeight.Medium,
-            fontFeatureSettings = "tnum"
-        ),
-        color = baseColor,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier
-            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-            .drawWithContent {
-                drawContent()
-                val widthPx = size.width.coerceAtLeast(1f)
-                val bandWidth = (widthPx * 0.45f).coerceAtLeast(80f)
-                val centerX = progress.value * widthPx
-                drawRect(
-                    brush = Brush.linearGradient(
-                        colors = shimmerColors,
-                        start = Offset(centerX - bandWidth, 0f),
-                        end = Offset(centerX + bandWidth, 0f)
-                    ),
-                    blendMode = BlendMode.SrcAtop
-                )
-            }
-    )
-}
-
-@Composable
 private fun ThinkingBlock(item: MessageItemView.Reasoning) {
     var toggled by rememberSaveable(item.id, item.active) { mutableStateOf<Boolean?>(null) }
     val open = toggled ?: item.active
@@ -418,13 +365,13 @@ private fun ThinkingBlock(item: MessageItemView.Reasoning) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
-                .heightIn(min = 44.dp)
+                .heightIn(min = 36.dp)
                 .clip(MaterialTheme.shapes.extraSmall)
                 .clickable(role = Role.Button) { toggled = !open }
-                .padding(vertical = 8.dp, horizontal = 2.dp)
+                .padding(vertical = 6.dp, horizontal = 2.dp)
         ) {
             if (item.active) {
-                StatusLabel(label)
+                OrchShimmerText(label)
             } else {
                 Text(
                     text = label,
@@ -490,7 +437,7 @@ private fun ToolRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
-                .heightIn(min = 44.dp)
+                .heightIn(min = 36.dp)
                 .clip(MaterialTheme.shapes.extraSmall)
                 .then(
                     if (expandable) {
@@ -499,20 +446,23 @@ private fun ToolRow(
                         Modifier
                     }
                 )
-                .padding(vertical = 8.dp, horizontal = 2.dp)
+                .padding(vertical = 6.dp, horizontal = 2.dp)
         ) {
-            Text(
-                text = if (item.status == ToolStatus.RUNNING) item.display.activeLabel else item.display.label,
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            ToolTarget(item.display, connectorIcons, onOpenFile, Modifier.weight(1f, fill = false))
-            when {
-                item.status == ToolStatus.RUNNING -> OrchPulsingDot(
-                    color = OrchAccent,
-                    size = 7.dp
+            if (item.status == ToolStatus.RUNNING) {
+                OrchShimmerText(
+                    text = item.display.activeLabel,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
                 )
-                item.status == ToolStatus.ERROR -> Codicon(
+            } else {
+                Text(
+                    text = item.display.label,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            ToolTarget(item.display, connectorIcons, onOpenFile, Modifier.weight(1f, fill = false))
+            if (item.status == ToolStatus.ERROR) {
+                Codicon(
                     glyph = Codicons.Warning,
                     contentDescription = "Tool call failed",
                     tint = MaterialTheme.colorScheme.error,
@@ -704,7 +654,7 @@ private fun CopyAction(
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp)
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         if (alignEnd && timeText != null) {
             Text(
@@ -718,7 +668,8 @@ private fun CopyAction(
                 text = text,
                 clipLabel = clipLabel,
                 contentDescription = contentDescription,
-                iconSize = 16.dp
+                iconSize = 15.dp,
+                buttonSize = 28.dp
             )
         }
         if (!alignEnd && timeText != null) {

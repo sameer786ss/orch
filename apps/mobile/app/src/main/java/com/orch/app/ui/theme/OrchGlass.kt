@@ -3,6 +3,7 @@ package com.orch.app.ui.theme
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -17,19 +18,26 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -219,26 +227,51 @@ fun Modifier.obsidianAmbientBackdrop(intensity: Float = 1f): Modifier = this.dra
 }
 
 @Composable
-fun OrchPulsingDot(
-    color: Color = OrchAccent,
-    size: Dp = 8.dp,
-    modifier: Modifier = Modifier
+fun OrchShimmerText(
+    text: String,
+    modifier: Modifier = Modifier,
+    style: TextStyle = MaterialTheme.typography.bodyMedium.copy(
+        fontWeight = FontWeight.Medium,
+        fontFeatureSettings = "tnum"
+    ),
+    baseColor: Color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+    highlightColor: Color = MaterialTheme.colorScheme.onSurface
 ) {
-    val transition = rememberInfiniteTransition(label = "pulsingDot")
-    val alpha by transition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1f,
+    val transition = rememberInfiniteTransition(label = "shimmerText")
+    val progress = transition.animateFloat(
+        initialValue = -0.5f,
+        targetValue = 1.5f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
+            animation = tween(durationMillis = 1400, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
         ),
-        label = "dotAlpha"
+        label = "shimmerTextProgress"
     )
-    Box(
+    val shimmerColors = remember(baseColor, highlightColor) {
+        listOf(baseColor, highlightColor, baseColor)
+    }
+    Text(
+        text = text,
+        style = style,
+        color = baseColor,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
         modifier = modifier
-            .size(size)
-            .clip(CircleShape)
-            .background(color.copy(alpha = alpha))
+            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+            .drawWithContent {
+                drawContent()
+                val widthPx = size.width.coerceAtLeast(1f)
+                val bandWidth = (widthPx * 0.45f).coerceAtLeast(80f)
+                val centerX = progress.value * widthPx
+                drawRect(
+                    brush = Brush.linearGradient(
+                        colors = shimmerColors,
+                        start = Offset(centerX - bandWidth, 0f),
+                        end = Offset(centerX + bandWidth, 0f)
+                    ),
+                    blendMode = BlendMode.SrcAtop
+                )
+            }
     )
 }
 

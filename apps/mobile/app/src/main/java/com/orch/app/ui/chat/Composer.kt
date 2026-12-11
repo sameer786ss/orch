@@ -90,7 +90,7 @@ import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchGlassHighlight
 import com.orch.app.ui.theme.OrchMonoLabel
 import com.orch.app.ui.theme.OrchMotion
-import com.orch.app.ui.theme.OrchPulsingDot
+import com.orch.app.ui.theme.OrchShimmerText
 import com.orch.app.ui.theme.obsidianGlass
 import com.orch.app.voice.VoicePromptRecorder
 import dev.chrisbanes.haze.HazeState
@@ -699,11 +699,11 @@ private fun MicButton(
 
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         if (recording) {
-            OrchPulsingDot(color = OrchAccent, size = 7.dp)
-            Text(
+            OrchShimmerText(
                 text = "%d:%02d".format(elapsedSeconds / 60, elapsedSeconds % 60),
                 style = OrchMonoLabel,
-                color = MaterialTheme.colorScheme.primary
+                baseColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                highlightColor = OrchGlassHighlight
             )
         }
         OrchCircleIconButton(

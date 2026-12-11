@@ -65,12 +65,11 @@ import com.orch.app.ui.components.OrchIconBadge
 import com.orch.app.ui.components.OrchSearchBar
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
-import com.orch.app.ui.theme.OrchAccent
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchGlassHighlight
 import com.orch.app.ui.theme.OrchMotion
-import com.orch.app.ui.theme.OrchPulsingDot
+import com.orch.app.ui.theme.OrchShimmerText
 import com.orch.app.ui.theme.OrchSuccess
 import com.orch.app.ui.theme.obsidianFrostedDrawer
 import dev.chrisbanes.haze.HazeState
@@ -801,19 +800,28 @@ private fun SessionItem(
             .padding(start = 12.dp, end = if (selected) 2.dp else 12.dp, top = 4.dp, bottom = 4.dp)
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = session.title ?: "New chat",
-                style = MaterialTheme.typography.titleSmall.copy(
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                ),
-                color = if (selected) {
-                    MaterialTheme.colorScheme.onSurface
-                } else {
-                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.90f)
-                },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+            val titleStyle = MaterialTheme.typography.titleSmall.copy(
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
             )
+            val titleText = session.title ?: "New chat"
+            if (session.running) {
+                OrchShimmerText(
+                    text = titleText,
+                    style = titleStyle
+                )
+            } else {
+                Text(
+                    text = titleText,
+                    style = titleStyle,
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.90f)
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             if (relativeTime != null) {
                 Text(
                     text = relativeTime,
@@ -821,12 +829,6 @@ private fun SessionItem(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-        }
-        if (session.running) {
-            OrchPulsingDot(
-                color = OrchAccent,
-                size = 8.dp
-            )
         }
         if (selected) {
             IconButton(onClick = onDelete) {

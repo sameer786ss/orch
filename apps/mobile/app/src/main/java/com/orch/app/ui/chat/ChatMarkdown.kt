@@ -2,6 +2,7 @@ package com.orch.app.ui.chat
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -290,7 +292,7 @@ private fun ChatCodeBlockCard(
                 .fillMaxWidth()
                 .heightIn(min = 40.dp)
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.86f))
-                .padding(start = 12.dp, end = 2.dp)
+                .padding(start = 12.dp, end = 4.dp)
         ) {
             Text(
                 text = label,
@@ -304,7 +306,8 @@ private fun ChatCodeBlockCard(
                 text = trimmedCode,
                 clipLabel = "code",
                 contentDescription = "Copy code",
-                iconSize = 15.dp
+                iconSize = 15.dp,
+                buttonSize = 32.dp
             )
         }
         OrchDivider()
@@ -410,57 +413,68 @@ private fun ChatMarkdownTable(
         val verticalDividersWidth = OrchDimens.DividerThickness * (parsed.columnCount - 1).coerceAtLeast(0)
         val availableWidth = (maxWidth - 2.dp - verticalDividersWidth).coerceAtLeast(0.dp)
         val totalNatural = naturalWidths.fold(0.dp) { acc, w -> acc + w }
-        val columnWidths = if (totalNatural > 0.dp) {
+        val needsHorizontalScroll = totalNatural > availableWidth && availableWidth > 0.dp
+        val columnWidths = if (!needsHorizontalScroll && totalNatural > 0.dp) {
             naturalWidths.map { w -> availableWidth * (w / totalNatural) }
         } else {
             naturalWidths
         }
+        val contentWidth = columnWidths.fold(0.dp) { acc, w -> acc + w } + verticalDividersWidth
 
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(MaterialTheme.shapes.medium)
                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f))
                 .border(OrchGlass.CardBorder, MaterialTheme.shapes.medium)
+                .then(
+                    if (needsHorizontalScroll) {
+                        Modifier.horizontalScroll(rememberScrollState())
+                    } else {
+                        Modifier
+                    }
+                )
         ) {
-            if (parsed.headerCells.isNotEmpty()) {
-                TableRowView(
-                    content = content,
-                    cells = parsed.headerCells,
-                    alignments = parsed.alignments,
-                    columnWidths = columnWidths,
-                    style = headerStyle,
-                    annotator = annotator,
-                    dividerColor = dividerColor,
-                    backgroundColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    centerVertically = true
-                )
-                if (parsed.bodyRows.isNotEmpty()) {
-                    HorizontalDivider(
-                        thickness = OrchDimens.DividerThickness,
-                        color = dividerColor,
-                        modifier = Modifier.fillMaxWidth()
+            Column(modifier = Modifier.width(contentWidth)) {
+                if (parsed.headerCells.isNotEmpty()) {
+                    TableRowView(
+                        content = content,
+                        cells = parsed.headerCells,
+                        alignments = parsed.alignments,
+                        columnWidths = columnWidths,
+                        style = headerStyle,
+                        annotator = annotator,
+                        dividerColor = dividerColor,
+                        backgroundColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        centerVertically = true
                     )
+                    if (parsed.bodyRows.isNotEmpty()) {
+                        HorizontalDivider(
+                            thickness = OrchDimens.DividerThickness,
+                            color = dividerColor,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
-            }
-            parsed.bodyRows.forEachIndexed { rowIndex, rowCells ->
-                TableRowView(
-                    content = content,
-                    cells = rowCells,
-                    alignments = parsed.alignments,
-                    columnWidths = columnWidths,
-                    style = style,
-                    annotator = annotator,
-                    dividerColor = cellDividerColor,
-                    backgroundColor = Color.Transparent,
-                    centerVertically = false
-                )
-                if (rowIndex < parsed.bodyRows.lastIndex) {
-                    HorizontalDivider(
-                        thickness = OrchDimens.DividerThickness,
-                        color = cellDividerColor,
-                        modifier = Modifier.fillMaxWidth()
+                parsed.bodyRows.forEachIndexed { rowIndex, rowCells ->
+                    TableRowView(
+                        content = content,
+                        cells = rowCells,
+                        alignments = parsed.alignments,
+                        columnWidths = columnWidths,
+                        style = style,
+                        annotator = annotator,
+                        dividerColor = cellDividerColor,
+                        backgroundColor = Color.Transparent,
+                        centerVertically = false
                     )
+                    if (rowIndex < parsed.bodyRows.lastIndex) {
+                        HorizontalDivider(
+                            thickness = OrchDimens.DividerThickness,
+                            color = cellDividerColor,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
             }
         }

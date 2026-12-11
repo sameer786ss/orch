@@ -79,7 +79,6 @@ import com.orch.app.chat.ChatRow
 import com.orch.app.chat.CopyRow
 import com.orch.app.chat.EarlierRow
 import com.orch.app.chat.UserRow
-import com.orch.app.chat.WorkRow
 import com.orch.app.protocol.CloudFileEntry
 import com.orch.app.protocol.CloudProjectDto
 import com.orch.app.protocol.DictationEvent
@@ -108,11 +107,9 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.io.File
 
-private val PromptToReplyGap = 20.dp
-private val WorkToReplyGap = 10.dp
-private val BlockGap = 10.dp
-private val CopyGap = 6.dp
-private val TurnGap = 28.dp
+private val MessageGap = 12.dp
+private val BlockGap = 8.dp
+private val CopyGap = 4.dp
 
 @Composable
 fun ChatScreen(
@@ -398,12 +395,8 @@ private fun FloatingGlassOrb(
 
 private fun gapAbove(above: ChatRow?, row: ChatRow): Dp = when {
     above == null -> 0.dp
-    above is EarlierRow || row is EarlierRow -> 12.dp
     row is CopyRow -> CopyGap
-    row is UserRow && above !is UserRow -> TurnGap
-    row is UserRow -> BlockGap
-    above is UserRow -> PromptToReplyGap
-    above is WorkRow || row is WorkRow -> WorkToReplyGap
+    row is UserRow || above is UserRow || row is EarlierRow || above is EarlierRow -> MessageGap
     else -> BlockGap
 }
 
