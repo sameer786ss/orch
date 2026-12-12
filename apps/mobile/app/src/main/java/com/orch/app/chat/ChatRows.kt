@@ -62,6 +62,12 @@ data class CopyRow(
 ) : ChatRow
 
 @Immutable
+data class QueuedRow(
+    override val key: String,
+    val text: String
+) : ChatRow
+
+@Immutable
 data class EarlierRow(val loading: Boolean, val failed: Boolean) : ChatRow {
     override val key: String = "earlier"
 }

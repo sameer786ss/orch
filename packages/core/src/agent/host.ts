@@ -18,9 +18,9 @@ import {
   type AttachmentRefDto,
   type AttachmentViewDto,
   type ChatSendRequestDto,
-  type ChatSteerRequestDto,
   type FileDiffDocumentDto,
   type FileEntry,
+  type PromptDispositionDto,
   type SessionEntry,
   type SessionHeader,
   type SessionHistoryResponseDto,
@@ -72,10 +72,10 @@ export interface OrchHostDeps {
   onError?: (err: unknown, context: string) => void;
 }
 
-interface PendingUserPrompt {
-  promptText: string;
+interface PendingPromptMeta {
   rawText: string;
   attachments: AttachmentViewDto[];
+  notes: string[];
   imageMeta: Array<{ uploadKey: string; name: string; mime: string }>;
 }
 
@@ -90,10 +90,11 @@ interface ActiveSessionEntry {
   unsubscribe: () => void;
   aborted: boolean;
   settledPublished: boolean;
+  activePrompts: number;
   liveMapper: LiveTurnMapper;
   persistedCount: number;
   sideEffectQueue: Promise<void>;
-  pendingUserPrompts: PendingUserPrompt[];
+  pendingPromptMeta: PendingPromptMeta[];
   idleTimer?: ReturnType<typeof setTimeout>;
   titlePromise?: Promise<void>;
 }
@@ -131,8 +132,34 @@ function extractAssistantTextPreview(msg: AssistantMessage): string | null {
 export class OrchHost {
   private readonly active = new Map<string, ActiveSessionEntry>();
   private readonly opening = new Map<string, Promise<ActiveSessionEntry>>();
+  private readonly viewListeners = new Map<string, Set<(ev: UiStreamEventDto) => void>>();
 
   constructor(private readonly deps: OrchHostDeps) {}
+
+  private broadcastViewEvent(sessionId: string, ev: UiStreamEventDto): void {
+    const listeners = this.viewListeners.get(sessionId);
+    if (!listeners) return;
+    for (const listener of listeners) {
+      try {
+        listener(ev);
+      } catch {
+        // Ignore subscriber errors
+      }
+    }
+  }
+
+  private publishMappedEvents(entry: ActiveSessionEntry, ev: AgentSessionEvent): void {
+    for (const mapped of entry.liveMapper.mapEvent(ev)) {
+      if (mapped.type === "diff_ready") {
+        entry.sideEffectQueue = entry.sideEffectQueue.then(() =>
+          this.deps.repo
+            .upsertSessionDiff(entry.sessionId, mapped.toolCallId, mapped.diff)
+            .catch((err) => this.deps.onError?.(err, `upsertSessionDiff(${entry.sessionId})`)),
+        );
+      }
+      this.broadcastViewEvent(entry.sessionId, mapped);
+    }
+  }
 
   private touchIdleTimer(entry: ActiveSessionEntry): void {
     if (entry.idleTimer) {
@@ -150,7 +177,11 @@ export class OrchHost {
 
   isRunning(sessionId: string): boolean {
     const entry = this.active.get(sessionId);
-    return Boolean(entry && !entry.agentSession.isIdle);
+    return Boolean(
+      entry &&
+        ((entry.activePrompts > 0 && !entry.settledPublished) ||
+          !entry.agentSession.isIdle),
+    );
   }
 
   isWorkspaceRunning(userId: string, workspaceUri: string): boolean {
@@ -281,7 +312,10 @@ export class OrchHost {
     return summary;
   }
 
-  async sendChat(userId: string, req: ChatSendRequestDto): Promise<{ sessionId: string; accepted: boolean }> {
+  async sendChat(
+    userId: string,
+    req: ChatSendRequestDto,
+  ): Promise<{ sessionId: string; accepted: boolean; disposition?: PromptDispositionDto }> {
     if (this.deps.checkBudgetBeforeRun) {
       await this.deps.checkBudgetBeforeRun(userId);
     }
@@ -326,69 +360,76 @@ export class OrchHost {
     // Trigger title generation if this is a brand new session
     void this.maybeGenerateTitle(userId, entry, req.text);
 
-    entry.aborted = false;
-    entry.settledPublished = false;
-    entry.pendingUserPrompts.push({
-      promptText: prepared.promptText,
-      rawText: req.text,
-      attachments: prepared.attachments,
-      imageMeta: prepared.imageMeta,
-    });
+    if (prepared.attachments.length > 0 || prepared.notes.length > 0 || prepared.imageMeta.length > 0) {
+      entry.pendingPromptMeta.push({
+        rawText: req.text,
+        attachments: prepared.attachments,
+        notes: prepared.notes,
+        imageMeta: prepared.imageMeta,
+      });
+    }
+    entry.activePrompts += 1;
     this.touchIdleTimer(entry);
 
-    // Run asynchronously so HTTP /send and /stream return immediately while events flow via SSE
+    // Resolve HTTP preflight synchronously via pi's native preflightResult while
+    // allowing the agent run itself to continue streaming via SSE.
+    let resolvePreflight!: (disposition: PromptDispositionDto) => void;
+    let rejectPreflight!: (err: unknown) => void;
+    const preflightPromise = new Promise<PromptDispositionDto>((resolve, reject) => {
+      resolvePreflight = resolve;
+      rejectPreflight = reject;
+    });
+    let preflightSettled = false;
+
     void entry.agentSession
-      .prompt(prepared.promptText, {
+      .prompt(req.text, {
         images: prepared.images.length > 0 ? prepared.images : undefined,
-        streamingBehavior: entry.agentSession.isStreaming ? "steer" : undefined,
+        streamingBehavior: "steer",
         expandPromptTemplates: false,
+        preflightResult: (disposition) => {
+          if (disposition === "started") {
+            entry.aborted = false;
+            entry.settledPublished = false;
+          }
+          if (!preflightSettled) {
+            preflightSettled = true;
+            resolvePreflight(disposition);
+          }
+        },
+      })
+      .then(() => {
+        if (!preflightSettled) {
+          preflightSettled = true;
+          resolvePreflight("handled");
+        }
       })
       .catch((err) => {
+        if (!preflightSettled) {
+          preflightSettled = true;
+          rejectPreflight(err);
+          return;
+        }
         this.deps.onError?.(err, `prompt(${req.sessionId})`);
-        const message = err instanceof Error ? err.message : String(err);
-        this.deps.events.publishSession(req.sessionId, {
+        this.publishMappedEvents(entry, {
           type: "auto_retry_end",
           success: false,
           attempt: 1,
-          finalError: message,
+          finalError: err instanceof Error ? err.message : String(err),
         });
       })
       .finally(() => {
-        if (!entry.settledPublished) {
+        entry.activePrompts = Math.max(0, entry.activePrompts - 1);
+        if (entry.activePrompts === 0 && !entry.settledPublished) {
           entry.settledPublished = true;
-          this.deps.events.publishSession(req.sessionId, {
+          this.publishMappedEvents(entry, {
             type: "agent_settled",
             aborted: entry.aborted,
           } as unknown as AgentSessionEvent);
         }
       });
 
-    return { sessionId: req.sessionId, accepted: true };
-  }
-
-  async steerChat(userId: string, req: ChatSteerRequestDto): Promise<{ sessionId: string; accepted: boolean }> {
-    const entry = this.active.get(req.sessionId);
-    if (!entry || entry.userId !== userId) {
-      throw OrchError.notFound(`No active session to steer: ${req.sessionId}`);
-    }
-    const prepared = await this.preparePromptInputs(
-      userId,
-      entry.workspaceUri,
-      req.text,
-      req.attachments ?? [],
-    );
-    entry.pendingUserPrompts.push({
-      promptText: prepared.promptText,
-      rawText: req.text,
-      attachments: prepared.attachments,
-      imageMeta: prepared.imageMeta,
-    });
-    this.touchIdleTimer(entry);
-    await entry.agentSession.steer(
-      prepared.promptText,
-      prepared.images.length > 0 ? prepared.images : undefined,
-    );
-    return { sessionId: req.sessionId, accepted: true };
+    const disposition = await preflightPromise;
+    return { sessionId: req.sessionId, accepted: true, disposition };
   }
 
   async abortChat(userId: string, sessionId: string): Promise<{ sessionId: string; accepted: boolean }> {
@@ -397,6 +438,7 @@ export class OrchHost {
       return { sessionId, accepted: false };
     }
     entry.aborted = true;
+    entry.agentSession.clearQueue();
     await entry.agentSession.abort();
     return { sessionId, accepted: true };
   }
@@ -417,23 +459,65 @@ export class OrchHost {
     return { sessionId, accepted: true };
   }
 
-  subscribeSessionEvents(
-    sessionId: string,
-    listener: (ev: AgentSessionEvent) => void,
-  ): () => void {
-    return this.deps.events.subscribeSession(sessionId, listener);
-  }
-
   subscribeSessionViewEvents(
     sessionId: string,
     listener: (ev: UiStreamEventDto) => void,
   ): () => void {
-    const mapper = new LiveTurnMapper();
-    return this.deps.events.subscribeSession(sessionId, (ev) => {
-      for (const viewEv of mapper.mapEvent(ev)) {
-        listener(viewEv);
+    let set = this.viewListeners.get(sessionId);
+    if (!set) {
+      set = new Set();
+      this.viewListeners.set(sessionId, set);
+    }
+    set.add(listener);
+    return () => {
+      const current = this.viewListeners.get(sessionId);
+      if (!current) return;
+      current.delete(listener);
+      if (current.size === 0) {
+        this.viewListeners.delete(sessionId);
       }
-    });
+    };
+  }
+
+  async getTurnSyncEvent(
+    userId: string,
+    sessionId: string,
+  ): Promise<Extract<UiStreamEventDto, { type: "turn_sync" }>> {
+    const record = await this.deps.repo.getSession(userId, sessionId);
+    if (!record) {
+      throw OrchError.notFound(`Session not found: ${sessionId}`);
+    }
+    const entry = this.active.get(sessionId);
+    await entry?.sideEffectQueue;
+    const slice = await this.deps.repo.getSessionHistorySlice(sessionId, 200);
+    const snap =
+      entry && !entry.settledPublished
+        ? entry.liveMapper.getSnapshot()
+        : { activeTurn: null, diffs: {} };
+
+    let settledEntries = slice.entries;
+    if (snap.activeTurn) {
+      let lastUserIdx = -1;
+      for (let i = slice.entries.length - 1; i >= 0; i--) {
+        const e = slice.entries[i]!;
+        if (e.type === "message" && (e.message as { role?: string }).role === "user") {
+          lastUserIdx = i;
+          break;
+        }
+      }
+      settledEntries = lastUserIdx >= 0 ? slice.entries.slice(0, lastUserIdx + 1) : [];
+    }
+
+    const view = reduceSessionEntriesToView(settledEntries);
+    return {
+      type: "turn_sync",
+      messages: view.messages,
+      diffs: { ...view.diffs, ...snap.diffs },
+      ...(snap.activeTurn ? { activeTurn: snap.activeTurn } : {}),
+      steering: entry && !entry.settledPublished ? [...entry.agentSession.getSteeringMessages()] : [],
+      followUp: entry && !entry.settledPublished ? [...entry.agentSession.getFollowUpMessages()] : [],
+      isRunning: this.isRunning(sessionId),
+    };
   }
 
   async disposeSession(sessionId: string): Promise<void> {
@@ -444,7 +528,7 @@ export class OrchHost {
       clearTimeout(entry.idleTimer);
       entry.idleTimer = undefined;
     }
-    entry.pendingUserPrompts.length = 0;
+    entry.pendingPromptMeta.length = 0;
     try {
       entry.unsubscribe();
     } catch {
@@ -600,6 +684,37 @@ export class OrchHost {
           settingsManager,
         });
 
+        // Inject file-attachment paths only at LLM inference time so transcript
+        // entries and queue updates retain clean user text.
+        const prevTransformContext = session.agent.transformContext;
+        session.agent.transformContext = async (messages, signal) => {
+          const base = prevTransformContext
+            ? await prevTransformContext(messages, signal)
+            : messages;
+          return base.map((msg) => {
+            const um = msg as {
+              role?: string;
+              content?: unknown;
+              orchAttachmentNotes?: string[];
+            };
+            if (
+              um.role !== "user" ||
+              !Array.isArray(um.orchAttachmentNotes) ||
+              um.orchAttachmentNotes.length === 0
+            ) {
+              return msg;
+            }
+            const noteBlock = { type: "text" as const, text: um.orchAttachmentNotes.join("\n") };
+            const nextContent =
+              typeof um.content === "string"
+                ? [{ type: "text" as const, text: um.content }, noteBlock]
+                : Array.isArray(um.content)
+                  ? [...um.content, noteBlock]
+                  : [noteBlock];
+            return { ...um, content: nextContent } as typeof msg;
+          });
+        };
+
         const entry: ActiveSessionEntry = {
           userId,
           sessionId: opts.sessionId,
@@ -611,23 +726,15 @@ export class OrchHost {
           unsubscribe: () => {},
           aborted: false,
           settledPublished: false,
+          activePrompts: 0,
           liveMapper: new LiveTurnMapper(),
           persistedCount: storedEntries.length,
           sideEffectQueue: Promise.resolve(),
-          pendingUserPrompts: [],
+          pendingPromptMeta: [],
         };
 
         entry.unsubscribe = session.subscribe((ev) => {
           this.touchIdleTimer(entry);
-          for (const mapped of entry.liveMapper.mapEvent(ev)) {
-            if (mapped.type === "diff_ready") {
-              entry.sideEffectQueue = entry.sideEffectQueue.then(() =>
-                this.deps.repo
-                  .upsertSessionDiff(opts.sessionId, mapped.toolCallId, mapped.diff)
-                  .catch((err) => this.deps.onError?.(err, `upsertSessionDiff(${opts.sessionId})`)),
-              );
-            }
-          }
           if (
             ev.type === "message_end" &&
             ev.message.role === "assistant" &&
@@ -638,14 +745,26 @@ export class OrchHost {
               `assistant(${opts.sessionId})`,
             );
           }
-          this.deps.events.publishSession(opts.sessionId, ev);
+          if (ev.type === "message_start" && ev.message.role === "user") {
+            const msgText = extractUserMessageText(ev.message);
+            const meta = entry.pendingPromptMeta.find((p) => p.rawText === msgText);
+            if (meta) {
+              const target = ev.message as unknown as {
+                orchAttachments?: AttachmentViewDto[];
+                orchAttachmentNotes?: string[];
+              };
+              if (meta.attachments.length > 0) target.orchAttachments = meta.attachments;
+              if (meta.notes.length > 0) target.orchAttachmentNotes = meta.notes;
+            }
+          }
+          this.publishMappedEvents(entry, ev);
           if (
             ev.type === "agent_end" &&
             !(ev as { willRetry?: boolean }).willRetry &&
             !entry.settledPublished
           ) {
             entry.settledPublished = true;
-            this.deps.events.publishSession(opts.sessionId, {
+            this.publishMappedEvents(entry, {
               type: "agent_settled",
               aborted: entry.aborted,
             } as unknown as AgentSessionEvent);
@@ -688,13 +807,15 @@ export class OrchHost {
       role: "user";
       content: string | Array<{ type?: string; text?: string; mimeType?: string; data?: string }>;
       timestamp?: number;
+      orchAttachments?: AttachmentViewDto[];
+      orchAttachmentNotes?: string[];
     };
     const msgText = extractUserMessageText(msg);
-    let pending: PendingUserPrompt | undefined;
-    if (entry.pendingUserPrompts.length > 0) {
-      const idx = entry.pendingUserPrompts.findIndex((p) => p.promptText === msgText);
+    let pending: PendingPromptMeta | undefined;
+    if (entry.pendingPromptMeta.length > 0) {
+      const idx = entry.pendingPromptMeta.findIndex((p) => p.rawText === msgText);
       if (idx >= 0) {
-        pending = entry.pendingUserPrompts.splice(idx, 1)[0];
+        pending = entry.pendingPromptMeta.splice(idx, 1)[0];
       }
     }
     let imgIdx = 0;
@@ -717,11 +838,11 @@ export class OrchHost {
       message: {
         ...msg,
         content: nextContent,
-        ...(pending
-          ? {
-              orchText: pending.rawText,
-              orchAttachments: pending.attachments,
-            }
+        ...(pending?.attachments.length
+          ? { orchAttachments: pending.attachments }
+          : {}),
+        ...(pending?.notes.length
+          ? { orchAttachmentNotes: pending.notes }
           : {}),
       },
     } as SessionEntry;
@@ -783,7 +904,8 @@ export class OrchHost {
       await this.syncSessionEntries(entry);
       if (ev.type === "agent_start" || ev.type === "agent_settled") {
         if (ev.type === "agent_settled" && entry.agentSession.isIdle) {
-          entry.pendingUserPrompts.length = 0;
+          entry.pendingPromptMeta.length = 0;
+          entry.agentSession.clearQueue();
         }
         const current = await this.deps.repo.getSession(entry.userId, entry.sessionId);
         if (current) {
@@ -916,10 +1038,10 @@ export class OrchHost {
   private async preparePromptInputs(
     userId: string,
     workspaceUri: string,
-    rawText: string,
+    _rawText: string,
     attachments: AttachmentRefDto[],
   ): Promise<{
-    promptText: string;
+    notes: string[];
     images: ImageContent[];
     imageMeta: Array<{ uploadKey: string; name: string; mime: string }>;
     attachments: AttachmentViewDto[];
@@ -967,10 +1089,6 @@ export class OrchHost {
       }
     }
 
-    const promptText =
-      notes.length > 0
-        ? `${rawText.trim()}\n\n${notes.join("\n")}`.trim()
-        : rawText;
-    return { promptText, images, imageMeta, attachments: viewAttachments };
+    return { notes, images, imageMeta, attachments: viewAttachments };
   }
 }

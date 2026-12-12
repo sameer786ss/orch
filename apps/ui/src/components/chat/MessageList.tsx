@@ -6,6 +6,7 @@ import { useChatStore } from "../../lib/store";
 import { Button } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
 import { Message } from "./Message";
+import { renderTextWithMentions } from "./Markdown";
 
 const NEAR_BOTTOM_PX = 100;
 
@@ -14,6 +15,7 @@ export function MessageList() {
   const messages = useChatStore((s) => s.messages);
   const optimisticUser = useChatStore((s) => s.optimisticUser);
   const activeTurn = useChatStore((s) => s.activeTurn);
+  const queuedSteers = useChatStore((s) => s.queuedSteers);
   const renderKeys = useChatStore((s) => s.renderKeys);
   const streaming = useChatStore((s) => s.streaming);
   const hasMore = useChatStore((s) => s.hasMoreMessages);
@@ -30,6 +32,7 @@ export function MessageList() {
   const prevHeight = useRef(0);
   const prevScrollTop = useRef(0);
   const lastOptimisticId = useRef<string | null>(null);
+  const lastSteerCount = useRef(0);
 
   const pinToBottom = useCallback(() => {
     const el = ref.current;
@@ -86,6 +89,7 @@ export function MessageList() {
       prevHeight.current = 0;
       prevScrollTop.current = 0;
       lastOptimisticId.current = null;
+      lastSteerCount.current = 0;
       pinned.current = true;
     }
 
@@ -107,8 +111,13 @@ export function MessageList() {
     const newOptimistic = optId !== null && optId !== lastOptimisticId.current;
     lastOptimisticId.current = optId;
 
+    const newSteer = queuedSteers.length > lastSteerCount.current;
+    lastSteerCount.current = queuedSteers.length;
+
     const userJustSent =
-      newOptimistic || (!hadOptimistic && delta > 0 && messages[messages.length - 1]?.role === "user");
+      newOptimistic ||
+      newSteer ||
+      (!hadOptimistic && delta > 0 && messages[messages.length - 1]?.role === "user");
     if (userJustSent && streaming) {
       pinToBottom();
       return;
@@ -118,7 +127,7 @@ export function MessageList() {
     } else if (streaming) {
       setShowJump(true);
     }
-  }, [currentSessionId, messages, optimisticUser, activeRev, streaming, pinToBottom]);
+  }, [currentSessionId, messages, optimisticUser, activeRev, queuedSteers.length, streaming, pinToBottom]);
 
   const rendered = [
     ...messages.map((message) => ({ message, live: false })),
@@ -151,6 +160,20 @@ export function MessageList() {
           )}
           {rendered.map(({ message, live }) => (
             <Message key={renderKeys[message.id] ?? message.id} message={message} animate={live} />
+          ))}
+          {queuedSteers.map((steerText, idx) => (
+            <m.div
+              key={`queued-${idx}-${steerText.slice(0, 24)}`}
+              className="msg-user"
+              initial={{ opacity: 0, y: 5 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={MOTION_FAST}
+            >
+              <div className="msg-bubble selectable">{renderTextWithMentions(steerText)}</div>
+              <div className="msg-actions">
+                <span className="msg-time">Queued</span>
+              </div>
+            </m.div>
           ))}
         </div>
       </div>

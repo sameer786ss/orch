@@ -509,6 +509,15 @@ export type TurnUsageDto = z.infer<typeof TurnUsageSchema>;
 export const UiStreamEventSchema = z
   .discriminatedUnion("type", [
     z.object({
+      type: z.literal("turn_sync"),
+      messages: z.array(ChatMessageViewSchema).default([]),
+      diffs: z.record(z.string(), FileDiffDocumentSchema).default({}),
+      activeTurn: ChatMessageViewSchema.optional(),
+      steering: z.array(z.string()).default([]),
+      followUp: z.array(z.string()).default([]),
+      isRunning: z.boolean(),
+    }),
+    z.object({
       type: z.literal("turn_start"),
       messageId: z.string(),
       workId: z.string(),
@@ -516,6 +525,12 @@ export const UiStreamEventSchema = z
     }),
     z.object({
       type: z.literal("user_committed"),
+      message: ChatMessageViewSchema.optional(),
+    }),
+    z.object({
+      type: z.literal("queue_updated"),
+      steering: z.array(z.string()).default([]),
+      followUp: z.array(z.string()).default([]),
     }),
     z.object({
       type: z.literal("item_delta"),
@@ -646,14 +661,10 @@ export const ChatSendRequestSchema = z
   .openapi("ChatSendRequest");
 export type ChatSendRequestDto = z.infer<typeof ChatSendRequestSchema>;
 
-export const ChatSteerRequestSchema = z
-  .object({
-    sessionId: z.string().min(1),
-    text: z.string().min(1),
-    attachments: z.array(AttachmentRefSchema).default([]),
-  })
-  .openapi("ChatSteerRequest");
-export type ChatSteerRequestDto = z.infer<typeof ChatSteerRequestSchema>;
+export const PromptDispositionSchema = z
+  .enum(["started", "queued", "handled"])
+  .openapi("PromptDisposition");
+export type PromptDispositionDto = z.infer<typeof PromptDispositionSchema>;
 
 export const ChatSessionActionRequestSchema = z
   .object({
@@ -665,6 +676,7 @@ export const ChatActionResponseSchema = z
   .object({
     sessionId: z.string(),
     accepted: z.boolean(),
+    disposition: PromptDispositionSchema.optional(),
   })
   .openapi("ChatActionResponse");
 export type ChatActionResponseDto = z.infer<typeof ChatActionResponseSchema>;

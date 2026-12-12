@@ -477,6 +477,50 @@ function extractDiffDocFromEditDetails(
   };
 }
 
+function buildUserMessageView(
+  msg: UserMessage & {
+    orchText?: string;
+    orchAttachments?: AttachmentViewDto[];
+  },
+  id: string,
+  fallbackTs: number,
+): ChatMessageViewDto {
+  const texts: string[] = [];
+  const atts: AttachmentViewDto[] = [];
+  if (typeof msg.orchText === "string") {
+    if (msg.orchText) texts.push(msg.orchText);
+  } else if (typeof msg.content === "string") {
+    texts.push(msg.content);
+  } else if (Array.isArray(msg.content)) {
+    for (const c of msg.content) {
+      if (c.type === "text") texts.push(c.text);
+    }
+  }
+  if (Array.isArray(msg.orchAttachments) && msg.orchAttachments.length > 0) {
+    atts.push(...msg.orchAttachments);
+  } else if (Array.isArray(msg.content)) {
+    for (const c of msg.content) {
+      if (c.type === "image") {
+        const img = c as { mimeType: string; name?: string; uploadKey?: string };
+        atts.push({
+          name: img.name ?? "image",
+          uploadKey: img.uploadKey ?? null,
+          mime: img.mimeType,
+          isImage: true,
+        });
+      }
+    }
+  }
+  return {
+    id,
+    role: "user",
+    ts: msg.timestamp || fallbackTs,
+    text: texts.join("\n"),
+    attachments: atts,
+    items: [],
+  };
+}
+
 export function reduceSessionEntriesToView(
   entries: SessionEntry[],
   opts?: { normalizePath?: (p: string) => string },
@@ -536,46 +580,18 @@ export function reduceSessionEntriesToView(
     const msg = entry.message as AgentMessage;
     const role = (msg as { role?: string }).role;
 
-      if (role === "user") {
+    if (role === "user") {
       flushBot();
-      const um = msg as UserMessage & {
-        orchText?: string;
-        orchAttachments?: AttachmentViewDto[];
-      };
-      const texts: string[] = [];
-      const atts: AttachmentViewDto[] = [];
-      if (typeof um.orchText === "string") {
-        if (um.orchText) texts.push(um.orchText);
-      } else if (typeof um.content === "string") {
-        texts.push(um.content);
-      } else if (Array.isArray(um.content)) {
-        for (const c of um.content) {
-          if (c.type === "text") texts.push(c.text);
-        }
-      }
-      if (Array.isArray(um.orchAttachments) && um.orchAttachments.length > 0) {
-        atts.push(...um.orchAttachments);
-      } else if (Array.isArray(um.content)) {
-        for (const c of um.content) {
-          if (c.type === "image") {
-            const img = c as { mimeType: string; name?: string; uploadKey?: string };
-            atts.push({
-              name: img.name ?? "image",
-              uploadKey: img.uploadKey ?? null,
-              mime: img.mimeType,
-              isImage: true,
-            });
-          }
-        }
-      }
-      messages.push({
-        id: entry.id,
-        role: "user",
-        ts: um.timestamp || Date.parse(entry.timestamp) || Date.now(),
-        text: texts.join("\n"),
-        attachments: atts,
-        items: [],
-      });
+      messages.push(
+        buildUserMessageView(
+          msg as UserMessage & {
+            orchText?: string;
+            orchAttachments?: AttachmentViewDto[];
+          },
+          entry.id,
+          Date.parse(entry.timestamp) || Date.now(),
+        ),
+      );
     } else if (role === "assistant") {
       const am = msg as AssistantMessage & { durationMs?: number };
       if (am.usage) {
@@ -718,14 +734,60 @@ export class LiveTurnMapper {
   private workId = "";
   private activeReasoningId: string | null = null;
   private activeTextId: string | null = null;
+  private hasAssistantContent = false;
   private seqCounter = 0;
   private settled = false;
+  private activeTurn: ChatMessageViewDto | null = null;
+  private activeDiffs: Record<string, FileDiffDocumentDto> = {};
   private readonly toolCalls = new Map<
     string,
     Extract<MessageItemViewDto, { type: "toolCall" }>
   >();
 
   constructor(private readonly normalizePath: (p: string) => string = defaultNormalizePath) {}
+
+  getSnapshot(): {
+    activeTurn: ChatMessageViewDto | null;
+    diffs: Record<string, FileDiffDocumentDto>;
+  } {
+    return {
+      activeTurn: this.activeTurn ? structuredClone(this.activeTurn) : null,
+      diffs: { ...this.activeDiffs },
+    };
+  }
+
+  private recordMappedEvents(events: UiStreamEventDto[]): UiStreamEventDto[] {
+    for (const uEv of events) {
+      if (uEv.type === "turn_start") {
+        this.activeTurn = {
+          id: uEv.messageId,
+          role: "assistant",
+          ts: uEv.ts,
+          attachments: [],
+          items: [
+            { type: "work", id: uEv.workId, active: true, stopped: false },
+          ],
+          streaming: true,
+        };
+      } else if (uEv.type === "diff_ready") {
+        this.activeDiffs[uEv.toolCallId] = uEv.diff;
+      } else if (
+        this.activeTurn &&
+        (uEv.type === "item_delta" ||
+          uEv.type === "item_upsert" ||
+          uEv.type === "turn_notice" ||
+          uEv.type === "turn_error" ||
+          uEv.type === "turn_done")
+      ) {
+        applyUiStreamEvent(this.activeTurn, uEv);
+        if (uEv.type === "turn_done") {
+          this.activeTurn = null;
+          this.activeDiffs = {};
+        }
+      }
+    }
+    return events;
+  }
 
   private ensureStarted(out: UiStreamEventDto[]): void {
     if (this.activeMsgId) return;
@@ -746,10 +808,16 @@ export class LiveTurnMapper {
     this.workId = "";
     this.activeReasoningId = null;
     this.activeTextId = null;
+    this.hasAssistantContent = false;
+    this.activeTurn = null;
     this.toolCalls.clear();
   }
 
   mapEvent(ev: AgentSessionEvent): UiStreamEventDto[] {
+    return this.recordMappedEvents(this.mapRawEvent(ev));
+  }
+
+  private mapRawEvent(ev: AgentSessionEvent): UiStreamEventDto[] {
     const out: UiStreamEventDto[] = [];
     const anyEv = ev as unknown as {
       type: string;
@@ -759,6 +827,16 @@ export class LiveTurnMapper {
     };
 
     switch (anyEv.type) {
+      case "queue_update": {
+        const qEv = ev as Extract<AgentSessionEvent, { type: "queue_update" }>;
+        out.push({
+          type: "queue_updated",
+          steering: [...qEv.steering],
+          followUp: [...qEv.followUp],
+        });
+        return out;
+      }
+
       case "agent_start": {
         this.resetTurnState();
         this.ensureStarted(out);
@@ -769,7 +847,23 @@ export class LiveTurnMapper {
         this.ensureStarted(out);
         const startEv = ev as Extract<AgentSessionEvent, { type: "message_start" }>;
         if (startEv.message.role === "user") {
-          out.push({ type: "user_committed" });
+          const um = startEv.message as UserMessage & {
+            id?: string;
+            orchText?: string;
+            orchAttachments?: AttachmentViewDto[];
+          };
+          this.seqCounter += 1;
+          const userView = buildUserMessageView(
+            um,
+            um.id || `u-${Date.now()}-${this.seqCounter}`,
+            Date.now(),
+          );
+          const splitPriorTurn = this.hasAssistantContent;
+          out.push({ type: "user_committed", message: userView });
+          if (splitPriorTurn) {
+            this.resetTurnState();
+            this.ensureStarted(out);
+          }
         }
         return out;
       }
@@ -779,6 +873,7 @@ export class LiveTurnMapper {
         const upd = ev as Extract<AgentSessionEvent, { type: "message_update" }>;
         const ame = upd.assistantMessageEvent;
         if (ame.type === "thinking_delta") {
+          this.hasAssistantContent = true;
           if (!this.activeReasoningId) {
             this.seqCounter += 1;
             this.activeReasoningId = `r-${this.seqCounter}`;
@@ -790,6 +885,7 @@ export class LiveTurnMapper {
             delta: ame.delta,
           });
         } else if (ame.type === "thinking_end") {
+          this.hasAssistantContent = true;
           if (this.activeReasoningId) {
             out.push({
               type: "item_upsert",
@@ -803,6 +899,7 @@ export class LiveTurnMapper {
             this.activeReasoningId = null;
           }
         } else if (ame.type === "text_delta") {
+          this.hasAssistantContent = true;
           if (this.activeReasoningId) {
             this.activeReasoningId = null;
           }
@@ -819,6 +916,7 @@ export class LiveTurnMapper {
         } else if (ame.type === "text_end") {
           this.activeTextId = null;
         } else if (ame.type === "error") {
+          this.hasAssistantContent = true;
           out.push({
             type: "turn_error",
             message: ame.error.errorMessage || "Generation failed",
@@ -831,6 +929,9 @@ export class LiveTurnMapper {
         const endEv = ev as Extract<AgentSessionEvent, { type: "message_end" }>;
         if (endEv.message.role === "assistant") {
           const am = endEv.message as AssistantMessage;
+          if (am.content.length > 0 || am.errorMessage) {
+            this.hasAssistantContent = true;
+          }
           if (am.usage) {
             out.push({
               type: "usage_updated",
@@ -846,6 +947,7 @@ export class LiveTurnMapper {
 
       case "tool_execution_start": {
         this.ensureStarted(out);
+        this.hasAssistantContent = true;
         this.activeTextId = null;
         this.activeReasoningId = null;
         const tsEv = ev as Extract<AgentSessionEvent, { type: "tool_execution_start" }>;
@@ -940,6 +1042,7 @@ export class LiveTurnMapper {
 
       case "compaction_start": {
         this.ensureStarted(out);
+        this.hasAssistantContent = true;
         out.push({ type: "turn_notice", notice: "Compacting conversation context…" });
         return out;
       }
@@ -948,6 +1051,7 @@ export class LiveTurnMapper {
         const ceEv = ev as Extract<AgentSessionEvent, { type: "compaction_end" }>;
         out.push({ type: "turn_notice", notice: null });
         if (ceEv.result) {
+          this.hasAssistantContent = true;
           this.seqCounter += 1;
           out.push({
             type: "item_upsert",
@@ -965,6 +1069,7 @@ export class LiveTurnMapper {
       case "auto_retry_end": {
         const arEv = ev as Extract<AgentSessionEvent, { type: "auto_retry_end" }>;
         if (!arEv.success && arEv.finalError) {
+          this.hasAssistantContent = true;
           out.push({ type: "turn_error", message: arEv.finalError });
         }
         return out;

@@ -1146,11 +1146,22 @@
           },
           "accepted": {
             "type": "boolean"
+          },
+          "disposition": {
+            "$ref": "#/components/schemas/PromptDisposition"
           }
         },
         "required": [
           "sessionId",
           "accepted"
+        ]
+      },
+      "PromptDisposition": {
+        "type": "string",
+        "enum": [
+          "started",
+          "queued",
+          "handled"
         ]
       },
       "ChatSendRequest": {
@@ -1230,6 +1241,55 @@
               "type": {
                 "type": "string",
                 "enum": [
+                  "turn_sync"
+                ]
+              },
+              "messages": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ChatMessageView"
+                },
+                "default": []
+              },
+              "diffs": {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/FileDiffDocument"
+                },
+                "default": {}
+              },
+              "activeTurn": {
+                "$ref": "#/components/schemas/ChatMessageView"
+              },
+              "steering": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "default": []
+              },
+              "followUp": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "default": []
+              },
+              "isRunning": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "type",
+              "isRunning"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
                   "turn_start"
                 ]
               },
@@ -1258,6 +1318,37 @@
                 "enum": [
                   "user_committed"
                 ]
+              },
+              "message": {
+                "$ref": "#/components/schemas/ChatMessageView"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "queue_updated"
+                ]
+              },
+              "steering": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "default": []
+              },
+              "followUp": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "default": []
               }
             },
             "required": [
@@ -1444,30 +1535,6 @@
               "type"
             ]
           }
-        ]
-      },
-      "ChatSteerRequest": {
-        "type": "object",
-        "properties": {
-          "sessionId": {
-            "type": "string",
-            "minLength": 1
-          },
-          "text": {
-            "type": "string",
-            "minLength": 1
-          },
-          "attachments": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/AttachmentRef"
-            },
-            "default": []
-          }
-        },
-        "required": [
-          "sessionId",
-          "text"
         ]
       },
       "ChatSessionActionRequest": {
@@ -3069,56 +3136,6 @@
             }
           },
           "404": {
-            "description": "API error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/chat/steer": {
-      "post": {
-        "operationId": "steerChat",
-        "tags": [
-          "Chat"
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ChatSteerRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Steering message queued",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ChatActionResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "API error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "401": {
             "description": "API error",
             "content": {
               "application/json": {

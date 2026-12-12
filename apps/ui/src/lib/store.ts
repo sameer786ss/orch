@@ -76,6 +76,7 @@ interface ChatState {
   messages: ChatMessageView[];
   optimisticUser: ChatMessageView | null;
   activeTurn: ActiveTurnState | null;
+  queuedSteers: string[];
   renderKeys: Record<string, string>;
   hasMoreMessages: boolean;
   nextBeforeSeq: number | null;
@@ -122,6 +123,27 @@ function readSavedPref(key: string, fallback: string): string {
   }
 }
 
+function hasTurnContent(msg: ChatMessageView): boolean {
+  if (msg.notice || msg.error) return true;
+  return msg.items.some((item) => item.type !== "work");
+}
+
+function commitActiveTurnToMessages(
+  draft: {
+    messages: ChatMessageView[];
+    renderKeys: Record<string, string>;
+    activeTurn: ActiveTurnState | null;
+  },
+  aborted: boolean,
+): void {
+  if (!draft.activeTurn) return;
+  const msg = draft.activeTurn.message;
+  applyUiStreamEvent(msg, { type: "turn_done", aborted });
+  draft.messages.push(msg);
+  draft.renderKeys[msg.id] = msg.id;
+  draft.activeTurn = null;
+}
+
 export const useChatStore = create(
   immer<ChatState & ChatActions>((set, get) => ({
     sessions: [],
@@ -131,6 +153,7 @@ export const useChatStore = create(
     messages: [],
     optimisticUser: null,
     activeTurn: null,
+    queuedSteers: [],
     renderKeys: {},
     hasMoreMessages: false,
     nextBeforeSeq: null,
@@ -186,6 +209,7 @@ export const useChatStore = create(
         s.messages = [];
         s.optimisticUser = null;
         s.activeTurn = null;
+        s.queuedSteers = [];
         s.hasMoreMessages = false;
         s.nextBeforeSeq = null;
         s.streaming = false;
@@ -257,6 +281,7 @@ export const useChatStore = create(
         s.messages = [];
         s.optimisticUser = null;
         s.activeTurn = null;
+        s.queuedSteers = [];
         s.streaming = false;
         s.error = null;
       });
@@ -296,7 +321,32 @@ export const useChatStore = create(
             sessionId,
             (ev) => applyUiEvent(sessionId, ev),
             ac.signal,
-          ).catch(() => undefined);
+          )
+            .then(async () => {
+              if (ac.signal.aborted || get().currentSessionId !== sessionId) return;
+              const { data: latest } = await api.GET("/v1/sessions/{id}/history", {
+                params: { path: { id: sessionId }, query: { limit: 200 } },
+              });
+              if (!latest || ac.signal.aborted || get().currentSessionId !== sessionId) return;
+              seedDiffCache(latest.diffs ?? {});
+              set((s) => {
+                s.messages = latest.messages ?? [];
+                s.hasMoreMessages = latest.hasMore;
+                s.nextBeforeSeq = latest.nextBefore ?? null;
+                if (latest.latestUsage) {
+                  s.sessionTokens = {
+                    contextTokens: latest.latestUsage.contextTokens,
+                    cachedTokens: latest.latestUsage.cachedTokens,
+                    inputTokens: latest.latestUsage.inputTokens,
+                  };
+                }
+                s.optimisticUser = null;
+                s.activeTurn = null;
+                s.queuedSteers = [];
+                s.streaming = latest.isRunning;
+              });
+            })
+            .catch(() => undefined);
         }
       } catch (e) {
         set((s) => {
@@ -350,6 +400,7 @@ export const useChatStore = create(
           s.messages = [];
           s.optimisticUser = null;
           s.activeTurn = null;
+          s.queuedSteers = [];
           s.streaming = false;
         }
       });
@@ -363,6 +414,7 @@ export const useChatStore = create(
         s.messages = [];
         s.optimisticUser = null;
         s.activeTurn = null;
+        s.queuedSteers = [];
         s.hasMoreMessages = false;
         s.nextBeforeSeq = null;
         s.streaming = false;
@@ -407,100 +459,164 @@ export const useChatStore = create(
         s.error = null;
       });
 
-      // Upload files to active workspace runtime first
-      const uploadedAttachments: AttachmentRefDto[] = [];
-      const userAttViews: AttachmentView[] = [];
-      for (const att of attachments) {
-        if (!att.file) continue;
-        const buf = await att.file.arrayBuffer();
-        const qs = new URLSearchParams({
-          workspaceUri,
-          sessionId: currentSessionId,
-          name: att.name,
-        });
-        if (att.width) qs.set("width", String(att.width));
-        if (att.height) qs.set("height", String(att.height));
-        const resp = await authorizedFetch(target, `/v1/uploads?${qs.toString()}`, {
-          method: "POST",
-          headers: { "Content-Type": att.mime || "application/octet-stream" },
-          body: buf,
-        });
-        if (!resp.ok) {
-          throw new Error(`Upload failed (${resp.status})`);
+      let startedLocalTurn = false;
+      try {
+        // Upload files to active workspace runtime first
+        const uploadedAttachments: AttachmentRefDto[] = [];
+        const userAttViews: AttachmentView[] = [];
+        for (const att of attachments) {
+          if (!att.file) continue;
+          const buf = await att.file.arrayBuffer();
+          const qs = new URLSearchParams({
+            workspaceUri,
+            sessionId: currentSessionId,
+            name: att.name,
+          });
+          if (att.width) qs.set("width", String(att.width));
+          if (att.height) qs.set("height", String(att.height));
+          const resp = await authorizedFetch(target, `/v1/uploads?${qs.toString()}`, {
+            method: "POST",
+            headers: { "Content-Type": att.mime || "application/octet-stream" },
+            body: buf,
+          });
+          if (!resp.ok) {
+            throw new Error(`Upload failed (${resp.status})`);
+          }
+          const ref = (await resp.json()) as UploadRefDto;
+          uploadedAttachments.push({
+            uploadKey: ref.uploadKey,
+            name: ref.name,
+            mime: ref.mime,
+            sizeBytes: ref.sizeBytes,
+            width: ref.width ?? null,
+            height: ref.height ?? null,
+          });
+          userAttViews.push({
+            name: ref.name,
+            uploadKey: ref.uploadKey,
+            mime: ref.mime,
+            isImage: att.isImage,
+          });
         }
-        const ref = (await resp.json()) as UploadRefDto;
-        uploadedAttachments.push({
-          uploadKey: ref.uploadKey,
-          name: ref.name,
-          mime: ref.mime,
-          sizeBytes: ref.sizeBytes,
-          width: ref.width ?? null,
-          height: ref.height ?? null,
-        });
-        userAttViews.push({
-          name: ref.name,
-          uploadKey: ref.uploadKey,
-          mime: ref.mime,
-          isImage: att.isImage,
-        });
-      }
 
-      if (streaming) {
-        const steerReq = {
-          sessionId: currentSessionId,
-          text: text || "Continue",
-          attachments: uploadedAttachments,
-        };
-        const api = await getTargetClient(target);
-        await api.POST("/v1/chat/steer", { body: steerReq });
+        if (streaming) {
+          const promptText = text || "Continue";
+          const api = await getTargetClient(target);
+          const { data: sendRes, error: sendErr } = await api.POST("/v1/chat/send", {
+            body: {
+              sessionId: currentSessionId,
+              workspaceUri,
+              text: promptText,
+              attachments: uploadedAttachments,
+              model: selectedModel?.id,
+              thinkingLevel: (thinkingEffort || "medium") as ThinkingLevel,
+            },
+          });
+          if (sendErr) {
+            throw new Error(errorMessage(sendErr));
+          }
+          if (sendRes?.disposition === "queued" || sendRes?.disposition === "handled") {
+            return true;
+          }
+          // Prior server run already settled and pi started this new prompt: close any
+          // stale local turn and attach to the active stream via turn_sync.
+          activeStreamAbort?.abort();
+          activeStreamAbort = null;
+          const optimisticId = `opt-${newId()}`;
+          set((s) => {
+            s.queuedSteers = [];
+            if (s.optimisticUser) {
+              s.messages.push(s.optimisticUser);
+              s.optimisticUser = null;
+            }
+            commitActiveTurnToMessages(s, false);
+            s.streaming = true;
+            s.optimisticUser = {
+              id: optimisticId,
+              role: "user",
+              ts: Date.now(),
+              text: promptText,
+              attachments: userAttViews,
+              items: [],
+            };
+            s.activeTurn = {
+              rev: 1,
+              message: {
+                id: `bot-${newId()}`,
+                role: "assistant",
+                ts: Date.now(),
+                attachments: [],
+                items: [
+                  {
+                    type: "work",
+                    id: `work-${newId()}`,
+                    active: true,
+                    stopped: false,
+                  },
+                ],
+                streaming: true,
+              },
+            };
+          });
+          const ac = new AbortController();
+          activeStreamAbort = ac;
+          let sawTurnDone = false;
+          startedLocalTurn = true;
+          await attachSessionStream(
+            target,
+            currentSessionId,
+            (ev) => {
+              if (ev.type === "turn_done") sawTurnDone = true;
+              applyUiEvent(currentSessionId, ev);
+            },
+            ac.signal,
+          );
+          if (
+            !ac.signal.aborted &&
+            !sawTurnDone &&
+            get().currentSessionId === currentSessionId
+          ) {
+            await get().selectSession(currentSessionId);
+          }
+          return true;
+        }
+
+        startedLocalTurn = true;
+        const optimisticId = `opt-${newId()}`;
         set((s) => {
-          s.messages.push({
-            id: `u-${newId()}`,
+          s.streaming = true;
+          s.optimisticUser = {
+            id: optimisticId,
             role: "user",
             ts: Date.now(),
             text,
             attachments: userAttViews,
             items: [],
-          });
+          };
+          s.activeTurn = {
+            rev: 1,
+            message: {
+              id: `bot-${newId()}`,
+              role: "assistant",
+              ts: Date.now(),
+              attachments: [],
+              items: [
+                {
+                  type: "work",
+                  id: `work-${newId()}`,
+                  active: true,
+                  stopped: false,
+                },
+              ],
+              streaming: true,
+            },
+          };
         });
-        return true;
-      }
 
-      const optimisticId = `opt-${newId()}`;
-      set((s) => {
-        s.streaming = true;
-        s.optimisticUser = {
-          id: optimisticId,
-          role: "user",
-          ts: Date.now(),
-          text,
-          attachments: userAttViews,
-          items: [],
-        };
-        s.activeTurn = {
-          rev: 1,
-          message: {
-            id: `bot-${newId()}`,
-            role: "assistant",
-            ts: Date.now(),
-            attachments: [],
-            items: [
-              {
-                type: "work",
-                id: `work-${newId()}`,
-                active: true,
-                stopped: false,
-              },
-            ],
-            streaming: true,
-          },
-        };
-      });
+        const ac = new AbortController();
+        activeStreamAbort = ac;
+        let sawTurnDone = false;
 
-      const ac = new AbortController();
-      activeStreamAbort = ac;
-
-      try {
         await streamChat(
           target,
           {
@@ -511,23 +627,38 @@ export const useChatStore = create(
             model: selectedModel?.id,
             thinkingLevel: (thinkingEffort || "medium") as ThinkingLevel,
           },
-          (ev) => applyUiEvent(currentSessionId, ev),
+          (ev) => {
+            if (ev.type === "turn_done") sawTurnDone = true;
+            applyUiEvent(currentSessionId, ev);
+          },
           ac.signal,
         );
+        if (
+          !ac.signal.aborted &&
+          !sawTurnDone &&
+          get().currentSessionId === currentSessionId
+        ) {
+          await get().selectSession(currentSessionId);
+        }
         return true;
       } catch (e) {
         const msg = errorMessage(e);
         set((s) => {
-          s.streaming = false;
-          if (s.optimisticUser) {
-            s.messages.push(s.optimisticUser);
-            s.optimisticUser = null;
-          }
-          if (s.activeTurn) {
-            s.activeTurn.message.streaming = false;
-            s.activeTurn.message.error = msg;
-            s.messages.push(s.activeTurn.message);
-            s.activeTurn = null;
+          if (startedLocalTurn) {
+            s.streaming = false;
+            s.queuedSteers = [];
+            if (s.optimisticUser) {
+              s.messages.push(s.optimisticUser);
+              s.optimisticUser = null;
+            }
+            if (s.activeTurn) {
+              s.activeTurn.message.streaming = false;
+              s.activeTurn.message.error = msg;
+              s.messages.push(s.activeTurn.message);
+              s.activeTurn = null;
+            } else {
+              s.error = msg;
+            }
           } else {
             s.error = msg;
           }
@@ -547,22 +678,12 @@ export const useChatStore = create(
         .catch(() => undefined);
       set((s) => {
         s.streaming = false;
-        if (s.activeTurn) {
-          s.activeTurn.message.streaming = false;
-          for (const item of s.activeTurn.message.items) {
-            if (item.type === "work") {
-              item.active = false;
-              item.stopped = true;
-            }
-            if (item.type === "reasoning") item.active = false;
-          }
-          if (s.optimisticUser) {
-            s.messages.push(s.optimisticUser);
-            s.optimisticUser = null;
-          }
-          s.messages.push(s.activeTurn.message);
-          s.activeTurn = null;
+        s.queuedSteers = [];
+        if (s.optimisticUser) {
+          s.messages.push(s.optimisticUser);
+          s.optimisticUser = null;
         }
+        commitActiveTurnToMessages(s, true);
       });
     },
 
@@ -616,13 +737,60 @@ function applyUiEvent(sessionId: string, uEv: UiStreamEventDto): void {
 
   useChatStore.setState((draft) => {
     switch (uEv.type) {
-      case "turn_start": {
-        draft.streaming = true;
-        if (draft.optimisticUser) {
-          draft.messages.push(draft.optimisticUser);
+      case "turn_sync": {
+        seedDiffCache(uEv.diffs ?? {});
+        const incoming = uEv.messages ?? [];
+        const anchorIdx =
+          incoming.length > 0
+            ? draft.messages.findIndex((m) => m.id === incoming[0]!.id)
+            : -1;
+        draft.messages =
+          anchorIdx > 0
+            ? [...draft.messages.slice(0, anchorIdx), ...incoming]
+            : incoming;
+        if (
+          draft.optimisticUser &&
+          incoming
+            .slice(-2)
+            .some(
+              (m) =>
+                m.role === "user" &&
+                (m.text ?? "") === (draft.optimisticUser?.text ?? ""),
+            )
+        ) {
           draft.optimisticUser = null;
         }
+        draft.activeTurn = uEv.activeTurn
+          ? { rev: (draft.activeTurn?.rev ?? 0) + 1, message: uEv.activeTurn }
+          : null;
+        draft.queuedSteers = uEv.steering ?? [];
+        draft.streaming = uEv.isRunning;
+        break;
+      }
+      case "turn_start": {
+        draft.streaming = true;
         if (!draft.activeTurn) {
+          draft.activeTurn = {
+            rev: 1,
+            message: {
+              id: uEv.messageId,
+              role: "assistant",
+              ts: uEv.ts,
+              attachments: [],
+              items: [
+                { type: "work", id: uEv.workId, active: true, stopped: false },
+              ],
+              streaming: true,
+            },
+          };
+        } else if (!hasTurnContent(draft.activeTurn.message)) {
+          draft.activeTurn.message.id = uEv.messageId;
+          draft.activeTurn.message.ts = uEv.ts;
+          draft.activeTurn.message.items = [
+            { type: "work", id: uEv.workId, active: true, stopped: false },
+          ];
+        } else {
+          commitActiveTurnToMessages(draft, false);
           draft.activeTurn = {
             rev: 1,
             message: {
@@ -640,10 +808,22 @@ function applyUiEvent(sessionId: string, uEv: UiStreamEventDto): void {
         break;
       }
       case "user_committed": {
+        if (draft.activeTurn && hasTurnContent(draft.activeTurn.message)) {
+          commitActiveTurnToMessages(draft, false);
+        }
         if (draft.optimisticUser) {
           draft.messages.push(draft.optimisticUser);
           draft.optimisticUser = null;
+        } else if (
+          uEv.message &&
+          !draft.messages.some((m) => m.id === uEv.message!.id)
+        ) {
+          draft.messages.push(uEv.message);
         }
+        break;
+      }
+      case "queue_updated": {
+        draft.queuedSteers = uEv.steering ?? [];
         break;
       }
       case "diff_ready": {
@@ -664,17 +844,12 @@ function applyUiEvent(sessionId: string, uEv: UiStreamEventDto): void {
       }
       case "turn_done": {
         draft.streaming = false;
-        if (draft.activeTurn) {
-          applyUiStreamEvent(draft.activeTurn.message, uEv);
-          if (draft.optimisticUser) {
-            draft.messages.push(draft.optimisticUser);
-            draft.optimisticUser = null;
-          }
-          const msg = draft.activeTurn.message;
-          draft.messages.push(msg);
-          draft.renderKeys[msg.id] = msg.id;
-          draft.activeTurn = null;
+        draft.queuedSteers = [];
+        if (draft.optimisticUser) {
+          draft.messages.push(draft.optimisticUser);
+          draft.optimisticUser = null;
         }
+        commitActiveTurnToMessages(draft, uEv.aborted);
         break;
       }
       default: {

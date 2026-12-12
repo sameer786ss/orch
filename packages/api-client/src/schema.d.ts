@@ -308,22 +308,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/chat/steer": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["steerChat"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/chat/abort": {
         parameters: {
             query?: never;
@@ -869,7 +853,10 @@ export interface components {
         ChatActionResponse: {
             sessionId: string;
             accepted: boolean;
+            disposition?: components["schemas"]["PromptDisposition"];
         };
+        /** @enum {string} */
+        PromptDisposition: "started" | "queued" | "handled";
         ChatSendRequest: {
             sessionId: string;
             workspaceUri: string;
@@ -889,6 +876,21 @@ export interface components {
         };
         UiStreamEvent: {
             /** @enum {string} */
+            type: "turn_sync";
+            /** @default [] */
+            messages: components["schemas"]["ChatMessageView"][];
+            /** @default {} */
+            diffs: {
+                [key: string]: components["schemas"]["FileDiffDocument"];
+            };
+            activeTurn?: components["schemas"]["ChatMessageView"];
+            /** @default [] */
+            steering: string[];
+            /** @default [] */
+            followUp: string[];
+            isRunning: boolean;
+        } | {
+            /** @enum {string} */
             type: "turn_start";
             messageId: string;
             workId: string;
@@ -896,6 +898,14 @@ export interface components {
         } | {
             /** @enum {string} */
             type: "user_committed";
+            message?: components["schemas"]["ChatMessageView"];
+        } | {
+            /** @enum {string} */
+            type: "queue_updated";
+            /** @default [] */
+            steering: string[];
+            /** @default [] */
+            followUp: string[];
         } | {
             /** @enum {string} */
             type: "item_delta";
@@ -937,12 +947,6 @@ export interface components {
             type: "turn_done";
             /** @default false */
             aborted: boolean;
-        };
-        ChatSteerRequest: {
-            sessionId: string;
-            text: string;
-            /** @default [] */
-            attachments: components["schemas"]["AttachmentRef"][];
         };
         ChatSessionActionRequest: {
             sessionId: string;
@@ -1885,48 +1889,6 @@ export interface operations {
             };
             /** @description API error */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-        };
-    };
-    steerChat: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ChatSteerRequest"];
-            };
-        };
-        responses: {
-            /** @description Steering message queued */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChatActionResponse"];
-                };
-            };
-            /** @description API error */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description API error */
-            401: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -55,6 +55,7 @@ import com.orch.app.chat.CopyRow
 import com.orch.app.chat.EarlierRow
 import com.orch.app.chat.NoticeRow
 import com.orch.app.chat.PendingRow
+import com.orch.app.chat.QueuedRow
 import com.orch.app.chat.TextRow
 import com.orch.app.chat.UserRow
 import com.orch.app.chat.WorkRow
@@ -95,6 +96,7 @@ fun ChatRowView(
 ) {
     when (row) {
         is UserRow -> UserBubble(row, workspaceUri, loadUpload, onOpenFile)
+        is QueuedRow -> QueuedBubble(row)
         is WorkRow -> WorkBlock(row, connectorIcons, loadDiff, onOpenFile, onOpenDiff)
         is TextRow -> ChatMarkdown(row.text, incremental = row.live)
         is PendingRow -> OrchShimmerText(row.label)
@@ -215,6 +217,41 @@ private fun UserBubble(
                 alignEnd = true
             )
         }
+    }
+}
+
+@Composable
+private fun QueuedBubble(row: QueuedRow) {
+    Column(
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalAlignment = Alignment.End,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        if (row.text.isNotBlank()) {
+            val bubbleShape = MaterialTheme.shapes.large
+            Box(
+                modifier = Modifier
+                    .maxWidthFraction(0.85f, 460.dp)
+                    .clip(bubbleShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f))
+                    .border(
+                        border = OrchGlass.CardBorder,
+                        shape = bubbleShape
+                    )
+                    .padding(horizontal = OrchDimens.CardPaddingH, vertical = OrchDimens.CardPaddingV)
+            ) {
+                Text(
+                    text = row.text,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f)
+                )
+            }
+        }
+        Text(
+            text = "Queued",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 

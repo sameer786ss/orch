@@ -1,4 +1,4 @@
-import type { AgentSessionEvent, UserEventDto } from "@orch/protocol";
+import type { UserEventDto } from "@orch/protocol";
 
 export type UserEventPayload =
   | Omit<Extract<UserEventDto, { type: "session_updated" }>, "seq">
@@ -11,7 +11,6 @@ export type UserEventPayload =
 export class UserEventHub {
   private seqCounter = 0;
   private readonly userListeners = new Map<string, Set<(ev: UserEventDto) => void>>();
-  private readonly sessionListeners = new Map<string, Set<(ev: AgentSessionEvent) => void>>();
 
   nextSeq(): number {
     this.seqCounter += 1;
@@ -48,37 +47,5 @@ export class UserEventHub {
       }
     }
     return full;
-  }
-
-  subscribeSession(
-    sessionId: string,
-    listener: (ev: AgentSessionEvent) => void,
-  ): () => void {
-    let set = this.sessionListeners.get(sessionId);
-    if (!set) {
-      set = new Set();
-      this.sessionListeners.set(sessionId, set);
-    }
-    set.add(listener);
-    return () => {
-      const current = this.sessionListeners.get(sessionId);
-      if (!current) return;
-      current.delete(listener);
-      if (current.size === 0) {
-        this.sessionListeners.delete(sessionId);
-      }
-    };
-  }
-
-  publishSession(sessionId: string, event: AgentSessionEvent): void {
-    const set = this.sessionListeners.get(sessionId);
-    if (!set) return;
-    for (const listener of set) {
-      try {
-        listener(event);
-      } catch {
-        // Ignore subscriber errors
-      }
-    }
   }
 }

@@ -12,7 +12,6 @@ import {
   ChatActionResponseSchema,
   ChatSendRequestSchema,
   ChatSessionActionRequestSchema,
-  ChatSteerRequestSchema,
   ComposioConnectRequestSchema,
   ComposioConnectResponseSchema,
   ComposioExecuteRequestSchema,
@@ -423,27 +422,6 @@ export const chatStreamGetRoute = createRoute({
   },
 });
 
-export const chatSteerRoute = createRoute({
-  operationId: "steerChat",
-  method: "post",
-  path: "/v1/chat/steer",
-  tags: ["Chat"],
-  request: {
-    body: {
-      required: true,
-      content: { "application/json": { schema: ChatSteerRequestSchema } },
-    },
-  },
-  responses: {
-    200: {
-      description: "Steering message queued",
-      content: { "application/json": { schema: ChatActionResponseSchema } },
-    },
-    400: jsonError,
-    401: jsonError,
-  },
-});
-
 export const chatAbortRoute = createRoute({
   operationId: "abortChat",
   method: "post",
@@ -830,7 +808,6 @@ export const ALL_OPENAPI_ROUTES = [
   chatSendRoute,
   chatStreamPostRoute,
   chatStreamGetRoute,
-  chatSteerRoute,
   chatAbortRoute,
   chatCompactRoute,
   uploadFileRoute,

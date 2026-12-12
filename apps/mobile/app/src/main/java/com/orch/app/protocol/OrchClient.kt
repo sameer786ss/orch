@@ -239,14 +239,6 @@ class OrchClient(
         },
     )
 
-    suspend fun steerChat(req: ChatSteerRequestDto): ChatActionResponseDto =
-        requestJson(ChatActionResponseDto.serializer()) {
-            post("${cleanBaseUrl()}/v1/chat/steer") {
-            contentType(ContentType.Application.Json)
-            setBody(req)
-        }
-        }
-
     suspend fun abortChat(req: ChatSessionActionRequestDto): ChatActionResponseDto =
         requestJson(ChatActionResponseDto.serializer()) {
             post("${cleanBaseUrl()}/v1/chat/abort") {

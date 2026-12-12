@@ -6,6 +6,7 @@ import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import com.orch.app.chat.ChatRow
 import com.orch.app.chat.EarlierRow
+import com.orch.app.chat.QueuedRow
 import com.orch.app.chat.rowsOf
 import com.orch.app.data.ArtifactLoader
 import com.orch.app.data.CoreBridge
@@ -159,6 +160,7 @@ class ChatStreamViewModel(
     private var activeMessage: ChatMessageViewDto? = null
     private var activeTurnUsage: TurnUsageDto? = null
     private var activeTurnCancelled = false
+    private var queuedSteers: List<String> = emptyList()
     private var turnPhase: TurnPhase = TurnPhase.IDLE
     private var nextBefore: Long? = null
     private var hasMore: Boolean = false
@@ -453,134 +455,240 @@ class ChatStreamViewModel(
         val hadPendingLocalTurn = turnPhase == TurnPhase.UPLOADING || turnPhase == TurnPhase.SENDING
         val hadPendingSend = turnPhase == TurnPhase.SENDING
         val nextPhase = if (pending.isEmpty()) TurnPhase.SENDING else TurnPhase.UPLOADING
-        val myGen = ++turnGeneration
 
         _attachments.value = emptyList()
         if (!wasStreaming) {
+            val myGen = ++turnGeneration
             turnPhase = nextPhase
             optimisticUser = userMsg
             optimisticPreviewUris = previewUris
             activeMessage = null
             activeTurnUsage = null
             activeTurnCancelled = false
+            queuedSteers = emptyList()
             publishNow()
             stopTracking()
-        } else {
-            historyJob?.cancel()
-            publishJob?.cancel()
+            ui.project?.id?.let { projectId -> scope.launch { core.warmProject(projectId) } }
+            streamJob = scope.launch {
+                launchPromptTurn(
+                    myGen = myGen,
+                    sessionId = sessionId,
+                    workspaceUri = workspaceUri,
+                    prompt = prompt,
+                    modelId = model.id,
+                    thinkingEffort = modelState.thinkingEffort,
+                    pending = pending,
+                )
+            }
+            return true
         }
 
-        ui.project?.id?.let { projectId -> scope.launch { core.warmProject(projectId) } }
-
-        streamJob = scope.launch {
-            if (wasStreaming) {
-                if (hadPendingLocalTurn) {
-                    previousJob?.cancel()
-                    if (hadPendingSend) {
-                        runCatchingSuspend { core.cancelChat(sessionId) }
-                    }
-                    optimisticUser = null
-                    optimisticPreviewUris = emptyList()
-                    activeMessage = null
-                    activeTurnUsage = null
-                    turnPhase = TurnPhase.IDLE
-                } else {
-                    val cancelDeferred = async { runCatchingSuspend { core.cancelChat(sessionId) } }
-                    if (previousJob?.isActive == true) {
-                        withTimeoutOrNull(STEER_SETTLE_TIMEOUT_MS) {
-                            previousJob.join()
-                        }
-                    }
-                    cancelDeferred.await()
-                    yield()
-                    previousJob?.cancel()
-                    if (activeMessage != null || optimisticUser != null) {
-                        finalizeActiveTurn(aborted = true)
-                    }
+        if (hadPendingLocalTurn) {
+            val myGen = ++turnGeneration
+            historyJob?.cancel()
+            publishJob?.cancel()
+            ui.project?.id?.let { projectId -> scope.launch { core.warmProject(projectId) } }
+            streamJob = scope.launch {
+                previousJob?.cancel()
+                if (hadPendingSend) {
+                    runCatchingSuspend { core.cancelChat(sessionId) }
                 }
                 if (myGen != turnGeneration || _chat.value.sessionId != sessionId) return@launch
-                turnPhase = nextPhase
                 optimisticUser = userMsg
                 optimisticPreviewUris = previewUris
                 activeMessage = null
                 activeTurnUsage = null
                 activeTurnCancelled = false
+                queuedSteers = emptyList()
+                turnPhase = nextPhase
                 publishNow()
+                launchPromptTurn(
+                    myGen = myGen,
+                    sessionId = sessionId,
+                    workspaceUri = workspaceUri,
+                    prompt = prompt,
+                    modelId = model.id,
+                    thinkingEffort = modelState.thinkingEffort,
+                    pending = pending,
+                )
             }
+            return true
+        }
 
-            var firstFrameMarked = false
+        // Native pi prompt submission while streaming (disposition = "queued" or "started")
+        val steerGen = turnGeneration
+        val steerPrompt = prompt.ifEmpty { "Continue" }
+        scope.launch {
             val uploaded = if (pending.isEmpty()) {
                 emptyList()
             } else {
                 runCatchingSuspend { uploadAttachments(workspaceUri, sessionId, pending) }
                     .getOrElse { error ->
-                        if (myGen == turnGeneration && _chat.value.sessionId == sessionId) {
-                            turnPhase = TurnPhase.IDLE
-                            optimisticUser = null
-                            optimisticPreviewUris = emptyList()
+                        if (steerGen == turnGeneration && _chat.value.sessionId == sessionId) {
                             _attachments.value = pending
-                            publishNow()
                             reportError(error)
                         }
                         return@launch
                     }
             }
-
-            if (myGen != turnGeneration || _chat.value.sessionId != sessionId) return@launch
-            if (uploaded.isNotEmpty()) {
-                optimisticUser = optimisticUser?.copy(
-                    attachments = uploaded.map { ref ->
-                        AttachmentViewDto(
-                            name = ref.name,
-                            uploadKey = ref.uploadKey,
-                            mime = ref.mime,
-                            isImage = ref.mime.startsWith("image/")
-                        )
-                    }
+            if (steerGen != turnGeneration || _chat.value.sessionId != sessionId) return@launch
+            val sendResult = runCatchingSuspend {
+                core.sendChat(
+                    ChatSendRequestDto(
+                        sessionId = sessionId,
+                        workspaceUri = workspaceUri,
+                        text = steerPrompt,
+                        attachments = uploaded,
+                        model = model.id,
+                        thinkingLevel = modelState.thinkingEffort
+                    )
                 )
             }
+            if (steerGen != turnGeneration || _chat.value.sessionId != sessionId) return@launch
+            val sendRes = sendResult.getOrElse { error ->
+                _attachments.value = pending
+                reportError(error)
+                return@launch
+            }
+            if (sendRes.disposition == "queued" || sendRes.disposition == "handled") {
+                return@launch
+            }
+            // Prior server run already settled and pi started this new prompt: close
+            // leftover local turn and attach to the active stream via turn_sync.
+            ++turnGeneration
+            if (previousJob?.isActive == true) {
+                withTimeoutOrNull(STEER_SETTLE_TIMEOUT_MS) {
+                    previousJob.join()
+                }
+            }
+            previousJob?.cancel()
+            if (activeMessage != null || optimisticUser != null) {
+                finalizeActiveTurn(aborted = false)
+            }
+            if (_chat.value.sessionId != sessionId) return@launch
             turnPhase = TurnPhase.SENDING
-
-            val req = ChatSendRequestDto(
-                sessionId = sessionId,
-                workspaceUri = workspaceUri,
-                text = prompt,
-                attachments = uploaded.ifEmpty { null },
-                model = model.id,
-                thinkingLevel = modelState.thinkingEffort
+            optimisticUser = userMsg.copy(
+                attachments = uploaded.map { ref ->
+                    AttachmentViewDto(
+                        name = ref.name,
+                        uploadKey = ref.uploadKey,
+                        mime = ref.mime,
+                        isImage = ref.mime.startsWith("image/")
+                    )
+                }
             )
-
-            val result = runCatchingSuspend {
-                core.streamChatView(req).collect { ev ->
-                    if (myGen != turnGeneration || _chat.value.sessionId != sessionId) return@collect
-                    if (!firstFrameMarked) {
-                        firstFrameMarked = true
-                        onFirstFrame(sessionId, workspaceUri)
-                    }
-                    handleUiStreamEvent(sessionId, ev)
-                }
-            }
-
-            if (myGen != turnGeneration || _chat.value.sessionId != sessionId) return@launch
-            if (result.isFailure) {
-                val err = result.exceptionOrNull()
-                if (turnPhase == TurnPhase.UPLOADING || turnPhase == TurnPhase.SENDING) {
-                    turnPhase = TurnPhase.IDLE
-                    optimisticUser = null
-                    optimisticPreviewUris = emptyList()
-                    _attachments.value = pending
-                    publishNow()
-                } else {
-                    finalizeActiveTurn(aborted = false)
-                }
-                err?.let(reportError)
-            } else if (activeMessage != null || turnPhase != TurnPhase.IDLE) {
-                finalizeActiveTurn(aborted = activeTurnCancelled)
-            }
-            sessionsVm.markIdle(sessionId)
-            onRefreshBudget()
+            optimisticPreviewUris = previewUris
+            activeMessage = null
+            activeTurnUsage = null
+            activeTurnCancelled = false
+            queuedSteers = emptyList()
+            publishNow()
+            followCurrentSession(sessionId)
         }
         return true
+    }
+
+    private suspend fun launchPromptTurn(
+        myGen: Int,
+        sessionId: String,
+        workspaceUri: String,
+        prompt: String,
+        modelId: String,
+        thinkingEffort: String,
+        pending: List<PendingAttachment>,
+    ) {
+        val uploaded = if (pending.isEmpty()) {
+            emptyList()
+        } else {
+            runCatchingSuspend { uploadAttachments(workspaceUri, sessionId, pending) }
+                .getOrElse { error ->
+                    if (myGen == turnGeneration && _chat.value.sessionId == sessionId) {
+                        turnPhase = TurnPhase.IDLE
+                        optimisticUser = null
+                        optimisticPreviewUris = emptyList()
+                        _attachments.value = pending
+                        publishNow()
+                        reportError(error)
+                    }
+                    return
+                }
+        }
+
+        if (myGen != turnGeneration || _chat.value.sessionId != sessionId) return
+        if (uploaded.isNotEmpty()) {
+            optimisticUser = optimisticUser?.copy(
+                attachments = uploaded.map { ref ->
+                    AttachmentViewDto(
+                        name = ref.name,
+                        uploadKey = ref.uploadKey,
+                        mime = ref.mime,
+                        isImage = ref.mime.startsWith("image/")
+                    )
+                }
+            )
+        }
+        turnPhase = TurnPhase.SENDING
+        collectChatStream(
+            myGen = myGen,
+            sessionId = sessionId,
+            workspaceUri = workspaceUri,
+            prompt = prompt,
+            uploaded = uploaded,
+            pending = pending,
+            modelId = modelId,
+            thinkingEffort = thinkingEffort,
+        )
+    }
+
+    private suspend fun collectChatStream(
+        myGen: Int,
+        sessionId: String,
+        workspaceUri: String,
+        prompt: String,
+        uploaded: List<AttachmentRefDto>,
+        pending: List<PendingAttachment>,
+        modelId: String,
+        thinkingEffort: String,
+    ) {
+        var firstFrameMarked = false
+        val req = ChatSendRequestDto(
+            sessionId = sessionId,
+            workspaceUri = workspaceUri,
+            text = prompt,
+            attachments = uploaded,
+            model = modelId,
+            thinkingLevel = thinkingEffort
+        )
+
+        val result = runCatchingSuspend {
+            core.streamChatView(req).collect { ev ->
+                if (myGen != turnGeneration || _chat.value.sessionId != sessionId) return@collect
+                if (!firstFrameMarked) {
+                    firstFrameMarked = true
+                    onFirstFrame(sessionId, workspaceUri)
+                }
+                handleUiStreamEvent(sessionId, ev)
+            }
+        }
+
+        if (myGen != turnGeneration || _chat.value.sessionId != sessionId) return
+        if (result.isFailure) {
+            val err = result.exceptionOrNull()
+            if (turnPhase == TurnPhase.UPLOADING || turnPhase == TurnPhase.SENDING) {
+                turnPhase = TurnPhase.IDLE
+                optimisticUser = null
+                optimisticPreviewUris = emptyList()
+                _attachments.value = pending
+                publishNow()
+            } else {
+                finalizeActiveTurn(aborted = false)
+            }
+            err?.let(reportError)
+        } else if (activeMessage != null || turnPhase != TurnPhase.IDLE) {
+            finalizeActiveTurn(aborted = activeTurnCancelled)
+        }
+        sessionsVm.markIdle(sessionId)
+        onRefreshBudget()
     }
 
     fun stop() {
@@ -595,6 +703,7 @@ class ChatStreamViewModel(
             optimisticPreviewUris = emptyList()
             activeMessage = null
             activeTurnUsage = null
+            queuedSteers = emptyList()
             publishNow()
             sessionsVm.markIdle(id)
             if (wasSending) {
@@ -727,9 +836,11 @@ class ChatStreamViewModel(
     private fun followCurrentSession(sessionId: String) {
         stopTracking()
         streamJob = scope.launch {
+            var sawTurnDone = false
             val result = runCatchingSuspend {
                 core.attachChatViewStream(sessionId).collect { ev ->
                     if (_chat.value.sessionId != sessionId) return@collect
+                    if (ev is UiStreamEvent.TurnDone) sawTurnDone = true
                     handleUiStreamEvent(sessionId, ev)
                 }
             }
@@ -739,6 +850,13 @@ class ChatStreamViewModel(
             }
             if (activeMessage != null || turnPhase != TurnPhase.IDLE) {
                 finalizeActiveTurn(aborted = activeTurnCancelled)
+            }
+            if (result.isSuccess && !sawTurnDone) {
+                val hist = runCatchingSuspend { core.loadSession(sessionId = sessionId, limit = HISTORY_LIMIT) }.getOrNull()
+                if (hist != null && _chat.value.sessionId == sessionId) {
+                    applyHistoryReset(hist)
+                    publishNow()
+                }
             }
             sessionsVm.markIdle(sessionId)
             onRefreshBudget()
@@ -753,6 +871,7 @@ class ChatStreamViewModel(
         activeMessage = null
         activeTurnUsage = null
         activeTurnCancelled = false
+        queuedSteers = emptyList()
         turnPhase = TurnPhase.IDLE
         nextBefore = null
         hasMore = false
@@ -769,6 +888,7 @@ class ChatStreamViewModel(
         activeMessage = null
         activeTurnUsage = null
         activeTurnCancelled = false
+        queuedSteers = emptyList()
         turnPhase = if (hist.isRunning) TurnPhase.STREAMING else TurnPhase.IDLE
         nextBefore = hist.nextBefore
         hasMore = hist.hasMore
@@ -814,7 +934,40 @@ class ChatStreamViewModel(
     private fun handleUiStreamEvent(sessionId: String, ev: UiStreamEvent) {
         if (_chat.value.sessionId != sessionId) return
         when (ev) {
+            is UiStreamEvent.TurnSync -> {
+                artifactLoader.putDiffs(ev.diffs)
+                val incoming = ev.messages
+                val anchorIdx = incoming.firstOrNull()?.let { first ->
+                    committedMessages.indexOfFirst { it.id == first.id }
+                } ?: -1
+                if (anchorIdx > 0) {
+                    val prefix = committedMessages.subList(0, anchorIdx).toList()
+                    committedMessages.clear()
+                    committedMessages.addAll(prefix)
+                    committedMessages.addAll(incoming)
+                } else {
+                    committedMessages.clear()
+                    committedMessages.addAll(incoming)
+                }
+                committedRows = committedMessages.flatMap { rowsOf(it) }
+                val pending = optimisticUser
+                if (pending != null && incoming.takeLast(2).any { it.role == "user" && (it.text ?: "") == (pending.text ?: "") }) {
+                    optimisticUser = null
+                    optimisticPreviewUris = emptyList()
+                }
+                activeMessage = ev.activeTurn
+                queuedSteers = ev.steering
+                turnPhase = if (ev.isRunning) TurnPhase.STREAMING else TurnPhase.IDLE
+                publishNow()
+            }
+
             is UiStreamEvent.TurnStart -> {
+                val hadAssistantActivity = activeMessage?.items?.any { item ->
+                    item !is MessageItemView.Work
+                } == true || !activeMessage?.notice.isNullOrBlank() || !activeMessage?.error.isNullOrBlank()
+                if (hadAssistantActivity) {
+                    finalizeActiveTurn(aborted = false)
+                }
                 turnPhase = TurnPhase.STREAMING
                 activeTurnCancelled = false
                 activeTurnUsage = null
@@ -828,8 +981,28 @@ class ChatStreamViewModel(
                 publishNow()
             }
 
-            UiStreamEvent.UserCommitted -> {
-                commitOptimisticUserIfPresent()
+            is UiStreamEvent.UserCommitted -> {
+                val hadAssistantActivity = activeMessage?.items?.any { item ->
+                    item !is MessageItemView.Work
+                } == true || !activeMessage?.notice.isNullOrBlank() || !activeMessage?.error.isNullOrBlank()
+                if (hadAssistantActivity) {
+                    finalizeActiveTurn(aborted = false)
+                }
+                if (optimisticUser != null) {
+                    commitOptimisticUserIfPresent()
+                } else {
+                    ev.message?.let { serverMsg ->
+                        if (committedMessages.none { it.id == serverMsg.id }) {
+                            committedMessages.add(serverMsg)
+                            committedRows = committedRows + rowsOf(serverMsg)
+                        }
+                    }
+                }
+                publishNow()
+            }
+
+            is UiStreamEvent.QueueUpdated -> {
+                queuedSteers = ev.steering
                 publishNow()
             }
 
@@ -948,6 +1121,7 @@ class ChatStreamViewModel(
         }
         activeMessage = null
         activeTurnCancelled = false
+        queuedSteers = emptyList()
         turnPhase = TurnPhase.IDLE
         sessionsVm.scheduleRefreshSessions()
         publishNow()
@@ -1011,6 +1185,9 @@ class ChatStreamViewModel(
                         )
                     )
                 )
+            }
+            queuedSteers.forEachIndexed { idx, steerText ->
+                add(QueuedRow(key = "queued:$idx", text = steerText))
             }
         }
         val isStreaming = (currentMsg?.streaming == true) || isPendingLocal

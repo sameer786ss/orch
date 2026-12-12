@@ -31,7 +31,6 @@ import {
   chatAbortRoute,
   chatCompactRoute,
   chatSendRoute,
-  chatSteerRoute,
   chatStreamGetRoute,
   chatStreamPostRoute,
   composioConnectRoute,
@@ -163,6 +162,7 @@ function createSseResponse(
     unsubscribe: () => void;
     onReady?: () => Promise<void>;
   },
+  onReadyError?: (err: unknown) => void,
 ) {
   c.header("X-Accel-Buffering", "no");
   return streamSSE(c, async (stream) => {
@@ -171,6 +171,23 @@ function createSseResponse(
     const donePromise = new Promise<void>((resolve) => {
       resolveDone = resolve;
     });
+    let writeQueue = Promise.resolve();
+
+    const writeEvent = (event: string, data: unknown, id?: string) => {
+      if (finished || stream.aborted || stream.closed) return;
+      const payload = typeof data === "string" ? data : JSON.stringify(data);
+      writeQueue = writeQueue
+        .then(() =>
+          stream.aborted || stream.closed
+            ? undefined
+            : stream.writeSSE({
+                ...(id ? { id } : {}),
+                event,
+                data: payload,
+              }),
+        )
+        .catch(() => undefined);
+    };
 
     const finish = () => {
       if (finished) return;
@@ -178,19 +195,10 @@ function createSseResponse(
       resolveDone?.();
     };
 
-    const { unsubscribe, onReady } = setup((event, data, id) => {
-      if (finished) return;
-      void stream.writeSSE({
-        ...(id ? { id } : {}),
-        event,
-        data: JSON.stringify(data),
-      });
-    }, finish);
+    const { unsubscribe, onReady } = setup(writeEvent, finish);
 
     const keepAlive = setInterval(() => {
-      if (!finished) {
-        void stream.writeSSE({ event: "heartbeat", data: "heartbeat" });
-      }
+      writeEvent("heartbeat", "heartbeat");
     }, STREAM_KEEPALIVE_SECS * 1000);
     keepAlive.unref?.();
 
@@ -202,12 +210,21 @@ function createSseResponse(
 
     try {
       if (onReady) {
-        await onReady();
+        try {
+          await onReady();
+        } catch (err) {
+          onReadyError?.(err);
+          const message = err instanceof Error ? err.message : "Request failed";
+          writeEvent("turn_error", { type: "turn_error", message });
+          writeEvent("turn_done", { type: "turn_done", aborted: false });
+          finish();
+        }
       }
       await donePromise;
     } finally {
       clearInterval(keepAlive);
       unsubscribe();
+      await writeQueue;
     }
   }) as never;
 }
@@ -443,10 +460,14 @@ export function createOrchApp(deps: OrchAppDeps): OpenAPIHono<OrchAppBindings> {
     }
     const user = c.get("user");
     const body = c.req.valid("json");
-    return createSseResponse(c, (writeEvent, finish) => ({
-      unsubscribe: subscribeSessionViewSse(deps.host, body.sessionId, writeEvent, finish),
-      onReady: () => deps.host.sendChat(user.id, body).then(() => undefined),
-    }));
+    return createSseResponse(
+      c,
+      (writeEvent, finish) => ({
+        unsubscribe: subscribeSessionViewSse(deps.host, body.sessionId, writeEvent, finish),
+        onReady: () => deps.host.sendChat(user.id, body).then(() => undefined),
+      }),
+      (err) => deps.onUnhandledError?.(err, `${c.req.method} ${c.req.path}`),
+    );
   });
 
   app.openapi(chatStreamGetRoute, async (c) => {
@@ -456,16 +477,21 @@ export function createOrchApp(deps: OrchAppDeps): OpenAPIHono<OrchAppBindings> {
     if (!sessionRecord) {
       throw OrchError.notFound(`Session not found: ${id}`);
     }
-    return createSseResponse(c, (writeEvent, finish) => ({
-      unsubscribe: subscribeSessionViewSse(deps.host, id, writeEvent, finish),
-    }));
-  });
-
-  app.openapi(chatSteerRoute, async (c) => {
-    const user = c.get("user");
-    const body = c.req.valid("json");
-    const res = await deps.host.steerChat(user.id, body);
-    return c.json(res, 200);
+    return createSseResponse(
+      c,
+      (writeEvent, finish) => ({
+        unsubscribe: subscribeSessionViewSse(deps.host, id, writeEvent, finish),
+        onReady: async () => {
+          const sync = await deps.host.getTurnSyncEvent(user.id, id);
+          writeEvent("turn_sync", sync);
+          if (!sync.isRunning) {
+            writeEvent("turn_done", { type: "turn_done", aborted: false });
+            finish();
+          }
+        },
+      }),
+      (err) => deps.onUnhandledError?.(err, `${c.req.method} ${c.req.path}`),
+    );
   });
 
   app.openapi(chatAbortRoute, async (c) => {

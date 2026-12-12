@@ -78,6 +78,7 @@ import com.orch.app.R
 import com.orch.app.chat.ChatRow
 import com.orch.app.chat.CopyRow
 import com.orch.app.chat.EarlierRow
+import com.orch.app.chat.QueuedRow
 import com.orch.app.chat.UserRow
 import com.orch.app.protocol.DictationEvent
 import com.orch.app.protocol.FileDiffDocumentDto
@@ -404,7 +405,7 @@ private fun TopBarIconButton(
 private fun gapAbove(above: ChatRow?, row: ChatRow): Dp = when {
     above == null -> 0.dp
     row is CopyRow -> CopyGap
-    row is UserRow || above is UserRow || row is EarlierRow || above is EarlierRow -> MessageGap
+    row is UserRow || above is UserRow || row is QueuedRow || above is QueuedRow || row is EarlierRow || above is EarlierRow -> MessageGap
     else -> BlockGap
 }
 

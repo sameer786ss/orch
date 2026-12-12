@@ -3,6 +3,7 @@ package com.orch.app.data
 import com.orch.app.BuildConfig
 import com.orch.app.protocol.BootstrapResponseDto
 import com.orch.app.protocol.BudgetStatusDto
+import com.orch.app.protocol.ChatActionResponseDto
 import com.orch.app.protocol.ChatSendRequestDto
 import com.orch.app.protocol.ChatSessionActionRequestDto
 import com.orch.app.protocol.ComposioConnectRequestDto
@@ -124,6 +125,8 @@ class CoreBridge(authManager: AuthManager) {
     suspend fun cancelChat(sessionId: String) {
         api.abortChat(ChatSessionActionRequestDto(sessionId = sessionId))
     }
+
+    suspend fun sendChat(req: ChatSendRequestDto): ChatActionResponseDto = api.sendChat(req)
 
     fun streamChatView(req: ChatSendRequestDto): Flow<UiStreamEvent> = api.streamChatView(req)
 

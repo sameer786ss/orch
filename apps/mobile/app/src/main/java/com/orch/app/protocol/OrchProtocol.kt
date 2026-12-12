@@ -117,6 +117,17 @@ sealed class MessageItemView {
 @JsonClassDiscriminator("type")
 sealed class UiStreamEvent {
     @Serializable
+    @SerialName("turn_sync")
+    data class TurnSync(
+        val messages: List<ChatMessageViewDto> = emptyList(),
+        val diffs: Map<String, FileDiffDocumentDto> = emptyMap(),
+        val activeTurn: ChatMessageViewDto? = null,
+        val steering: List<String> = emptyList(),
+        val followUp: List<String> = emptyList(),
+        val isRunning: Boolean,
+    ) : UiStreamEvent()
+
+    @Serializable
     @SerialName("turn_start")
     data class TurnStart(
         val messageId: String,
@@ -126,7 +137,16 @@ sealed class UiStreamEvent {
 
     @Serializable
     @SerialName("user_committed")
-    data object UserCommitted : UiStreamEvent()
+    data class UserCommitted(
+        val message: ChatMessageViewDto? = null,
+    ) : UiStreamEvent()
+
+    @Serializable
+    @SerialName("queue_updated")
+    data class QueueUpdated(
+        val steering: List<String> = emptyList(),
+        val followUp: List<String> = emptyList(),
+    ) : UiStreamEvent()
 
     @Serializable
     @SerialName("item_delta")
@@ -488,6 +508,7 @@ data class UpdateSessionModelRequestDto(
 data class ChatActionResponseDto(
     val sessionId: String,
     val accepted: Boolean,
+    val disposition: String? = null,
 )
 
 @Serializable
@@ -508,13 +529,6 @@ data class AttachmentRefDto(
     val sizeBytes: Long,
     val width: Long? = null,
     val height: Long? = null,
-)
-
-@Serializable
-data class ChatSteerRequestDto(
-    val sessionId: String,
-    val text: String,
-    val attachments: List<AttachmentRefDto> = emptyList(),
 )
 
 @Serializable
