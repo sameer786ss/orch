@@ -34,7 +34,6 @@ let cachedRelease: {
 
 async function fetchLatestAndroidRelease(
   repo: string,
-  githubToken: string,
 ): Promise<AndroidReleaseDto | null> {
   const now = Date.now();
   if (cachedRelease && cachedRelease.expiresAt > now) {
@@ -44,7 +43,6 @@ async function fetchLatestAndroidRelease(
   const headers: Record<string, string> = {
     Accept: "application/vnd.github+json",
     "User-Agent": "Orch-Cloud/2.0",
-    Authorization: `Bearer ${githubToken}`,
   };
   if (cachedRelease?.etag) {
     headers["If-None-Match"] = cachedRelease.etag;
@@ -78,7 +76,6 @@ async function fetchLatestAndroidRelease(
       headers: {
         Accept: "application/octet-stream",
         "User-Agent": "Orch-Cloud/2.0",
-        Authorization: `Bearer ${githubToken}`,
       },
       signal: AbortSignal.timeout(4000),
     });
@@ -146,10 +143,7 @@ const PUBLIC_AUTH_PATHS = new Set([
 
 export function createCloudApp(deps: CloudAppDeps) {
   const getLatestAndroidRelease = () =>
-    fetchLatestAndroidRelease(
-      deps.config.androidUpdateRepo,
-      deps.config.githubToken,
-    );
+    fetchLatestAndroidRelease(deps.config.androidUpdateRepo);
 
   return createOrchApp({
     repo: deps.repo,

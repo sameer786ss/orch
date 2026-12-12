@@ -17,7 +17,6 @@ export interface CloudConfig {
   sentryDsn: string;
   wsTicketSecret: string;
   androidUpdateRepo: string;
-  githubToken: string;
   maxSandboxLeasesPerUser: number;
   maxSandboxLeasesTotal: number;
   e2bIdlePauseSecs: number;
@@ -87,7 +86,6 @@ export function loadCloudConfig(): CloudConfig {
     sentryDsn: requiredEnv("SENTRY_DSN"),
     wsTicketSecret: requiredEnv("WS_TICKET_SECRET"),
     androidUpdateRepo: process.env.ORCH_ANDROID_UPDATE_REPO?.trim() || "sameer786ss/orch",
-    githubToken: requiredEnv("GITHUB_TOKEN"),
     maxSandboxLeasesPerUser: optionalInt("MAX_SANDBOX_LEASES_PER_USER", 4),
     maxSandboxLeasesTotal: optionalInt("MAX_SANDBOX_LEASES_TOTAL", 32),
     e2bIdlePauseSecs: optionalInt("E2B_IDLE_PAUSE_SECS", E2B_IDLE_PAUSE_SECS),
