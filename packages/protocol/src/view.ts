@@ -316,7 +316,9 @@ export function diffChangeLabel(kind: DiffChangeKind): string {
 }
 
 function defaultNormalizePath(raw: string): string {
-  if (raw.startsWith("/workspace/")) return raw.slice("/workspace/".length);
+  if (raw.startsWith("/home/user/workspace/")) {
+    return raw.slice("/home/user/workspace/".length);
+  }
   return raw.replace(/^\.\//, "");
 }
 

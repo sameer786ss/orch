@@ -31,10 +31,12 @@ export async function createOrchModelRuntime(
     (typeof NVIDIA_MODELS)[keyof typeof NVIDIA_MODELS]
   >(Object.values(NVIDIA_MODELS).map((model) => [model.id, model]));
 
+  const baseUrl = options.baseUrl.replace(/\/+$/, "");
+
   runtime.registerProvider("nvidia", {
     name: "NVIDIA NIM",
     api: "openai-completions",
-    baseUrl: options.baseUrl.replace(/\/+$/, ""),
+    baseUrl,
     apiKey: options.apiKey,
     authHeader: true,
     models: MODEL_CATALOG.map((m) => {
@@ -44,6 +46,8 @@ export async function createOrchModelRuntime(
         id: m.id,
         name: m.name,
         api: "openai-completions" as const,
+        provider: "nvidia",
+        baseUrl,
         reasoning: m.reasoning,
         input: m.vision ? (["text", "image"] as const) : (["text"] as const),
         contextWindow: m.contextWindow,

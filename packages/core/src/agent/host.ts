@@ -69,6 +69,7 @@ export interface OrchHostDeps {
     modelId: string,
   ) => Promise<void>;
   generateSessionTitle?: (userId: string, promptText: string) => Promise<string | null>;
+  onError?: (err: unknown, context: string) => void;
 }
 
 interface PendingUserPrompt {
@@ -83,12 +84,14 @@ interface ActiveSessionEntry {
   sessionId: string;
   workspaceUri: string;
   agentSession: AgentSession;
+  sessionManager: SessionManager;
   modelRuntime: ModelRuntime;
   workspace: WorkspaceRuntime;
   unsubscribe: () => void;
   aborted: boolean;
   settledPublished: boolean;
   liveMapper: LiveTurnMapper;
+  persistedCount: number;
   sideEffectQueue: Promise<void>;
   pendingUserPrompts: PendingUserPrompt[];
   idleTimer?: ReturnType<typeof setTimeout>;
@@ -187,6 +190,7 @@ export class OrchHost {
     if (!record) {
       throw OrchError.notFound(`Session not found: ${sessionId}`);
     }
+    await this.active.get(sessionId)?.sideEffectQueue;
     const slice = await this.deps.repo.getSessionHistorySlice(
       sessionId,
       limit,
@@ -340,6 +344,7 @@ export class OrchHost {
         expandPromptTemplates: false,
       })
       .catch((err) => {
+        this.deps.onError?.(err, `prompt(${req.sessionId})`);
         const message = err instanceof Error ? err.message : String(err);
         this.deps.events.publishSession(req.sessionId, {
           type: "auto_retry_end",
@@ -445,6 +450,7 @@ export class OrchHost {
     } catch {
       // ignore
     }
+    await entry.sideEffectQueue.catch(() => undefined);
     try {
       if (!entry.agentSession.isIdle) {
         await entry.agentSession.abort().catch(() => undefined);
@@ -599,12 +605,14 @@ export class OrchHost {
           sessionId: opts.sessionId,
           workspaceUri: opts.workspaceUri,
           agentSession: session,
+          sessionManager,
           modelRuntime,
           workspace,
           unsubscribe: () => {},
           aborted: false,
           settledPublished: false,
           liveMapper: new LiveTurnMapper(),
+          persistedCount: storedEntries.length,
           sideEffectQueue: Promise.resolve(),
           pendingUserPrompts: [],
         };
@@ -616,9 +624,19 @@ export class OrchHost {
               entry.sideEffectQueue = entry.sideEffectQueue.then(() =>
                 this.deps.repo
                   .upsertSessionDiff(opts.sessionId, mapped.toolCallId, mapped.diff)
-                  .catch(() => undefined),
+                  .catch((err) => this.deps.onError?.(err, `upsertSessionDiff(${opts.sessionId})`)),
               );
             }
+          }
+          if (
+            ev.type === "message_end" &&
+            ev.message.role === "assistant" &&
+            (ev.message as AssistantMessage).errorMessage
+          ) {
+            this.deps.onError?.(
+              new Error((ev.message as AssistantMessage).errorMessage),
+              `assistant(${opts.sessionId})`,
+            );
           }
           this.deps.events.publishSession(opts.sessionId, ev);
           if (
@@ -632,9 +650,19 @@ export class OrchHost {
               aborted: entry.aborted,
             } as unknown as AgentSessionEvent);
           }
-          entry.sideEffectQueue = entry.sideEffectQueue.then(() =>
-            this.handleSessionEventSideEffects(userId, opts.sessionId, ev),
-          );
+          if (
+            ev.type === "agent_start" ||
+            ev.type === "message_end" ||
+            ev.type === "compaction_end" ||
+            ev.type === "agent_end" ||
+            ev.type === "agent_settled" ||
+            ev.type === "entry_appended" ||
+            ev.type === "session_info_changed"
+          ) {
+            entry.sideEffectQueue = entry.sideEffectQueue.then(() =>
+              this.handleSessionEventSideEffects(entry, ev),
+            );
+          }
         });
 
         this.touchIdleTimer(entry);
@@ -649,119 +677,139 @@ export class OrchHost {
     return promise;
   }
 
-  private async handleSessionEventSideEffects(
-    userId: string,
-    sessionId: string,
-    ev: AgentSessionEvent,
-  ): Promise<void> {
-    try {
-      if (ev.type === "entry_appended") {
-        let entryToPersist = ev.entry as unknown as SessionEntry;
-        if (ev.entry.type === "message" && ev.entry.message.role === "user") {
-          const activeEntry = this.active.get(sessionId);
-          const msg = ev.entry.message as unknown as {
-            role: "user";
-            content: string | Array<{ type?: string; text?: string; mimeType?: string; data?: string }>;
-            timestamp?: number;
-          };
-          const msgText = extractUserMessageText(msg);
-          let pending: PendingUserPrompt | undefined;
-          if (activeEntry && activeEntry.pendingUserPrompts.length > 0) {
-            const idx = activeEntry.pendingUserPrompts.findIndex(
-              (p) => p.promptText === msgText,
-            );
-            if (idx >= 0) {
-              pending = activeEntry.pendingUserPrompts.splice(idx, 1)[0];
-            }
+  private prepareEntryForPersist(
+    entry: ActiveSessionEntry,
+    rawEntry: SessionEntry,
+  ): SessionEntry {
+    if (rawEntry.type !== "message" || rawEntry.message.role !== "user") {
+      return rawEntry;
+    }
+    const msg = rawEntry.message as unknown as {
+      role: "user";
+      content: string | Array<{ type?: string; text?: string; mimeType?: string; data?: string }>;
+      timestamp?: number;
+    };
+    const msgText = extractUserMessageText(msg);
+    let pending: PendingUserPrompt | undefined;
+    if (entry.pendingUserPrompts.length > 0) {
+      const idx = entry.pendingUserPrompts.findIndex((p) => p.promptText === msgText);
+      if (idx >= 0) {
+        pending = entry.pendingUserPrompts.splice(idx, 1)[0];
+      }
+    }
+    let imgIdx = 0;
+    const nextContent = Array.isArray(msg.content)
+      ? msg.content.map((block) => {
+          if (block && typeof block === "object" && block.type === "image") {
+            const meta = pending?.imageMeta[imgIdx++];
+            return {
+              type: "image",
+              mimeType: meta?.mime ?? block.mimeType ?? "image/png",
+              ...(meta?.uploadKey ? { uploadKey: meta.uploadKey } : {}),
+              ...(meta?.name ? { name: meta.name } : {}),
+            };
           }
-          let imgIdx = 0;
-          const nextContent = Array.isArray(msg.content)
-            ? msg.content.map((block) => {
-                if (block && typeof block === "object" && block.type === "image") {
-                  const meta = pending?.imageMeta[imgIdx++];
-                  return {
-                    type: "image",
-                    mimeType: meta?.mime ?? block.mimeType ?? "image/png",
-                    ...(meta?.uploadKey ? { uploadKey: meta.uploadKey } : {}),
-                    ...(meta?.name ? { name: meta.name } : {}),
-                  };
-                }
-                return block;
-              })
-            : msg.content;
-          entryToPersist = {
-            ...(ev.entry as unknown as Record<string, unknown>),
-            message: {
-              ...msg,
-              content: nextContent,
-              ...(pending
-                ? {
-                    orchText: pending.rawText,
-                    orchAttachments: pending.attachments,
-                  }
-                : {}),
-            },
-          } as SessionEntry;
-        }
-        await this.deps.repo.appendSessionEntry(sessionId, entryToPersist);
-        if (ev.entry.type === "message" && ev.entry.message.role === "assistant") {
-          const msg = ev.entry.message as AssistantMessage;
-          const preview = extractAssistantTextPreview(msg);
-          const updated = await this.deps.repo.incrementSessionUsage(userId, sessionId, {
+          return block;
+        })
+      : msg.content;
+    return {
+      ...(rawEntry as unknown as Record<string, unknown>),
+      message: {
+        ...msg,
+        content: nextContent,
+        ...(pending
+          ? {
+              orchText: pending.rawText,
+              orchAttachments: pending.attachments,
+            }
+          : {}),
+      },
+    } as SessionEntry;
+  }
+
+  private async syncSessionEntries(entry: ActiveSessionEntry): Promise<void> {
+    const freshEntries = entry.sessionManager.getEntries().slice(entry.persistedCount);
+    for (const rawEntry of freshEntries) {
+      const entryToPersist = this.prepareEntryForPersist(entry, rawEntry);
+      await this.deps.repo.appendSessionEntry(entry.sessionId, entryToPersist);
+      entry.persistedCount += 1;
+
+      if (rawEntry.type === "message" && rawEntry.message.role === "assistant") {
+        const msg = rawEntry.message as AssistantMessage;
+        const preview = extractAssistantTextPreview(msg);
+        const updated = await this.deps.repo.incrementSessionUsage(
+          entry.userId,
+          entry.sessionId,
+          {
             inputTokens: msg.usage?.input ?? 0,
             outputTokens: msg.usage?.output ?? 0,
             costUsd: msg.usage?.cost?.total ?? 0,
             lastMessagePreview: preview,
+          },
+        );
+        if (updated) {
+          this.deps.events.publishUser(entry.userId, {
+            type: "session_updated",
+            session: toSessionSummary(updated, this.isRunning(entry.sessionId)),
           });
-          if (updated) {
-            this.deps.events.publishUser(userId, {
-              type: "session_updated",
-              session: toSessionSummary(updated, this.isRunning(sessionId)),
-            });
-          }
-          if (msg.usage && this.deps.onTurnUsage) {
-            await this.deps.onTurnUsage(userId, sessionId, msg.usage, msg.model);
-          }
-        } else if (ev.entry.type === "session_info" && ev.entry.name) {
-          const updated = await this.deps.repo.updateSessionMeta(userId, sessionId, {
-            title: ev.entry.name,
+        }
+        if (msg.usage && this.deps.onTurnUsage) {
+          await this.deps.onTurnUsage(entry.userId, entry.sessionId, msg.usage, msg.model);
+        }
+      } else if (rawEntry.type === "session_info" && rawEntry.name) {
+        const updated = await this.deps.repo.updateSessionMeta(
+          entry.userId,
+          entry.sessionId,
+          {
+            title: rawEntry.name,
             updatedAt: new Date().toISOString(),
+          },
+        );
+        if (updated) {
+          this.deps.events.publishUser(entry.userId, {
+            type: "session_updated",
+            session: toSessionSummary(updated, this.isRunning(entry.sessionId)),
           });
-          if (updated) {
-            this.deps.events.publishUser(userId, {
-              type: "session_updated",
-              session: toSessionSummary(updated, this.isRunning(sessionId)),
-            });
-          }
         }
-      } else if (ev.type === "agent_start" || ev.type === "agent_settled") {
-        if (ev.type === "agent_settled") {
-          const activeEntry = this.active.get(sessionId);
-          if (activeEntry?.agentSession.isIdle) {
-            activeEntry.pendingUserPrompts.length = 0;
-          }
+      }
+    }
+  }
+
+  private async handleSessionEventSideEffects(
+    entry: ActiveSessionEntry,
+    ev: AgentSessionEvent,
+  ): Promise<void> {
+    try {
+      await this.syncSessionEntries(entry);
+      if (ev.type === "agent_start" || ev.type === "agent_settled") {
+        if (ev.type === "agent_settled" && entry.agentSession.isIdle) {
+          entry.pendingUserPrompts.length = 0;
         }
-        const current = await this.deps.repo.getSession(userId, sessionId);
+        const current = await this.deps.repo.getSession(entry.userId, entry.sessionId);
         if (current) {
-          this.deps.events.publishUser(userId, {
+          this.deps.events.publishUser(entry.userId, {
             type: "session_updated",
             session: toSessionSummary(current, ev.type === "agent_start"),
           });
         }
       } else if (ev.type === "session_info_changed" && ev.name) {
-        const updated = await this.deps.repo.updateSessionMeta(userId, sessionId, {
-          title: ev.name,
-          updatedAt: new Date().toISOString(),
-        });
+        const updated = await this.deps.repo.updateSessionMeta(
+          entry.userId,
+          entry.sessionId,
+          {
+            title: ev.name,
+            updatedAt: new Date().toISOString(),
+          },
+        );
         if (updated) {
-          this.deps.events.publishUser(userId, {
+          this.deps.events.publishUser(entry.userId, {
             type: "session_updated",
-            session: toSessionSummary(updated, this.isRunning(sessionId)),
+            session: toSessionSummary(updated, this.isRunning(entry.sessionId)),
           });
         }
       }
-    } catch {
-      // Side effect failures shouldn't kill live session event stream
+    } catch (err) {
+      this.deps.onError?.(err, `sideEffects(${entry.sessionId}, ${ev.type})`);
     }
   }
 

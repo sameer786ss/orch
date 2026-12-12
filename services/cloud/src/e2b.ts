@@ -34,7 +34,7 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type { CloudConfig } from "./config.ts";
 
-const WORKSPACE_ROOT = "/workspace";
+export const WORKSPACE_ROOT = "/home/user/workspace";
 export const CLOUD_UPLOADS_ROOT = "/home/user/.orch/uploads";
 const SWEEP_INTERVAL_MS = 10_000;
 const TIMEOUT_BUMP_INTERVAL_MS = 15_000;

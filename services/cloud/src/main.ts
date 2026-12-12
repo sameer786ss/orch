@@ -19,7 +19,7 @@ import { WebSocket, WebSocketServer } from "ws";
 import { CloudAuthService } from "./auth.ts";
 import { BudgetService } from "./budget.ts";
 import { loadCloudConfig } from "./config.ts";
-import { CloudE2bManager, resolveRemoteUploadKeyPath } from "./e2b.ts";
+import { CloudE2bManager, WORKSPACE_ROOT, resolveRemoteUploadKeyPath } from "./e2b.ts";
 import { CloudGateways } from "./gateways.ts";
 import { createCloudApp } from "./routes.ts";
 
@@ -145,7 +145,7 @@ async function main() {
     resolveWorkspace: async (userId, workspaceUri, knownSandboxId) => {
       const sandbox = await resolveUserSandbox(userId, workspaceUri, knownSandboxId);
       return {
-        cwd: "/workspace",
+        cwd: WORKSPACE_ROOT,
         isRemote: true,
         sandboxId: sandbox.sandboxId,
         tools: e2b.createPiTools(sandbox),
@@ -172,6 +172,10 @@ async function main() {
     },
     generateSessionTitle: async (_userId, promptText) =>
       gateways.generateTitle(promptText),
+    onError: (err, context) => {
+      logger.error({ err, context }, "orch-host error");
+      Sentry.captureException(err);
+    },
   });
   hostRef = host;
 
@@ -189,6 +193,7 @@ async function main() {
     host,
     events,
     isDraining: () => draining,
+    logger,
   });
 
   const server = createServer(getRequestListener(app.fetch));
@@ -251,6 +256,7 @@ async function main() {
             const handle = await sandbox.pty.create({
               cols,
               rows,
+              cwd: WORKSPACE_ROOT,
               timeoutMs: 0,
               envs: { TERM: "xterm-256color" },
               onData(chunk) {

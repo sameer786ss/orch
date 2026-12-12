@@ -131,6 +131,9 @@ class LocalUtilityServer {
         ).catch(() => null);
         return res?.title ?? null;
       },
+      onError: (err, context) => {
+        console.error(`[orch-utility] ${context}:`, err);
+      },
     });
 
     this.startHttpServer();

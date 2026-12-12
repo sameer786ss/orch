@@ -138,7 +138,8 @@ export interface OrchAppDeps {
   isDraining: () => boolean;
   authenticate: (c: Context<OrchAppBindings>) => Promise<AuthUserDto | null>;
   isPublicPath?: (path: string) => boolean;
-  onUnhandledError?: (err: unknown) => void;
+  onRequest?: (info: { method: string; path: string; status: number; durationMs: number }) => void;
+  onUnhandledError?: (err: unknown, context?: string) => void;
   getBudget: (userId: string) => Promise<BudgetStatusDto>;
   getLatestAndroidRelease?: () => Promise<AndroidReleaseDto | null>;
   onUserEventsSubscribe?: (userId: string, workspaceUri?: string) => () => void;
@@ -235,6 +236,17 @@ function requireIntegrations(deps: OrchAppDeps): OrchAppIntegrations {
 export function createOrchApp(deps: OrchAppDeps): OpenAPIHono<OrchAppBindings> {
   const app = new OpenAPIHono<OrchAppBindings>();
 
+  app.use("*", async (c, next) => {
+    const start = Date.now();
+    await next();
+    deps.onRequest?.({
+      method: c.req.method,
+      path: c.req.path,
+      status: c.res.status,
+      durationMs: Date.now() - start,
+    });
+  });
+
   app.use(
     "*",
     cors({
@@ -246,13 +258,14 @@ export function createOrchApp(deps: OrchAppDeps): OpenAPIHono<OrchAppBindings> {
   );
 
   app.onError((err, c) => {
+    const ctx = `${c.req.method} ${c.req.path}`;
+    deps.onUnhandledError?.(err, ctx);
     if (err instanceof OrchError) {
       return c.json(
         { error: err.message, code: err.code, details: err.details },
         err.status as never,
       );
     }
-    deps.onUnhandledError?.(err);
     const message = err instanceof Error ? err.message : "Internal server error";
     return c.json(
       { error: message, code: ERROR_CODES.INTERNAL_ERROR },

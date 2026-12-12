@@ -17,6 +17,7 @@ import {
 import * as Sentry from "@sentry/node";
 import type { Sandbox } from "e2b";
 import { randomUUID } from "node:crypto";
+import type { Logger } from "pino";
 import type { CloudAuthService } from "./auth.ts";
 import type { BudgetService } from "./budget.ts";
 import type { CloudConfig } from "./config.ts";
@@ -114,6 +115,7 @@ export interface CloudAppDeps {
   host: OrchHost;
   events: UserEventHub;
   isDraining: () => boolean;
+  logger?: Logger;
 }
 
 const PUBLIC_AUTH_PATHS = new Set([
@@ -129,7 +131,11 @@ export function createCloudApp(deps: CloudAppDeps) {
     events: deps.events,
     uploads: deps.uploads,
     isDraining: deps.isDraining,
-    onUnhandledError: (err) => {
+    onRequest: (info) => {
+      deps.logger?.info(info, "http request");
+    },
+    onUnhandledError: (err, context) => {
+      deps.logger?.error({ err, context }, "request error");
       Sentry.captureException(err);
     },
     isPublicPath: (path) => PUBLIC_AUTH_PATHS.has(path),
