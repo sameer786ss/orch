@@ -9,13 +9,14 @@ export type HandoffState =
 const CONNECTOR_TARGET = 'orch://oauth/composio'
 const SIGNIN_TARGET = 'orch://auth-callback'
 const WEB_OAUTH_CALLBACK_URL = 'https://code.orch.live/'
+const WEB_SIGNIN_CALLBACK_URL = 'https://code.orch.live/auth-callback'
 
 export function resolveHandoffPlatform(search: string, userAgent?: string): HandoffPlatform {
   const normalizedSearch = search.startsWith('?') ? search : search ? `?${search}` : ''
   const params = new URLSearchParams(normalizedSearch)
   const rawPlatform = params.get('platform')?.trim().toLowerCase()
   if (rawPlatform === 'web') return 'web'
-  if (rawPlatform === 'mobile') return 'mobile'
+  if (rawPlatform === 'mobile' || rawPlatform === 'android') return 'mobile'
   if (rawPlatform === 'desktop') return 'desktop'
   if (userAgent && /android|iphone|ipad|ipod|mobile/i.test(userAgent)) {
     return 'mobile'
@@ -37,7 +38,12 @@ export function resolveHandoff(
     const connectedId =
       params.get('connectedAccountId')?.trim() || params.get('connected_account_id')?.trim()
 
-    if (rawStatus === 'success' || rawStatus === 'active' || (!rawStatus && !rawError && connectedId)) {
+    if (
+      rawStatus === 'success' ||
+      rawStatus === 'connected' ||
+      rawStatus === 'active' ||
+      (!rawStatus && !rawError && connectedId)
+    ) {
       if (platform === 'web') {
         return { status: 'done', target: `${WEB_OAUTH_CALLBACK_URL}?oauth=connector&status=success` }
       }
@@ -67,13 +73,15 @@ export function resolveHandoff(
     }
   }
 
+  const targetBase = platform === 'web' ? WEB_SIGNIN_CALLBACK_URL : SIGNIN_TARGET
+
   const error = params.get('error')?.trim()
   const errorDescription = params.get('error_description')?.trim()
   if (error && error.length > 0) {
     return {
       status: 'error',
       message: errorDescription && errorDescription.length > 0 ? errorDescription : error,
-      target: `${SIGNIN_TARGET}${normalizedSearch}`,
+      target: `${targetBase}${normalizedSearch}`,
     }
   }
 
@@ -81,12 +89,14 @@ export function resolveHandoff(
   if (code && code.length > 0) {
     return {
       status: 'done',
-      target: `${SIGNIN_TARGET}${normalizedSearch}`,
+      target: `${targetBase}${normalizedSearch}`,
     }
   }
 
   return {
     status: 'error',
-    message: `No authorization code was received. Initiate the sign-in flow from ${platform === 'mobile' ? 'Orch Mobile' : 'Orch Desktop'}.`,
+    message: `No authorization code was received. Initiate the sign-in flow from ${
+      platform === 'web' ? 'Orch Web' : platform === 'mobile' ? 'Orch Mobile' : 'Orch Desktop'
+    }.`,
   }
 }

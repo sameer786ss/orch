@@ -16,6 +16,14 @@ function computeViewportClass(): ViewportClass {
 function initialWebView(): AppView {
   if (!IS_WEB || typeof window === "undefined") return "chat";
   const path = window.location.pathname.replace(/\/+$/, "").toLowerCase();
+  const params = new URLSearchParams(window.location.search);
+  if (params.get("oauth") === "connector") {
+    try {
+      window.history.replaceState(null, "", "/integrations");
+    } catch {
+    }
+    return "integrations";
+  }
   return path === "/integrations" ? "integrations" : "chat";
 }
 

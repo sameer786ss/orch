@@ -3,12 +3,17 @@ packages:
   - "apps/web"
   - "apps/desktop"
   - "packages/*"
+  - "services/*"
 
 allowBuilds:
   "@firebase/util": true
-  esbuild: true
-  protobufjs: true
-  sharp: true
+  "better-sqlite3": true
+  "electron": true
+  "electron-winstaller": true
+  "esbuild": true
+  "node-pty": true
+  "protobufjs": true
+  "sharp": true
 
 overrides:
   react: "19.1.1"

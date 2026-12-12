@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as m from "motion/react-m";
 import { Collapsible as CollapsiblePrimitive } from "radix-ui";
-import type { ChatMessageView, MessageItemView, ToolIcon } from "@orch/api-client";
+import type { ChatMessageView, MessageItemView, ToolIcon } from "../../lib/viewTypes";
 import { formatDurationSeconds, useLiveDurationMs } from "../../lib/diffs";
 import { MOTION_FAST } from "../../lib/motion";
 import { useCopy } from "../../lib/utils";
@@ -354,12 +354,18 @@ function UserMessage({ message, animate }: { message: ChatMessageView; animate: 
         <div className="msg-files">
           {message.attachments.map((a, i) => (
             <Attachment
-              key={`${a.blobId ?? a.name}-${i}`}
+              key={`${a.uploadKey ?? a.name}-${i}`}
               name={a.name}
               isImage={Boolean(a.isImage)}
               path={a.path ?? undefined}
-              blobId={a.blobId ?? undefined}
-              onOpen={a.path ? () => useArtifactsStore.getState().openFile(a.path!) : undefined}
+              uploadKey={a.uploadKey ?? undefined}
+              onOpen={
+                a.uploadKey
+                  ? () => useArtifactsStore.getState().openFile(`upload://${a.uploadKey}`)
+                  : a.path
+                    ? () => useArtifactsStore.getState().openFile(a.path!)
+                    : undefined
+              }
             />
           ))}
         </div>

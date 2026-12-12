@@ -1,106 +1,52 @@
+import type { UserEventDto } from "@orch/api-client";
 import { useEffect } from "react";
-import type { UserEvent } from "@orch/api-client";
-import { useShell } from "../components/shell/shellStore";
 import { useArtifactsStore } from "./artifacts";
-import { useConnectorsStore } from "./connectors";
-import { IS_WEB } from "./env";
-import { native } from "./native";
-import { addSentryBreadcrumb } from "./sentry";
+import { useAuthStore } from "./auth";
 import { useChatStore } from "./store";
-import { openSseStream } from "./transport";
+import { subscribeUserEvents } from "./transport";
 import { useWorkspaceStore } from "./workspaces";
 
 export function useCloudEvents() {
-  useEffect(() => {
-    let active = true;
-    const unsubs: Array<() => void> = [];
+  const authStatus = useAuthStore((s) => s.status);
+  const workspacePath = useWorkspaceStore((s) => s.activePath());
+  const target = useWorkspaceStore((s) => s.activeTarget());
 
-    const handleUserEvent = (payload: UserEvent) => {
-      if (!active) return;
-      switch (payload.type) {
-        case "projectsChanged":
-          void useWorkspaceStore.getState().refreshProjects();
-          break;
-        case "budgetChanged":
-          void useChatStore.getState().refreshBudget();
-          break;
-        case "sessionChanged":
-        case "sessionDeleted":
-          useChatStore.getState().handleCloudEvent(payload);
-          break;
-        case "resyncRequired":
-          addSentryBreadcrumb("sse.user_events", "User event stream requested resync", undefined, "warning");
-          void useWorkspaceStore.getState().refreshProjects();
-          void useConnectorsStore.getState().refresh();
-          void useChatStore.getState().handleResyncRequired();
-          break;
-        case "heartbeat":
-          break;
+  useEffect(() => {
+    if (authStatus !== "signedIn") return;
+
+    const ac = new AbortController();
+    const handleEvent = (ev: UserEventDto) => {
+      if (ev.type === "session_updated") {
+        useChatStore.getState().applySessionSummary(ev.session);
+      } else if (ev.type === "session_deleted") {
+        useChatStore.getState().removeSessionFromList(ev.sessionId);
+      } else if (ev.type === "budget_updated") {
+        useChatStore.getState().applyBudgetDto(ev.budget);
+      } else if (ev.type === "workspace_files_changed") {
+        for (const p of ev.paths) {
+          useArtifactsStore.getState().fileWritten(p);
+        }
+      } else if (ev.type === "resync_required") {
+        void useChatStore.getState().refreshSessions();
       }
     };
 
-    unsubs.push(
-      openSseStream({
-        target: "cloud",
-        path: "/cloud/events",
-        streamKey: "user-events-cloud",
-        onEvent: (_name, data) => handleUserEvent(data as UserEvent),
-      }),
-    );
-
-    if (!IS_WEB) {
-      unsubs.push(
-        openSseStream({
-          target: "local",
-          path: "/cloud/events",
-          streamKey: "user-events-local",
-          onEvent: (_name, data) => handleUserEvent(data as UserEvent),
-        }),
-      );
-      void native
-        .onWorkspaceFilesChanged(() => {
-          if (active) useArtifactsStore.getState().bumpTreeVersion();
-        })
-        .then((fn) => {
-          if (active) unsubs.push(fn);
-          else fn();
-        });
-    }
-
-    void native
-      .onConnectorChanged((payload) => {
-        if (!active) return;
-        if (payload?.error) useConnectorsStore.getState().setError(payload.error);
-        void useConnectorsStore.getState().refresh();
-      })
-      .then((fn) => {
-        if (active) unsubs.push(fn);
-        else fn();
-      });
-
-    void native
-      .onNavigate((payload) => {
-        if (!active) return;
-        useShell.getState().setView(payload.view);
-        if (payload.view === "chat" && payload.sessionId) {
-          void useChatStore.getState().selectSession(payload.sessionId);
+    const runLoop = async () => {
+      while (!ac.signal.aborted) {
+        try {
+          await subscribeUserEvents(target, workspacePath, handleEvent, ac.signal);
+        } catch {
+          // reconnect backoff
         }
-      })
-      .then((fn) => {
-        if (active) unsubs.push(fn);
-        else fn();
-      });
-
-    if (IS_WEB && typeof window !== "undefined") {
-      const initialSession = new URLSearchParams(window.location.search).get("session")?.trim();
-      if (initialSession) {
-        void useChatStore.getState().selectSession(initialSession);
+        if (ac.signal.aborted) break;
+        await new Promise((r) => setTimeout(r, 2500));
       }
-    }
+    };
+
+    void runLoop();
 
     return () => {
-      active = false;
-      for (const fn of unsubs) fn();
+      ac.abort();
     };
-  }, []);
+  }, [authStatus, workspacePath, target]);
 }

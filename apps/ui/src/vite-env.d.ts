@@ -1,7 +1,45 @@
 /// <reference types="vite/client" />
-declare const __ORCH_IS_WEB__: boolean;
+import type { DesktopAuthTokens } from "@orch/protocol";
 
-interface ImportMetaEnv {
-  readonly GCP_FUNCTIONS_URL?: string;
-  readonly SENTRY_DSN_UI?: string;
+export interface LocalServerConfig {
+  baseUrl: string;
+  token: string;
+}
+
+export interface ResolvedLocalDirectory {
+  path: string;
+  exists: boolean;
+  isDir: boolean;
+}
+
+export interface OrchDesktopBridge {
+  isElectron: true;
+  platform: string;
+  getLocalServerConfig: () => Promise<LocalServerConfig>;
+  getAuthState: () => Promise<DesktopAuthTokens | null>;
+  openSignIn: () => Promise<boolean>;
+  refreshAuth: () => Promise<DesktopAuthTokens | null>;
+  clearAuth: () => Promise<boolean>;
+  pickDirectory: () => Promise<string | null>;
+  resolveLocalDirectory: (rawPath: string) => Promise<ResolvedLocalDirectory>;
+  openExternal: (url: string) => Promise<boolean>;
+  checkForUpdates: () => Promise<{ status: string; version?: string; percent?: number; error?: string }>;
+  installUpdate: () => Promise<boolean>;
+  onAuthUpdated: (cb: (tokens: DesktopAuthTokens | null) => void) => () => void;
+  onDeepLink: (cb: (payload: { url: string; error?: string }) => void) => () => void;
+  onUpdaterStatus: (cb: (payload: { status: string; version?: string; percent?: number; error?: string }) => void) => () => void;
+}
+
+declare global {
+  const __ORCH_IS_WEB__: boolean;
+
+  interface ImportMetaEnv {
+    readonly VITE_CLOUD_API_URL?: string;
+    readonly VITE_WEB_APP_URL?: string;
+    readonly SENTRY_DSN_UI?: string;
+  }
+
+  interface Window {
+    orchDesktop?: OrchDesktopBridge;
+  }
 }

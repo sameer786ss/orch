@@ -7,7 +7,7 @@ import coil3.SingletonImageLoader
 import coil3.gif.AnimatedImageDecoder
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.svg.SvgDecoder
-import com.orch.app.data.OrchHttp
+import com.orch.app.protocol.OrchNetwork
 import io.sentry.Breadcrumb
 import io.sentry.SentryEvent
 import io.sentry.SentryOptions
@@ -92,7 +92,7 @@ class OrchApplication : Application(), SingletonImageLoader.Factory {
             options.environment = if (BuildConfig.DEBUG) "development" else "production"
             options.isEnableAutoSessionTracking = true
             options.isAnrEnabled = true
-            options.isEnableNdk = true
+            options.isEnableNdk = false
             options.isAttachStacktrace = true
             options.isAttachViewHierarchy = false
             options.isAttachScreenshot = false
@@ -107,13 +107,12 @@ class OrchApplication : Application(), SingletonImageLoader.Factory {
                 scrubBreadcrumb(breadcrumb)
             }
         }
-        System.loadLibrary("orch_client_core")
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader =
         ImageLoader.Builder(context)
             .components {
-                add(OkHttpNetworkFetcherFactory(callFactory = { OrchHttp.client }))
+                add(OkHttpNetworkFetcherFactory(callFactory = { OrchNetwork.okHttp }))
                 add(AnimatedImageDecoder.Factory())
                 add(SvgDecoder.Factory())
             }

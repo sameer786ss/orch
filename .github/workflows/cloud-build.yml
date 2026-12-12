@@ -9,53 +9,39 @@ concurrency:
 
 permissions:
   contents: read
-  actions: write
 
 jobs:
   deploy:
-    name: Build & Deploy Cloud Harness
+    name: Build & Deploy Cloud Server
     runs-on: ubuntu-26.04
-    timeout-minutes: 60
-    env:
-      CARGO_INCREMENTAL: "0"
-      CARGO_PROFILE_RELEASE_DEBUG: "0"
-      CARGO_PROFILE_RELEASE_STRIP: "symbols"
-      CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: "clang"
-      CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: "-C link-arg=-fuse-ld=mold -C target-feature=+crt-static"
-      DEBIAN_FRONTEND: "noninteractive"
+    timeout-minutes: 20
     steps:
-      - name: Install musl-tools + mold
-        run: |
-          set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends \
-            -o Dpkg::Use-Pty=0 \
-            -o Dpkg::Options::="--force-confdef" \
-            -o Dpkg::Options::="--force-confold" \
-            musl-tools mold
-
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 1
           persist-credentials: false
 
-      - uses: ./.github/actions/setup-rust
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
         with:
-          targets: x86_64-unknown-linux-musl
+          node-version: "24"
+          cache: "pnpm"
 
-      - uses: Swatinem/rust-cache@v2
-        with:
-          prefix-key: rust-cloud-build
-          shared-key: cloud-build
-          cache-all-crates: false
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install cloud workspace dependencies
+        run: pnpm install --frozen-lockfile --filter @orch/cloud...
 
-      - name: Build orch-cloud-harness
-        env:
-          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
-        run: cargo build --release --package orch-cloud-harness --bin orch-cloud-harness --target x86_64-unknown-linux-musl
+      - name: Build @orch/cloud
+        run: pnpm --filter @orch/cloud build
 
-      - name: Deploy to VM via single compressed SSH pipe
+      - name: Assemble standalone deployment bundle
+        run: |
+          rm -rf /tmp/orch-deploy /tmp/orch-deploy.tar.gz
+          pnpm --filter @orch/cloud --prod --legacy deploy /tmp/orch-deploy
+          cp -r services/cloud/dist /tmp/orch-deploy/dist
+          tar -czf /tmp/orch-deploy.tar.gz -C /tmp/orch-deploy .
+
+      - name: Deploy to VM via single SSH pipe
         env:
           VM_HOST: ${{ secrets.VM_HOST }}
           VM_USER: ${{ secrets.VM_USER }}
@@ -72,22 +58,17 @@ jobs:
 
           SSH_OPTS="-i $HOME/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o ConnectTimeout=15"
           TARGET="${VM_USER}@${VM_HOST}"
-          BIN="target/x86_64-unknown-linux-musl/release/orch-cloud-harness"
-          test -s "$BIN"
+          test -s /tmp/orch-deploy.tar.gz
 
-          gzip -c "$BIN" | ssh $SSH_OPTS "$TARGET" '
+          cat /tmp/orch-deploy.tar.gz | ssh $SSH_OPTS "$TARGET" '
             set -euo pipefail
-            gunzip -c > /tmp/orch-cloud-harness
-            test -s /tmp/orch-cloud-harness
-            sudo install -o root -g root -m 755 /tmp/orch-cloud-harness /opt/orch/orch-cloud-harness.new
-            sudo mv /opt/orch/orch-cloud-harness.new /opt/orch/orch-cloud-harness
-            rm -f /tmp/orch-cloud-harness
+            rm -rf /opt/orch.new
+            mkdir -p /opt/orch.new
+            tar -xzf - -C /opt/orch.new
+            sudo chown -R orch:orch /opt/orch.new
+            sudo rm -rf /opt/orch.old
+            if [ -d /opt/orch ]; then sudo mv /opt/orch /opt/orch.old; fi
+            sudo mv /opt/orch.new /opt/orch
+            sudo rm -rf /opt/orch.old
             sudo systemctl restart orch
           '
-
-  prune-cache:
-    needs: [deploy]
-    if: success() && github.ref == 'refs/heads/main'
-    uses: ./.github/workflows/prune-caches.yml
-    with:
-      prefixes: rust-cloud-build-

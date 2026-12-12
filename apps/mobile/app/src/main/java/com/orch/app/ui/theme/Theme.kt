@@ -3,6 +3,7 @@ package com.orch.app.ui.theme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
+import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -10,60 +11,31 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-
-enum class OrchWindowWidthClass {
-    Compact,
-    Medium,
-    Expanded
-}
-
-enum class OrchWindowHeightClass {
-    Compact,
-    Medium,
-    Expanded
-}
+import androidx.window.core.layout.WindowSizeClass
 
 @Immutable
 data class OrchAdaptiveInfo(
-    val widthClass: OrchWindowWidthClass = OrchWindowWidthClass.Compact,
-    val heightClass: OrchWindowHeightClass = OrchWindowHeightClass.Medium
+    val isMediumOrWider: Boolean = false,
+    val isExpandedLayout: Boolean = false,
 ) {
-    val isExpandedLayout: Boolean
-        get() = widthClass == OrchWindowWidthClass.Expanded && heightClass != OrchWindowHeightClass.Compact
-
-    val isMediumOrWider: Boolean
-        get() = widthClass != OrchWindowWidthClass.Compact
-
     val horizontalMargin: Dp
-        get() = if (widthClass == OrchWindowWidthClass.Compact) 16.dp else 24.dp
+        get() = if (isMediumOrWider) 24.dp else 16.dp
 }
 
 val LocalOrchAdaptiveInfo = staticCompositionLocalOf { OrchAdaptiveInfo() }
 
 @Composable
 fun rememberOrchAdaptiveInfo(): OrchAdaptiveInfo {
-    val containerSize = LocalWindowInfo.current.containerSize
-    val density = LocalDensity.current
-    return remember(containerSize, density) {
-        val widthDp = with(density) { containerSize.width.toDp() }
-        val heightDp = with(density) { containerSize.height.toDp() }
-        val widthClass = when {
-            widthDp < 600.dp -> OrchWindowWidthClass.Compact
-            widthDp < 840.dp -> OrchWindowWidthClass.Medium
-            else -> OrchWindowWidthClass.Expanded
-        }
-        val heightClass = when {
-            heightDp < 480.dp -> OrchWindowHeightClass.Compact
-            heightDp < 900.dp -> OrchWindowHeightClass.Medium
-            else -> OrchWindowHeightClass.Expanded
-        }
+    val sizeClass = currentWindowAdaptiveInfo().windowSizeClass
+    val isMediumOrWider = sizeClass.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_MEDIUM_LOWER_BOUND)
+    val isExpandedWidth = sizeClass.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_EXPANDED_LOWER_BOUND)
+    val isMediumOrTallerHeight = sizeClass.isHeightAtLeastBreakpoint(WindowSizeClass.HEIGHT_DP_MEDIUM_LOWER_BOUND)
+    return remember(isMediumOrWider, isExpandedWidth, isMediumOrTallerHeight) {
         OrchAdaptiveInfo(
-            widthClass = widthClass,
-            heightClass = heightClass
+            isMediumOrWider = isMediumOrWider,
+            isExpandedLayout = isExpandedWidth && isMediumOrTallerHeight
         )
     }
 }

@@ -4,34 +4,28 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version (e.g. 1.0.0)"
+        description: "Release version (e.g. 2.0.0)"
         required: true
         type: string
 
 permissions:
   contents: write
-  actions: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
 env:
-  CARGO_INCREMENTAL: "0"
-  CARGO_PROFILE_DEV_DEBUG: "0"
-  CARGO_PROFILE_DIST_DEBUG: "0"
-  GCP_FUNCTIONS_URL: ${{ secrets.GCP_FUNCTIONS_URL }}
-  SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+  VITE_CLOUD_API_URL: https://orchapi.duckdns.org
+  VITE_WEB_APP_URL: https://orch.live
   SENTRY_DSN_UI: ${{ secrets.SENTRY_DSN_UI }}
-  TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-  TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
   GH_REPO: ${{ github.repository }}
 
 jobs:
   create-release:
     name: Create Draft GitHub Release
-    runs-on: ubuntu-slim
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - name: Create draft release
@@ -46,218 +40,123 @@ jobs:
             --title "Orch Desktop v${version}" \
             --notes ""
 
-  build-ui:
-    name: Build Desktop Frontend & Bindings
-    runs-on: ubuntu-26.04-arm
-    timeout-minutes: 60
-    env:
-      DEBIAN_FRONTEND: "noninteractive"
-      NODE_OPTIONS: "--max-old-space-size=8192"
+  build-mac-arm64:
+    name: Build & Upload macOS (arm64)
+    runs-on: xcode-27
+    timeout-minutes: 45
+    needs: [create-release]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 1
           persist-credentials: false
 
-      - name: Install Linux dependencies for Rust codegen
-        run: |
-          set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends \
-            -o Dpkg::Use-Pty=0 \
-            -o Dpkg::Options::="--force-confdef" \
-            -o Dpkg::Options::="--force-confold" \
-            build-essential pkg-config libssl-dev libasound2-dev \
-            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+      - uses: pnpm/action-setup@v4
 
-      - uses: ./.github/actions/setup-rust
-
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
         with:
-          prefix-key: rust-frontend-codegen
-          shared-key: frontend-codegen
-          cache-all-crates: false
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
-      - uses: pnpm/action-setup@v6
-
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 22
+          node-version: "24"
           cache: "pnpm"
 
-      - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile --prefer-offline --filter orch-ui... --filter @orch/api-client...
+      - name: Install desktop & UI dependencies
+        run: pnpm install --frozen-lockfile --filter orch-desktop... --filter orch-ui...
 
-      - name: Build frontend and bindings
+      - name: Build & Package macOS arm64 DMG
+        working-directory: apps/desktop
         run: |
           set -euo pipefail
-          mkdir -p apps/ui/dist
-          cargo run --manifest-path Cargo.toml -p orch-cloud-harness --bin export_openapi
-          cargo run --manifest-path Cargo.toml -p orch --features bindings --bin export_bindings
-          pnpm --filter @orch/api-client gen
-          pnpm --filter orch-ui build
+          npm version --no-git-tag-version "${{ inputs.version }}"
+          pnpm run package:mac-arm64
 
-      - uses: actions/upload-artifact@v7
-        with:
-          name: desktop-ui-dist
-          path: apps/ui/dist
-          retention-days: 1
+      - name: Upload macOS arm64 DMG
+        working-directory: apps/desktop/dist-release
+        run: gh release upload "code-v${{ inputs.version }}" Orch-macOS-arm64.dmg --clobber
 
-  build-mac:
-    name: Build & Upload macOS (Universal)
-    runs-on: xcode-27
-    timeout-minutes: 60
-    needs: [create-release, build-ui]
-    defaults:
-      run:
-        working-directory: apps/desktop
+  build-mac-x64:
+    name: Build & Upload macOS (x64)
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    needs: [create-release]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 1
           persist-credentials: false
 
-      - uses: ./.github/actions/setup-rust
-        with:
-          targets: x86_64-apple-darwin
+      - uses: pnpm/action-setup@v4
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
         with:
-          prefix-key: rust-desktop-mac
-          shared-key: desktop-mac
-          cache-all-crates: false
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          node-version: "24"
+          cache: "pnpm"
 
-      - name: Install tauri-cli
-        uses: taiki-e/install-action@v2
-        with:
-          tool: tauri-cli@2.13.0
+      - name: Install desktop & UI dependencies
+        run: pnpm install --frozen-lockfile --filter orch-desktop... --filter orch-ui...
 
-      - uses: actions/download-artifact@v8
-        with:
-          name: desktop-ui-dist
-          path: apps/ui/dist
-
-      - name: Stamp version
-        uses: ./.github/actions/stamp-desktop-version
-        with:
-          version: ${{ inputs.version }}
-
-      - name: Build macOS (Universal)
+      - name: Build & Package macOS x64 DMG
+        working-directory: apps/desktop
         run: |
           set -euo pipefail
-          printf '{"build":{"beforeBuildCommand":""},"bundle":{"createUpdaterArtifacts":false}}\n' > src-tauri/tauri.ci.conf.json
-          trap 'rm -f src-tauri/tauri.ci.conf.json' EXIT
-          cargo tauri build --target universal-apple-darwin --bundles dmg --config src-tauri/tauri.ci.conf.json -- --profile dist
+          npm version --no-git-tag-version "${{ inputs.version }}"
+          pnpm run package:mac-x64
 
-      - name: Prepare macOS Asset
-        run: |
-          set -euo pipefail
-          cp ../../target/universal-apple-darwin/dist/bundle/dmg/*.dmg Orch-macOS.dmg
-          rm -rf ../../target/universal-apple-darwin
-
-      - name: Upload macOS Asset to Draft Release
-        run: gh release upload "code-v${{ inputs.version }}" Orch-macOS.dmg --clobber
+      - name: Upload macOS x64 DMG
+        working-directory: apps/desktop/dist-release
+        run: gh release upload "code-v${{ inputs.version }}" Orch-macOS-x64.dmg --clobber
 
   build-windows:
-    name: Build & Upload Windows
+    name: Build & Upload Windows (x64)
     runs-on: windows-2025-vs2026
-    timeout-minutes: 60
-    needs: [create-release, build-ui]
-    env:
-      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C linker=rust-lld"
-    defaults:
-      run:
-        working-directory: apps/desktop
+    timeout-minutes: 45
+    needs: [create-release]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 1
           persist-credentials: false
 
-      - uses: ./.github/actions/setup-rust
+      - uses: pnpm/action-setup@v4
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
         with:
-          prefix-key: rust-desktop-win
-          shared-key: desktop-win
-          cache-all-crates: false
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          node-version: "24"
+          cache: "pnpm"
 
-      - name: Install tauri-cli
-        uses: taiki-e/install-action@v2
-        with:
-          tool: tauri-cli@2.13.0
+      - name: Install desktop & UI dependencies
+        run: pnpm install --frozen-lockfile --filter orch-desktop... --filter orch-ui...
 
-      - uses: actions/download-artifact@v8
-        with:
-          name: desktop-ui-dist
-          path: apps/ui/dist
-
-      - name: Stamp version
-        uses: ./.github/actions/stamp-desktop-version
-        with:
-          version: ${{ inputs.version }}
-
-      - name: Build Windows Setup Executable
+      - name: Build & Package Windows x64 NSIS
+        working-directory: apps/desktop
         shell: powershell
         run: |
-          Set-Content -Path src-tauri/tauri.ci.conf.json -Value '{"build":{"beforeBuildCommand":""}}'
-          try {
-            cargo tauri build --bundles nsis --config src-tauri/tauri.ci.conf.json -- --profile dist
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          } finally {
-            Remove-Item -Force -ErrorAction SilentlyContinue src-tauri/tauri.ci.conf.json
-          }
+          npm version --no-git-tag-version "${{ inputs.version }}"
+          pnpm run package:win
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Prepare Windows Asset & Updater Manifest
+      - name: Upload Windows assets
+        working-directory: apps/desktop/dist-release
         shell: powershell
         run: |
-          $setup = (Get-Item ../../target/dist/bundle/nsis/*-setup.exe).FullName
-          Copy-Item $setup -Destination Orch-Windows-Setup.exe
-
-          $sigPath = (Get-Item ../../target/dist/bundle/nsis/*-setup.exe.sig).FullName
-          $signature = (Get-Content $sigPath -Raw).Trim()
-
-          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue ../../target/dist/bundle
-
-          $version = "${{ inputs.version }}"
-          $tag = "code-v$version"
-          $manifest = [ordered]@{
-            version   = $version
-            tag       = $tag
-            notes     = "Automated release $tag. See the GitHub release page for details."
-            pub_date  = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-            macos     = [ordered]@{
-              universal = "https://github.com/${{ github.repository }}/releases/download/$tag/Orch-macOS.dmg"
-              page      = "https://orch.live/orch-code"
-            }
-            platforms = [ordered]@{
-              "windows-x86_64" = [ordered]@{
-                signature = $signature
-                url       = "https://github.com/${{ github.repository }}/releases/download/$tag/Orch-Windows-Setup.exe"
-              }
-            }
+          $tag = "code-v${{ inputs.version }}"
+          $assets = @("Orch-Windows-Setup.exe", "latest.yml")
+          if (Test-Path "Orch-Windows-Setup.exe.blockmap") {
+            $assets += "Orch-Windows-Setup.exe.blockmap"
           }
-          $json = $manifest | ConvertTo-Json -Depth 6
-          [System.IO.File]::WriteAllText("$PWD\code-latest.json", $json)
-
-      - name: Upload Windows Asset & Updater Manifest to Draft Release
-        run: gh release upload "code-v${{ inputs.version }}" Orch-Windows-Setup.exe code-latest.json --clobber
+          gh release upload $tag $assets --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   publish-release:
-    name: Verify Assets & Promote Release
-    runs-on: ubuntu-slim
+    name: Promote Release
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
-    needs: [build-mac, build-windows]
+    needs: [build-mac-arm64, build-mac-x64, build-windows]
     steps:
-      - name: Verify all release assets and promote atomically
+      - name: Verify release assets and promote
         run: |
           set -euo pipefail
           tag="code-v${{ inputs.version }}"
           assets="$(gh release view "$tag" --json assets --jq '.assets[].name')"
-          for required in Orch-macOS.dmg Orch-Windows-Setup.exe code-latest.json; do
+          for required in Orch-macOS-arm64.dmg Orch-macOS-x64.dmg Orch-Windows-Setup.exe latest.yml; do
             case $'\n'"$assets"$'\n' in
               *$'\n'"$required"$'\n'*) ;;
               *)
@@ -267,14 +166,3 @@ jobs:
             esac
           done
           gh release edit "$tag" --draft=false --latest
-
-  prune-cache:
-    needs: [publish-release]
-    if: success() && github.ref == 'refs/heads/main'
-    uses: ./.github/workflows/prune-caches.yml
-    with:
-      prefixes: |
-        rust-frontend-codegen-
-        rust-desktop-mac-
-        rust-desktop-win-
-        node-cache-Linux-pnpm-

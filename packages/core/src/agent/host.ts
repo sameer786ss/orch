@@ -1,0 +1,928 @@
+import type { AgentSession, ModelRuntime, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import {
+  CURRENT_SESSION_VERSION,
+  DefaultResourceLoader,
+  SessionManager,
+  SettingsManager,
+  createAgentSession,
+} from "@earendil-works/pi-coding-agent";
+import type { ImageContent, Model } from "@earendil-works/pi-ai";
+import {
+  DEFAULT_MODEL_ID,
+  LiveTurnMapper,
+  MODEL_CATALOG,
+  RASTER_EXTENSIONS,
+  reduceSessionEntriesToView,
+  type AgentSessionEvent,
+  type AssistantMessage,
+  type AttachmentRefDto,
+  type AttachmentViewDto,
+  type ChatSendRequestDto,
+  type ChatSteerRequestDto,
+  type FileDiffDocumentDto,
+  type FileEntry,
+  type SessionEntry,
+  type SessionHeader,
+  type SessionHistoryResponseDto,
+  type SessionPageResponseDto,
+  type SessionSummaryDto,
+  type ThinkingLevel,
+  type UiStreamEventDto,
+  type Usage,
+} from "@orch/protocol";
+import os from "node:os";
+import path from "node:path";
+import { toSessionSummary, type OrchRepository, type StoredSessionRecord } from "../db/repo.ts";
+import { OrchError } from "../errors.ts";
+import type { OrchUploadStore } from "../workspace/uploads.ts";
+import type { UserEventHub } from "./events.ts";
+import { createOrchModelRuntime, resolveModelSelection } from "./models.ts";
+import { createOrchCustomTools, type CustomToolsDependencies } from "./tools.ts";
+
+const IDLE_EVICT_MS = 10 * 60 * 1000;
+
+export interface WorkspaceRuntime {
+  cwd: string;
+  isRemote: boolean;
+  sandboxId?: string | null;
+  tools?: ToolDefinition[];
+  dispose?: () => Promise<void>;
+}
+
+export interface OrchHostDeps {
+  repo: OrchRepository;
+  events: UserEventHub;
+  uploads: OrchUploadStore;
+  agentDir?: string;
+  getNvidiaApiConfig: (userId: string) => Promise<{ baseUrl: string; apiKey: string }>;
+  resolveWorkspace: (
+    userId: string,
+    workspaceUri: string,
+    knownSandboxId?: string | null,
+  ) => Promise<WorkspaceRuntime>;
+  getCustomToolDeps: (userId: string) => CustomToolsDependencies;
+  checkBudgetBeforeRun?: (userId: string) => Promise<void>;
+  onTurnUsage?: (
+    userId: string,
+    sessionId: string,
+    usage: Usage,
+    modelId: string,
+  ) => Promise<void>;
+  generateSessionTitle?: (userId: string, promptText: string) => Promise<string | null>;
+}
+
+interface PendingUserPrompt {
+  promptText: string;
+  rawText: string;
+  attachments: AttachmentViewDto[];
+  imageMeta: Array<{ uploadKey: string; name: string; mime: string }>;
+}
+
+interface ActiveSessionEntry {
+  userId: string;
+  sessionId: string;
+  workspaceUri: string;
+  agentSession: AgentSession;
+  modelRuntime: ModelRuntime;
+  workspace: WorkspaceRuntime;
+  unsubscribe: () => void;
+  aborted: boolean;
+  settledPublished: boolean;
+  liveMapper: LiveTurnMapper;
+  sideEffectQueue: Promise<void>;
+  pendingUserPrompts: PendingUserPrompt[];
+  idleTimer?: ReturnType<typeof setTimeout>;
+  titlePromise?: Promise<void>;
+}
+
+function extractUserMessageText(msg: { content: unknown }): string {
+  if (typeof msg.content === "string") return msg.content;
+  if (!Array.isArray(msg.content)) return "";
+  return msg.content
+    .filter(
+      (b): b is { type: "text"; text: string } =>
+        Boolean(b && typeof b === "object" && (b as { type?: string }).type === "text"),
+    )
+    .map((b) => b.text)
+    .join("");
+}
+
+function isRasterAttachment(att: AttachmentRefDto, actualMime: string): boolean {
+  if (actualMime.toLowerCase().startsWith("image/")) return true;
+  const ext = path.extname(att.name).replace(/^\./, "").toLowerCase();
+  return (RASTER_EXTENSIONS as readonly string[]).includes(ext);
+}
+
+function extractAssistantTextPreview(msg: AssistantMessage): string | null {
+  const parts: string[] = [];
+  for (const block of msg.content) {
+    if (block.type === "text" && block.text) {
+      parts.push(block.text);
+    }
+  }
+  const combined = parts.join(" ").replace(/\s+/g, " ").trim();
+  if (!combined) return null;
+  return combined.length > 160 ? `${combined.slice(0, 157)}...` : combined;
+}
+
+export class OrchHost {
+  private readonly active = new Map<string, ActiveSessionEntry>();
+  private readonly opening = new Map<string, Promise<ActiveSessionEntry>>();
+
+  constructor(private readonly deps: OrchHostDeps) {}
+
+  private touchIdleTimer(entry: ActiveSessionEntry): void {
+    if (entry.idleTimer) {
+      clearTimeout(entry.idleTimer);
+    }
+    entry.idleTimer = setTimeout(() => {
+      if (!entry.agentSession.isIdle) {
+        this.touchIdleTimer(entry);
+        return;
+      }
+      void this.disposeSession(entry.sessionId);
+    }, IDLE_EVICT_MS);
+    entry.idleTimer.unref();
+  }
+
+  isRunning(sessionId: string): boolean {
+    const entry = this.active.get(sessionId);
+    return Boolean(entry && !entry.agentSession.isIdle);
+  }
+
+  isWorkspaceRunning(userId: string, workspaceUri: string): boolean {
+    for (const entry of this.active.values()) {
+      if (
+        entry.userId === userId &&
+        entry.workspaceUri === workspaceUri &&
+        !entry.agentSession.isIdle
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  async listSessions(
+    userId: string,
+    opts?: { workspaceUri?: string; limit?: number; cursor?: string },
+  ): Promise<SessionPageResponseDto> {
+    const page = await this.deps.repo.listSessions(userId, opts);
+    return {
+      sessions: page.sessions.map((s) => ({
+        ...s,
+        isRunning: this.isRunning(s.id),
+      })),
+      nextCursor: page.nextCursor,
+    };
+  }
+
+  async getSessionHistory(
+    userId: string,
+    sessionId: string,
+    limit = 200,
+    beforeSeq?: number,
+  ): Promise<SessionHistoryResponseDto> {
+    const record = await this.deps.repo.getSession(userId, sessionId);
+    if (!record) {
+      throw OrchError.notFound(`Session not found: ${sessionId}`);
+    }
+    const slice = await this.deps.repo.getSessionHistorySlice(
+      sessionId,
+      limit,
+      beforeSeq,
+    );
+    const view = reduceSessionEntriesToView(slice.entries);
+    return {
+      sessionId,
+      cwd: record.workspaceUri,
+      messages: view.messages,
+      latestUsage: view.latestUsage,
+      diffs: view.diffs,
+      hasMore: slice.hasMore,
+      nextBefore: slice.nextBefore,
+      isRunning: this.isRunning(sessionId),
+    };
+  }
+
+  async getSessionDiff(
+    userId: string,
+    sessionId: string,
+    toolCallId: string,
+  ): Promise<FileDiffDocumentDto> {
+    const record = await this.deps.repo.getSession(userId, sessionId);
+    if (!record) {
+      throw OrchError.notFound(`Session not found: ${sessionId}`);
+    }
+    await this.active.get(sessionId)?.sideEffectQueue;
+    const diff = await this.deps.repo.getSessionDiff(sessionId, toolCallId);
+    if (!diff) {
+      throw OrchError.notFound(`Diff not found: ${toolCallId}`);
+    }
+    return diff;
+  }
+
+  async deleteSession(userId: string, sessionId: string): Promise<boolean> {
+    const existing = await this.deps.repo.getSession(userId, sessionId);
+    await this.disposeSession(sessionId);
+    const deleted = await this.deps.repo.deleteSession(userId, sessionId);
+    if (deleted) {
+      if (existing) {
+        await this.deps.uploads
+          .deleteSession?.(userId, existing.workspaceUri, sessionId)
+          .catch(() => undefined);
+      }
+      this.deps.events.publishUser(userId, {
+        type: "session_deleted",
+        sessionId,
+      });
+    }
+    return deleted;
+  }
+
+  async updateSessionModel(
+    userId: string,
+    sessionId: string,
+    patch: { model?: string; thinkingLevel?: ThinkingLevel },
+  ): Promise<SessionSummaryDto> {
+    const existing = await this.deps.repo.getSession(userId, sessionId);
+    if (!existing) {
+      throw OrchError.notFound(`Session not found: ${sessionId}`);
+    }
+    const nextModelId =
+      patch.model && MODEL_CATALOG.some((m) => m.id === patch.model)
+        ? patch.model
+        : existing.model;
+    const nextThinking = patch.thinkingLevel ?? (existing.thinkingLevel as ThinkingLevel);
+
+    const activeEntry = this.active.get(sessionId);
+    if (activeEntry) {
+      const apiCfg = await this.deps.getNvidiaApiConfig(userId);
+      await activeEntry.modelRuntime.setRuntimeApiKey("nvidia", apiCfg.apiKey);
+      const targetModel = resolveModelSelection(activeEntry.modelRuntime, nextModelId);
+      await activeEntry.agentSession.setModel(targetModel as Model<any>);
+      activeEntry.agentSession.setThinkingLevel(nextThinking);
+    }
+
+    const updated = await this.deps.repo.updateSessionMeta(userId, sessionId, {
+      model: nextModelId,
+      thinkingLevel: nextThinking,
+      updatedAt: new Date().toISOString(),
+    });
+    const summary = toSessionSummary(updated ?? existing, this.isRunning(sessionId));
+    this.deps.events.publishUser(userId, {
+      type: "session_updated",
+      session: summary,
+    });
+    return summary;
+  }
+
+  async sendChat(userId: string, req: ChatSendRequestDto): Promise<{ sessionId: string; accepted: boolean }> {
+    if (this.deps.checkBudgetBeforeRun) {
+      await this.deps.checkBudgetBeforeRun(userId);
+    }
+
+    const entry = await this.ensureActiveSession(userId, {
+      sessionId: req.sessionId,
+      workspaceUri: req.workspaceUri,
+      modelId: req.model,
+      thinkingLevel: req.thinkingLevel,
+    });
+
+    // Refresh API key on runtime before every run (crucial for expiring Firebase JWTs)
+    const apiCfg = await this.deps.getNvidiaApiConfig(userId);
+    await entry.modelRuntime.setRuntimeApiKey("nvidia", apiCfg.apiKey);
+
+    if (req.model) {
+      const modelObj = entry.agentSession.model;
+      if (!modelObj || modelObj.id !== req.model) {
+        const nextModel = resolveModelSelection(entry.modelRuntime, req.model);
+        await entry.agentSession.setModel(nextModel as Model<any>);
+        await this.deps.repo.updateSessionMeta(userId, req.sessionId, {
+          model: nextModel.id,
+          updatedAt: new Date().toISOString(),
+        });
+      }
+    }
+    if (req.thinkingLevel && req.thinkingLevel !== entry.agentSession.thinkingLevel) {
+      entry.agentSession.setThinkingLevel(req.thinkingLevel);
+      await this.deps.repo.updateSessionMeta(userId, req.sessionId, {
+        thinkingLevel: req.thinkingLevel,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+
+    const prepared = await this.preparePromptInputs(
+      userId,
+      entry.workspaceUri,
+      req.text,
+      req.attachments ?? [],
+    );
+
+    // Trigger title generation if this is a brand new session
+    void this.maybeGenerateTitle(userId, entry, req.text);
+
+    entry.aborted = false;
+    entry.settledPublished = false;
+    entry.pendingUserPrompts.push({
+      promptText: prepared.promptText,
+      rawText: req.text,
+      attachments: prepared.attachments,
+      imageMeta: prepared.imageMeta,
+    });
+    this.touchIdleTimer(entry);
+
+    // Run asynchronously so HTTP /send and /stream return immediately while events flow via SSE
+    void entry.agentSession
+      .prompt(prepared.promptText, {
+        images: prepared.images.length > 0 ? prepared.images : undefined,
+        streamingBehavior: entry.agentSession.isStreaming ? "steer" : undefined,
+        expandPromptTemplates: false,
+      })
+      .catch((err) => {
+        const message = err instanceof Error ? err.message : String(err);
+        this.deps.events.publishSession(req.sessionId, {
+          type: "auto_retry_end",
+          success: false,
+          attempt: 1,
+          finalError: message,
+        });
+      })
+      .finally(() => {
+        if (!entry.settledPublished) {
+          entry.settledPublished = true;
+          this.deps.events.publishSession(req.sessionId, {
+            type: "agent_settled",
+            aborted: entry.aborted,
+          } as unknown as AgentSessionEvent);
+        }
+      });
+
+    return { sessionId: req.sessionId, accepted: true };
+  }
+
+  async steerChat(userId: string, req: ChatSteerRequestDto): Promise<{ sessionId: string; accepted: boolean }> {
+    const entry = this.active.get(req.sessionId);
+    if (!entry || entry.userId !== userId) {
+      throw OrchError.notFound(`No active session to steer: ${req.sessionId}`);
+    }
+    const prepared = await this.preparePromptInputs(
+      userId,
+      entry.workspaceUri,
+      req.text,
+      req.attachments ?? [],
+    );
+    entry.pendingUserPrompts.push({
+      promptText: prepared.promptText,
+      rawText: req.text,
+      attachments: prepared.attachments,
+      imageMeta: prepared.imageMeta,
+    });
+    this.touchIdleTimer(entry);
+    await entry.agentSession.steer(
+      prepared.promptText,
+      prepared.images.length > 0 ? prepared.images : undefined,
+    );
+    return { sessionId: req.sessionId, accepted: true };
+  }
+
+  async abortChat(userId: string, sessionId: string): Promise<{ sessionId: string; accepted: boolean }> {
+    const entry = this.active.get(sessionId);
+    if (!entry || entry.userId !== userId) {
+      return { sessionId, accepted: false };
+    }
+    entry.aborted = true;
+    await entry.agentSession.abort();
+    return { sessionId, accepted: true };
+  }
+
+  async compactChat(userId: string, sessionId: string): Promise<{ sessionId: string; accepted: boolean }> {
+    const record = await this.deps.repo.getSession(userId, sessionId);
+    if (!record) {
+      throw OrchError.notFound(`Session not found: ${sessionId}`);
+    }
+    const entry = await this.ensureActiveSession(userId, {
+      sessionId,
+      workspaceUri: record.workspaceUri,
+      modelId: record.model,
+      thinkingLevel: record.thinkingLevel as ThinkingLevel,
+    });
+    this.touchIdleTimer(entry);
+    await entry.agentSession.compact();
+    return { sessionId, accepted: true };
+  }
+
+  subscribeSessionEvents(
+    sessionId: string,
+    listener: (ev: AgentSessionEvent) => void,
+  ): () => void {
+    return this.deps.events.subscribeSession(sessionId, listener);
+  }
+
+  subscribeSessionViewEvents(
+    sessionId: string,
+    listener: (ev: UiStreamEventDto) => void,
+  ): () => void {
+    const mapper = new LiveTurnMapper();
+    return this.deps.events.subscribeSession(sessionId, (ev) => {
+      for (const viewEv of mapper.mapEvent(ev)) {
+        listener(viewEv);
+      }
+    });
+  }
+
+  async disposeSession(sessionId: string): Promise<void> {
+    const entry = this.active.get(sessionId);
+    if (!entry) return;
+    this.active.delete(sessionId);
+    if (entry.idleTimer) {
+      clearTimeout(entry.idleTimer);
+      entry.idleTimer = undefined;
+    }
+    entry.pendingUserPrompts.length = 0;
+    try {
+      entry.unsubscribe();
+    } catch {
+      // ignore
+    }
+    try {
+      if (!entry.agentSession.isIdle) {
+        await entry.agentSession.abort().catch(() => undefined);
+      }
+      entry.agentSession.dispose();
+    } catch {
+      // ignore
+    }
+    await entry.workspace.dispose?.().catch(() => undefined);
+  }
+
+  async disposeAll(): Promise<void> {
+    const ids = Array.from(this.active.keys());
+    await Promise.all(ids.map((id) => this.disposeSession(id)));
+  }
+
+  private async ensureActiveSession(
+    userId: string,
+    opts: {
+      sessionId: string;
+      workspaceUri: string;
+      modelId?: string;
+      thinkingLevel?: ThinkingLevel;
+    },
+  ): Promise<ActiveSessionEntry> {
+    const existingActive = this.active.get(opts.sessionId);
+    if (existingActive) {
+      if (existingActive.userId !== userId) {
+        throw OrchError.forbidden("Session belongs to another user");
+      }
+      this.touchIdleTimer(existingActive);
+      return existingActive;
+    }
+
+    const inflight = this.opening.get(opts.sessionId);
+    if (inflight) return inflight;
+
+    const promise = (async () => {
+      try {
+        const now = new Date().toISOString();
+        let record = await this.deps.repo.getSession(userId, opts.sessionId);
+        const initialModel = opts.modelId || record?.model || DEFAULT_MODEL_ID;
+        const initialThinking = (opts.thinkingLevel ||
+          record?.thinkingLevel ||
+          "medium") as ThinkingLevel;
+
+        const knownSandboxId = await this.deps.repo.getWorkspaceSandboxId(
+          userId,
+          opts.workspaceUri,
+        );
+        const workspace = await this.deps.resolveWorkspace(
+          userId,
+          opts.workspaceUri,
+          knownSandboxId,
+        );
+        if (workspace.sandboxId && knownSandboxId !== workspace.sandboxId) {
+          await this.deps.repo.setWorkspaceSandboxId(
+            userId,
+            opts.workspaceUri,
+            workspace.sandboxId,
+          );
+        }
+        if (!record) {
+          const newRecord: StoredSessionRecord = {
+            id: opts.sessionId,
+            userId,
+            workspaceUri: opts.workspaceUri,
+            title: "New chat",
+            model: initialModel,
+            thinkingLevel: initialThinking,
+            totalInputTokens: 0,
+            totalOutputTokens: 0,
+            totalCostUsd: 0,
+            lastMessagePreview: null,
+            createdAt: now,
+            updatedAt: now,
+          };
+          await this.deps.repo.upsertSession(newRecord);
+          record = newRecord;
+        }
+
+        const storedEntries = await this.rehydrateLoadedEntries(
+          userId,
+          opts.workspaceUri,
+          await this.deps.repo.loadSessionEntries(opts.sessionId),
+        );
+        const fileEntries: FileEntry[] | undefined =
+          storedEntries.length > 0
+            ? [
+                {
+                  type: "session",
+                  version: CURRENT_SESSION_VERSION,
+                  id: opts.sessionId,
+                  timestamp: record.createdAt,
+                  cwd: workspace.cwd,
+                } satisfies SessionHeader,
+                ...(storedEntries as FileEntry[]),
+              ]
+            : undefined;
+
+        const sessionManager = SessionManager.inMemory(
+          workspace.cwd,
+          { id: opts.sessionId },
+          fileEntries,
+        );
+
+        const settingsManager = SettingsManager.inMemory();
+        const agentDir =
+          this.deps.agentDir ?? path.join(os.homedir(), ".orch", "pi-agent");
+        const resourceLoader = new DefaultResourceLoader({
+          cwd: workspace.cwd,
+          agentDir,
+          settingsManager,
+          noExtensions: true,
+          noThemes: true,
+          noSkills: true,
+          noPromptTemplates: true,
+          appendSystemPrompt: [
+            "You are Orch, a senior software engineer.",
+            `Workspace directory: ${workspace.cwd}`,
+            "Make accurate, minimal edits using tools. Always verify changes.",
+          ],
+        });
+        await resourceLoader.reload();
+
+        const apiCfg = await this.deps.getNvidiaApiConfig(userId);
+        const modelRuntime = await createOrchModelRuntime(apiCfg);
+        const model = resolveModelSelection(modelRuntime, initialModel);
+
+        const appTools = createOrchCustomTools(this.deps.getCustomToolDeps(userId));
+        const combinedCustomTools: ToolDefinition[] = workspace.isRemote
+          ? [...(workspace.tools ?? []), ...appTools]
+          : appTools;
+
+        const { session } = await createAgentSession({
+          cwd: workspace.cwd,
+          agentDir,
+          modelRuntime,
+          model: model as Model<any>,
+          thinkingLevel: initialThinking,
+          ...(workspace.isRemote
+            ? { noTools: "builtin" as const }
+            : { tools: ["read", "bash", "edit", "write", "grep", "find", "ls"] }),
+          customTools: combinedCustomTools,
+          resourceLoader,
+          sessionManager,
+          settingsManager,
+        });
+
+        const entry: ActiveSessionEntry = {
+          userId,
+          sessionId: opts.sessionId,
+          workspaceUri: opts.workspaceUri,
+          agentSession: session,
+          modelRuntime,
+          workspace,
+          unsubscribe: () => {},
+          aborted: false,
+          settledPublished: false,
+          liveMapper: new LiveTurnMapper(),
+          sideEffectQueue: Promise.resolve(),
+          pendingUserPrompts: [],
+        };
+
+        entry.unsubscribe = session.subscribe((ev) => {
+          this.touchIdleTimer(entry);
+          for (const mapped of entry.liveMapper.mapEvent(ev)) {
+            if (mapped.type === "diff_ready") {
+              entry.sideEffectQueue = entry.sideEffectQueue.then(() =>
+                this.deps.repo
+                  .upsertSessionDiff(opts.sessionId, mapped.toolCallId, mapped.diff)
+                  .catch(() => undefined),
+              );
+            }
+          }
+          this.deps.events.publishSession(opts.sessionId, ev);
+          if (
+            ev.type === "agent_end" &&
+            !(ev as { willRetry?: boolean }).willRetry &&
+            !entry.settledPublished
+          ) {
+            entry.settledPublished = true;
+            this.deps.events.publishSession(opts.sessionId, {
+              type: "agent_settled",
+              aborted: entry.aborted,
+            } as unknown as AgentSessionEvent);
+          }
+          entry.sideEffectQueue = entry.sideEffectQueue.then(() =>
+            this.handleSessionEventSideEffects(userId, opts.sessionId, ev),
+          );
+        });
+
+        this.touchIdleTimer(entry);
+        this.active.set(opts.sessionId, entry);
+        return entry;
+      } finally {
+        this.opening.delete(opts.sessionId);
+      }
+    })();
+
+    this.opening.set(opts.sessionId, promise);
+    return promise;
+  }
+
+  private async handleSessionEventSideEffects(
+    userId: string,
+    sessionId: string,
+    ev: AgentSessionEvent,
+  ): Promise<void> {
+    try {
+      if (ev.type === "entry_appended") {
+        let entryToPersist = ev.entry as unknown as SessionEntry;
+        if (ev.entry.type === "message" && ev.entry.message.role === "user") {
+          const activeEntry = this.active.get(sessionId);
+          const msg = ev.entry.message as unknown as {
+            role: "user";
+            content: string | Array<{ type?: string; text?: string; mimeType?: string; data?: string }>;
+            timestamp?: number;
+          };
+          const msgText = extractUserMessageText(msg);
+          let pending: PendingUserPrompt | undefined;
+          if (activeEntry && activeEntry.pendingUserPrompts.length > 0) {
+            const idx = activeEntry.pendingUserPrompts.findIndex(
+              (p) => p.promptText === msgText,
+            );
+            if (idx >= 0) {
+              pending = activeEntry.pendingUserPrompts.splice(idx, 1)[0];
+            }
+          }
+          let imgIdx = 0;
+          const nextContent = Array.isArray(msg.content)
+            ? msg.content.map((block) => {
+                if (block && typeof block === "object" && block.type === "image") {
+                  const meta = pending?.imageMeta[imgIdx++];
+                  return {
+                    type: "image",
+                    mimeType: meta?.mime ?? block.mimeType ?? "image/png",
+                    ...(meta?.uploadKey ? { uploadKey: meta.uploadKey } : {}),
+                    ...(meta?.name ? { name: meta.name } : {}),
+                  };
+                }
+                return block;
+              })
+            : msg.content;
+          entryToPersist = {
+            ...(ev.entry as unknown as Record<string, unknown>),
+            message: {
+              ...msg,
+              content: nextContent,
+              ...(pending
+                ? {
+                    orchText: pending.rawText,
+                    orchAttachments: pending.attachments,
+                  }
+                : {}),
+            },
+          } as SessionEntry;
+        }
+        await this.deps.repo.appendSessionEntry(sessionId, entryToPersist);
+        if (ev.entry.type === "message" && ev.entry.message.role === "assistant") {
+          const msg = ev.entry.message as AssistantMessage;
+          const preview = extractAssistantTextPreview(msg);
+          const updated = await this.deps.repo.incrementSessionUsage(userId, sessionId, {
+            inputTokens: msg.usage?.input ?? 0,
+            outputTokens: msg.usage?.output ?? 0,
+            costUsd: msg.usage?.cost?.total ?? 0,
+            lastMessagePreview: preview,
+          });
+          if (updated) {
+            this.deps.events.publishUser(userId, {
+              type: "session_updated",
+              session: toSessionSummary(updated, this.isRunning(sessionId)),
+            });
+          }
+          if (msg.usage && this.deps.onTurnUsage) {
+            await this.deps.onTurnUsage(userId, sessionId, msg.usage, msg.model);
+          }
+        } else if (ev.entry.type === "session_info" && ev.entry.name) {
+          const updated = await this.deps.repo.updateSessionMeta(userId, sessionId, {
+            title: ev.entry.name,
+            updatedAt: new Date().toISOString(),
+          });
+          if (updated) {
+            this.deps.events.publishUser(userId, {
+              type: "session_updated",
+              session: toSessionSummary(updated, this.isRunning(sessionId)),
+            });
+          }
+        }
+      } else if (ev.type === "agent_start" || ev.type === "agent_settled") {
+        if (ev.type === "agent_settled") {
+          const activeEntry = this.active.get(sessionId);
+          if (activeEntry?.agentSession.isIdle) {
+            activeEntry.pendingUserPrompts.length = 0;
+          }
+        }
+        const current = await this.deps.repo.getSession(userId, sessionId);
+        if (current) {
+          this.deps.events.publishUser(userId, {
+            type: "session_updated",
+            session: toSessionSummary(current, ev.type === "agent_start"),
+          });
+        }
+      } else if (ev.type === "session_info_changed" && ev.name) {
+        const updated = await this.deps.repo.updateSessionMeta(userId, sessionId, {
+          title: ev.name,
+          updatedAt: new Date().toISOString(),
+        });
+        if (updated) {
+          this.deps.events.publishUser(userId, {
+            type: "session_updated",
+            session: toSessionSummary(updated, this.isRunning(sessionId)),
+          });
+        }
+      }
+    } catch {
+      // Side effect failures shouldn't kill live session event stream
+    }
+  }
+
+  private async maybeGenerateTitle(
+    userId: string,
+    entry: ActiveSessionEntry,
+    promptText: string,
+  ): Promise<void> {
+    if (!this.deps.generateSessionTitle || entry.titlePromise) return;
+    const record = await this.deps.repo.getSession(userId, entry.sessionId);
+    if (!record || record.title !== "New chat" || !promptText.trim()) return;
+
+    entry.titlePromise = (async () => {
+      try {
+        const title = await this.deps.generateSessionTitle!(userId, promptText);
+        if (title && title.trim()) {
+          const cleanTitle = title.trim().slice(0, 80);
+          entry.agentSession.setSessionName(cleanTitle);
+          const updated = await this.deps.repo.updateSessionMeta(
+            userId,
+            entry.sessionId,
+            { title: cleanTitle, updatedAt: new Date().toISOString() },
+          );
+          if (updated) {
+            this.deps.events.publishUser(userId, {
+              type: "session_updated",
+              session: toSessionSummary(updated, this.isRunning(entry.sessionId)),
+            });
+          }
+        }
+      } catch {
+        // Keep default title on failure
+      }
+    })();
+  }
+
+  private async rehydrateLoadedEntries(
+    userId: string,
+    workspaceUri: string,
+    entries: SessionEntry[],
+  ): Promise<SessionEntry[]> {
+    const out: SessionEntry[] = [];
+    for (const entry of entries) {
+      if (
+        entry.type !== "message" ||
+        (entry as { message?: { role?: string } }).message?.role !== "user"
+      ) {
+        out.push(entry);
+        continue;
+      }
+      const msg = (entry as { message: { content?: unknown } }).message;
+      if (!Array.isArray(msg.content)) {
+        out.push(entry);
+        continue;
+      }
+      const nextContent: unknown[] = [];
+      let changed = false;
+      for (const rawBlock of msg.content) {
+        const block = rawBlock as {
+          type?: string;
+          data?: string;
+          mimeType?: string;
+          uploadKey?: string;
+          name?: string;
+        };
+        if (block?.type === "image" && !block.data && block.uploadKey) {
+          changed = true;
+          try {
+            const loaded = await this.deps.uploads.read(
+              userId,
+              workspaceUri,
+              block.uploadKey,
+            );
+            nextContent.push({
+              type: "image",
+              data: loaded.bytes.toString("base64"),
+              mimeType: loaded.mime || block.mimeType || "image/png",
+            });
+          } catch {
+            nextContent.push({
+              type: "text",
+              text: `[Image unavailable: ${block.name ?? block.uploadKey}]`,
+            });
+          }
+        } else {
+          nextContent.push(rawBlock);
+        }
+      }
+      if (!changed) {
+        out.push(entry);
+      } else {
+        out.push({
+          ...entry,
+          message: {
+            ...msg,
+            content: nextContent,
+          },
+        } as SessionEntry);
+      }
+    }
+    return out;
+  }
+
+  private async preparePromptInputs(
+    userId: string,
+    workspaceUri: string,
+    rawText: string,
+    attachments: AttachmentRefDto[],
+  ): Promise<{
+    promptText: string;
+    images: ImageContent[];
+    imageMeta: Array<{ uploadKey: string; name: string; mime: string }>;
+    attachments: AttachmentViewDto[];
+  }> {
+    const images: ImageContent[] = [];
+    const imageMeta: Array<{ uploadKey: string; name: string; mime: string }> = [];
+    const notes: string[] = [];
+    const viewAttachments: AttachmentViewDto[] = [];
+
+    for (const att of attachments) {
+      const mime = att.mime || "application/octet-stream";
+      const raster = isRasterAttachment(att, mime);
+      viewAttachments.push({
+        name: att.name,
+        uploadKey: att.uploadKey,
+        mime,
+        isImage: raster,
+      });
+
+      if (raster) {
+        const loaded = await this.deps.uploads.read(
+          userId,
+          workspaceUri,
+          att.uploadKey,
+        );
+        images.push({
+          type: "image",
+          data: loaded.bytes.toString("base64"),
+          mimeType: loaded.mime || mime,
+        });
+        imageMeta.push({
+          uploadKey: att.uploadKey,
+          name: att.name,
+          mime: loaded.mime || mime,
+        });
+      } else {
+        const agentPath = await this.deps.uploads.resolveAgentPath(
+          userId,
+          workspaceUri,
+          att.uploadKey,
+        );
+        notes.push(
+          `[Attached file: ${att.name} (${mime}, ${att.sizeBytes} bytes) at ${agentPath}]`,
+        );
+      }
+    }
+
+    const promptText =
+      notes.length > 0
+        ? `${rawText.trim()}\n\n${notes.join("\n")}`.trim()
+        : rawText;
+    return { promptText, images, imageMeta, attachments: viewAttachments };
+  }
+}

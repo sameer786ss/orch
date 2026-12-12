@@ -4,8 +4,9 @@ import android.app.Application
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.orch.app.data.runCatchingSuspend
-import com.orch.app.data.toApiError
+import com.orch.app.protocol.AndroidReleaseDto
+import com.orch.app.protocol.runCatchingSuspend
+import com.orch.app.protocol.toApiError
 import io.sentry.Sentry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -54,7 +55,7 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun check() {
+    fun onForeground() {
         val current = state.value
         val now = SystemClock.elapsedRealtime()
         if (hidden.value && (current is UpdateState.Available || current is UpdateState.Ready)) {
@@ -62,17 +63,28 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
                 lastCheck = now
                 hidden.value = false
             }
-            return
         }
-        if (current != UpdateState.Idle || job?.isActive == true) return
-        if (lastCheck != 0L && now - lastCheck < MIN_CHECK_INTERVAL_MS) return
-        lastCheck = now
-        job = viewModelScope.launch {
-            val latest = runCatchingSuspend { updater.latest() }.getOrNull() ?: return@launch
-            if (latest.versionCode > updater.installedVersion) {
+    }
+
+    fun onBootstrapRelease(release: AndroidReleaseDto?) {
+        val dto = release ?: return
+        val info = updater.fromRelease(dto) ?: return
+        if (info.versionCode <= updater.installedVersion) return
+        val now = SystemClock.elapsedRealtime()
+        when (val current = state.value) {
+            UpdateState.Idle -> {
+                lastCheck = now
                 hidden.value = false
-                state.value = UpdateState.Available(latest, isMetered = updater.isMeteredNetwork())
+                state.value = UpdateState.Available(info, isMetered = updater.isMeteredNetwork())
             }
+            is UpdateState.Available -> {
+                if (info.versionCode > current.info.versionCode) {
+                    lastCheck = now
+                    hidden.value = false
+                    state.value = UpdateState.Available(info, isMetered = updater.isMeteredNetwork())
+                }
+            }
+            else -> Unit
         }
     }
 

@@ -7,11 +7,26 @@ import android.webkit.MimeTypeMap
 import com.orch.app.chat.ChatRow
 import com.orch.app.chat.EarlierRow
 import com.orch.app.chat.rowsOf
-import com.orch.app.data.ApiError
 import com.orch.app.data.ArtifactLoader
 import com.orch.app.data.CoreBridge
 import com.orch.app.data.OrchPreferences
-import com.orch.app.data.runCatchingSuspend
+import com.orch.app.protocol.AttachmentRefDto
+import com.orch.app.protocol.AttachmentViewDto
+import com.orch.app.protocol.ChatMessageViewDto
+import com.orch.app.protocol.ChatSendRequestDto
+import com.orch.app.protocol.ClientLimitsDto
+import com.orch.app.protocol.DictationEvent
+import com.orch.app.protocol.MessageItemView
+import com.orch.app.protocol.ModelOptionDto
+import com.orch.app.protocol.ProjectDto
+import com.orch.app.protocol.SessionHistoryResponseDto
+import com.orch.app.protocol.SessionSummaryDto
+import com.orch.app.protocol.TurnUsageDto
+import com.orch.app.protocol.OrchConstants
+import com.orch.app.protocol.UiStreamEvent
+import com.orch.app.protocol.UserEvent
+import com.orch.app.protocol.apiError
+import com.orch.app.protocol.runCatchingSuspend
 import io.sentry.Sentry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,32 +41,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
-import com.orch.app.protocol.ActiveTurnView
-import com.orch.app.protocol.AttachmentView
-import com.orch.app.protocol.BlobRef
-import com.orch.app.protocol.ChatMessageView
-import com.orch.app.protocol.ClientLimits
-import com.orch.app.protocol.CloudProjectDto
-import com.orch.app.protocol.DictationEvent
-import com.orch.app.protocol.MessageRole
-import com.orch.app.protocol.ModelInfo
-import com.orch.app.protocol.SessionPatch
-import com.orch.app.protocol.SessionSummary
-import com.orch.app.protocol.TurnUsage
-import com.orch.app.protocol.UserEvent
 import java.io.File
 import java.util.UUID
 
-const val CLOUD_SCRATCH_WORKSPACE = "cloud://scratch"
 const val DEFAULT_WORKSPACE_NAME = "General"
 
-private val ModelInfo.defaultThinkingEffort: String
-    get() = thinkingEfforts.firstOrNull { it.equals("low", ignoreCase = true) }
-        ?: thinkingEfforts.firstOrNull()
+private val ModelOptionDto.defaultThinkingEffort: String
+    get() = thinkingLevels.firstOrNull { it.equals("low", ignoreCase = true) }
+        ?: thinkingLevels.firstOrNull()
         ?: "low"
 
 data class ModelUi(
-    val models: List<ModelInfo> = emptyList(),
+    val models: List<ModelOptionDto> = emptyList(),
     val selectedModelId: String = "",
     val thinkingEffort: String = "low"
 )
@@ -73,20 +74,20 @@ data class SessionTokenUsage(
     companion object {
         val ZERO = SessionTokenUsage()
 
-        fun from(usage: TurnUsage): SessionTokenUsage = SessionTokenUsage(
-            contextTokens = usage.contextTokens.toLong(),
-            inputTokens = usage.inputTokens.toLong(),
-            outputTokens = usage.outputTokens.toLong(),
-            cachedTokens = usage.cachedTokens.toLong(),
-            reasoningTokens = usage.reasoningTokens.toLong()
+        fun from(usage: TurnUsageDto): SessionTokenUsage = SessionTokenUsage(
+            contextTokens = usage.contextTokens,
+            inputTokens = usage.inputTokens,
+            outputTokens = usage.outputTokens,
+            cachedTokens = usage.cachedTokens,
+            reasoningTokens = usage.reasoningTokens
         )
 
-        fun from(summary: SessionSummary): SessionTokenUsage = SessionTokenUsage(
-            contextTokens = summary.contextTokens,
-            inputTokens = summary.inputTokens,
-            outputTokens = summary.outputTokens,
-            cachedTokens = summary.cachedTokens,
-            reasoningTokens = summary.reasoningTokens
+        fun from(summary: SessionSummaryDto): SessionTokenUsage = SessionTokenUsage(
+            contextTokens = summary.totalInputTokens,
+            inputTokens = summary.totalInputTokens,
+            outputTokens = summary.totalOutputTokens,
+            cachedTokens = 0L,
+            reasoningTokens = 0L
         )
     }
 }
@@ -97,13 +98,13 @@ data class ChatUi(
     val streaming: Boolean = false,
     val loading: Boolean = false,
     val loadFailed: Boolean = false,
-    val project: CloudProjectDto? = null,
+    val project: ProjectDto? = null,
     val projectLocked: Boolean = false,
     val usage: SessionTokenUsage = SessionTokenUsage.ZERO
 ) {
     val contextTokens: Long get() = usage.contextTokens
     val canSend: Boolean get() = !loadFailed
-    val workspaceUri: String get() = project?.workspace ?: CLOUD_SCRATCH_WORKSPACE
+    val workspaceUri: String get() = project?.workspaceUri ?: OrchConstants.CLOUD_SCRATCH_WORKSPACE
     val workspaceName: String get() = project?.name ?: DEFAULT_WORKSPACE_NAME
 }
 
@@ -123,8 +124,8 @@ class ChatStreamViewModel(
     private val uploadDir: File,
     private val workspaceState: MutableStateFlow<WorkspaceUi>,
     private val sessionsVm: SessionsViewModel,
-    private val findProjectForWorkspace: (String?, List<CloudProjectDto>) -> CloudProjectDto?,
-    private val loadProjects: suspend () -> List<CloudProjectDto>?,
+    private val findProjectForWorkspace: (String?, List<ProjectDto>) -> ProjectDto?,
+    private val loadProjects: suspend () -> List<ProjectDto>?,
     private val onRefreshBudget: () -> Unit,
     private val onFileWritten: (String?) -> Unit,
     private val onWorkspaceChanged: (String) -> Unit,
@@ -141,13 +142,13 @@ class ChatStreamViewModel(
     private val _attachments = MutableStateFlow<List<PendingAttachment>>(emptyList())
     val attachments: StateFlow<List<PendingAttachment>> = _attachments.asStateFlow()
 
-    private var limits: ClientLimits? = null
+    private var limits: ClientLimitsDto? = null
 
-    private val committedMessages = ArrayList<ChatMessageView>()
-    private val committedRowPrefixes = HashMap<String, String>()
+    private val committedMessages = ArrayList<ChatMessageViewDto>()
     private var committedRows: List<ChatRow> = emptyList()
-    private var optimisticUser: ChatMessageView? = null
+    private var optimisticUser: ChatMessageViewDto? = null
     private var optimisticPreviewUris: List<String?> = emptyList()
+
     private enum class TurnPhase {
         IDLE,
         UPLOADING,
@@ -155,11 +156,11 @@ class ChatStreamViewModel(
         STREAMING
     }
 
-    private var activeTurn: ActiveTurnView? = null
+    private var activeMessage: ChatMessageViewDto? = null
+    private var activeTurnUsage: TurnUsageDto? = null
     private var activeTurnCancelled = false
     private var turnPhase: TurnPhase = TurnPhase.IDLE
-    private var lastSeq: Long = 0L
-    private var earliestSeq: Long? = null
+    private var nextBefore: Long? = null
     private var hasMore: Boolean = false
     private var sessionUsage: SessionTokenUsage = SessionTokenUsage.ZERO
 
@@ -201,11 +202,11 @@ class ChatStreamViewModel(
         }
     }
 
-    fun setLimits(next: ClientLimits) {
+    fun setLimits(next: ClientLimitsDto) {
         limits = next
     }
 
-    fun applyModels(list: List<ModelInfo>, savedModelId: String?, savedEffort: String?) {
+    fun applyModels(list: List<ModelOptionDto>, savedModelId: String?, savedEffort: String?) {
         if (list.isEmpty()) return
         val preferredId = _modelUi.value.selectedModelId.takeIf { it.isNotBlank() } ?: savedModelId
         val selected = list.firstOrNull { it.id == preferredId } ?: list.first()
@@ -235,14 +236,14 @@ class ChatStreamViewModel(
         scope.launch { preferences.setThinkingEffort(resolved) }
     }
 
-    fun onActiveProjectChanged(project: CloudProjectDto?) {
+    fun onActiveProjectChanged(project: ProjectDto?) {
         if (!_chat.value.projectLocked) {
             _chat.update { it.copy(project = project) }
             syncSentryScope()
         }
     }
 
-    fun onProjectDeleted(deletedProjectId: String, nextProject: CloudProjectDto?) {
+    fun onProjectDeleted(deletedProjectId: String, nextProject: ProjectDto?) {
         val current = _chat.value
         if (current.project?.id == deletedProjectId) {
             if (current.projectLocked) {
@@ -257,8 +258,7 @@ class ChatStreamViewModel(
     fun newChat(projectId: String? = workspaceState.value.activeProjectId) {
         stopTracking()
         val nextId = newSessionId()
-        applyPatchInternal(core.resetSession(nextId), fromServer = false)
-        turnPhase = TurnPhase.IDLE
+        resetSessionState()
         resetPaging()
         val resolvedProject = projectId?.let { id ->
             workspaceState.value.projects.firstOrNull { it.id == id }
@@ -275,12 +275,11 @@ class ChatStreamViewModel(
         val sameSession = id == _chat.value.sessionId
         if (!force && sameSession && _chat.value.rows.isNotEmpty()) return
         stopTracking()
-        applyPatchInternal(core.resetSession(id), fromServer = false)
-        turnPhase = TurnPhase.IDLE
+        resetSessionState()
         resetPaging()
         if (!sameSession) _attachments.value = emptyList()
         val summary = workspaceState.value.sessions.firstOrNull { it.id == id }
-        val initialProject = findProjectForWorkspace(summary?.workspacePath, workspaceState.value.projects)
+        val initialProject = findProjectForWorkspace(summary?.workspaceUri, workspaceState.value.projects)
             ?: _chat.value.project.takeIf { sameSession }
         onSessionProjectResolved(initialProject?.id)
         sessionUsage = summary?.let(SessionTokenUsage::from) ?: SessionTokenUsage.ZERO
@@ -302,7 +301,7 @@ class ChatStreamViewModel(
                 val ws = workspaceState.value
                 if (ws.projects.isEmpty() || ws.projectsFailed) loadProjects() else ws.projects
             }
-            val patch = loadedDeferred.await().getOrElse {
+            val hist = loadedDeferred.await().getOrElse {
                 reportError(it)
                 _chat.update { state -> state.copy(loading = false, loadFailed = true) }
                 return@launch
@@ -310,15 +309,15 @@ class ChatStreamViewModel(
             val freshSummary = listDeferred.await()?.firstOrNull { it.id == id } ?: summary
             freshSummary?.let { sessionUsage = SessionTokenUsage.from(it) }
             val projectList = projectsDeferred.await() ?: workspaceState.value.projects
-            val matchedProject = findProjectForWorkspace(freshSummary?.workspacePath, projectList)
+            val matchedProject = findProjectForWorkspace(freshSummary?.workspaceUri, projectList)
                 ?: _chat.value.project
             onSessionProjectResolved(matchedProject?.id)
-            onWorkspaceChanged(matchedProject?.workspace ?: CLOUD_SCRATCH_WORKSPACE)
+            onWorkspaceChanged(matchedProject?.workspaceUri ?: OrchConstants.CLOUD_SCRATCH_WORKSPACE)
             _chat.update { state -> state.copy(project = matchedProject, loading = false, loadFailed = false) }
-            applyPatchInternal(patch, fromServer = true)
+            applyHistoryReset(hist)
             publishNow()
             syncSentryScope()
-            if ((patch as? SessionPatch.SessionReset)?.activeTurn != null || freshSummary?.running == true) {
+            if (hist.isRunning || freshSummary?.isRunning == true) {
                 followCurrentSession(id)
             }
         }
@@ -326,18 +325,28 @@ class ChatStreamViewModel(
 
     fun loadEarlier() {
         val current = _chat.value
-        if (!hasMore || loadingEarlier) return
+        val cursor = nextBefore
+        if (!hasMore || loadingEarlier || cursor == null) {
+            if (cursor == null && hasMore) {
+                hasMore = false
+                publishNow()
+            }
+            return
+        }
         val id = current.sessionId
         val generation = pagingGeneration
         loadingEarlier = true
         earlierFailed = false
         publishNow()
         scope.launch {
-            val result = runCatchingSuspend { core.loadOlderHistory(id, HISTORY_LIMIT) }
+            val result = runCatchingSuspend {
+                core.loadSession(sessionId = id, limit = HISTORY_LIMIT, before = cursor)
+            }
             if (_chat.value.sessionId != id || pagingGeneration != generation) return@launch
             loadingEarlier = false
-            result.onSuccess { patch ->
-                if (patch != null) applyPatchInternal(patch, fromServer = true) else hasMore = false
+            result.onSuccess { hist ->
+                artifactLoader.putDiffs(hist.diffs)
+                prependHistory(hist)
             }.onFailure {
                 earlierFailed = true
                 reportError(it)
@@ -384,7 +393,7 @@ class ChatStreamViewModel(
             val additions = ArrayList<PendingAttachment>()
             for (described in describedList) {
                 if (!existingUris.add(described.uri)) continue
-                if (described.size.toULong() > activeLimits.maxAttachmentFileBytes) {
+                if (described.size > activeLimits.maxAttachmentFileBytes) {
                     emitNotice("${described.name} exceeds the file size limit.")
                     continue
                 }
@@ -393,7 +402,7 @@ class ChatStreamViewModel(
             if (additions.isEmpty()) return@launch
             val combined = current + additions
             val total = combined.sumOf { it.size }
-            if (total.toULong() > activeLimits.maxAttachmentTotalBytes) {
+            if (total > activeLimits.maxAttachmentTotalBytes) {
                 emitNotice("Selected attachments exceed the total size limit.")
                 return@launch
             }
@@ -417,27 +426,28 @@ class ChatStreamViewModel(
             emitNotice("Models are still loading.")
             return false
         }
-        if (pending.any { it.isImage } && !model.supportsImages) {
+        if (pending.any { it.isImage } && !model.vision) {
             emitNotice("${model.name} does not support image attachments.")
             return false
         }
 
         val sessionId = ui.sessionId
         val runId = "run-${UUID.randomUUID()}"
-        val idempotencyKey = UUID.randomUUID().toString()
         val optimisticAttachments = pending.map { item ->
-            AttachmentView(
+            AttachmentViewDto(
                 name = item.name,
-                path = null,
-                blobId = null,
-                mimeType = null,
-                sizeBytes = item.size.toULong(),
-                width = null,
-                height = null,
-                lineRange = null,
                 isImage = item.isImage
             )
         }
+        val userMsg = ChatMessageViewDto(
+            id = "user-$runId",
+            role = "user",
+            ts = System.currentTimeMillis(),
+            text = prompt.ifEmpty { null },
+            attachments = optimisticAttachments
+        )
+        val previewUris = pending.map { it.uri.toString() }
+
         val previousJob = streamJob
         val wasStreaming = ui.streaming || previousJob?.isActive == true
         val hadPendingLocalTurn = turnPhase == TurnPhase.UPLOADING || turnPhase == TurnPhase.SENDING
@@ -448,9 +458,11 @@ class ChatStreamViewModel(
         _attachments.value = emptyList()
         if (!wasStreaming) {
             turnPhase = nextPhase
-            optimisticPreviewUris = pending.map { it.uri.toString() }
-            val optimisticPatches = core.beginOptimisticTurn(sessionId, runId, prompt, optimisticAttachments)
-            for (patch in optimisticPatches) applyPatchInternal(patch, fromServer = false)
+            optimisticUser = userMsg
+            optimisticPreviewUris = previewUris
+            activeMessage = null
+            activeTurnUsage = null
+            activeTurnCancelled = false
             publishNow()
             stopTracking()
         } else {
@@ -463,13 +475,14 @@ class ChatStreamViewModel(
         streamJob = scope.launch {
             if (wasStreaming) {
                 if (hadPendingLocalTurn) {
-                    core.stopSessionStream()
                     previousJob?.cancel()
                     if (hadPendingSend) {
                         runCatchingSuspend { core.cancelChat(sessionId) }
                     }
-                    val aborted = core.abortOptimisticTurn(sessionId)
-                    for (patch in aborted) applyPatchInternal(patch, fromServer = false)
+                    optimisticUser = null
+                    optimisticPreviewUris = emptyList()
+                    activeMessage = null
+                    activeTurnUsage = null
                     turnPhase = TurnPhase.IDLE
                 } else {
                     val cancelDeferred = async { runCatchingSuspend { core.cancelChat(sessionId) } }
@@ -480,14 +493,18 @@ class ChatStreamViewModel(
                     }
                     cancelDeferred.await()
                     yield()
-                    core.stopSessionStream()
                     previousJob?.cancel()
+                    if (activeMessage != null || optimisticUser != null) {
+                        finalizeActiveTurn(aborted = true)
+                    }
                 }
                 if (myGen != turnGeneration || _chat.value.sessionId != sessionId) return@launch
                 turnPhase = nextPhase
-                optimisticPreviewUris = pending.map { it.uri.toString() }
-                val optimisticPatches = core.beginOptimisticTurn(sessionId, runId, prompt, optimisticAttachments)
-                for (patch in optimisticPatches) applyPatchInternal(patch, fromServer = false)
+                optimisticUser = userMsg
+                optimisticPreviewUris = previewUris
+                activeMessage = null
+                activeTurnUsage = null
+                activeTurnCancelled = false
                 publishNow()
             }
 
@@ -495,12 +512,12 @@ class ChatStreamViewModel(
             val uploaded = if (pending.isEmpty()) {
                 emptyList()
             } else {
-                runCatchingSuspend { uploadAttachments(pending) }
+                runCatchingSuspend { uploadAttachments(workspaceUri, sessionId, pending) }
                     .getOrElse { error ->
                         if (myGen == turnGeneration && _chat.value.sessionId == sessionId) {
-                            val aborted = core.abortOptimisticTurn(sessionId)
                             turnPhase = TurnPhase.IDLE
-                            for (patch in aborted) applyPatchInternal(patch, fromServer = false)
+                            optimisticUser = null
+                            optimisticPreviewUris = emptyList()
                             _attachments.value = pending
                             publishNow()
                             reportError(error)
@@ -510,53 +527,55 @@ class ChatStreamViewModel(
             }
 
             if (myGen != turnGeneration || _chat.value.sessionId != sessionId) return@launch
-            turnPhase = TurnPhase.SENDING
-
-            val result = runCatchingSuspend {
-                core.sendChat(
-                    sessionId = sessionId,
-                    prompt = prompt,
-                    model = model.id,
-                    workspace = workspaceUri,
-                    attachments = uploaded,
-                    thinkingEffort = modelState.thinkingEffort,
-                    idempotencyKey = idempotencyKey,
-                    onPatch = { patch ->
-                        if (myGen == turnGeneration) {
-                            if (!firstFrameMarked) {
-                                firstFrameMarked = true
-                                onFirstFrame(sessionId, workspaceUri)
-                            }
-                            onCorePatch(sessionId, patch)
-                        }
-                    },
-                    onError = { msg ->
-                        if (myGen == turnGeneration) {
-                            onStreamError(sessionId, msg)
-                        }
+            if (uploaded.isNotEmpty()) {
+                optimisticUser = optimisticUser?.copy(
+                    attachments = uploaded.map { ref ->
+                        AttachmentViewDto(
+                            name = ref.name,
+                            uploadKey = ref.uploadKey,
+                            mime = ref.mime,
+                            isImage = ref.mime.startsWith("image/")
+                        )
                     }
                 )
             }
+            turnPhase = TurnPhase.SENDING
+
+            val req = ChatSendRequestDto(
+                sessionId = sessionId,
+                workspaceUri = workspaceUri,
+                text = prompt,
+                attachments = uploaded.ifEmpty { null },
+                model = model.id,
+                thinkingLevel = modelState.thinkingEffort
+            )
+
+            val result = runCatchingSuspend {
+                core.streamChatView(req).collect { ev ->
+                    if (myGen != turnGeneration || _chat.value.sessionId != sessionId) return@collect
+                    if (!firstFrameMarked) {
+                        firstFrameMarked = true
+                        onFirstFrame(sessionId, workspaceUri)
+                    }
+                    handleUiStreamEvent(sessionId, ev)
+                }
+            }
+
             if (myGen != turnGeneration || _chat.value.sessionId != sessionId) return@launch
             if (result.isFailure) {
                 val err = result.exceptionOrNull()
                 if (turnPhase == TurnPhase.UPLOADING || turnPhase == TurnPhase.SENDING) {
                     turnPhase = TurnPhase.IDLE
-                    val aborted = core.abortOptimisticTurn(sessionId)
-                    for (patch in aborted) applyPatchInternal(patch, fromServer = false)
+                    optimisticUser = null
+                    optimisticPreviewUris = emptyList()
                     _attachments.value = pending
                     publishNow()
                 } else {
-                    turnPhase = TurnPhase.IDLE
-                    activeTurn = activeTurn?.let { turn ->
-                        turn.copy(message = turn.message.copy(streaming = false))
-                    }
-                    publishNow()
+                    finalizeActiveTurn(aborted = false)
                 }
                 err?.let(reportError)
-            } else if (turnPhase != TurnPhase.IDLE && activeTurn?.message?.streaming != true) {
-                turnPhase = TurnPhase.IDLE
-                publishNow()
+            } else if (activeMessage != null || turnPhase != TurnPhase.IDLE) {
+                finalizeActiveTurn(aborted = activeTurnCancelled)
             }
             sessionsVm.markIdle(sessionId)
             onRefreshBudget()
@@ -571,10 +590,11 @@ class ChatStreamViewModel(
             val wasSending = turnPhase == TurnPhase.SENDING
             turnGeneration += 1
             turnPhase = TurnPhase.IDLE
-            core.stopSessionStream()
             streamJob?.cancel()
-            val aborted = core.abortOptimisticTurn(id)
-            for (patch in aborted) applyPatchInternal(patch, fromServer = false)
+            optimisticUser = null
+            optimisticPreviewUris = emptyList()
+            activeMessage = null
+            activeTurnUsage = null
             publishNow()
             sessionsVm.markIdle(id)
             if (wasSending) {
@@ -588,24 +608,19 @@ class ChatStreamViewModel(
         scope.launch {
             delay(CANCEL_TIMEOUT_MS)
             if (turnGeneration == cancelGen && _chat.value.sessionId == id && _chat.value.streaming) {
-                core.stopSessionStream()
                 streamJob?.cancel()
-                turnPhase = TurnPhase.IDLE
                 activeTurnCancelled = true
-                activeTurn = activeTurn?.let { turn ->
-                    turn.copy(message = turn.message.copy(streaming = false))
-                }
-                publishNow()
+                finalizeActiveTurn(aborted = true)
                 sessionsVm.markIdle(id)
             }
         }
     }
 
-    fun handleSessionChanged(event: UserEvent.SessionChanged) {
+    fun handleSessionUpdated(event: UserEvent.SessionUpdated) {
         val ui = _chat.value
-        if (event.sessionId == ui.sessionId && streamJob?.isActive != true && !ui.loading) {
-            if (event.running || event.lastSeq > lastSeq) {
-                followCurrentSession(event.sessionId)
+        if (event.session.id == ui.sessionId && streamJob?.isActive != true && !ui.loading) {
+            if (event.session.isRunning) {
+                followCurrentSession(event.session.id)
             }
         }
     }
@@ -630,11 +645,10 @@ class ChatStreamViewModel(
 
     fun shutdown() {
         core.dictationCancel()
-        core.stopSessionStream()
         stopTracking()
     }
 
-    private fun describe(uri: Uri, activeLimits: ClientLimits): PendingAttachment? = runCatching {
+    private fun describe(uri: Uri, activeLimits: ClientLimitsDto): PendingAttachment? = runCatching {
         var name = uri.lastPathSegment ?: "file"
         var size = -1L
         resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
@@ -653,19 +667,23 @@ class ChatStreamViewModel(
         PendingAttachment(uri, name, size.coerceAtLeast(0), isImage)
     }.getOrNull()
 
-    private suspend fun uploadAttachments(items: List<PendingAttachment>): List<BlobRef> {
+    private suspend fun uploadAttachments(
+        workspaceUri: String,
+        sessionId: String,
+        items: List<PendingAttachment>,
+    ): List<AttachmentRefDto> {
         if (items.isEmpty()) return emptyList()
-        val activeLimits = limits ?: throw ApiError(-1, "Attachment limits are not loaded yet.")
+        val activeLimits = limits ?: throw apiError(-1, "Attachment limits are not loaded yet.")
         return withContext(Dispatchers.IO) {
             uploadDir.mkdirs()
             var totalBytes = 0L
-            val out = ArrayList<BlobRef>(items.size)
+            val out = ArrayList<AttachmentRefDto>(items.size)
             val buffer = ByteArray(64 * 1024)
             for (item in items) {
                 val tempFile = File(uploadDir, "up-${UUID.randomUUID()}.bin")
                 try {
                     val input = resolver.openInputStream(item.uri)
-                        ?: throw ApiError(-1, "Unable to read ${item.name}.")
+                        ?: throw apiError(-1, "Unable to read ${item.name}.")
                     var fileBytes = 0L
                     input.use { src ->
                         tempFile.outputStream().use { dst ->
@@ -673,12 +691,12 @@ class ChatStreamViewModel(
                                 val read = src.read(buffer)
                                 if (read <= 0) break
                                 fileBytes += read
-                                if (fileBytes.toULong() > activeLimits.maxAttachmentFileBytes) {
-                                    throw ApiError(413, "${item.name} exceeds the file size limit.")
+                                if (fileBytes > activeLimits.maxAttachmentFileBytes) {
+                                    throw apiError(413, "${item.name} exceeds the file size limit.")
                                 }
                                 totalBytes += read
-                                if (totalBytes.toULong() > activeLimits.maxAttachmentTotalBytes) {
-                                    throw ApiError(413, "Attachments exceed the total size limit.")
+                                if (totalBytes > activeLimits.maxAttachmentTotalBytes) {
+                                    throw apiError(413, "Attachments exceed the total size limit.")
                                 }
                                 dst.write(buffer, 0, read)
                             }
@@ -688,9 +706,16 @@ class ChatStreamViewModel(
                     val mimeType = resolver.getType(item.uri)?.takeIf { it.isNotBlank() }
                         ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
                         ?: "application/octet-stream"
-                    val ref = core.uploadBlobFile(tempFile.absolutePath, mimeType, item.name)
-                    artifactLoader.cacheBlobFromFile(ref.blobId, tempFile)
-                    out += ref
+                    val ref = core.uploadFile(workspaceUri, sessionId, tempFile.absolutePath, mimeType, item.name)
+                    artifactLoader.cacheUploadFile(workspaceUri, ref.uploadKey, tempFile)
+                    out += AttachmentRefDto(
+                        uploadKey = ref.uploadKey,
+                        name = ref.name,
+                        mime = ref.mime,
+                        sizeBytes = ref.sizeBytes,
+                        width = ref.width,
+                        height = ref.height
+                    )
                 } finally {
                     runCatching { tempFile.delete() }
                 }
@@ -703,139 +728,237 @@ class ChatStreamViewModel(
         stopTracking()
         streamJob = scope.launch {
             val result = runCatchingSuspend {
-                core.followSession(
-                    sessionId = sessionId,
-                    onPatch = { patch -> onCorePatch(sessionId, patch) },
-                    onError = { msg -> onStreamError(sessionId, msg) }
-                )
+                core.attachChatViewStream(sessionId).collect { ev ->
+                    if (_chat.value.sessionId != sessionId) return@collect
+                    handleUiStreamEvent(sessionId, ev)
+                }
             }
+            if (_chat.value.sessionId != sessionId) return@launch
             if (result.isFailure) {
                 result.exceptionOrNull()?.let(reportError)
+            }
+            if (activeMessage != null || turnPhase != TurnPhase.IDLE) {
+                finalizeActiveTurn(aborted = activeTurnCancelled)
             }
             sessionsVm.markIdle(sessionId)
             onRefreshBudget()
         }
     }
 
-    private fun onCorePatch(sessionId: String, patch: SessionPatch) {
-        scope.launch {
-            if (_chat.value.sessionId != sessionId) return@launch
-            applyPatchInternal(patch, fromServer = true)
-            if (patch is SessionPatch.TurnCommitted || patch is SessionPatch.SessionReset) {
-                sessionsVm.scheduleRefreshSessions()
+    private fun resetSessionState() {
+        committedMessages.clear()
+        committedRows = emptyList()
+        optimisticUser = null
+        optimisticPreviewUris = emptyList()
+        activeMessage = null
+        activeTurnUsage = null
+        activeTurnCancelled = false
+        turnPhase = TurnPhase.IDLE
+        nextBefore = null
+        hasMore = false
+        sessionUsage = SessionTokenUsage.ZERO
+    }
+
+    private fun applyHistoryReset(hist: SessionHistoryResponseDto) {
+        artifactLoader.putDiffs(hist.diffs)
+        committedMessages.clear()
+        committedMessages.addAll(hist.messages)
+        committedRows = committedMessages.flatMap { rowsOf(it) }
+        optimisticUser = null
+        optimisticPreviewUris = emptyList()
+        activeMessage = null
+        activeTurnUsage = null
+        activeTurnCancelled = false
+        turnPhase = if (hist.isRunning) TurnPhase.STREAMING else TurnPhase.IDLE
+        nextBefore = hist.nextBefore
+        hasMore = hist.hasMore
+        hist.latestUsage?.let { sessionUsage = SessionTokenUsage.from(it) }
+    }
+
+    private fun prependHistory(hist: SessionHistoryResponseDto) {
+        if (hist.messages.isNotEmpty()) {
+            val existingIds = committedMessages.mapTo(HashSet()) { it.id }
+            val fresh = hist.messages.filter { existingIds.add(it.id) }
+            if (fresh.isNotEmpty()) {
+                committedMessages.addAll(0, fresh)
+                committedRows = fresh.flatMap { rowsOf(it) } + committedRows
+            }
+        }
+        hasMore = hist.hasMore
+        nextBefore = hist.nextBefore
+    }
+
+    private fun commitOptimisticUserIfPresent() {
+        val pendingUser = optimisticUser ?: return
+        val existingIds = committedMessages.mapTo(HashSet()) { it.id }
+        if (existingIds.add(pendingUser.id)) {
+            committedMessages.add(pendingUser)
+            committedRows = committedRows + rowsOf(pendingUser, previewUris = optimisticPreviewUris)
+        }
+        optimisticUser = null
+        optimisticPreviewUris = emptyList()
+    }
+
+    private fun ensureActiveMessage(): ChatMessageViewDto {
+        activeMessage?.let { return it }
+        val created = ChatMessageViewDto(
+            id = "bot-${System.currentTimeMillis()}",
+            role = "assistant",
+            ts = System.currentTimeMillis(),
+            streaming = true
+        )
+        activeMessage = created
+        return created
+    }
+
+    private fun handleUiStreamEvent(sessionId: String, ev: UiStreamEvent) {
+        if (_chat.value.sessionId != sessionId) return
+        when (ev) {
+            is UiStreamEvent.TurnStart -> {
+                turnPhase = TurnPhase.STREAMING
+                activeTurnCancelled = false
+                activeTurnUsage = null
+                activeMessage = ChatMessageViewDto(
+                    id = ev.messageId,
+                    role = "assistant",
+                    ts = ev.ts,
+                    items = listOf(MessageItemView.Work(id = ev.workId, active = true)),
+                    streaming = true
+                )
                 publishNow()
-            } else {
+            }
+
+            UiStreamEvent.UserCommitted -> {
+                commitOptimisticUserIfPresent()
+                publishNow()
+            }
+
+            is UiStreamEvent.ItemDelta -> {
+                turnPhase = TurnPhase.STREAMING
+                val base = ensureActiveMessage()
+                val nextItems = base.items.mapTo(ArrayList(base.items.size + 1)) { item ->
+                    if (ev.itemType == "text") {
+                        when (item) {
+                            is MessageItemView.Work -> item.copy(active = false)
+                            is MessageItemView.Reasoning -> item.copy(active = false)
+                            else -> item
+                        }
+                    } else {
+                        item
+                    }
+                }
+                val idx = nextItems.indexOfFirst { item ->
+                    when (item) {
+                        is MessageItemView.Reasoning -> ev.itemType == "reasoning" && item.id == ev.itemId
+                        is MessageItemView.Text -> ev.itemType == "text" && item.id == ev.itemId
+                        else -> false
+                    }
+                }
+                if (idx >= 0) {
+                    nextItems[idx] = when (val existing = nextItems[idx]) {
+                        is MessageItemView.Reasoning -> existing.copy(text = existing.text + ev.delta, active = true)
+                        is MessageItemView.Text -> existing.copy(text = existing.text + ev.delta)
+                        else -> existing
+                    }
+                } else {
+                    nextItems += if (ev.itemType == "reasoning") {
+                        MessageItemView.Reasoning(id = ev.itemId, text = ev.delta, active = true)
+                    } else {
+                        MessageItemView.Text(id = ev.itemId, text = ev.delta)
+                    }
+                }
+                activeMessage = base.copy(items = nextItems)
                 publishSoon()
             }
-        }
-    }
 
-    private fun applyPatchInternal(patch: SessionPatch, fromServer: Boolean) {
-        when (patch) {
-            is SessionPatch.SessionReset -> {
-                committedMessages.clear()
-                committedRowPrefixes.clear()
-                committedMessages.addAll(patch.messages)
-                committedRows = committedMessages.flatMap { rowsOf(it) }
-                optimisticUser = null
-                optimisticPreviewUris = emptyList()
-                activeTurn = patch.activeTurn
-                activeTurnCancelled = false
-                turnPhase = if (patch.activeTurn?.message?.streaming == true) TurnPhase.STREAMING else TurnPhase.IDLE
-                lastSeq = patch.lastSeq
-                earliestSeq = patch.earliestSeq
-                hasMore = patch.hasMore
-                if (!fromServer) {
-                    sessionUsage = SessionTokenUsage.ZERO
-                } else if (patch.usage != null) {
-                    sessionUsage = SessionTokenUsage.from(patch.usage)
+            is UiStreamEvent.ItemUpsert -> {
+                turnPhase = TurnPhase.STREAMING
+                val base = ensureActiveMessage()
+                val nextItems = base.items.toMutableList()
+                if (ev.workActive == true && nextItems.none { it is MessageItemView.Work && it.active }) {
+                    nextItems += MessageItemView.Work(id = "work-${nextItems.size}", active = true)
                 }
+                val idx = nextItems.indexOfFirst { itemId(it) == itemId(ev.item) }
+                if (idx >= 0) {
+                    nextItems[idx] = ev.item
+                } else {
+                    nextItems += ev.item
+                }
+                activeMessage = base.copy(
+                    items = nextItems,
+                    notice = ev.notice ?: base.notice,
+                    error = ev.error ?: base.error
+                )
+                publishSoon()
             }
-            is SessionPatch.HistoryPrepended -> {
-                if (patch.messages.isNotEmpty()) {
-                    val existingIds = committedMessages.mapTo(HashSet()) { it.id }
-                    val fresh = patch.messages.filter { existingIds.add(it.id) }
-                    if (fresh.isNotEmpty()) {
-                        committedMessages.addAll(0, fresh)
-                        committedRows = fresh.flatMap { rowsOf(it) } + committedRows
-                    }
-                }
-                hasMore = patch.hasMore
-                earliestSeq = patch.earliestSeq
+
+            is UiStreamEvent.DiffReady -> {
+                artifactLoader.putDiff(ev.toolCallId, ev.diff)
             }
-            is SessionPatch.OptimisticUserSet -> {
-                optimisticUser = patch.message
-                if (patch.message == null) optimisticPreviewUris = emptyList()
+
+            is UiStreamEvent.FileWritten -> {
+                onFileWritten(ev.path)
             }
-            is SessionPatch.ActiveTurnUpdated -> {
-                if (fromServer) {
-                    turnPhase = TurnPhase.STREAMING
-                }
-                activeTurnCancelled = false
-                activeTurn = patch.turn
-                patch.turn.usage?.let { sessionUsage = SessionTokenUsage.from(it) }
+
+            is UiStreamEvent.UsageUpdated -> {
+                activeTurnUsage = ev.usage
+                sessionUsage = SessionTokenUsage.from(ev.usage)
+                publishSoon()
             }
-            is SessionPatch.TurnCommitted -> {
-                turnPhase = if (patch.stillStreaming) TurnPhase.STREAMING else TurnPhase.IDLE
-                if (patch.messages.isNotEmpty()) {
-                    val liveUserPrefix = optimisticUser?.id
-                    val liveAssistantPrefix = if (!patch.stillStreaming) activeTurn?.message?.id else null
-                    val existingIds = committedMessages.mapTo(HashSet()) { it.id }
-                    val fresh = patch.messages.filter { existingIds.add(it.id) }
-                    if (fresh.isNotEmpty()) {
-                        val targetUserId = fresh.lastOrNull { it.role == MessageRole.USER }?.id
-                        val targetAssistantId = fresh.lastOrNull { it.role == MessageRole.ASSISTANT }?.id
-                        val mappedRows = fresh.flatMap { msg ->
-                            val prefix = when {
-                                msg.id == targetUserId && liveUserPrefix != null -> {
-                                    committedRowPrefixes[msg.id] = liveUserPrefix
-                                    liveUserPrefix
-                                }
-                                msg.id == targetAssistantId && liveAssistantPrefix != null -> {
-                                    committedRowPrefixes[msg.id] = liveAssistantPrefix
-                                    liveAssistantPrefix
-                                }
-                                else -> committedRowPrefixes[msg.id] ?: msg.id
-                            }
-                            rowsOf(msg, rowPrefix = prefix)
-                        }
-                        committedMessages.addAll(fresh)
-                        committedRows = committedRows + mappedRows
-                    }
-                }
-                lastSeq = maxOf(lastSeq, patch.lastSeq)
-                patch.usage?.let { sessionUsage = SessionTokenUsage.from(it) }
-                if (!patch.stillStreaming || patch.messages.any { it.role == MessageRole.USER }) {
-                    optimisticUser = null
-                    optimisticPreviewUris = emptyList()
-                }
-                if (!patch.stillStreaming) {
-                    activeTurn = null
-                    activeTurnCancelled = false
-                }
+
+            is UiStreamEvent.TurnNotice -> {
+                activeMessage = ensureActiveMessage().copy(notice = ev.notice)
+                publishSoon()
             }
-            is SessionPatch.FileInvalidated -> onFileWritten(patch.path)
-            is SessionPatch.SessionError -> {
-                onStreamError(_chat.value.sessionId, patch.message)
-                activeTurn?.let { turn ->
-                    if (turn.message.error == null) {
-                        activeTurn = turn.copy(message = turn.message.copy(error = patch.message))
-                    }
+
+            is UiStreamEvent.TurnError -> {
+                emitNotice(ev.message)
+                val base = ensureActiveMessage()
+                if (base.error == null) {
+                    activeMessage = base.copy(error = ev.message)
                 }
+                publishNow()
+            }
+
+            is UiStreamEvent.TurnDone -> {
+                finalizeActiveTurn(aborted = ev.aborted)
             }
         }
     }
 
-    private fun onStreamError(sessionId: String, message: String) {
-        emitNotice(message)
-        scope.launch {
-            if (_chat.value.sessionId != sessionId) return@launch
-            turnPhase = TurnPhase.IDLE
-            activeTurn = activeTurn?.let { turn ->
-                turn.copy(message = turn.message.copy(streaming = false))
+    private fun finalizeActiveTurn(aborted: Boolean) {
+        commitOptimisticUserIfPresent()
+        val msg = activeMessage
+        if (msg != null) {
+            val closedItems = msg.items.map { item ->
+                when (item) {
+                    is MessageItemView.Work -> item.copy(active = false, stopped = aborted)
+                    is MessageItemView.Reasoning -> item.copy(active = false)
+                    else -> item
+                }
             }
-            publishNow()
+            val finished = msg.copy(items = closedItems, streaming = false)
+            if (finished.items.isNotEmpty() || !finished.error.isNullOrBlank() || !finished.notice.isNullOrBlank()) {
+                val existingIds = committedMessages.mapTo(HashSet()) { it.id }
+                if (existingIds.add(finished.id)) {
+                    committedMessages.add(finished)
+                    committedRows = committedRows + rowsOf(finished, cancelled = aborted || activeTurnCancelled)
+                }
+            }
         }
+        activeMessage = null
+        activeTurnCancelled = false
+        turnPhase = TurnPhase.IDLE
+        sessionsVm.scheduleRefreshSessions()
+        publishNow()
+    }
+
+    private fun itemId(item: MessageItemView): String = when (item) {
+        is MessageItemView.Work -> item.id
+        is MessageItemView.Reasoning -> item.id
+        is MessageItemView.ToolCall -> item.id
+        is MessageItemView.Text -> item.id
+        is MessageItemView.Compacted -> item.id
     }
 
     private fun onFirstFrame(sessionId: String, workspaceUri: String) {
@@ -871,33 +994,28 @@ class ChatStreamViewModel(
     }
 
     private fun publish() {
-        val currentTurn = activeTurn
+        val currentMsg = activeMessage
         val isPendingLocal = turnPhase == TurnPhase.UPLOADING || turnPhase == TurnPhase.SENDING
         val rows = buildList(committedRows.size + 8) {
             if (hasMore) add(EarlierRow(loadingEarlier, earlierFailed))
             addAll(committedRows)
             optimisticUser?.let { addAll(rowsOf(it, previewUris = optimisticPreviewUris)) }
             when {
-                currentTurn != null -> addAll(rowsOf(currentTurn.message, cancelled = activeTurnCancelled))
+                currentMsg != null -> addAll(rowsOf(currentMsg, cancelled = activeTurnCancelled))
                 isPendingLocal -> addAll(
                     rowsOf(
-                        ChatMessageView(
+                        ChatMessageViewDto(
                             id = "pending-assistant",
-                            role = MessageRole.ASSISTANT,
-                            text = null,
-                            items = emptyList(),
-                            attachments = emptyList(),
-                            streaming = true,
-                            error = null,
-                            notice = null
+                            role = "assistant",
+                            streaming = true
                         )
                     )
                 )
             }
         }
-        val isStreaming = (currentTurn?.message?.streaming == true) || isPendingLocal
-        val hasUser = optimisticUser != null || committedMessages.any { it.role == MessageRole.USER }
-        val usage = currentTurn?.usage?.let(SessionTokenUsage::from) ?: sessionUsage
+        val isStreaming = (currentMsg?.streaming == true) || isPendingLocal
+        val hasUser = optimisticUser != null || committedMessages.any { it.role == "user" }
+        val usage = activeTurnUsage?.let(SessionTokenUsage::from) ?: sessionUsage
         _chat.update {
             it.copy(
                 rows = rows,
@@ -908,10 +1026,10 @@ class ChatStreamViewModel(
         }
     }
 
-    private fun resolveThinkingEffort(model: ModelInfo, preferred: String?): String {
-        if (model.thinkingEfforts.isEmpty()) return "low"
+    private fun resolveThinkingEffort(model: ModelOptionDto, preferred: String?): String {
+        if (model.thinkingLevels.isEmpty()) return "low"
         if (!preferred.isNullOrBlank()) {
-            model.thinkingEfforts.firstOrNull { it.equals(preferred, ignoreCase = true) }?.let { return it }
+            model.thinkingLevels.firstOrNull { it.equals(preferred, ignoreCase = true) }?.let { return it }
         }
         return model.defaultThinkingEffort
     }

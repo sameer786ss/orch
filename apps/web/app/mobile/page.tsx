@@ -58,7 +58,7 @@ export default function OrchMobilePage() {
           </>
         }
         metrics={[
-          ['ARM64 APK', 'signed Android 7.0+'],
+          ['ARM64 APK', 'signed Android 12+'],
           ['Verified', 'signed in-app updates'],
           ['$20 / mo', 'shared free compute'],
         ]}
@@ -75,7 +75,7 @@ export default function OrchMobilePage() {
             </Button>
           </div>
         }
-        footnote="Native Android 7.0+ application · Secure OAuth 2.0 sign-in"
+        footnote="Native Android 12+ application · Secure OAuth 2.0 sign-in"
       />
 
       <section className="grid gap-6 border-t pt-10 lg:grid-cols-2">
@@ -131,7 +131,7 @@ export default function OrchMobilePage() {
               <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-primary" />
               <p>
                 <strong className="font-medium text-foreground">Direct Installation:</strong> Download{' '}
-                <code>Orch-arm64-v8a.apk</code> directly on your Android 7.0+ phone or tablet and open to install.
+                <code>Orch.apk</code> directly on your Android 12+ phone or tablet and open to install.
               </p>
             </div>
             <div className="flex items-start gap-2.5">
@@ -152,7 +152,7 @@ export default function OrchMobilePage() {
           <CardFooter className="flex flex-wrap gap-2.5 bg-transparent pt-2 pb-5">
             <Button nativeButton={false} render={<a href={DOWNLOAD_LINKS.androidApk} />}>
               <AndroidIcon />
-              <span>Download Orch-arm64-v8a.apk</span>
+              <span>Download Orch.apk</span>
             </Button>
             <Button
               variant="outline"

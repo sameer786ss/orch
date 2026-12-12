@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import android.text.format.DateUtils
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -48,9 +49,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.orch.app.R
-import com.orch.app.protocol.BudgetDto
-import com.orch.app.protocol.CloudProjectDto
-import com.orch.app.protocol.SessionSummary
+import com.orch.app.protocol.BudgetStatusDto
+import com.orch.app.protocol.ProjectDto
+import com.orch.app.protocol.SessionSummaryDto
 import com.orch.app.ui.components.OrchAlertDialog
 import com.orch.app.ui.components.OrchBanner
 import com.orch.app.ui.components.OrchDivider
@@ -70,9 +71,9 @@ import kotlinx.coroutines.delay
 
 @Composable
 fun SessionsDrawer(
-    projects: List<CloudProjectDto>,
+    projects: List<ProjectDto>,
     projectsFailed: Boolean,
-    sessions: List<SessionSummary>,
+    sessions: List<SessionSummaryDto>,
     hasMoreSessions: Boolean = false,
     loadingMoreSessions: Boolean = false,
     onLoadMoreSessions: () -> Unit = {},
@@ -81,7 +82,7 @@ fun SessionsDrawer(
     activeId: String,
     userName: String?,
     userPhotoUrl: String? = null,
-    budget: BudgetDto? = null,
+    budget: BudgetStatusDto? = null,
     onConnectorsScreen: Boolean,
     connectedConnectorCount: Int,
     onNewChat: () -> Unit,
@@ -91,7 +92,7 @@ fun SessionsDrawer(
     onAccount: () -> Unit,
     drawerHazeState: HazeState? = null
 ) {
-    var pendingDeleteSession by remember { mutableStateOf<SessionSummary?>(null) }
+    var pendingDeleteSession by remember { mutableStateOf<SessionSummaryDto?>(null) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
@@ -106,12 +107,12 @@ fun SessionsDrawer(
     val isSearching = trimmedQuery.isNotEmpty()
 
     val workspaceNames = remember(projects) {
-        projects.associate { normalizeWorkspacePath(it.workspace) to it.name }
+        projects.associate { normalizeWorkspacePath(it.workspaceUri) to it.name }
     }
 
-    fun workspaceNameFor(session: SessionSummary): String {
-        if (isScratchWorkspace(session.workspacePath)) return DEFAULT_WORKSPACE_NAME
-        val normalized = normalizeWorkspacePath(session.workspacePath)
+    fun workspaceNameFor(session: SessionSummaryDto): String {
+        if (isScratchWorkspace(session.workspaceUri)) return DEFAULT_WORKSPACE_NAME
+        val normalized = normalizeWorkspacePath(session.workspaceUri)
         return workspaceNames[normalized] ?: DEFAULT_WORKSPACE_NAME
     }
 
@@ -120,7 +121,7 @@ fun SessionsDrawer(
             sessions
         } else {
             sessions.filter { session ->
-                val title = session.title ?: "New chat"
+                val title = session.title.ifBlank { "New chat" }
                 val workspace = workspaceNameFor(session)
                 title.contains(trimmedQuery, ignoreCase = true) ||
                     workspace.contains(trimmedQuery, ignoreCase = true)
@@ -411,7 +412,7 @@ fun SessionsDrawer(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        val limitReached = budget != null && !budget.allowed
+                        val limitReached = budget != null && budget.exceeded
                         Text(
                             text = if (limitReached) "Usage limit reached" else "Account & usage",
                             style = MaterialTheme.typography.bodySmall,
@@ -454,7 +455,7 @@ fun SessionsDrawer(
 
 @Composable
 private fun SessionItem(
-    session: SessionSummary,
+    session: SessionSummaryDto,
     workspaceName: String,
     nowMillis: Long,
     selected: Boolean,
@@ -463,9 +464,10 @@ private fun SessionItem(
     modifier: Modifier = Modifier
 ) {
     val shape = MaterialTheme.shapes.medium
-    val relativeTime = remember(session.updatedAt, nowMillis) {
-        if (session.updatedAt > 0L) {
-            formatRelativeTime(session.updatedAt, nowMillis)
+    val updatedMs = remember(session.updatedAt) { sessionUpdatedMillis(session.updatedAt) }
+    val relativeTime = remember(updatedMs, nowMillis) {
+        if (updatedMs > 0L) {
+            formatRelativeTime(updatedMs, nowMillis)
         } else {
             null
         }
@@ -502,8 +504,8 @@ private fun SessionItem(
             val titleStyle = MaterialTheme.typography.titleSmall.copy(
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
             )
-            val titleText = session.title ?: "New chat"
-            if (session.running) {
+            val titleText = session.title.ifBlank { "New chat" }
+            if (session.isRunning) {
                 OrchShimmerText(
                     text = titleText,
                     style = titleStyle
@@ -541,17 +543,12 @@ private fun SessionItem(
 }
 
 private fun formatRelativeTime(timestampMillis: Long, nowMillis: Long): String {
-    val diffMillis = (nowMillis - timestampMillis).coerceAtLeast(0L)
-    val minutes = diffMillis / 60_000L
-    val hours = minutes / 60L
-    val days = hours / 24L
-    return when {
-        minutes < 1L -> "Now"
-        minutes < 60L -> "${minutes}m"
-        hours < 24L -> "${hours}h"
-        days < 7L -> "${days}d"
-        days < 30L -> "${days / 7L}w"
-        days < 365L -> "${days / 30L}mo"
-        else -> "${days / 365L}y"
-    }
+    if (timestampMillis <= 0L) return ""
+    if ((nowMillis - timestampMillis) < DateUtils.MINUTE_IN_MILLIS) return "Now"
+    return DateUtils.getRelativeTimeSpanString(
+        timestampMillis,
+        nowMillis,
+        DateUtils.MINUTE_IN_MILLIS,
+        DateUtils.FORMAT_ABBREV_RELATIVE
+    ).toString()
 }

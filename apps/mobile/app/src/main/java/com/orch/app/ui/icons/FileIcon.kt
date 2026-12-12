@@ -15,7 +15,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
-import com.orch.app.data.OrchJson
+import com.orch.app.protocol.OrchJson
 import com.orch.app.ui.theme.OrchOfficeExcel
 import com.orch.app.ui.theme.OrchOfficePowerPoint
 import com.orch.app.ui.theme.OrchOfficeWord

@@ -18,9 +18,6 @@ export function ModelMenu() {
     <Menu>
       <MenuTrigger asChild>
         <Button size="sm" className="composer-control model-btn" aria-label="Choose model">
-          {selected?.iconUrl && (
-            <img src={selected.iconUrl} alt="" className="img-icon" referrerPolicy="no-referrer" />
-          )}
           <span>{selected?.name ?? "Select model"}</span>
           <Codicon name="chevron-down" className="chevron" />
         </Button>
@@ -32,9 +29,6 @@ export function ModelMenu() {
           const ctx = formatContext(model.contextWindow);
           return (
             <MenuItem key={model.id} selected={model.id === selected?.id} onSelect={() => setModel(model.id)}>
-              {model.iconUrl && (
-                <img src={model.iconUrl} alt="" className="img-icon" referrerPolicy="no-referrer" />
-              )}
               <span className="row-label">
                 {model.name}
                 {ctx && <span className="menu-hint">{ctx}</span>}

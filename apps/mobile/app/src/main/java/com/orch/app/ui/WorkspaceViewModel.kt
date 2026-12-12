@@ -2,7 +2,6 @@ package com.orch.app.ui
 
 import android.content.ContentResolver
 import android.net.Uri
-import com.orch.app.data.ApiError
 import com.orch.app.data.ArtifactContent
 import com.orch.app.data.ArtifactLoader
 import com.orch.app.data.ArtifactState
@@ -10,8 +9,16 @@ import com.orch.app.data.CoreBridge
 import com.orch.app.data.OrchPreferences
 import com.orch.app.data.artifactDisplayName
 import com.orch.app.data.normalizeFilePath
-import com.orch.app.data.runCatchingSuspend
-import com.orch.app.data.toApiError
+import com.orch.app.protocol.DirEntryDto
+import com.orch.app.protocol.FileDiffDocumentDto
+import com.orch.app.protocol.FileSearchMatchDto
+import com.orch.app.protocol.OrchConstants
+import com.orch.app.protocol.ProjectDto
+import com.orch.app.protocol.SessionSummaryDto
+import com.orch.app.protocol.ToolDiffSummaryDto
+import com.orch.app.protocol.apiError
+import com.orch.app.protocol.runCatchingSuspend
+import com.orch.app.protocol.toApiError
 import com.orch.app.terminal.SandboxTerminal
 import com.orch.app.terminal.TerminalUi
 import com.orch.app.ui.components.formatUnifiedPatch
@@ -28,22 +35,16 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import com.orch.app.protocol.CloudFileEntry
-import com.orch.app.protocol.CloudProjectDto
-import com.orch.app.protocol.CloudTreeEntry
-import com.orch.app.protocol.FileDiffDocument
-import com.orch.app.protocol.SessionSummary
-import com.orch.app.protocol.ToolDiffSummary
 import java.io.File
 
 data class WorkspaceUi(
-    val projects: List<CloudProjectDto> = emptyList(),
+    val projects: List<ProjectDto> = emptyList(),
     val projectsFailed: Boolean = false,
     val activeProjectId: String? = null,
     val deletingProjectId: String? = null,
     val projectBusy: Boolean = false,
     val projectError: String? = null,
-    val sessions: List<SessionSummary> = emptyList(),
+    val sessions: List<SessionSummaryDto> = emptyList(),
     val sessionsFailed: Boolean = false,
     val sessionsNextCursor: String? = null,
     val loadingMoreSessions: Boolean = false
@@ -58,9 +59,9 @@ data class FilesUi(
     val workspace: String = "",
     val currentPath: String = "",
     val query: String = "",
-    val treeEntries: List<CloudTreeEntry> = emptyList(),
+    val treeEntries: List<DirEntryDto> = emptyList(),
     val treeTruncated: Boolean = false,
-    val searchEntries: List<CloudFileEntry> = emptyList(),
+    val searchEntries: List<FileSearchMatchDto> = emptyList(),
     val loading: Boolean = true,
     val error: String? = null
 )
@@ -72,11 +73,12 @@ class WorkspaceViewModel(
     private val artifactLoader: ArtifactLoader,
     private val resolver: ContentResolver,
     private val workspaceState: MutableStateFlow<WorkspaceUi>,
+    private val currentSessionId: () -> String,
     private val currentWorkspaceUri: () -> String,
     private val isChatProjectLocked: () -> Boolean,
-    private val onProjectChangedForChat: (CloudProjectDto?) -> Unit,
-    private val onProjectDeleted: (deletedProjectId: String, deletedWorkspaceUri: String?, nextProject: CloudProjectDto?) -> Unit,
-    private val onMergeWorkspaceSessions: (List<SessionSummary>) -> Unit,
+    private val onProjectChangedForChat: (ProjectDto?) -> Unit,
+    private val onProjectDeleted: (deletedProjectId: String, deletedWorkspaceUri: String?, nextProject: ProjectDto?) -> Unit,
+    private val onMergeWorkspaceSessions: (List<SessionSummaryDto>) -> Unit,
     private val onStartNewChat: (String?) -> Unit,
     private val emitNotice: (String) -> Unit,
     private val reportError: (Throwable) -> Unit
@@ -96,7 +98,7 @@ class WorkspaceViewModel(
     private var projectsJob: Job? = null
     private var generalSelected: Boolean = false
 
-    suspend fun applyProjects(remote: List<CloudProjectDto>) {
+    suspend fun applyProjects(remote: List<ProjectDto>) {
         val currentId = workspaceState.value.activeProjectId
         val preferred = currentId ?: preferences.activeProjectId.first()
         val next = resolveActiveProject(remote, preferred)
@@ -125,7 +127,7 @@ class WorkspaceViewModel(
         }
     }
 
-    suspend fun loadProjects(): List<CloudProjectDto>? {
+    suspend fun loadProjects(): List<ProjectDto>? {
         val remote = runCatchingSuspend { core.projects() }.getOrNull() ?: return null
         workspaceState.update { it.copy(projects = remote, projectsFailed = false) }
         return remote
@@ -133,17 +135,17 @@ class WorkspaceViewModel(
 
     fun findProjectForWorkspace(
         workspacePath: String?,
-        list: List<CloudProjectDto> = workspaceState.value.projects
-    ): CloudProjectDto? {
+        list: List<ProjectDto> = workspaceState.value.projects
+    ): ProjectDto? {
         val target = normalizeWorkspacePath(workspacePath)
         if (target.isEmpty()) return null
-        return list.firstOrNull { normalizeWorkspacePath(it.workspace) == target }
+        return list.firstOrNull { normalizeWorkspacePath(it.workspaceUri) == target }
     }
 
     private fun resolveActiveProject(
-        list: List<CloudProjectDto>,
+        list: List<ProjectDto>,
         preferredId: String?
-    ): CloudProjectDto? {
+    ): ProjectDto? {
         if (generalSelected) return null
         return preferredId?.let { id -> list.firstOrNull { it.id == id } }
     }
@@ -186,7 +188,7 @@ class WorkspaceViewModel(
                 )
             }.onSuccess { created ->
                 generalSelected = false
-                onChatWorkspaceChanged(created.workspace)
+                onChatWorkspaceChanged(created.workspaceUri)
                 workspaceState.update { state ->
                     val withoutDup = state.projects.filterNot { it.id == created.id }
                     state.copy(
@@ -213,14 +215,14 @@ class WorkspaceViewModel(
         if (projectId == null) {
             generalSelected = true
             workspaceState.update { it.copy(activeProjectId = null) }
-            onChatWorkspaceChanged(CLOUD_SCRATCH_WORKSPACE)
+            onChatWorkspaceChanged(OrchConstants.CLOUD_SCRATCH_WORKSPACE)
             if (isChatProjectLocked()) {
                 onStartNewChat(null)
             } else {
                 onProjectChangedForChat(null)
             }
             scope.launch { preferences.setActiveProjectId(null) }
-            refreshWorkspaceSessions(CLOUD_SCRATCH_WORKSPACE)
+            refreshWorkspaceSessions(OrchConstants.CLOUD_SCRATCH_WORKSPACE)
             return
         }
         val target = workspaceState.value.projects.firstOrNull { it.id == projectId } ?: return
@@ -228,7 +230,7 @@ class WorkspaceViewModel(
         workspaceState.update { it.copy(activeProjectId = target.id) }
         activateProject(target)
         scope.launch { preferences.setActiveProjectId(target.id) }
-        refreshWorkspaceSessions(target.workspace)
+        refreshWorkspaceSessions(target.workspaceUri)
     }
 
     private fun refreshWorkspaceSessions(workspace: String) {
@@ -236,7 +238,7 @@ class WorkspaceViewModel(
             val page = runCatchingSuspend {
                 core.sessionsPage(workspace = workspace, limit = SessionsViewModel.SESSIONS_PAGE_SIZE, cursor = null)
             }.getOrNull() ?: return@launch
-            onMergeWorkspaceSessions(page.items)
+            onMergeWorkspaceSessions(page.sessions)
         }
     }
 
@@ -264,7 +266,7 @@ class WorkspaceViewModel(
                         )
                     }
                     scope.launch { preferences.setActiveProjectId(nextActive?.id) }
-                    onProjectDeleted(projectId, deletedProject?.workspace, nextActive)
+                    onProjectDeleted(projectId, deletedProject?.workspaceUri, nextActive)
                 }
                 .onFailure { error ->
                     workspaceState.update { it.copy(deletingProjectId = null) }
@@ -273,8 +275,8 @@ class WorkspaceViewModel(
         }
     }
 
-    private fun activateProject(project: CloudProjectDto) {
-        onChatWorkspaceChanged(project.workspace)
+    private fun activateProject(project: ProjectDto) {
+        onChatWorkspaceChanged(project.workspaceUri)
         if (isChatProjectLocked()) {
             onStartNewChat(project.id)
         } else {
@@ -345,6 +347,7 @@ class WorkspaceViewModel(
     fun onFileWritten(path: String?) {
         if (path.isNullOrBlank()) return
         val workspace = currentWorkspaceUri()
+        core.invalidateFileCache(workspace)
         artifactLoader.invalidate(workspace, path)
 
         val openSourceKey = when (val state = _artifactUi.value.state) {
@@ -354,7 +357,7 @@ class WorkspaceViewModel(
         }
         if (
             openSourceKey != null &&
-            !openSourceKey.startsWith("blob://") &&
+            !openSourceKey.startsWith("upload://") &&
             !openSourceKey.startsWith("content://") &&
             !openSourceKey.startsWith("diff://") &&
             (path == "." || normalizeFilePath(path) == normalizeFilePath(openSourceKey))
@@ -376,7 +379,7 @@ class WorkspaceViewModel(
 
     fun openFile(path: String) {
         val workspace = currentWorkspaceUri()
-        val isLocalUri = path.startsWith("blob://") || path.startsWith("content://")
+        val isLocalUri = path.startsWith("upload://") || path.startsWith("content://")
         val name = artifactDisplayName(path)
         val subtitle = if (isLocalUri) name else path
         artifactJob?.cancel()
@@ -393,13 +396,14 @@ class WorkspaceViewModel(
         }
     }
 
-    fun openDiff(summary: ToolDiffSummary) {
+    fun openDiff(summary: ToolDiffSummaryDto) {
         val name = "${artifactDisplayName(summary.path)} (diff)"
+        val sessionId = currentSessionId()
         artifactJob?.cancel()
         _artifactUi.update { it.copy(state = ArtifactState.Loading(name, summary.path)) }
         artifactJob = scope.launch {
             val state = try {
-                artifactLoader.loadDiff(summary)
+                artifactLoader.loadDiff(sessionId, summary)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Throwable) {
@@ -426,7 +430,7 @@ class WorkspaceViewModel(
             val message = try {
                 withContext(Dispatchers.IO) {
                     val output = resolver.openOutputStream(destination, "wt")
-                        ?: throw ApiError(-1, "Unable to write the file.")
+                        ?: throw apiError(-1, "Unable to write the file.")
                     val content = state.content
                     if (content is ArtifactContent.Diff) {
                         val patchBytes = formatUnifiedPatch(content.document).toByteArray(Charsets.UTF_8)
@@ -449,15 +453,17 @@ class WorkspaceViewModel(
         }
     }
 
-    suspend fun searchWorkspaceFiles(query: String): List<CloudFileEntry> {
+    suspend fun searchWorkspaceFiles(query: String): List<FileSearchMatchDto> {
         val workspace = currentWorkspaceUri()
-        return runCatchingSuspend { core.files(workspace, query.trim(), 20) }
+        return runCatchingSuspend { core.searchFileNames(workspace, query.trim(), 20) }
             .getOrDefault(emptyList())
     }
 
-    suspend fun loadBlobFile(blobId: String): File? = artifactLoader.loadBlobFile(blobId)
+    suspend fun loadUploadFile(workspaceUri: String, uploadKey: String): File? =
+        artifactLoader.loadUploadFile(workspaceUri, uploadKey)
 
-    suspend fun loadDiffDocument(blobId: String): FileDiffDocument = artifactLoader.loadDiffDocument(blobId)
+    suspend fun loadDiffDocument(toolCallId: String): FileDiffDocumentDto =
+        artifactLoader.loadDiffDocument(currentSessionId(), toolCallId)
 
     fun connectTerminal(workspace: String, cols: Int, rows: Int) = terminal.connect(workspace, cols, rows)
     fun sendTerminalInput(data: String) = terminal.sendInput(data)
@@ -482,7 +488,7 @@ class WorkspaceViewModel(
 
 fun isScratchWorkspace(workspacePath: String?): Boolean {
     val trimmed = workspacePath?.trim().orEmpty()
-    return trimmed.isEmpty() || trimmed == CLOUD_SCRATCH_WORKSPACE
+    return trimmed.isEmpty() || trimmed == OrchConstants.CLOUD_SCRATCH_WORKSPACE
 }
 
 fun normalizeWorkspacePath(workspacePath: String?): String {

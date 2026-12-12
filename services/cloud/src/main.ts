@@ -1,0 +1,341 @@
+import { getRequestListener } from "@hono/node-server";
+import {
+  OrchHost,
+  UserEventHub,
+  createPgRepository,
+  migratePg,
+  type OrchRepository,
+  type OrchUploadStore,
+} from "@orch/core";
+import { CLOUD_SCRATCH_WORKSPACE, NVIDIA_BASE_URL } from "@orch/protocol";
+import * as Sentry from "@sentry/node";
+import { drizzle } from "drizzle-orm/postgres-js";
+import { createServer } from "node:http";
+import os from "node:os";
+import path from "node:path";
+import pino from "pino";
+import postgres from "postgres";
+import { WebSocket, WebSocketServer } from "ws";
+import { CloudAuthService } from "./auth.ts";
+import { BudgetService } from "./budget.ts";
+import { loadCloudConfig } from "./config.ts";
+import { CloudE2bManager, resolveRemoteUploadKeyPath } from "./e2b.ts";
+import { CloudGateways } from "./gateways.ts";
+import { createCloudApp } from "./routes.ts";
+
+const SECRET_RE = /(Bearer\s+)[A-Za-z0-9._~+/-]+/gi;
+
+function scrubText(val: string): string {
+  return val.replace(SECRET_RE, "$1[REDACTED]");
+}
+
+async function main() {
+  const logger = pino({
+    level: process.env.LOG_LEVEL || "info",
+  });
+  const config = loadCloudConfig();
+
+  if (config.sentryDsn) {
+    Sentry.init({
+      dsn: config.sentryDsn,
+      tracesSampleRate: 0.1,
+      beforeSend(event) {
+        if (event.request?.headers) {
+          delete event.request.headers.authorization;
+          delete event.request.headers.cookie;
+        }
+        if (event.message) {
+          event.message = scrubText(event.message);
+        }
+        return event;
+      },
+    });
+  }
+
+  const sql = postgres(config.databaseUrl, {
+    max: 16,
+    idle_timeout: 20,
+    connect_timeout: 10,
+  });
+  const db = drizzle(sql);
+  const pgMigrationsDir = path.resolve(
+    import.meta.dirname,
+    import.meta.filename.endsWith(".ts")
+      ? "../../../packages/core/drizzle/pg"
+      : "drizzle/pg",
+  );
+  await migratePg(db, pgMigrationsDir);
+
+  let hostRef: OrchHost | null = null;
+  const repo: OrchRepository = createPgRepository(
+    db,
+    (sessionId) => hostRef?.isRunning(sessionId) ?? false,
+  );
+
+  const events = new UserEventHub();
+  const auth = new CloudAuthService(config, db);
+  const budget = new BudgetService(config, db);
+  const activeTerminals = new Map<string, number>();
+  const terminalKey = (userId: string, workspaceUri: string) =>
+    `${userId}::${workspaceUri}`;
+
+  const e2b = new CloudE2bManager(config);
+  e2b.setActiveCheck(
+    (userId, workspaceUri) =>
+      (hostRef?.isWorkspaceRunning(userId, workspaceUri) ?? false) ||
+      (activeTerminals.get(terminalKey(userId, workspaceUri)) ?? 0) > 0,
+  );
+  e2b.startSweep();
+
+  const resolveUserSandbox = async (
+    userId: string,
+    workspaceUri: string,
+    knownSandboxId?: string | null,
+  ) => {
+    const [project, dbSandboxId] = await Promise.all([
+      repo.getProjectByWorkspaceUri(userId, workspaceUri),
+      knownSandboxId !== undefined
+        ? Promise.resolve(knownSandboxId)
+        : repo.getWorkspaceSandboxId(userId, workspaceUri),
+    ]);
+    const sandbox = await e2b.ensureSandbox(userId, workspaceUri, {
+      repoUrl: project?.repoUrl ?? null,
+      knownSandboxId: dbSandboxId,
+    });
+    if (sandbox.sandboxId && sandbox.sandboxId !== dbSandboxId) {
+      await repo.setWorkspaceSandboxId(userId, workspaceUri, sandbox.sandboxId);
+    }
+    return sandbox;
+  };
+
+  const uploads: OrchUploadStore = {
+    save: async (userId, workspaceUri, sessionId, input) => {
+      const sandbox = await resolveUserSandbox(userId, workspaceUri);
+      return e2b.saveUpload(sandbox, sessionId, input);
+    },
+    read: async (userId, workspaceUri, key) => {
+      const sandbox = await resolveUserSandbox(userId, workspaceUri);
+      return e2b.readUpload(sandbox, key);
+    },
+    resolveAgentPath: async (_userId, _workspaceUri, key) =>
+      resolveRemoteUploadKeyPath(key).fullPath,
+    deleteSession: async (userId, workspaceUri, sessionId) => {
+      const known = await repo.getWorkspaceSandboxId(userId, workspaceUri);
+      if (!known) return;
+      const sandbox = await resolveUserSandbox(userId, workspaceUri, known).catch(
+        () => null,
+      );
+      if (sandbox) {
+        await e2b.deleteSessionUploads(sandbox, sessionId);
+      }
+    },
+  };
+
+  const gateways = new CloudGateways(config, budget, events);
+
+  const host = new OrchHost({
+    repo,
+    events,
+    uploads,
+    agentDir: path.join(os.tmpdir(), "orch-pi-agent"),
+    getNvidiaApiConfig: async () => ({
+      baseUrl: NVIDIA_BASE_URL,
+      apiKey: config.nvidiaApiKey,
+    }),
+    resolveWorkspace: async (userId, workspaceUri, knownSandboxId) => {
+      const sandbox = await resolveUserSandbox(userId, workspaceUri, knownSandboxId);
+      return {
+        cwd: "/workspace",
+        isRemote: true,
+        sandboxId: sandbox.sandboxId,
+        tools: e2b.createPiTools(sandbox),
+      };
+    },
+    getCustomToolDeps: (userId) => ({
+      webSearch: (args) => gateways.webSearch(args),
+      composioSearch: (args) =>
+        gateways.searchTools(userId, args.query, args.toolkit, args.limit),
+      composioExecute: (args) =>
+        gateways.executeTool(userId, args.slug, args.arguments),
+    }),
+    checkBudgetBeforeRun: async (userId) => {
+      await budget.assertAvailable(userId);
+    },
+    onTurnUsage: async (userId, _sessionId, usage, modelId) => {
+      const updated = await budget.recordUsage(userId, {
+        input: usage.input,
+        output: usage.output,
+        costTotal: budget.computeCostUsd(usage, modelId),
+        modelId,
+      });
+      events.publishUser(userId, { type: "budget_updated", budget: updated });
+    },
+    generateSessionTitle: async (_userId, promptText) =>
+      gateways.generateTitle(promptText),
+  });
+  hostRef = host;
+
+  let draining = false;
+
+  const app = createCloudApp({
+    config,
+    auth,
+    repo,
+    budget,
+    e2b,
+    uploads,
+    resolveUserSandbox,
+    gateways,
+    host,
+    events,
+    isDraining: () => draining,
+  });
+
+  const server = createServer(getRequestListener(app.fetch));
+  const wss = new WebSocketServer({ noServer: true });
+
+  server.on("upgrade", async (req, socket, head) => {
+    try {
+      const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+      if (url.pathname === "/v1/transcribe/ws") {
+        const ticket = url.searchParams.get("ticket");
+        if (ticket) {
+          const uid = gateways.consumeTranscribeTicket(ticket);
+          if (!uid) {
+            socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
+            socket.destroy();
+            return;
+          }
+        } else {
+          const header =
+            req.headers.authorization ||
+            (url.searchParams.get("token")
+              ? `Bearer ${url.searchParams.get("token")}`
+              : "");
+          await auth.verifyBearerToken(header);
+        }
+
+        wss.handleUpgrade(req, socket, head, (ws) => {
+          gateways.connectAssemblyAiBridge(ws);
+        });
+        return;
+      }
+
+      if (url.pathname === "/v1/terminal/ws") {
+        const header =
+          req.headers.authorization ||
+          (url.searchParams.get("token")
+            ? `Bearer ${url.searchParams.get("token")}`
+            : "");
+        const user = await auth.verifyBearerToken(header);
+        const workspaceUri =
+          url.searchParams.get("workspaceUri") || CLOUD_SCRATCH_WORKSPACE;
+        const cols = Math.max(20, Number.parseInt(url.searchParams.get("cols") || "80", 10) || 80);
+        const rows = Math.max(10, Number.parseInt(url.searchParams.get("rows") || "24", 10) || 24);
+
+        const sandbox = await resolveUserSandbox(user.id, workspaceUri);
+
+        const tKey = terminalKey(user.id, workspaceUri);
+        activeTerminals.set(tKey, (activeTerminals.get(tKey) ?? 0) + 1);
+
+        wss.handleUpgrade(req, socket, head, async (ws) => {
+          let cleanedUp = false;
+          const releaseTerminal = () => {
+            if (cleanedUp) return;
+            cleanedUp = true;
+            const prev = activeTerminals.get(tKey) ?? 1;
+            if (prev <= 1) activeTerminals.delete(tKey);
+            else activeTerminals.set(tKey, prev - 1);
+          };
+          try {
+            const handle = await sandbox.pty.create({
+              cols,
+              rows,
+              timeoutMs: 0,
+              envs: { TERM: "xterm-256color" },
+              onData(chunk) {
+                if (ws.readyState === WebSocket.OPEN) {
+                  ws.send(chunk);
+                }
+              },
+            });
+
+            ws.on("message", async (msg, isBinary) => {
+              if (!isBinary) {
+                const text = msg.toString();
+                try {
+                  const ctrl = JSON.parse(text) as {
+                    type?: string;
+                    cols?: number;
+                    rows?: number;
+                    data?: string;
+                  };
+                  if (ctrl.type === "resize" && ctrl.cols && ctrl.rows) {
+                    await sandbox.pty.resize(handle.pid, {
+                      cols: ctrl.cols,
+                      rows: ctrl.rows,
+                    });
+                    return;
+                  }
+                  if (ctrl.type === "input" && typeof ctrl.data === "string") {
+                    await sandbox.pty.sendInput(
+                      handle.pid,
+                      new TextEncoder().encode(ctrl.data),
+                    );
+                    return;
+                  }
+                } catch {
+                  await sandbox.pty.sendInput(
+                    handle.pid,
+                    new TextEncoder().encode(text),
+                  );
+                  return;
+                }
+              }
+              await sandbox.pty.sendInput(handle.pid, new Uint8Array(msg as Buffer));
+            });
+
+            ws.on("close", () => {
+              releaseTerminal();
+              void sandbox.pty.kill(handle.pid).catch(() => undefined);
+            });
+          } catch (err) {
+            releaseTerminal();
+            logger.error({ err }, "failed to create E2B PTY");
+            ws.close(1011, "Failed to open terminal");
+          }
+        });
+        return;
+      }
+
+      socket.write("HTTP/1.1 404 Not Found\r\n\r\n");
+      socket.destroy();
+    } catch {
+      socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
+      socket.destroy();
+    }
+  });
+
+  server.listen(config.port, "0.0.0.0", () => {
+    logger.info({ port: config.port, node: process.version }, "orch-cloud listening");
+  });
+
+  const shutdown = async (sig: string) => {
+    if (draining) return;
+    draining = true;
+    logger.info({ signal: sig }, "draining orch-cloud");
+    await host.disposeAll().catch(() => undefined);
+    await e2b.pauseAllActive().catch(() => undefined);
+    server.close();
+    await sql.end({ timeout: 5 }).catch(() => undefined);
+    process.exit(0);
+  };
+
+  process.on("SIGTERM", () => void shutdown("SIGTERM"));
+  process.on("SIGINT", () => void shutdown("SIGINT"));
+}
+
+main().catch((err) => {
+  console.error("Fatal startup error:", err);
+  process.exit(1);
+});

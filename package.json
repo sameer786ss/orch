@@ -2,14 +2,21 @@
   "name": "orch-monorepo",
   "private": true,
   "packageManager": "pnpm@10.34.9",
+  "engines": {
+    "node": ">=24 <25",
+    "pnpm": ">=10"
+  },
   "scripts": {
     "dev": "turbo run dev",
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
     "lint": "turbo run lint",
-    "gen:api": "cargo run --manifest-path Cargo.toml -p orch-cloud-harness --bin export_openapi && cargo run --manifest-path Cargo.toml -p orch-core --no-default-features --features openapi --bin export_kotlin && cargo run --manifest-path Cargo.toml -p orch --features bindings --bin export_bindings && pnpm --filter @orch/api-client gen"
+    "gen:api": "pnpm --filter @orch/protocol gen && pnpm --filter @orch/api-client gen",
+    "gen:check": "pnpm --filter @orch/protocol gen:check"
   },
   "devDependencies": {
-    "turbo": "^2.5.4"
+    "tsx": "^4.21.0",
+    "turbo": "^2.5.4",
+    "typescript": "~5.8.3"
   }
 }

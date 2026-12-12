@@ -11,7 +11,7 @@ import { useChatStore } from "../../lib/store";
 import { useConnectorsStore } from "../../lib/connectors";
 import { useWorkspaceStore, workspaceMode } from "../../lib/workspaces";
 import { Attachment } from "../common/Attachment";
-import { ChromeLogo, FinderLogo } from "../common/BrandIcons";
+import { FinderLogo } from "../common/BrandIcons";
 import { useFileFinder } from "../panel/FileFinder";
 import { Button, IconButton } from "../ui/Button";
 import { Codicon, type CodiconName } from "../ui/Codicon";
@@ -30,26 +30,26 @@ import { useSuggestions } from "./hooks/useSuggestions";
 
 const PLACEHOLDER = "Ask Orch… (@ to mention files)";
 
-const STARTERS: { icon?: CodiconName; brand?: "chrome" | "finder"; title: string; prompt: string }[] = [
+const STARTERS: { icon?: CodiconName; brand?: "finder"; title: string; prompt: string }[] = [
   {
     brand: "finder",
     title: "Map workspace architecture",
-    prompt: "Walk me through the architecture of this workspace and highlight the main entry points and state stores.",
+    prompt: "Explore this repository and summarize the main modules, entry points, and data flow.",
   },
   {
     icon: "diff",
-    title: "Review recent changes & typecheck",
-    prompt: "Review the latest diffs across the UI shell and composer, then run typecheck to confirm everything is clean.",
+    title: "Review recent git changes",
+    prompt: "Inspect recent git changes or uncommitted diffs in this workspace and flag any bugs or edge cases.",
   },
   {
-    icon: "extensions",
-    title: "Refine UI tokens & interactions",
-    prompt: "Audit @src/global.css and suggest concrete polish improvements for dialogs, dropdowns, and contrast.",
+    icon: "code",
+    title: "Run tests & fix failures",
+    prompt: "Run the project's test suite and typechecker, diagnose any issues, and propose minimal fixes.",
   },
   {
-    brand: "chrome",
-    title: "Harden SSE & browser tab sync",
-    prompt: "Inspect @src/lib/events.ts and check for any reconnect races or duplicate listener leaks across browser tabs.",
+    icon: "flame",
+    title: "Audit dependencies & build",
+    prompt: "Check build configuration, package dependencies, and scripts for redundant setup or potential issues.",
   },
 ];
 
@@ -366,8 +366,6 @@ export function Composer({ home }: { home: boolean }) {
                 <span className="prompt-icon">
                   {starter.brand === "finder" ? (
                     <FinderLogo />
-                  ) : starter.brand === "chrome" ? (
-                    <ChromeLogo />
                   ) : starter.icon ? (
                     <Codicon name={starter.icon} />
                   ) : null}

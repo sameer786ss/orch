@@ -1,6 +1,5 @@
 import { memo } from "react";
-import { useBlobImageUrl, useWorkspaceImageUrl } from "../../lib/images";
-import { native } from "../../lib/native";
+import { useUploadImageUrl, useWorkspaceImageUrl } from "../../lib/images";
 import { Codicon } from "../ui/Codicon";
 import { FileIcon } from "./FileIcon";
 
@@ -8,32 +7,26 @@ interface AttachmentProps {
   name: string;
   isImage: boolean;
   path?: string;
-  blobId?: string;
+  uploadKey?: string;
   previewUrl?: string;
   onOpen?: () => void;
   onRemove?: () => void;
-}
-
-function isLocalAbsolutePath(path?: string): path is string {
-  return Boolean(path && !path.startsWith("cloud://") && !path.startsWith("web:") && /^([a-zA-Z]:[\\/]|\/)/.test(path));
 }
 
 export const Attachment = memo(function Attachment({
   name,
   isImage,
   path,
-  blobId,
+  uploadKey,
   previewUrl,
   onOpen,
   onRemove,
 }: AttachmentProps) {
-  const blobSrc = useBlobImageUrl(isImage && blobId ? blobId : null);
-  const localAssetSrc =
-    isImage && !blobSrc && !previewUrl && isLocalAbsolutePath(path) ? native.localFileUrl(path) : null;
+  const uploadSrc = useUploadImageUrl(isImage && uploadKey ? uploadKey : null);
   const workspaceSrc = useWorkspaceImageUrl(
-    isImage && !blobSrc && !previewUrl && !localAssetSrc && path && !path.startsWith("web:") ? path : null
+    isImage && !uploadSrc && !previewUrl && path && !path.startsWith("web:") ? path : null,
   );
-  const src = previewUrl ?? blobSrc ?? localAssetSrc ?? workspaceSrc;
+  const src = previewUrl ?? uploadSrc ?? workspaceSrc;
 
   return (
     <div
@@ -50,7 +43,9 @@ export const Attachment = memo(function Attachment({
         }
       }}
     >
-      <span className="attach-thumb">{isImage && src ? <img src={src} alt={name} /> : <FileIcon name={name} />}</span>
+      <span className="attach-thumb">
+        {isImage && src ? <img src={src} alt={name} /> : <FileIcon name={name} />}
+      </span>
       <span className="truncate">{name}</span>
       {onRemove && (
         <button

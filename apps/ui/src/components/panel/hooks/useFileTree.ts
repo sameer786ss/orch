@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDebouncedCallback } from "use-debounce";
-import type { CloudDirListing, CloudTreeEntry } from "@orch/api-client";
 import { useArtifactsStore } from "../../../lib/artifacts";
-import { listWorkspaceDir } from "../../../lib/files";
+import { listWorkspaceDir, type CloudDirListing, type CloudTreeEntry } from "../../../lib/files";
 import { errorMessage } from "../../../lib/transport";
 import { useWorkspaceStore } from "../../../lib/workspaces";
 

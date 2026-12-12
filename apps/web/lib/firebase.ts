@@ -22,6 +22,7 @@ function getCloudApiUrl(): string {
 const ALLOWED_REDIRECT_URIS = new Set([
   'orch://auth-callback',
   'https://code.orch.live/auth-callback',
+  'http://localhost:5173/auth-callback',
   'http://localhost:1421/auth-callback',
   'http://localhost:1420/auth-callback',
 ])
@@ -138,7 +139,7 @@ export async function signOutFirebase(): Promise<void> {
 export function abandonUnverifiedUserKeepalive(idToken: string): void {
   const url = process.env.NEXT_PUBLIC_CLOUD_API_URL?.trim().replace(/\/+$/, '')
   if (!url || !idToken) return
-  void fetch(`${url}/auth/abandon`, {
+  void fetch(`${url}/v1/auth/abandon`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${idToken}`,
@@ -169,7 +170,7 @@ export async function createAuthHandoff(
   session: SignedInSession,
   codeChallenge: string,
 ): Promise<string> {
-  const resp = await fetch(`${getCloudApiUrl()}/auth/handoff`, {
+  const resp = await fetch(`${getCloudApiUrl()}/v1/auth/handoff`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

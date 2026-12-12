@@ -2,8 +2,10 @@ package com.orch.app.ui.components
 
 import android.content.ClipData
 import android.content.Context
+import android.text.format.Formatter
 import androidx.browser.customtabs.CustomTabColorSchemeParams
 import androidx.browser.customtabs.CustomTabsIntent
+import androidx.compose.ui.platform.LocalContext
 import androidx.core.net.toUri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -129,11 +131,8 @@ fun openOAuthBrowser(context: Context, url: String) {
         .launchUrl(context, uri)
 }
 
-fun formatByteSize(bytes: Long): String = when {
-    bytes < 1024L -> "$bytes B"
-    bytes < 1024L * 1024L -> String.format(Locale.US, "%.1f KB", bytes / 1024.0)
-    else -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
-}
+@Composable
+fun formatByteSize(bytes: Long): String = Formatter.formatShortFileSize(LocalContext.current, bytes)
 
 @Composable
 fun OrchDivider(

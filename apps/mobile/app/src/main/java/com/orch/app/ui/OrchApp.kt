@@ -55,10 +55,12 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.orch.app.data.ArtifactState
 import com.orch.app.data.AuthManager
+import com.orch.app.protocol.AndroidReleaseDto
 import com.orch.app.ui.chat.ChatScreen
 import com.orch.app.ui.components.ArtifactModalBottomSheet
 import com.orch.app.ui.components.ArtifactPanelContent
@@ -96,18 +98,19 @@ private enum class AppScreen { Chat, Connectors }
 @Composable
 fun OrchApp(
     authManager: AuthManager,
-    userScope: UserScope,
+    viewModelStoreOwner: ViewModelStoreOwner,
     userId: String,
     userName: String?,
     userEmail: String?,
     userPhotoUrl: String?,
-    deepLinks: Flow<Uri>
+    deepLinks: Flow<Uri>,
+    onLatestRelease: (AndroidReleaseDto?) -> Unit = {}
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val application = context.applicationContext as Application
     val vm: OrchViewModel = viewModel(
-        viewModelStoreOwner = userScope,
+        viewModelStoreOwner = viewModelStoreOwner,
         key = userId,
         factory = remember(application, authManager) { OrchViewModel.factory(application, authManager) }
     )
@@ -134,6 +137,8 @@ fun OrchApp(
     }
 
     LaunchedEffect(vm) { vm.notices.collectLatest { snackbar.showSnackbar(it) } }
+    val latestRelease by vm.latestRelease.collectAsStateWithLifecycle()
+    LaunchedEffect(latestRelease) { onLatestRelease(latestRelease) }
     LaunchedEffect(deepLinks, vm) {
         deepLinks.collect { uri -> vm.onOAuthRedirect(uri) }
     }
@@ -422,8 +427,8 @@ private fun ChatPaneHost(
     val connectorIcons by remember(vm) {
         vm.connectors.map { state ->
             state.items.mapNotNull { item ->
-                item.definition.iconUrl?.trim()?.takeIf { it.isNotEmpty() }?.let {
-                    item.definition.id.lowercase() to it
+                item.definition.logo?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                    item.definition.slug.lowercase() to it
                 }
             }.toMap()
         }.distinctUntilChanged()
@@ -455,7 +460,7 @@ private fun ChatPaneHost(
         onOpenDiff = vm.workspaceController::openDiff,
         onLoadEarlier = vm.chatController::loadEarlier,
         onRetryLoad = { vm.chatController.openSession(chat.sessionId, force = true) },
-        loadBlob = vm.workspaceController::loadBlobFile,
+        loadUpload = vm.workspaceController::loadUploadFile,
         loadDiff = vm.workspaceController::loadDiffDocument,
         onStartDictation = vm.chatController::startDictation,
         onPushDictationPcm = vm.chatController::pushDictationPcm,

@@ -1,6 +1,6 @@
 import { memo, useEffect, useState } from "react";
 import { Progress as ProgressPrimitive } from "radix-ui";
-import type { SessionSummary } from "@orch/api-client";
+import type { SessionSummary } from "../../lib/viewTypes";
 import { useAuthStore } from "../../lib/auth";
 import { useConnectorsStore } from "../../lib/connectors";
 import { IS_WEB } from "../../lib/env";

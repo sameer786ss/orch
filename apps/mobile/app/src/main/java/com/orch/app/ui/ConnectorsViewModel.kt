@@ -1,23 +1,22 @@
 package com.orch.app.ui
 
+import com.orch.app.BuildConfig
 import com.orch.app.data.CoreBridge
-import com.orch.app.data.runCatchingSuspend
-import com.orch.app.data.toApiError
+import com.orch.app.protocol.ComposioToolkitDto
+import com.orch.app.protocol.runCatchingSuspend
+import com.orch.app.protocol.toApiError
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import com.orch.app.protocol.ConnectorAccountDto
-import com.orch.app.protocol.ConnectorCatalogEntry
 
 data class ConnectorItemUi(
-    val definition: ConnectorCatalogEntry,
-    val accountId: String? = null,
-    val connected: Boolean = false,
+    val definition: ComposioToolkitDto,
+    val accountId: String? = definition.connectionId,
+    val connected: Boolean = definition.connected,
     val busy: Boolean = false
 )
 
@@ -36,28 +35,25 @@ class ConnectorsViewModel(
     val connectors: StateFlow<ConnectorsUi> = _connectors.asStateFlow()
 
     private var connectorsJob: Job? = null
-    private var lastLoadedAccounts: List<ConnectorAccountDto> = emptyList()
-    private var connectorDefinitions: List<ConnectorCatalogEntry> = emptyList()
 
     fun loadConnectors() {
         if (connectorsJob?.isActive == true) return
         _connectors.update { it.copy(loading = true, error = null) }
         connectorsJob = scope.launch {
-            val catalogDeferred = async { runCatchingSuspend { core.connectorCatalog() } }
-            val accountsDeferred = async { runCatchingSuspend { core.connectorAccounts() } }
-            val definitions = catalogDeferred.await().getOrElse { error ->
-                _connectors.update { state -> state.copy(loading = false, error = error.toApiError().message) }
-                return@launch
-            }
-            connectorDefinitions = definitions
-            accountsDeferred.await()
-                .onSuccess { accounts ->
-                    lastLoadedAccounts = accounts
-                    val busyIds = _connectors.value.items
+            runCatchingSuspend { core.connectors() }
+                .onSuccess { toolkits ->
+                    val busySlugs = _connectors.value.items
                         .filter { it.busy }
-                        .mapTo(HashSet()) { it.definition.id }
+                        .mapTo(HashSet()) { it.definition.slug }
                     _connectors.value = ConnectorsUi(
-                        items = rebuildConnectors(definitions, accounts, busyIds),
+                        items = toolkits.map { toolkit ->
+                            ConnectorItemUi(
+                                definition = toolkit,
+                                accountId = toolkit.connectionId,
+                                connected = toolkit.connected,
+                                busy = toolkit.slug in busySlugs
+                            )
+                        },
                         loading = false
                     )
                 }
@@ -67,73 +63,67 @@ class ConnectorsViewModel(
         }
     }
 
-    fun connectConnector(id: String, onOpenUrl: (String) -> Unit) {
-        val current = _connectors.value.items.firstOrNull { it.definition.id == id } ?: return
+    fun connectConnector(slug: String, onOpenUrl: (String) -> Unit) {
+        val current = _connectors.value.items.firstOrNull { it.definition.slug == slug } ?: return
         if (current.busy) return
-        setConnectorBusy(id, true)
+        setConnectorBusy(slug, true)
         scope.launch {
-            runCatchingSuspend { core.connectConnector(id) }
+            runCatchingSuspend {
+                core.connectConnector(
+                    toolkit = slug,
+                    callbackUrl = "${BuildConfig.ORCH_WEB_BASE_URL}/oauth/composio?platform=mobile"
+                ).redirectUrl
+            }
                 .onSuccess { url ->
-                    setConnectorBusy(id, false)
-                    onOpenUrl(url)
+                    setConnectorBusy(slug, false)
+                    if (!url.isNullOrBlank()) {
+                        onOpenUrl(url)
+                    } else {
+                        loadConnectors()
+                    }
                 }
                 .onFailure { error ->
-                    setConnectorBusy(id, false)
+                    setConnectorBusy(slug, false)
                     reportError(error)
                 }
         }
     }
 
-    fun disconnectConnector(id: String, accountId: String) {
-        val current = _connectors.value.items.firstOrNull { it.definition.id == id } ?: return
+    fun disconnectConnector(slug: String, accountId: String) {
+        val current = _connectors.value.items.firstOrNull { it.definition.slug == slug } ?: return
         if (current.busy) return
-        setConnectorBusy(id, true)
+        setConnectorBusy(slug, true)
         scope.launch {
             runCatchingSuspend { core.disconnectConnector(accountId) }
                 .onSuccess {
-                    lastLoadedAccounts = lastLoadedAccounts.filterNot {
-                        it.id == accountId || it.toolkit.equals(id, ignoreCase = true)
+                    _connectors.update { state ->
+                        state.copy(
+                            items = state.items.map { item ->
+                                if (item.definition.slug == slug) {
+                                    item.copy(
+                                        definition = item.definition.copy(connected = false, connectionId = null),
+                                        accountId = null,
+                                        connected = false,
+                                        busy = false
+                                    )
+                                } else {
+                                    item
+                                }
+                            },
+                            loading = false
+                        )
                     }
-                    val busyIds = _connectors.value.items
-                        .filter { it.busy && it.definition.id != id }
-                        .mapTo(HashSet()) { it.definition.id }
-                    _connectors.value = ConnectorsUi(
-                        items = rebuildConnectors(connectorDefinitions, lastLoadedAccounts, busyIds),
-                        loading = false
-                    )
                 }
                 .onFailure { error ->
-                    setConnectorBusy(id, false)
+                    setConnectorBusy(slug, false)
                     reportError(error)
                 }
         }
     }
 
-    private fun setConnectorBusy(id: String, busy: Boolean) {
+    private fun setConnectorBusy(slug: String, busy: Boolean) {
         _connectors.update { state ->
-            state.copy(items = state.items.map { if (it.definition.id == id) it.copy(busy = busy) else it })
-        }
-    }
-
-    private fun rebuildConnectors(
-        definitions: List<ConnectorCatalogEntry>,
-        accounts: List<ConnectorAccountDto>,
-        busyIds: Set<String>
-    ): List<ConnectorItemUi> {
-        val byToolkit = HashMap<String, ConnectorAccountDto>()
-        for (acc in accounts) {
-            if (acc.status.equals("ACTIVE", ignoreCase = true)) {
-                byToolkit.putIfAbsent(acc.toolkit.lowercase(), acc)
-            }
-        }
-        return definitions.map { def ->
-            val match = byToolkit[def.id.lowercase()]
-            ConnectorItemUi(
-                definition = def,
-                accountId = match?.id,
-                connected = match != null,
-                busy = def.id in busyIds
-            )
+            state.copy(items = state.items.map { if (it.definition.slug == slug) it.copy(busy = busy) else it })
         }
     }
 }

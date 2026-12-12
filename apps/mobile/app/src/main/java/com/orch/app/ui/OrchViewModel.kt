@@ -6,15 +6,16 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.orch.app.data.ApiError
 import com.orch.app.data.ArtifactLoader
 import com.orch.app.data.AuthManager
 import com.orch.app.data.CoreBridge
 import com.orch.app.data.OrchPreferences
-import com.orch.app.data.runCatchingSuspend
-import com.orch.app.data.toApiError
-import com.orch.app.protocol.BudgetDto
+import com.orch.app.protocol.AndroidReleaseDto
+import com.orch.app.protocol.BudgetStatusDto
+import com.orch.app.protocol.OrchApiException
 import com.orch.app.protocol.UserEvent
+import com.orch.app.protocol.runCatchingSuspend
+import com.orch.app.protocol.toApiError
 import com.orch.app.terminal.TerminalUi
 import io.sentry.Breadcrumb
 import io.sentry.Sentry
@@ -33,7 +34,7 @@ import java.io.File
 import java.net.UnknownHostException
 
 data class BudgetUi(
-    val budget: BudgetDto? = null,
+    val budget: BudgetStatusDto? = null,
     val loading: Boolean = true,
     val error: String? = null
 )
@@ -53,6 +54,9 @@ class OrchViewModel(
 
     private val _budget = MutableStateFlow(BudgetUi())
     val budget: StateFlow<BudgetUi> = _budget.asStateFlow()
+
+    private val _latestRelease = MutableStateFlow<AndroidReleaseDto?>(null)
+    val latestRelease: StateFlow<AndroidReleaseDto?> = _latestRelease.asStateFlow()
 
     private val _notices = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val notices: SharedFlow<String> = _notices.asSharedFlow()
@@ -82,6 +86,7 @@ class OrchViewModel(
             artifactLoader = artifactLoader,
             resolver = resolver,
             workspaceState = _workspace,
+            currentSessionId = { chatController.chat.value.sessionId },
             currentWorkspaceUri = { chatController.chat.value.workspaceUri },
             isChatProjectLocked = { chatController.chat.value.projectLocked },
             onProjectChangedForChat = { project -> chatController.onActiveProjectChanged(project) },
@@ -133,7 +138,7 @@ class OrchViewModel(
     }
 
     private fun captureUnexpected(error: Throwable) {
-        if (error !is CancellationException && error !is UnknownHostException && error !is ApiError) {
+        if (error !is CancellationException && error !is UnknownHostException && error !is OrchApiException) {
             Sentry.captureException(error)
         }
     }
@@ -157,6 +162,7 @@ class OrchViewModel(
 
             chatController.setLimits(boot.limits)
             _budget.value = BudgetUi(budget = boot.budget, loading = false)
+            _latestRelease.value = boot.latestAndroidRelease
             chatController.applyModels(boot.models, savedModelIdDeferred.await(), savedEffortDeferred.await())
             workspaceController.applyProjects(boot.projects)
             sessionsController.refreshSessions()
@@ -167,17 +173,25 @@ class OrchViewModel(
         if (event is UserEvent.Heartbeat) return
         viewModelScope.launch {
             when (event) {
-                is UserEvent.SessionChanged -> {
-                    sessionsController.onSessionChanged(event)
+                is UserEvent.SessionUpdated -> {
+                    sessionsController.onSessionUpdated(event)
                     sessionsController.scheduleRefreshSessions()
-                    chatController.handleSessionChanged(event)
+                    chatController.handleSessionUpdated(event)
                 }
                 is UserEvent.SessionDeleted -> {
                     sessionsController.onSessionDeleted(event)
                     chatController.handleSessionDeleted(event)
                 }
-                is UserEvent.ProjectsChanged -> workspaceController.refreshProjects()
-                is UserEvent.BudgetChanged -> refreshBudget()
+                is UserEvent.BudgetUpdated -> {
+                    _budget.value = BudgetUi(budget = event.budget, loading = false)
+                }
+                is UserEvent.WorkspaceFilesChanged -> {
+                    if (event.paths.isEmpty()) {
+                        workspaceController.onFileWritten(".")
+                    } else {
+                        event.paths.forEach { workspaceController.onFileWritten(it) }
+                    }
+                }
                 is UserEvent.ResyncRequired -> {
                     Sentry.addBreadcrumb(
                         Breadcrumb().apply {

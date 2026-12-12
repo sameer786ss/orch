@@ -1,6 +1,7 @@
 package com.orch.app.ui.chat
 
 import android.net.Uri
+import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
@@ -28,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -56,17 +58,14 @@ import com.orch.app.chat.PendingRow
 import com.orch.app.chat.TextRow
 import com.orch.app.chat.UserRow
 import com.orch.app.chat.WorkRow
-import com.orch.app.protocol.AttachmentView
-import com.orch.app.protocol.FileDiffDocument
+import com.orch.app.protocol.AttachmentViewDto
+import com.orch.app.protocol.FileDiffDocumentDto
 import com.orch.app.protocol.MessageItemView
-import com.orch.app.protocol.ToolDiffSummary
-import com.orch.app.protocol.ToolDisplayInfo
-import com.orch.app.protocol.ToolIcon
-import com.orch.app.protocol.ToolStatus
+import com.orch.app.protocol.ToolDiffSummaryDto
+import com.orch.app.protocol.ToolDisplayInfoDto
 import com.orch.app.ui.components.InlineDiffCard
 import com.orch.app.ui.components.OrchBanner
 import com.orch.app.ui.components.OrchCopyButton
-import com.orch.app.ui.components.formatByteSize
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.icons.FileIcon
@@ -76,23 +75,26 @@ import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchMotion
 import com.orch.app.ui.theme.OrchShimmerText
 import com.orch.app.ui.theme.OrchSuccess
+import kotlinx.coroutines.delay
 import java.io.File
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.time.Duration.Companion.milliseconds
 
 @Composable
 fun ChatRowView(
     row: ChatRow,
+    workspaceUri: String,
     connectorIcons: Map<String, String> = emptyMap(),
-    loadBlob: suspend (String) -> File?,
-    loadDiff: suspend (String) -> FileDiffDocument,
+    loadUpload: suspend (String, String) -> File?,
+    loadDiff: suspend (String) -> FileDiffDocumentDto,
     onOpenFile: (String) -> Unit,
-    onOpenDiff: (ToolDiffSummary) -> Unit,
+    onOpenDiff: (ToolDiffSummaryDto) -> Unit,
     onLoadEarlier: () -> Unit
 ) {
     when (row) {
-        is UserRow -> UserBubble(row, loadBlob, onOpenFile)
+        is UserRow -> UserBubble(row, workspaceUri, loadUpload, onOpenFile)
         is WorkRow -> WorkBlock(row, connectorIcons, loadDiff, onOpenFile, onOpenDiff)
         is TextRow -> ChatMarkdown(row.text, incremental = row.live)
         is PendingRow -> OrchShimmerText(row.label)
@@ -119,7 +121,8 @@ private fun Modifier.maxWidthFraction(fraction: Float, maxCap: androidx.compose.
 @Composable
 private fun UserBubble(
     row: UserRow,
-    loadBlob: suspend (String) -> File?,
+    workspaceUri: String,
+    loadUpload: suspend (String, String) -> File?,
     onOpenFile: (String) -> Unit
 ) {
     Column(
@@ -136,7 +139,7 @@ private fun UserBubble(
                     .padding(bottom = if (row.text.isNotBlank()) 4.dp else 0.dp)
             ) {
                 row.attachments.forEachIndexed { index, attachment ->
-                    AttachmentChip(attachment, row.previewUris.getOrNull(index), loadBlob, onOpenFile)
+                    AttachmentChip(attachment, workspaceUri, row.previewUris.getOrNull(index), loadUpload, onOpenFile)
                 }
             }
         }
@@ -217,23 +220,24 @@ private fun UserBubble(
 
 @Composable
 private fun AttachmentChip(
-    attachment: AttachmentView,
+    attachment: AttachmentViewDto,
+    workspaceUri: String,
     previewUri: String?,
-    loadBlob: suspend (String) -> File?,
+    loadUpload: suspend (String, String) -> File?,
     onOpenFile: (String) -> Unit
 ) {
     val path = attachment.path
-    val blobId = attachment.blobId
-    val blobFile by produceState<File?>(null, blobId, attachment.isImage, previewUri) {
-        value = if (previewUri == null && attachment.isImage && !blobId.isNullOrBlank()) {
-            loadBlob(blobId)
+    val uploadKey = attachment.uploadKey
+    val uploadFile by produceState<File?>(null, workspaceUri, uploadKey, attachment.isImage, previewUri) {
+        value = if (previewUri == null && attachment.isImage && !uploadKey.isNullOrBlank()) {
+            loadUpload(workspaceUri, uploadKey)
         } else {
             null
         }
     }
     val targetPath = when {
         !path.isNullOrBlank() -> path
-        !blobId.isNullOrBlank() -> "blob://$blobId/${Uri.encode(attachment.name)}"
+        !uploadKey.isNullOrBlank() -> "upload://$uploadKey"
         !previewUri.isNullOrBlank() -> "$previewUri#name=${Uri.encode(attachment.name)}"
         else -> null
     }
@@ -242,27 +246,11 @@ private fun AttachmentChip(
     } else {
         Modifier
     }
-    val tileWidth = remember(attachment.width, attachment.height) {
-        val w = attachment.width?.toFloat()
-        val h = attachment.height?.toFloat()
-        if (w != null && h != null && w > 0f && h > 0f) {
-            (72f * (w / h)).coerceIn(56f, 120f).dp
-        } else {
-            72.dp
-        }
-    }
     val imageDescription = remember(attachment) {
-        buildList {
-            add(attachment.name)
-            val w = attachment.width
-            val h = attachment.height
-            if (w != null && h != null && w > 0u && h > 0u) add("${w}x${h}")
-            attachment.sizeBytes?.takeIf { it > 0uL }?.let { add(formatByteSize(it.toLong())) }
-            attachment.mimeType?.takeIf { it.isNotBlank() }?.let { add(it) }
-        }.joinToString(", ")
+        listOfNotNull(attachment.name, attachment.mime?.takeIf { it.isNotBlank() }).joinToString(", ")
     }
     val imageTileModifier = Modifier
-        .size(width = tileWidth, height = 72.dp)
+        .size(72.dp)
         .clip(MaterialTheme.shapes.medium)
         .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.84f))
         .border(OrchGlass.CardBorder, MaterialTheme.shapes.medium)
@@ -275,10 +263,10 @@ private fun AttachmentChip(
             contentScale = ContentScale.Crop,
             modifier = imageTileModifier
         )
-        attachment.isImage && !blobId.isNullOrBlank() -> {
-            if (blobFile != null) {
+        attachment.isImage && !uploadKey.isNullOrBlank() -> {
+            if (uploadFile != null) {
                 AsyncImage(
-                    model = blobFile,
+                    model = uploadFile,
                     contentDescription = imageDescription,
                     contentScale = ContentScale.Crop,
                     modifier = imageTileModifier
@@ -288,18 +276,13 @@ private fun AttachmentChip(
             }
         }
         else -> {
-            val displayName = attachment.lineRange?.takeIf { it.isNotBlank() }
-                ?.let { "${attachment.name}:$it" }
-                ?: attachment.name
-            val detailLabel = remember(attachment.sizeBytes, attachment.mimeType) {
-                val sizeLabel = attachment.sizeBytes?.takeIf { it > 0uL }?.let { formatByteSize(it.toLong()) }
-                val mimeLabel = attachment.mimeType
+            val detailLabel = remember(attachment.mime) {
+                attachment.mime
                     ?.substringAfter('/', "")
                     ?.substringBefore(';')
                     ?.trim()
                     ?.takeIf { it.isNotEmpty() && it != "octet-stream" }
                     ?.uppercase(Locale.US)
-                sizeLabel ?: mimeLabel
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -316,7 +299,7 @@ private fun AttachmentChip(
                     size = 15.dp
                 )
                 Text(
-                    text = displayName,
+                    text = attachment.name,
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
@@ -339,7 +322,7 @@ private fun AttachmentChip(
 private fun liveWorkStatus(items: List<MessageItemView>): String {
     for (i in items.indices.reversed()) {
         val item = items[i]
-        if (item is MessageItemView.ToolCall && item.status == ToolStatus.RUNNING) {
+        if (item is MessageItemView.ToolCall && item.status == "running") {
             val target = (item.display.filename ?: item.display.targetText ?: "")
                 .replace(Whitespace, " ")
                 .trim()
@@ -353,9 +336,9 @@ private fun liveWorkStatus(items: List<MessageItemView>): String {
 private fun WorkBlock(
     row: WorkRow,
     connectorIcons: Map<String, String>,
-    loadDiff: suspend (String) -> FileDiffDocument,
+    loadDiff: suspend (String) -> FileDiffDocumentDto,
     onOpenFile: (String) -> Unit,
-    onOpenDiff: (ToolDiffSummary) -> Unit
+    onOpenDiff: (ToolDiffSummaryDto) -> Unit
 ) {
     var toggled by rememberSaveable(row.key, row.live) { mutableStateOf<Boolean?>(null) }
     val open = toggled ?: row.live
@@ -530,9 +513,9 @@ private fun ThinkingBlock(item: MessageItemView.Reasoning) {
 private fun ToolRow(
     item: MessageItemView.ToolCall,
     connectorIcons: Map<String, String>,
-    loadDiff: suspend (String) -> FileDiffDocument,
+    loadDiff: suspend (String) -> FileDiffDocumentDto,
     onOpenFile: (String) -> Unit,
-    onOpenDiff: (ToolDiffSummary) -> Unit
+    onOpenDiff: (ToolDiffSummaryDto) -> Unit
 ) {
     var expanded by rememberSaveable(item.id) { mutableStateOf(false) }
     val output = item.output?.trim().orEmpty()
@@ -561,7 +544,7 @@ private fun ToolRow(
                 )
                 .padding(vertical = 4.dp)
         ) {
-            if (item.status == ToolStatus.RUNNING) {
+            if (item.status == "running") {
                 OrchShimmerText(
                     text = item.display.activeLabel,
                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
@@ -574,7 +557,7 @@ private fun ToolRow(
                 )
             }
             ToolTarget(item.display, connectorIcons, onOpenFile, Modifier.weight(1f, fill = false))
-            if (item.status == ToolStatus.ERROR) {
+            if (item.status == "error") {
                 Codicon(
                     glyph = Codicons.Warning,
                     contentDescription = "Tool call failed",
@@ -611,7 +594,7 @@ private fun ToolRow(
                         onOpenFullDiff = onOpenDiff
                     )
                 }
-                if (output.isNotEmpty() && (diff == null || item.status == ToolStatus.ERROR)) {
+                if (output.isNotEmpty() && (diff == null || item.status == "error")) {
                     Text(
                         text = output,
                         style = MaterialTheme.typography.bodyMedium,
@@ -631,20 +614,20 @@ private fun ToolRow(
     }
 }
 
-private fun ToolIcon.codiconGlyph(): String = when (this) {
-    ToolIcon.TERMINAL -> Codicons.Terminal
-    ToolIcon.SEARCH -> Codicons.Search
-    ToolIcon.GLOBE -> Codicons.Globe
-    ToolIcon.BOOK -> Codicons.Book
-    ToolIcon.CPU -> Codicons.Chip
-    ToolIcon.ZAP_OFF -> Codicons.Flame
-    ToolIcon.FOLDER -> Codicons.Folder
-    ToolIcon.FILE -> Codicons.File
+private fun toolIconGlyph(icon: String): String = when (icon) {
+    "terminal" -> Codicons.Terminal
+    "search" -> Codicons.Search
+    "globe" -> Codicons.Globe
+    "book" -> Codicons.Book
+    "cpu" -> Codicons.Chip
+    "zapOff" -> Codicons.Flame
+    "folder" -> Codicons.Folder
+    else -> Codicons.File
 }
 
 @Composable
 private fun ToolTarget(
-    display: ToolDisplayInfo,
+    display: ToolDisplayInfoDto,
     connectorIcons: Map<String, String>,
     onOpenFile: (String) -> Unit,
     modifier: Modifier
@@ -670,15 +653,15 @@ private fun ToolTarget(
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.size(14.dp)
             )
-        } else if (display.icon == ToolIcon.FILE || display.icon == ToolIcon.FOLDER) {
+        } else if (display.icon == "file" || display.icon == "folder") {
             FileIcon(
                 name = target.orEmpty(),
-                isDir = display.icon == ToolIcon.FOLDER,
+                isDir = display.icon == "folder",
                 size = 14.dp
             )
         } else {
             Codicon(
-                glyph = display.icon.codiconGlyph(),
+                glyph = toolIconGlyph(display.icon),
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 size = 14.dp
@@ -697,7 +680,7 @@ private fun ToolTarget(
 }
 
 @Composable
-private fun FileTag(display: ToolDisplayInfo, filename: String, onOpenFile: (String) -> Unit, modifier: Modifier) {
+private fun FileTag(display: ToolDisplayInfoDto, filename: String, onOpenFile: (String) -> Unit, modifier: Modifier) {
     val path = display.fullPath
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -729,10 +712,10 @@ private fun FileTag(display: ToolDisplayInfo, filename: String, onOpenFile: (Str
         display.lineRange?.let {
             Text(it, style = metricStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        display.addedLines?.takeIf { it > 0u }?.let {
+        display.addedLines?.takeIf { it > 0L }?.let {
             Text("+$it", style = metricStyle, color = OrchSuccess)
         }
-        display.removedLines?.takeIf { it > 0u }?.let {
+        display.removedLines?.takeIf { it > 0L }?.let {
             Text("-$it", style = metricStyle, color = OrchError)
         }
     }
@@ -828,4 +811,34 @@ private fun EarlierButton(loading: Boolean, failed: Boolean, onLoad: () -> Unit)
             }
         }
     }
+}
+
+private fun formatDurationSeconds(ms: Long?): String? {
+    if (ms == null || ms < 1_000L) return null
+    val d = ms.milliseconds
+    return d.toComponents { hours, minutes, seconds, _ ->
+        when {
+            hours > 0L -> "${hours}h ${minutes}m"
+            minutes > 0 -> if (seconds > 0) "${minutes}m ${seconds}s" else "${minutes}m"
+            else -> "${seconds}s"
+        }
+    }
+}
+
+@Composable
+private fun rememberLiveDurationMs(active: Boolean, durationMs: Long?): Long? {
+    var liveMs by remember { mutableStateOf(durationMs) }
+    LaunchedEffect(active, durationMs) {
+        if (!active || durationMs == null) {
+            liveMs = durationMs
+            return@LaunchedEffect
+        }
+        val anchor = SystemClock.elapsedRealtime()
+        liveMs = durationMs
+        while (true) {
+            delay(1_000L)
+            liveMs = durationMs + (SystemClock.elapsedRealtime() - anchor).coerceAtLeast(0L)
+        }
+    }
+    return if (active) liveMs else durationMs
 }

@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Editor } from "@tiptap/react";
 import { useDebouncedCallback } from "use-debounce";
-import type { CloudFileEntry } from "@orch/api-client";
-import { listWorkspaceFiles } from "../../../lib/files";
+import { listWorkspaceFiles, type CloudFileEntry } from "../../../lib/files";
 
 interface MentionToken {
   query: string;

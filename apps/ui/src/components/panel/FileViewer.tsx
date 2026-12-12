@@ -1,11 +1,10 @@
 import { useEffect, useState } from "react";
+import { classifyViewerKind, type ViewerKind } from "@orch/protocol";
 import { useArtifactsStore } from "../../lib/artifacts";
 import { readBinaryFile, readTextFile } from "../../lib/files";
 import { useWorkspaceImageUrl } from "../../lib/images";
-import { native } from "../../lib/native";
 import { errorMessage } from "../../lib/transport";
 import { getBasename, getExt, useCopy } from "../../lib/utils";
-import { useWorkspaceStore, workspaceMode } from "../../lib/workspaces";
 import { FileIcon } from "../common/FileIcon";
 import { IconButton } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
@@ -13,34 +12,16 @@ import { Markdown } from "../chat/Markdown";
 import { Crumbs } from "./Crumbs";
 import { SourceView } from "./SourceView";
 
-type FileKind = "image" | "video" | "audio" | "binary" | "text";
+type FileKind = ViewerKind;
 
 const MIMES = {
   video: { mp4: "video/mp4", webm: "video/webm", ogg: "video/ogg", mov: "video/quicktime", avi: "video/x-msvideo", mkv: "video/x-matroska", m4v: "video/mp4" },
   audio: { mp3: "audio/mpeg", wav: "audio/wav", flac: "audio/flac", aac: "audio/aac", ogg: "audio/ogg", m4a: "audio/mp4", opus: "audio/opus" },
 } as const;
 
-const PREVIEW_IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "webp", "gif", "bmp", "ico", "svg", "avif", "heic", "heif"]);
-const BINARY = new Set(["zip", "tar", "gz", "bz2", "7z", "rar", "wasm", "ttf", "otf", "woff", "woff2", "db", "sqlite", "sqlite3", "bin", "exe", "dll", "so", "dylib"]);
-const MARKDOWN = /\.(md|markdown|mdown|mkdn|mdx)$/i;
-
-function classify(path: string): FileKind {
-  const ext = getExt(path);
-  if (PREVIEW_IMAGE_EXTS.has(ext)) return "image";
-  if (ext in MIMES.video) return "video";
-  if (ext in MIMES.audio) return "audio";
-  if (BINARY.has(ext)) return "binary";
-  return "text";
-}
-
 function mimeFor(kind: "video" | "audio", path: string): string {
   const table: Record<string, string> = MIMES[kind];
   return table[getExt(path)] ?? (kind === "video" ? "video/mp4" : "audio/mpeg");
-}
-
-function resolveLocalPath(root: string | null, path: string): string {
-  if (!root || path.startsWith("/") || /^[A-Za-z]:[\\/]/.test(path) || path.startsWith("\\\\")) return path;
-  return `${root.replace(/[\\/]+$/, "")}/${path}`;
 }
 
 const LOADING = (
@@ -72,15 +53,12 @@ function ImagePreview({ path, version }: { path: string; version: number }) {
 
 function MediaPreview({ path, kind }: { path: string; kind: "video" | "audio" }) {
   const mime = mimeFor(kind, path);
-  const root = useWorkspaceStore((s) => s.current?.path ?? s.scratchPath);
-  const cloud = useWorkspaceStore((s) => workspaceMode(s.current) === "cloud");
   const [blobSrc, setBlobSrc] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     setBlobSrc(null);
     setError(null);
-    if (!cloud) return;
     let cancelled = false;
     let url: string | null = null;
     readBinaryFile(path).then(
@@ -95,9 +73,9 @@ function MediaPreview({ path, kind }: { path: string; kind: "video" | "audio" })
       cancelled = true;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [cloud, path, mime]);
+  }, [path, mime]);
 
-  const src = cloud ? blobSrc : native.localFileUrl(resolveLocalPath(root, path));
+  const src = blobSrc;
 
   return (
     <div className="media-view" data-kind={kind}>
@@ -126,15 +104,17 @@ interface LoadedFile {
 }
 
 async function loadFile(path: string): Promise<LoadedFile> {
-  const kind = classify(path);
-  if (kind !== "text") return { path, kind, content: "", truncated: false };
+  const preKind = classifyViewerKind(path);
+  if (preKind !== "text" && preKind !== "markdown") {
+    return { path, kind: preKind, content: "", truncated: false };
+  }
   const file = await readTextFile(path);
-  return { path, kind, content: file.content, truncated: file.truncated };
+  const kind = file.viewerKind ?? preKind;
+  return { path, kind, content: file.content ?? "", truncated: file.truncated };
 }
 
 export function FileViewer({ path }: { path: string }) {
   const version = useArtifactsStore((s) => s.fileVersions[path] ?? 0);
-  const isMarkdown = MARKDOWN.test(path);
   const [mode, setMode] = useState<"preview" | "code">("preview");
   const [file, setFile] = useState<LoadedFile | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -169,7 +149,8 @@ export function FileViewer({ path }: { path: string }) {
   }, [path, version, reload]);
 
   const kind = current?.kind;
-  const isText = !kind || kind === "text";
+  const isMarkdown = kind === "markdown";
+  const isText = !kind || kind === "text" || isMarkdown;
 
   return (
     <>

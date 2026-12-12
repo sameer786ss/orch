@@ -28,11 +28,10 @@ android {
     versionCode = providers.environmentVariable("VERSION_CODE").orNull?.toIntOrNull() ?: 1_000_002
     versionName = providers.environmentVariable("VERSION_NAME").orNull ?: "1.0.2"
 
-    val gcpFunctionsUrl = providers.environmentVariable("GCP_FUNCTIONS_URL").orNull?.trim()?.takeIf { it.isNotEmpty() }
-      ?: error("GCP_FUNCTIONS_URL is not set")
-    buildConfigField("String", "GCP_FUNCTIONS_URL", "\"${gcpFunctionsUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
+    val cloudApiUrl = providers.environmentVariable("CLOUD_API_URL").orNull?.trim()?.takeIf { it.isNotEmpty() }
+      ?: "https://orchapi.duckdns.org"
+    buildConfigField("String", "CLOUD_API_URL", "\"${cloudApiUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
     buildConfigField("String", "ORCH_WEB_BASE_URL", "\"https://orch.live\"")
-    buildConfigField("String", "ORCH_UPDATE_REPO", "\"sameer786ss/orch\"")
     buildConfigField("String", "ORCH_TERMS_URL", "\"https://orch.live/terms\"")
     buildConfigField("String", "ORCH_PRIVACY_URL", "\"https://orch.live/privacy\"")
     val sentryDsn = providers.environmentVariable("SENTRY_DSN_MOB").orNull?.trim()?.takeIf { it.isNotEmpty() }
@@ -88,18 +87,32 @@ dependencies {
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.material3)
+  implementation(libs.androidx.compose.material3.adaptive)
+  implementation(libs.androidx.window.core)
+  implementation(libs.androidx.pdf.compose)
+  implementation(libs.androidx.pdf.viewer)
+  implementation(libs.androidx.pdf.document.service)
   implementation(libs.androidx.datastore.preferences)
   implementation(libs.androidx.lifecycle.runtime.compose)
   implementation(libs.androidx.lifecycle.viewmodel.compose)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.serialization.json)
+  implementation(libs.ktor.client.core)
+  implementation(libs.ktor.client.okhttp)
+  implementation(libs.ktor.client.auth)
+  implementation(libs.ktor.client.content.negotiation)
+  implementation(libs.ktor.serialization.kotlinx.json)
+  implementation(libs.ktor.client.websockets)
   implementation(libs.okhttp)
-  implementation(libs.jna) { artifact { type = "aar" } }
   implementation(libs.coil.compose)
   implementation(libs.coil.gif)
   implementation(libs.coil.svg)
   implementation(libs.coil.network.okhttp)
+  implementation(libs.telephoto.zoomable.image.coil3)
   implementation(libs.markdown.renderer.m3)
+  implementation(libs.highlights)
+  implementation(libs.connectbot.termlib)
+  implementation(libs.tink.android)
   implementation(libs.haze)
   implementation(libs.haze.blur)
   implementation(libs.haze.glass)

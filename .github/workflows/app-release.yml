@@ -19,48 +19,19 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-26.04
-    timeout-minutes: 60
-    env:
-      CARGO_INCREMENTAL: "0"
-      CARGO_PROFILE_DEV_DEBUG: "0"
-      CARGO_PROFILE_RELEASE_DEBUG: "0"
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "64"
-      GRADLE_OPTS: "-Xmx8g -XX:+UseParallelGC -XX:MaxMetaspaceSize=1g -Dkotlin.daemon.jvm.options=-Xmx4g"
+    timeout-minutes: 45
     steps:
-      - name: Configure NDK r30 + JDK 21
+      - name: Configure JDK 21
         run: |
           if [[ -n "${JAVA_HOME_21_X64:-}" ]]; then
             echo "JAVA_HOME=${JAVA_HOME_21_X64}" >> "$GITHUB_ENV"
             echo "${JAVA_HOME_21_X64}/bin" >> "$GITHUB_PATH"
           fi
-          if [[ -n "${ANDROID_NDK_LATEST_HOME:-}" ]]; then
-            echo "ANDROID_NDK_HOME=${ANDROID_NDK_LATEST_HOME}" >> "$GITHUB_ENV"
-            echo "ANDROID_NDK_ROOT=${ANDROID_NDK_LATEST_HOME}" >> "$GITHUB_ENV"
-          fi
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 1
           persist-credentials: false
-
-      - uses: ./.github/actions/setup-rust
-        with:
-          targets: aarch64-linux-android
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          prefix-key: rust-app-release
-          shared-key: app-release
-          cache-all-crates: false
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
-      - name: Install cargo-ndk
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-ndk
-
-      - name: Build Rust client-core (arm64-v8a), UniFFI & Kotlin protocol bindings
-        run: bash scripts/build-android-core.sh
 
       - uses: gradle/actions/setup-gradle@v6
         with:
@@ -70,11 +41,11 @@ jobs:
       - name: Build signed arm64-v8a release APK
         working-directory: apps/mobile
         env:
-          GCP_FUNCTIONS_URL: ${{ secrets.GCP_FUNCTIONS_URL }}
+          CLOUD_API_URL: https://orchapi.duckdns.org
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.RELEASE_KEYSTORE_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           SENTRY_DSN_MOB: ${{ secrets.SENTRY_DSN_MOB }}
         run: |
           set -euo pipefail
@@ -87,36 +58,14 @@ jobs:
           export KEYSTORE_PATH="$RUNNER_TEMP/release.jks"
           trap 'rm -f "$RUNNER_TEMP/release.jks"' EXIT
 
-          gradle :app:assembleRelease --no-daemon --parallel --build-cache --configuration-cache --no-watch-fs
+          gradle :app:assembleRelease --no-daemon
 
           src="app/build/outputs/apk/release/app-release.apk"
           test -s "$src"
-          cp "$src" Orch-arm64-v8a.apk
+          cp "$src" Orch.apk
 
-          BUILD_TOOLS_DIR="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -maxdepth 1 -mindepth 1 | sort -V | tail -n1)"
-          "$BUILD_TOOLS_DIR/zipalign" -c -P 16 4 Orch-arm64-v8a.apk
-
-          NDK_OBJDUMP="${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objdump"
-          if [[ ! -x "$NDK_OBJDUMP" ]]; then
-            NDK_OBJDUMP="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/ndk" -name llvm-objdump | sort -V | tail -n1)"
-          fi
-          if [[ -n "$NDK_OBJDUMP" ]]; then
-            TMP_SO_DIR="$RUNNER_TEMP/apk_so_check"
-            rm -rf "$TMP_SO_DIR"
-            unzip -q Orch-arm64-v8a.apk 'lib/arm64-v8a/*.so' -d "$TMP_SO_DIR"
-            for so in "$TMP_SO_DIR"/lib/arm64-v8a/*.so; do
-              echo "Checking ELF LOAD alignment: $so"
-              loads="$("$NDK_OBJDUMP" -p "$so" | grep -E '^\s*LOAD')"
-              echo "$loads"
-              if echo "$loads" | grep -qvE 'align 2\*\*(14|1[5-9]|[2-9][0-9])'; then
-                echo "ELF LOAD alignment below 16 KB in $so" >&2
-                exit 1
-              fi
-            done
-          fi
-
-          sha256="$(sha256sum Orch-arm64-v8a.apk | awk '{print $1}')"
-          size_bytes="$(stat -c%s Orch-arm64-v8a.apk)"
+          sha256="$(sha256sum Orch.apk | awk '{print $1}')"
+          size_bytes="$(stat -c%s Orch.apk)"
 
           cat > app-latest.json <<EOF
           {
@@ -124,13 +73,13 @@ jobs:
             "versionName": "${VERSION_NAME}",
             "tag": "${tag}",
             "abi": "arm64-v8a",
-            "apkUrl": "https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}/Orch-arm64-v8a.apk",
+            "apkUrl": "https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}/Orch.apk",
             "sha256": "${sha256}",
             "sizeBytes": ${size_bytes}
           }
           EOF
 
-      - name: Publish arm64-v8a APK atomically
+      - name: Publish APK atomically
         working-directory: apps/mobile
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -140,14 +89,14 @@ jobs:
           tag="app-v${version}"
           gh release delete "$tag" --yes --cleanup-tag || true
           gh release create "$tag" \
-            Orch-arm64-v8a.apk \
+            Orch.apk \
             app-latest.json \
             --draft \
             --target "$GITHUB_SHA" \
             --title "Orch Mobile v${version}" \
             --notes ""
           assets="$(gh release view "$tag" --json assets --jq '.assets[].name')"
-          for required in Orch-arm64-v8a.apk app-latest.json; do
+          for required in Orch.apk app-latest.json; do
             case $'\n'"$assets"$'\n' in
               *$'\n'"$required"$'\n'*) ;;
               *)
@@ -164,5 +113,4 @@ jobs:
     uses: ./.github/workflows/prune-caches.yml
     with:
       prefixes: |
-        rust-app-release-
         gradle-home-v1|

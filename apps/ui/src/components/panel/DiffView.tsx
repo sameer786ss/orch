@@ -1,12 +1,14 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import type { DiffLine, FileDiffDocument, ToolDiffSummary } from "@orch/api-client";
 import { useArtifactsStore } from "../../lib/artifacts";
 import {
   diffChangeLabel,
   fetchDiffDocument,
   formatUnifiedPatch,
   peekDiffDocument,
+  type DiffLine,
+  type FileDiffDocument,
+  type ToolDiffSummary,
 } from "../../lib/diffs";
 import { highlightSourceTokens, languageForPath, type TokenSpan } from "../../lib/shiki";
 import { errorMessage } from "../../lib/transport";
@@ -65,13 +67,13 @@ const PAD = 8;
 
 export const DiffView = memo(function DiffView({ summary }: { summary: ToolDiffSummary }) {
   const scrollRef = useRef<HTMLDivElement>(null);
-  const [doc, setDoc] = useState<FileDiffDocument | null>(() => peekDiffDocument(summary.blobId));
+  const [doc, setDoc] = useState<FileDiffDocument | null>(() => peekDiffDocument(summary.id));
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [tokens, setTokens] = useState<TokenSpan[][] | null>(null);
 
   useEffect(() => {
-    const cached = peekDiffDocument(summary.blobId);
+    const cached = peekDiffDocument(summary.id);
     if (cached) {
       setDoc(cached);
       setError(null);
@@ -80,7 +82,7 @@ export const DiffView = memo(function DiffView({ summary }: { summary: ToolDiffS
     let cancelled = false;
     setDoc(null);
     setError(null);
-    void fetchDiffDocument(summary.blobId).then(
+    void fetchDiffDocument(summary.id).then(
       (loaded) => {
         if (!cancelled) setDoc(loaded);
       },
@@ -91,7 +93,7 @@ export const DiffView = memo(function DiffView({ summary }: { summary: ToolDiffS
     return () => {
       cancelled = true;
     };
-  }, [summary.blobId, attempt]);
+  }, [summary.id, attempt]);
 
   const indexed = useMemo(() => (doc ? buildIndexedDiff(doc) : null), [doc]);
   const lang = useMemo(() => languageForPath(summary.path), [summary.path]);
@@ -131,13 +133,13 @@ export const DiffView = memo(function DiffView({ summary }: { summary: ToolDiffS
     <>
       <div className="toolbar">
         <Crumbs path={summary.path} />
-        <span className="diff-badge" data-change={summary.changeKind}>
-          {diffChangeLabel(summary.changeKind)}
+        <span className="diff-badge" data-change={summary.kind}>
+          {diffChangeLabel(summary.kind)}
         </span>
         <span className="toolbar-meta">
-          {summary.addedLines > 0 && <span className="chip-add">+{summary.addedLines}</span>}
-          {summary.addedLines > 0 && summary.removedLines > 0 && " "}
-          {summary.removedLines > 0 && <span className="chip-del">-{summary.removedLines}</span>}
+          {summary.added > 0 && <span className="chip-add">+{summary.added}</span>}
+          {summary.added > 0 && summary.removed > 0 && " "}
+          {summary.removed > 0 && <span className="chip-del">-{summary.removed}</span>}
         </span>
         {doc?.truncated && <span className="badge">Truncated</span>}
         <div className="toolbar-group">
@@ -149,7 +151,7 @@ export const DiffView = memo(function DiffView({ summary }: { summary: ToolDiffS
           >
             {copied ? <Codicon name="check" /> : <Codicon name="copy" />}
           </IconButton>
-          {summary.changeKind !== "deleted" && (
+          {summary.kind !== "deleted" && (
             <IconButton
               label="Open file"
               size="xs"

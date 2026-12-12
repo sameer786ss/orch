@@ -2,6 +2,7 @@ import { useEffect, type ReactNode } from "react";
 import { domAnimation, LazyMotion, MotionConfig } from "motion/react";
 import { ErrorBoundary, type FallbackProps } from "react-error-boundary";
 import { useAuthStore } from "./lib/auth";
+import { useConnectorsStore } from "./lib/connectors";
 import { IS_WEB } from "./lib/env";
 import { useCloudEvents } from "./lib/events";
 import { native } from "./lib/native";
@@ -20,6 +21,25 @@ import { SignIn } from "./components/screens/SignIn";
 
 function Shell() {
   useCloudEvents();
+  useEffect(() => {
+    if (IS_WEB) return;
+    let unsub: (() => void) | undefined;
+    void native
+      .onDeepLink((url) => {
+        try {
+          const parsed = new URL(url);
+          if (parsed.protocol === "orch:" && parsed.hostname === "oauth" && parsed.pathname === "/composio") {
+            void useConnectorsStore.getState().refresh();
+          }
+        } catch {
+          // ignore malformed deep link URL
+        }
+      })
+      .then((fn) => {
+        unsub = fn;
+      });
+    return () => unsub?.();
+  }, []);
   return (
     <div className="app">
       <Frame />

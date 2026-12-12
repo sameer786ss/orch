@@ -1,16 +1,20 @@
 package com.orch.app.ui
 
 import com.orch.app.data.CoreBridge
-import com.orch.app.data.runCatchingSuspend
+import com.orch.app.protocol.runCatchingSuspend
+import com.orch.app.protocol.SessionSummaryDto
+import com.orch.app.protocol.UserEvent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import com.orch.app.protocol.SessionSummary
-import com.orch.app.protocol.UserEvent
+import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
+
+fun sessionUpdatedMillis(iso: String): Long =
+    runCatching { Instant.parse(iso).toEpochMilli() }.getOrDefault(0L)
 
 class SessionsViewModel(
     private val scope: CoroutineScope,
@@ -43,7 +47,7 @@ class SessionsViewModel(
             }
             if (generation != listGeneration) return@launch
             res.onSuccess { page ->
-                val fresh = filterDeleting(page.items)
+                val fresh = filterDeleting(page.sessions)
                 workspaceState.update { state ->
                     state.copy(
                         sessions = mergePreservingWorkspaceSessions(fresh, state.sessions),
@@ -63,15 +67,15 @@ class SessionsViewModel(
         }
     }
 
-    suspend fun loadSessions(): List<SessionSummary>? {
+    suspend fun loadSessions(): List<SessionSummaryDto>? {
         refreshDebounceJob?.cancel()
         loadMoreJob?.cancel()
         val generation = ++listGeneration
         val page = runCatchingSuspend {
             core.sessionsPage(limit = SESSIONS_PAGE_SIZE, cursor = null)
         }.getOrNull() ?: return null
-        if (generation != listGeneration) return filterDeleting(page.items)
-        val fresh = filterDeleting(page.items)
+        if (generation != listGeneration) return filterDeleting(page.sessions)
+        val fresh = filterDeleting(page.sessions)
         workspaceState.update { state ->
             state.copy(
                 sessions = mergePreservingWorkspaceSessions(fresh, state.sessions),
@@ -93,11 +97,11 @@ class SessionsViewModel(
             runCatchingSuspend { core.sessionsPage(limit = SESSIONS_PAGE_SIZE, cursor = cursor) }
                 .onSuccess { page ->
                     if (generation != listGeneration) return@onSuccess
-                    val filtered = filterDeleting(page.items)
+                    val filtered = filterDeleting(page.sessions)
                     workspaceState.update { state ->
                         val existing = state.sessions.mapTo(HashSet()) { it.id }
                         val merged = (state.sessions + filtered.filter { existing.add(it.id) })
-                            .sortedByDescending { it.updatedAt }
+                            .sortedByDescending { sessionUpdatedMillis(it.updatedAt) }
                         state.copy(
                             sessions = merged,
                             sessionsNextCursor = page.nextCursor,
@@ -113,23 +117,25 @@ class SessionsViewModel(
         }
     }
 
-    fun mergeWorkspaceSessions(items: List<SessionSummary>) {
+    fun mergeWorkspaceSessions(items: List<SessionSummaryDto>) {
         val filtered = filterDeleting(items)
         if (filtered.isEmpty()) return
         workspaceState.update { state ->
-            val byId = LinkedHashMap<String, SessionSummary>(state.sessions.size + filtered.size)
+            val byId = LinkedHashMap<String, SessionSummaryDto>(state.sessions.size + filtered.size)
             for (existing in state.sessions) {
                 if (existing.id !in deleting) byId[existing.id] = existing
             }
             for (incoming in filtered) {
                 val prev = byId[incoming.id]
-                byId[incoming.id] = if (prev == null || incoming.updatedAt >= prev.updatedAt) {
+                byId[incoming.id] = if (prev == null ||
+                    sessionUpdatedMillis(incoming.updatedAt) >= sessionUpdatedMillis(prev.updatedAt)
+                ) {
                     incoming
                 } else {
                     prev
                 }
             }
-            state.copy(sessions = byId.values.sortedByDescending { it.updatedAt })
+            state.copy(sessions = byId.values.sortedByDescending { sessionUpdatedMillis(it.updatedAt) })
         }
     }
 
@@ -151,7 +157,7 @@ class SessionsViewModel(
         workspaceState.update { state ->
             state.copy(
                 sessions = state.sessions.filterNot {
-                    it.workspacePath?.trim()?.trimEnd('/') == target
+                    it.workspaceUri.trim().trimEnd('/') == target
                 }
             )
         }
@@ -161,7 +167,7 @@ class SessionsViewModel(
         workspaceState.update { state ->
             state.copy(
                 sessions = state.sessions.map { s ->
-                    if (s.id == sessionId && s.running) s.copy(running = false) else s
+                    if (s.id == sessionId && s.isRunning) s.copy(isRunning = false) else s
                 }
             )
         }
@@ -169,21 +175,32 @@ class SessionsViewModel(
 
     fun ensureLiveSession(sessionId: String, workspaceUri: String, nowMillis: Long) {
         if (sessionId in deleting) return
+        val isoNow = Instant.ofEpochMilli(nowMillis).toString()
         workspaceState.update { state ->
             val exists = state.sessions.any { it.id == sessionId }
             val updated = if (exists) {
                 state.sessions.map { s ->
-                    if (s.id == sessionId) s.copy(running = true, updatedAt = maxOf(s.updatedAt, nowMillis)) else s
-                }.sortedByDescending { it.updatedAt }
+                    if (s.id == sessionId) {
+                        val nextUpdated = if (nowMillis >= sessionUpdatedMillis(s.updatedAt)) isoNow else s.updatedAt
+                        s.copy(isRunning = true, updatedAt = nextUpdated)
+                    } else {
+                        s
+                    }
+                }.sortedByDescending { sessionUpdatedMillis(it.updatedAt) }
             } else {
                 listOf(
-                    SessionSummary(
+                    SessionSummaryDto(
                         id = sessionId,
-                        title = null,
-                        workspacePath = workspaceUri,
-                        updatedAt = nowMillis,
-                        contextTokens = 0L,
-                        running = true
+                        workspaceUri = workspaceUri,
+                        title = "New chat",
+                        model = "",
+                        thinkingLevel = "low",
+                        totalInputTokens = 0L,
+                        totalOutputTokens = 0L,
+                        totalCostUsd = 0.0,
+                        isRunning = true,
+                        createdAt = isoNow,
+                        updatedAt = isoNow
                     )
                 ) + state.sessions
             }
@@ -191,31 +208,9 @@ class SessionsViewModel(
         }
     }
 
-    fun onSessionChanged(event: UserEvent.SessionChanged) {
-        if (event.sessionId in deleting) return
-        workspaceState.update { state ->
-            val existing = state.sessions.firstOrNull { it.id == event.sessionId }
-            val updatedItem = if (existing != null) {
-                existing.copy(
-                    title = event.title ?: existing.title,
-                    workspacePath = event.workspace.ifBlank { existing.workspacePath },
-                    running = event.running,
-                    updatedAt = maxOf(existing.updatedAt, event.updatedAt)
-                )
-            } else {
-                SessionSummary(
-                    id = event.sessionId,
-                    title = event.title,
-                    workspacePath = event.workspace,
-                    updatedAt = event.updatedAt,
-                    contextTokens = 0L,
-                    running = event.running
-                )
-            }
-            val list = (listOf(updatedItem) + state.sessions.filterNot { it.id == event.sessionId })
-                .sortedByDescending { it.updatedAt }
-            state.copy(sessions = filterDeleting(list))
-        }
+    fun onSessionUpdated(event: UserEvent.SessionUpdated) {
+        if (event.session.id in deleting) return
+        mergeWorkspaceSessions(listOf(event.session))
     }
 
     fun onSessionDeleted(event: UserEvent.SessionDeleted) {
@@ -229,19 +224,19 @@ class SessionsViewModel(
     }
 
     private fun mergePreservingWorkspaceSessions(
-        fresh: List<SessionSummary>,
-        previous: List<SessionSummary>
-    ): List<SessionSummary> {
+        fresh: List<SessionSummaryDto>,
+        previous: List<SessionSummaryDto>
+    ): List<SessionSummaryDto> {
         if (previous.isEmpty()) return fresh
         val freshIds = fresh.mapTo(HashSet()) { it.id }
-        val minFreshTs = fresh.minOfOrNull { it.updatedAt } ?: Long.MIN_VALUE
+        val minFreshTs = fresh.minOfOrNull { sessionUpdatedMillis(it.updatedAt) } ?: Long.MIN_VALUE
         val carried = previous.filter { old ->
-            old.id !in freshIds && old.id !in deleting && old.updatedAt < minFreshTs
+            old.id !in freshIds && old.id !in deleting && sessionUpdatedMillis(old.updatedAt) < minFreshTs
         }
-        return if (carried.isEmpty()) fresh else (fresh + carried).sortedByDescending { it.updatedAt }
+        return if (carried.isEmpty()) fresh else (fresh + carried).sortedByDescending { sessionUpdatedMillis(it.updatedAt) }
     }
 
-    private fun filterDeleting(items: List<SessionSummary>): List<SessionSummary> =
+    private fun filterDeleting(items: List<SessionSummaryDto>): List<SessionSummaryDto> =
         if (deleting.isEmpty()) items else items.filterNot { it.id in deleting }
 
     companion object {

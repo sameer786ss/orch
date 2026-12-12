@@ -1,5 +1,5 @@
 [Unit]
-Description=OrchCloud harness
+Description=Orch Cloud Server (Node 24 + Hono + pi)
 After=network-online.target
 Wants=network-online.target
 
@@ -7,16 +7,19 @@ Wants=network-online.target
 Type=simple
 User=orch
 Group=orch
+WorkingDirectory=/opt/orch
 EnvironmentFile=/etc/orch.env
-ExecStart=/opt/orch/orch-cloud-harness
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/node /opt/orch/dist/main.js
 Restart=always
 RestartSec=2
-# Allows the graceful-shutdown hook (25s grace) to flush active runs and pause sandboxes.
+# Allows graceful-shutdown hook (25s grace) to flush active runs and pause E2B sandboxes.
 TimeoutStopSec=35
 LimitNOFILE=65536
 MemoryMax=1536M
 NoNewPrivileges=true
 ProtectSystem=strict
+ReadWritePaths=/opt/orch
 ProtectHome=true
 PrivateTmp=true
 PrivateDevices=true

@@ -106,9 +106,13 @@ export function LegalArticle({ children }: { children: ReactNode }) {
 export function DownloadButtons({ includeMobile = true }: { includeMobile?: boolean }) {
   return (
     <div className="flex flex-wrap items-center gap-3">
-      <Button size="lg" nativeButton={false} render={<a href={DOWNLOAD_LINKS.macUniversal} />}>
+      <Button size="lg" nativeButton={false} render={<a href={DOWNLOAD_LINKS.macArm64} />}>
         <AppleIcon />
-        <span>macOS (Universal)</span>
+        <span>macOS (Apple Silicon)</span>
+      </Button>
+      <Button size="lg" variant="outline" nativeButton={false} render={<a href={DOWNLOAD_LINKS.macX64} />}>
+        <AppleIcon />
+        <span>macOS (Intel)</span>
       </Button>
       <Button size="lg" variant="outline" nativeButton={false} render={<a href={DOWNLOAD_LINKS.windowsExe} />}>
         <WindowsIcon />
@@ -357,9 +361,13 @@ export function DispatchBanner({
           <p className="text-muted-foreground">{description}</p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <Button size="lg" nativeButton={false} render={<a href={DOWNLOAD_LINKS.macUniversal} />}>
+          <Button size="lg" nativeButton={false} render={<a href={DOWNLOAD_LINKS.macArm64} />}>
             <AppleIcon />
-            <span>macOS</span>
+            <span>macOS (ARM64)</span>
+          </Button>
+          <Button size="lg" variant="outline" nativeButton={false} render={<a href={DOWNLOAD_LINKS.macX64} />}>
+            <AppleIcon />
+            <span>macOS (Intel)</span>
           </Button>
           <Button size="lg" variant="outline" nativeButton={false} render={<a href={DOWNLOAD_LINKS.windowsExe} />}>
             <WindowsIcon />

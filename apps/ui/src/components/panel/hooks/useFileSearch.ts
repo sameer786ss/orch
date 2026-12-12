@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useDebouncedCallback } from "use-debounce";
-import type { CloudFileEntry } from "@orch/api-client";
-import { listWorkspaceFiles } from "../../../lib/files";
+import { listWorkspaceFiles, type CloudFileEntry } from "../../../lib/files";
 import { errorMessage } from "../../../lib/transport";
 
 const SEARCH_LIMIT = 200;

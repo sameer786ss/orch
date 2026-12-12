@@ -30,13 +30,15 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.orch.app.data.AuthManager
 import com.orch.app.data.AuthUser
 import com.orch.app.ui.OrchApp
-import com.orch.app.ui.UserScope
 import com.orch.app.ui.auth.AuthScreen
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchTheme
@@ -90,16 +92,28 @@ class MainActivity : ComponentActivity() {
 
 private enum class RootStage { Splash, Auth, Workspace }
 
+private class UserViewModelScope : ViewModel(), ViewModelStoreOwner {
+    override val viewModelStore = ViewModelStore()
+
+    fun reset() {
+        viewModelStore.clear()
+    }
+
+    override fun onCleared() {
+        viewModelStore.clear()
+    }
+}
+
 @Composable
 private fun AppRoot(
     authManager: AuthManager,
     deepLinks: Flow<Uri>
 ) {
-    val userScope: UserScope = viewModel()
+    val userScope: UserViewModelScope = viewModel()
     val updates: UpdateViewModel = viewModel()
     val update by updates.dialog.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_START) {
-        updates.check()
+        updates.onForeground()
         authManager.syncProfileIfNeeded()
     }
     val initialized by authManager.initialized.collectAsStateWithLifecycle()
@@ -153,12 +167,13 @@ private fun AppRoot(
                     key(current.id) {
                         OrchApp(
                             authManager = authManager,
-                            userScope = userScope,
+                            viewModelStoreOwner = userScope,
                             userId = current.id,
                             userName = current.displayName,
                             userEmail = current.email,
                             userPhotoUrl = current.photoUrl,
-                            deepLinks = deepLinks
+                            deepLinks = deepLinks,
+                            onLatestRelease = updates::onBootstrapRelease
                         )
                     }
                 }

@@ -3,26 +3,16 @@ package com.orch.app.ui.components
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.pdf.PdfRenderer
 import android.net.Uri
-import android.os.ParcelFileDescriptor
-import android.util.LruCache
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContract
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -42,30 +32,24 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
-import coil3.compose.AsyncImagePainter
+import androidx.core.content.FileProvider
+import androidx.pdf.ExperimentalPdfApi
+import androidx.pdf.PdfDocument
+import androidx.pdf.SandboxedPdfLoader
+import androidx.pdf.compose.PdfViewer
+import androidx.pdf.compose.PdfViewerState
 import com.orch.app.data.ArtifactContent
 import com.orch.app.data.ArtifactState
 import com.orch.app.ui.chat.ChatMarkdown
@@ -73,14 +57,10 @@ import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.icons.FileIcon
 import com.orch.app.ui.theme.OrchDimens
-import com.orch.app.ui.theme.OrchGlass
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.asExecutor
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
 import java.io.File
-import java.util.concurrent.atomic.AtomicBoolean
 
 @Composable
 fun ArtifactModalBottomSheet(
@@ -92,14 +72,45 @@ fun ArtifactModalBottomSheet(
 ) {
     if (state is ArtifactState.Hidden) return
 
+    val ready = state as? ArtifactState.Ready
+    val launcher = rememberLauncherForActivityResult(CreateDocumentWithMime()) { uri ->
+        if (uri != null) onSave(uri)
+    }
+    val download = {
+        val current = state as? ArtifactState.Ready
+        if (current != null && !saving) {
+            launcher.launch(current.name to (current.mime.ifBlank { DEFAULT_MIME }))
+        }
+    }
+
     OrchBottomSheet(
         onDismiss = onDismiss,
         fullScreen = true
     ) {
-        ArtifactPanelContent(
+        val name = when (state) {
+            is ArtifactState.Loading -> state.name
+            is ArtifactState.Failed -> state.name
+            is ArtifactState.Ready -> state.name
+            ArtifactState.Hidden -> ""
+        }
+        val subtitle = when (state) {
+            is ArtifactState.Loading -> state.path
+            is ArtifactState.Failed -> state.path
+            is ArtifactState.Ready -> state.sizeBytes?.let { "${state.path}  ·  ${formatByteSize(it)}" } ?: state.path
+            ArtifactState.Hidden -> ""
+        }
+        val canDownload = ready != null && ready.content !is ArtifactContent.Diff
+        val copyText = (ready?.content as? ArtifactContent.Text)?.text
+            ?: (ready?.content as? ArtifactContent.Diff)?.let { formatUnifiedPatch(it.document) }
+
+        ArtifactViewerContent(
             state = state,
+            name = name,
+            subtitle = subtitle,
+            canDownload = canDownload,
+            copyText = copyText,
             saving = saving,
-            onSave = onSave,
+            download = download,
             onOpenFile = onOpenFile,
             onDismiss = onDismiss
         )
@@ -107,113 +118,47 @@ fun ArtifactModalBottomSheet(
 }
 
 @Composable
-fun ArtifactPanelContent(
+private fun ArtifactViewerContent(
     state: ArtifactState,
+    name: String,
+    subtitle: String,
+    canDownload: Boolean,
+    copyText: String?,
     saving: Boolean,
-    onSave: (Uri) -> Unit,
-    onOpenFile: (String) -> Unit = {},
+    download: () -> Unit,
+    onOpenFile: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    if (state is ArtifactState.Hidden) return
-
-    val name: String
-    val downloadName: String
-    val subtitle: String
-    val mime: String
-    val canDownload: Boolean
-    val isDownloadOnly: Boolean
-    val isDiff: Boolean
-    val copyableText: String?
-    when (state) {
-        is ArtifactState.Ready -> {
-            name = state.name
-            subtitle = state.sizeBytes?.let { "${state.path}  ·  ${formatByteSize(it)}" } ?: state.path
-            mime = state.mime.ifBlank { DEFAULT_MIME }
-            canDownload = true
-            isDownloadOnly = state.content is ArtifactContent.DownloadOnly
-            isDiff = state.content is ArtifactContent.Diff
-            downloadName = if (isDiff) "${state.path.substringAfterLast('/')}.patch" else name
-            copyableText = when (val c = state.content) {
-                is ArtifactContent.Text -> c.text
-                is ArtifactContent.Diff -> formatUnifiedPatch(c.document)
-                else -> null
-            }
-        }
-        is ArtifactState.Failed -> {
-            name = state.name
-            downloadName = state.name
-            subtitle = state.path
-            mime = DEFAULT_MIME
-            canDownload = false
-            isDownloadOnly = false
-            isDiff = false
-            copyableText = null
-        }
-        is ArtifactState.Loading -> {
-            name = state.name
-            downloadName = state.name
-            subtitle = state.path
-            mime = DEFAULT_MIME
-            canDownload = false
-            isDownloadOnly = false
-            isDiff = false
-            copyableText = null
-        }
-        ArtifactState.Hidden -> return
-    }
-
-    val saveContract = remember { CreateDocumentWithMime() }
-    val saveLauncher = rememberLauncherForActivityResult(saveContract) { destination ->
-        if (destination != null) onSave(destination)
-    }
-    val download = {
-        if (canDownload) {
-            saveLauncher.launch(downloadName to mime)
-        }
-    }
-
     Column(modifier = Modifier.fillMaxSize()) {
         OrchSheetHeader(
             title = name,
             subtitle = subtitle,
-            leading = {
-                if (isDiff) {
-                    Codicon(
-                        glyph = Codicons.Diff,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        size = 20.dp
-                    )
-                } else {
-                    FileIcon(name = name, size = 22.dp)
-                }
-            },
+            leadingIcon = { FileIcon(name = name, size = 22.dp) },
             onClose = onDismiss,
             actions = {
-                if (copyableText != null) {
+                if (copyText != null) {
                     OrchCopyButton(
-                        text = copyableText,
+                        text = copyText,
                         clipLabel = name,
-                        contentDescription = if (isDiff) "Copy patch" else "Copy contents",
-                        defaultTint = MaterialTheme.colorScheme.onSurface,
-                        resetKey = state
+                        contentDescription = "Copy contents"
                     )
                 }
-                if (!isDownloadOnly) {
-                    if (saving) {
-                        Box(modifier = Modifier.size(OrchDimens.TouchTarget), contentAlignment = Alignment.Center) {
+                if (canDownload) {
+                    IconButton(
+                        onClick = download,
+                        enabled = !saving
+                    ) {
+                        if (saving) {
                             CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.size(18.dp),
                                 strokeWidth = 2.dp,
                                 color = MaterialTheme.colorScheme.primary
                             )
-                        }
-                    } else if (canDownload) {
-                        IconButton(onClick = download) {
+                        } else {
                             Codicon(
                                 glyph = Codicons.Download,
-                                contentDescription = if (isDiff) "Download patch" else "Download",
-                                tint = MaterialTheme.colorScheme.onSurface
+                                contentDescription = "Download",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -234,7 +179,7 @@ fun ArtifactPanelContent(
                 )
                 is ArtifactState.Ready -> when (val content = state.content) {
                     is ArtifactContent.Image -> ImageViewer(content.file, name)
-                    is ArtifactContent.Pdf -> PdfViewer(content.file)
+                    is ArtifactContent.Pdf -> AndroidXPdfViewer(content.file)
                     is ArtifactContent.Text -> TextViewer(content, name, state.sourceKey)
                     is ArtifactContent.Diff -> DiffArtifactView(content.document, content.summary, onOpenFile)
                     ArtifactContent.DownloadOnly -> DownloadPanel(
@@ -338,272 +283,59 @@ private class CreateDocumentWithMime : ActivityResultContract<Pair<String, Strin
 
 @Composable
 private fun ImageViewer(file: File, name: String) {
-    var scale by remember(file) { mutableFloatStateOf(1f) }
-    var offset by remember(file) { mutableStateOf(Offset.Zero) }
-    var painterState by remember(file) { mutableStateOf<AsyncImagePainter.State>(AsyncImagePainter.State.Empty) }
-
-    Box(
-        contentAlignment = Alignment.Center,
+    ZoomableAsyncImage(
+        model = file,
+        contentDescription = name,
+        contentScale = ContentScale.Fit,
         modifier = Modifier
             .fillMaxSize()
-            .clipToBounds()
-            .pointerInput(file) {
-                detectTapGestures(
-                    onDoubleTap = {
-                        if (scale > 1f) {
-                            scale = 1f
-                            offset = Offset.Zero
-                        } else {
-                            scale = 2.5f
-                        }
-                    }
-                )
-            }
-            .pointerInput(file) {
-                detectTransformGestures { _, pan, zoom, _ ->
-                    val nextScale = (scale * zoom).coerceIn(1f, 5f)
-                    scale = nextScale
-                    if (nextScale <= 1f) {
-                        offset = Offset.Zero
-                    } else {
-                        val maxX = (size.width * (nextScale - 1f)) / 2f
-                        val maxY = (size.height * (nextScale - 1f)) / 2f
-                        offset = Offset(
-                            x = (offset.x + pan.x).coerceIn(-maxX, maxX),
-                            y = (offset.y + pan.y).coerceIn(-maxY, maxY)
-                        )
-                    }
-                }
-            }
-    ) {
-        AsyncImage(
-            model = file,
-            contentDescription = name,
-            contentScale = ContentScale.Fit,
-            onState = { painterState = it },
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(16.dp)
-                .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                    translationX = offset.x
-                    translationY = offset.y
-                }
-        )
-        when (painterState) {
-            is AsyncImagePainter.State.Loading -> OrchCenteredSpinner()
-            is AsyncImagePainter.State.Error -> OrchEmptyMessage("This image can't be displayed. Download it to open it elsewhere.")
-            else -> Unit
-        }
-    }
+            .padding(16.dp)
+    )
 }
 
-private sealed interface PdfLoad {
-    data object Loading : PdfLoad
-    data class Ready(val session: PdfSession) : PdfLoad
-    data class Failed(val message: String) : PdfLoad
+private sealed interface PdfLoadState {
+    data object Loading : PdfLoadState
+    data class Ready(val document: PdfDocument) : PdfLoadState
+    data class Failed(val message: String) : PdfLoadState
 }
 
-private class PdfSession(
-    private val descriptor: ParcelFileDescriptor,
-    private val renderer: PdfRenderer,
-    val pageSizes: List<IntSize>
-) {
-    private val lock = Any()
-    @Volatile
-    private var closed = false
-
-    suspend fun render(index: Int, widthPx: Int): ImageBitmap? {
-        currentCoroutineContext().ensureActive()
-        if (closed || index !in pageSizes.indices) return null
-        return synchronized(lock) {
-            if (closed || index !in pageSizes.indices) return@synchronized null
-            renderer.openPage(index).use { page ->
-                val pageW = page.width.coerceAtLeast(1)
-                val pageH = page.height.coerceAtLeast(1)
-                val ratio = pageH.toFloat() / pageW.toFloat()
-                var width = widthPx.coerceIn(1, MAX_PAGE_WIDTH_PX)
-                var height = (width * ratio).toInt().coerceAtLeast(1)
-                if (height > MAX_PAGE_HEIGHT_PX) {
-                    height = MAX_PAGE_HEIGHT_PX
-                    width = (height / ratio).toInt().coerceAtLeast(1)
-                }
-                val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                bitmap.eraseColor(android.graphics.Color.WHITE)
-                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                bitmap.asImageBitmap()
-            }
-        }
-    }
-
-    fun closeBlocking() {
-        closed = true
-        synchronized(lock) {
-            runCatching { renderer.close() }
-            runCatching { descriptor.close() }
-        }
-    }
-
-    fun closeAsync() {
-        closed = true
-        Dispatchers.IO.asExecutor().execute {
-            closeBlocking()
-        }
-    }
-}
-
-private class PageCache : LruCache<Int, ImageBitmap>(PAGE_CACHE_BYTES) {
-    override fun sizeOf(key: Int, value: ImageBitmap): Int = value.width * value.height * 4
-}
-
-private fun openPdfSession(file: File): PdfLoad {
-    var descriptor: ParcelFileDescriptor? = null
-    var renderer: PdfRenderer? = null
-    return try {
-        val opened = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-        descriptor = opened
-        val pdf = PdfRenderer(opened)
-        renderer = pdf
-        val count = pdf.pageCount
-        if (count <= 0) {
-            pdf.close()
-            opened.close()
-            return PdfLoad.Failed("This PDF has no pages.")
-        }
-        val sizes = List(count) { idx ->
-            pdf.openPage(idx).use { page ->
-                IntSize(page.width.coerceAtLeast(1), page.height.coerceAtLeast(1))
-            }
-        }
-        PdfLoad.Ready(PdfSession(opened, pdf, sizes))
-    } catch (failure: Exception) {
-        runCatching { renderer?.close() }
-        runCatching { descriptor?.close() }
-        PdfLoad.Failed(
-            if (failure is SecurityException) "This PDF is password protected. Download it to open it elsewhere."
-            else "This PDF can't be displayed. Download it to open it elsewhere."
-        )
-    }
-}
-
+@OptIn(ExperimentalPdfApi::class)
 @Composable
-private fun PdfViewer(file: File) {
+private fun AndroidXPdfViewer(file: File) {
+    val context = LocalContext.current
+    val pdfLoader = remember(context) { SandboxedPdfLoader(context) }
+    val pdfViewerState = remember { PdfViewerState() }
     val fileKey = remember(file) { "${file.absolutePath}:${file.length()}:${file.lastModified()}" }
-    val sessionLock = remember(fileKey) { Any() }
-    val disposed = remember(fileKey) { AtomicBoolean(false) }
-    var activeSession by remember(fileKey) { mutableStateOf<PdfSession?>(null) }
-    val load by produceState<PdfLoad>(PdfLoad.Loading, fileKey) {
-        val opened = withContext(Dispatchers.IO) {
-            val result = openPdfSession(file)
-            if (result is PdfLoad.Ready) {
-                val keep = synchronized(sessionLock) {
-                    if (disposed.get()) {
-                        false
-                    } else {
-                        activeSession = result.session
-                        true
-                    }
-                }
-                if (!keep) {
-                    result.session.closeBlocking()
-                    return@withContext PdfLoad.Loading
-                }
-            }
-            result
+
+    val loadState by produceState<PdfLoadState>(PdfLoadState.Loading, fileKey) {
+        value = try {
+            val contentUri = runCatching {
+                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            }.getOrElse { Uri.fromFile(file) }
+            val doc = pdfLoader.openDocument(uri = contentUri, password = null)
+            PdfLoadState.Ready(doc)
+        } catch (se: SecurityException) {
+            PdfLoadState.Failed("This PDF is password protected. Download it to open it elsewhere.")
+        } catch (_: Throwable) {
+            PdfLoadState.Failed("This PDF can't be displayed. Download it to open it elsewhere.")
         }
-        value = opened
     }
-    DisposableEffect(fileKey) {
+
+    DisposableEffect(loadState) {
+        val doc = (loadState as? PdfLoadState.Ready)?.document
         onDispose {
-            val toClose = synchronized(sessionLock) {
-                disposed.set(true)
-                val current = activeSession
-                activeSession = null
-                current
-            }
-            toClose?.closeAsync()
+            runCatching { (doc as? AutoCloseable)?.close() }
         }
     }
 
-    when (val current = load) {
-        PdfLoad.Loading -> OrchCenteredSpinner()
-        is PdfLoad.Failed -> OrchEmptyMessage(current.message)
-        is PdfLoad.Ready -> PdfPages(current.session)
-    }
-}
-
-@Composable
-private fun PdfPages(session: PdfSession) {
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-    ) {
-        val density = LocalDensity.current
-        val contentWidth = (maxWidth - 16.dp).coerceAtLeast(1.dp)
-        val widthPx = with(density) { contentWidth.roundToPx() }.coerceIn(1, MAX_PAGE_WIDTH_PX)
-        val cache = remember(session, widthPx) { PageCache() }
-
-        DisposableEffect(cache) {
-            onDispose { cache.evictAll() }
-        }
-
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            itemsIndexed(session.pageSizes, key = { index, _ -> index }) { index, size ->
-                PdfPageItem(
-                    session = session,
-                    index = index,
-                    size = size,
-                    widthPx = widthPx,
-                    cache = cache
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PdfPageItem(
-    session: PdfSession,
-    index: Int,
-    size: IntSize,
-    widthPx: Int,
-    cache: PageCache
-) {
-    val bitmap by produceState<ImageBitmap?>(cache.get(index), session, index, widthPx) {
-        val cached = cache.get(index)
-        if (cached != null) {
-            value = cached
-        } else {
-            val rendered = withContext(Dispatchers.IO) { session.render(index, widthPx) }
-            if (rendered != null) {
-                cache.put(index, rendered)
-                value = rendered
-            }
-        }
-    }
-    val shape = MaterialTheme.shapes.extraSmall
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .aspectRatio(size.width.toFloat() / size.height.toFloat())
-            .clip(shape)
-            .background(Color.White)
-            .border(OrchGlass.CardBorder, shape)
-    ) {
-        bitmap?.let {
-            Image(
-                bitmap = it,
-                contentDescription = "Page ${index + 1}",
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize()
-            )
-        }
+    when (val current = loadState) {
+        PdfLoadState.Loading -> OrchCenteredSpinner()
+        is PdfLoadState.Failed -> OrchEmptyMessage(current.message)
+        is PdfLoadState.Ready -> PdfViewer(
+            pdfDocument = current.document,
+            state = pdfViewerState,
+            modifier = Modifier.fillMaxSize()
+        )
     }
 }
 
@@ -695,6 +427,3 @@ private fun CodeView(text: String, fileName: String) {
 private const val DEFAULT_MIME = "application/octet-stream"
 private const val MAX_HIGHLIGHT_LINES = 5000
 private const val MAX_HIGHLIGHT_CHARS = 250_000
-private const val MAX_PAGE_WIDTH_PX = 1600
-private const val MAX_PAGE_HEIGHT_PX = 4096
-private const val PAGE_CACHE_BYTES = 32 * 1024 * 1024

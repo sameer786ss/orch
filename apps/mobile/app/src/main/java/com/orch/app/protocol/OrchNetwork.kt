@@ -1,0 +1,95 @@
+package com.orch.app.protocol
+
+import com.orch.app.BuildConfig
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.okhttp.OkHttp
+import io.ktor.client.plugins.auth.Auth
+import io.ktor.client.plugins.auth.providers.BearerTokens
+import io.ktor.client.plugins.auth.providers.bearer
+import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.client.plugins.sse.SSE
+import io.ktor.client.plugins.websocket.WebSockets
+import io.ktor.http.Url
+import io.ktor.http.encodedPath
+import io.ktor.serialization.kotlinx.json.json
+import kotlinx.coroutines.CancellationException
+import okhttp3.OkHttpClient
+import java.io.IOException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.util.concurrent.TimeUnit
+
+class OrchApiException(
+    val statusCode: Int,
+    val code: String,
+    override val message: String,
+) : IOException(message) {
+    val status: Int get() = statusCode
+}
+
+typealias ApiError = OrchApiException
+
+fun apiError(status: Int, message: String, code: String = "HTTP_$status"): OrchApiException =
+    OrchApiException(statusCode = status, code = code, message = message)
+
+inline fun <T> runCatchingSuspend(block: () -> T): Result<T> = try {
+    Result.success(block())
+} catch (ce: CancellationException) {
+    throw ce
+} catch (t: Throwable) {
+    Result.failure(t)
+}
+
+fun Throwable.toApiError(): OrchApiException = when (this) {
+    is OrchApiException -> this
+    is UnknownHostException -> apiError(0, "No internet connection.", "OFFLINE")
+    is SocketTimeoutException -> apiError(0, "Request timed out.", "TIMEOUT")
+    is IOException -> apiError(0, message ?: "Connection lost.", "IO_ERROR")
+    else -> apiError(-1, message ?: "Something went wrong.", "UNKNOWN")
+}
+
+object OrchNetwork {
+    val okHttp: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .writeTimeout(60, TimeUnit.SECONDS)
+            .pingInterval(20, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
+
+    val publicKtor: HttpClient by lazy {
+        HttpClient(OkHttp) {
+            engine { preconfigured = okHttp }
+            install(ContentNegotiation) { json(OrchJson) }
+        }
+    }
+
+    fun authenticatedKtor(
+        baseUrl: String = BuildConfig.CLOUD_API_URL,
+        tokenLoader: suspend (forceRefresh: Boolean) -> String?,
+    ): HttpClient = HttpClient(OkHttp) {
+        engine { preconfigured = okHttp }
+        install(ContentNegotiation) { json(OrchJson) }
+        install(SSE)
+        install(WebSockets)
+        install(Auth) {
+            bearer {
+                loadTokens {
+                    tokenLoader(false)?.let { BearerTokens(it, "") }
+                }
+                refreshTokens {
+                    tokenLoader(true)?.let { BearerTokens(it, "") }
+                }
+                sendWithoutRequest { request ->
+                    val path = request.url.encodedPath
+                    val targetHost = runCatching { Url(baseUrl).host }.getOrNull()
+                    (targetHost == null || request.url.host == targetHost) &&
+                        !path.startsWith("/v1/auth/exchange") &&
+                        !path.startsWith("/v1/auth/refresh")
+                }
+            }
+        }
+    }
+}

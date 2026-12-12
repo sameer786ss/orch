@@ -72,13 +72,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import coil3.compose.AsyncImage
-import com.orch.app.data.runCatchingSuspend
-import com.orch.app.protocol.CloudFileEntry
 import com.orch.app.protocol.DictationEvent
+import com.orch.app.protocol.FileSearchMatchDto
+import com.orch.app.protocol.runCatchingSuspend
 import com.orch.app.ui.PendingAttachment
 import com.orch.app.ui.components.OrchCircleIconButton
 import com.orch.app.ui.components.OrchDivider
@@ -135,7 +134,6 @@ fun Composer(
     canSend: Boolean,
     attachments: List<PendingAttachment>,
     modelLabel: String,
-    modelIconUrl: String? = null,
     contextRatio: Float,
     cacheHitPercent: Int? = null,
     onOpenUsage: (() -> Unit)? = null,
@@ -148,7 +146,7 @@ fun Composer(
     onPushDictationPcm: (ByteArray) -> Unit,
     onStopDictation: () -> Unit,
     onCancelDictation: () -> Unit,
-    onSearchFiles: (suspend (String) -> List<CloudFileEntry>)? = null,
+    onSearchFiles: (suspend (String) -> List<FileSearchMatchDto>)? = null,
     onNotify: (String) -> Unit = {},
     onCapsuleHeightChanged: (Int) -> Unit = {},
     modifier: Modifier = Modifier
@@ -168,7 +166,7 @@ fun Composer(
     val activeMention by remember {
         derivedStateOf { extractActiveMention(state.text, state.selection.end) }
     }
-    var mentionSuggestions by remember { mutableStateOf<List<CloudFileEntry>>(emptyList()) }
+    var mentionSuggestions by remember { mutableStateOf<List<FileSearchMatchDto>>(emptyList()) }
 
     LaunchedEffect(activeMention?.query, onSearchFiles) {
         val token = activeMention
@@ -266,9 +264,10 @@ fun Composer(
                             }
                             .padding(horizontal = 14.dp, vertical = 10.dp)
                     ) {
-                        FileIcon(name = entry.name, size = 16.dp)
+                        val fileName = entry.path.substringAfterLast('/').ifEmpty { entry.path }
+                        FileIcon(name = fileName, size = 16.dp)
                         Text(
-                            text = entry.name,
+                            text = fileName,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
@@ -365,14 +364,6 @@ fun Composer(
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
                                 .testTag("composer_model_button")
                         ) {
-                            if (modelIconUrl != null) {
-                                AsyncImage(
-                                    model = modelIconUrl,
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            }
                             Text(
                                 text = modelLabel,
                                 style = MaterialTheme.typography.labelLarge,
@@ -773,7 +764,7 @@ private fun MicButton(
                 haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
                 when {
                     recording -> finish()
-                    ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                    context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
                         PackageManager.PERMISSION_GRANTED -> begin()
                     else -> permission.launch(Manifest.permission.RECORD_AUDIO)
                 }

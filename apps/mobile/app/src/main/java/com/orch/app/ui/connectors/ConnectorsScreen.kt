@@ -74,14 +74,6 @@ import com.orch.app.ui.theme.OrchShimmerBlock
 import com.orch.app.ui.theme.OrchSuccess
 import com.orch.app.ui.theme.obsidianAmbientBackdrop
 
-fun formatConnectorCategory(raw: String): String =
-    raw.trim()
-        .split('_', '-', ' ')
-        .filter { it.isNotEmpty() }
-        .joinToString(" ") { word ->
-            word.lowercase().replaceFirstChar(Char::uppercase)
-        }
-
 @Composable
 fun ConnectorsScreen(
     connectors: ConnectorsUi,
@@ -99,26 +91,15 @@ fun ConnectorsScreen(
 
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
-    val categoriesWithCounts = remember(connectors.items) {
-        connectors.items
-            .mapNotNull { it.definition.category.trim().takeIf(String::isNotEmpty) }
-            .groupBy { it.lowercase() }
-            .entries
-            .map { (_, group) -> group.first() to group.size }
-            .sortedBy { formatConnectorCategory(it.first).lowercase() }
-    }
     val connectedCount = remember(connectors.items) {
         connectors.items.count { it.connected }
     }
     val trimmedQuery = searchQuery.trim()
 
     val filteredItems = remember(connectors.items, selectedFilter, trimmedQuery) {
-        val byCategory = when {
-            selectedFilter == "all" -> connectors.items
-            selectedFilter == "connected" -> connectors.items.filter { it.connected }
-            else -> connectors.items.filter {
-                it.definition.category.equals(selectedFilter, ignoreCase = true)
-            }
+        val byCategory = when (selectedFilter) {
+            "connected" -> connectors.items.filter { it.connected }
+            else -> connectors.items
         }
         val bySearch = if (trimmedQuery.isEmpty()) {
             byCategory
@@ -127,8 +108,7 @@ fun ConnectorsScreen(
                 val def = item.definition
                 def.name.contains(trimmedQuery, ignoreCase = true) ||
                     def.description.contains(trimmedQuery, ignoreCase = true) ||
-                    def.category.contains(trimmedQuery, ignoreCase = true) ||
-                    formatConnectorCategory(def.category).contains(trimmedQuery, ignoreCase = true)
+                    def.slug.contains(trimmedQuery, ignoreCase = true)
             }
         }
         if (selectedFilter == "all") {
@@ -230,7 +210,7 @@ fun ConnectorsScreen(
                     modifier = Modifier.padding(horizontal = adaptive.horizontalMargin)
                 )
 
-                if (categoriesWithCounts.isNotEmpty() || connectedCount > 0) {
+                if (connectedCount > 0) {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier
@@ -244,23 +224,13 @@ fun ConnectorsScreen(
                             selected = selectedFilter == "all",
                             onClick = { selectedFilter = "all" }
                         )
-                        if (connectedCount > 0) {
-                            CategoryFilterPill(
-                                label = "Connected",
-                                count = connectedCount,
-                                selected = selectedFilter == "connected",
-                                accentDotColor = OrchSuccess,
-                                onClick = { selectedFilter = "connected" }
-                            )
-                        }
-                        categoriesWithCounts.forEach { (cat, count) ->
-                            CategoryFilterPill(
-                                label = formatConnectorCategory(cat),
-                                count = count,
-                                selected = selectedFilter.equals(cat, ignoreCase = true),
-                                onClick = { selectedFilter = cat }
-                            )
-                        }
+                        CategoryFilterPill(
+                            label = "Connected",
+                            count = connectedCount,
+                            selected = selectedFilter == "connected",
+                            accentDotColor = OrchSuccess,
+                            onClick = { selectedFilter = "connected" }
+                        )
                     }
                 }
             }
@@ -356,11 +326,11 @@ fun ConnectorsScreen(
                     }
                 }
             } else {
-                items(filteredItems, key = { it.definition.id }) { item ->
+                items(filteredItems, key = { it.definition.slug }) { item ->
                     ConnectorCard(
                         item = item,
                         multiColumn = adaptive.isMediumOrWider,
-                        onConnect = { onConnect(item.definition.id) },
+                        onConnect = { onConnect(item.definition.slug) },
                         onRequestDisconnect = { pendingDisconnect = item },
                         modifier = Modifier.animateItem(
                             fadeInSpec = tween(180),
@@ -384,7 +354,7 @@ fun ConnectorsScreen(
                 val accountId = item.accountId
                 pendingDisconnect = null
                 if (accountId != null) {
-                    onDisconnect(def.id, accountId)
+                    onDisconnect(def.slug, accountId)
                 }
             }
         ) {
@@ -467,7 +437,7 @@ private fun ConnectorCard(
                         .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                         .border(OrchGlass.CardBorder, MaterialTheme.shapes.medium)
                 ) {
-                    ConnectorLogo(iconUrl = def.iconUrl)
+                    ConnectorLogo(iconUrl = def.logo)
                 }
 
                 Column(
@@ -481,33 +451,6 @@ private fun ConnectorCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (def.category.isNotBlank() || def.toolCount > 0u) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (def.category.isNotBlank()) {
-                                Text(
-                                    text = formatConnectorCategory(def.category),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier
-                                        .clip(MaterialTheme.shapes.extraSmall)
-                                        .background(OrchGlassHighlight.copy(alpha = 0.07f))
-                                        .padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
-                            }
-                            if (def.toolCount > 0u) {
-                                Text(
-                                    text = "${def.toolCount} ${if (def.toolCount == 1u) "tool" else "tools"}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
                 }
             }
 
@@ -556,7 +499,7 @@ private fun ConnectorCard(
                 ConnectorActionButton(
                     connected = item.connected,
                     busy = item.busy,
-                    testTag = if (item.connected) "connector_disconnect_${def.id}" else "connector_connect_${def.id}",
+                    testTag = if (item.connected) "connector_disconnect_${def.slug}" else "connector_connect_${def.slug}",
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
                         if (item.connected) onRequestDisconnect() else onConnect()

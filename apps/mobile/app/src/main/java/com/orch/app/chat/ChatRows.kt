@@ -1,10 +1,9 @@
 package com.orch.app.chat
 
 import androidx.compose.runtime.Immutable
-import com.orch.app.protocol.AttachmentView
-import com.orch.app.protocol.ChatMessageView
+import com.orch.app.protocol.AttachmentViewDto
+import com.orch.app.protocol.ChatMessageViewDto
 import com.orch.app.protocol.MessageItemView
-import com.orch.app.protocol.MessageRole
 
 @Immutable
 sealed interface ChatRow {
@@ -15,7 +14,7 @@ sealed interface ChatRow {
 data class UserRow(
     override val key: String,
     val text: String,
-    val attachments: List<AttachmentView>,
+    val attachments: List<AttachmentViewDto>,
     val previewUris: List<String?> = emptyList(),
     val ts: Long? = null
 ) : ChatRow
@@ -26,7 +25,7 @@ data class WorkRow(
     val items: List<MessageItemView>,
     val stopped: Boolean,
     val live: Boolean,
-    val durationMs: ULong? = null
+    val durationMs: Long? = null
 ) : ChatRow
 
 @Immutable
@@ -68,22 +67,24 @@ data class EarlierRow(val loading: Boolean, val failed: Boolean) : ChatRow {
 }
 
 fun rowsOf(
-    message: ChatMessageView,
+    message: ChatMessageViewDto,
     cancelled: Boolean = false,
     previewUris: List<String?> = emptyList(),
     rowPrefix: String = message.id
 ): List<ChatRow> {
-    if (message.role == MessageRole.USER) {
-        return listOf(UserRow(rowPrefix, message.text.orEmpty(), message.attachments, previewUris, message.ts))
+    val timestamp = message.ts.takeIf { it > 0L }
+    if (message.role == "user") {
+        return listOf(UserRow(rowPrefix, message.text.orEmpty(), message.attachments, previewUris, timestamp))
     }
 
+    val isStreaming = message.streaming == true
     val rows = ArrayList<ChatRow>()
     val items = message.items
     var openWorkId: String? = null
     var openWorkItems = ArrayList<MessageItemView>()
     var openWorkStopped = false
     var openWorkActive = false
-    var openWorkDurationMs: ULong? = null
+    var openWorkDurationMs: Long? = null
     var workOrdinal = 0
     var compactionOrdinal = 0
     var textOrdinal = 0
@@ -95,7 +96,7 @@ fun rowsOf(
                 key = "$rowPrefix:w:${workOrdinal++}",
                 items = openWorkItems,
                 stopped = openWorkStopped,
-                live = message.streaming && openWorkActive,
+                live = isStreaming && openWorkActive,
                 durationMs = openWorkDurationMs
             )
         }
@@ -138,7 +139,7 @@ fun rowsOf(
                 var end = index + 1
                 while (end < items.size && items[end] is MessageItemView.Text) end++
                 val run = items.subList(index, end).filterIsInstance<MessageItemView.Text>()
-                val live = message.streaming && (end == items.size || run.last().active)
+                val live = isStreaming && end == items.size
                 val text = if (live) {
                     run.joinToString("\n\n") { it.text.trimStart('\n') }
                 } else {
@@ -154,7 +155,7 @@ fun rowsOf(
     flushWork()
 
     val note = message.notice
-    if (message.streaming) {
+    if (isStreaming) {
         if (!note.isNullOrBlank()) {
             rows += PendingRow("$rowPrefix:n", note)
         } else if (rows.isEmpty()) {
@@ -163,9 +164,9 @@ fun rowsOf(
     }
     message.error?.let { rows += NoticeRow("$rowPrefix:e", it, isError = true) }
     if (cancelled) rows += NoticeRow("$rowPrefix:x", "Stopped", isError = false)
-    if (!message.streaming) {
+    if (!isStreaming) {
         val copy = rows.filterIsInstance<TextRow>().joinToString("\n\n") { it.text.trim() }
-        if (copy.isNotBlank() || message.ts != null) rows += CopyRow("$rowPrefix:c", copy, message.ts)
+        if (copy.isNotBlank() || timestamp != null) rows += CopyRow("$rowPrefix:c", copy, timestamp)
     }
     return rows
 }

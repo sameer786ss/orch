@@ -26,7 +26,7 @@ export function UpdateBadge() {
 
   if (status === "manualUpdate") {
     return (
-      <Tooltip content={`Orch v${version} is available. Click to download the macOS DMG installer.`} side="bottom">
+      <Tooltip content={`Orch v${version} is available. Click to open Releases and quit to update.`} side="bottom">
         <Button size="sm" variant="subtle" onClick={() => void apply()}>
           <Codicon name="download" />
           <span>Update v{version}</span>

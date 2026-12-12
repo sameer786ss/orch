@@ -157,10 +157,11 @@ export function buildSiteGraphJsonLd() {
         '@id': `${SITE_URL}/orch-code#software`,
         name: 'Orch Desktop & Mobile',
         applicationCategory: 'DeveloperApplication',
-        operatingSystem: 'macOS (Apple Silicon ARM64, Intel x64), Windows 10/11 (x64), Android (ARM64)',
+        operatingSystem: 'macOS 15+ (Apple Silicon ARM64, Intel x64), Windows 10/11 (x64), Android 12+ (ARM64)',
         url: `${SITE_URL}/orch-code`,
         downloadUrl: [
-          DOWNLOAD_LINKS.macUniversal,
+          DOWNLOAD_LINKS.macArm64,
+          DOWNLOAD_LINKS.macX64,
           DOWNLOAD_LINKS.windowsExe,
           `${SITE_URL}${DOWNLOAD_LINKS.androidApk}`,
         ],

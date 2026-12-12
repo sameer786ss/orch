@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { IS_WEB } from "./env";
+import { IS_WEB, WEB_SIGNIN_BASE_URL } from "./env";
 import { native } from "./native";
 import { cloudApi, errorMessage } from "./transport";
 
@@ -7,96 +7,102 @@ export interface ConnectorDto {
   id: string;
   name: string;
   description: string;
-  category: string;
   iconUrl: string | null;
-  connected: boolean;
+  category: string;
   toolCount: number;
+  connected: boolean;
+  connectionId: string | null;
 }
 
 interface ConnectorsState {
   connectors: ConnectorDto[];
+  loading: boolean;
   loaded: boolean;
-  loadFailed: boolean;
   error: string | null;
 }
 
 interface ConnectorsActions {
+  load: () => Promise<void>;
   refresh: () => Promise<void>;
-  connect: (connectorId: string) => Promise<void>;
-  disconnect: (connectorId: string) => Promise<void>;
-  setError: (message: string | null) => void;
-  reset: () => void;
+  connect: (toolkitId: string) => Promise<boolean>;
+  disconnect: (toolkitId: string) => Promise<void>;
+  setError: (error: string | null) => void;
 }
 
-let refreshSeq = 0;
+function mapCategory(slug: string): string {
+  const s = slug.toLowerCase();
+  if (s === "github" || s === "linear" || s === "jira") return "code";
+  if (s === "slack" || s === "gmail") return "communication";
+  return "productivity";
+}
 
 export const useConnectorsStore = create<ConnectorsState & ConnectorsActions>()((set, get) => ({
   connectors: [],
+  loading: false,
   loaded: false,
-  loadFailed: false,
   error: null,
 
-  refresh: async () => {
-    const seq = ++refreshSeq;
-    try {
-      const [catalogRes, accountsRes] = await Promise.all([
-        cloudApi.GET("/composio/catalog"),
-        cloudApi.GET("/composio/accounts"),
-      ]);
-      if (seq !== refreshSeq) return;
-      if (!catalogRes.data) {
-        throw new Error(errorMessage(catalogRes.error ?? "Failed to load connector catalog"));
-      }
-      const connectedToolkits = new Set(
-        (accountsRes.data?.accounts ?? [])
-          .filter((a) => (a.status ?? "").toUpperCase() === "ACTIVE")
-          .map((a) => a.toolkit.toLowerCase()),
-      );
-      const connectors: ConnectorDto[] = catalogRes.data.map((c) => ({
-        id: c.id,
-        name: c.name,
-        description: c.description,
-        category: c.category,
-        iconUrl: c.iconUrl ?? null,
-        connected: connectedToolkits.has(c.id.toLowerCase()),
-        toolCount: c.toolCount ?? 0,
-      }));
-      set({
-        connectors,
-        loaded: true,
-        loadFailed: false,
-      });
-    } catch (e) {
-      if (seq !== refreshSeq) return;
-      set({ loaded: true, loadFailed: true, error: errorMessage(e) });
-    }
-  },
+  setError: (error) => set({ error }),
 
-  connect: async (connectorId: string) => {
-    const { data, error } = await cloudApi.POST("/composio/connect", {
-      body: { toolkit: connectorId, platform: IS_WEB ? "web" : "desktop" },
-    });
-    if (error || !data) throw new Error(errorMessage(error ?? "Failed to start connector OAuth"));
-    await native.openConnectorOAuth(data.redirectUrl);
-  },
-
-  disconnect: async (connectorId: string) => {
-    const { data } = await cloudApi.GET("/composio/accounts");
-    const matching = (data?.accounts ?? []).filter(
-      (a) => a.toolkit.toLowerCase() === connectorId.toLowerCase() || a.id === connectorId,
-    );
-    await Promise.all(
-      matching.map((acc) =>
-        cloudApi.DELETE("/composio/accounts/{id}", { params: { path: { id: acc.id } } }),
-      ),
-    );
+  load: async () => {
+    if (get().loading) return;
     await get().refresh();
   },
 
-  setError: (message) => set({ error: message }),
+  refresh: async () => {
+    set({ loading: true, error: null });
+    try {
+      const res = await cloudApi.GET("/v1/composio/toolkits");
+      if (res.error || !res.data) {
+        throw new Error(errorMessage(res.error ?? "Failed to load connectors"));
+      }
+      set({
+        connectors: res.data.toolkits.map((t) => ({
+          id: t.slug,
+          name: t.name,
+          description: t.description,
+          iconUrl: t.logo ?? null,
+          category: mapCategory(t.slug),
+          toolCount: 0,
+          connected: t.connected,
+          connectionId: t.connectionId ?? null,
+        })),
+        loading: false,
+        loaded: true,
+      });
+    } catch (e) {
+      set({ loading: false, error: errorMessage(e) });
+    }
+  },
 
-  reset: () => {
-    refreshSeq += 1;
-    set({ connectors: [], loaded: false, loadFailed: false, error: null });
+  connect: async (toolkitId: string) => {
+    const callbackUrl = IS_WEB
+      ? `${WEB_SIGNIN_BASE_URL}/oauth/composio?platform=web`
+      : `${WEB_SIGNIN_BASE_URL}/oauth/composio?platform=desktop`;
+    const res = await cloudApi.POST("/v1/composio/connect", {
+      body: { toolkit: toolkitId, callbackUrl },
+    });
+    if (res.error || !res.data) {
+      throw new Error(errorMessage(res.error ?? "Failed to start OAuth"));
+    }
+
+    if (res.data.redirectUrl) {
+      await native.openExternal(res.data.redirectUrl);
+      return true;
+    }
+    await get().refresh();
+    return false;
+  },
+
+  disconnect: async (toolkitId: string) => {
+    const conn = get().connectors.find((c) => c.id === toolkitId);
+    const connId = conn?.connectionId;
+    if (!connId) return;
+
+    const res = await cloudApi.DELETE("/v1/composio/connections/{id}", {
+      params: { path: { id: connId } },
+    });
+    if (res.error) throw new Error(errorMessage(res.error));
+    await get().refresh();
   },
 }));

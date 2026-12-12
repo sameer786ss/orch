@@ -1,12 +1,13 @@
 export const DOWNLOAD_LINKS = {
   cloudWeb: 'https://code.orch.live',
-  macUniversal: 'https://github.com/sameer786ss/orch/releases/latest/download/Orch-macOS.dmg',
+  macArm64: 'https://github.com/sameer786ss/orch/releases/latest/download/Orch-macOS-arm64.dmg',
+  macX64: 'https://github.com/sameer786ss/orch/releases/latest/download/Orch-macOS-x64.dmg',
   windowsExe: 'https://github.com/sameer786ss/orch/releases/latest/download/Orch-Windows-Setup.exe',
   androidApk: '/download/android',
   githubReleases: 'https://github.com/sameer786ss/orch/releases',
 } as const
 
-export type PlatformId = 'macos-universal' | 'windows-x64' | 'android-arm64'
+export type PlatformId = 'macos-arm64' | 'macos-x64' | 'windows-x64' | 'android-arm64'
 
 export interface PlatformDownload {
   id: PlatformId
@@ -22,22 +23,32 @@ export interface PlatformDownload {
 
 export const PLATFORM_DOWNLOADS: readonly PlatformDownload[] = [
   {
-    id: 'macos-universal',
+    id: 'macos-arm64',
     platform: 'apple',
-    name: 'macOS',
-    subtitle: 'Orch Desktop for Apple Silicon & Intel Macs',
-    arch: 'Universal · Disk Image',
-    artifact: 'Orch-macOS.dmg',
-    requirement: 'macOS 13.0+ (Apple Silicon & Intel)',
-    href: DOWNLOAD_LINKS.macUniversal,
+    name: 'macOS (Apple Silicon)',
+    subtitle: 'Orch Desktop for M-series Macs',
+    arch: 'arm64 · Disk Image',
+    artifact: 'Orch-macOS-arm64.dmg',
+    requirement: 'macOS 15.0+ (Apple Silicon)',
+    href: DOWNLOAD_LINKS.macArm64,
     primary: true,
+  },
+  {
+    id: 'macos-x64',
+    platform: 'apple',
+    name: 'macOS (Intel)',
+    subtitle: 'Orch Desktop for Intel x64 Macs',
+    arch: 'x64 · Disk Image',
+    artifact: 'Orch-macOS-x64.dmg',
+    requirement: 'macOS 15.0+ (Intel x64)',
+    href: DOWNLOAD_LINKS.macX64,
   },
   {
     id: 'windows-x64',
     platform: 'windows',
     name: 'Windows',
     subtitle: 'Orch Desktop for Windows 11 & 10',
-    arch: 'x86_64 · Desktop Installer',
+    arch: 'x64 · Desktop Installer',
     artifact: 'Orch-Windows-Setup.exe',
     requirement: 'Windows 10 / 11 (64-bit)',
     href: DOWNLOAD_LINKS.windowsExe,
@@ -49,8 +60,8 @@ export const PLATFORM_DOWNLOADS: readonly PlatformDownload[] = [
     name: 'Android',
     subtitle: 'Orch Mobile for Android phones & tablets',
     arch: 'arm64-v8a · Signed APK',
-    artifact: 'Orch-arm64-v8a.apk',
-    requirement: 'Android 7.0+ (64-bit ARM)',
+    artifact: 'Orch.apk',
+    requirement: 'Android 12+ (64-bit ARM)',
     href: DOWNLOAD_LINKS.androidApk,
     primary: true,
   },

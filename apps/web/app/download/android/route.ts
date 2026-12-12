@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 
 const REPO = 'sameer786ss/orch'
-const APK_ASSET_NAME = 'Orch-arm64-v8a.apk'
+const APK_ASSET_NAME = 'Orch.apk'
 const RELEASES_API_URL = `https://api.github.com/repos/${REPO}/releases?per_page=100`
 const RELEASES_PAGE_URL = `https://github.com/${REPO}/releases`
 

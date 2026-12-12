@@ -79,12 +79,12 @@ import com.orch.app.chat.ChatRow
 import com.orch.app.chat.CopyRow
 import com.orch.app.chat.EarlierRow
 import com.orch.app.chat.UserRow
-import com.orch.app.protocol.CloudFileEntry
-import com.orch.app.protocol.CloudProjectDto
 import com.orch.app.protocol.DictationEvent
-import com.orch.app.protocol.FileDiffDocument
-import com.orch.app.protocol.ModelInfo
-import com.orch.app.protocol.ToolDiffSummary
+import com.orch.app.protocol.FileDiffDocumentDto
+import com.orch.app.protocol.FileSearchMatchDto
+import com.orch.app.protocol.ModelOptionDto
+import com.orch.app.protocol.ProjectDto
+import com.orch.app.protocol.ToolDiffSummaryDto
 import com.orch.app.ui.ChatUi
 import com.orch.app.ui.DEFAULT_WORKSPACE_NAME
 import com.orch.app.ui.PendingAttachment
@@ -116,7 +116,7 @@ fun ChatScreen(
     title: String,
     chat: ChatUi,
     attachments: List<PendingAttachment>,
-    models: List<ModelInfo>,
+    models: List<ModelOptionDto>,
     selectedModelId: String,
     connectorIcons: Map<String, String> = emptyMap(),
     snackbarLift: Dp = 0.dp,
@@ -131,16 +131,16 @@ fun ChatScreen(
     onPickModel: () -> Unit,
     onRemoveAttachment: (Uri) -> Unit,
     onOpenFile: (String) -> Unit,
-    onOpenDiff: (ToolDiffSummary) -> Unit,
+    onOpenDiff: (ToolDiffSummaryDto) -> Unit,
     onLoadEarlier: () -> Unit,
     onRetryLoad: () -> Unit,
-    loadBlob: suspend (String) -> File?,
-    loadDiff: suspend (String) -> FileDiffDocument,
+    loadUpload: suspend (String, String) -> File?,
+    loadDiff: suspend (String) -> FileDiffDocumentDto,
     onStartDictation: suspend ((DictationEvent) -> Unit) -> Result<Unit>,
     onPushDictationPcm: (ByteArray) -> Unit,
     onStopDictation: () -> Unit,
     onCancelDictation: () -> Unit,
-    onSearchFiles: (suspend (String) -> List<CloudFileEntry>)? = null,
+    onSearchFiles: (suspend (String) -> List<FileSearchMatchDto>)? = null,
     onNotify: (String) -> Unit = {},
     onComposerClearanceChanged: (Dp) -> Unit = {}
 ) {
@@ -171,7 +171,7 @@ fun ChatScreen(
 
     val model = remember(models, selectedModelId) { models.firstOrNull { it.id == selectedModelId } }
     val contextRatio = remember(chat.contextTokens, model) {
-        if (model != null && model.contextWindow > 0uL) {
+        if (model != null && model.contextWindow > 0L) {
             (chat.contextTokens.toFloat() / model.contextWindow.toFloat()).coerceIn(0f, 1f)
         } else {
             0f
@@ -179,9 +179,6 @@ fun ChatScreen(
     }
     val modelLabel = remember(model) {
         model?.name ?: "Model"
-    }
-    val modelIconUrl = remember(model) {
-        model?.iconUrl?.trim()?.takeIf { it.isNotEmpty() }
     }
 
     var showUsageDialog by remember(chat.sessionId) { mutableStateOf(false) }
@@ -196,7 +193,7 @@ fun ChatScreen(
             emptyBottomPadding = composerBottomClearance + 24.dp,
             floatingBottomClearance = composerBottomClearance + 10.dp,
             snackbarLift = snackbarLift,
-            loadBlob = loadBlob,
+            loadUpload = loadUpload,
             loadDiff = loadDiff,
             onOpenFile = onOpenFile,
             onOpenDiff = onOpenDiff,
@@ -237,7 +234,6 @@ fun ChatScreen(
                     canSend = chat.canSend && !chat.loading,
                     attachments = attachments,
                     modelLabel = modelLabel,
-                    modelIconUrl = modelIconUrl,
                     contextRatio = contextRatio,
                     cacheHitPercent = chat.usage.cacheHitPercent,
                     onOpenUsage = { showUsageDialog = true },
@@ -265,7 +261,7 @@ fun ChatScreen(
     if (showUsageDialog) {
         TokenUsageDialog(
             usage = chat.usage,
-            contextWindow = model?.contextWindow?.toLong() ?: 0L,
+            contextWindow = model?.contextWindow ?: 0L,
             contextRatio = contextRatio,
             onDismiss = { showUsageDialog = false }
         )
@@ -276,7 +272,7 @@ fun ChatScreen(
 private fun TopBar(
     hazeState: HazeState,
     title: String,
-    project: CloudProjectDto?,
+    project: ProjectDto?,
     showMenuButton: Boolean,
     onMenu: () -> Unit,
     onPickProject: () -> Unit,
@@ -429,10 +425,10 @@ private fun MessageList(
     emptyBottomPadding: Dp,
     floatingBottomClearance: Dp,
     snackbarLift: Dp,
-    loadBlob: suspend (String) -> File?,
-    loadDiff: suspend (String) -> FileDiffDocument,
+    loadUpload: suspend (String, String) -> File?,
+    loadDiff: suspend (String) -> FileDiffDocumentDto,
     onOpenFile: (String) -> Unit,
-    onOpenDiff: (ToolDiffSummary) -> Unit,
+    onOpenDiff: (ToolDiffSummaryDto) -> Unit,
     onLoadEarlier: () -> Unit,
     onRetryLoad: () -> Unit
 ) {
@@ -572,8 +568,9 @@ private fun MessageList(
                                 ) {
                                     ChatRowView(
                                         row = row,
+                                        workspaceUri = chat.workspaceUri,
                                         connectorIcons = connectorIcons,
-                                        loadBlob = loadBlob,
+                                        loadUpload = loadUpload,
                                         loadDiff = loadDiff,
                                         onOpenFile = onOpenFile,
                                         onOpenDiff = onOpenDiff,

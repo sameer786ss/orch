@@ -1,129 +1,84 @@
 import { useEffect, useState } from "react";
-import type { DiffChangeKind, FileDiffDocument } from "@orch/api-client";
-import { transportFetch } from "./transport";
-import { useWorkspaceStore, workspaceMode } from "./workspaces";
+import {
+  diffChangeLabel,
+  formatUnifiedPatch,
+  type DiffChangeKind,
+  type DiffHunkDto,
+  type DiffLineDto,
+  type FileDiffDocumentDto,
+  type ToolDiffSummaryDto,
+} from "@orch/protocol";
 
-const MAX_DIFF_CACHE = 64;
+export type { DiffChangeKind };
+export type DiffLine = DiffLineDto;
+export type DiffHunk = DiffHunkDto;
+export type FileDiffDocument = FileDiffDocumentDto;
+export type ToolDiffSummary = ToolDiffSummaryDto;
+export { diffChangeLabel, formatUnifiedPatch };
+
 const diffCache = new Map<string, FileDiffDocument>();
-const inflightDiffs = new Map<string, Promise<FileDiffDocument>>();
+let remoteDiffFetcher: ((toolCallId: string) => Promise<FileDiffDocument | null>) | null = null;
 
-function diffCacheKey(target: string, blobId: string): string {
-  return `${target}:${blobId}`;
-}
-
-function getCachedDiff(key: string): FileDiffDocument | null {
-  const existing = diffCache.get(key);
-  if (!existing) return null;
-  diffCache.delete(key);
-  diffCache.set(key, existing);
-  return existing;
-}
-
-function setCachedDiff(key: string, doc: FileDiffDocument): void {
-  if (diffCache.has(key)) {
-    diffCache.delete(key);
-  } else if (diffCache.size >= MAX_DIFF_CACHE) {
-    const oldest = diffCache.keys().next().value;
-    if (oldest !== undefined) diffCache.delete(oldest);
-  }
-  diffCache.set(key, doc);
+export function registerDiffFetcher(
+  fetcher: (toolCallId: string) => Promise<FileDiffDocument | null>,
+): void {
+  remoteDiffFetcher = fetcher;
 }
 
 export function clearDiffCache(): void {
   diffCache.clear();
-  inflightDiffs.clear();
 }
 
-export function peekDiffDocument(blobId: string): FileDiffDocument | null {
-  const target = workspaceMode(useWorkspaceStore.getState().current);
-  return getCachedDiff(diffCacheKey(target, blobId));
-}
-
-export function fetchDiffDocument(blobId: string): Promise<FileDiffDocument> {
-  const target = workspaceMode(useWorkspaceStore.getState().current);
-  const key = diffCacheKey(target, blobId);
-  const cached = getCachedDiff(key);
-  if (cached) return Promise.resolve(cached);
-
-  const pending = inflightDiffs.get(key);
-  if (pending) return pending;
-
-  const request = transportFetch(target, `/cloud/blobs/${encodeURIComponent(blobId)}`)
-    .then(async (resp) => {
-      if (!resp.ok) {
-        throw new Error(`Failed to load diff (HTTP ${resp.status})`);
-      }
-      const doc = (await resp.json()) as FileDiffDocument;
-      setCachedDiff(key, doc);
-      return doc;
-    })
-    .finally(() => {
-      inflightDiffs.delete(key);
-    });
-
-  inflightDiffs.set(key, request);
-  return request;
-}
-
-export function diffChangeLabel(kind: DiffChangeKind): string {
-  switch (kind) {
-    case "created":
-      return "Created";
-    case "deleted":
-      return "Deleted";
-    case "modified":
-      return "Modified";
+export function seedDiffCache(diffs?: Record<string, FileDiffDocument> | null): void {
+  if (!diffs) return;
+  for (const [id, doc] of Object.entries(diffs)) {
+    diffCache.set(id, doc);
   }
 }
 
-export function formatUnifiedPatch(doc: FileDiffDocument): string {
-  const oldHeader = doc.changeKind === "created" ? "/dev/null" : `a/${doc.path}`;
-  const newHeader = doc.changeKind === "deleted" ? "/dev/null" : `b/${doc.path}`;
-  const lines: string[] = [`--- ${oldHeader}`, `+++ ${newHeader}`];
-  for (const hunk of doc.hunks) {
-    lines.push(hunk.header);
-    for (const line of hunk.lines) {
-      const prefix = line.kind === "add" ? "+" : line.kind === "remove" ? "-" : " ";
-      lines.push(`${prefix}${line.text}`);
+export function peekDiffDocument(id: string): FileDiffDocument | null {
+  return diffCache.get(id) ?? null;
+}
+
+export async function fetchDiffDocument(id: string): Promise<FileDiffDocument> {
+  const cached = diffCache.get(id);
+  if (cached) return cached;
+  if (remoteDiffFetcher) {
+    const fetched = await remoteDiffFetcher(id).catch(() => null);
+    if (fetched) {
+      diffCache.set(id, fetched);
+      return fetched;
     }
   }
-  return lines.join("\n");
+  return {
+    path: id,
+    kind: "modified",
+    added: 0,
+    removed: 0,
+    truncated: false,
+    hunks: [],
+  };
 }
 
 export function formatDurationSeconds(ms?: number | null): string | null {
-  if (ms == null || !Number.isFinite(ms) || ms < 1000) return null;
-  const totalSec = Math.floor(ms / 1000);
-  if (totalSec < 60) return `${totalSec}s`;
-  const mins = Math.floor(totalSec / 60);
-  const secs = totalSec % 60;
-  return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
+  if (!ms || ms < 500) return null;
+  const secs = ms / 1000;
+  return secs < 10 ? `${secs.toFixed(1)}s` : `${Math.round(secs)}s`;
 }
 
-export function useLiveDurationMs(active: boolean, durationMs?: number | null): number | null {
-  const [liveMs, setLiveMs] = useState<number | null>(() => (durationMs ?? null));
-
+export function useLiveDurationMs(
+  active: boolean,
+  durationMs?: number | null,
+): number | null {
+  const [elapsed, setElapsed] = useState<number | null>(durationMs ?? null);
   useEffect(() => {
     if (!active) {
-      setLiveMs(durationMs ?? null);
+      setElapsed(durationMs ?? null);
       return;
     }
-    if (durationMs == null) {
-      setLiveMs(null);
-      return;
-    }
-
-    const baseMs = durationMs;
-    const anchor = performance.now();
-    setLiveMs(baseMs);
-
-    const id = window.setInterval(() => {
-      setLiveMs(baseMs + Math.max(0, Math.floor(performance.now() - anchor)));
-    }, 1000);
-
-    return () => {
-      window.clearInterval(id);
-    };
+    const start = Date.now() - (durationMs ?? 0);
+    const id = window.setInterval(() => setElapsed(Date.now() - start), 500);
+    return () => window.clearInterval(id);
   }, [active, durationMs]);
-
-  return active ? liveMs : (durationMs ?? null);
+  return elapsed;
 }

@@ -487,21 +487,19 @@ textarea { field-sizing: content; }
 .titlebar {
   display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; flex: none;
   height: var(--titlebar-h); background: var(--bg); contain: layout style;
+  -webkit-app-region: drag;
 }
+.titlebar :is(button, a, input, [role="button"]) { -webkit-app-region: no-drag; }
 .titlebar-side { display: flex; align-items: center; gap: 6px; min-width: 0; height: 100%; padding: 0 8px; }
 .titlebar-side:first-child { padding-left: 12px; }
 .titlebar-end { justify-content: flex-end; padding-right: 4px; }
-.titlebar-end > :not(.winctl):last-child { margin-right: 6px; }
+.titlebar-end > :last-child { margin-right: 6px; }
 .titlebar-brand { display: inline-flex; align-items: center; gap: 7px; margin-right: 4px; pointer-events: none; }
 .titlebar-icon { width: 18px; height: 18px; border-radius: 4px; pointer-events: none; }
 .titlebar-wordmark { font-family: var(--font-display); font-size: 0.875rem; font-weight: 600; letter-spacing: -0.02em; color: var(--fg-hi); }
 .titlebar-center { display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 0; max-width: 50vw; height: 100%; padding: 0 var(--s3); }
 .titlebar-title { min-width: 0; overflow: hidden; color: var(--fg-2); font-size: var(--fs-sm); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
 .traffic { flex: none; align-self: stretch; width: var(--traffic-w); }
-.winctl { display: flex; align-items: stretch; align-self: stretch; margin-left: 6px; }
-.winctl-btn { --i: var(--icon); display: inline-flex; align-items: center; justify-content: center; width: 44px; color: var(--fg-2); }
-.winctl-btn:hover { background: var(--press); color: var(--fg-hi); }
-.winctl-btn[data-kind="close"]:hover { background: var(--win-close); color: var(--on-accent); }
 
 .bar { display: flex; align-items: center; gap: var(--s2); flex: none; height: var(--bar-h); min-width: 0; padding: 0 14px; }
 

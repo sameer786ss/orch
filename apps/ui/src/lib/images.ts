@@ -1,122 +1,112 @@
 import { useEffect, useState } from "react";
-import { IS_WEB } from "./env";
-import { native } from "./native";
-import { transportFetch, type OrchTarget } from "./transport";
-import { useWorkspaceStore, workspaceMode } from "./workspaces";
+import { readBinaryFile } from "./files";
+import { authorizedFetch, type OrchTarget } from "./transport";
+import { useWorkspaceStore } from "./workspaces";
 
-const MAX_MEDIA_CACHE = 64;
 const mediaUrlCache = new Map<string, string>();
-
-function getCachedMediaUrl(cacheKey: string): string | null {
-  if (!cacheKey) return null;
-  const existing = mediaUrlCache.get(cacheKey);
-  if (!existing) return null;
-  mediaUrlCache.delete(cacheKey);
-  mediaUrlCache.set(cacheKey, existing);
-  return existing;
-}
-
-function setCachedMediaUrl(cacheKey: string, objUrl: string): void {
-  if (mediaUrlCache.has(cacheKey)) {
-    const prev = mediaUrlCache.get(cacheKey);
-    if (prev && prev !== objUrl) URL.revokeObjectURL(prev);
-    mediaUrlCache.delete(cacheKey);
-  } else if (mediaUrlCache.size >= MAX_MEDIA_CACHE) {
-    const oldestKey = mediaUrlCache.keys().next().value;
-    if (oldestKey !== undefined) {
-      const oldestUrl = mediaUrlCache.get(oldestKey);
-      mediaUrlCache.delete(oldestKey);
-      if (oldestUrl) URL.revokeObjectURL(oldestUrl);
-    }
-  }
-  mediaUrlCache.set(cacheKey, objUrl);
-}
+const inflight = new Map<string, Promise<string>>();
 
 export function clearMediaUrlCache(): void {
-  for (const objUrl of mediaUrlCache.values()) {
-    URL.revokeObjectURL(objUrl);
+  for (const url of mediaUrlCache.values()) {
+    URL.revokeObjectURL(url);
   }
   mediaUrlCache.clear();
+  inflight.clear();
 }
 
-async function fetchObjectUrl(target: OrchTarget, cacheKey: string, url: string): Promise<string | null> {
-  const existing = getCachedMediaUrl(cacheKey);
+async function fetchUploadObjectUrl(
+  target: OrchTarget,
+  workspaceUri: string,
+  uploadKey: string,
+): Promise<string> {
+  const key = `upload:${target}:${workspaceUri}:${uploadKey}`;
+  const hit = mediaUrlCache.get(key);
+  if (hit) return hit;
+
+  const existing = inflight.get(key);
   if (existing) return existing;
-  try {
-    const resp = await transportFetch(target, url);
-    if (!resp.ok) return null;
+
+  const job = (async () => {
+    const qs = new URLSearchParams({ workspaceUri, key: uploadKey });
+    const resp = await authorizedFetch(target, `/v1/uploads?${qs.toString()}`);
+    if (!resp.ok) throw new Error(`Failed to fetch upload (${resp.status})`);
     const blob = await resp.blob();
-    const afterAwait = getCachedMediaUrl(cacheKey);
-    if (afterAwait) return afterAwait;
-    const objUrl = URL.createObjectURL(blob);
-    setCachedMediaUrl(cacheKey, objUrl);
-    return objUrl;
-  } catch {
-    return null;
-  }
+    const url = URL.createObjectURL(blob);
+    mediaUrlCache.set(key, url);
+    return url;
+  })().finally(() => {
+    inflight.delete(key);
+  });
+
+  inflight.set(key, job);
+  return job;
 }
 
-export function useBlobImageUrl(blobId: string | null | undefined): string | null {
-  const current = useWorkspaceStore((s) => s.current);
-  const target = workspaceMode(current);
-  const cacheKey = blobId ? `blob:${target}:${blobId}` : "";
-  const [url, setUrl] = useState<string | null>(() => getCachedMediaUrl(cacheKey));
+export function useUploadImageUrl(uploadKey: string | null | undefined): string | null {
+  const target = useWorkspaceStore((s) => s.activeTarget());
+  const workspaceUri = useWorkspaceStore((s) => s.activePath());
+  const cacheKey = uploadKey ? `upload:${target}:${workspaceUri}:${uploadKey}` : null;
+  const [src, setSrc] = useState<string | null>(() =>
+    cacheKey ? (mediaUrlCache.get(cacheKey) ?? null) : null,
+  );
 
   useEffect(() => {
-    if (!blobId) {
-      setUrl(null);
-      return;
-    }
-    const existing = getCachedMediaUrl(cacheKey);
-    if (existing) {
-      setUrl(existing);
+    if (!uploadKey) {
+      setSrc(null);
       return;
     }
     let cancelled = false;
-    void fetchObjectUrl(target, cacheKey, `/cloud/blobs/${encodeURIComponent(blobId)}`).then((resolved) => {
-      if (!cancelled) setUrl(resolved);
-    });
+    void fetchUploadObjectUrl(target, workspaceUri, uploadKey)
+      .then((url) => {
+        if (!cancelled) setSrc(url);
+      })
+      .catch(() => {
+        if (!cancelled) setSrc(null);
+      });
     return () => {
       cancelled = true;
     };
-  }, [blobId, cacheKey, target]);
+  }, [uploadKey, target, workspaceUri]);
 
-  return url;
+  return src;
 }
 
-export function useWorkspaceImageUrl(path: string | null | undefined, version = 0): string | null {
-  const current = useWorkspaceStore((s) => s.current);
-  const target = workspaceMode(current);
-  const wsPath = current?.path ?? "";
-  const isLocal = !IS_WEB && current?.kind === "local";
-  const localDirect =
-    isLocal && path ? `${native.localFileUrl(path.startsWith("/") ? path : `${wsPath.replace(/[\\/]+$/, "")}/${path.replace(/^\/+/, "")}`)}?v=${version}` : null;
-  const cacheKey = path ? `ws:${wsPath}:${path}:${version}` : "";
-  const [url, setUrl] = useState<string | null>(() => localDirect ?? getCachedMediaUrl(cacheKey));
+export function useWorkspaceImageUrl(
+  filePath: string | null | undefined,
+  version = 0,
+): string | null {
+  const target = useWorkspaceStore((s) => s.activeTarget());
+  const workspacePath = useWorkspaceStore((s) => s.activePath());
+  const [src, setSrc] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!path) {
-      setUrl(null);
-      return;
-    }
-    if (localDirect) {
-      setUrl(localDirect);
-      return;
-    }
-    const existing = getCachedMediaUrl(cacheKey);
-    if (existing) {
-      setUrl(existing);
+    if (!filePath) {
+      setSrc(null);
       return;
     }
     let cancelled = false;
-    const qs = new URLSearchParams({ workspace: wsPath, path });
-    void fetchObjectUrl(target, cacheKey, `/cloud/files/binary?${qs.toString()}`).then((resolved) => {
-      if (!cancelled) setUrl(resolved);
-    });
+    const cacheKey = `file:${target}:${workspacePath}:${filePath}:v${version}`;
+    const cached = mediaUrlCache.get(cacheKey);
+    if (cached) {
+      setSrc(cached);
+      return;
+    }
+
+    void readBinaryFile(filePath)
+      .then((buf) => {
+        if (cancelled) return;
+        const url = URL.createObjectURL(new Blob([buf]));
+        mediaUrlCache.set(cacheKey, url);
+        setSrc(url);
+      })
+      .catch(() => {
+        if (!cancelled) setSrc(null);
+      });
+
     return () => {
       cancelled = true;
     };
-  }, [path, wsPath, localDirect, cacheKey, target]);
+  }, [filePath, target, workspacePath, version]);
 
-  return localDirect ?? url;
+  return src;
 }

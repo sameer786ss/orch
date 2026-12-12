@@ -1,50 +1,134 @@
-import createFetchClient from "openapi-fetch";
-import type { components, paths } from "./schema";
+import type { ChatSendRequestDto, UiStreamEventDto, UserEventDto } from "@orch/protocol";
+import { EventSourceParserStream } from "eventsource-parser/stream";
+import createClient, { type Middleware } from "openapi-fetch";
+import type { paths } from "./schema.d.ts";
 
-export type { components, paths };
+export * from "@orch/protocol";
+export type * from "./schema.d.ts";
 
-export type Schemas = components["schemas"];
+export interface OrchClientOptions {
+  baseUrl: string;
+  getToken: () => Promise<string | null> | string | null;
+  fetch?: typeof globalThis.fetch;
+}
 
-export type AuthUserDto = Schemas["AuthUserDto"];
-export type ModelInfo = Schemas["ModelInfo"];
-export type ClientLimits = Schemas["ClientLimits"];
-export type BudgetDto = Schemas["BudgetDto"];
-export type CloudProjectDto = Schemas["CloudProjectDto"];
-export type BootstrapResponse = Schemas["BootstrapResponse"];
-export type ConnectorCatalogEntry = Schemas["ConnectorCatalogEntry"];
-export type ConnectorAccountDto = Schemas["ConnectorAccountDto"];
-export type DictationEvent = Schemas["DictationEvent"];
-export type BlobRef = Schemas["BlobRef"];
-export type StartTurnRequest = Schemas["StartTurnRequest"];
-export type StartTurnResponse = Schemas["StartTurnResponse"];
-export type SessionSummary = Schemas["SessionSummary"];
-export type SessionPageResponse = Schemas["SessionPageResponse"];
-export type ToolIcon = Schemas["ToolIcon"];
-export type ToolStatus = Schemas["ToolStatus"];
-export type ToolDisplayInfo = Schemas["ToolDisplayInfo"];
-export type TurnUsage = Schemas["TurnUsage"];
-export type SessionRecordPage = Schemas["SessionRecordPage"];
-export type SessionStreamEvent = Schemas["SessionStreamEvent"];
-export type UserEvent = Schemas["UserEvent"];
-export type CloudFileEntry = Schemas["CloudFileEntry"];
-export type CloudFileListResponse = Schemas["CloudFileListResponse"];
-export type CloudTreeEntry = Schemas["CloudTreeEntry"];
-export type CloudDirListing = Schemas["CloudDirListing"];
-export type CloudFileContent = Schemas["CloudFileContent"];
-export type AttachmentView = Schemas["AttachmentView"];
-export type DiffChangeKind = Schemas["DiffChangeKind"];
-export type DiffLineKind = Schemas["DiffLineKind"];
-export type DiffLine = Schemas["DiffLine"];
-export type DiffHunk = Schemas["DiffHunk"];
-export type FileDiffDocument = Schemas["FileDiffDocument"];
-export type ToolDiffSummary = Schemas["ToolDiffSummary"];
-export type MessageItemView = Schemas["MessageItemView"];
-export type ChatMessageView = Schemas["ChatMessageView"];
-export type ActiveTurnView = Schemas["ActiveTurnView"];
+export type OrchFetchClient = ReturnType<typeof createOrchClient>;
 
-export function createOrchClient(fetchImpl: typeof globalThis.fetch, baseUrl = "") {
-  return createFetchClient<paths>({
-    baseUrl,
-    fetch: fetchImpl,
+export function createOrchClient(options: OrchClientOptions) {
+  const cleanBase = options.baseUrl.replace(/\/+$/, "");
+  const client = createClient<paths>({
+    baseUrl: cleanBase,
+    fetch: options.fetch,
   });
+
+  const authMiddleware: Middleware = {
+    async onRequest({ request }) {
+      const token = await options.getToken();
+      if (token) {
+        request.headers.set("Authorization", `Bearer ${token}`);
+      }
+      return request;
+    },
+  };
+
+  client.use(authMiddleware);
+  return client;
+}
+
+function formatHttpError(status: number, errorBody: unknown): string {
+  if (
+    errorBody &&
+    typeof errorBody === "object" &&
+    "error" in errorBody &&
+    typeof (errorBody as { error?: unknown }).error === "string"
+  ) {
+    return (errorBody as { error: string }).error;
+  }
+  return `HTTP ${status}`;
+}
+
+export async function* streamSseJson<T>(
+  stream: ReadableStream<Uint8Array>,
+  signal?: AbortSignal,
+): AsyncGenerator<T, void, unknown> {
+  const reader = stream
+    .pipeThrough(new TextDecoderStream())
+    .pipeThrough(new EventSourceParserStream())
+    .getReader();
+
+  const onAbort = () => {
+    void reader.cancel().catch(() => undefined);
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      const data = value.data?.trim();
+      if (!data || data === "heartbeat" || value.event === "heartbeat") {
+        continue;
+      }
+      try {
+        yield JSON.parse(data) as T;
+      } catch {
+        // Ignore non-JSON keepalive frames
+      }
+    }
+  } finally {
+    signal?.removeEventListener("abort", onAbort);
+    reader.releaseLock();
+  }
+}
+
+export async function streamChatEvents(
+  options: OrchClientOptions & {
+    method: "POST" | "GET";
+    sessionId?: string;
+    body?: ChatSendRequestDto;
+    signal?: AbortSignal;
+  },
+): Promise<AsyncGenerator<UiStreamEventDto, void, unknown>> {
+  const client = createOrchClient(options);
+  const headers = { Accept: "text/event-stream" };
+
+  if (options.method === "POST") {
+    const res = await client.POST("/v1/chat/stream", {
+      body: options.body!,
+      headers,
+      parseAs: "stream",
+      signal: options.signal,
+    });
+    if (!res.response.ok || !res.data) {
+      throw new Error(formatHttpError(res.response.status, res.error));
+    }
+    return streamSseJson<UiStreamEventDto>(res.data, options.signal);
+  }
+
+  const res = await client.GET("/v1/chat/{id}/stream", {
+    params: { path: { id: options.sessionId ?? "" } },
+    headers,
+    parseAs: "stream",
+    signal: options.signal,
+  });
+  if (!res.response.ok || !res.data) {
+    throw new Error(formatHttpError(res.response.status, res.error));
+  }
+  return streamSseJson<UiStreamEventDto>(res.data, options.signal);
+}
+
+export async function streamUserEvents(
+  options: OrchClientOptions & { workspaceUri?: string; signal?: AbortSignal },
+): Promise<AsyncGenerator<UserEventDto, void, unknown>> {
+  const client = createOrchClient(options);
+  const res = await client.GET("/v1/events", {
+    params: options.workspaceUri ? { query: { workspaceUri: options.workspaceUri } } : undefined,
+    headers: { Accept: "text/event-stream" },
+    parseAs: "stream",
+    signal: options.signal,
+  });
+  if (!res.response.ok || !res.data) {
+    throw new Error(`Event stream failed (HTTP ${res.response.status})`);
+  }
+  return streamSseJson<UserEventDto>(res.data, options.signal);
 }

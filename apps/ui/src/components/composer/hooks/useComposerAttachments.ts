@@ -34,20 +34,36 @@ export function useComposerAttachments({
       }
       const isImg = (item: PlatformAttachmentInput) => item.isImage || imageExts.has(utils.getExt(item.name));
       const unsupportedImage = items.filter((item) => isImg(item) && !modelSupportsImages);
-      const accepted = items.filter((item) => !(isImg(item) && !modelSupportsImages));
-      if (unsupportedImage.length > 0) {
-        revokeAttachmentPreviews(unsupportedImage);
-      }
+      const validSized = items.filter(
+        (item) =>
+          !(isImg(item) && !modelSupportsImages) &&
+          item.sizeBytes <= limits.maxAttachmentFileBytes,
+      );
+      const oversized = items.filter(
+        (item) =>
+          !(isImg(item) && !modelSupportsImages) &&
+          item.sizeBytes > limits.maxAttachmentFileBytes,
+      );
+      if (unsupportedImage.length > 0) revokeAttachmentPreviews(unsupportedImage);
+      if (oversized.length > 0) revokeAttachmentPreviews(oversized);
 
+      let totalExceeded = false;
       setAttachments((previous) => {
         const known = new Set(previous.map((a) => a.path));
         const next = [...previous];
-        for (const item of accepted) {
+        let totalBytes = previous.reduce((acc, a) => acc + a.sizeBytes, 0);
+        for (const item of validSized) {
           if (known.has(item.path)) {
             revokeAttachmentPreviews([item]);
             continue;
           }
+          if (totalBytes + item.sizeBytes > limits.maxAttachmentTotalBytes) {
+            totalExceeded = true;
+            revokeAttachmentPreviews([item]);
+            continue;
+          }
           known.add(item.path);
+          totalBytes += item.sizeBytes;
           next.push({
             ...item,
             name: item.name || utils.getBasename(item.path),
@@ -58,6 +74,10 @@ export function useComposerAttachments({
       });
       if (unsupportedImage.length > 0) {
         setNotice(`${modelName ?? "This model"} cannot read images: ${unsupportedImage.map((a) => a.name).join(", ")}`);
+      } else if (oversized.length > 0) {
+        setNotice(`File too large: ${oversized.map((a) => a.name).join(", ")}`);
+      } else if (totalExceeded) {
+        setNotice("Total attachment size limit reached.");
       } else {
         setNotice(null);
       }
