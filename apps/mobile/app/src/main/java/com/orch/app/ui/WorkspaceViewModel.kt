@@ -183,8 +183,8 @@ class WorkspaceViewModel(
             runCatchingSuspend {
                 core.createProject(
                     name = trimmedName,
-                    path = path?.trim()?.takeIf { it.isNotEmpty() },
-                    repoUrl = repoUrl?.trim()?.takeIf { it.isNotEmpty() }
+                    repoUrl = repoUrl?.trim()?.takeIf { it.isNotEmpty() },
+                    workspace = path?.trim()?.takeIf { it.isNotEmpty() }
                 )
             }.onSuccess { created ->
                 generalSelected = false
@@ -316,12 +316,12 @@ class WorkspaceViewModel(
                     }
             } else {
                 runCatchingSuspend { core.fileTree(workspace, targetPath) }
-                    .onSuccess { listing ->
+                    .onSuccess { (entries, truncated) ->
                         if (_files.value.workspace != workspace) return@onSuccess
                         _files.update {
                             it.copy(
-                                treeEntries = listing.entries,
-                                treeTruncated = listing.truncated,
+                                treeEntries = entries,
+                                treeTruncated = truncated,
                                 searchEntries = emptyList(),
                                 loading = false,
                                 error = null

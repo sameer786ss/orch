@@ -72,6 +72,30 @@ fun ArtifactModalBottomSheet(
 ) {
     if (state is ArtifactState.Hidden) return
 
+    OrchBottomSheet(
+        onDismiss = onDismiss,
+        fullScreen = true
+    ) {
+        ArtifactPanelContent(
+            state = state,
+            saving = saving,
+            onSave = onSave,
+            onOpenFile = onOpenFile,
+            onDismiss = onDismiss
+        )
+    }
+}
+
+@Composable
+fun ArtifactPanelContent(
+    state: ArtifactState,
+    saving: Boolean,
+    onSave: (Uri) -> Unit,
+    onOpenFile: (String) -> Unit = {},
+    onDismiss: () -> Unit
+) {
+    if (state is ArtifactState.Hidden) return
+
     val ready = state as? ArtifactState.Ready
     val launcher = rememberLauncherForActivityResult(CreateDocumentWithMime()) { uri ->
         if (uri != null) onSave(uri)
@@ -82,39 +106,33 @@ fun ArtifactModalBottomSheet(
             launcher.launch(current.name to (current.mime.ifBlank { DEFAULT_MIME }))
         }
     }
-
-    OrchBottomSheet(
-        onDismiss = onDismiss,
-        fullScreen = true
-    ) {
-        val name = when (state) {
-            is ArtifactState.Loading -> state.name
-            is ArtifactState.Failed -> state.name
-            is ArtifactState.Ready -> state.name
-            ArtifactState.Hidden -> ""
-        }
-        val subtitle = when (state) {
-            is ArtifactState.Loading -> state.path
-            is ArtifactState.Failed -> state.path
-            is ArtifactState.Ready -> state.sizeBytes?.let { "${state.path}  ·  ${formatByteSize(it)}" } ?: state.path
-            ArtifactState.Hidden -> ""
-        }
-        val canDownload = ready != null && ready.content !is ArtifactContent.Diff
-        val copyText = (ready?.content as? ArtifactContent.Text)?.text
-            ?: (ready?.content as? ArtifactContent.Diff)?.let { formatUnifiedPatch(it.document) }
-
-        ArtifactViewerContent(
-            state = state,
-            name = name,
-            subtitle = subtitle,
-            canDownload = canDownload,
-            copyText = copyText,
-            saving = saving,
-            download = download,
-            onOpenFile = onOpenFile,
-            onDismiss = onDismiss
-        )
+    val name = when (state) {
+        is ArtifactState.Loading -> state.name
+        is ArtifactState.Failed -> state.name
+        is ArtifactState.Ready -> state.name
+        ArtifactState.Hidden -> ""
     }
+    val subtitle = when (state) {
+        is ArtifactState.Loading -> state.path
+        is ArtifactState.Failed -> state.path
+        is ArtifactState.Ready -> state.sizeBytes?.let { "${state.path}  ·  ${formatByteSize(it)}" } ?: state.path
+        ArtifactState.Hidden -> ""
+    }
+    val canDownload = ready != null && ready.content !is ArtifactContent.Diff
+    val copyText = (ready?.content as? ArtifactContent.Text)?.text
+        ?: (ready?.content as? ArtifactContent.Diff)?.let { formatUnifiedPatch(it.document) }
+
+    ArtifactViewerContent(
+        state = state,
+        name = name,
+        subtitle = subtitle,
+        canDownload = canDownload,
+        copyText = copyText,
+        saving = saving,
+        download = download,
+        onOpenFile = onOpenFile,
+        onDismiss = onDismiss
+    )
 }
 
 @Composable
@@ -133,7 +151,7 @@ private fun ArtifactViewerContent(
         OrchSheetHeader(
             title = name,
             subtitle = subtitle,
-            leadingIcon = { FileIcon(name = name, size = 22.dp) },
+            leading = { FileIcon(name = name, size = 22.dp) },
             onClose = onDismiss,
             actions = {
                 if (copyText != null) {

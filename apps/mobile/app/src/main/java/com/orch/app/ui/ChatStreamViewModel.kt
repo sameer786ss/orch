@@ -1181,6 +1181,7 @@ class ChatStreamViewModel(
                         ChatMessageViewDto(
                             id = "pending-assistant",
                             role = "assistant",
+                            ts = System.currentTimeMillis(),
                             streaming = true
                         )
                     )
