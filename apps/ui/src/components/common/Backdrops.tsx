@@ -8,11 +8,11 @@ const SHADER_GL_ATTRS: WebGLContextAttributes = {
   depth: false,
   stencil: false,
   preserveDrawingBuffer: false,
-  failIfMajorPerformanceCaveat: false,
+  failIfMajorPerformanceCaveat: true,
   powerPreference: "high-performance",
 };
 
-const SHADER_MAX_PIXELS = 1920 * 1080 * 4;
+const SHADER_MAX_PIXELS = 1280 * 720;
 const SHADER_STYLE = { width: "100%", height: "100%", display: "block" } as const;
 
 function useBackdropController(active: boolean, containerRef: RefObject<HTMLDivElement | null>) {
@@ -24,6 +24,9 @@ function useBackdropController(active: boolean, containerRef: RefObject<HTMLDivE
   );
   const [docVisible, setDocVisible] = useState(() =>
     typeof document === "undefined" ? true : document.visibilityState === "visible",
+  );
+  const [windowFocused, setWindowFocused] = useState(() =>
+    typeof document === "undefined" ? true : document.hasFocus(),
   );
   const [inView, setInView] = useState(true);
 
@@ -42,33 +45,17 @@ function useBackdropController(active: boolean, containerRef: RefObject<HTMLDivE
   }, []);
 
   useEffect(() => {
-    if (typeof document === "undefined") return;
+    if (typeof document === "undefined" || typeof window === "undefined") return;
     const onVisibility = () => setDocVisible(document.visibilityState === "visible");
+    const onFocus = () => setWindowFocused(true);
+    const onBlur = () => setWindowFocused(false);
     document.addEventListener("visibilitychange", onVisibility);
-    return () => document.removeEventListener("visibilitychange", onVisibility);
-  }, []);
-
-  useEffect(() => {
-    if (typeof window === "undefined" || !window.matchMedia) return;
-    let rafId = 0;
-    let cleanup: (() => void) | undefined;
-    const watchDpr = () => {
-      cleanup?.();
-      const mq = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
-      const onChange = () => {
-        window.cancelAnimationFrame(rafId);
-        rafId = window.requestAnimationFrame(() => {
-          window.dispatchEvent(new Event("resize"));
-        });
-        watchDpr();
-      };
-      mq.addEventListener("change", onChange);
-      cleanup = () => mq.removeEventListener("change", onChange);
-    };
-    watchDpr();
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("blur", onBlur);
     return () => {
-      window.cancelAnimationFrame(rafId);
-      cleanup?.();
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("blur", onBlur);
     };
   }, []);
 
@@ -103,18 +90,10 @@ function useBackdropController(active: boolean, containerRef: RefObject<HTMLDivE
     };
   }, [containerRef]);
 
-  useEffect(() => {
-    if (!active || !ready) return;
-    const id = window.requestAnimationFrame(() => {
-      window.dispatchEvent(new Event("resize"));
-    });
-    return () => window.cancelAnimationFrame(id);
-  }, [active, ready]);
-
   return {
     ready,
     epoch,
-    running: active && ready && !reduced && docVisible && inView && !overlayOpen,
+    running: active && ready && !reduced && docVisible && windowFocused && inView && !overlayOpen,
   };
 }
 

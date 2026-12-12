@@ -36,7 +36,7 @@ jobs:
           NODE_OPTIONS: "--max-old-space-size=4096"
           VITE_CLOUD_API_URL: https://orchapi.duckdns.org
           VITE_WEB_APP_URL: https://orch.live
-          SENTRY_DSN_UI: ${{ secrets.SENTRY_DSN_UI }}
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
         run: pnpm --filter orch-ui build:web
 
       - name: Package Vercel Build Output

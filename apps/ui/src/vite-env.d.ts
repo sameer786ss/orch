@@ -36,7 +36,7 @@ declare global {
   interface ImportMetaEnv {
     readonly VITE_CLOUD_API_URL?: string;
     readonly VITE_WEB_APP_URL?: string;
-    readonly SENTRY_DSN_UI?: string;
+    readonly SENTRY_DSN?: string;
   }
 
   interface Window {

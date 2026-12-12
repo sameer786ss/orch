@@ -55,9 +55,10 @@ export function loadCloudConfig(): CloudConfig {
     throw new Error("GEMINI_API_KEYS must contain at least one API key");
   }
 
-  const allowedOrigins = parseCsvList(
-    process.env.ALLOWED_ORIGINS?.trim() || "https://code.orch.live,https://orch.live",
+  const configuredOrigins = parseCsvList(
+    process.env.ALLOWED_ORIGINS?.trim() || "https://code.orch.live,https://orch.live,orch://app",
   );
+  const allowedOrigins = Array.from(new Set([...configuredOrigins, "orch://app"]));
   if (allowedOrigins.length === 0) {
     throw new Error("ALLOWED_ORIGINS must contain at least one origin");
   }

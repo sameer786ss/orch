@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
+import { WebglAddon } from "@xterm/addon-webgl";
 import "@xterm/xterm/css/xterm.css";
 import { native } from "../../lib/native";
 import { errorMessage, newId } from "../../lib/transport";
@@ -57,6 +58,11 @@ export function TerminalView({ id }: { id: string }) {
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(container);
+    const webgl = new WebglAddon();
+    webgl.onContextLoss(() => {
+      webgl.dispose();
+    });
+    term.loadAddon(webgl);
 
     const safeFit = () => {
       if (container.clientWidth <= 0 || container.clientHeight <= 0) return false;
@@ -126,6 +132,7 @@ export function TerminalView({ id }: { id: string }) {
       cancelAnimationFrame(raf);
       input.dispose();
       observer.disconnect();
+      webgl.dispose();
       if (opened) void native.terminalClose(sessionId).catch(() => undefined);
       term.dispose();
     };

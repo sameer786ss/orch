@@ -10,7 +10,6 @@ extraResources:
   - from: ../../packages/core/drizzle/sqlite
     to: drizzle/sqlite
 asarUnpack:
-  - node_modules/better-sqlite3/**
   - node_modules/node-pty/**
 protocols:
   - name: Orch Protocol

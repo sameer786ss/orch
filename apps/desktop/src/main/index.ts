@@ -7,20 +7,49 @@ import {
   dialog,
   ipcMain,
   net,
+  protocol,
   shell,
   utilityProcess,
   type UtilityProcess,
 } from "electron";
 import electronUpdater from "electron-updater";
 import { randomBytes } from "node:crypto";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { existsSync } from "node:fs";
+import { dirname, extname, join, resolve, sep } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { DesktopAuthVault } from "./auth.ts";
 
 const { autoUpdater } = electronUpdater;
 const __dirname = dirname(fileURLToPath(import.meta.url));
+const ORCH_APP_HOST = "app";
+const ORCH_APP_ORIGIN = `orch://${ORCH_APP_HOST}`;
+const RENDERER_DIST_DIR = resolve(__dirname, "../renderer");
 const RELEASES_LATEST_URL = "https://github.com/sameer786ss/orch/releases/latest";
 const WINDOWS_LATEST_YML_URL = `${RELEASES_LATEST_URL}/download/latest.yml`;
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: "orch",
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true,
+    },
+  },
+]);
+
+app.commandLine.appendSwitch("enable-gpu-rasterization");
+app.commandLine.appendSwitch("enable-zero-copy");
+app.commandLine.appendSwitch("enable-native-gpu-memory-buffers");
+app.commandLine.appendSwitch("enable-accelerated-2d-canvas");
+app.commandLine.appendSwitch("ignore-gpu-blocklist");
+if (process.platform === "darwin") {
+  app.commandLine.appendSwitch("use-angle", "metal");
+} else if (process.platform === "win32") {
+  app.commandLine.appendSwitch("use-angle", "d3d11");
+}
 
 function isNewerSemver(remote: string, current: string): boolean {
   const parse = (raw: string) => {
@@ -37,18 +66,15 @@ function isNewerSemver(remote: string, current: string): boolean {
   return a.pre === "" && b.pre !== "";
 }
 
-const sentryDsn = process.env.SENTRY_DSN_UI?.trim() || process.env.VITE_SENTRY_DSN?.trim();
-if (sentryDsn) {
-  Sentry.init({
-    dsn: sentryDsn,
-    beforeSend(event) {
-      if (event.request?.headers) {
-        delete event.request.headers.authorization;
-      }
-      return event;
-    },
-  });
-}
+Sentry.init({
+  dsn: process.env.SENTRY_DSN?.trim(),
+  beforeSend(event) {
+    if (event.request?.headers) {
+      delete event.request.headers.authorization;
+    }
+    return event;
+  },
+});
 
 let mainWindow: BrowserWindow | null = null;
 let backendProc: UtilityProcess | null = null;
@@ -154,6 +180,42 @@ function ensureBackendServer(): Promise<{ baseUrl: string; token: string }> {
   return localServerReadyPromise;
 }
 
+function registerRendererProtocol(): void {
+  const rootPrefix = RENDERER_DIST_DIR.endsWith(sep)
+    ? RENDERER_DIST_DIR
+    : `${RENDERER_DIST_DIR}${sep}`;
+
+  protocol.handle("orch", (request) => {
+    let parsed: URL;
+    try {
+      parsed = new URL(request.url);
+    } catch {
+      return new Response("Bad Request", { status: 400 });
+    }
+    if (parsed.hostname !== ORCH_APP_HOST) {
+      return new Response("Not Found", { status: 404 });
+    }
+
+    let pathname: string;
+    try {
+      pathname = decodeURIComponent(parsed.pathname);
+    } catch {
+      return new Response("Bad Request", { status: 400 });
+    }
+
+    const isSpaRoute = pathname === "/" || extname(pathname) === "";
+    const relPath = (isSpaRoute ? "/index.html" : pathname).replace(/^\/+/, "");
+    const targetPath = resolve(RENDERER_DIST_DIR, relPath);
+    if (targetPath !== RENDERER_DIST_DIR && !targetPath.startsWith(rootPrefix)) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    if (!existsSync(targetPath)) {
+      return new Response("Not Found", { status: 404 });
+    }
+    return net.fetch(pathToFileURL(targetPath).href);
+  });
+}
+
 function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1200,
@@ -161,6 +223,7 @@ function createWindow(): void {
     minWidth: 880,
     minHeight: 480,
     show: false,
+    backgroundColor: "#0a0909",
     title: "Orch",
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
     webPreferences: {
@@ -168,6 +231,7 @@ function createWindow(): void {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      backgroundThrottling: true,
     },
   });
 
@@ -193,7 +257,7 @@ function createWindow(): void {
   if (process.env.ELECTRON_RENDERER_URL) {
     void mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL);
   } else {
-    void mainWindow.loadFile(join(__dirname, "../renderer/index.html"));
+    void mainWindow.loadURL(`${ORCH_APP_ORIGIN}/`);
   }
 }
 
@@ -218,6 +282,7 @@ if (!gotLock) {
   });
 
   app.whenReady().then(() => {
+    registerRendererProtocol();
     authVault = new DesktopAuthVault();
     const initialDeep = process.argv.find((a) => a.startsWith("orch://"));
     if (initialDeep) pendingDeepLink = initialDeep;

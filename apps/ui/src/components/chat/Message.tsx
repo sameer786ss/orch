@@ -274,17 +274,10 @@ const WorkRun = memo(function WorkRun({ run, items }: { run: WorkRunItem; items:
         : "Worked";
   const label = stepSummary ? `${baseLabel} · ${stepSummary}` : baseLabel;
 
-  const statusGlyph = live ? (
-    <span className="spinner disclosure-spinner" aria-hidden="true" />
-  ) : (
-    <Codicon name={run.stopped ? "warning" : "check"} className="disclosure-state" />
-  );
-
   if (items.length === 0) {
     return (
-      <div className="work-card" data-live={live || undefined}>
+      <div className="work">
         <div className="disclosure" data-live={live || undefined} role="status">
-          {statusGlyph}
           <span className="disclosure-label truncate">{label}</span>
         </div>
       </div>
@@ -292,9 +285,8 @@ const WorkRun = memo(function WorkRun({ run, items }: { run: WorkRunItem; items:
   }
 
   return (
-    <CollapsiblePrimitive.Root open={open} onOpenChange={setOpen} className="work-card" data-live={live || undefined}>
+    <CollapsiblePrimitive.Root open={open} onOpenChange={setOpen} className="work">
       <CollapsiblePrimitive.Trigger type="button" className="disclosure" data-live={live || undefined}>
-        {statusGlyph}
         <span className="disclosure-label truncate">{label}</span>
         <Codicon name="chevron-right" className="chevron" />
       </CollapsiblePrimitive.Trigger>

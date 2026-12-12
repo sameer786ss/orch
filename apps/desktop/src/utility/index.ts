@@ -42,10 +42,11 @@ fixPath();
 const LOCAL_WS_TICKET_TTL_MS = 60_000;
 const WS_HEARTBEAT_MS = 25_000;
 const LOCAL_ALLOWED_ORIGINS = [
+  "orch://app",
   "http://localhost:5173",
   "http://127.0.0.1:5173",
-  "file://",
-  "null",
+  "http://localhost:1420",
+  "http://127.0.0.1:1420",
 ] as const;
 
 interface InitConfig {

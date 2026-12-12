@@ -1,6 +1,6 @@
 import * as Sentry from "@sentry/react";
 import { scrubSecretText } from "@orch/protocol";
-import { IS_WEB, SENTRY_DSN_UI } from "./env";
+import { IS_WEB, SENTRY_DSN } from "./env";
 
 const SENSITIVE_KEY_RE = /authorization|cookie|token|secret|password|ticket|verifier|api_key|apikey/i;
 
@@ -19,9 +19,8 @@ function scrubRecord(record: Record<string, unknown>): Record<string, unknown> {
 }
 
 export function initSentry(): void {
-  if (!SENTRY_DSN_UI) return;
   Sentry.init({
-    dsn: SENTRY_DSN_UI,
+    dsn: SENTRY_DSN,
     environment: import.meta.env.MODE,
     dataCollection: {
       userInfo: false,

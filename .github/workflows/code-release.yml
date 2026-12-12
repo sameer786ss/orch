@@ -18,7 +18,7 @@ concurrency:
 env:
   VITE_CLOUD_API_URL: https://orchapi.duckdns.org
   VITE_WEB_APP_URL: https://orch.live
-  SENTRY_DSN_UI: ${{ secrets.SENTRY_DSN_UI }}
+  SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
   GH_REPO: ${{ github.repository }}
 

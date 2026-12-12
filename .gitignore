@@ -29,7 +29,7 @@ pnpm-debug.log*
 # Secrets and local environment (never commit)
 .env
 .env.*
-!.env.example
+.env.example
 .env.yaml
 *.jks
 *.keystore

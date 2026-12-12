@@ -510,7 +510,6 @@ textarea { field-sizing: content; }
   overflow: hidden;
   padding: 0 8px 8px 0;
   contain: layout style;
-  transition: padding-left 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
 .side:not([data-open]) ~ .main {
   padding-left: 8px;
@@ -535,24 +534,33 @@ textarea { field-sizing: content; }
 .gutter[data-separator="disabled"]::after, .workspace[data-maximized] > .gutter::after { display: none; }
 .workspace[data-maximized] > .gutter { width: 0; }
 
+@keyframes sideReveal {
+  from {
+    opacity: 0;
+    transform: translate3d(-10px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
 .side {
-  display: flex;
+  display: none;
   flex-direction: column;
   flex: none;
   width: var(--side-w);
-  margin-inline-start: calc(var(--side-w) * -1);
   min-height: 0;
   overflow: hidden;
-  opacity: 0;
   background-color: var(--bg);
   z-index: 30;
   contain: layout style paint;
-  will-change: margin-inline-start, opacity;
-  transition: margin-inline-start 0.2s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.16s ease;
 }
 .side[data-open] {
-  margin-inline-start: 0;
-  opacity: 1;
+  display: flex;
+}
+.side[data-open] > .side-body {
+  animation: sideReveal 0.16s cubic-bezier(0.16, 1, 0.3, 1);
 }
 .side-scrim { display: none; position: fixed; inset: var(--titlebar-h) 0 0 0; z-index: 25; background: rgba(7, 6, 6, 0.78); }
 .side-body {
@@ -581,7 +589,7 @@ textarea { field-sizing: content; }
   transform: translateY(0.5px);
 }
 .side-nav { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; }
-.side-scroll { display: flex; flex-direction: column; flex: 1; min-height: 0; margin: 10px -10px 0; padding: 0 10px 10px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: none; }
+.side-scroll { display: flex; flex-direction: column; flex: 1; min-height: 0; margin: 10px -10px 0; padding: 0 10px 10px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: none; contain: layout style; }
 .side-section {
   display: flex; align-items: center; justify-content: space-between;
   height: 26px; margin-top: 14px; padding: 0 4px 0 10px;
@@ -651,7 +659,9 @@ textarea { field-sizing: content; }
   z-index: 0;
   overflow: hidden;
   pointer-events: none;
-  contain: layout paint style;
+  contain: strict;
+  isolation: isolate;
+  transform: translateZ(0);
 }
 .backdrop-canvas {
   position: absolute;
@@ -683,10 +693,8 @@ textarea { field-sizing: content; }
 .backdrop-dots {
   position: absolute;
   inset: 0;
-  background-image: radial-gradient(rgba(255, 255, 255, 0.075) 1px, transparent 1px);
+  background-image: radial-gradient(rgba(255, 255, 255, 0.055) 1px, transparent 1px);
   background-size: 22px 22px;
-  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.72) 0%, rgba(0, 0, 0, 0.32) 65%, rgba(0, 0, 0, 0.08) 100%);
-  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.72) 0%, rgba(0, 0, 0, 0.32) 65%, rgba(0, 0, 0, 0.08) 100%);
 }
 .backdrop-fade {
   position: absolute;
@@ -695,7 +703,7 @@ textarea { field-sizing: content; }
 }
 
 .chat, .chat-body { position: relative; display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
-.chat-scroll { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: none; }
+.chat-scroll { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: none; contain: layout style; }
 .chat-inner { display: flex; flex-direction: column; gap: 24px; width: 100%; max-width: var(--chat-w); margin: 0 auto; padding: 24px var(--chat-pad) var(--chat-tail); }
 .chat-more { display: flex; justify-content: center; padding: 4px 0; }
 .chat-jump {
@@ -1117,34 +1125,19 @@ textarea { field-sizing: content; }
 .msg-divider { display: flex; align-items: center; gap: var(--s3); font-family: var(--mono); font-size: var(--fs-xs); color: var(--fg-3); padding: 4px 0; }
 .msg-divider::before, .msg-divider::after { content: ""; flex: 1; height: 1px; background: var(--line-2); }
 
-.work-card {
+.work {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 8px 12px;
-  border-radius: var(--r-lg);
-  background: var(--surface-subtle);
-  border: 1px solid var(--line-2);
-  box-shadow: var(--matte-well);
-}
-.work-card[data-live] {
-  border-color: var(--accent-line);
+  gap: 4px;
+  min-width: 0;
 }
 .disclosure {
-  --i: var(--icon-sm); display: inline-flex; align-items: center; gap: 7px; max-width: 100%; min-height: 26px;
+  --i: var(--icon-sm); display: inline-flex; align-items: center; align-self: flex-start; gap: 6px; max-width: 100%; min-height: 26px;
   padding: 2px 0; color: var(--fg-2); font-size: var(--fs-sm); line-height: 1.35; text-align: left;
   font-weight: 500; font-variant-numeric: tabular-nums; border-radius: var(--r-xs);
 }
 button.disclosure:hover { color: var(--fg-hi); }
 .disclosure:is([aria-expanded="true"], [data-state="open"]) .chevron { transform: rotate(90deg); }
-.disclosure-spinner {
-  --i: var(--icon-xs);
-  border-width: 1.75px;
-}
-.disclosure-state {
-  --i: var(--icon-sm);
-  color: var(--fg-3);
-}
 .disclosure[data-live] > .disclosure-label {
   color: transparent; -webkit-text-fill-color: transparent;
   background-image: linear-gradient(100deg, var(--fg-2) 0%, var(--fg-2) 38%, var(--fg-hi) 50%, var(--accent-soft) 58%, var(--fg-2) 68%, var(--fg-2) 100%);
@@ -1965,25 +1958,26 @@ button.card:active:not(:disabled) { background-image: var(--matte-press); box-sh
     --bar-h: 44px;
   }
   .side {
+    display: flex;
     position: fixed;
     top: var(--titlebar-h);
     bottom: 0;
     left: 0;
     width: min(296px, 84vw);
-    margin-inline-start: 0;
-    opacity: 1;
     border-right: 1px solid var(--line-2);
     box-shadow: var(--shadow-pop);
-    transform: translateX(-100%);
+    transform: translate3d(-100%, 0, 0);
     pointer-events: none;
     will-change: transform;
     transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
   }
   .side[data-open] {
     width: min(296px, 84vw);
-    margin-inline-start: 0;
-    transform: translateX(0);
+    transform: translate3d(0, 0, 0);
     pointer-events: auto;
+  }
+  .side[data-open] > .side-body {
+    animation: none;
   }
   .side-body {
     width: 100%;

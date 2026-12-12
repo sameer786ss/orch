@@ -14,4 +14,4 @@ export const WEB_SIGNIN_BASE_URL = (
   .trim()
   .replace(/\/+$/, "");
 
-export const SENTRY_DSN_UI = (import.meta.env.SENTRY_DSN_UI ?? "").trim();
+export const SENTRY_DSN = (import.meta.env.SENTRY_DSN ?? "").trim();

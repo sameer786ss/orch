@@ -12,7 +12,7 @@ export default defineConfig(({ mode }) => {
         },
       }),
     ],
-    envPrefix: ["VITE_", "SENTRY_DSN_UI"],
+    envPrefix: ["VITE_", "SENTRY_DSN"],
     define: {
       __ORCH_IS_WEB__: JSON.stringify(isWeb),
     },
