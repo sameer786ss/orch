@@ -85,16 +85,22 @@ export async function signInWithGoogleUser(): Promise<GoogleSignInResult> {
   return toGoogleSignInResult(cred.user)
 }
 
+let redirectResultPromise: Promise<GoogleSignInResult | null> | null = null
+
 export async function signInWithGoogleRedirect(): Promise<void> {
+  redirectResultPromise = null
   const auth = getFirebaseAuth()
   await signInWithRedirect(auth, createGoogleProvider())
 }
 
-export async function consumeGoogleRedirectResult(): Promise<GoogleSignInResult | null> {
-  const auth = getFirebaseAuth()
-  const cred = await getRedirectResult(auth)
-  if (!cred?.user) return null
-  return toGoogleSignInResult(cred.user)
+export function consumeGoogleRedirectResult(): Promise<GoogleSignInResult | null> {
+  if (!redirectResultPromise) {
+    const auth = getFirebaseAuth()
+    redirectResultPromise = getRedirectResult(auth).then((cred) =>
+      cred?.user ? toGoogleSignInResult(cred.user) : null,
+    )
+  }
+  return redirectResultPromise
 }
 
 export function createPhoneRecaptcha(container: HTMLElement): RecaptchaVerifier {
@@ -178,7 +184,6 @@ export async function createAuthHandoff(
     body: {
       codeChallenge,
       refreshToken: session.refreshToken,
-      user: session.user,
     },
   })
   if (!res.response.ok || !res.data) {

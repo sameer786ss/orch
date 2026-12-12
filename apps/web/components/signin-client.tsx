@@ -185,8 +185,10 @@ export function SignInClient() {
     if (!hasValidRequest || !redirectUri || busy) return
     setBusy(true)
     setErrorMessage(null)
+    let redirecting = false
     try {
       if (platform === 'Orch Mobile') {
+        redirecting = true
         await signInWithGoogleRedirect()
         return
       }
@@ -203,11 +205,12 @@ export function SignInClient() {
       setConfirmation(null)
       setStep('phone')
     } catch (err) {
+      redirecting = false
       await signOutFirebase()
       setErrorMessage(formatAuthError(err))
       setStep('google')
     } finally {
-      setBusy(false)
+      if (!redirecting) setBusy(false)
     }
   }
 

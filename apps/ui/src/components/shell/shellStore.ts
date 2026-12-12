@@ -13,11 +13,20 @@ function computeViewportClass(): ViewportClass {
   return "expanded";
 }
 
+let pendingWebConnectorOAuthParams: URLSearchParams | null = null;
+
+export function consumeWebConnectorOAuthParams(): URLSearchParams | null {
+  const params = pendingWebConnectorOAuthParams;
+  pendingWebConnectorOAuthParams = null;
+  return params;
+}
+
 function initialWebView(): AppView {
   if (!IS_WEB || typeof window === "undefined") return "chat";
   const path = window.location.pathname.replace(/\/+$/, "").toLowerCase();
   const params = new URLSearchParams(window.location.search);
   if (params.get("oauth") === "connector") {
+    pendingWebConnectorOAuthParams = new URLSearchParams(params.toString());
     try {
       window.history.replaceState(null, "", "/integrations");
     } catch {
@@ -80,9 +89,22 @@ export function useViewportObserver(): void {
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const onResize = () => setViewportClass(computeViewportClass());
-    onResize();
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    const compactMq = window.matchMedia("(max-width: 640px)");
+    const mediumMq = window.matchMedia("(max-width: 1024px)");
+    const sync = () => {
+      const next: ViewportClass = compactMq.matches
+        ? "compact"
+        : mediumMq.matches
+          ? "medium"
+          : "expanded";
+      setViewportClass(next);
+    };
+    sync();
+    compactMq.addEventListener("change", sync);
+    mediumMq.addEventListener("change", sync);
+    return () => {
+      compactMq.removeEventListener("change", sync);
+      mediumMq.removeEventListener("change", sync);
+    };
   }, [setViewportClass]);
 }

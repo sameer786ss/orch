@@ -210,7 +210,7 @@ class OrchViewModel(
                     workspaceController.refreshProjects()
                     sessionsController.refreshSessions()
                     refreshBudget()
-                    connectorsController.loadConnectors()
+                    connectorsController.loadConnectors(force = true)
                     chatController.handleResyncRequired()
                 }
                 is UserEvent.Heartbeat -> Unit
@@ -237,13 +237,13 @@ class OrchViewModel(
         val status = uri.getQueryParameter("status")?.lowercase().orEmpty()
         if (status == "success" || status == "connected") {
             emitNotice("Connector connected")
-            connectorsController.loadConnectors()
+            connectorsController.loadConnectors(force = true)
         } else {
             val detail = uri.getQueryParameter("message")?.takeIf { it.isNotBlank() }
                 ?: uri.getQueryParameter("error")?.takeIf { it.isNotBlank() }
                 ?: "The connector sign-in was not completed."
             emitNotice(detail)
-            connectorsController.loadConnectors()
+            connectorsController.loadConnectors(force = true)
         }
     }
 

@@ -18,7 +18,7 @@ import {
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import { useArtifactsStore } from "./artifacts";
-import { useAuthStore } from "./auth";
+import { registerAuthResetHandler, useAuthStore } from "./auth";
 import { registerDiffFetcher, seedDiffCache, type FileDiffDocument } from "./diffs";
 import type { PlatformAttachmentInput } from "./native";
 import {
@@ -84,6 +84,7 @@ interface ChatActions {
   removeSessionFromList: (sessionId: string) => void;
   applyBudgetDto: (budget: BudgetStatusDto) => void;
   dismissError: () => void;
+  reset: () => void;
 }
 
 let activeStreamAbort: AbortController | null = null;
@@ -695,8 +696,34 @@ export const useChatStore = create(
         s.error = null;
       });
     },
+
+    reset: () => {
+      activeStreamAbort?.abort();
+      activeStreamAbort = null;
+      set((s) => {
+        s.sessions = [];
+        s.sessionsNextCursor = null;
+        s.loadingMoreSessions = false;
+        s.currentSessionId = newId();
+        s.messages = [];
+        s.optimisticUser = null;
+        s.activeTurn = null;
+        s.queuedSteers = [];
+        s.renderKeys = {};
+        s.hasMoreMessages = false;
+        s.nextBeforeSeq = null;
+        s.loadingEarlierMessages = false;
+        s.streaming = false;
+        s.limits = null;
+        s.budget = null;
+        s.sessionTokens = { contextTokens: 0, cachedTokens: 0, inputTokens: 0 };
+        s.error = null;
+      });
+    },
   })),
 );
+
+registerAuthResetHandler(() => useChatStore.getState().reset());
 
 registerDiffFetcher(async (toolCallId) => {
   const sessionId = useChatStore.getState().currentSessionId;

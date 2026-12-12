@@ -12,6 +12,12 @@ export interface ResolvedLocalDirectory {
   isDir: boolean;
 }
 
+export interface WindowStatePayload {
+  maximized: boolean;
+  fullscreen: boolean;
+  focused: boolean;
+}
+
 export interface OrchDesktopBridge {
   isElectron: true;
   platform: string;
@@ -28,6 +34,7 @@ export interface OrchDesktopBridge {
   onAuthUpdated: (cb: (tokens: DesktopAuthTokens | null) => void) => () => void;
   onDeepLink: (cb: (payload: { url: string; error?: string }) => void) => () => void;
   onUpdaterStatus: (cb: (payload: { status: string; version?: string; percent?: number; error?: string }) => void) => () => void;
+  onWindowState: (cb: (payload: WindowStatePayload) => void) => () => void;
 }
 
 declare global {

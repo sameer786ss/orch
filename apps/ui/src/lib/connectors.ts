@@ -14,9 +14,11 @@ interface ConnectorsState {
 interface ConnectorsActions {
   load: () => Promise<void>;
   refresh: () => Promise<void>;
+  handleOAuthCallback: (params: URLSearchParams) => Promise<void>;
   connect: (toolkitSlug: string) => Promise<boolean>;
   disconnect: (toolkitSlug: string) => Promise<void>;
   setError: (error: string | null) => void;
+  reset: () => void;
 }
 
 export function connectorCategory(slug: string): string {
@@ -33,6 +35,14 @@ export const useConnectorsStore = create<ConnectorsState & ConnectorsActions>()(
   error: null,
 
   setError: (error) => set({ error }),
+
+  reset: () =>
+    set({
+      connectors: [],
+      loading: false,
+      loaded: false,
+      error: null,
+    }),
 
   load: async () => {
     if (get().loading) return;
@@ -56,6 +66,19 @@ export const useConnectorsStore = create<ConnectorsState & ConnectorsActions>()(
     }
   },
 
+  handleOAuthCallback: async (params: URLSearchParams) => {
+    const status = params.get("status")?.trim().toLowerCase() ?? "";
+    const detail =
+      params.get("message")?.trim() ||
+      params.get("error_description")?.trim() ||
+      params.get("error")?.trim() ||
+      "";
+    await get().refresh();
+    if (status === "failed" || status === "error" || detail) {
+      set({ error: detail || "Connector authorization was not completed." });
+    }
+  },
+
   connect: async (toolkitSlug: string) => {
     const callbackUrl = IS_WEB
       ? `${WEB_SIGNIN_BASE_URL}/oauth/composio?platform=web`
@@ -68,7 +91,11 @@ export const useConnectorsStore = create<ConnectorsState & ConnectorsActions>()(
     }
 
     if (res.data.redirectUrl) {
-      await native.openExternal(res.data.redirectUrl);
+      if (IS_WEB) {
+        window.location.assign(res.data.redirectUrl);
+      } else {
+        await native.openExternal(res.data.redirectUrl);
+      }
       return true;
     }
     await get().refresh();

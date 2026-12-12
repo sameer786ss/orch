@@ -71,14 +71,22 @@ export function DocxViewer({ path }: { path: string }) {
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
-    const update = () => {
-      const width = Math.floor(view.clientWidth);
+    let raf = 0;
+    const commit = (rawWidth: number) => {
+      const width = Math.floor(rawWidth);
       if (width > 0) setViewportWidth((prev) => (prev === width ? prev : width));
     };
-    update();
-    const observer = new ResizeObserver(update);
+    commit(view.clientWidth);
+    const observer = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect.width ?? view.clientWidth;
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => commit(width));
+    });
     observer.observe(view);
-    return () => observer.disconnect();
+    return () => {
+      cancelAnimationFrame(raf);
+      observer.disconnect();
+    };
   }, []);
 
   useEffect(() => {

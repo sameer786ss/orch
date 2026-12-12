@@ -1,6 +1,8 @@
 import type { AuthUserDto, BootstrapResponseDto } from "@orch/api-client";
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
+import { useArtifactsStore } from "./artifacts";
+import { useConnectorsStore } from "./connectors";
 import { IS_WEB, WEB_SIGNIN_BASE_URL } from "./env";
 import { toUserDisplay, type UserDisplay } from "./native";
 import { setSentryUser } from "./sentry";
@@ -118,8 +120,64 @@ interface WebTokenCache {
   expiresAt: number;
 }
 
+type WebRefreshResult =
+  | { ok: true; tokens: WebTokenCache; user: AuthUserDto }
+  | { ok: false; revoked: boolean };
+
 let webTokens: WebTokenCache | null = null;
+let inflightWebRefresh: Promise<WebRefreshResult> | null = null;
+let inflightFinalize: { userId: string; promise: Promise<void> } | null = null;
 let unsubDesktopAuth: (() => void) | null = null;
+let unsubDesktopDeepLink: (() => void) | null = null;
+const authResetHandlers = new Set<() => void>();
+
+export function registerAuthResetHandler(handler: () => void): void {
+  authResetHandlers.add(handler);
+}
+
+function resetAllUserStores(): void {
+  useWorkspaceStore.getState().reset();
+  useConnectorsStore.getState().reset();
+  useArtifactsStore.getState().reset();
+  for (const handler of authResetHandlers) {
+    handler();
+  }
+}
+
+async function refreshWebSession(refreshToken: string): Promise<WebRefreshResult> {
+  if (inflightWebRefresh) return inflightWebRefresh;
+  const run = (async (): Promise<WebRefreshResult> => {
+    try {
+      const { data, error, response } = await publicCloudApi.POST("/v1/auth/refresh", {
+        body: { refreshToken },
+      });
+      if (error || !data) {
+        const revoked = response.status === 401 || response.status === 403;
+        if (revoked) {
+          webTokens = null;
+          await clearStoredAuth();
+        }
+        return { ok: false, revoked };
+      }
+      const next: WebTokenCache = {
+        idToken: data.idToken,
+        refreshToken: data.refreshToken,
+        expiresAt: Date.now() + (data.expiresIn || 3600) * 1000,
+      };
+      webTokens = next;
+      await saveStoredAuth({ refreshToken: data.refreshToken, user: data.user });
+      return { ok: true, tokens: next, user: data.user };
+    } catch {
+      return { ok: false, revoked: false };
+    }
+  })().finally(() => {
+    if (inflightWebRefresh === run) {
+      inflightWebRefresh = null;
+    }
+  });
+  inflightWebRefresh = run;
+  return run;
+}
 
 function toBase64Url(bytes: Uint8Array): string {
   let str = "";
@@ -148,6 +206,7 @@ interface AuthActions {
   initialize: () => Promise<void>;
   signInWithGoogle: () => Promise<void>;
   signOut: () => Promise<void>;
+  handleSessionRevoked: () => void;
   getAccessToken: () => Promise<string | null>;
   consumeInitialBootstrap: () => BootstrapResponseDto | null;
 }
@@ -155,20 +214,13 @@ interface AuthActions {
 registerWebTokenGetter(async () => {
   if (!webTokens) return null;
   if (webTokens.expiresAt - Date.now() < 60_000) {
-    const { data, error } = await publicCloudApi.POST("/v1/auth/refresh", {
-      body: { refreshToken: webTokens.refreshToken },
-    });
-    if (error || !data) {
-      webTokens = null;
-      await clearStoredAuth();
+    const res = await refreshWebSession(webTokens.refreshToken);
+    if (res.ok) return res.tokens.idToken;
+    if (res.revoked) {
+      useAuthStore.getState().handleSessionRevoked();
       return null;
     }
-    webTokens = {
-      idToken: data.idToken,
-      refreshToken: data.refreshToken,
-      expiresAt: Date.now() + (data.expiresIn || 3600) * 1000,
-    };
-    await saveStoredAuth({ refreshToken: data.refreshToken, user: data.user });
+    return webTokens?.idToken ?? null;
   }
   return webTokens.idToken;
 });
@@ -193,6 +245,32 @@ async function finalizeAuthenticatedUser(
   await useWorkspaceStore.getState().initialize(data.projects);
 }
 
+function ensureAuthenticatedUser(
+  user: AuthUserDto,
+  set: (fn: (state: AuthState) => void) => void,
+  get: () => AuthState & AuthActions,
+): Promise<void> {
+  const state = get();
+  if (state.status === "signedIn" && state.user?.id === user.id) {
+    const display = toUserDisplay(user);
+    set((s) => {
+      s.user = display;
+      s.signingIn = false;
+    });
+    return Promise.resolve();
+  }
+  if (inflightFinalize && inflightFinalize.userId === user.id) {
+    return inflightFinalize.promise;
+  }
+  const promise = finalizeAuthenticatedUser(user, set).finally(() => {
+    if (inflightFinalize?.promise === promise) {
+      inflightFinalize = null;
+    }
+  });
+  inflightFinalize = { userId: user.id, promise };
+  return promise;
+}
+
 export const useAuthStore = create(
   immer<AuthState & AuthActions>((set, get) => ({
     status: "loading",
@@ -201,35 +279,70 @@ export const useAuthStore = create(
     error: null,
     initialBootstrap: null,
 
+    handleSessionRevoked: () => {
+      webTokens = null;
+      setSentryUser(null);
+      resetAllUserStores();
+      set((s) => {
+        s.status = "signedOut";
+        s.user = null;
+        s.signingIn = false;
+        s.initialBootstrap = null;
+      });
+    },
+
     initialize: async () => {
       if (!IS_WEB && window.orchDesktop) {
         unsubDesktopAuth?.();
+        unsubDesktopDeepLink?.();
+        unsubDesktopDeepLink = window.orchDesktop.onDeepLink(({ url, error }) => {
+          if (!error) return;
+          try {
+            const parsed = new URL(url);
+            if (
+              parsed.protocol === "orch:" &&
+              parsed.hostname.toLowerCase() === "auth-callback"
+            ) {
+              set((s) => {
+                s.signingIn = false;
+                s.error = error;
+              });
+            }
+          } catch {
+            // ignore malformed deep link URL
+          }
+        });
         unsubDesktopAuth = window.orchDesktop.onAuthUpdated((tokens) => {
           if (!tokens) {
-            setSentryUser(null);
-            set((s) => {
-              s.status = "signedOut";
-              s.user = null;
-              s.signingIn = false;
-              s.initialBootstrap = null;
-            });
-            useWorkspaceStore.getState().reset();
+            get().handleSessionRevoked();
           } else {
-            void finalizeAuthenticatedUser(tokens.user, set);
+            void ensureAuthenticatedUser(tokens.user, set, get).catch((err) => {
+              set((s) => {
+                s.signingIn = false;
+                if (s.status !== "signedIn") {
+                  s.status = "signedOut";
+                  s.user = null;
+                }
+                s.error = errorMessage(err);
+              });
+            });
           }
         });
 
         try {
           const existing = await window.orchDesktop.getAuthState();
           if (existing) {
-            const refreshed = await window.orchDesktop.refreshAuth().catch(() => existing);
-            if (refreshed) {
-              await finalizeAuthenticatedUser(refreshed.user, set);
+            const refreshed = await window.orchDesktop.refreshAuth().catch(() => null);
+            const active = refreshed ?? (await window.orchDesktop.getAuthState());
+            if (active) {
+              await ensureAuthenticatedUser(active.user, set, get);
               return;
             }
           }
-        } catch {
-          // fall through to signedOut
+        } catch (e) {
+          set((s) => {
+            s.error = errorMessage(e);
+          });
         }
         set((s) => {
           s.status = "signedOut";
@@ -270,24 +383,21 @@ export const useAuthStore = create(
             await finalizeAuthenticatedUser(data.user, set);
             return;
           }
+          set((s) => {
+            s.status = "signedOut";
+            s.user = null;
+            s.error = "Sign-in verification failed. Please try again.";
+          });
+          return;
         }
 
         const stored = await loadStoredAuth();
         if (stored?.refreshToken) {
-          const { data, error } = await publicCloudApi.POST("/v1/auth/refresh", {
-            body: { refreshToken: stored.refreshToken },
-          });
-          if (!error && data) {
-            webTokens = {
-              idToken: data.idToken,
-              refreshToken: data.refreshToken,
-              expiresAt: Date.now() + (data.expiresIn || 3600) * 1000,
-            };
-            await saveStoredAuth({ refreshToken: data.refreshToken, user: data.user });
-            await finalizeAuthenticatedUser(data.user, set);
+          const refreshed = await refreshWebSession(stored.refreshToken);
+          if (refreshed.ok) {
+            await finalizeAuthenticatedUser(refreshed.user, set);
             return;
           }
-          await clearStoredAuth();
         }
       } catch (e) {
         set((s) => {
@@ -311,6 +421,9 @@ export const useAuthStore = create(
       try {
         if (!IS_WEB && window.orchDesktop) {
           await window.orchDesktop.openSignIn();
+          set((s) => {
+            s.signingIn = false;
+          });
           return;
         }
         const { verifier, challenge, state } = await generateWebPkce();
@@ -338,7 +451,7 @@ export const useAuthStore = create(
         await clearStoredAuth();
       }
       setSentryUser(null);
-      useWorkspaceStore.getState().reset();
+      resetAllUserStores();
       set((s) => {
         s.status = "signedOut";
         s.user = null;

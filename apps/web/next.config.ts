@@ -4,9 +4,9 @@ import type { NextConfig } from 'next'
 const monorepoRoot = path.resolve(import.meta.dirname, '../..')
 
 const isDev = process.env.NODE_ENV !== 'production'
-const cloudApiOrigin = process.env.NEXT_PUBLIC_CLOUD_API_URL?.trim()
-  ? new URL(process.env.NEXT_PUBLIC_CLOUD_API_URL.trim()).origin
-  : ''
+const cloudApiOrigin = new URL(
+  process.env.NEXT_PUBLIC_CLOUD_API_URL?.trim() || 'https://orchapi.duckdns.org',
+).origin
 
 const cspHeader = [
   "default-src 'self'",

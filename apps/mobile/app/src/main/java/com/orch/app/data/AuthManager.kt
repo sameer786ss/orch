@@ -273,7 +273,7 @@ class AuthManager private constructor(context: Context) {
                 publicClient.refreshAuth(AuthRefreshRequestDto(refreshToken = refreshToken))
             }
         } catch (err: OrchApiException) {
-            if (err.statusCode == 401) {
+            if (err.statusCode == 401 || err.statusCode == 403) {
                 clearSession()
             }
             throw err

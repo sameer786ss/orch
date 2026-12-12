@@ -1,10 +1,18 @@
 import { useState, useCallback, useRef, useEffect } from "react";
 
-export const IS_MAC =
-  typeof navigator !== "undefined" &&
-  /Macintosh|Mac OS X|iPhone|iPad|iPod/.test(navigator.userAgent);
+const DESKTOP_PLATFORM =
+  typeof window !== "undefined" ? window.orchDesktop?.platform : undefined;
 
-export const IS_WIN = typeof navigator !== "undefined" && /Windows/.test(navigator.userAgent);
+export const IS_MAC =
+  DESKTOP_PLATFORM !== undefined
+    ? DESKTOP_PLATFORM === "darwin"
+    : typeof navigator !== "undefined" &&
+      /Macintosh|Mac OS X|iPhone|iPad|iPod/.test(navigator.userAgent);
+
+export const IS_WIN =
+  DESKTOP_PLATFORM !== undefined
+    ? DESKTOP_PLATFORM === "win32"
+    : typeof navigator !== "undefined" && /Windows/.test(navigator.userAgent);
 
 function normalizePath(pathStr: string): string {
   if (!pathStr) return "";

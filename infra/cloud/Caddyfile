@@ -11,7 +11,7 @@ orchapi.duckdns.org {
     }
 
     @sse {
-        path /v1/chat/stream /v1/sessions/*/stream /v1/events/stream
+        path /v1/chat/stream /v1/chat/*/stream /v1/events /v1/gateway/chat/completions
     }
     handle @sse {
         reverse_proxy 127.0.0.1:8080 {

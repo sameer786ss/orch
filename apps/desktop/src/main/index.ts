@@ -3,9 +3,11 @@ import { DEFAULT_CLOUD_API_URL } from "@orch/protocol";
 import * as Sentry from "@sentry/electron/main";
 import {
   BrowserWindow,
+  Menu,
   app,
   dialog,
   ipcMain,
+  nativeTheme,
   net,
   protocol,
   shell,
@@ -41,12 +43,12 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 app.commandLine.appendSwitch("enable-gpu-rasterization");
-app.commandLine.appendSwitch("enable-zero-copy");
-app.commandLine.appendSwitch("enable-native-gpu-memory-buffers");
 app.commandLine.appendSwitch("enable-accelerated-2d-canvas");
 app.commandLine.appendSwitch("ignore-gpu-blocklist");
 if (process.platform === "darwin") {
   app.commandLine.appendSwitch("use-angle", "metal");
+  app.commandLine.appendSwitch("enable-zero-copy");
+  app.commandLine.appendSwitch("enable-native-gpu-memory-buffers");
 } else if (process.platform === "win32") {
   app.commandLine.appendSwitch("use-angle", "d3d11");
 }
@@ -91,6 +93,7 @@ function handleDeepLink(url: string): void {
       .then((tokens) => {
         backendProc?.postMessage({ type: "auth-tokens", tokens });
         mainWindow?.webContents.send("orch:auth-updated", tokens);
+        if (mainWindow?.isMinimized()) mainWindow.restore();
         mainWindow?.focus();
       })
       .catch((err) => {
@@ -99,6 +102,8 @@ function handleDeepLink(url: string): void {
           url,
           error: message,
         });
+        if (mainWindow?.isMinimized()) mainWindow.restore();
+        mainWindow?.focus();
       });
     return;
   }
@@ -140,13 +145,16 @@ function ensureBackendServer(): Promise<{ baseUrl: string; token: string }> {
             token: localToken,
           });
         } else if (data?.type === "request-auth-refresh") {
-          void vault.refresh().then((tokens) => {
+          void vault.refresh().then((refreshed) => {
+            const current = vault.getTokens();
             proc.postMessage({
               type: "auth-tokens-reply",
               requestId: data.requestId,
-              tokens,
+              tokens: refreshed ?? current,
             });
-            mainWindow?.webContents.send("orch:auth-updated", tokens);
+            if (refreshed || current === null) {
+              mainWindow?.webContents.send("orch:auth-updated", refreshed ?? null);
+            }
           });
         }
       });
@@ -216,23 +224,82 @@ function registerRendererProtocol(): void {
   });
 }
 
+const TITLEBAR_BG = "#0a0909";
+const TITLEBAR_HEIGHT = 40;
+const TITLEBAR_SYMBOL_ACTIVE = "#a09b98";
+const TITLEBAR_SYMBOL_INACTIVE = "#706b68";
+
 function createWindow(): void {
+  const isMac = process.platform === "darwin";
+
   mainWindow = new BrowserWindow({
     width: 1200,
     height: 800,
     minWidth: 880,
     minHeight: 480,
     show: false,
-    backgroundColor: "#0a0909",
+    paintWhenInitiallyHidden: true,
+    backgroundColor: TITLEBAR_BG,
     title: "Orch",
-    titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
+    autoHideMenuBar: !isMac,
+    titleBarStyle: isMac ? "hiddenInset" : "hidden",
+    ...(isMac
+      ? { trafficLightPosition: { x: 14, y: 14 } }
+      : {
+          titleBarOverlay: {
+            color: TITLEBAR_BG,
+            symbolColor: TITLEBAR_SYMBOL_ACTIVE,
+            height: TITLEBAR_HEIGHT,
+          },
+        }),
     webPreferences: {
       preload: join(__dirname, "../preload/index.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
       backgroundThrottling: true,
+      v8CacheOptions: "bypassHeatCheck",
     },
+  });
+
+  if (!isMac) {
+    mainWindow.setMenuBarVisibility(false);
+  }
+
+  void mainWindow.webContents.setVisualZoomLevelLimits(1, 1);
+
+  const syncWindowState = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.webContents.send("orch:window-state", {
+      maximized: mainWindow.isMaximized(),
+      fullscreen: mainWindow.isFullScreen(),
+      focused: mainWindow.isFocused(),
+    });
+  };
+
+  const syncOverlayColor = (focused: boolean) => {
+    if (isMac || !mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.setTitleBarOverlay({
+      color: TITLEBAR_BG,
+      symbolColor: focused ? TITLEBAR_SYMBOL_ACTIVE : TITLEBAR_SYMBOL_INACTIVE,
+      height: TITLEBAR_HEIGHT,
+    });
+  };
+
+  mainWindow.on("focus", () => {
+    syncOverlayColor(true);
+    syncWindowState();
+  });
+  mainWindow.on("blur", () => {
+    syncOverlayColor(false);
+    syncWindowState();
+  });
+  mainWindow.on("maximize", syncWindowState);
+  mainWindow.on("unmaximize", syncWindowState);
+  mainWindow.on("enter-full-screen", syncWindowState);
+  mainWindow.on("leave-full-screen", syncWindowState);
+  mainWindow.on("closed", () => {
+    mainWindow = null;
   });
 
   mainWindow.once("ready-to-show", () => {
@@ -240,6 +307,7 @@ function createWindow(): void {
   });
 
   mainWindow.webContents.on("did-finish-load", () => {
+    syncWindowState();
     if (pendingDeepLink) {
       const next = pendingDeepLink;
       pendingDeepLink = null;
@@ -282,6 +350,13 @@ if (!gotLock) {
   });
 
   app.whenReady().then(() => {
+    nativeTheme.themeSource = "dark";
+    if (process.platform === "win32") {
+      app.setAppUserModelId("dev.orch.desktop");
+    }
+    if (process.platform !== "darwin") {
+      Menu.setApplicationMenu(null);
+    }
     registerRendererProtocol();
     authVault = new DesktopAuthVault();
     const initialDeep = process.argv.find((a) => a.startsWith("orch://"));
@@ -298,10 +373,18 @@ if (!gotLock) {
     });
     ipcMain.handle("auth:refresh", async () => {
       if (!authVault) return null;
-      const tokens = await authVault.refresh();
-      backendProc?.postMessage({ type: "auth-tokens", tokens });
-      mainWindow?.webContents.send("orch:auth-updated", tokens);
-      return tokens;
+      const refreshed = await authVault.refresh();
+      const current = authVault.getTokens();
+      if (refreshed) {
+        backendProc?.postMessage({ type: "auth-tokens", tokens: refreshed });
+        mainWindow?.webContents.send("orch:auth-updated", refreshed);
+        return refreshed;
+      }
+      if (current === null) {
+        backendProc?.postMessage({ type: "auth-tokens", tokens: null });
+        mainWindow?.webContents.send("orch:auth-updated", null);
+      }
+      return null;
     });
     ipcMain.handle("auth:clear", () => {
       authVault?.clear();

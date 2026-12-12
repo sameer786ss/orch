@@ -28,6 +28,7 @@ function useBackdropController(active: boolean, containerRef: RefObject<HTMLDivE
   const [windowFocused, setWindowFocused] = useState(() =>
     typeof document === "undefined" ? true : document.hasFocus(),
   );
+  const [resizing, setResizing] = useState(false);
   const [inView, setInView] = useState(true);
 
   useEffect(() => {
@@ -46,16 +47,25 @@ function useBackdropController(active: boolean, containerRef: RefObject<HTMLDivE
 
   useEffect(() => {
     if (typeof document === "undefined" || typeof window === "undefined") return;
+    let resizeTimer: number | undefined;
     const onVisibility = () => setDocVisible(document.visibilityState === "visible");
     const onFocus = () => setWindowFocused(true);
     const onBlur = () => setWindowFocused(false);
+    const onResize = () => {
+      setResizing((prev) => (prev ? prev : true));
+      window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(() => setResizing(false), 140);
+    };
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("focus", onFocus);
     window.addEventListener("blur", onBlur);
+    window.addEventListener("resize", onResize, { passive: true });
     return () => {
+      window.clearTimeout(resizeTimer);
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("blur", onBlur);
+      window.removeEventListener("resize", onResize);
     };
   }, []);
 
@@ -93,7 +103,7 @@ function useBackdropController(active: boolean, containerRef: RefObject<HTMLDivE
   return {
     ready,
     epoch,
-    running: active && ready && !reduced && docVisible && windowFocused && inView && !overlayOpen,
+    running: active && ready && !reduced && docVisible && windowFocused && !resizing && inView && !overlayOpen,
   };
 }
 

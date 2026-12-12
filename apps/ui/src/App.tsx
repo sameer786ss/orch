@@ -28,8 +28,12 @@ function Shell() {
       .onDeepLink((url) => {
         try {
           const parsed = new URL(url);
-          if (parsed.protocol === "orch:" && parsed.hostname === "oauth" && parsed.pathname === "/composio") {
-            void useConnectorsStore.getState().refresh();
+          if (
+            parsed.protocol === "orch:" &&
+            parsed.hostname.toLowerCase() === "oauth" &&
+            parsed.pathname.replace(/\/+$/, "").toLowerCase() === "/composio"
+          ) {
+            void useConnectorsStore.getState().handleOAuthCallback(parsed.searchParams);
           }
         } catch {
           // ignore malformed deep link URL

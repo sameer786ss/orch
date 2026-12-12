@@ -36,8 +36,11 @@ class ConnectorsViewModel(
 
     private var connectorsJob: Job? = null
 
-    fun loadConnectors() {
-        if (connectorsJob?.isActive == true) return
+    fun loadConnectors(force: Boolean = false) {
+        if (!force && connectorsJob?.isActive == true) return
+        if (force) {
+            connectorsJob?.cancel()
+        }
         _connectors.update { it.copy(loading = true, error = null) }
         connectorsJob = scope.launch {
             runCatchingSuspend { core.connectors() }
@@ -79,7 +82,7 @@ class ConnectorsViewModel(
                     if (!url.isNullOrBlank()) {
                         onOpenUrl(url)
                     } else {
-                        loadConnectors()
+                        loadConnectors(force = true)
                     }
                 }
                 .onFailure { error ->

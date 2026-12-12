@@ -115,18 +115,22 @@ export class DesktopAuthVault {
 
   private async performRefresh(): Promise<DesktopAuthTokens | null> {
     if (!this.cached?.refreshToken) return null;
-    const { data, error, response } = await this.cloudClient.POST("/v1/auth/refresh", {
-      body: { refreshToken: this.cached.refreshToken },
-    });
-    if (error || !data) {
-      if (response.status === 401 || response.status === 403) {
-        this.clear();
+    try {
+      const { data, error, response } = await this.cloudClient.POST("/v1/auth/refresh", {
+        body: { refreshToken: this.cached.refreshToken },
+      });
+      if (error || !data) {
+        if (response.status === 401 || response.status === 403) {
+          this.clear();
+        }
+        return null;
       }
+      const tokens = toDesktopTokens(data);
+      this.save(tokens);
+      return tokens;
+    } catch {
       return null;
     }
-    const tokens = toDesktopTokens(data);
-    this.save(tokens);
-    return tokens;
   }
 
   save(tokens: DesktopAuthTokens): void {

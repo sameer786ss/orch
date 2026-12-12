@@ -695,7 +695,7 @@ private fun ConnectorsOverlayHost(
         visible = visible,
         connectors = connectors,
         onBack = onBack,
-        onRefresh = vm.connectorsController::loadConnectors,
+        onRefresh = { vm.connectorsController.loadConnectors() },
         onConnect = { id -> vm.connectorsController.connectConnector(id, launchOAuth) },
         onDisconnect = vm.connectorsController::disconnectConnector
     )

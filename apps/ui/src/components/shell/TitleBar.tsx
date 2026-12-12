@@ -30,7 +30,12 @@ function QuickFilesButton() {
   const setFinderOpen = useFileFinder((s) => s.setOpen);
   if (view !== "chat") return null;
   return (
-    <IconButton size="sm" label="Browse workspace files" tip="Workspace files (⌘K)" onClick={() => setFinderOpen(true)}>
+    <IconButton
+      size="sm"
+      label="Browse workspace files"
+      tip={`Workspace files (${IS_MAC ? "⌘K" : "Ctrl+K"})`}
+      onClick={() => setFinderOpen(true)}
+    >
       <FinderLogo />
     </IconButton>
   );

@@ -6,6 +6,7 @@ import { connectorCategory, useConnectorsStore } from "../../lib/connectors";
 import { MOTION_FAST } from "../../lib/motion";
 import { errorMessage } from "../../lib/transport";
 import { ConnectorIcon } from "../common/ConnectorIcon";
+import { consumeWebConnectorOAuthParams } from "../shell/shellStore";
 import { Button, IconButton } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
 
@@ -96,6 +97,7 @@ export function Integrations() {
   const loaded = useConnectorsStore((s) => s.loaded);
   const error = useConnectorsStore((s) => s.error);
   const refresh = useConnectorsStore((s) => s.refresh);
+  const handleOAuthCallback = useConnectorsStore((s) => s.handleOAuthCallback);
   const connectAction = useConnectorsStore((s) => s.connect);
   const disconnectAction = useConnectorsStore((s) => s.disconnect);
   const setError = useConnectorsStore((s) => s.setError);
@@ -106,8 +108,13 @@ export function Integrations() {
   const [scrollEdges, setScrollEdges] = useState({ left: false, right: false });
 
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    const oauthParams = consumeWebConnectorOAuthParams();
+    if (oauthParams) {
+      void handleOAuthCallback(oauthParams);
+    } else {
+      void refresh();
+    }
+  }, [handleOAuthCallback, refresh]);
 
   useEffect(() => {
     if (pending?.kind !== "connect") return;
@@ -201,9 +208,17 @@ export function Integrations() {
     };
     el.addEventListener("scroll", onScroll, { passive: true });
     el.addEventListener("wheel", onWheel, { passive: false });
-    const ro = new ResizeObserver(updateScrollEdges);
+    let raf = 0;
+    const ro = new ResizeObserver(() => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        updateScrollEdges();
+      });
+    });
     ro.observe(el);
     return () => {
+      cancelAnimationFrame(raf);
       el.removeEventListener("scroll", onScroll);
       el.removeEventListener("wheel", onWheel);
       ro.disconnect();

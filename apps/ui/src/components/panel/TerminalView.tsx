@@ -108,6 +108,7 @@ export function TerminalView({ id }: { id: string }) {
     let cols = term.cols;
     let rows = term.rows;
     let raf = 0;
+    let ptyResizeTimer: number | undefined;
     const observer = new ResizeObserver(() => {
       if (disposed) return;
       cancelAnimationFrame(raf);
@@ -120,7 +121,11 @@ export function TerminalView({ id }: { id: string }) {
           pendingResize = { cols, rows };
           return;
         }
-        void native.terminalResize(sessionId, cols, rows).catch(() => undefined);
+        window.clearTimeout(ptyResizeTimer);
+        ptyResizeTimer = window.setTimeout(() => {
+          if (disposed) return;
+          void native.terminalResize(sessionId, cols, rows).catch(() => undefined);
+        }, 80);
       });
     });
     observer.observe(container);
@@ -130,6 +135,7 @@ export function TerminalView({ id }: { id: string }) {
       pendingInput.length = 0;
       pendingResize = null;
       cancelAnimationFrame(raf);
+      window.clearTimeout(ptyResizeTimer);
       input.dispose();
       observer.disconnect();
       webgl.dispose();

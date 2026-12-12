@@ -19,6 +19,12 @@ export interface ResolvedLocalDirectory {
   isDir: boolean;
 }
 
+export interface WindowStatePayload {
+  maximized: boolean;
+  fullscreen: boolean;
+  focused: boolean;
+}
+
 const api = {
   isElectron: true as const,
   platform: process.platform,
@@ -50,6 +56,11 @@ const api = {
     const handler = (_event: unknown, payload: UpdaterStatusPayload) => cb(payload);
     ipcRenderer.on("orch:updater-status", handler);
     return () => ipcRenderer.removeListener("orch:updater-status", handler);
+  },
+  onWindowState: (cb: (payload: WindowStatePayload) => void): (() => void) => {
+    const handler = (_event: unknown, payload: WindowStatePayload) => cb(payload);
+    ipcRenderer.on("orch:window-state", handler);
+    return () => ipcRenderer.removeListener("orch:window-state", handler);
   },
 };
 
