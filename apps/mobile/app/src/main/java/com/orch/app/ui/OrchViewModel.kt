@@ -52,6 +52,8 @@ class OrchViewModel(
     private val _workspace = MutableStateFlow(WorkspaceUi())
     val workspace: StateFlow<WorkspaceUi> = _workspace.asStateFlow()
 
+    private val _chat = MutableStateFlow(ChatUi(sessionId = ChatStreamViewModel.newSessionId()))
+
     private val _budget = MutableStateFlow(BudgetUi())
     val budget: StateFlow<BudgetUi> = _budget.asStateFlow()
 
@@ -74,52 +76,57 @@ class OrchViewModel(
         reportError = ::report
     )
 
-    val workspaceController: WorkspaceViewModel
+    private var onProjectChangedForChat: ((com.orch.app.protocol.ProjectDto?) -> Unit)? = null
+    private var onProjectDeletedForChat: ((String, com.orch.app.protocol.ProjectDto?) -> Unit)? = null
+    private var onStartNewChat: ((String?) -> Unit)? = null
 
-    val chatController: ChatStreamViewModel
+    val workspaceController = WorkspaceViewModel(
+        scope = viewModelScope,
+        core = core,
+        preferences = preferences,
+        artifactLoader = artifactLoader,
+        resolver = resolver,
+        workspaceState = _workspace,
+        currentSessionId = { _chat.value.sessionId },
+        currentWorkspaceUri = { _chat.value.workspaceUri },
+        isChatProjectLocked = { _chat.value.projectLocked },
+        onProjectChangedForChat = { project -> onProjectChangedForChat?.invoke(project) },
+        onProjectDeleted = { deletedId, deletedWorkspace, nextProject ->
+            if (deletedWorkspace != null) {
+                sessionsController.removeWorkspaceSessions(deletedWorkspace)
+            }
+            onProjectDeletedForChat?.invoke(deletedId, nextProject)
+        },
+        onMergeWorkspaceSessions = { items -> sessionsController.mergeWorkspaceSessions(items) },
+        onStartNewChat = { projectId -> onStartNewChat?.invoke(projectId) },
+        emitNotice = ::emitNotice,
+        reportError = ::report
+    )
+
+    val chatController = ChatStreamViewModel(
+        scope = viewModelScope,
+        core = core,
+        preferences = preferences,
+        artifactLoader = artifactLoader,
+        resolver = resolver,
+        uploadDir = uploadDir,
+        workspaceState = _workspace,
+        chatState = _chat,
+        sessionsVm = sessionsController,
+        findProjectForWorkspace = { path, list -> workspaceController.findProjectForWorkspace(path, list) },
+        loadProjects = { workspaceController.loadProjects() },
+        onRefreshBudget = ::refreshBudget,
+        onFileWritten = { path -> workspaceController.onFileWritten(path) },
+        onWorkspaceChanged = { workspace -> workspaceController.onChatWorkspaceChanged(workspace) },
+        onSessionProjectResolved = { projectId -> workspaceController.syncActiveProject(projectId) },
+        emitNotice = ::emitNotice,
+        reportError = ::report
+    )
 
     init {
-        workspaceController = WorkspaceViewModel(
-            scope = viewModelScope,
-            core = core,
-            preferences = preferences,
-            artifactLoader = artifactLoader,
-            resolver = resolver,
-            workspaceState = _workspace,
-            currentSessionId = { chatController.chat.value.sessionId },
-            currentWorkspaceUri = { chatController.chat.value.workspaceUri },
-            isChatProjectLocked = { chatController.chat.value.projectLocked },
-            onProjectChangedForChat = { project -> chatController.onActiveProjectChanged(project) },
-            onProjectDeleted = { deletedId, deletedWorkspace, nextProject ->
-                if (deletedWorkspace != null) {
-                    sessionsController.removeWorkspaceSessions(deletedWorkspace)
-                }
-                chatController.onProjectDeleted(deletedId, nextProject)
-            },
-            onMergeWorkspaceSessions = { items -> sessionsController.mergeWorkspaceSessions(items) },
-            onStartNewChat = { projectId -> chatController.newChat(projectId) },
-            emitNotice = ::emitNotice,
-            reportError = ::report
-        )
-
-        chatController = ChatStreamViewModel(
-            scope = viewModelScope,
-            core = core,
-            preferences = preferences,
-            artifactLoader = artifactLoader,
-            resolver = resolver,
-            uploadDir = uploadDir,
-            workspaceState = _workspace,
-            sessionsVm = sessionsController,
-            findProjectForWorkspace = { path, list -> workspaceController.findProjectForWorkspace(path, list) },
-            loadProjects = { workspaceController.loadProjects() },
-            onRefreshBudget = ::refreshBudget,
-            onFileWritten = { path -> workspaceController.onFileWritten(path) },
-            onWorkspaceChanged = { workspace -> workspaceController.onChatWorkspaceChanged(workspace) },
-            onSessionProjectResolved = { projectId -> workspaceController.syncActiveProject(projectId) },
-            emitNotice = ::emitNotice,
-            reportError = ::report
-        )
+        onProjectChangedForChat = chatController::onActiveProjectChanged
+        onProjectDeletedForChat = chatController::onProjectDeleted
+        onStartNewChat = chatController::newChat
 
         bootstrapAll()
         core.startUserEvents(::handleUserEvent)

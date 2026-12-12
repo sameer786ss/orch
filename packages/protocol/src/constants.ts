@@ -1,4 +1,5 @@
 export const COMPACTION_TRIGGER_PERCENT = 80;
+export const AUTO_COMPACT_RATIO = COMPACTION_TRIGGER_PERCENT / 100;
 export const COMPACTION_KEEP_RECENT_TOKENS = 24_000;
 
 export const MAX_ATTACHMENT_SOURCE_BYTES = 20 * 1024 * 1024;
@@ -21,6 +22,10 @@ export const DEFAULT_WEB_APP_URL = "https://orch.live";
 export const NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1";
 export const UTILITY_MODEL_ID = "gemini-3.5-flash-lite";
 
+export const THINKING_LEVELS = ["low", "medium", "high"] as const;
+export type CanonicalThinkingLevel = (typeof THINKING_LEVELS)[number];
+export const DEFAULT_THINKING_LEVEL: CanonicalThinkingLevel = "medium";
+
 export const RASTER_EXTENSIONS = [
   "png",
   "jpg",
@@ -30,6 +35,43 @@ export const RASTER_EXTENSIONS = [
   "bmp",
   "ico",
   "tiff",
+] as const;
+
+export const IMAGE_VIEWER_EXTENSIONS = [
+  ...RASTER_EXTENSIONS,
+  "heic",
+  "heif",
+  "avif",
+  "svg",
+] as const;
+
+export const VIDEO_EXTENSIONS = ["mp4", "webm", "mov", "avi", "mkv", "m4v"] as const;
+export const AUDIO_EXTENSIONS = ["mp3", "wav", "flac", "aac", "m4a", "opus"] as const;
+export const MARKDOWN_EXTENSIONS = ["md", "markdown", "mdown", "mkdn", "mdx"] as const;
+export const PDF_EXTENSIONS = ["pdf"] as const;
+export const BINARY_EXTENSIONS = [
+  "zip",
+  "tar",
+  "gz",
+  "bz2",
+  "7z",
+  "rar",
+  "wasm",
+  "ttf",
+  "otf",
+  "woff",
+  "woff2",
+  "db",
+  "sqlite",
+  "sqlite3",
+  "bin",
+  "exe",
+  "dll",
+  "so",
+  "dylib",
+  "docx",
+  "xlsx",
+  "pptx",
 ] as const;
 
 export const SKIP_DIRS = new Set<string>([
@@ -65,7 +107,7 @@ export interface StaticModelDefinition {
   vision: boolean;
   contextWindow: number;
   maxTokens: number;
-  thinkingLevels: readonly ("off" | "minimal" | "low" | "medium" | "high")[];
+  thinkingLevels: readonly CanonicalThinkingLevel[];
   costInputPerM: number;
   costOutputPerM: number;
 }
@@ -79,7 +121,7 @@ export const MODEL_CATALOG: readonly StaticModelDefinition[] = [
     vision: true,
     contextWindow: 262_144,
     maxTokens: 32_768,
-    thinkingLevels: ["off", "low", "medium", "high"],
+    thinkingLevels: THINKING_LEVELS,
     costInputPerM: 2.0,
     costOutputPerM: 8.0,
   },
@@ -91,7 +133,7 @@ export const MODEL_CATALOG: readonly StaticModelDefinition[] = [
     vision: false,
     contextWindow: 1_048_576,
     maxTokens: 32_768,
-    thinkingLevels: ["off", "low", "medium", "high"],
+    thinkingLevels: THINKING_LEVELS,
     costInputPerM: 2.0,
     costOutputPerM: 8.0,
   },
@@ -103,7 +145,7 @@ export const MODEL_CATALOG: readonly StaticModelDefinition[] = [
     vision: false,
     contextWindow: 1_048_576,
     maxTokens: 32_768,
-    thinkingLevels: ["off", "low", "medium", "high"],
+    thinkingLevels: THINKING_LEVELS,
     costInputPerM: 2.0,
     costOutputPerM: 8.0,
   },
@@ -133,6 +175,18 @@ export function getModelPricing(modelId?: string): {
     costInputPerM: model.costInputPerM,
     costOutputPerM: model.costOutputPerM,
   };
+}
+
+export function computeTurnCostUsd(
+  modelId: string | undefined,
+  inputTokens: number,
+  outputTokens: number,
+): number {
+  const pricing = getModelPricing(modelId);
+  return (
+    (inputTokens / 1_000_000) * pricing.costInputPerM +
+    (outputTokens / 1_000_000) * pricing.costOutputPerM
+  );
 }
 
 export const ERROR_CODES = {

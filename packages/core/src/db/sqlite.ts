@@ -37,6 +37,7 @@ export const sqliteSessions = sqliteTable(
     thinkingLevel: text("thinking_level").notNull().default("medium"),
     totalInputTokens: integer("total_input_tokens").notNull().default(0),
     totalOutputTokens: integer("total_output_tokens").notNull().default(0),
+    latestContextTokens: integer("latest_context_tokens").notNull().default(0),
     totalCostUsd: real("total_cost_usd").notNull().default(0),
     lastMessagePreview: text("last_message_preview"),
     createdAt: text("created_at").notNull(),

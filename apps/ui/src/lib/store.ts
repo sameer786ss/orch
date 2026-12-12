@@ -1,15 +1,17 @@
-import type {
-  AttachmentRefDto,
-  BudgetStatusDto,
-  ClientLimitsDto,
-  ModelOptionDto,
-  SessionSummaryDto,
-  ThinkingLevel,
-  UiStreamEventDto,
-  UploadRefDto,
+import {
+  uploadBinaryFile,
+  type AttachmentRefDto,
+  type BudgetStatusDto,
+  type ClientLimitsDto,
+  type ModelOptionDto,
+  type SessionSummaryDto,
+  type ThinkingLevel,
+  type UiStreamEventDto,
 } from "@orch/api-client";
 import {
   DEFAULT_MODEL_ID,
+  DEFAULT_THINKING_LEVEL,
+  THINKING_LEVELS,
   applyUiStreamEvent,
   toModelOptionDtos,
 } from "@orch/protocol";
@@ -21,46 +23,21 @@ import { registerDiffFetcher, seedDiffCache, type FileDiffDocument } from "./dif
 import type { PlatformAttachmentInput } from "./native";
 import {
   attachSessionStream,
-  authorizedFetch,
   errorMessage,
   getTargetClient,
   newId,
   streamChat,
 } from "./transport";
-import type {
-  AttachmentView,
-  BudgetView,
-  ChatMessageView,
-  UiModelOption,
-} from "./viewTypes";
+import type { AttachmentView, ChatMessageView } from "./viewTypes";
 import { useWorkspaceStore } from "./workspaces";
 
 const MODEL_PREF_KEY = "orch.chat.model";
 const THINKING_PREF_KEY = "orch.chat.thinking";
 
-function toBudgetView(b: BudgetStatusDto): BudgetView {
-  const dt = new Date(`${b.monthStart}T00:00:00Z`);
-  dt.setUTCMonth(dt.getUTCMonth() + 1);
-  return {
-    costUsd: b.spentUsd,
-    limitUsd: b.limitUsd,
-    period: "month",
-    resetsOn: dt.toLocaleDateString(undefined, { month: "short", day: "numeric" }),
-    allowed: !b.exceeded,
-  };
-}
-
-function toUiModels(list: ModelOptionDto[]): UiModelOption[] {
-  return list.map((m) => ({
-    id: m.id,
-    provider: m.provider,
-    name: m.name,
-    reasoning: m.reasoning,
-    supportsImages: m.vision,
-    contextWindow: m.contextWindow,
-    maxTokens: m.maxTokens,
-    thinkingEfforts: m.thinkingLevels.filter((t) => t !== "off"),
-  }));
+function parseThinkingLevel(raw: string | null | undefined): ThinkingLevel {
+  return raw && (THINKING_LEVELS as readonly string[]).includes(raw)
+    ? (raw as ThinkingLevel)
+    : DEFAULT_THINKING_LEVEL;
 }
 
 interface ActiveTurnState {
@@ -82,11 +59,11 @@ interface ChatState {
   nextBeforeSeq: number | null;
   loadingEarlierMessages: boolean;
   streaming: boolean;
-  models: UiModelOption[];
-  selectedModel: UiModelOption | null;
-  thinkingEffort: string;
+  models: ModelOptionDto[];
+  selectedModel: ModelOptionDto | null;
+  thinkingEffort: ThinkingLevel;
   limits: ClientLimitsDto | null;
-  budget: BudgetView | null;
+  budget: BudgetStatusDto | null;
   sessionTokens: { contextTokens: number; cachedTokens?: number; inputTokens?: number };
   error: string | null;
 }
@@ -100,7 +77,7 @@ interface ChatActions {
   loadEarlierMessages: () => Promise<void>;
   newChat: () => void;
   setSelectedModel: (modelId: string) => void;
-  setThinkingEffort: (effort: string) => void;
+  setThinkingEffort: (effort: ThinkingLevel) => void;
   send: (text: string, attachments: PlatformAttachmentInput[]) => Promise<boolean>;
   cancel: () => Promise<void>;
   applySessionSummary: (summary: SessionSummaryDto) => void;
@@ -111,8 +88,8 @@ interface ChatActions {
 
 let activeStreamAbort: AbortController | null = null;
 
-function defaultModels(): UiModelOption[] {
-  return toUiModels(toModelOptionDtos());
+function defaultModels(): ModelOptionDto[] {
+  return toModelOptionDtos();
 }
 
 function readSavedPref(key: string, fallback: string): string {
@@ -144,6 +121,77 @@ function commitActiveTurnToMessages(
   draft.activeTurn = null;
 }
 
+function beginOptimisticTurn(
+  draft: {
+    messages: ChatMessageView[];
+    renderKeys: Record<string, string>;
+    optimisticUser: ChatMessageView | null;
+    activeTurn: ActiveTurnState | null;
+    queuedSteers: string[];
+    streaming: boolean;
+  },
+  optimisticId: string,
+  text: string,
+  attachments: AttachmentView[],
+  flushExisting: boolean,
+): void {
+  if (flushExisting) {
+    draft.queuedSteers = [];
+    if (draft.optimisticUser) {
+      draft.messages.push(draft.optimisticUser);
+      draft.optimisticUser = null;
+    }
+    commitActiveTurnToMessages(draft, false);
+  }
+  draft.streaming = true;
+  draft.optimisticUser = {
+    id: optimisticId,
+    role: "user",
+    ts: Date.now(),
+    text,
+    attachments,
+    items: [],
+  };
+  draft.activeTurn = {
+    rev: 1,
+    message: {
+      id: `bot-${newId()}`,
+      role: "assistant",
+      ts: Date.now(),
+      attachments: [],
+      items: [
+        {
+          type: "work",
+          id: `work-${newId()}`,
+          active: true,
+          stopped: false,
+        },
+      ],
+      streaming: true,
+    },
+  };
+}
+
+async function persistSessionModelUpdate(
+  sessionId: string,
+  sessions: SessionSummaryDto[],
+  model?: string,
+  thinkingLevel?: ThinkingLevel,
+): Promise<void> {
+  if (!sessions.some((s) => s.id === sessionId)) return;
+  const target = useWorkspaceStore.getState().activeTarget();
+  const api = await getTargetClient(target);
+  const { error } = await api.PATCH("/v1/sessions/{id}/model", {
+    params: { path: { id: sessionId } },
+    body: { model, thinkingLevel },
+  });
+  if (error) {
+    useChatStore.setState((s) => {
+      s.error = errorMessage(error);
+    });
+  }
+}
+
 export const useChatStore = create(
   immer<ChatState & ChatActions>((set, get) => ({
     sessions: [],
@@ -161,7 +209,7 @@ export const useChatStore = create(
     streaming: false,
     models: defaultModels(),
     selectedModel: defaultModels()[0] ?? null,
-    thinkingEffort: readSavedPref(THINKING_PREF_KEY, "medium"),
+    thinkingEffort: parseThinkingLevel(readSavedPref(THINKING_PREF_KEY, DEFAULT_THINKING_LEVEL)),
     limits: null,
     budget: null,
     sessionTokens: { contextTokens: 0, cachedTokens: 0, inputTokens: 0 },
@@ -169,7 +217,6 @@ export const useChatStore = create(
 
     initialize: async () => {
       const target = useWorkspaceStore.getState().activeTarget();
-      const workspaceUri = useWorkspaceStore.getState().activePath();
       try {
         const cachedBoot =
           target === "cloud" ? useAuthStore.getState().consumeInitialBootstrap() : null;
@@ -184,16 +231,15 @@ export const useChatStore = create(
             return data;
           })());
 
-        const uiModels = toUiModels(boot.models);
         const savedModelId = readSavedPref(MODEL_PREF_KEY, DEFAULT_MODEL_ID);
         const selected =
-          uiModels.find((m) => m.id === savedModelId) ?? uiModels[0] ?? null;
+          boot.models.find((m) => m.id === savedModelId) ?? boot.models[0] ?? null;
 
         set((s) => {
-          s.models = uiModels;
+          s.models = boot.models;
           s.selectedModel = selected;
           s.limits = boot.limits;
-          s.budget = toBudgetView(boot.budget);
+          s.budget = boot.budget;
         });
       } catch (e) {
         set((s) => {
@@ -201,7 +247,6 @@ export const useChatStore = create(
         });
       }
 
-      // Reset current conversation view on workspace change and load sessions list
       activeStreamAbort?.abort();
       activeStreamAbort = null;
       set((s) => {
@@ -216,7 +261,6 @@ export const useChatStore = create(
         s.sessionTokens = { contextTokens: 0, cachedTokens: 0, inputTokens: 0 };
       });
       await get().refreshSessions();
-      void workspaceUri;
     },
 
     refreshSessions: async () => {
@@ -316,14 +360,19 @@ export const useChatStore = create(
         if (hist.isRunning) {
           const ac = new AbortController();
           activeStreamAbort = ac;
+          let sawTurnDone = false;
           void attachSessionStream(
             target,
             sessionId,
-            (ev) => applyUiEvent(sessionId, ev),
+            (ev) => {
+              if (ev.type === "turn_done") sawTurnDone = true;
+              applyUiEvent(sessionId, ev);
+            },
             ac.signal,
+            false,
           )
             .then(async () => {
-              if (ac.signal.aborted || get().currentSessionId !== sessionId) return;
+              if (ac.signal.aborted || sawTurnDone || get().currentSessionId !== sessionId) return;
               const { data: latest } = await api.GET("/v1/sessions/{id}/history", {
                 params: { path: { id: sessionId }, query: { limit: 200 } },
               });
@@ -424,27 +473,32 @@ export const useChatStore = create(
     },
 
     setSelectedModel: (modelId: string) => {
-      const found = get().models.find((m) => m.id === modelId);
+      const { models, currentSessionId, sessions, thinkingEffort } = get();
+      const found = models.find((m) => m.id === modelId);
       if (!found) return;
       try {
         localStorage.setItem(MODEL_PREF_KEY, modelId);
       } catch {
-        // ignore
+        // ignore storage restrictions
       }
       set((s) => {
         s.selectedModel = found;
       });
+      void persistSessionModelUpdate(currentSessionId, sessions, found.id, thinkingEffort);
     },
 
-    setThinkingEffort: (effort: string) => {
+    setThinkingEffort: (effort: ThinkingLevel) => {
+      const normalized = parseThinkingLevel(effort);
+      const { currentSessionId, sessions, selectedModel } = get();
       try {
-        localStorage.setItem(THINKING_PREF_KEY, effort);
+        localStorage.setItem(THINKING_PREF_KEY, normalized);
       } catch {
-        // ignore
+        // ignore storage restrictions
       }
       set((s) => {
-        s.thinkingEffort = effort;
+        s.thinkingEffort = normalized;
       });
+      void persistSessionModelUpdate(currentSessionId, sessions, selectedModel?.id, normalized);
     },
 
     send: async (rawText: string, attachments: PlatformAttachmentInput[]) => {
@@ -461,36 +515,21 @@ export const useChatStore = create(
 
       let startedLocalTurn = false;
       try {
-        // Upload files to active workspace runtime first
+        const api = await getTargetClient(target);
         const uploadedAttachments: AttachmentRefDto[] = [];
         const userAttViews: AttachmentView[] = [];
         for (const att of attachments) {
           if (!att.file) continue;
-          const buf = await att.file.arrayBuffer();
-          const qs = new URLSearchParams({
+          const ref = await uploadBinaryFile(api, {
             workspaceUri,
             sessionId: currentSessionId,
             name: att.name,
+            width: att.width,
+            height: att.height,
+            mime: att.mime || "application/octet-stream",
+            body: att.file,
           });
-          if (att.width) qs.set("width", String(att.width));
-          if (att.height) qs.set("height", String(att.height));
-          const resp = await authorizedFetch(target, `/v1/uploads?${qs.toString()}`, {
-            method: "POST",
-            headers: { "Content-Type": att.mime || "application/octet-stream" },
-            body: buf,
-          });
-          if (!resp.ok) {
-            throw new Error(`Upload failed (${resp.status})`);
-          }
-          const ref = (await resp.json()) as UploadRefDto;
-          uploadedAttachments.push({
-            uploadKey: ref.uploadKey,
-            name: ref.name,
-            mime: ref.mime,
-            sizeBytes: ref.sizeBytes,
-            width: ref.width ?? null,
-            height: ref.height ?? null,
-          });
+          uploadedAttachments.push(ref);
           userAttViews.push({
             name: ref.name,
             uploadKey: ref.uploadKey,
@@ -499,17 +538,19 @@ export const useChatStore = create(
           });
         }
 
+        const optimisticId = `opt-${newId()}`;
+
         if (streaming) {
           const promptText = text || "Continue";
-          const api = await getTargetClient(target);
           const { data: sendRes, error: sendErr } = await api.POST("/v1/chat/send", {
             body: {
               sessionId: currentSessionId,
               workspaceUri,
               text: promptText,
+              clientMessageId: optimisticId,
               attachments: uploadedAttachments,
               model: selectedModel?.id,
-              thinkingLevel: (thinkingEffort || "medium") as ThinkingLevel,
+              thinkingLevel: thinkingEffort,
             },
           });
           if (sendErr) {
@@ -518,46 +559,9 @@ export const useChatStore = create(
           if (sendRes?.disposition === "queued" || sendRes?.disposition === "handled") {
             return true;
           }
-          // Prior server run already settled and pi started this new prompt: close any
-          // stale local turn and attach to the active stream via turn_sync.
           activeStreamAbort?.abort();
           activeStreamAbort = null;
-          const optimisticId = `opt-${newId()}`;
-          set((s) => {
-            s.queuedSteers = [];
-            if (s.optimisticUser) {
-              s.messages.push(s.optimisticUser);
-              s.optimisticUser = null;
-            }
-            commitActiveTurnToMessages(s, false);
-            s.streaming = true;
-            s.optimisticUser = {
-              id: optimisticId,
-              role: "user",
-              ts: Date.now(),
-              text: promptText,
-              attachments: userAttViews,
-              items: [],
-            };
-            s.activeTurn = {
-              rev: 1,
-              message: {
-                id: `bot-${newId()}`,
-                role: "assistant",
-                ts: Date.now(),
-                attachments: [],
-                items: [
-                  {
-                    type: "work",
-                    id: `work-${newId()}`,
-                    active: true,
-                    stopped: false,
-                  },
-                ],
-                streaming: true,
-              },
-            };
-          });
+          set((s) => beginOptimisticTurn(s, optimisticId, promptText, userAttViews, true));
           const ac = new AbortController();
           activeStreamAbort = ac;
           let sawTurnDone = false;
@@ -570,6 +574,7 @@ export const useChatStore = create(
               applyUiEvent(currentSessionId, ev);
             },
             ac.signal,
+            false,
           );
           if (
             !ac.signal.aborted &&
@@ -582,36 +587,7 @@ export const useChatStore = create(
         }
 
         startedLocalTurn = true;
-        const optimisticId = `opt-${newId()}`;
-        set((s) => {
-          s.streaming = true;
-          s.optimisticUser = {
-            id: optimisticId,
-            role: "user",
-            ts: Date.now(),
-            text,
-            attachments: userAttViews,
-            items: [],
-          };
-          s.activeTurn = {
-            rev: 1,
-            message: {
-              id: `bot-${newId()}`,
-              role: "assistant",
-              ts: Date.now(),
-              attachments: [],
-              items: [
-                {
-                  type: "work",
-                  id: `work-${newId()}`,
-                  active: true,
-                  stopped: false,
-                },
-              ],
-              streaming: true,
-            },
-          };
-        });
+        set((s) => beginOptimisticTurn(s, optimisticId, text, userAttViews, false));
 
         const ac = new AbortController();
         activeStreamAbort = ac;
@@ -623,9 +599,10 @@ export const useChatStore = create(
             sessionId: currentSessionId,
             workspaceUri,
             text,
+            clientMessageId: optimisticId,
             attachments: uploadedAttachments,
             model: selectedModel?.id,
-            thinkingLevel: (thinkingEffort || "medium") as ThinkingLevel,
+            thinkingLevel: thinkingEffort,
           },
           (ev) => {
             if (ev.type === "turn_done") sawTurnDone = true;
@@ -709,7 +686,7 @@ export const useChatStore = create(
 
     applyBudgetDto: (dto: BudgetStatusDto) => {
       set((s) => {
-        s.budget = toBudgetView(dto);
+        s.budget = dto;
       });
     },
 
@@ -725,10 +702,13 @@ registerDiffFetcher(async (toolCallId) => {
   const sessionId = useChatStore.getState().currentSessionId;
   const target = useWorkspaceStore.getState().activeTarget();
   const api = await getTargetClient(target);
-  const { data } = await api.GET("/v1/sessions/{id}/diffs/{toolCallId}", {
+  const { data, error } = await api.GET("/v1/sessions/{id}/diffs/{toolCallId}", {
     params: { path: { id: sessionId, toolCallId } },
   });
-  return (data as FileDiffDocument | undefined) ?? null;
+  if (error || !data) {
+    throw new Error(errorMessage(error ?? "Failed to load diff"));
+  }
+  return data as FileDiffDocument;
 });
 
 function applyUiEvent(sessionId: string, uEv: UiStreamEventDto): void {
@@ -739,26 +719,25 @@ function applyUiEvent(sessionId: string, uEv: UiStreamEventDto): void {
     switch (uEv.type) {
       case "turn_sync": {
         seedDiffCache(uEv.diffs ?? {});
-        const incoming = uEv.messages ?? [];
-        const anchorIdx =
-          incoming.length > 0
-            ? draft.messages.findIndex((m) => m.id === incoming[0]!.id)
-            : -1;
-        draft.messages =
-          anchorIdx > 0
-            ? [...draft.messages.slice(0, anchorIdx), ...incoming]
-            : incoming;
-        if (
-          draft.optimisticUser &&
-          incoming
-            .slice(-2)
-            .some(
-              (m) =>
-                m.role === "user" &&
-                (m.text ?? "") === (draft.optimisticUser?.text ?? ""),
-            )
-        ) {
-          draft.optimisticUser = null;
+        if (uEv.messages && uEv.messages.length > 0) {
+          const incoming = uEv.messages;
+          const anchorIdx = draft.messages.findIndex((m) => m.id === incoming[0]!.id);
+          draft.messages =
+            anchorIdx > 0
+              ? [...draft.messages.slice(0, anchorIdx), ...incoming]
+              : incoming;
+          if (
+            draft.optimisticUser &&
+            incoming
+              .slice(-2)
+              .some(
+                (m) =>
+                  m.role === "user" &&
+                  (m.text ?? "") === (draft.optimisticUser?.text ?? ""),
+              )
+          ) {
+            draft.optimisticUser = null;
+          }
         }
         draft.activeTurn = uEv.activeTurn
           ? { rev: (draft.activeTurn?.rev ?? 0) + 1, message: uEv.activeTurn }

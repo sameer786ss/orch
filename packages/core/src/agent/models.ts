@@ -9,8 +9,6 @@ export interface NvidiaRuntimeOptions {
 }
 
 const THINKING_LEVEL_MAP = {
-  off: null,
-  minimal: "low",
   low: "low",
   medium: "medium",
   high: "high",
@@ -63,9 +61,7 @@ export async function createOrchModelRuntime(
     }) as never,
   });
 
-  if (options.apiKey) {
-    await runtime.setRuntimeApiKey("nvidia", options.apiKey);
-  }
+  await runtime.setRuntimeApiKey("nvidia", options.apiKey);
 
   return runtime;
 }

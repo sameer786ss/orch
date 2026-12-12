@@ -1,3 +1,11 @@
+import {
+  AUDIO_EXTENSIONS,
+  BINARY_EXTENSIONS,
+  IMAGE_VIEWER_EXTENSIONS,
+  MARKDOWN_EXTENSIONS,
+  PDF_EXTENSIONS,
+  VIDEO_EXTENSIONS,
+} from "./constants.ts";
 import type {
   AgentMessage,
   AgentSessionEvent,
@@ -24,48 +32,12 @@ import type {
 
 const MAX_DIFF_LINES = 2000;
 
-const IMAGE_VIEWER_EXTS = new Set([
-  "png",
-  "jpg",
-  "jpeg",
-  "webp",
-  "gif",
-  "bmp",
-  "ico",
-  "tiff",
-  "heic",
-  "heif",
-  "avif",
-  "svg",
-]);
-
-const VIDEO_VIEWER_EXTS = new Set(["mp4", "webm", "mov", "avi", "mkv", "m4v"]);
-const AUDIO_VIEWER_EXTS = new Set(["mp3", "wav", "flac", "aac", "m4a", "opus"]);
-const MARKDOWN_VIEWER_EXTS = new Set(["md", "markdown", "mdown", "mkdn", "mdx"]);
-const BINARY_VIEWER_EXTS = new Set([
-  "zip",
-  "tar",
-  "gz",
-  "bz2",
-  "7z",
-  "rar",
-  "wasm",
-  "ttf",
-  "otf",
-  "woff",
-  "woff2",
-  "db",
-  "sqlite",
-  "sqlite3",
-  "bin",
-  "exe",
-  "dll",
-  "so",
-  "dylib",
-  "docx",
-  "xlsx",
-  "pptx",
-]);
+const IMAGE_VIEWER_EXTS = new Set<string>(IMAGE_VIEWER_EXTENSIONS);
+const VIDEO_VIEWER_EXTS = new Set<string>(VIDEO_EXTENSIONS);
+const AUDIO_VIEWER_EXTS = new Set<string>(AUDIO_EXTENSIONS);
+const MARKDOWN_VIEWER_EXTS = new Set<string>(MARKDOWN_EXTENSIONS);
+const PDF_VIEWER_EXTS = new Set<string>(PDF_EXTENSIONS);
+const BINARY_VIEWER_EXTS = new Set<string>(BINARY_EXTENSIONS);
 
 function fileExt(filePath: string): string {
   const name = filePath.split("/").pop() ?? filePath;
@@ -88,7 +60,7 @@ export function classifyViewerKind(
   const ext = fileExt(filePath);
   const lowerMime = (mime ?? "").toLowerCase();
 
-  if (ext === "pdf" || lowerMime === "application/pdf") return "pdf";
+  if (PDF_VIEWER_EXTS.has(ext) || lowerMime === "application/pdf") return "pdf";
   if (IMAGE_VIEWER_EXTS.has(ext) || lowerMime.startsWith("image/")) return "image";
   if (VIDEO_VIEWER_EXTS.has(ext) || lowerMime.startsWith("video/")) return "video";
   if (AUDIO_VIEWER_EXTS.has(ext) || lowerMime.startsWith("audio/")) return "audio";
@@ -310,23 +282,31 @@ export function diffChangeLabel(kind: DiffChangeKind): string {
       return "Deleted";
     case "renamed":
       return "Renamed";
-    default:
+    case "modified":
       return "Edited";
   }
 }
 
-function defaultNormalizePath(raw: string): string {
-  if (raw.startsWith("/home/user/workspace/")) {
-    return raw.slice("/home/user/workspace/".length);
-  }
-  return raw.replace(/^\.\//, "");
+export function createWorkspacePathNormalizer(workspaceRoot?: string): (raw: string) => string {
+  const cleanRoot = workspaceRoot
+    ? workspaceRoot.replace(/\\/g, "/").replace(/\/+$/, "") + "/"
+    : null;
+  return (raw: string): string => {
+    const normalized = raw.replace(/\\/g, "/");
+    if (cleanRoot && normalized.startsWith(cleanRoot)) {
+      return normalized.slice(cleanRoot.length);
+    }
+    return normalized.replace(/^\.\//, "");
+  };
 }
+
+const genericNormalizePath = createWorkspacePathNormalizer();
 
 export function inferToolDisplay(
   toolName: string,
   args: Record<string, unknown> | undefined,
   diff?: ToolDiffSummaryDto | null,
-  normalizePath: (p: string) => string = defaultNormalizePath,
+  normalizePath: (p: string) => string = genericNormalizePath,
 ): ToolDisplayInfoDto {
   const rawPath = typeof args?.path === "string" ? args.path : diff?.path ?? null;
   const relPath = rawPath ? normalizePath(rawPath) : null;
@@ -529,7 +509,7 @@ export function reduceSessionEntriesToView(
   latestUsage: TurnUsageDto;
   diffs: Record<string, FileDiffDocumentDto>;
 } {
-  const normalize = opts?.normalizePath ?? defaultNormalizePath;
+  const normalize = opts?.normalizePath ?? genericNormalizePath;
   const messages: ChatMessageViewDto[] = [];
   const diffs: Record<string, FileDiffDocumentDto> = {};
   const toolCallsById = new Map<
@@ -693,42 +673,6 @@ export function reduceSessionEntriesToView(
   return { messages, latestUsage, diffs };
 }
 
-export function findToolDiffInEntries(
-  entries: SessionEntry[],
-  toolCallId: string,
-  normalize: (p: string) => string = defaultNormalizePath,
-): FileDiffDocumentDto | null {
-  let matchedPath = "file";
-  for (const entry of entries) {
-    if (entry.type !== "message") continue;
-    const msg = entry.message as AgentMessage;
-    const role = (msg as { role?: string }).role;
-    if (role === "assistant") {
-      const am = msg as AssistantMessage;
-      for (const block of am.content) {
-        if (block.type === "toolCall" && block.id === toolCallId) {
-          if (typeof block.arguments?.path === "string") {
-            matchedPath = normalize(block.arguments.path);
-          }
-          if (
-            block.name === "write" &&
-            typeof block.arguments?.content === "string"
-          ) {
-            return buildWriteDiffDocument(matchedPath, block.arguments.content);
-          }
-        }
-      }
-    } else if (role === "toolResult") {
-      const tr = msg as ToolResultMessage;
-      if (tr.toolCallId === toolCallId && tr.toolName === "edit") {
-        const extracted = extractDiffDocFromEditDetails(matchedPath, tr.details);
-        if (extracted) return extracted.doc;
-      }
-    }
-  }
-  return null;
-}
-
 export class LiveTurnMapper {
   private activeMsgId: string | null = null;
   private workId = "";
@@ -744,7 +688,7 @@ export class LiveTurnMapper {
     Extract<MessageItemViewDto, { type: "toolCall" }>
   >();
 
-  constructor(private readonly normalizePath: (p: string) => string = defaultNormalizePath) {}
+  constructor(private readonly normalizePath: (p: string) => string = genericNormalizePath) {}
 
   getSnapshot(): {
     activeTurn: ChatMessageViewDto | null;
@@ -754,6 +698,15 @@ export class LiveTurnMapper {
       activeTurn: this.activeTurn ? structuredClone(this.activeTurn) : null,
       diffs: { ...this.activeDiffs },
     };
+  }
+
+  finishTurn(aborted = false): UiStreamEventDto[] {
+    if (this.settled) return [];
+    this.settled = true;
+    const events: UiStreamEventDto[] = [{ type: "turn_done", aborted }];
+    this.recordMappedEvents(events);
+    this.resetTurnState();
+    return events;
   }
 
   private recordMappedEvents(events: UiStreamEventDto[]): UiStreamEventDto[] {
@@ -1077,15 +1030,6 @@ export class LiveTurnMapper {
 
       case "agent_end": {
         if (!anyEv.willRetry && !this.settled) {
-          this.settled = true;
-          this.resetTurnState();
-          out.push({ type: "turn_done", aborted: Boolean(anyEv.aborted) });
-        }
-        return out;
-      }
-
-      case "agent_settled": {
-        if (!this.settled) {
           this.settled = true;
           this.resetTurnState();
           out.push({ type: "turn_done", aborted: Boolean(anyEv.aborted) });

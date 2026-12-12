@@ -62,8 +62,10 @@ import com.orch.app.chat.WorkRow
 import com.orch.app.protocol.AttachmentViewDto
 import com.orch.app.protocol.FileDiffDocumentDto
 import com.orch.app.protocol.MessageItemView
+import com.orch.app.protocol.ToolCallStatus
 import com.orch.app.protocol.ToolDiffSummaryDto
 import com.orch.app.protocol.ToolDisplayInfoDto
+import com.orch.app.protocol.ToolIcon
 import com.orch.app.ui.components.InlineDiffCard
 import com.orch.app.ui.components.OrchBanner
 import com.orch.app.ui.components.OrchCopyButton
@@ -359,7 +361,7 @@ private fun AttachmentChip(
 private fun liveWorkStatus(items: List<MessageItemView>): String {
     for (i in items.indices.reversed()) {
         val item = items[i]
-        if (item is MessageItemView.ToolCall && item.status == "running") {
+        if (item is MessageItemView.ToolCall && item.status == ToolCallStatus.RUNNING) {
             val target = (item.display.filename ?: item.display.targetText ?: "")
                 .replace(Whitespace, " ")
                 .trim()
@@ -581,7 +583,7 @@ private fun ToolRow(
                 )
                 .padding(vertical = 4.dp)
         ) {
-            if (item.status == "running") {
+            if (item.status == ToolCallStatus.RUNNING) {
                 OrchShimmerText(
                     text = item.display.activeLabel,
                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
@@ -594,7 +596,7 @@ private fun ToolRow(
                 )
             }
             ToolTarget(item.display, connectorIcons, onOpenFile, Modifier.weight(1f, fill = false))
-            if (item.status == "error") {
+            if (item.status == ToolCallStatus.ERROR) {
                 Codicon(
                     glyph = Codicons.Warning,
                     contentDescription = "Tool call failed",
@@ -631,7 +633,7 @@ private fun ToolRow(
                         onOpenFullDiff = onOpenDiff
                     )
                 }
-                if (output.isNotEmpty() && (diff == null || item.status == "error")) {
+                if (output.isNotEmpty() && (diff == null || item.status == ToolCallStatus.ERROR)) {
                     Text(
                         text = output,
                         style = MaterialTheme.typography.bodyMedium,
@@ -651,15 +653,15 @@ private fun ToolRow(
     }
 }
 
-private fun toolIconGlyph(icon: String): String = when (icon) {
-    "terminal" -> Codicons.Terminal
-    "search" -> Codicons.Search
-    "globe" -> Codicons.Globe
-    "book" -> Codicons.Book
-    "cpu" -> Codicons.Chip
-    "zapOff" -> Codicons.Flame
-    "folder" -> Codicons.Folder
-    else -> Codicons.File
+private fun toolIconGlyph(icon: ToolIcon): String = when (icon) {
+    ToolIcon.TERMINAL -> Codicons.Terminal
+    ToolIcon.SEARCH -> Codicons.Search
+    ToolIcon.GLOBE -> Codicons.Globe
+    ToolIcon.BOOK -> Codicons.Book
+    ToolIcon.CPU -> Codicons.Chip
+    ToolIcon.ZAP_OFF -> Codicons.Flame
+    ToolIcon.FOLDER -> Codicons.Folder
+    ToolIcon.FILE -> Codicons.File
 }
 
 @Composable
@@ -690,10 +692,10 @@ private fun ToolTarget(
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.size(14.dp)
             )
-        } else if (display.icon == "file" || display.icon == "folder") {
+        } else if (display.icon == ToolIcon.FILE || display.icon == ToolIcon.FOLDER) {
             FileIcon(
                 name = target.orEmpty(),
-                isDir = display.icon == "folder",
+                isDir = display.icon == ToolIcon.FOLDER,
                 size = 14.dp
             )
         } else {

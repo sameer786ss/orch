@@ -1,4 +1,4 @@
-import type { UploadRefDto } from "@orch/protocol";
+import type { AttachmentRefDto } from "@orch/protocol";
 import { MAX_ATTACHMENT_SOURCE_BYTES } from "@orch/protocol";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
@@ -26,7 +26,7 @@ export interface OrchUploadStore {
     workspaceUri: string,
     sessionId: string,
     input: UploadStoreSaveInput,
-  ): Promise<UploadRefDto>;
+  ): Promise<AttachmentRefDto>;
   read(
     userId: string,
     workspaceUri: string,
@@ -84,7 +84,7 @@ export class LocalFsUploadStore implements OrchUploadStore {
     _workspaceUri: string,
     sessionId: string,
     input: UploadStoreSaveInput,
-  ): Promise<UploadRefDto> {
+  ): Promise<AttachmentRefDto> {
     if (input.bytes.byteLength > MAX_ATTACHMENT_SOURCE_BYTES) {
       throw OrchError.payloadTooLarge(
         `Upload exceeds max size of ${MAX_ATTACHMENT_SOURCE_BYTES} bytes`,

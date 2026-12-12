@@ -10,5 +10,5 @@ export const metadata: Metadata = buildPageMetadata({
 })
 
 export default function ConnectorCallbackPage() {
-  return <Handoff kind="connector" />
+  return <Handoff />
 }

@@ -3,6 +3,8 @@ package com.orch.app.protocol
 import com.orch.app.BuildConfig
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.HttpTimeoutConfig
 import io.ktor.client.plugins.auth.Auth
 import io.ktor.client.plugins.auth.providers.BearerTokens
 import io.ktor.client.plugins.auth.providers.bearer
@@ -49,6 +51,10 @@ fun Throwable.toApiError(): OrchApiException = when (this) {
 }
 
 object OrchNetwork {
+    /**
+     * Base OkHttp client for bounded HTTP requests (Coil image loading, APK downloads).
+     * Shares connection pool and dispatcher with [streamOkHttp].
+     */
     val okHttp: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
@@ -59,10 +65,26 @@ object OrchNetwork {
             .build()
     }
 
+    /**
+     * Streaming OkHttp derivative (shares connection pool with [okHttp]) with infinite read timeout
+     * so long-lived SSE and WebSocket connections are never killed during idle periods.
+     */
+    val streamOkHttp: OkHttpClient by lazy {
+        okHttp.newBuilder()
+            .readTimeout(0, TimeUnit.MILLISECONDS)
+            .build()
+    }
+
     val publicKtor: HttpClient by lazy {
         HttpClient(OkHttp) {
-            engine { preconfigured = okHttp }
+            engine { preconfigured = streamOkHttp }
             install(ContentNegotiation) { json(OrchJson) }
+            install(WebSockets)
+            install(HttpTimeout) {
+                connectTimeoutMillis = 15_000L
+                socketTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
+                requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
+            }
         }
     }
 
@@ -70,10 +92,15 @@ object OrchNetwork {
         baseUrl: String = BuildConfig.CLOUD_API_URL,
         tokenLoader: suspend (forceRefresh: Boolean) -> String?,
     ): HttpClient = HttpClient(OkHttp) {
-        engine { preconfigured = okHttp }
+        engine { preconfigured = streamOkHttp }
         install(ContentNegotiation) { json(OrchJson) }
         install(SSE)
         install(WebSockets)
+        install(HttpTimeout) {
+            connectTimeoutMillis = 15_000L
+            socketTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
+            requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
+        }
         install(Auth) {
             bearer {
                 loadTokens {
@@ -84,10 +111,14 @@ object OrchNetwork {
                 }
                 sendWithoutRequest { request ->
                     val path = request.url.encodedPath
-                    val targetHost = runCatching { Url(baseUrl).host }.getOrNull()
-                    (targetHost == null || request.url.host == targetHost) &&
+                    val targetHost = Url(baseUrl).host
+                    request.url.host == targetHost &&
+                        path != "/health" &&
+                        !path.startsWith("/v1/releases/android") &&
                         !path.startsWith("/v1/auth/exchange") &&
-                        !path.startsWith("/v1/auth/refresh")
+                        !path.startsWith("/v1/auth/refresh") &&
+                        !path.startsWith("/v1/terminal/ws") &&
+                        !path.startsWith("/v1/transcribe/ws")
                 }
             }
         }

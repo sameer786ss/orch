@@ -43,21 +43,15 @@ export function peekDiffDocument(id: string): FileDiffDocument | null {
 export async function fetchDiffDocument(id: string): Promise<FileDiffDocument> {
   const cached = diffCache.get(id);
   if (cached) return cached;
-  if (remoteDiffFetcher) {
-    const fetched = await remoteDiffFetcher(id).catch(() => null);
-    if (fetched) {
-      diffCache.set(id, fetched);
-      return fetched;
-    }
+  if (!remoteDiffFetcher) {
+    throw new Error("Diff fetcher not registered");
   }
-  return {
-    path: id,
-    kind: "modified",
-    added: 0,
-    removed: 0,
-    truncated: false,
-    hunks: [],
-  };
+  const fetched = await remoteDiffFetcher(id);
+  if (!fetched) {
+    throw new Error(`Diff not found for ${id}`);
+  }
+  diffCache.set(id, fetched);
+  return fetched;
 }
 
 export function formatDurationSeconds(ms?: number | null): string | null {

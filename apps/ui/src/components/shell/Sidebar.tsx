@@ -349,24 +349,24 @@ function ConversationsAndProjects() {
 function Usage() {
   const budget = useChatStore((s) => s.budget);
   if (!budget) return null;
-  const pct = budget.limitUsd > 0 ? Math.min(100, Math.max(0, (budget.costUsd / budget.limitUsd) * 100)) : 0;
+  const pct = budget.limitUsd > 0 ? Math.min(100, Math.max(0, (budget.spentUsd / budget.limitUsd) * 100)) : 0;
   const level = pct >= 90 ? "danger" : pct >= 75 ? "warn" : undefined;
   return (
     <Tooltip
-      content={`${formatUsd(budget.costUsd)} spent of ${formatUsd(budget.limitUsd)} (${Math.round(pct)}%)`}
+      content={`${formatUsd(budget.spentUsd)} spent of ${formatUsd(budget.limitUsd)} (${Math.round(pct)}%)`}
       side="top"
     >
       <div className="usage" data-level={level}>
         <div className="usage-top">
-          <span>Usage this {budget.period}</span>
+          <span>Usage this month</span>
           <span>
-            {budget.limitUsd > 0 ? `${formatUsd(budget.costUsd)} / ${formatUsd(budget.limitUsd)}` : formatUsd(budget.costUsd)}
+            {budget.limitUsd > 0 ? `${formatUsd(budget.spentUsd)} / ${formatUsd(budget.limitUsd)}` : formatUsd(budget.spentUsd)}
           </span>
         </div>
         <ProgressPrimitive.Root className="usage-track" value={Math.round(pct)} max={100}>
           <ProgressPrimitive.Indicator className="usage-fill" style={{ transform: `scaleX(${pct / 100})` }} />
         </ProgressPrimitive.Root>
-        {!budget.allowed && <span className="usage-blocked">Usage limit reached</span>}
+        {budget.exceeded && <span className="usage-blocked">Usage limit reached</span>}
       </div>
     </Tooltip>
   );

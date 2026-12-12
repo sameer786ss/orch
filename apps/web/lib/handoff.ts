@@ -1,4 +1,3 @@
-export type HandoffKind = 'signin' | 'connector'
 export type HandoffPlatform = 'desktop' | 'mobile' | 'web'
 
 export type HandoffState =
@@ -7,96 +6,67 @@ export type HandoffState =
   | { status: 'error'; message: string; target?: string }
 
 const CONNECTOR_TARGET = 'orch://oauth/composio'
-const SIGNIN_TARGET = 'orch://auth-callback'
 const WEB_OAUTH_CALLBACK_URL = 'https://code.orch.live/'
-const WEB_SIGNIN_CALLBACK_URL = 'https://code.orch.live/auth-callback'
 
-export function resolveHandoffPlatform(search: string, userAgent?: string): HandoffPlatform {
+export function resolveHandoffPlatform(search: string): HandoffPlatform | null {
   const normalizedSearch = search.startsWith('?') ? search : search ? `?${search}` : ''
   const params = new URLSearchParams(normalizedSearch)
   const rawPlatform = params.get('platform')?.trim().toLowerCase()
   if (rawPlatform === 'web') return 'web'
   if (rawPlatform === 'mobile' || rawPlatform === 'android') return 'mobile'
   if (rawPlatform === 'desktop') return 'desktop'
-  if (userAgent && /android|iphone|ipad|ipod|mobile/i.test(userAgent)) {
-    return 'mobile'
-  }
-  return 'desktop'
+  return null
 }
 
-export function resolveHandoff(
-  kind: HandoffKind,
+export function resolveConnectorHandoff(
   search: string,
-  platform: HandoffPlatform = 'desktop',
+  platform: HandoffPlatform | null,
 ): HandoffState {
+  if (!platform) {
+    return {
+      status: 'error',
+      message: 'Missing required platform parameter. Start the integration flow again from Orch.',
+    }
+  }
+
   const normalizedSearch = search.startsWith('?') ? search : search ? `?${search}` : ''
   const params = new URLSearchParams(normalizedSearch)
+  const rawStatus = params.get('status')?.trim().toLowerCase()
+  const rawError = params.get('error_description')?.trim() || params.get('error')?.trim()
+  const connectedId =
+    params.get('connectedAccountId')?.trim() || params.get('connected_account_id')?.trim()
 
-  if (kind === 'connector') {
-    const rawStatus = params.get('status')?.trim().toLowerCase()
-    const rawError = params.get('error_description')?.trim() || params.get('error')?.trim()
-    const connectedId =
-      params.get('connectedAccountId')?.trim() || params.get('connected_account_id')?.trim()
-
-    if (
-      rawStatus === 'success' ||
-      rawStatus === 'connected' ||
-      rawStatus === 'active' ||
-      (!rawStatus && !rawError && connectedId)
-    ) {
-      if (platform === 'web') {
-        return { status: 'done', target: `${WEB_OAUTH_CALLBACK_URL}?oauth=connector&status=success` }
-      }
-      return { status: 'done', target: `${CONNECTOR_TARGET}?status=success` }
+  if (
+    rawStatus === 'success' ||
+    rawStatus === 'connected' ||
+    rawStatus === 'active' ||
+    (!rawStatus && !rawError && connectedId)
+  ) {
+    if (platform === 'web') {
+      return { status: 'done', target: `${WEB_OAUTH_CALLBACK_URL}?oauth=connector&status=success` }
     }
-
-    if (rawStatus === 'failed' || rawStatus === 'error' || rawError) {
-      if (platform === 'web') {
-        const webQuery = new URLSearchParams({ oauth: 'connector', status: 'failed' })
-        if (rawError) webQuery.set('message', rawError)
-        return {
-          status: 'error',
-          message: rawError || 'The workspace connector authorization was not completed. Start it again from Orch.',
-          target: `${WEB_OAUTH_CALLBACK_URL}?${webQuery.toString()}`,
-        }
-      }
-      return {
-        status: 'error',
-        message: rawError || 'The workspace connector authorization was not completed. Start it again from Orch.',
-        target: `${CONNECTOR_TARGET}?status=failed`,
-      }
-    }
-
-    return {
-      status: 'error',
-      message: 'The connection response was missing its status. Start it again from Orch.',
-    }
+    return { status: 'done', target: `${CONNECTOR_TARGET}?status=success` }
   }
 
-  const targetBase = platform === 'web' ? WEB_SIGNIN_CALLBACK_URL : SIGNIN_TARGET
-
-  const error = params.get('error')?.trim()
-  const errorDescription = params.get('error_description')?.trim()
-  if (error && error.length > 0) {
+  if (rawStatus === 'failed' || rawStatus === 'error' || rawError) {
+    const query = new URLSearchParams(
+      platform === 'web'
+        ? { oauth: 'connector', status: 'failed' }
+        : { status: 'failed' },
+    )
+    if (rawError) query.set('message', rawError)
+    const base = platform === 'web' ? WEB_OAUTH_CALLBACK_URL : CONNECTOR_TARGET
     return {
       status: 'error',
-      message: errorDescription && errorDescription.length > 0 ? errorDescription : error,
-      target: `${targetBase}${normalizedSearch}`,
-    }
-  }
-
-  const code = params.get('code')?.trim()
-  if (code && code.length > 0) {
-    return {
-      status: 'done',
-      target: `${targetBase}${normalizedSearch}`,
+      message:
+        rawError ||
+        'The workspace connector authorization was not completed. Start it again from Orch.',
+      target: `${base}?${query.toString()}`,
     }
   }
 
   return {
     status: 'error',
-    message: `No authorization code was received. Initiate the sign-in flow from ${
-      platform === 'web' ? 'Orch Web' : platform === 'mobile' ? 'Orch Mobile' : 'Orch Desktop'
-    }.`,
+    message: 'The connection response was missing its status. Start it again from Orch.',
   }
 }

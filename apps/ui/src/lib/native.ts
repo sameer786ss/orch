@@ -1,7 +1,20 @@
-import type { AuthUserDto, DictationEventDto } from "@orch/api-client";
+import type {
+  AuthUserDto,
+  DictationClientFrameDto,
+  DictationEventDto,
+  TerminalClientFrameDto,
+  TerminalServerFrameDto,
+} from "@orch/api-client";
+import { RASTER_EXTENSIONS } from "@orch/protocol";
 import { CLOUD_API_URL, IS_WEB } from "./env";
 import { startPcm16Capture, type PcmCaptureHandle } from "./pcmAudioWorklet";
-import { cloudApi, getTargetTransport, type OrchTarget } from "./transport";
+import {
+  cloudApi,
+  errorMessage,
+  getTargetBaseUrl,
+  getTargetClient,
+  type OrchTarget,
+} from "./transport";
 
 export type DocumentArtifactKind = "pdf" | "docx" | "xlsx" | "pptx";
 
@@ -48,6 +61,9 @@ export interface UpdaterStatusSnapshot {
 }
 
 export type DictationEvent = DictationEventDto;
+
+const RASTER_EXT_SET = new Set<string>(RASTER_EXTENSIONS);
+const UTF8_ENCODER = new TextEncoder();
 
 export function toUserDisplay(user: AuthUserDto): UserDisplay {
   const display = user.displayName?.trim() || user.email?.split("@")[0] || "You";
@@ -147,14 +163,6 @@ function emitUpdater(patch: Partial<UpdaterStatusSnapshot>): void {
 }
 
 export const native = {
-  initApp(): boolean {
-    return true;
-  },
-
-  async showMainWindow(): Promise<void> {
-    // Window opens cleanly on Electron ready-to-show
-  },
-
   async openExternal(url: string): Promise<void> {
     if (!IS_WEB && window.orchDesktop) {
       await window.orchDesktop.openExternal(url);
@@ -195,8 +203,7 @@ export const native = {
       const files = Array.from(e.dataTransfer?.files ?? []);
       if (files.length === 0) return;
       e.preventDefault();
-      const exts = new Set(["png", "jpg", "jpeg", "webp", "gif", "bmp", "ico", "tiff"]);
-      void Promise.all(files.map((f) => fileToAttachment(f, exts))).then(cb);
+      void Promise.all(files.map((f) => fileToAttachment(f, RASTER_EXT_SET))).then(cb);
     };
     window.addEventListener("dragover", onDragOver);
     window.addEventListener("drop", onDrop);
@@ -223,33 +230,60 @@ export const native = {
     rows: number,
     onEvent: (ev: TerminalEvent) => void,
   ): Promise<void> {
-    const transport = await getTargetTransport(target);
-    const token = await transport.getToken();
-    const wsBase = transport.baseUrl
-      .replace(/^https:/, "wss:")
-      .replace(/^http:/, "ws:");
-    const url = new URL(`${wsBase}/v1/terminal/ws`);
-    url.searchParams.set("workspaceUri", workspaceUri);
+    const api = await getTargetClient(target);
+    const { data: ticketRes, error } = await api.POST("/v1/ws/ticket", {
+      body: { purpose: "terminal", workspaceUri },
+    });
+    if (error || !ticketRes) {
+      throw new Error(errorMessage(error ?? "Could not authorize terminal session"));
+    }
+
+    const baseUrl = await getTargetBaseUrl(target);
+    const wsBase = baseUrl.replace(/^https:/, "wss:").replace(/^http:/, "ws:");
+    const url = new URL(`${wsBase}${ticketRes.wsPath}`);
     url.searchParams.set("cols", String(cols));
     url.searchParams.set("rows", String(rows));
-    if (token) url.searchParams.set("token", token);
 
     const ws = new WebSocket(url.toString());
     ws.binaryType = "arraybuffer";
     activeTerminals.set(termId, ws);
 
+    const decoder = new TextDecoder("utf-8", { fatal: false });
+    let exited = false;
+
     await new Promise<void>((resolve, reject) => {
       ws.onopen = () => resolve();
       ws.onerror = () => reject(new Error("Terminal WebSocket connection failed"));
       ws.onmessage = (ev) => {
-        if (typeof ev.data === "string") {
-          onEvent({ type: "data", data: ev.data });
-        } else if (ev.data instanceof ArrayBuffer) {
-          onEvent({ type: "data", data: new TextDecoder().decode(ev.data) });
+        if (ev.data instanceof ArrayBuffer) {
+          const text = decoder.decode(ev.data, { stream: true });
+          if (text) onEvent({ type: "data", data: text });
+        } else if (typeof ev.data === "string") {
+          try {
+            const frame = JSON.parse(ev.data) as TerminalServerFrameDto;
+            if (frame.type === "exit") {
+              exited = true;
+              const trailing = decoder.decode();
+              if (trailing) onEvent({ type: "data", data: trailing });
+              onEvent({ type: "exit", code: frame.code });
+            } else if (frame.type === "error") {
+              onEvent({ type: "error", message: frame.message });
+            }
+          } catch {
+            onEvent({ type: "data", data: ev.data });
+          }
         }
       };
       ws.onclose = () => {
-        onEvent({ type: "exit", code: null });
+        if (activeTerminals.get(termId) === ws) {
+          activeTerminals.delete(termId);
+        }
+        const trailing = decoder.decode();
+        if (trailing) onEvent({ type: "data", data: trailing });
+        if (!exited) {
+          exited = true;
+          onEvent({ type: "exit", code: null });
+        }
       };
     });
   },
@@ -257,14 +291,15 @@ export const native = {
   async terminalWrite(termId: string, data: string): Promise<void> {
     const ws = activeTerminals.get(termId);
     if (ws?.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: "input", data }));
+      ws.send(UTF8_ENCODER.encode(data));
     }
   },
 
   async terminalResize(termId: string, cols: number, rows: number): Promise<void> {
     const ws = activeTerminals.get(termId);
     if (ws?.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: "resize", cols, rows }));
+      const frame: TerminalClientFrameDto = { type: "resize", cols, rows };
+      ws.send(JSON.stringify(frame));
     }
   },
 
@@ -279,9 +314,11 @@ export const native = {
     await native.stopDictation();
     dictationCb = cb;
 
-    const { data, error } = await cloudApi.POST("/v1/transcribe/ticket");
+    const { data, error } = await cloudApi.POST("/v1/ws/ticket", {
+      body: { purpose: "transcribe" },
+    });
     if (error || !data) {
-      throw new Error("Could not initialize voice dictation");
+      throw new Error(errorMessage(error ?? "Could not initialize voice dictation"));
     }
 
     const wsBase = CLOUD_API_URL.replace(/^https:/, "wss:").replace(/^http:/, "ws:");
@@ -296,12 +333,8 @@ export const native = {
 
     ws.onmessage = (ev) => {
       if (typeof ev.data !== "string") return;
-      try {
-        const msg = JSON.parse(ev.data) as DictationEvent;
-        dictationCb?.(msg);
-      } catch {
-        // ignore non-JSON frame
-      }
+      const msg = JSON.parse(ev.data) as DictationEvent;
+      dictationCb?.(msg);
     };
 
     ws.onclose = () => {
@@ -320,9 +353,10 @@ export const native = {
     const ws = dictationWs;
     dictationHandle = null;
     dictationWs = null;
-    if (handle) await handle.stop().catch(() => undefined);
+    if (handle) await handle.stop();
     if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: "Terminate" }));
+      const frame: DictationClientFrameDto = { type: "Terminate" };
+      ws.send(JSON.stringify(frame));
       ws.close();
     }
     dictationCb?.({ type: "stopped" });

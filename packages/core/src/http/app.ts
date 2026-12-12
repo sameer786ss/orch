@@ -77,18 +77,20 @@ export type ComposioExecuteResult = z.infer<typeof ComposioExecuteResponseSchema
 export type ComposioConnectResult = z.infer<typeof ComposioConnectResponseSchema>;
 
 export interface OrchAppIntegrations {
-  webSearch(args: WebSearchArgsDto): Promise<WebSearchResponseDto>;
+  webSearch(args: WebSearchArgsDto, signal?: AbortSignal): Promise<WebSearchResponseDto>;
   listToolkits(userId: string): Promise<ComposioToolkitDto[]>;
   searchTools(
     userId: string,
     query: string,
     toolkit?: string,
     limit?: number,
+    signal?: AbortSignal,
   ): Promise<ComposioToolDto[]>;
   executeTool(
     userId: string,
     slug: string,
     args?: Record<string, unknown>,
+    signal?: AbortSignal,
   ): Promise<ComposioExecuteResult>;
   connectToolkit(
     userId: string,
@@ -133,7 +135,8 @@ export interface OrchAppDeps {
   events: UserEventHub;
   uploads: OrchUploadStore;
   workspace: OrchAppWorkspaceService;
-  integrations?: OrchAppIntegrations;
+  integrations: OrchAppIntegrations;
+  allowedOrigins: readonly string[];
   isDraining: () => boolean;
   authenticate: (c: Context<OrchAppBindings>) => Promise<AuthUserDto | null>;
   isPublicPath?: (path: string) => boolean;
@@ -243,15 +246,9 @@ function subscribeSessionViewSse(
   });
 }
 
-function requireIntegrations(deps: OrchAppDeps): OrchAppIntegrations {
-  if (!deps.integrations) {
-    throw OrchError.unavailable("Cloud integrations are unavailable");
-  }
-  return deps.integrations;
-}
-
 export function createOrchApp(deps: OrchAppDeps): OpenAPIHono<OrchAppBindings> {
   const app = new OpenAPIHono<OrchAppBindings>();
+  const originAllowSet = new Set(deps.allowedOrigins);
 
   app.use("*", async (c, next) => {
     const start = Date.now();
@@ -267,8 +264,8 @@ export function createOrchApp(deps: OrchAppDeps): OpenAPIHono<OrchAppBindings> {
   app.use(
     "*",
     cors({
-      origin: "*",
-      allowHeaders: ["Authorization", "Content-Type", "Accept"],
+      origin: (origin) => (originAllowSet.has(origin) ? origin : ""),
+      allowHeaders: ["Authorization", "Content-Type", "Accept", "Last-Event-ID"],
       allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
       maxAge: 86_400,
     }),
@@ -276,13 +273,16 @@ export function createOrchApp(deps: OrchAppDeps): OpenAPIHono<OrchAppBindings> {
 
   app.onError((err, c) => {
     const ctx = `${c.req.method} ${c.req.path}`;
-    deps.onUnhandledError?.(err, ctx);
     if (err instanceof OrchError) {
+      if (err.status >= 500) {
+        deps.onUnhandledError?.(err, ctx);
+      }
       return c.json(
         { error: err.message, code: err.code, details: err.details },
         err.status as never,
       );
     }
+    deps.onUnhandledError?.(err, ctx);
     const message = err instanceof Error ? err.message : "Internal server error";
     return c.json(
       { error: message, code: ERROR_CODES.INTERNAL_ERROR },
@@ -473,6 +473,8 @@ export function createOrchApp(deps: OrchAppDeps): OpenAPIHono<OrchAppBindings> {
   app.openapi(chatStreamGetRoute, async (c) => {
     const user = c.get("user");
     const { id } = c.req.valid("param");
+    const query = c.req.valid("query");
+    const includeHistory = query.includeHistory ?? true;
     const sessionRecord = await deps.repo.getSession(user.id, id);
     if (!sessionRecord) {
       throw OrchError.notFound(`Session not found: ${id}`);
@@ -482,7 +484,7 @@ export function createOrchApp(deps: OrchAppDeps): OpenAPIHono<OrchAppBindings> {
       (writeEvent, finish) => ({
         unsubscribe: subscribeSessionViewSse(deps.host, id, writeEvent, finish),
         onReady: async () => {
-          const sync = await deps.host.getTurnSyncEvent(user.id, id);
+          const sync = await deps.host.getTurnSyncEvent(user.id, id, includeHistory);
           writeEvent("turn_sync", sync);
           if (!sync.isRunning) {
             writeEvent("turn_done", { type: "turn_done", aborted: false });
@@ -610,6 +612,9 @@ export function createOrchApp(deps: OrchAppDeps): OpenAPIHono<OrchAppBindings> {
     }
     const user = c.get("user");
     const query = c.req.valid("query");
+    const lastEventIdHeader = c.req.header("last-event-id");
+    const lastSeq = lastEventIdHeader ? Number.parseInt(lastEventIdHeader, 10) : 0;
+
     return createSseResponse(c, (writeEvent) => {
       const unsubUser = deps.events.subscribeUser(user.id, (ev) => {
         writeEvent(ev.type, ev, String(ev.seq));
@@ -620,30 +625,44 @@ export function createOrchApp(deps: OrchAppDeps): OpenAPIHono<OrchAppBindings> {
           unsubUser();
           unsubExtra?.();
         },
+        onReady: async () => {
+          if (Number.isFinite(lastSeq) && lastSeq > 0) {
+            const { events, resyncRequired } = deps.events.replaySince(user.id, lastSeq);
+            if (resyncRequired) {
+              const seq = deps.events.nextSeq();
+              writeEvent("resync_required", { type: "resync_required", seq }, String(seq));
+            } else {
+              for (const ev of events) {
+                writeEvent(ev.type, ev, String(ev.seq));
+              }
+            }
+          }
+        },
       };
     });
   });
 
   app.openapi(webSearchRoute, async (c) => {
     const body = c.req.valid("json");
-    const res = await requireIntegrations(deps).webSearch(body);
+    const res = await deps.integrations.webSearch(body, c.req.raw.signal);
     return c.json(res, 200);
   });
 
   app.openapi(composioToolkitsRoute, async (c) => {
     const user = c.get("user");
-    const toolkits = await requireIntegrations(deps).listToolkits(user.id);
+    const toolkits = await deps.integrations.listToolkits(user.id);
     return c.json({ toolkits }, 200);
   });
 
   app.openapi(composioSearchRoute, async (c) => {
     const user = c.get("user");
     const body = c.req.valid("json");
-    const tools = await requireIntegrations(deps).searchTools(
+    const tools = await deps.integrations.searchTools(
       user.id,
       body.query,
       body.toolkit,
       body.limit,
+      c.req.raw.signal,
     );
     return c.json({ tools }, 200);
   });
@@ -651,10 +670,11 @@ export function createOrchApp(deps: OrchAppDeps): OpenAPIHono<OrchAppBindings> {
   app.openapi(composioExecuteRoute, async (c) => {
     const user = c.get("user");
     const body = c.req.valid("json");
-    const res = await requireIntegrations(deps).executeTool(
+    const res = await deps.integrations.executeTool(
       user.id,
       body.slug,
       body.arguments,
+      c.req.raw.signal,
     );
     return c.json(res, 200);
   });
@@ -662,7 +682,7 @@ export function createOrchApp(deps: OrchAppDeps): OpenAPIHono<OrchAppBindings> {
   app.openapi(composioConnectRoute, async (c) => {
     const user = c.get("user");
     const body = c.req.valid("json");
-    const res = await requireIntegrations(deps).connectToolkit(
+    const res = await deps.integrations.connectToolkit(
       user.id,
       body.toolkit,
       body.callbackUrl,
@@ -673,14 +693,14 @@ export function createOrchApp(deps: OrchAppDeps): OpenAPIHono<OrchAppBindings> {
   app.openapi(composioDisconnectRoute, async (c) => {
     const user = c.get("user");
     const { id } = c.req.valid("param");
-    await requireIntegrations(deps).disconnectConnection(user.id, id);
+    await deps.integrations.disconnectConnection(user.id, id);
     return c.json({ ok: true as const }, 200);
   });
 
   app.openapi(utilityTitleRoute, async (c) => {
     const user = c.get("user");
     const body = c.req.valid("json");
-    const title = await requireIntegrations(deps).generateTitle(user.id, body.prompt);
+    const title = await deps.integrations.generateTitle(user.id, body.prompt);
     return c.json({ title }, 200);
   });
 

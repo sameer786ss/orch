@@ -19,17 +19,161 @@ object OrchConstants {
     const val MAX_ATTACHMENT_SOURCE_BYTES = 20971520L
     const val MAX_TEXT_FILE_BYTES = 2097152L
     const val MAX_ATTACHMENT_TOTAL_BYTES = 26214400L
+    const val AUTO_COMPACT_RATIO = 0.8
     const val DEFAULT_MODEL_ID = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+    val DEFAULT_THINKING_LEVEL: ThinkingLevel = ThinkingLevel.MEDIUM
     const val NVIDIA_NEMOTRON_3_5_SUPER_VL_120B_A12B = "nvidia/nemotron-3.5-super-vl-120b-a12b"
     const val NVIDIA_NEMOTRON_3_5_LIGHTNING_30B_A3B = "nvidia/nemotron-3.5-lightning-30b-a3b"
     const val NVIDIA_NEMOTRON_3_ULTRA_550B_A55B = "nvidia/nemotron-3-ultra-550b-a55b"
+    val RASTER_EXTENSIONS: Set<String> = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp", "ico", "tiff")
+    val IMAGE_VIEWER_EXTENSIONS: Set<String> = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp", "ico", "tiff", "heic", "heif", "avif", "svg")
+    val VIDEO_EXTENSIONS: Set<String> = setOf("mp4", "webm", "mov", "avi", "mkv", "m4v")
+    val AUDIO_EXTENSIONS: Set<String> = setOf("mp3", "wav", "flac", "aac", "m4a", "opus")
+    val MARKDOWN_EXTENSIONS: Set<String> = setOf("md", "markdown", "mdown", "mkdn", "mdx")
+    val PDF_EXTENSIONS: Set<String> = setOf("pdf")
+    val BINARY_EXTENSIONS: Set<String> = setOf("zip", "tar", "gz", "bz2", "7z", "rar", "wasm", "ttf", "otf", "woff", "woff2", "db", "sqlite", "sqlite3", "bin", "exe", "dll", "so", "dylib", "docx", "xlsx", "pptx")
 }
 
 val OrchJson = Json {
-    ignoreUnknownKeys = true
+    ignoreUnknownKeys = false
     encodeDefaults = true
     explicitNulls = false
-    isLenient = true
+}
+
+// =============================================================================
+// Generated Enums (from OpenAPI)
+// =============================================================================
+
+@Serializable
+enum class HealthStatus(val wireName: String) {
+    @SerialName("ok")
+    OK("ok"),
+    @SerialName("draining")
+    DRAINING("draining"),
+}
+
+@Serializable
+enum class ThinkingLevel(val wireName: String) {
+    @SerialName("low")
+    LOW("low"),
+    @SerialName("medium")
+    MEDIUM("medium"),
+    @SerialName("high")
+    HIGH("high"),
+}
+
+@Serializable
+enum class MessageRole(val wireName: String) {
+    @SerialName("user")
+    USER("user"),
+    @SerialName("assistant")
+    ASSISTANT("assistant"),
+}
+
+@Serializable
+enum class ToolCallStatus(val wireName: String) {
+    @SerialName("running")
+    RUNNING("running"),
+    @SerialName("completed")
+    COMPLETED("completed"),
+    @SerialName("error")
+    ERROR("error"),
+}
+
+@Serializable
+enum class ToolIcon(val wireName: String) {
+    @SerialName("file")
+    FILE("file"),
+    @SerialName("folder")
+    FOLDER("folder"),
+    @SerialName("terminal")
+    TERMINAL("terminal"),
+    @SerialName("search")
+    SEARCH("search"),
+    @SerialName("globe")
+    GLOBE("globe"),
+    @SerialName("book")
+    BOOK("book"),
+    @SerialName("cpu")
+    CPU("cpu"),
+    @SerialName("zapOff")
+    ZAP_OFF("zapOff"),
+}
+
+@Serializable
+enum class DiffChangeKind(val wireName: String) {
+    @SerialName("modified")
+    MODIFIED("modified"),
+    @SerialName("created")
+    CREATED("created"),
+    @SerialName("deleted")
+    DELETED("deleted"),
+    @SerialName("renamed")
+    RENAMED("renamed"),
+}
+
+@Serializable
+enum class DiffLineKind(val wireName: String) {
+    @SerialName("context")
+    CONTEXT("context"),
+    @SerialName("add")
+    ADD("add"),
+    @SerialName("remove")
+    REMOVE("remove"),
+}
+
+@Serializable
+enum class PromptDisposition(val wireName: String) {
+    @SerialName("started")
+    STARTED("started"),
+    @SerialName("queued")
+    QUEUED("queued"),
+    @SerialName("handled")
+    HANDLED("handled"),
+}
+
+@Serializable
+enum class ItemDeltaType(val wireName: String) {
+    @SerialName("text")
+    TEXT("text"),
+    @SerialName("reasoning")
+    REASONING("reasoning"),
+}
+
+@Serializable
+enum class ViewerKind(val wireName: String) {
+    @SerialName("text")
+    TEXT("text"),
+    @SerialName("markdown")
+    MARKDOWN("markdown"),
+    @SerialName("image")
+    IMAGE("image"),
+    @SerialName("pdf")
+    PDF("pdf"),
+    @SerialName("video")
+    VIDEO("video"),
+    @SerialName("audio")
+    AUDIO("audio"),
+    @SerialName("binary")
+    BINARY("binary"),
+}
+
+@Serializable
+enum class WebSearchTopic(val wireName: String) {
+    @SerialName("general")
+    GENERAL("general"),
+    @SerialName("news")
+    NEWS("news"),
+    @SerialName("finance")
+    FINANCE("finance"),
+}
+
+@Serializable
+enum class WsTicketPurpose(val wireName: String) {
+    @SerialName("terminal")
+    TERMINAL("terminal"),
+    @SerialName("transcribe")
+    TRANSCRIBE("transcribe"),
 }
 
 // =============================================================================
@@ -64,6 +208,45 @@ sealed class DictationEvent {
 
 @Serializable
 @JsonClassDiscriminator("type")
+sealed class DictationClientFrame {
+    @Serializable
+    @SerialName("Terminate")
+    data object Terminate : DictationClientFrame()
+}
+
+@Serializable
+@JsonClassDiscriminator("type")
+sealed class TerminalClientFrame {
+    abstract val cols: Long
+
+    abstract val rows: Long
+
+    @Serializable
+    @SerialName("resize")
+    data class Resize(
+        override val cols: Long,
+        override val rows: Long,
+    ) : TerminalClientFrame()
+}
+
+@Serializable
+@JsonClassDiscriminator("type")
+sealed class TerminalServerFrame {
+    @Serializable
+    @SerialName("exit")
+    data class Exit(
+        val code: Long,
+    ) : TerminalServerFrame()
+
+    @Serializable
+    @SerialName("error")
+    data class Error(
+        val message: String,
+    ) : TerminalServerFrame()
+}
+
+@Serializable
+@JsonClassDiscriminator("type")
 sealed class MessageItemView {
     abstract val id: String
 
@@ -71,8 +254,8 @@ sealed class MessageItemView {
     @SerialName("work")
     data class Work(
         override val id: String,
-        val active: Boolean = false,
-        val stopped: Boolean = false,
+        val active: Boolean,
+        val stopped: Boolean,
         val durationMs: Long? = null,
     ) : MessageItemView()
 
@@ -80,8 +263,8 @@ sealed class MessageItemView {
     @SerialName("reasoning")
     data class Reasoning(
         override val id: String,
-        val text: String = "",
-        val active: Boolean = false,
+        val text: String,
+        val active: Boolean,
         val durationMs: Long? = null,
     ) : MessageItemView()
 
@@ -90,7 +273,7 @@ sealed class MessageItemView {
     data class ToolCall(
         override val id: String,
         val name: String,
-        val status: String = "completed",
+        val status: ToolCallStatus,
         val display: ToolDisplayInfoDto,
         val output: String? = null,
         val diff: ToolDiffSummaryDto? = null,
@@ -101,15 +284,15 @@ sealed class MessageItemView {
     @SerialName("text")
     data class Text(
         override val id: String,
-        val text: String = "",
+        val text: String,
     ) : MessageItemView()
 
     @Serializable
     @SerialName("compacted")
     data class Compacted(
         override val id: String,
-        val ts: Long = 0L,
-        val originalMessageCount: Long = 0L,
+        val ts: Long,
+        val originalMessageCount: Long,
     ) : MessageItemView()
 }
 
@@ -152,8 +335,8 @@ sealed class UiStreamEvent {
     @SerialName("item_delta")
     data class ItemDelta(
         val itemId: String,
-        val itemType: String,
-        val delta: String = "",
+        val itemType: ItemDeltaType,
+        val delta: String,
     ) : UiStreamEvent()
 
     @Serializable
@@ -199,7 +382,7 @@ sealed class UiStreamEvent {
     @Serializable
     @SerialName("turn_done")
     data class TurnDone(
-        val aborted: Boolean = false,
+        val aborted: Boolean,
     ) : UiStreamEvent()
 }
 
@@ -256,14 +439,21 @@ sealed class UserEvent {
 
 @Serializable
 data class HealthResponseDto(
-    val status: String,
+    val status: HealthStatus,
     val version: String,
     val node: String,
 )
 
 @Serializable
-data class AuthHandoffResponseDto(
-    val code: String,
+data class AndroidReleaseDto(
+    val versionCode: Long,
+    val versionName: String,
+    val tag: String,
+    val downloadUrl: String,
+    val sha256: String,
+    val sizeBytes: Long,
+    val releaseNotes: String? = null,
+    val mandatory: Boolean? = null,
 )
 
 @Serializable
@@ -271,6 +461,11 @@ data class ApiErrorDto(
     val error: String,
     val code: String,
     val details: JsonElement? = null,
+)
+
+@Serializable
+data class AuthHandoffResponseDto(
+    val code: String,
 )
 
 @Serializable
@@ -331,7 +526,7 @@ data class ModelOptionDto(
     val vision: Boolean,
     val contextWindow: Long,
     val maxTokens: Long,
-    val thinkingLevels: List<String> = emptyList(),
+    val thinkingLevels: List<ThinkingLevel> = emptyList(),
 )
 
 @Serializable
@@ -361,18 +556,6 @@ data class ProjectDto(
 )
 
 @Serializable
-data class AndroidReleaseDto(
-    val versionCode: Long,
-    val versionName: String,
-    val tag: String,
-    val downloadUrl: String,
-    val sha256: String,
-    val sizeBytes: Long,
-    val releaseNotes: String? = null,
-    val mandatory: Boolean? = null,
-)
-
-@Serializable
 data class CreateProjectRequestDto(
     val name: String,
     val repoUrl: String? = null,
@@ -392,9 +575,10 @@ data class SessionSummaryDto(
     val workspaceUri: String,
     val title: String,
     val model: String,
-    val thinkingLevel: String,
+    val thinkingLevel: ThinkingLevel,
     val totalInputTokens: Long,
     val totalOutputTokens: Long,
+    val latestContextTokens: Long,
     val totalCostUsd: Double,
     val isRunning: Boolean,
     val createdAt: String,
@@ -417,7 +601,7 @@ data class SessionHistoryResponseDto(
 @Serializable
 data class ChatMessageViewDto(
     val id: String,
-    val role: String,
+    val role: MessageRole,
     val ts: Long,
     val text: String? = null,
     val attachments: List<AttachmentViewDto> = emptyList(),
@@ -433,14 +617,14 @@ data class AttachmentViewDto(
     val path: String? = null,
     val uploadKey: String? = null,
     val mime: String? = null,
-    val isImage: Boolean = false,
+    val isImage: Boolean,
 )
 
 @Serializable
 data class ToolDisplayInfoDto(
     val label: String,
     val activeLabel: String,
-    val icon: String,
+    val icon: ToolIcon,
     val filename: String? = null,
     val fullPath: String? = null,
     val lineRange: String? = null,
@@ -448,14 +632,14 @@ data class ToolDisplayInfoDto(
     val removedLines: Long? = null,
     val targetText: String? = null,
     val connector: String? = null,
-    val opensArtifact: Boolean = false,
+    val opensArtifact: Boolean,
 )
 
 @Serializable
 data class ToolDiffSummaryDto(
     val id: String,
     val path: String,
-    val kind: String,
+    val kind: DiffChangeKind,
     val added: Long,
     val removed: Long,
     val firstChangedLine: Long? = null,
@@ -463,20 +647,20 @@ data class ToolDiffSummaryDto(
 
 @Serializable
 data class TurnUsageDto(
-    val contextTokens: Long = 0L,
-    val cachedTokens: Long = 0L,
-    val inputTokens: Long = 0L,
-    val outputTokens: Long = 0L,
-    val reasoningTokens: Long = 0L,
+    val contextTokens: Long,
+    val cachedTokens: Long,
+    val inputTokens: Long,
+    val outputTokens: Long,
+    val reasoningTokens: Long,
 )
 
 @Serializable
 data class FileDiffDocumentDto(
     val path: String,
-    val kind: String,
+    val kind: DiffChangeKind,
     val added: Long,
     val removed: Long,
-    val truncated: Boolean = false,
+    val truncated: Boolean,
     val hunks: List<DiffHunkDto> = emptyList(),
 )
 
@@ -492,7 +676,7 @@ data class DiffHunkDto(
 
 @Serializable
 data class DiffLineDto(
-    val kind: String,
+    val kind: DiffLineKind,
     val oldLine: Long? = null,
     val newLine: Long? = null,
     val text: String,
@@ -501,14 +685,14 @@ data class DiffLineDto(
 @Serializable
 data class UpdateSessionModelRequestDto(
     val model: String? = null,
-    val thinkingLevel: String? = null,
+    val thinkingLevel: ThinkingLevel? = null,
 )
 
 @Serializable
 data class ChatActionResponseDto(
     val sessionId: String,
     val accepted: Boolean,
-    val disposition: String? = null,
+    val disposition: PromptDisposition? = null,
 )
 
 @Serializable
@@ -518,7 +702,8 @@ data class ChatSendRequestDto(
     val text: String,
     val attachments: List<AttachmentRefDto> = emptyList(),
     val model: String? = null,
-    val thinkingLevel: String? = null,
+    val thinkingLevel: ThinkingLevel? = null,
+    val clientMessageId: String? = null,
 )
 
 @Serializable
@@ -534,16 +719,6 @@ data class AttachmentRefDto(
 @Serializable
 data class ChatSessionActionRequestDto(
     val sessionId: String,
-)
-
-@Serializable
-data class UploadRefDto(
-    val uploadKey: String,
-    val name: String,
-    val mime: String,
-    val sizeBytes: Long,
-    val width: Long? = null,
-    val height: Long? = null,
 )
 
 @Serializable
@@ -567,7 +742,7 @@ data class FileContentResponseDto(
     val path: String,
     val mime: String,
     val isBinary: Boolean,
-    val viewerKind: String? = null,
+    val viewerKind: ViewerKind,
     val content: String? = null,
     val truncated: Boolean,
     val sizeBytes: Long,
@@ -605,7 +780,7 @@ data class WebSearchResultItemDto(
 @Serializable
 data class WebSearchArgsDto(
     val query: String,
-    val topic: String? = null,
+    val topic: WebSearchTopic? = null,
     val includeDomains: List<String>? = null,
     val excludeDomains: List<String>? = null,
 )
@@ -643,7 +818,7 @@ data class ComposioToolDto(
 data class ComposioSearchRequestDto(
     val query: String,
     val toolkit: String? = null,
-    val limit: Long = 10L,
+    val limit: Long? = null,
 )
 
 @Serializable
@@ -683,8 +858,15 @@ data class UtilityTitleRequestDto(
 )
 
 @Serializable
-data class TranscribeTicketResponseDto(
+data class WsTicketResponseDto(
     val ticket: String,
     val wsPath: String,
-    val sampleRate: Long,
+    val expiresInSecs: Long,
+    val sampleRate: Long? = null,
+)
+
+@Serializable
+data class WsTicketRequestDto(
+    val purpose: WsTicketPurpose,
+    val workspaceUri: String? = null,
 )

@@ -1,6 +1,7 @@
+import { downloadUploadBlob } from "@orch/api-client";
 import { useEffect, useState } from "react";
 import { readBinaryFile } from "./files";
-import { authorizedFetch, type OrchTarget } from "./transport";
+import { getTargetClient, type OrchTarget } from "./transport";
 import { useWorkspaceStore } from "./workspaces";
 
 const mediaUrlCache = new Map<string, string>();
@@ -27,10 +28,8 @@ async function fetchUploadObjectUrl(
   if (existing) return existing;
 
   const job = (async () => {
-    const qs = new URLSearchParams({ workspaceUri, key: uploadKey });
-    const resp = await authorizedFetch(target, `/v1/uploads?${qs.toString()}`);
-    if (!resp.ok) throw new Error(`Failed to fetch upload (${resp.status})`);
-    const blob = await resp.blob();
+    const api = await getTargetClient(target);
+    const blob = await downloadUploadBlob(api, { workspaceUri, key: uploadKey });
     const url = URL.createObjectURL(blob);
     mediaUrlCache.set(key, url);
     return url;

@@ -541,7 +541,6 @@ private fun DockedInspectorHost(
                     terminal = terminal,
                     onConnect = vm.workspaceController::connectTerminal,
                     onInput = vm.workspaceController::sendTerminalInput,
-                    onResize = vm.workspaceController::resizeTerminal,
                     onClear = vm.workspaceController::clearTerminal,
                     onDisconnect = vm.workspaceController::disconnectTerminal,
                     onDismiss = onDismissSheet
@@ -640,7 +639,6 @@ private fun SheetsHost(
                     terminal = terminal,
                     onConnect = vm.workspaceController::connectTerminal,
                     onInput = vm.workspaceController::sendTerminalInput,
-                    onResize = vm.workspaceController::resizeTerminal,
                     onClear = vm.workspaceController::clearTerminal,
                     onDisconnect = vm.workspaceController::disconnectTerminal,
                     onDismiss = { onSheetChange(Sheet.None) }

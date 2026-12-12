@@ -58,9 +58,6 @@ function Loading() {
 
 function Fatal({ error, resetErrorBoundary }: FallbackProps) {
   const err = error instanceof Error ? error : new Error(String(error));
-  useEffect(() => {
-    void native.showMainWindow();
-  }, []);
 
   return (
     <Window>
@@ -94,7 +91,6 @@ function Root() {
   const workspaceStatus = useWorkspaceStore((s) => s.status);
 
   useEffect(() => {
-    void native.showMainWindow();
     void initializeAuth();
   }, [initializeAuth]);
 

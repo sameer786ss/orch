@@ -48,7 +48,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.orch.app.protocol.DiffChangeKind
 import com.orch.app.protocol.DiffLineDto
+import com.orch.app.protocol.DiffLineKind
 import com.orch.app.protocol.FileDiffDocumentDto
 import com.orch.app.protocol.ToolDiffSummaryDto
 import com.orch.app.protocol.toApiError
@@ -128,15 +130,23 @@ fun highlightCodeBlock(text: String, language: String?): AnnotatedString {
 fun highlightCodeLines(text: String, fileName: String): List<AnnotatedString> {
     val normalized = text.replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    ")
     if (normalized.isEmpty()) return listOf(AnnotatedString(""))
-    val spans = computeCodeHighlights(normalized, fileName)
+    val spans = computeCodeHighlights(normalized, fileName).sortedBy { it.location.start }
     val lines = normalized.split('\n')
     val out = ArrayList<AnnotatedString>(lines.size)
     var lineStart = 0
+    var spanCursor = 0
+    val spanCount = spans.size
     for (line in lines) {
         val lineEnd = lineStart + line.length
+        while (spanCursor < spanCount && spans[spanCursor].location.end <= lineStart) {
+            spanCursor++
+        }
         out += buildAnnotatedString {
             append(line)
-            for (h in spans) {
+            var idx = spanCursor
+            while (idx < spanCount) {
+                val h = spans[idx]
+                if (h.location.start >= lineEnd) break
                 val start = maxOf(h.location.start, lineStart)
                 val end = minOf(h.location.end, lineEnd)
                 if (start < end) {
@@ -146,6 +156,7 @@ fun highlightCodeLines(text: String, fileName: String): List<AnnotatedString> {
                     }
                     addStyle(style, start - lineStart, end - lineStart)
                 }
+                idx++
             }
         }
         lineStart = lineEnd + 1
@@ -153,16 +164,16 @@ fun highlightCodeLines(text: String, fileName: String): List<AnnotatedString> {
     return out
 }
 
-fun diffChangeLabel(kind: String): String = when (kind) {
-    "created" -> "Created"
-    "deleted" -> "Deleted"
-    "renamed" -> "Renamed"
-    else -> "Modified"
+fun diffChangeLabel(kind: DiffChangeKind): String = when (kind) {
+    DiffChangeKind.CREATED -> "Created"
+    DiffChangeKind.DELETED -> "Deleted"
+    DiffChangeKind.RENAMED -> "Renamed"
+    DiffChangeKind.MODIFIED -> "Modified"
 }
 
 fun formatUnifiedPatch(doc: FileDiffDocumentDto): String {
-    val oldHeader = if (doc.kind == "created") "/dev/null" else "a/${doc.path}"
-    val newHeader = if (doc.kind == "deleted") "/dev/null" else "b/${doc.path}"
+    val oldHeader = if (doc.kind == DiffChangeKind.CREATED) "/dev/null" else "a/${doc.path}"
+    val newHeader = if (doc.kind == DiffChangeKind.DELETED) "/dev/null" else "b/${doc.path}"
     return buildString {
         append("--- ").append(oldHeader).append('\n')
         append("+++ ").append(newHeader)
@@ -170,9 +181,9 @@ fun formatUnifiedPatch(doc: FileDiffDocumentDto): String {
             append('\n').append(hunk.header)
             for (line in hunk.lines) {
                 val prefix = when (line.kind) {
-                    "add" -> '+'
-                    "remove" -> '-'
-                    else -> ' '
+                    DiffLineKind.ADD -> '+'
+                    DiffLineKind.REMOVE -> '-'
+                    DiffLineKind.CONTEXT -> ' '
                 }
                 append('\n').append(prefix).append(line.text)
             }
@@ -456,7 +467,7 @@ fun DiffArtifactView(
             DiffStatCounts(document.added, document.removed)
             DiffHunkCountLabel(document.hunks.size)
             Spacer(Modifier.weight(1f))
-            if (document.kind != "deleted") {
+            if (document.kind != DiffChangeKind.DELETED) {
                 OrchActionChip(
                     label = "File",
                     selected = false,
@@ -502,11 +513,11 @@ fun DiffArtifactView(
 }
 
 @Composable
-private fun ChangeKindPill(kind: String) {
+private fun ChangeKindPill(kind: DiffChangeKind) {
     val fg = when (kind) {
-        "created" -> OrchSuccess
-        "deleted" -> OrchError
-        else -> OrchWarning
+        DiffChangeKind.CREATED -> OrchSuccess
+        DiffChangeKind.DELETED -> OrchError
+        DiffChangeKind.MODIFIED, DiffChangeKind.RENAMED -> OrchWarning
     }
     Text(
         text = diffChangeLabel(kind),
@@ -582,19 +593,19 @@ private fun DiffCodeRow(
     modifier: Modifier = Modifier
 ) {
     val bg = when (line.kind) {
-        "add" -> AddedRowBg
-        "remove" -> RemovedRowBg
-        else -> Color.Transparent
+        DiffLineKind.ADD -> AddedRowBg
+        DiffLineKind.REMOVE -> RemovedRowBg
+        DiffLineKind.CONTEXT -> Color.Transparent
     }
     val sign = when (line.kind) {
-        "add" -> "+"
-        "remove" -> "-"
-        else -> " "
+        DiffLineKind.ADD -> "+"
+        DiffLineKind.REMOVE -> "-"
+        DiffLineKind.CONTEXT -> " "
     }
     val signColor = when (line.kind) {
-        "add" -> OrchSuccess
-        "remove" -> OrchError
-        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+        DiffLineKind.ADD -> OrchSuccess
+        DiffLineKind.REMOVE -> OrchError
+        DiffLineKind.CONTEXT -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
     }
     val bodyStyle = MaterialTheme.typography.bodyMedium
     val gutterStyle = bodyStyle.copy(fontFeatureSettings = "tnum")
@@ -626,7 +637,7 @@ private fun DiffCodeRow(
             Text(
                 text = sign,
                 style = bodyStyle.copy(
-                    fontWeight = if (line.kind == "context") FontWeight.Normal else FontWeight.SemiBold
+                    fontWeight = if (line.kind == DiffLineKind.CONTEXT) FontWeight.Normal else FontWeight.SemiBold
                 ),
                 color = signColor,
                 textAlign = TextAlign.Center,

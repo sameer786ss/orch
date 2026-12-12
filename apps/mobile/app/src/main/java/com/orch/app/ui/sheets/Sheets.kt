@@ -46,6 +46,7 @@ import coil3.compose.AsyncImage
 import com.orch.app.BuildConfig
 import com.orch.app.protocol.ModelOptionDto
 import com.orch.app.protocol.ProjectDto
+import com.orch.app.protocol.ThinkingLevel
 import com.orch.app.ui.BudgetUi
 import com.orch.app.ui.DEFAULT_WORKSPACE_NAME
 import com.orch.app.ui.FilesUi
@@ -421,9 +422,9 @@ fun ProjectPickerSheet(
 fun ModelSheet(
     models: List<ModelOptionDto>,
     selectedId: String,
-    thinkingEffort: String,
+    thinkingEffort: ThinkingLevel,
     onSelectModel: (String) -> Unit,
-    onSelectThinkingEffort: (String) -> Unit,
+    onSelectThinkingEffort: (ThinkingLevel) -> Unit,
     onDismiss: () -> Unit
 ) {
     val selectedModel = models.firstOrNull { it.id == selectedId }
@@ -486,8 +487,8 @@ fun ModelSheet(
                     ) {
                         selectedModel.thinkingLevels.forEach { effort ->
                             OrchActionChip(
-                                label = effort.replaceFirstChar { it.titlecase(Locale.US) },
-                                selected = effort.equals(thinkingEffort, ignoreCase = true),
+                                label = effort.wireName.replaceFirstChar { it.titlecase(Locale.US) },
+                                selected = effort == thinkingEffort,
                                 onClick = { onSelectThinkingEffort(effort) }
                             )
                         }

@@ -1,6 +1,47 @@
 orchapi.duckdns.org {
-    reverse_proxy 127.0.0.1:8080 {
-        # Do not buffer SSE streams.
-        flush_interval -1
+    request_body {
+        max_size 30MB
+    }
+
+    header {
+        Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        -Server
+    }
+
+    @sse {
+        path /v1/chat/stream /v1/sessions/*/stream /v1/events/stream
+    }
+    handle @sse {
+        reverse_proxy 127.0.0.1:8080 {
+            flush_interval -1
+            transport http {
+                read_timeout 0
+                write_timeout 0
+                keepalive 60s
+            }
+        }
+    }
+
+    @ws {
+        path /v1/terminal/ws /v1/transcribe/ws
+    }
+    handle @ws {
+        reverse_proxy 127.0.0.1:8080 {
+            transport http {
+                read_timeout 0
+                write_timeout 0
+            }
+        }
+    }
+
+    handle {
+        encode zstd gzip
+        reverse_proxy 127.0.0.1:8080 {
+            transport http {
+                keepalive 60s
+            }
+        }
     }
 }

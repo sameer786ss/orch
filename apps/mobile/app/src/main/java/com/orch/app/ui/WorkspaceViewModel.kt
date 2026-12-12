@@ -467,7 +467,6 @@ class WorkspaceViewModel(
 
     fun connectTerminal(workspace: String, cols: Int, rows: Int) = terminal.connect(workspace, cols, rows)
     fun sendTerminalInput(data: String) = terminal.sendInput(data)
-    fun resizeTerminal(cols: Int, rows: Int) = terminal.resize(cols, rows)
     fun clearTerminal() = terminal.clearOutput()
     fun disconnectTerminal() = terminal.disconnect()
 

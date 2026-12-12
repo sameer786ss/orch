@@ -1,6 +1,7 @@
 package com.orch.app.data
 
 import com.orch.app.BuildConfig
+import com.orch.app.protocol.AttachmentRefDto
 import com.orch.app.protocol.BootstrapResponseDto
 import com.orch.app.protocol.BudgetStatusDto
 import com.orch.app.protocol.ChatActionResponseDto
@@ -10,22 +11,36 @@ import com.orch.app.protocol.ComposioConnectRequestDto
 import com.orch.app.protocol.ComposioConnectResponseDto
 import com.orch.app.protocol.ComposioToolkitDto
 import com.orch.app.protocol.CreateProjectRequestDto
+import com.orch.app.protocol.DictationClientFrame
 import com.orch.app.protocol.DictationEvent
 import com.orch.app.protocol.DirEntryDto
 import com.orch.app.protocol.FileContentResponseDto
 import com.orch.app.protocol.FileDiffDocumentDto
 import com.orch.app.protocol.FileSearchMatchDto
+import com.orch.app.protocol.OrchApiException
 import com.orch.app.protocol.OrchClient
 import com.orch.app.protocol.OrchJson
 import com.orch.app.protocol.OrchNetwork
 import com.orch.app.protocol.ProjectDto
 import com.orch.app.protocol.SessionHistoryResponseDto
 import com.orch.app.protocol.SessionPageResponseDto
+import com.orch.app.protocol.SessionSummaryDto
+import com.orch.app.protocol.TerminalClientFrame
+import com.orch.app.protocol.TerminalServerFrame
+import com.orch.app.protocol.ThinkingLevel
 import com.orch.app.protocol.UiStreamEvent
+import com.orch.app.protocol.UpdateSessionModelRequestDto
 import com.orch.app.protocol.UserEvent
+import com.orch.app.protocol.WsTicketPurpose
+import com.orch.app.protocol.WsTicketRequestDto
 import com.orch.app.protocol.runCatchingSuspend
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.websocket.ClientWebSocketSession
+import io.ktor.http.ContentType
+import io.ktor.http.content.OutgoingContent
+import io.ktor.utils.io.ByteWriteChannel
+import io.ktor.utils.io.jvm.javaio.copyTo
+import io.ktor.utils.io.writeFully
 import io.ktor.websocket.CloseReason
 import io.ktor.websocket.Frame
 import io.ktor.websocket.close
@@ -33,6 +48,7 @@ import io.ktor.websocket.readBytes
 import io.ktor.websocket.readText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -44,6 +60,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
@@ -118,6 +135,15 @@ class CoreBridge(authManager: AuthManager) {
     suspend fun loadSessionDiff(sessionId: String, toolCallId: String): FileDiffDocumentDto =
         api.sessionDiff(id = sessionId, toolCallId = toolCallId)
 
+    suspend fun updateSessionModel(
+        sessionId: String,
+        model: String? = null,
+        thinkingLevel: ThinkingLevel? = null,
+    ): SessionSummaryDto = api.updateSessionModel(
+        id = sessionId,
+        req = UpdateSessionModelRequestDto(model = model, thinkingLevel = thinkingLevel),
+    )
+
     suspend fun deleteSession(sessionId: String) {
         api.deleteSession(sessionId)
     }
@@ -130,9 +156,12 @@ class CoreBridge(authManager: AuthManager) {
 
     fun streamChatView(req: ChatSendRequestDto): Flow<UiStreamEvent> = api.streamChatView(req)
 
-    fun attachChatViewStream(sessionId: String): Flow<UiStreamEvent> = api.attachChatViewStream(sessionId)
+    fun attachChatViewStream(
+        sessionId: String,
+        includeHistory: Boolean? = null,
+    ): Flow<UiStreamEvent> = api.attachChatViewStream(id = sessionId, includeHistory = includeHistory)
 
-    // ---- Files & Uploads ----
+    // ---- Streaming Files & Uploads ----
 
     suspend fun uploadFile(
         workspaceUri: String,
@@ -140,19 +169,44 @@ class CoreBridge(authManager: AuthManager) {
         path: String,
         mime: String,
         name: String? = null,
-    ) = api.uploadFile(
-        workspaceUri = workspaceUri,
-        sessionId = sessionId,
-        bytes = File(path).readBytes(),
-        mime = mime,
-        name = name,
-    )
+    ): AttachmentRefDto {
+        val source = File(path)
+        val parsedType = ContentType.parse(mime)
+        val streamingBody = object : OutgoingContent.WriteChannelContent() {
+            override val contentType: ContentType = parsedType
+            override val contentLength: Long = source.length()
+
+            override suspend fun writeTo(channel: ByteWriteChannel) {
+                withContext(Dispatchers.IO) {
+                    val buf = ByteArray(STREAM_BUFFER_BYTES)
+                    source.inputStream().use { input ->
+                        while (true) {
+                            val read = input.read(buf)
+                            if (read < 0) break
+                            channel.writeFully(buf, 0, read)
+                        }
+                    }
+                }
+            }
+        }
+        return api.uploadFile(
+            workspaceUri = workspaceUri,
+            sessionId = sessionId,
+            content = streamingBody,
+            name = name,
+        )
+    }
 
     suspend fun downloadUploadToFile(workspaceUri: String, key: String, destPath: String) {
-        val bytes = api.downloadUpload(workspaceUri, key)
         val out = File(destPath)
         out.parentFile?.mkdirs()
-        out.writeBytes(bytes)
+        api.downloadUploadToChannel(workspaceUri, key) { channel ->
+            withContext(Dispatchers.IO) {
+                out.outputStream().use { output ->
+                    channel.copyTo(output)
+                }
+            }
+        }
     }
 
     fun invalidateFileCache(workspace: String) {
@@ -211,10 +265,15 @@ class CoreBridge(authManager: AuthManager) {
         api.readFileContent(workspace, path)
 
     suspend fun fileBinaryToFile(workspace: String, path: String, destPath: String) {
-        val bytes = api.readFileBytes(workspace, path)
         val out = File(destPath)
         out.parentFile?.mkdirs()
-        out.writeBytes(bytes)
+        api.readFileToChannel(workspace, path) { channel ->
+            withContext(Dispatchers.IO) {
+                out.outputStream().use { output ->
+                    channel.copyTo(output)
+                }
+            }
+        }
     }
 
     // ---- Connectors ----
@@ -232,7 +291,7 @@ class CoreBridge(authManager: AuthManager) {
 
     suspend fun dictationStart(onEvent: (DictationEvent) -> Unit) {
         dictationCancel()
-        val ticket = api.transcribeTicket()
+        val ticket = api.createWsTicket(WsTicketRequestDto(purpose = WsTicketPurpose.TRANSCRIBE))
         val session = api.openDictationSession(ticket.wsPath)
         val outgoing = Channel<Frame>(Channel.UNLIMITED)
         dictationSession = session
@@ -249,9 +308,8 @@ class CoreBridge(authManager: AuthManager) {
             try {
                 session.incoming.consumeEach { frame ->
                     if (frame is Frame.Text) {
-                        runCatching {
-                            OrchJson.decodeFromString(DictationEvent.serializer(), frame.readText())
-                        }.onSuccess(onEvent)
+                        val decoded = OrchJson.decodeFromString(DictationEvent.serializer(), frame.readText())
+                        onEvent(decoded)
                     }
                 }
                 onEvent(DictationEvent.Stopped)
@@ -278,7 +336,11 @@ class CoreBridge(authManager: AuthManager) {
         val outgoing = dictationOut
         dictationSession = null
         dictationOut = null
-        outgoing?.trySend(Frame.Text("""{"type":"Terminate"}"""))
+        val terminatePayload = OrchJson.encodeToString(
+            DictationClientFrame.serializer(),
+            DictationClientFrame.Terminate,
+        )
+        outgoing?.trySend(Frame.Text(terminatePayload))
         outgoing?.close()
         scope.launch {
             dictationWriteJob?.join()
@@ -310,6 +372,7 @@ class CoreBridge(authManager: AuthManager) {
         onOpen: () -> Unit,
         onData: (ByteArray) -> Unit,
         onExit: () -> Unit,
+        onError: (String) -> Unit = {},
     ) {
         terminalClose(id)
         val session = api.openTerminalSession(workspace, cols, rows)
@@ -321,26 +384,42 @@ class CoreBridge(authManager: AuthManager) {
                 }
             }
         }
-        lateinit var conn: TerminalConnection
-        val readJob = scope.launch {
+        var connRef: TerminalConnection? = null
+        val readJob = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 session.incoming.consumeEach { frame ->
                     when (frame) {
                         is Frame.Binary -> onData(frame.readBytes())
-                        is Frame.Text -> onData(frame.readText().toByteArray(Charsets.UTF_8))
+                        is Frame.Text -> {
+                            when (val ctrl = OrchJson.decodeFromString(TerminalServerFrame.serializer(), frame.readText())) {
+                                is TerminalServerFrame.Exit -> {
+                                    // Server closed PTY cleanly; let finally trigger onExit.
+                                    return@consumeEach
+                                }
+                                is TerminalServerFrame.Error -> {
+                                    onError(ctrl.message)
+                                }
+                            }
+                        }
                         else -> Unit
                     }
                 }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                onError(t.message ?: "Terminal connection lost")
             } finally {
                 outgoing.close()
                 writeJob.cancel()
-                terminalConnections.remove(id, conn)
+                connRef?.let { terminalConnections.remove(id, it) }
                 onExit()
             }
         }
-        conn = TerminalConnection(session = session, outgoing = outgoing, readJob = readJob, writeJob = writeJob)
+        val conn = TerminalConnection(session = session, outgoing = outgoing, readJob = readJob, writeJob = writeJob)
+        connRef = conn
         terminalConnections[id] = conn
         onOpen()
+        readJob.start()
     }
 
     fun terminalSendBytes(id: String, data: ByteArray) {
@@ -348,9 +427,11 @@ class CoreBridge(authManager: AuthManager) {
     }
 
     fun terminalResize(id: String, cols: Int, rows: Int) {
-        terminalConnections[id]?.outgoing?.trySend(
-            Frame.Text("""{"type":"resize","cols":$cols,"rows":$rows}"""),
+        val payload = OrchJson.encodeToString(
+            TerminalClientFrame.serializer(),
+            TerminalClientFrame.Resize(cols = cols.toLong(), rows = rows.toLong()),
         )
+        terminalConnections[id]?.outgoing?.trySend(Frame.Text(payload))
     }
 
     fun terminalClose(id: String) {
@@ -368,12 +449,24 @@ class CoreBridge(authManager: AuthManager) {
     fun startUserEvents(onEvent: (UserEvent) -> Unit) {
         userEventJob?.cancel()
         userEventJob = scope.launch {
+            var lastEventId: String? = null
             while (isActive) {
                 var hadError = false
-                api.streamUserEvents()
-                    .catch { hadError = true }
-                    .collect { onEvent(it) }
-                if (!isActive) break
+                var authRejected = false
+                api.streamUserEvents(lastEventId = lastEventId)
+                    .catch { err ->
+                        hadError = true
+                        if (err is OrchApiException && (err.statusCode == 401 || err.statusCode == 403)) {
+                            authRejected = true
+                        }
+                    }
+                    .collect { ev ->
+                        if (ev.seq > 0L) {
+                            lastEventId = ev.seq.toString()
+                        }
+                        onEvent(ev)
+                    }
+                if (!isActive || authRejected) break
                 delay(if (hadError) 3_000L else 1_000L)
             }
         }
@@ -385,5 +478,9 @@ class CoreBridge(authManager: AuthManager) {
         terminalConnections.keys.toList().forEach(::terminalClose)
         authedHttp.close()
         scope.cancel()
+    }
+
+    private companion object {
+        const val STREAM_BUFFER_BYTES = 64 * 1024
     }
 }

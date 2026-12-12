@@ -3,6 +3,7 @@ export * from "./agent/host.ts";
 export * from "./agent/models.ts";
 export * from "./agent/tools.ts";
 export * from "./db/migrate.ts";
+export * from "./db/node-sqlite.ts";
 export * from "./db/pg.ts";
 export * from "./db/repo.ts";
 export * from "./db/sqlite.ts";

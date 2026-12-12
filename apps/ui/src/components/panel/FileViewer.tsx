@@ -51,6 +51,49 @@ function ImagePreview({ path, version }: { path: string; version: number }) {
   );
 }
 
+function PdfPreview({ path }: { path: string }) {
+  const [blobSrc, setBlobSrc] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setBlobSrc(null);
+    setError(null);
+    let cancelled = false;
+    let url: string | null = null;
+    readBinaryFile(path).then(
+      (bytes) => {
+        if (cancelled) return;
+        url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+        setBlobSrc(url);
+      },
+      (e) => !cancelled && setError(errorMessage(e)),
+    );
+    return () => {
+      cancelled = true;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [path]);
+
+  return (
+    <div className="media-view" data-kind="pdf">
+      {error ? (
+        <p className="empty">{error}</p>
+      ) : !blobSrc ? (
+        LOADING
+      ) : (
+        <object
+          data={blobSrc}
+          type="application/pdf"
+          aria-label={getBasename(path)}
+          style={{ width: "100%", height: "100%", border: "none" }}
+        >
+          <p className="empty">PDF preview unavailable in this browser.</p>
+        </object>
+      )}
+    </div>
+  );
+}
+
 function MediaPreview({ path, kind }: { path: string; kind: "video" | "audio" }) {
   const mime = mimeFor(kind, path);
   const [blobSrc, setBlobSrc] = useState<string | null>(null);
@@ -67,7 +110,7 @@ function MediaPreview({ path, kind }: { path: string; kind: "video" | "audio" })
         url = URL.createObjectURL(new Blob([bytes], { type: mime }));
         setBlobSrc(url);
       },
-      (e) => !cancelled && setError(errorMessage(e))
+      (e) => !cancelled && setError(errorMessage(e)),
     );
     return () => {
       cancelled = true;
@@ -141,7 +184,7 @@ export function FileViewer({ path }: { path: string }) {
         setFile(null);
         setError(errorMessage(e));
         setLoading(false);
-      }
+      },
     );
     return () => {
       cancelled = true;
@@ -183,6 +226,8 @@ export function FileViewer({ path }: { path: string }) {
         LOADING
       ) : kind === "image" ? (
         <ImagePreview path={path} version={version + reload} />
+      ) : kind === "pdf" ? (
+        <PdfPreview key={`${path}:${version}:${reload}`} path={path} />
       ) : kind === "video" || kind === "audio" ? (
         <MediaPreview key={`${path}:${version}`} path={path} kind={kind} />
       ) : kind === "binary" ? (

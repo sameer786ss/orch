@@ -14,16 +14,21 @@ import {
   CardHeader,
 } from '@/components/ui/card'
 import {
-  resolveHandoff,
+  resolveConnectorHandoff,
   resolveHandoffPlatform,
-  type HandoffKind,
   type HandoffPlatform,
   type HandoffState,
 } from '@/lib/handoff'
 
-function getCopy(kind: HandoffKind, platform: HandoffPlatform) {
+function getCopy(platform: HandoffPlatform | null) {
   const appName =
-    platform === 'mobile' ? 'Orch Mobile' : platform === 'web' ? 'Orch Web' : 'Orch Desktop'
+    platform === 'mobile'
+      ? 'Orch Mobile'
+      : platform === 'web'
+        ? 'Orch Web'
+        : platform === 'desktop'
+          ? 'Orch Desktop'
+          : 'Orch'
   const appHref =
     platform === 'mobile'
       ? '/mobile'
@@ -31,58 +36,35 @@ function getCopy(kind: HandoffKind, platform: HandoffPlatform) {
         ? 'https://code.orch.live'
         : '/orch-code'
 
-  if (kind === 'connector') {
-    return {
-      appName,
-      appHref,
-      title: {
-        working: 'Connecting workspace integration…',
-        done: 'Workspace connector linked',
-        error: 'Connector authorization failed',
-      },
-      lede: {
-        working: `Opening ${appName} to activate your integration.`,
-        done: `Your workspace connector is active inside ${appName}. You can safely close this tab.`,
-        error: `There was a problem linking your workspace connector to ${appName}.`,
-      },
-    } as const
-  }
-
-  const signinAppName = platform === 'mobile' ? 'Orch Mobile' : 'Orch Desktop'
-  const signinAppHref = platform === 'mobile' ? '/mobile' : '/orch-code'
-
   return {
-    appName: signinAppName,
-    appHref: signinAppHref,
+    appName,
+    appHref,
     title: {
-      working: `Signing you in to ${signinAppName}…`,
-      done: `Signed in to ${signinAppName}`,
-      error: 'Sign-in failed',
+      working: 'Connecting workspace integration…',
+      done: 'Workspace connector linked',
+      error: 'Connector authorization failed',
     },
     lede: {
-      working: `Completing sign-in and returning to ${signinAppName}.`,
-      done: `Your sign-in is complete in ${signinAppName}. You can safely close this tab.`,
-      error: `We could not complete sign-in for ${signinAppName}.`,
+      working: `Opening ${appName} to activate your integration.`,
+      done: `Your workspace connector is active inside ${appName}. You can safely close this tab.`,
+      error: `There was a problem linking your workspace connector to ${appName}.`,
     },
   } as const
 }
 
-export function Handoff({ kind }: { kind: HandoffKind }) {
+export function Handoff() {
   const [state, setState] = useState<HandoffState>({ status: 'working' })
-  const [platform, setPlatform] = useState<HandoffPlatform>('desktop')
+  const [platform, setPlatform] = useState<HandoffPlatform | null>(null)
   const once = useRef(false)
 
   useEffect(() => {
     if (once.current) return
     once.current = true
     const search = window.location.search
-    const detectedPlatform = resolveHandoffPlatform(
-      search,
-      typeof navigator !== 'undefined' ? navigator.userAgent : undefined,
-    )
+    const detectedPlatform = resolveHandoffPlatform(search)
     setPlatform(detectedPlatform)
 
-    const next = resolveHandoff(kind, search, detectedPlatform)
+    const next = resolveConnectorHandoff(search, detectedPlatform)
     if (search) {
       window.history.replaceState(null, '', window.location.pathname)
     }
@@ -94,9 +76,9 @@ export function Handoff({ kind }: { kind: HandoffKind }) {
       }
     }
     setState(next)
-  }, [kind])
+  }, [])
 
-  const copy = getCopy(kind, platform)
+  const copy = getCopy(platform)
 
   return (
     <main aria-live="polite" className="mx-auto flex min-h-[65vh] max-w-md items-center px-4 py-12 sm:px-6">

@@ -1,3 +1,4 @@
+import type { ThinkingLevel } from "@orch/api-client";
 import { useChatStore } from "../../lib/store";
 import { Button } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
@@ -5,20 +6,20 @@ import { Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger } from "../ui/Menu"
 
 const titleCase = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-const EFFORT_HINTS: Record<string, string> = {
+const EFFORT_HINTS: Record<ThinkingLevel, string> = {
   low: "Fast responses for quick edits",
   medium: "Balanced speed and reasoning",
   high: "Deep multi-step planning",
 };
 
 export function ThinkingMenu() {
-  const efforts = useChatStore((s) => s.selectedModel?.thinkingEfforts);
+  const efforts = useChatStore((s) => s.selectedModel?.thinkingLevels);
   const effort = useChatStore((s) => s.thinkingEffort);
   const setEffort = useChatStore((s) => s.setThinkingEffort);
 
   if (!efforts || efforts.length === 0) return null;
 
-  const selected = efforts.includes(effort) ? effort : efforts[0];
+  const selected: ThinkingLevel = efforts.includes(effort) ? effort : efforts[0]!;
 
   return (
     <Menu>
@@ -30,13 +31,13 @@ export function ThinkingMenu() {
       </MenuTrigger>
       <MenuContent align="start" side="top">
         <MenuLabel>Thinking effort</MenuLabel>
-        {efforts.map((value: string) => {
-          const hint = EFFORT_HINTS[value.toLowerCase()];
+        {efforts.map((value) => {
+          const hint = EFFORT_HINTS[value];
           return (
             <MenuItem key={value} selected={value === selected} onSelect={() => setEffort(value)}>
               <span className="row-label">
                 {titleCase(value)}
-                {hint && <span className="menu-hint">{hint}</span>}
+                <span className="menu-hint">{hint}</span>
               </span>
             </MenuItem>
           );

@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ComposioToolkitDto } from "@orch/api-client";
 import * as m from "motion/react-m";
 import { Tabs as TabsPrimitive } from "radix-ui";
-import { useConnectorsStore, type ConnectorDto } from "../../lib/connectors";
+import { connectorCategory, useConnectorsStore } from "../../lib/connectors";
 import { MOTION_FAST } from "../../lib/motion";
 import { errorMessage } from "../../lib/transport";
 import { ConnectorIcon } from "../common/ConnectorIcon";
 import { Button, IconButton } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
 
-type Pending = { id: string; kind: "connect" | "disconnect" };
+type Pending = { slug: string; kind: "connect" | "disconnect" };
 
 const CONNECT_WAIT_MS = 120_000;
 
@@ -30,25 +31,21 @@ function ConnectorCard({
   onConnect,
   onDisconnect,
 }: {
-  connector: ConnectorDto;
+  connector: ComposioToolkitDto;
   pending: Pending | null;
-  onConnect: (id: string) => void;
-  onDisconnect: (id: string) => void;
+  onConnect: (slug: string) => void;
+  onDisconnect: (slug: string) => void;
 }) {
-  const own = pending?.id === connector.id ? pending.kind : null;
-  const busy = pending !== null && (pending.id === connector.id || pending.kind === "disconnect");
-  const meta = [
-    connector.category ? formatCategory(connector.category) : "",
-    connector.toolCount > 0 ? `${connector.toolCount} tools` : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const own = pending?.slug === connector.slug ? pending.kind : null;
+  const busy = pending !== null && (pending.slug === connector.slug || pending.kind === "disconnect");
+  const category = connectorCategory(connector.slug);
+  const meta = formatCategory(category);
 
   return (
     <article className="int-card" data-connected={connector.connected || undefined}>
       <div className="int-card-top">
         <span className="int-logo">
-          <ConnectorIcon id={connector.id} iconUrl={connector.iconUrl} fallback={<Codicon name="extensions" />} />
+          <ConnectorIcon id={connector.slug} logo={connector.logo} fallback={<Codicon name="extensions" />} />
         </span>
         <div className="int-card-heading">
           <h3 className="truncate">{connector.name}</h3>
@@ -81,11 +78,11 @@ function ConnectorCard({
         </span>
 
         {connector.connected ? (
-          <Button size="sm" variant="subtle" disabled={busy} onClick={() => onDisconnect(connector.id)}>
+          <Button size="sm" variant="subtle" disabled={busy} onClick={() => onDisconnect(connector.slug)}>
             Disconnect
           </Button>
         ) : (
-          <Button size="sm" variant="primary" disabled={busy} onClick={() => onConnect(connector.id)}>
+          <Button size="sm" variant="primary" disabled={busy} onClick={() => onConnect(connector.slug)}>
             Connect
           </Button>
         )}
@@ -133,55 +130,51 @@ export function Integrations() {
   }, [pending, refresh]);
 
   useEffect(() => {
-    if (pending?.kind === "connect" && (error || connectors.some((c) => c.id === pending.id && c.connected))) {
+    if (pending?.kind === "connect" && (error || connectors.some((c) => c.slug === pending.slug && c.connected))) {
       setPending(null);
     }
   }, [connectors, error, pending]);
 
   const connect = useCallback(
-    async (id: string) => {
-      setPending({ id, kind: "connect" });
+    async (slug: string) => {
+      setPending({ slug, kind: "connect" });
       setError(null);
       try {
-        await connectAction(id);
+        await connectAction(slug);
       } catch (e) {
         setError(errorMessage(e));
         setPending(null);
       }
     },
-    [connectAction, setError]
+    [connectAction, setError],
   );
 
   const disconnect = useCallback(
-    async (id: string) => {
-      setPending({ id, kind: "disconnect" });
+    async (slug: string) => {
+      setPending({ slug, kind: "disconnect" });
       setError(null);
       try {
-        await disconnectAction(id);
+        await disconnectAction(slug);
       } catch (e) {
         setError(errorMessage(e));
       } finally {
         setPending(null);
       }
     },
-    [disconnectAction, setError]
+    [disconnectAction, setError],
   );
 
   const connectedCount = useMemo(() => connectors.filter((c) => c.connected).length, [connectors]);
-  const activeToolCount = useMemo(
-    () => connectors.filter((c) => c.connected).reduce((acc, c) => acc + c.toolCount, 0),
-    [connectors]
-  );
 
   const filters = useMemo(() => {
-    const categories = Array.from(new Set(connectors.map((c) => c.category).filter(Boolean))).sort();
+    const categories = Array.from(new Set(connectors.map((c) => connectorCategory(c.slug)))).sort();
     return [
       { id: "all", label: "All", count: connectors.length },
       { id: "connected", label: "Connected", count: connectedCount },
       ...categories.map((id) => ({
         id,
         label: formatCategory(id),
-        count: connectors.filter((c) => c.category === id).length,
+        count: connectors.filter((c) => connectorCategory(c.slug) === id).length,
       })),
     ];
   }, [connectors, connectedCount]);
@@ -227,14 +220,15 @@ export function Integrations() {
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
     return connectors.filter((c) => {
+      const cat = connectorCategory(c.slug);
       if (filter === "connected" && !c.connected) return false;
-      if (filter !== "all" && filter !== "connected" && c.category !== filter) return false;
+      if (filter !== "all" && filter !== "connected" && cat !== filter) return false;
       if (!q) return true;
       return (
         c.name.toLowerCase().includes(q) ||
         c.description.toLowerCase().includes(q) ||
-        c.category.toLowerCase().includes(q) ||
-        formatCategory(c.category).toLowerCase().includes(q)
+        cat.toLowerCase().includes(q) ||
+        formatCategory(cat).toLowerCase().includes(q)
       );
     });
   }, [connectors, filter, query]);
@@ -261,7 +255,7 @@ export function Integrations() {
               <p className="int-header-meta">
                 <span>{connectedCount} of {connectors.length} connected</span>
                 <span aria-hidden="true">·</span>
-                <span>{activeToolCount} active tools available across sessions</span>
+                <span>Available across every workspace conversation</span>
               </p>
             </div>
             <label className="int-search">
@@ -344,7 +338,7 @@ export function Integrations() {
                 <div className="int-grid">
                   {connectedList.map((c) => (
                     <ConnectorCard
-                      key={c.id}
+                      key={c.slug}
                       connector={c}
                       pending={pending}
                       onConnect={connect}
@@ -366,7 +360,7 @@ export function Integrations() {
                 <div className="int-grid">
                   {availableList.map((c) => (
                     <ConnectorCard
-                      key={c.id}
+                      key={c.slug}
                       connector={c}
                       pending={pending}
                       onConnect={connect}

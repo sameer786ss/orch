@@ -13,8 +13,11 @@ export interface VerifiedUser extends AuthUserDto {
 
 const E164_RE = /^\+[1-9]\d{7,14}$/;
 const HANDOFF_TTL_MS = 5 * 60 * 1000;
+const MAX_VERIFIED_UID_CACHE = 4096;
 
 export class CloudAuthService {
+  private readonly verifiedUidCache = new Set<string>();
+
   constructor(
     private readonly config: CloudConfig,
     private readonly db: PostgresJsDatabase<Record<string, never>>,
@@ -34,7 +37,18 @@ export class CloudAuthService {
       .digest("hex");
   }
 
-  async verifyBearerToken(rawHeaderOrToken: string): Promise<VerifiedUser> {
+  private cacheVerifiedUid(uid: string): void {
+    if (this.verifiedUidCache.size >= MAX_VERIFIED_UID_CACHE) {
+      const oldest = this.verifiedUidCache.values().next().value;
+      if (oldest) this.verifiedUidCache.delete(oldest);
+    }
+    this.verifiedUidCache.add(uid);
+  }
+
+  private async decodeAndValidateToken(rawHeaderOrToken: string): Promise<{
+    decoded: DecodedIdToken;
+    phoneNumber: string;
+  }> {
     const raw = rawHeaderOrToken.replace(/^Bearer\s+/i, "").trim();
     if (!raw) {
       throw OrchError.unauthenticated("Missing Authorization Bearer token");
@@ -67,7 +81,13 @@ export class CloudAuthService {
       );
     }
 
-    const phoneHash = this.hashPhone(rawPhone);
+    return { decoded, phoneNumber: rawPhone };
+  }
+
+  private async ensurePhoneUniqueness(uid: string, phoneNumber: string): Promise<void> {
+    if (this.verifiedUidCache.has(uid)) return;
+
+    const phoneHash = this.hashPhone(phoneNumber);
     const existing = await this.db
       .select()
       .from(pgVerifiedUsers)
@@ -75,9 +95,8 @@ export class CloudAuthService {
       .limit(1);
 
     const row = existing[0];
-    if (row && row.firebaseUid !== decoded.uid) {
-      // Remove duplicate phone-linked Firebase user to preserve 1 account per phone number
-      await this.auth.deleteUser(decoded.uid).catch(() => undefined);
+    if (row && row.firebaseUid !== uid) {
+      await this.auth.deleteUser(uid).catch(() => undefined);
       throw OrchError.conflict(
         "This phone number is already linked to another Orch account.",
         ERROR_CODES.PHONE_ALREADY_USED,
@@ -89,10 +108,21 @@ export class CloudAuthService {
         .insert(pgVerifiedUsers)
         .values({
           phoneHash,
-          firebaseUid: decoded.uid,
+          firebaseUid: uid,
           createdAt: new Date().toISOString(),
         })
         .onConflictDoNothing();
+    }
+
+    this.cacheVerifiedUid(uid);
+  }
+
+  async verifyBearerToken(rawHeaderOrToken: string): Promise<VerifiedUser> {
+    const { decoded, phoneNumber } = await this.decodeAndValidateToken(rawHeaderOrToken);
+
+    // Fast path: skip Postgres roundtrip once UID has verified custom claim or is in cache
+    if (decoded.orch_verified !== true) {
+      await this.ensurePhoneUniqueness(decoded.uid, phoneNumber);
     }
 
     return {
@@ -100,7 +130,7 @@ export class CloudAuthService {
       email: typeof decoded.email === "string" ? decoded.email : null,
       displayName: typeof decoded.name === "string" ? decoded.name : null,
       photoUrl: typeof decoded.picture === "string" ? decoded.picture : null,
-      phoneNumber: rawPhone,
+      phoneNumber,
     };
   }
 
@@ -118,10 +148,22 @@ export class CloudAuthService {
   }
 
   async createHandoffCode(
-    _user: VerifiedUser,
+    user: VerifiedUser,
     codeChallenge: string,
     refreshToken: string,
   ): Promise<string> {
+    if (!user.phoneNumber) {
+      throw OrchError.forbidden(
+        "Verified phone number is required",
+        ERROR_CODES.PHONE_VERIFICATION_REQUIRED,
+      );
+    }
+    await this.ensurePhoneUniqueness(user.id, user.phoneNumber);
+    // Stamp custom claim once at handoff so future ID tokens verify statelessly
+    await this.auth
+      .setCustomUserClaims(user.id, { orch_verified: true })
+      .catch(() => undefined);
+
     const now = Date.now();
     await this.db
       .delete(pgAuthHandoffs)

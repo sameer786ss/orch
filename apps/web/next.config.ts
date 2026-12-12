@@ -44,6 +44,7 @@ const config: NextConfig = {
   poweredByHeader: false,
   compress: true,
   reactStrictMode: true,
+  transpilePackages: ['@orch/protocol', '@orch/api-client'],
   turbopack: {
     root: monorepoRoot,
   },

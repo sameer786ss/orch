@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import com.orch.app.protocol.AttachmentViewDto
 import com.orch.app.protocol.ChatMessageViewDto
 import com.orch.app.protocol.MessageItemView
+import com.orch.app.protocol.MessageRole
 
 @Immutable
 sealed interface ChatRow {
@@ -79,7 +80,7 @@ fun rowsOf(
     rowPrefix: String = message.id
 ): List<ChatRow> {
     val timestamp = message.ts.takeIf { it > 0L }
-    if (message.role == "user") {
+    if (message.role == MessageRole.USER) {
         return listOf(UserRow(rowPrefix, message.text.orEmpty(), message.attachments, previewUris, timestamp))
     }
 

@@ -6,7 +6,7 @@ export default defineConfig({
   main: {
     build: {
       externalizeDeps: {
-        exclude: ["@orch/core", "@orch/protocol"],
+        exclude: ["@orch/api-client", "@orch/core", "@orch/protocol"],
       },
       rollupOptions: {
         input: {

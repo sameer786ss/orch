@@ -9,9 +9,12 @@ import {
 import type { ImageContent, Model } from "@earendil-works/pi-ai";
 import {
   DEFAULT_MODEL_ID,
+  DEFAULT_THINKING_LEVEL,
   LiveTurnMapper,
   MODEL_CATALOG,
   RASTER_EXTENSIONS,
+  computeTurnCostUsd,
+  createWorkspacePathNormalizer,
   reduceSessionEntriesToView,
   type AgentSessionEvent,
   type AssistantMessage,
@@ -68,15 +71,15 @@ export interface OrchHostDeps {
     usage: Usage,
     modelId: string,
   ) => Promise<void>;
-  generateSessionTitle?: (userId: string, promptText: string) => Promise<string | null>;
+  generateSessionTitle: (userId: string, promptText: string) => Promise<string>;
   onError?: (err: unknown, context: string) => void;
 }
 
 interface PendingPromptMeta {
-  rawText: string;
   attachments: AttachmentViewDto[];
   notes: string[];
   imageMeta: Array<{ uploadKey: string; name: string; mime: string }>;
+  attachedToLiveMessage: boolean;
 }
 
 interface ActiveSessionEntry {
@@ -87,6 +90,7 @@ interface ActiveSessionEntry {
   sessionManager: SessionManager;
   modelRuntime: ModelRuntime;
   workspace: WorkspaceRuntime;
+  normalizePath: (filePath: string) => string;
   unsubscribe: () => void;
   aborted: boolean;
   settledPublished: boolean;
@@ -97,18 +101,6 @@ interface ActiveSessionEntry {
   pendingPromptMeta: PendingPromptMeta[];
   idleTimer?: ReturnType<typeof setTimeout>;
   titlePromise?: Promise<void>;
-}
-
-function extractUserMessageText(msg: { content: unknown }): string {
-  if (typeof msg.content === "string") return msg.content;
-  if (!Array.isArray(msg.content)) return "";
-  return msg.content
-    .filter(
-      (b): b is { type: "text"; text: string } =>
-        Boolean(b && typeof b === "object" && (b as { type?: string }).type === "text"),
-    )
-    .map((b) => b.text)
-    .join("");
 }
 
 function isRasterAttachment(att: AttachmentRefDto, actualMime: string): boolean {
@@ -159,6 +151,17 @@ export class OrchHost {
       }
       this.broadcastViewEvent(entry.sessionId, mapped);
     }
+  }
+
+  private settleRun(entry: ActiveSessionEntry): void {
+    if (entry.settledPublished) return;
+    entry.settledPublished = true;
+    for (const doneEvent of entry.liveMapper.finishTurn(entry.aborted)) {
+      this.broadcastViewEvent(entry.sessionId, doneEvent);
+    }
+    entry.sideEffectQueue = entry.sideEffectQueue.then(() =>
+      this.handleRunSettledSideEffects(entry),
+    );
   }
 
   private touchIdleTimer(entry: ActiveSessionEntry): void {
@@ -221,13 +224,15 @@ export class OrchHost {
     if (!record) {
       throw OrchError.notFound(`Session not found: ${sessionId}`);
     }
-    await this.active.get(sessionId)?.sideEffectQueue;
+    const entry = this.active.get(sessionId);
+    await entry?.sideEffectQueue;
     const slice = await this.deps.repo.getSessionHistorySlice(
       sessionId,
       limit,
       beforeSeq,
     );
-    const view = reduceSessionEntriesToView(slice.entries);
+    const normalizePath = entry?.normalizePath ?? createWorkspacePathNormalizer(record.workspaceUri);
+    const view = reduceSessionEntriesToView(slice.entries, { normalizePath });
     return {
       sessionId,
       cwd: record.workspaceUri,
@@ -353,26 +358,22 @@ export class OrchHost {
     const prepared = await this.preparePromptInputs(
       userId,
       entry.workspaceUri,
-      req.text,
       req.attachments ?? [],
     );
 
     // Trigger title generation if this is a brand new session
     void this.maybeGenerateTitle(userId, entry, req.text);
 
-    if (prepared.attachments.length > 0 || prepared.notes.length > 0 || prepared.imageMeta.length > 0) {
-      entry.pendingPromptMeta.push({
-        rawText: req.text,
-        attachments: prepared.attachments,
-        notes: prepared.notes,
-        imageMeta: prepared.imageMeta,
-      });
-    }
+    // Strictly enqueue FIFO metadata for every prompt so identical prompt text never mis-correlates
+    entry.pendingPromptMeta.push({
+      attachments: prepared.attachments,
+      notes: prepared.notes,
+      imageMeta: prepared.imageMeta,
+      attachedToLiveMessage: false,
+    });
     entry.activePrompts += 1;
     this.touchIdleTimer(entry);
 
-    // Resolve HTTP preflight synchronously via pi's native preflightResult while
-    // allowing the agent run itself to continue streaming via SSE.
     let resolvePreflight!: (disposition: PromptDispositionDto) => void;
     let rejectPreflight!: (err: unknown) => void;
     const preflightPromise = new Promise<PromptDispositionDto>((resolve, reject) => {
@@ -419,12 +420,8 @@ export class OrchHost {
       })
       .finally(() => {
         entry.activePrompts = Math.max(0, entry.activePrompts - 1);
-        if (entry.activePrompts === 0 && !entry.settledPublished) {
-          entry.settledPublished = true;
-          this.publishMappedEvents(entry, {
-            type: "agent_settled",
-            aborted: entry.aborted,
-          } as unknown as AgentSessionEvent);
+        if (entry.activePrompts === 0) {
+          this.settleRun(entry);
         }
       });
 
@@ -482,6 +479,7 @@ export class OrchHost {
   async getTurnSyncEvent(
     userId: string,
     sessionId: string,
+    includeHistory = true,
   ): Promise<Extract<UiStreamEventDto, { type: "turn_sync" }>> {
     const record = await this.deps.repo.getSession(userId, sessionId);
     if (!record) {
@@ -489,30 +487,38 @@ export class OrchHost {
     }
     const entry = this.active.get(sessionId);
     await entry?.sideEffectQueue;
-    const slice = await this.deps.repo.getSessionHistorySlice(sessionId, 200);
     const snap =
       entry && !entry.settledPublished
         ? entry.liveMapper.getSnapshot()
         : { activeTurn: null, diffs: {} };
 
-    let settledEntries = slice.entries;
-    if (snap.activeTurn) {
-      let lastUserIdx = -1;
-      for (let i = slice.entries.length - 1; i >= 0; i--) {
-        const e = slice.entries[i]!;
-        if (e.type === "message" && (e.message as { role?: string }).role === "user") {
-          lastUserIdx = i;
-          break;
+    let messages: Extract<UiStreamEventDto, { type: "turn_sync" }>["messages"] = [];
+    let diffs: Record<string, FileDiffDocumentDto> = { ...snap.diffs };
+
+    if (includeHistory) {
+      const slice = await this.deps.repo.getSessionHistorySlice(sessionId, 200);
+      let settledEntries = slice.entries;
+      if (snap.activeTurn) {
+        let lastUserIdx = -1;
+        for (let i = slice.entries.length - 1; i >= 0; i--) {
+          const e = slice.entries[i]!;
+          if (e.type === "message" && (e.message as { role?: string }).role === "user") {
+            lastUserIdx = i;
+            break;
+          }
         }
+        settledEntries = lastUserIdx >= 0 ? slice.entries.slice(0, lastUserIdx + 1) : [];
       }
-      settledEntries = lastUserIdx >= 0 ? slice.entries.slice(0, lastUserIdx + 1) : [];
+      const normalizePath = entry?.normalizePath ?? createWorkspacePathNormalizer(record.workspaceUri);
+      const view = reduceSessionEntriesToView(settledEntries, { normalizePath });
+      messages = view.messages;
+      diffs = { ...view.diffs, ...snap.diffs };
     }
 
-    const view = reduceSessionEntriesToView(settledEntries);
     return {
       type: "turn_sync",
-      messages: view.messages,
-      diffs: { ...view.diffs, ...snap.diffs },
+      messages,
+      diffs,
       ...(snap.activeTurn ? { activeTurn: snap.activeTurn } : {}),
       steering: entry && !entry.settledPublished ? [...entry.agentSession.getSteeringMessages()] : [],
       followUp: entry && !entry.settledPublished ? [...entry.agentSession.getFollowUpMessages()] : [],
@@ -579,7 +585,7 @@ export class OrchHost {
         const initialModel = opts.modelId || record?.model || DEFAULT_MODEL_ID;
         const initialThinking = (opts.thinkingLevel ||
           record?.thinkingLevel ||
-          "medium") as ThinkingLevel;
+          DEFAULT_THINKING_LEVEL) as ThinkingLevel;
 
         const knownSandboxId = await this.deps.repo.getWorkspaceSandboxId(
           userId,
@@ -607,6 +613,7 @@ export class OrchHost {
             thinkingLevel: initialThinking,
             totalInputTokens: 0,
             totalOutputTokens: 0,
+            latestContextTokens: 0,
             totalCostUsd: 0,
             lastMessagePreview: null,
             createdAt: now,
@@ -715,6 +722,8 @@ export class OrchHost {
           });
         };
 
+        const normalizePath = createWorkspacePathNormalizer(workspace.cwd);
+
         const entry: ActiveSessionEntry = {
           userId,
           sessionId: opts.sessionId,
@@ -723,11 +732,12 @@ export class OrchHost {
           sessionManager,
           modelRuntime,
           workspace,
+          normalizePath,
           unsubscribe: () => {},
           aborted: false,
           settledPublished: false,
           activePrompts: 0,
-          liveMapper: new LiveTurnMapper(),
+          liveMapper: new LiveTurnMapper(normalizePath),
           persistedCount: storedEntries.length,
           sideEffectQueue: Promise.resolve(),
           pendingPromptMeta: [],
@@ -746,9 +756,9 @@ export class OrchHost {
             );
           }
           if (ev.type === "message_start" && ev.message.role === "user") {
-            const msgText = extractUserMessageText(ev.message);
-            const meta = entry.pendingPromptMeta.find((p) => p.rawText === msgText);
+            const meta = entry.pendingPromptMeta.find((p) => !p.attachedToLiveMessage);
             if (meta) {
+              meta.attachedToLiveMessage = true;
               const target = ev.message as unknown as {
                 orchAttachments?: AttachmentViewDto[];
                 orchAttachmentNotes?: string[];
@@ -760,21 +770,15 @@ export class OrchHost {
           this.publishMappedEvents(entry, ev);
           if (
             ev.type === "agent_end" &&
-            !(ev as { willRetry?: boolean }).willRetry &&
-            !entry.settledPublished
+            !(ev as { willRetry?: boolean }).willRetry
           ) {
-            entry.settledPublished = true;
-            this.publishMappedEvents(entry, {
-              type: "agent_settled",
-              aborted: entry.aborted,
-            } as unknown as AgentSessionEvent);
+            this.settleRun(entry);
           }
           if (
             ev.type === "agent_start" ||
             ev.type === "message_end" ||
             ev.type === "compaction_end" ||
             ev.type === "agent_end" ||
-            ev.type === "agent_settled" ||
             ev.type === "entry_appended" ||
             ev.type === "session_info_changed"
           ) {
@@ -810,14 +814,7 @@ export class OrchHost {
       orchAttachments?: AttachmentViewDto[];
       orchAttachmentNotes?: string[];
     };
-    const msgText = extractUserMessageText(msg);
-    let pending: PendingPromptMeta | undefined;
-    if (entry.pendingPromptMeta.length > 0) {
-      const idx = entry.pendingPromptMeta.findIndex((p) => p.rawText === msgText);
-      if (idx >= 0) {
-        pending = entry.pendingPromptMeta.splice(idx, 1)[0];
-      }
-    }
+    const pending = entry.pendingPromptMeta.shift();
     let imgIdx = 0;
     const nextContent = Array.isArray(msg.content)
       ? msg.content.map((block) => {
@@ -858,13 +855,18 @@ export class OrchHost {
       if (rawEntry.type === "message" && rawEntry.message.role === "assistant") {
         const msg = rawEntry.message as AssistantMessage;
         const preview = extractAssistantTextPreview(msg);
+        const inputTokens = msg.usage?.input ?? 0;
+        const outputTokens = msg.usage?.output ?? 0;
+        const latestContextTokens = (msg.usage?.input ?? 0) + (msg.usage?.cacheRead ?? 0);
+        const costUsd = computeTurnCostUsd(msg.model, inputTokens, outputTokens);
         const updated = await this.deps.repo.incrementSessionUsage(
           entry.userId,
           entry.sessionId,
           {
-            inputTokens: msg.usage?.input ?? 0,
-            outputTokens: msg.usage?.output ?? 0,
-            costUsd: msg.usage?.cost?.total ?? 0,
+            inputTokens,
+            outputTokens,
+            latestContextTokens,
+            costUsd,
             lastMessagePreview: preview,
           },
         );
@@ -896,22 +898,37 @@ export class OrchHost {
     }
   }
 
+  private async handleRunSettledSideEffects(entry: ActiveSessionEntry): Promise<void> {
+    try {
+      await this.syncSessionEntries(entry);
+      if (entry.agentSession.isIdle) {
+        entry.pendingPromptMeta.length = 0;
+        entry.agentSession.clearQueue();
+      }
+      const current = await this.deps.repo.getSession(entry.userId, entry.sessionId);
+      if (current) {
+        this.deps.events.publishUser(entry.userId, {
+          type: "session_updated",
+          session: toSessionSummary(current, false),
+        });
+      }
+    } catch (err) {
+      this.deps.onError?.(err, `runSettled(${entry.sessionId})`);
+    }
+  }
+
   private async handleSessionEventSideEffects(
     entry: ActiveSessionEntry,
     ev: AgentSessionEvent,
   ): Promise<void> {
     try {
       await this.syncSessionEntries(entry);
-      if (ev.type === "agent_start" || ev.type === "agent_settled") {
-        if (ev.type === "agent_settled" && entry.agentSession.isIdle) {
-          entry.pendingPromptMeta.length = 0;
-          entry.agentSession.clearQueue();
-        }
+      if (ev.type === "agent_start") {
         const current = await this.deps.repo.getSession(entry.userId, entry.sessionId);
         if (current) {
           this.deps.events.publishUser(entry.userId, {
             type: "session_updated",
-            session: toSessionSummary(current, ev.type === "agent_start"),
+            session: toSessionSummary(current, true),
           });
         }
       } else if (ev.type === "session_info_changed" && ev.name) {
@@ -940,14 +957,14 @@ export class OrchHost {
     entry: ActiveSessionEntry,
     promptText: string,
   ): Promise<void> {
-    if (!this.deps.generateSessionTitle || entry.titlePromise) return;
+    if (entry.titlePromise) return;
     const record = await this.deps.repo.getSession(userId, entry.sessionId);
     if (!record || record.title !== "New chat" || !promptText.trim()) return;
 
     entry.titlePromise = (async () => {
       try {
-        const title = await this.deps.generateSessionTitle!(userId, promptText);
-        if (title && title.trim()) {
+        const title = await this.deps.generateSessionTitle(userId, promptText);
+        if (title.trim()) {
           const cleanTitle = title.trim().slice(0, 80);
           entry.agentSession.setSessionName(cleanTitle);
           const updated = await this.deps.repo.updateSessionMeta(
@@ -962,8 +979,8 @@ export class OrchHost {
             });
           }
         }
-      } catch {
-        // Keep default title on failure
+      } catch (err) {
+        this.deps.onError?.(err, `generateSessionTitle(${entry.sessionId})`);
       }
     })();
   }
@@ -999,23 +1016,16 @@ export class OrchHost {
         };
         if (block?.type === "image" && !block.data && block.uploadKey) {
           changed = true;
-          try {
-            const loaded = await this.deps.uploads.read(
-              userId,
-              workspaceUri,
-              block.uploadKey,
-            );
-            nextContent.push({
-              type: "image",
-              data: loaded.bytes.toString("base64"),
-              mimeType: loaded.mime || block.mimeType || "image/png",
-            });
-          } catch {
-            nextContent.push({
-              type: "text",
-              text: `[Image unavailable: ${block.name ?? block.uploadKey}]`,
-            });
-          }
+          const loaded = await this.deps.uploads.read(
+            userId,
+            workspaceUri,
+            block.uploadKey,
+          );
+          nextContent.push({
+            type: "image",
+            data: loaded.bytes.toString("base64"),
+            mimeType: loaded.mime || block.mimeType || "image/png",
+          });
         } else {
           nextContent.push(rawBlock);
         }
@@ -1038,7 +1048,6 @@ export class OrchHost {
   private async preparePromptInputs(
     userId: string,
     workspaceUri: string,
-    _rawText: string,
     attachments: AttachmentRefDto[],
   ): Promise<{
     notes: string[];

@@ -1,30 +1,30 @@
+import { createOrchClient, toOrchHttpError } from '@orch/api-client'
+import { DEFAULT_CLOUD_API_URL } from '@orch/protocol'
 import { getApps, initializeApp } from 'firebase/app'
 import {
   GoogleAuthProvider,
   RecaptchaVerifier,
   deleteUser,
   getAuth,
+  getRedirectResult,
   linkWithPhoneNumber,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type ConfirmationResult,
   type User,
 } from 'firebase/auth'
 
-function getCloudApiUrl(): string {
-  const url = process.env.NEXT_PUBLIC_CLOUD_API_URL?.trim().replace(/\/+$/, '')
-  if (!url) {
-    throw new Error('Sign-in service is not configured.')
-  }
-  return url
+export function getCloudApiUrl(): string {
+  return (process.env.NEXT_PUBLIC_CLOUD_API_URL || DEFAULT_CLOUD_API_URL)
+    .trim()
+    .replace(/\/+$/, '')
 }
 
 const ALLOWED_REDIRECT_URIS = new Set([
   'orch://auth-callback',
   'https://code.orch.live/auth-callback',
   'http://localhost:5173/auth-callback',
-  'http://localhost:1421/auth-callback',
-  'http://localhost:1420/auth-callback',
 ])
 
 const E164_REGEX = /^\+[1-9]\d{7,14}$/
@@ -41,14 +41,14 @@ export function normalizePhoneE164(raw: string): string | null {
 }
 
 function getFirebaseAuth() {
-  const apiKey = process.env.NEXT_PUBLIC_FIREBASE_API_KEY?.trim()
-  const authDomain = process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN?.trim()
-  const projectId = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID?.trim()
-  const appId = process.env.NEXT_PUBLIC_FIREBASE_APP_ID?.trim()
-  if (!apiKey || !authDomain || !projectId) {
-    throw new Error('Sign-in configuration is missing.')
-  }
-  const app = getApps()[0] ?? initializeApp({ apiKey, authDomain, projectId, appId })
+  const app =
+    getApps()[0] ??
+    initializeApp({
+      apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY!.trim(),
+      authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN!.trim(),
+      projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID!.trim(),
+      appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID!.trim(),
+    })
   return getAuth(app)
 }
 
@@ -68,14 +68,33 @@ export interface GoogleSignInResult {
   hasLinkedPhone: boolean
 }
 
-export async function signInWithGoogleUser(): Promise<GoogleSignInResult> {
-  const auth = getFirebaseAuth()
+function createGoogleProvider(): GoogleAuthProvider {
   const provider = new GoogleAuthProvider()
   provider.setCustomParameters({ prompt: 'select_account' })
-  const cred = await signInWithPopup(auth, provider)
-  const user = cred.user
+  return provider
+}
+
+function toGoogleSignInResult(user: User): GoogleSignInResult {
   const hasLinkedPhone = Boolean(user.phoneNumber && normalizePhoneE164(user.phoneNumber))
   return { user, hasLinkedPhone }
+}
+
+export async function signInWithGoogleUser(): Promise<GoogleSignInResult> {
+  const auth = getFirebaseAuth()
+  const cred = await signInWithPopup(auth, createGoogleProvider())
+  return toGoogleSignInResult(cred.user)
+}
+
+export async function signInWithGoogleRedirect(): Promise<void> {
+  const auth = getFirebaseAuth()
+  await signInWithRedirect(auth, createGoogleProvider())
+}
+
+export async function consumeGoogleRedirectResult(): Promise<GoogleSignInResult | null> {
+  const auth = getFirebaseAuth()
+  const cred = await getRedirectResult(auth)
+  if (!cred?.user) return null
+  return toGoogleSignInResult(cred.user)
 }
 
 export function createPhoneRecaptcha(container: HTMLElement): RecaptchaVerifier {
@@ -137,9 +156,8 @@ export async function signOutFirebase(): Promise<void> {
 }
 
 export function abandonUnverifiedUserKeepalive(idToken: string): void {
-  const url = process.env.NEXT_PUBLIC_CLOUD_API_URL?.trim().replace(/\/+$/, '')
-  if (!url || !idToken) return
-  void fetch(`${url}/v1/auth/abandon`, {
+  if (!idToken) return
+  void fetch(`${getCloudApiUrl()}/v1/auth/abandon`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${idToken}`,
@@ -148,49 +166,25 @@ export function abandonUnverifiedUserKeepalive(idToken: string): void {
   }).catch(() => undefined)
 }
 
-function parseCloudErrorMessage(raw: string, status: number): string {
-  const trimmed = raw.trim()
-  if (trimmed) {
-    try {
-      const parsed = JSON.parse(trimmed) as { error?: unknown; message?: unknown }
-      if (typeof parsed.error === 'string' && parsed.error.trim()) {
-        return parsed.error.trim()
-      }
-      if (typeof parsed.message === 'string' && parsed.message.trim()) {
-        return parsed.message.trim()
-      }
-    } catch {
-      return trimmed
-    }
-  }
-  return `Sign-in failed (HTTP ${status})`
-}
-
 export async function createAuthHandoff(
   session: SignedInSession,
   codeChallenge: string,
 ): Promise<string> {
-  const resp = await fetch(`${getCloudApiUrl()}/v1/auth/handoff`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${session.idToken}`,
-    },
-    body: JSON.stringify({
+  const client = createOrchClient({
+    baseUrl: getCloudApiUrl(),
+    getToken: () => session.idToken,
+  })
+  const res = await client.POST('/v1/auth/handoff', {
+    body: {
       codeChallenge,
       refreshToken: session.refreshToken,
       user: session.user,
-    }),
+    },
   })
-  if (!resp.ok) {
-    const text = await resp.text().catch(() => '')
-    throw new Error(parseCloudErrorMessage(text, resp.status))
+  if (!res.response.ok || !res.data) {
+    throw toOrchHttpError(res.response.status, res.error)
   }
-  const data = (await resp.json()) as { code: string }
-  if (!data?.code) {
-    throw new Error('Sign-in did not return an authorization code.')
-  }
-  return data.code
+  return res.data.code
 }
 
 function getFirebaseErrorCode(err: unknown): string | null {

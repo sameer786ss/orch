@@ -3,6 +3,7 @@ package com.orch.app.data
 import android.content.Context
 import android.net.Uri
 import android.util.Base64
+import androidx.core.net.toUri
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
@@ -17,6 +18,7 @@ import com.google.crypto.tink.integration.android.AndroidKeysetManager
 import com.orch.app.BuildConfig
 import com.orch.app.protocol.AuthExchangeRequestDto
 import com.orch.app.protocol.AuthRefreshRequestDto
+import com.orch.app.protocol.AuthUserDto
 import com.orch.app.protocol.OrchApiException
 import com.orch.app.protocol.OrchClient
 import com.orch.app.protocol.OrchNetwork
@@ -24,6 +26,10 @@ import com.orch.app.protocol.apiError
 import com.orch.app.protocol.runCatchingSuspend
 import com.orch.app.protocol.toApiError
 import com.orch.app.ui.components.openOAuthBrowser
+import io.ktor.client.call.body
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.http.HttpHeaders
 import io.sentry.Sentry
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -39,6 +45,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import java.security.GeneralSecurityException
 import java.security.MessageDigest
 import java.security.SecureRandom
 
@@ -69,15 +76,7 @@ class AuthManager private constructor(context: Context) {
     private val tokenMutex = Mutex()
     private val profileMutex = Mutex()
     private val initReady = CompletableDeferred<Unit>()
-    private val authClient = OrchClient(http = OrchNetwork.publicKtor)
-    private val authedAuthClient: OrchClient by lazy {
-        OrchClient(
-            http = OrchNetwork.authenticatedKtor(
-                baseUrl = BuildConfig.CLOUD_API_URL,
-                tokenLoader = { forceRefresh -> getValidToken(forceRefresh) },
-            ),
-        )
-    }
+    private val publicClient = OrchClient(http = OrchNetwork.publicKtor)
 
     private val aead: Aead by lazy {
         AeadConfig.register()
@@ -119,7 +118,22 @@ class AuthManager private constructor(context: Context) {
             try {
                 val prefs = readPrefs()
                 val uid = prefs[KEY_UID]
-                val refresh = prefs[KEY_REFRESH_TOKEN]?.let(::decryptToken)
+                val encRefresh = prefs[KEY_REFRESH_TOKEN]
+                val refresh = if (!encRefresh.isNullOrBlank()) {
+                    try {
+                        decryptToken(encRefresh)
+                    } catch (err: GeneralSecurityException) {
+                        Sentry.captureException(err)
+                        clearCorruptedCredentials()
+                        null
+                    } catch (err: IllegalArgumentException) {
+                        Sentry.captureException(err)
+                        clearCorruptedCredentials()
+                        null
+                    }
+                } else {
+                    null
+                }
                 if (!uid.isNullOrBlank() && !refresh.isNullOrBlank()) {
                     _user.value = AuthUser(
                         id = uid,
@@ -145,7 +159,7 @@ class AuthManager private constructor(context: Context) {
 
     fun startSignIn(context: Context) {
         _error.value = null
-        runCatching {
+        try {
             val pkce = generatePkce()
             val url = buildSigninUrl(
                 webBase = BuildConfig.ORCH_WEB_BASE_URL,
@@ -161,7 +175,7 @@ class AuthManager private constructor(context: Context) {
             pendingPkce = attempt
             scope.launch { persistPendingPkce(attempt) }
             openOAuthBrowser(context, url)
-        }.onFailure { err ->
+        } catch (err: Throwable) {
             Sentry.captureException(err)
             _error.value = err.localizedMessage ?: "Unable to start sign-in."
         }
@@ -198,7 +212,7 @@ class AuthManager private constructor(context: Context) {
             }
             runCatchingSuspend {
                 withContext(Dispatchers.IO) {
-                    val decoded = authClient.exchangeAuth(
+                    val decoded = publicClient.exchangeAuth(
                         AuthExchangeRequestDto(code = code, codeVerifier = attempt.codeVerifier)
                     )
                     decoded to AuthUser(
@@ -216,7 +230,6 @@ class AuthManager private constructor(context: Context) {
                     cachedIdToken = res.idToken
                     cachedTokenExpiresAtMs = computeExpiresAtMs(res.expiresIn)
                     profileSynced = true
-                    authedAuthClient.clearAuthCache()
                     onSessionResetListener?.invoke()
                     _user.value = authUser
                     _signingIn.value = false
@@ -241,13 +254,23 @@ class AuthManager private constructor(context: Context) {
             return current
         }
         val prefs = readPrefs()
-        val refreshToken = prefs[KEY_REFRESH_TOKEN]
-            ?.let(::decryptToken)
-            ?.takeIf { it.isNotBlank() }
+        val encRefresh = prefs[KEY_REFRESH_TOKEN]
             ?: throw apiError(401, "Authentication required.", "unauthenticated")
+        val refreshToken = try {
+            decryptToken(encRefresh).takeIf { it.isNotBlank() }
+        } catch (err: GeneralSecurityException) {
+            Sentry.captureException(err)
+            clearSession()
+            throw apiError(401, "Saved credentials expired. Please sign in again.", "unauthenticated")
+        } catch (err: IllegalArgumentException) {
+            Sentry.captureException(err)
+            clearSession()
+            throw apiError(401, "Saved credentials corrupted. Please sign in again.", "unauthenticated")
+        } ?: throw apiError(401, "Authentication required.", "unauthenticated")
+
         val refreshed = try {
             withContext(Dispatchers.IO) {
-                authClient.refreshAuth(AuthRefreshRequestDto(refreshToken = refreshToken))
+                publicClient.refreshAuth(AuthRefreshRequestDto(refreshToken = refreshToken))
             }
         } catch (err: OrchApiException) {
             if (err.statusCode == 401) {
@@ -258,9 +281,8 @@ class AuthManager private constructor(context: Context) {
         cachedIdToken = refreshed.idToken
         cachedTokenExpiresAtMs = computeExpiresAtMs(refreshed.expiresIn)
         if (refreshed.refreshToken.isNotBlank() && refreshed.refreshToken != refreshToken) {
-            encryptToken(refreshed.refreshToken)?.let { stored ->
-                store.edit { it[KEY_REFRESH_TOKEN] = stored }
-            }
+            val stored = encryptToken(refreshed.refreshToken)
+            store.edit { it[KEY_REFRESH_TOKEN] = stored }
         }
         refreshed.idToken
     }
@@ -277,7 +299,16 @@ class AuthManager private constructor(context: Context) {
         if (profileSynced) return
         val current = _user.value ?: return
         val fetchedDto = runCatchingSuspend {
-            withContext(Dispatchers.IO) { authedAuthClient.authMe() }
+            val token = getValidToken(false)
+            withContext(Dispatchers.IO) {
+                val resp = OrchNetwork.publicKtor.get("${BuildConfig.CLOUD_API_URL.trimEnd('/')}/v1/auth/me") {
+                    header(HttpHeaders.Authorization, "Bearer $token")
+                }
+                if (resp.status.value !in 200..299) {
+                    throw apiError(resp.status.value, "Failed to sync profile")
+                }
+                resp.body<AuthUserDto>()
+            }
         }.getOrNull() ?: return
         val fetched = AuthUser(
             id = fetchedDto.id,
@@ -302,13 +333,15 @@ class AuthManager private constructor(context: Context) {
             if (it is IOException) emit(emptyPreferences()) else throw it
         }.first()
 
+    private suspend fun clearCorruptedCredentials() {
+        store.edit { it.clear() }
+    }
+
     private suspend fun persistPendingPkce(attempt: PendingPkce) {
-        val encVerifier = encryptToken(attempt.codeVerifier) ?: return
-        runCatchingSuspend {
-            store.edit { prefs ->
-                prefs[KEY_PKCE_VERIFIER] = encVerifier
-                prefs[KEY_PKCE_STATE] = attempt.state
-            }
+        val encVerifier = encryptToken(attempt.codeVerifier)
+        store.edit { prefs ->
+            prefs[KEY_PKCE_VERIFIER] = encVerifier
+            prefs[KEY_PKCE_STATE] = attempt.state
         }
     }
 
@@ -316,22 +349,27 @@ class AuthManager private constructor(context: Context) {
         val prefs = readPrefs()
         val encVerifier = prefs[KEY_PKCE_VERIFIER] ?: return null
         val state = prefs[KEY_PKCE_STATE] ?: return null
-        val verifier = decryptToken(encVerifier)?.takeIf { it.isNotBlank() } ?: return null
+        val verifier = try {
+            decryptToken(encVerifier).takeIf { it.isNotBlank() }
+        } catch (err: GeneralSecurityException) {
+            Sentry.captureException(err)
+            null
+        } catch (err: IllegalArgumentException) {
+            Sentry.captureException(err)
+            null
+        } ?: return null
         return PendingPkce(codeVerifier = verifier, state = state)
     }
 
     private suspend fun clearPendingPkce() {
-        runCatchingSuspend {
-            store.edit { prefs ->
-                prefs.remove(KEY_PKCE_VERIFIER)
-                prefs.remove(KEY_PKCE_STATE)
-            }
+        store.edit { prefs ->
+            prefs.remove(KEY_PKCE_VERIFIER)
+            prefs.remove(KEY_PKCE_STATE)
         }
     }
 
     private suspend fun persistSession(refreshToken: String, user: AuthUser) {
         val storedToken = encryptToken(refreshToken)
-            ?: throw IllegalStateException("Failed to encrypt refresh token.")
         store.edit { prefs ->
             prefs[KEY_REFRESH_TOKEN] = storedToken
             prefs[KEY_UID] = user.id
@@ -357,7 +395,6 @@ class AuthManager private constructor(context: Context) {
         cachedTokenExpiresAtMs = 0L
         pendingPkce = null
         profileSynced = false
-        authedAuthClient.clearAuthCache()
         onSessionResetListener?.invoke()
         store.edit { it.clear() }
         _user.value = null
@@ -370,15 +407,15 @@ class AuthManager private constructor(context: Context) {
     private fun computeExpiresAtMs(expiresInSecs: Long): Long =
         System.currentTimeMillis() + expiresInSecs.coerceAtLeast(60L) * 1000L
 
-    private fun encryptToken(plain: String): String? = runCatching {
+    private fun encryptToken(plain: String): String {
         val encrypted = aead.encrypt(plain.toByteArray(Charsets.UTF_8), TINK_AAD)
-        Base64.encodeToString(encrypted, Base64.NO_WRAP)
-    }.getOrNull()
+        return Base64.encodeToString(encrypted, Base64.NO_WRAP)
+    }
 
-    private fun decryptToken(encoded: String): String? = runCatching {
+    private fun decryptToken(encoded: String): String {
         val cipher = Base64.decode(encoded, Base64.NO_WRAP)
-        String(aead.decrypt(cipher, TINK_AAD), Charsets.UTF_8)
-    }.getOrNull()
+        return String(aead.decrypt(cipher, TINK_AAD), Charsets.UTF_8)
+    }
 
     companion object {
         private const val CALLBACK_URI = "orch://auth-callback"
@@ -420,7 +457,7 @@ class AuthManager private constructor(context: Context) {
             redirectUri: String,
             codeChallenge: String,
             state: String
-        ): String = Uri.parse(webBase.trimEnd('/')).buildUpon()
+        ): String = webBase.trimEnd('/').toUri().buildUpon()
             .appendPath("signin")
             .appendQueryParameter("platform", platform)
             .appendQueryParameter("redirect_uri", redirectUri)

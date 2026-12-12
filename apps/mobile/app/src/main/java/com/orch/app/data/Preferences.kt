@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.orch.app.protocol.ThinkingLevel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
@@ -21,9 +22,12 @@ class OrchPreferences(context: Context) {
         .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
         .map { it[MODEL].orEmpty() }
 
-    val thinkingEffort: Flow<String?> = store.data
+    val thinkingEffort: Flow<ThinkingLevel?> = store.data
         .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
-        .map { it[THINKING_EFFORT] }
+        .map { prefs ->
+            val raw = prefs[THINKING_EFFORT]
+            ThinkingLevel.entries.firstOrNull { it.wireName == raw }
+        }
 
     val activeProjectId: Flow<String?> = store.data
         .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
@@ -33,8 +37,8 @@ class OrchPreferences(context: Context) {
         store.edit { it[MODEL] = id }
     }
 
-    suspend fun setThinkingEffort(effort: String) {
-        store.edit { it[THINKING_EFFORT] = effort }
+    suspend fun setThinkingEffort(effort: ThinkingLevel) {
+        store.edit { it[THINKING_EFFORT] = effort.wireName }
     }
 
     suspend fun setActiveProjectId(projectId: String?) {

@@ -7,7 +7,7 @@ export default function robots(): MetadataRoute.Robots {
       {
         userAgent: '*',
         allow: '/',
-        disallow: ['/auth-callback', '/oauth/composio'],
+        disallow: ['/signin', '/oauth/composio'],
       },
     ],
     sitemap: `${SITE_URL}/sitemap.xml`,

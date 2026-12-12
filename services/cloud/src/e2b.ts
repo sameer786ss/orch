@@ -24,10 +24,10 @@ import {
   MAX_TEXT_FILE_BYTES,
   SKIP_DIRS,
   classifyViewerKind,
+  type AttachmentRefDto,
   type DirEntryDto,
   type FileContentResponseDto,
   type FileSearchMatchDto,
-  type UploadRefDto,
 } from "@orch/protocol";
 import { Sandbox } from "e2b";
 import { randomUUID } from "node:crypto";
@@ -161,28 +161,6 @@ function detectImageMagic(bytes: Uint8Array): string | null {
     return "image/webp";
   }
   return null;
-}
-
-async function* streamToAsyncIterable(
-  stream: ReadableStream<Uint8Array>,
-  signal?: AbortSignal,
-): AsyncIterable<Uint8Array> {
-  const reader = stream.getReader();
-  const onAbort = () => {
-    void reader.cancel().catch(() => undefined);
-  };
-  signal?.addEventListener("abort", onAbort, { once: true });
-  try {
-    while (true) {
-      if (signal?.aborted) break;
-      const { value, done } = await reader.read();
-      if (done) break;
-      if (value) yield value;
-    }
-  } finally {
-    signal?.removeEventListener("abort", onAbort);
-    reader.releaseLock();
-  }
 }
 
 export class CloudE2bManager {
@@ -342,7 +320,10 @@ export class CloudE2bManager {
         createReadStream: async function* (absPath, opts) {
           const target = confineReadablePath(absPath);
           const stream = await sandbox.files.read(target, { format: "stream" });
-          yield* streamToAsyncIterable(stream, opts.signal);
+          for await (const chunk of stream) {
+            if (opts.signal?.aborted) break;
+            yield chunk;
+          }
         },
         access: async (absPath) => {
           this.touchSandbox(sandbox);
@@ -405,7 +386,8 @@ export class CloudE2bManager {
         exec: async (command, cwd, opts) => {
           this.touchSandbox(sandbox);
           const safeCwd = confineRemotePath(cwd);
-          const res = await sandbox.commands.run(command, {
+          const handle = await sandbox.commands.run(command, {
+            background: true,
             cwd: safeCwd,
             timeoutMs: (opts.timeout ?? 120) * 1000,
             envs: opts.env
@@ -424,7 +406,22 @@ export class CloudE2bManager {
               opts.onData(Buffer.from(chunk));
             },
           });
-          return { exitCode: res.exitCode ?? 0 };
+
+          const onAbort = () => {
+            void handle.kill().catch(() => undefined);
+          };
+          if (opts.signal?.aborted) {
+            onAbort();
+          } else {
+            opts.signal?.addEventListener("abort", onAbort, { once: true });
+          }
+
+          try {
+            const res = await handle.wait();
+            return { exitCode: res.exitCode ?? 0 };
+          } finally {
+            opts.signal?.removeEventListener("abort", onAbort);
+          }
         },
       },
     });
@@ -475,6 +472,7 @@ export class CloudE2bManager {
           context?: number;
           limit?: number;
         },
+        signal?: AbortSignal,
       ) => {
         this.touchSandbox(sandbox);
         const safePath = confineRemotePath(params.path || ".");
@@ -486,6 +484,8 @@ export class CloudE2bManager {
         const flags = [
           "--line-number",
           "--no-heading",
+          "--color",
+          "never",
           params.ignoreCase ? "-i" : "",
           params.literal ? "-F" : "",
           ctxCount > 0 ? `-C ${ctxCount}` : "",
@@ -493,20 +493,29 @@ export class CloudE2bManager {
         ]
           .filter(Boolean)
           .join(" ");
-        const grepFlags = [
-          params.ignoreCase ? "-i" : "",
-          params.literal ? "-F" : "",
-          ctxCount > 0 ? `-C ${ctxCount}` : "",
-        ]
-          .filter(Boolean)
-          .join(" ");
-        const cmd = `cd ${shellQuote(WORKSPACE_ROOT)} && (command -v rg >/dev/null && rg ${flags} -- ${shellQuote(params.pattern)} ${shellQuote(safePath)} || grep -rn ${grepFlags} -- ${shellQuote(params.pattern)} ${shellQuote(safePath)}) | head -n ${limit}`;
-        const res = await sandbox.commands.run(cmd, { timeoutMs: 30_000 });
-        const text = res.stdout.trim() || "No matches found.";
-        return {
-          content: [{ type: "text" as const, text }],
-          details: undefined,
+        const cmd = `cd ${shellQuote(WORKSPACE_ROOT)} && rg ${flags} -- ${shellQuote(params.pattern)} ${shellQuote(safePath)} | head -n ${limit}`;
+        const handle = await sandbox.commands.run(cmd, {
+          background: true,
+          timeoutMs: 30_000,
+        });
+        const onAbort = () => {
+          void handle.kill().catch(() => undefined);
         };
+        if (signal?.aborted) {
+          onAbort();
+        } else {
+          signal?.addEventListener("abort", onAbort, { once: true });
+        }
+        try {
+          const res = await handle.wait();
+          const text = res.stdout.trim() || "No matches found.";
+          return {
+            content: [{ type: "text" as const, text }],
+            details: undefined,
+          };
+        } finally {
+          signal?.removeEventListener("abort", onAbort);
+        }
       },
     };
 
@@ -523,7 +532,7 @@ export class CloudE2bManager {
       width?: number | null;
       height?: number | null;
     },
-  ): Promise<UploadRefDto> {
+  ): Promise<AttachmentRefDto> {
     this.touchSandbox(sandbox);
     if (opts.bytes.byteLength > MAX_ATTACHMENT_SOURCE_BYTES) {
       throw OrchError.payloadTooLarge(
@@ -740,7 +749,7 @@ export class CloudE2bManager {
     const excludes = Array.from(SKIP_DIRS)
       .map((d) => `--glob ${shellQuote(`!${d}/**`)}`)
       .join(" ");
-    const cmd = `cd ${shellQuote(WORKSPACE_ROOT)} && (command -v rg >/dev/null && rg --line-number --no-heading --ignore-case --fixed-strings --max-count 5 ${excludes} -- ${shellQuote(q)} . || grep -rniF --exclude-dir=.git --exclude-dir=node_modules -- ${shellQuote(q)} .) | head -n ${MAX_SEARCH_RESULTS + 1}`;
+    const cmd = `cd ${shellQuote(WORKSPACE_ROOT)} && rg --line-number --no-heading --color never --ignore-case --fixed-strings --max-count 5 ${excludes} -- ${shellQuote(q)} . | head -n ${MAX_SEARCH_RESULTS + 1}`;
     const res = await sandbox.commands.run(cmd, { timeoutMs: 25_000 });
     return parseRipgrepLines(res.stdout, MAX_SEARCH_RESULTS);
   }

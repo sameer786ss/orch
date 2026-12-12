@@ -1,7 +1,8 @@
-import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
-import { migrate as runSqliteMigrate } from "drizzle-orm/better-sqlite3/migrator";
+import type { DatabaseSync } from "node:sqlite";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { migrate as runPgMigrate } from "drizzle-orm/postgres-js/migrator";
+import { migrate as runSqliteProxyMigrate } from "drizzle-orm/sqlite-proxy/migrator";
+import type { NodeSqliteDrizzleDb } from "./node-sqlite.ts";
 
 export async function migratePg(
   db: PostgresJsDatabase<Record<string, never>>,
@@ -10,9 +11,26 @@ export async function migratePg(
   await runPgMigrate(db, { migrationsFolder });
 }
 
-export function migrateSqlite(
-  db: BetterSQLite3Database<Record<string, never>>,
+export async function migrateSqlite(
+  db: NodeSqliteDrizzleDb,
+  client: DatabaseSync,
   migrationsFolder: string,
-): void {
-  runSqliteMigrate(db, { migrationsFolder });
+): Promise<void> {
+  await runSqliteProxyMigrate(
+    db,
+    async (queries) => {
+      if (queries.length === 0) return;
+      client.exec("BEGIN");
+      try {
+        for (const query of queries) {
+          client.exec(query);
+        }
+        client.exec("COMMIT");
+      } catch (err) {
+        client.exec("ROLLBACK");
+        throw err;
+      }
+    },
+    { migrationsFolder },
+  );
 }

@@ -5,22 +5,26 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import com.orch.app.protocol.runCatchingSuspend
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.util.concurrent.Executors
-import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicBoolean
 
 class VoicePromptRecorder {
-    private val lock = Any()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mutex = Mutex()
     private val recording = AtomicBoolean(false)
-    private val releaseExecutor = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "orch-pcm-release").apply { isDaemon = true }
-    }
     private var audioRecord: AudioRecord? = null
-    private var worker: Thread? = null
-    private var pendingRelease: Future<*>? = null
-    private var shutdownFlag = false
+    private var captureJob: Job? = null
+    private var closed = false
 
     @SuppressLint("MissingPermission")
     suspend fun start(
@@ -29,122 +33,102 @@ class VoicePromptRecorder {
         onError: (String) -> Unit
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatchingSuspend {
-            stop()
-            val prior = synchronized(lock) { pendingRelease }
-            if (prior != null) {
-                runCatching { prior.get() }
-            }
-            if (synchronized(lock) { shutdownFlag }) {
-                error("Microphone recorder has been closed.")
-            }
+            stopAndRelease()
 
-            val minBuf = AudioRecord.getMinBufferSize(
-                SAMPLE_RATE,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT
-            )
-            require(minBuf > 0) { "Microphone audio format unsupported." }
-            val bufBytes = maxOf(minBuf * 2, CHUNK_BYTES * 4)
-            val format = AudioFormat.Builder()
-                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                .setSampleRate(SAMPLE_RATE)
-                .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
-                .build()
-            val record = AudioRecord.Builder()
-                .setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
-                .setAudioFormat(format)
-                .setBufferSizeInBytes(bufBytes)
-                .build()
-            if (record.state != AudioRecord.STATE_INITIALIZED) {
-                record.release()
-                error("Unable to initialize microphone.")
-            }
+            mutex.withLock {
+                if (closed) error("Microphone recorder has been closed.")
 
-            try {
-                record.startRecording()
-            } catch (failure: Throwable) {
-                runCatching { record.release() }
-                throw failure
-            }
+                val minBuf = AudioRecord.getMinBufferSize(
+                    SAMPLE_RATE,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT
+                )
+                require(minBuf > 0) { "Microphone audio format unsupported." }
+                val bufBytes = maxOf(minBuf * 2, CHUNK_BYTES * 4)
+                val format = AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(SAMPLE_RATE)
+                    .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+                    .build()
+                val record = AudioRecord.Builder()
+                    .setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
+                    .setAudioFormat(format)
+                    .setBufferSizeInBytes(bufBytes)
+                    .build()
+                if (record.state != AudioRecord.STATE_INITIALIZED) {
+                    record.release()
+                    error("Unable to initialize microphone.")
+                }
 
-            val t = Thread({
-                val buf = ByteArray(CHUNK_BYTES)
-                var totalBytes = 0L
-                while (recording.get()) {
-                    val n = record.read(buf, 0, buf.size)
-                    if (n > 0) {
-                        totalBytes += n
-                        onChunk(if (n == buf.size) buf.copyOf() else buf.copyOfRange(0, n))
-                        if (totalBytes >= MAX_BYTES) {
-                            recording.set(false)
-                            onLimit()
-                            break
+                try {
+                    record.startRecording()
+                } catch (failure: Throwable) {
+                    runCatching { record.release() }
+                    throw failure
+                }
+
+                audioRecord = record
+                recording.set(true)
+                captureJob = scope.launch {
+                    val buf = ByteArray(CHUNK_BYTES)
+                    var totalBytes = 0L
+                    try {
+                        while (isActive && recording.get()) {
+                            val n = record.read(buf, 0, buf.size)
+                            if (n > 0) {
+                                totalBytes += n
+                                onChunk(if (n == buf.size) buf.copyOf() else buf.copyOfRange(0, n))
+                                if (totalBytes >= MAX_BYTES) {
+                                    recording.set(false)
+                                    onLimit()
+                                    break
+                                }
+                            } else if (n < 0) {
+                                if (recording.compareAndSet(true, false)) {
+                                    onError("Microphone recording was interrupted.")
+                                }
+                                break
+                            }
                         }
-                    } else if (n < 0) {
-                        if (recording.compareAndSet(true, false)) {
-                            onError("Microphone recording was interrupted.")
-                        }
-                        break
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } finally {
+                        runCatching { record.stop() }
+                        runCatching { record.release() }
                     }
                 }
-            }, "orch-pcm-capture")
-
-            val started = synchronized(lock) {
-                if (shutdownFlag) {
-                    false
-                } else {
-                    audioRecord = record
-                    worker = t
-                    recording.set(true)
-                    true
-                }
             }
-            if (!started) {
-                runCatching { record.stop() }
-                runCatching { record.release() }
-                error("Microphone recorder has been closed.")
-            }
-            t.start()
         }
     }
 
     fun stop() {
-        val rec: AudioRecord?
-        val t: Thread?
-        synchronized(lock) {
-            recording.set(false)
-            rec = audioRecord
-            t = worker
-            audioRecord = null
-            worker = null
-            if (rec == null && t == null) return
-            if (!releaseExecutor.isShutdown) {
-                pendingRelease = releaseExecutor.submit {
-                    releaseResources(rec, t)
-                }
-            } else {
-                releaseResources(rec, t)
-            }
+        recording.set(false)
+        scope.launch {
+            stopAndRelease()
         }
+    }
+
+    private suspend fun stopAndRelease() {
+        val jobToJoin: Job?
+        val recToStop: AudioRecord?
+        mutex.withLock {
+            recording.set(false)
+            jobToJoin = captureJob
+            recToStop = audioRecord
+            captureJob = null
+            audioRecord = null
+        }
+        recToStop?.let { runCatching { it.stop() } }
+        jobToJoin?.cancel()
+        jobToJoin?.join()
     }
 
     fun shutdown() {
-        synchronized(lock) {
-            shutdownFlag = true
-        }
-        stop()
-        releaseExecutor.shutdown()
-    }
-
-    private fun releaseResources(rec: AudioRecord?, t: Thread?) {
-        if (rec != null) {
-            runCatching { rec.stop() }
-        }
-        if (t != null && t !== Thread.currentThread()) {
-            runCatching { t.join(2000) }
-        }
-        if (rec != null) {
-            runCatching { rec.release() }
+        recording.set(false)
+        scope.launch {
+            mutex.withLock { closed = true }
+            stopAndRelease()
+            scope.cancel()
         }
     }
 

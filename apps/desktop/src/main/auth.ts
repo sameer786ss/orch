@@ -1,6 +1,8 @@
+import { createOrchClient, toOrchHttpError } from "@orch/api-client";
 import {
   DEFAULT_CLOUD_API_URL,
   DEFAULT_WEB_APP_URL,
+  type AuthTokensResponseDto,
   type DesktopAuthTokens,
 } from "@orch/protocol";
 import { app, safeStorage, shell } from "electron";
@@ -14,15 +16,18 @@ interface PendingPkce {
   createdAt: number;
 }
 
-interface AuthTokenPayload {
-  idToken: string;
-  refreshToken: string;
-  expiresIn: number;
-  user: DesktopAuthTokens["user"];
+function toDesktopTokens(data: AuthTokensResponseDto): DesktopAuthTokens {
+  return {
+    idToken: data.idToken,
+    refreshToken: data.refreshToken,
+    expiresAt: Date.now() + (data.expiresIn || 3600) * 1000,
+    user: data.user,
+  };
 }
 
 export class DesktopAuthVault {
   private readonly vaultPath: string;
+  private readonly cloudClient: ReturnType<typeof createOrchClient>;
   private cached: DesktopAuthTokens | null = null;
   private pendingPkce: PendingPkce | null = null;
   private inflightRefresh: Promise<DesktopAuthTokens | null> | null = null;
@@ -32,6 +37,10 @@ export class DesktopAuthVault {
     readonly webAppUrl = process.env.VITE_WEB_APP_URL?.trim() || DEFAULT_WEB_APP_URL,
   ) {
     this.vaultPath = path.join(app.getPath("userData"), "orch-auth.bin");
+    this.cloudClient = createOrchClient({
+      baseUrl: this.cloudApiUrl.replace(/\/+$/, ""),
+      getToken: async () => null,
+    });
     this.cached = this.loadFromDisk();
   }
 
@@ -63,29 +72,6 @@ export class DesktopAuthVault {
     await shell.openExternal(url.toString());
   }
 
-  private async postAuthEndpoint(
-    endpointPath: string,
-    payload: unknown,
-  ): Promise<{ ok: true; tokens: DesktopAuthTokens } | { ok: false; status: number; detail: string }> {
-    const resp = await fetch(`${this.cloudApiUrl.replace(/\/+$/, "")}${endpointPath}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    if (!resp.ok) {
-      const detail = await resp.text().catch(() => "");
-      return { ok: false, status: resp.status, detail };
-    }
-    const data = (await resp.json()) as AuthTokenPayload;
-    const tokens: DesktopAuthTokens = {
-      idToken: data.idToken,
-      refreshToken: data.refreshToken,
-      expiresAt: Date.now() + (data.expiresIn || 3600) * 1000,
-      user: data.user,
-    };
-    return { ok: true, tokens };
-  }
-
   async completeCallback(rawUrl: string): Promise<DesktopAuthTokens> {
     const parsed = new URL(rawUrl);
     const errMsg = parsed.searchParams.get("error");
@@ -103,15 +89,15 @@ export class DesktopAuthVault {
     const verifier = this.pendingPkce.verifier;
     this.pendingPkce = null;
 
-    const result = await this.postAuthEndpoint("/v1/auth/exchange", {
-      code,
-      codeVerifier: verifier,
+    const { data, error, response } = await this.cloudClient.POST("/v1/auth/exchange", {
+      body: { code, codeVerifier: verifier },
     });
-    if (!result.ok) {
-      throw new Error(result.detail || `Auth exchange failed (${result.status})`);
+    if (error || !data) {
+      throw toOrchHttpError(response.status, error);
     }
-    this.save(result.tokens);
-    return result.tokens;
+    const tokens = toDesktopTokens(data);
+    this.save(tokens);
+    return tokens;
   }
 
   async refresh(): Promise<DesktopAuthTokens | null> {
@@ -129,26 +115,28 @@ export class DesktopAuthVault {
 
   private async performRefresh(): Promise<DesktopAuthTokens | null> {
     if (!this.cached?.refreshToken) return null;
-    const result = await this.postAuthEndpoint("/v1/auth/refresh", {
-      refreshToken: this.cached.refreshToken,
+    const { data, error, response } = await this.cloudClient.POST("/v1/auth/refresh", {
+      body: { refreshToken: this.cached.refreshToken },
     });
-    if (!result.ok) {
-      if (result.status === 401 || result.status === 403) {
+    if (error || !data) {
+      if (response.status === 401 || response.status === 403) {
         this.clear();
       }
       return null;
     }
-    this.save(result.tokens);
-    return result.tokens;
+    const tokens = toDesktopTokens(data);
+    this.save(tokens);
+    return tokens;
   }
 
   save(tokens: DesktopAuthTokens): void {
+    if (!safeStorage.isEncryptionAvailable()) {
+      throw new Error("OS credential encryption (safeStorage) is required to persist auth tokens");
+    }
     this.cached = tokens;
     const raw = JSON.stringify(tokens);
     mkdirSync(path.dirname(this.vaultPath), { recursive: true });
-    const bytes = safeStorage.isEncryptionAvailable()
-      ? safeStorage.encryptString(raw)
-      : Buffer.from(raw, "utf8");
+    const bytes = safeStorage.encryptString(raw);
     writeFileSync(this.vaultPath, bytes, { mode: 0o600 });
   }
 
@@ -166,11 +154,12 @@ export class DesktopAuthVault {
 
   private loadFromDisk(): DesktopAuthTokens | null {
     if (!existsSync(this.vaultPath)) return null;
+    if (!safeStorage.isEncryptionAvailable()) {
+      return null;
+    }
     try {
       const buf = readFileSync(this.vaultPath);
-      const raw = safeStorage.isEncryptionAvailable()
-        ? safeStorage.decryptString(buf)
-        : buf.toString("utf8");
+      const raw = safeStorage.decryptString(buf);
       const parsed = JSON.parse(raw) as DesktopAuthTokens;
       return parsed?.idToken && parsed?.refreshToken ? parsed : null;
     } catch {

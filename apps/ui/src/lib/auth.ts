@@ -177,7 +177,10 @@ async function finalizeAuthenticatedUser(
   user: AuthUserDto,
   set: (fn: (state: AuthState) => void) => void,
 ): Promise<void> {
-  const { data } = await cloudApi.GET("/v1/bootstrap").catch(() => ({ data: undefined }));
+  const { data, error } = await cloudApi.GET("/v1/bootstrap");
+  if (error || !data) {
+    throw new Error(errorMessage(error ?? "Failed to bootstrap account"));
+  }
   const display = toUserDisplay(user);
   setSentryUser(display.id);
   set((s) => {
@@ -185,9 +188,9 @@ async function finalizeAuthenticatedUser(
     s.user = display;
     s.signingIn = false;
     s.error = null;
-    s.initialBootstrap = data ?? null;
+    s.initialBootstrap = data;
   });
-  await useWorkspaceStore.getState().initialize(data?.projects ?? null);
+  await useWorkspaceStore.getState().initialize(data.projects);
 }
 
 export const useAuthStore = create(

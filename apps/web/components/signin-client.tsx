@@ -26,6 +26,7 @@ import {
   abandonUnverifiedUserKeepalive,
   buildSignedInSession,
   confirmPhoneLinkCode,
+  consumeGoogleRedirectResult,
   createAuthHandoff,
   createPhoneRecaptcha,
   deleteUnverifiedUser,
@@ -33,6 +34,7 @@ import {
   isCredentialAlreadyInUse,
   normalizePhoneE164,
   sendPhoneLinkCode,
+  signInWithGoogleRedirect,
   signInWithGoogleUser,
   signOutFirebase,
   validateRedirectUri,
@@ -144,11 +146,50 @@ export function SignInClient() {
     setErrorMessage(nextError)
   }
 
+  useEffect(() => {
+    if (!hasValidRequest || !redirectUri || platform !== 'Orch Mobile') return
+    let active = true
+    setBusy(true)
+    void consumeGoogleRedirectResult()
+      .then(async (result) => {
+        if (!active || !result) return
+        if (result.hasLinkedPhone) {
+          await completeHandoff(result.user)
+          return
+        }
+        const unverifiedToken = await result.user.getIdToken()
+        if (!active) return
+        pendingAbandonTokenRef.current = unverifiedToken
+        setPendingUser(result.user)
+        setNationalNumber('')
+        setOtpInput('')
+        setConfirmation(null)
+        setStep('phone')
+      })
+      .catch(async (err) => {
+        if (!active) return
+        await signOutFirebase()
+        setErrorMessage(formatAuthError(err))
+        setStep('google')
+      })
+      .finally(() => {
+        if (active) setBusy(false)
+      })
+    return () => {
+      active = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasValidRequest, redirectUri, platform])
+
   const handleGoogleSignIn = async () => {
     if (!hasValidRequest || !redirectUri || busy) return
     setBusy(true)
     setErrorMessage(null)
     try {
+      if (platform === 'Orch Mobile') {
+        await signInWithGoogleRedirect()
+        return
+      }
       const { user, hasLinkedPhone } = await signInWithGoogleUser()
       if (hasLinkedPhone) {
         await completeHandoff(user)

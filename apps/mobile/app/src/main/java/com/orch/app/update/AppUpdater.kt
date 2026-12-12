@@ -61,7 +61,7 @@ class AppUpdater(private val context: Context) {
 
     fun fromRelease(dto: AndroidReleaseDto): UpdateInfo? {
         if (dto.versionCode <= 0L) return null
-        if (!dto.downloadUrl.startsWith("https://") || !SHA256_RE.matches(dto.sha256)) return null
+        if (!isAllowedDownloadUrl(dto.downloadUrl) || !SHA256_RE.matches(dto.sha256)) return null
 
         val label = dto.versionName.takeIf { it.isNotBlank() }?.let { "v$it" }
             ?: dto.tag.takeIf { it.isNotBlank() }
@@ -73,6 +73,14 @@ class AppUpdater(private val context: Context) {
             sha256 = dto.sha256.lowercase(),
             sizeBytes = dto.sizeBytes
         )
+    }
+
+    private fun isAllowedDownloadUrl(rawUrl: String): Boolean {
+        val uri = rawUrl.toUri()
+        if (!uri.scheme.equals("https", ignoreCase = true)) return false
+        val host = uri.host?.lowercase() ?: return false
+        val cloudHost = com.orch.app.BuildConfig.CLOUD_API_URL.toUri().host?.lowercase()
+        return host in ALLOWED_DOWNLOAD_HOSTS || (cloudHost != null && host == cloudHost)
     }
 
     suspend fun download(info: UpdateInfo, onProgress: (Float) -> Unit): File = withContext(Dispatchers.IO) {
@@ -216,6 +224,12 @@ class AppUpdater(private val context: Context) {
 
     private companion object {
         const val BUFFER_BYTES = 64 * 1024
+
+        val ALLOWED_DOWNLOAD_HOSTS = setOf(
+            "github.com",
+            "objects.githubusercontent.com",
+            "release-assets.githubusercontent.com"
+        )
 
         val SHA256_RE = Regex("^[0-9a-fA-F]{64}$")
 

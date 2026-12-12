@@ -4,28 +4,41 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-Type=simple
+Type=notify
+NotifyAccess=all
+WatchdogSec=60
 User=orch
 Group=orch
 WorkingDirectory=/opt/orch
 EnvironmentFile=/etc/orch.env
 Environment=NODE_ENV=production
+Environment=NODE_COMPILE_CACHE=/var/cache/orch/compile-cache
+Environment=UV_THREADPOOL_SIZE=8
+Environment="NODE_OPTIONS=--max-old-space-size=1152 --max-semi-space-size=32 --dns-result-order=ipv4first --network-family-autoselection-attempt-timeout=250 --use-system-ca --no-deprecation --disable-proto=throw"
 ExecStart=/usr/bin/node /opt/orch/dist/main.js
 Restart=always
 RestartSec=2
 # Allows graceful-shutdown hook (25s grace) to flush active runs and pause E2B sandboxes.
 TimeoutStopSec=35
 LimitNOFILE=65536
+CacheDirectory=orch
+MemoryHigh=1280M
 MemoryMax=1536M
+MemorySwapMax=0
 NoNewPrivileges=true
 ProtectSystem=strict
-ReadWritePaths=/opt/orch
+ReadOnlyPaths=/opt/orch
 ProtectHome=true
 PrivateTmp=true
 PrivateDevices=true
 ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
 ProtectControlGroups=true
 RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+SystemCallArchitectures=native
 
 [Install]
 WantedBy=multi-user.target

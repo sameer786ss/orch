@@ -1,12 +1,21 @@
 import {
+  AUDIO_EXTENSIONS,
+  AUTO_COMPACT_RATIO,
+  BINARY_EXTENSIONS,
   CLOUD_SCRATCH_WORKSPACE,
   DEFAULT_CLOUD_API_URL,
+  DEFAULT_THINKING_LEVEL,
   DEFAULT_WEB_APP_URL,
+  IMAGE_VIEWER_EXTENSIONS,
   LOCAL_SCRATCH_WORKSPACE,
+  MARKDOWN_EXTENSIONS,
   MAX_ATTACHMENT_SOURCE_BYTES,
   MAX_ATTACHMENT_TOTAL_BYTES,
   MAX_TEXT_FILE_BYTES,
   MODEL_CATALOG,
+  PDF_EXTENSIONS,
+  RASTER_EXTENSIONS,
+  VIDEO_EXTENSIONS,
 } from "../constants.ts";
 import { buildOpenApiDocument } from "../openapi.ts";
 
@@ -21,6 +30,7 @@ interface JsonSchemaObject {
   $ref?: string;
   anyOf?: JsonSchemaObject[];
   oneOf?: JsonSchemaObject[];
+  allOf?: JsonSchemaObject[];
   discriminator?: { propertyName?: string };
   additionalProperties?: boolean | JsonSchemaObject;
   maximum?: number;
@@ -81,6 +91,14 @@ function pascalCase(name: string): string {
     .join("");
 }
 
+function screamingSnakeCase(value: string): string {
+  return value
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .replace(/[^a-zA-Z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .toUpperCase();
+}
+
 function refName(ref: string): string {
   return ref.split("/").pop() ?? "JsonElement";
 }
@@ -101,14 +119,21 @@ function isDiscriminatedUnionSchema(schema?: JsonSchemaObject): boolean {
 function isNullableSchema(schema: JsonSchemaObject): boolean {
   if (schema.nullable) return true;
   if (Array.isArray(schema.type) && schema.type.includes("null")) return true;
-  if (schema.anyOf?.some((s) => s.type === "null")) return true;
+  if (schema.anyOf?.some((s) => s.type === "null" || isNullableSchema(s))) return true;
+  if (schema.allOf?.some((s) => isNullableSchema(s))) return true;
   return false;
 }
 
 function unwrapNullable(schema: JsonSchemaObject): JsonSchemaObject {
   if (schema.anyOf) {
     const nonNull = schema.anyOf.filter((s) => s.type !== "null");
-    if (nonNull.length === 1) return nonNull[0]!;
+    if (nonNull.length === 1) return unwrapNullable(nonNull[0]!);
+  }
+  if (schema.allOf) {
+    const refPart = schema.allOf.find((s) => Boolean(s.$ref));
+    if (refPart) return refPart;
+    const nonNull = schema.allOf.filter((s) => s.type !== "null");
+    if (nonNull.length === 1) return unwrapNullable(nonNull[0]!);
   }
   if (Array.isArray(schema.type)) {
     const nonNull = schema.type.filter((t) => t !== "null");
@@ -117,11 +142,21 @@ function unwrapNullable(schema: JsonSchemaObject): JsonSchemaObject {
   return schema;
 }
 
-function formatDefaultLiteral(val: unknown, ktBaseType: string): string | undefined {
+function formatDefaultLiteral(
+  val: unknown,
+  ktBaseType: string,
+  allSchemas: Record<string, JsonSchemaObject>,
+): string | undefined {
   if (val === undefined) return undefined;
   if (val === null) return "null";
   if (typeof val === "boolean") return String(val);
-  if (typeof val === "string") return JSON.stringify(val);
+  if (typeof val === "string") {
+    const enumSchema = allSchemas[ktBaseType];
+    if (isPrimitiveEnum(enumSchema)) {
+      return `${ktBaseType}.${screamingSnakeCase(val)}`;
+    }
+    return JSON.stringify(val);
+  }
   if (typeof val === "number") {
     if (ktBaseType === "Int") return String(Math.trunc(val));
     if (ktBaseType === "Long") return `${Math.trunc(val)}L`;
@@ -153,9 +188,7 @@ function mapJsonTypeToKotlin(
   if (inner.$ref) {
     const target = refName(inner.$ref);
     const targetSchema = allSchemas[target];
-    if (isPrimitiveEnum(targetSchema)) {
-      ktBase = "String";
-    } else if (isDiscriminatedUnionSchema(targetSchema)) {
+    if (isPrimitiveEnum(targetSchema) || isDiscriminatedUnionSchema(targetSchema)) {
       ktBase = target;
     } else {
       ktBase = `${target}Dto`;
@@ -190,6 +223,7 @@ function mapJsonTypeToKotlin(
   const explicitDefault = formatDefaultLiteral(
     inner.default ?? schema.default,
     ktBase,
+    allSchemas,
   );
   const nullable =
     explicitNullable || (!isRequired && explicitDefault === undefined);
@@ -211,6 +245,14 @@ function mapJsonTypeToKotlin(
     return { ktBase, ktType: ktBase, defaultVal: "emptyMap()" };
   }
   return { ktBase, ktType: ktBase };
+}
+
+function renderEnumFromSchema(name: string, schema: JsonSchemaObject): string {
+  const values = schema.enum ?? [];
+  const entries = values.map(
+    (v) => `    @SerialName(${JSON.stringify(v)})\n    ${screamingSnakeCase(v)}(${JSON.stringify(v)}),`,
+  );
+  return `@Serializable\nenum class ${name}(val wireName: String) {\n${entries.join("\n")}\n}`;
 }
 
 function renderDataClassFromSchema(
@@ -312,16 +354,23 @@ function renderSealedUnionFromSchema(
   return `@Serializable\n@JsonClassDiscriminator("${disc}")\nsealed class ${name} {\n${body}\n}`;
 }
 
+function renderKotlinStringSet(name: string, values: readonly string[]): string {
+  const items = values.map((v) => JSON.stringify(v)).join(", ");
+  return `    val ${name}: Set<String> = setOf(${items})`;
+}
+
 export function generateKotlinProtocol(): string {
   const doc = buildOpenApiDocument() as unknown as OpenApiDocument;
   const schemas = doc.components?.schemas ?? {};
 
+  const enumBlocks: string[] = [];
   const unionBlocks: string[] = [];
   const dtoBlocks: string[] = [];
 
   for (const [name, schema] of Object.entries(schemas)) {
-    if (isPrimitiveEnum(schema)) continue;
-    if (isDiscriminatedUnionSchema(schema)) {
+    if (isPrimitiveEnum(schema)) {
+      enumBlocks.push(renderEnumFromSchema(name, schema));
+    } else if (isDiscriminatedUnionSchema(schema)) {
       unionBlocks.push(renderSealedUnionFromSchema(name, schema, schemas));
     } else {
       dtoBlocks.push(renderDataClassFromSchema(name, schema, schemas));
@@ -354,16 +403,30 @@ object OrchConstants {
     const val MAX_ATTACHMENT_SOURCE_BYTES = ${MAX_ATTACHMENT_SOURCE_BYTES}L
     const val MAX_TEXT_FILE_BYTES = ${MAX_TEXT_FILE_BYTES}L
     const val MAX_ATTACHMENT_TOTAL_BYTES = ${MAX_ATTACHMENT_TOTAL_BYTES}L
+    const val AUTO_COMPACT_RATIO = ${AUTO_COMPACT_RATIO}
     const val DEFAULT_MODEL_ID = "${MODEL_CATALOG[0]!.id}"
+    val DEFAULT_THINKING_LEVEL: ThinkingLevel = ThinkingLevel.${screamingSnakeCase(DEFAULT_THINKING_LEVEL)}
 ${modelConstants}
+${renderKotlinStringSet("RASTER_EXTENSIONS", RASTER_EXTENSIONS)}
+${renderKotlinStringSet("IMAGE_VIEWER_EXTENSIONS", IMAGE_VIEWER_EXTENSIONS)}
+${renderKotlinStringSet("VIDEO_EXTENSIONS", VIDEO_EXTENSIONS)}
+${renderKotlinStringSet("AUDIO_EXTENSIONS", AUDIO_EXTENSIONS)}
+${renderKotlinStringSet("MARKDOWN_EXTENSIONS", MARKDOWN_EXTENSIONS)}
+${renderKotlinStringSet("PDF_EXTENSIONS", PDF_EXTENSIONS)}
+${renderKotlinStringSet("BINARY_EXTENSIONS", BINARY_EXTENSIONS)}
 }
 
 val OrchJson = Json {
-    ignoreUnknownKeys = true
+    ignoreUnknownKeys = false
     encodeDefaults = true
     explicitNulls = false
-    isLenient = true
 }
+
+// =============================================================================
+// Generated Enums (from OpenAPI)
+// =============================================================================
+
+${enumBlocks.join("\n\n")}
 
 // =============================================================================
 // Generated Discriminated Event & View Unions (from OpenAPI)
@@ -385,16 +448,20 @@ function resolveJsonTypeFromSchema(
 ): { ktType: string; serializerExpr: string } {
   if (schema.$ref) {
     const target = refName(schema.$ref);
-    const ktType = isDiscriminatedUnionSchema(schemas[target])
-      ? target
-      : `${target}Dto`;
+    const targetSchema = schemas[target];
+    const ktType =
+      isPrimitiveEnum(targetSchema) || isDiscriminatedUnionSchema(targetSchema)
+        ? target
+        : `${target}Dto`;
     return { ktType, serializerExpr: `${ktType}.serializer()` };
   }
   if (schema.type === "array" && schema.items?.$ref) {
     const item = refName(schema.items.$ref);
-    const itemType = isDiscriminatedUnionSchema(schemas[item])
-      ? item
-      : `${item}Dto`;
+    const itemSchema = schemas[item];
+    const itemType =
+      isPrimitiveEnum(itemSchema) || isDiscriminatedUnionSchema(itemSchema)
+        ? item
+        : `${item}Dto`;
     return {
       ktType: `List<${itemType}>`,
       serializerExpr: `ListSerializer(${itemType}.serializer())`,
@@ -481,17 +548,22 @@ export function generateKotlinClient(): string {
 
       if (sseSchema) {
         const { ktType, serializerExpr } = resolveJsonTypeFromSchema(sseSchema, schemas);
+        const supportsLastEventId = opId === "streamUserEvents";
         const sigArgs: string[] = [
           ...pathParams.map((p) => `${p.varName}: ${p.ktType}`),
           ...(reqDto ? [`req: ${reqDto}`] : []),
           ...queryParams.map((q) =>
             q.required ? `${q.varName}: ${q.ktType}` : `${q.varName}: ${q.ktType} = null`,
           ),
+          ...(supportsLastEventId ? [`lastEventId: String? = null`] : []),
         ];
         const reqLines = [
           `            url(${urlExpr})`,
           ...emitQueryParamLines(queryParams, "            "),
           `            method = HttpMethod.${pascalCase(httpMethod)}`,
+          ...(supportsLastEventId
+            ? [`            if (!lastEventId.isNullOrBlank()) header("Last-Event-ID", lastEventId)`]
+            : []),
           ...(reqDto
             ? [
                 `            contentType(ContentType.Application.Json)`,
@@ -508,7 +580,7 @@ export function generateKotlinClient(): string {
 
       if (isBinaryReq && jsonSchema) {
         usedVerbs.add(httpMethod);
-        const { ktType, serializerExpr } = resolveJsonTypeFromSchema(jsonSchema, schemas);
+        const { ktType } = resolveJsonTypeFromSchema(jsonSchema, schemas);
         const reqQueries = queryParams.filter((q) => q.required);
         const optQueries = queryParams.filter((q) => !q.required);
 
@@ -523,7 +595,7 @@ export function generateKotlinClient(): string {
           `            setBody(content)`,
         ];
         methods.push(
-          `    suspend fun ${opId}(\n        ${contentArgs.join(",\n        ")},\n    ): ${ktType} = requestJson(${serializerExpr}) {\n        ${httpMethod}(${urlExpr}) {\n${innerLines.join("\n")}\n        }\n    }`,
+          `    suspend fun ${opId}(\n        ${contentArgs.join(",\n        ")},\n    ): ${ktType} = requestJson {\n        ${httpMethod}(${urlExpr}) {\n${innerLines.join("\n")}\n        }\n    }`,
         );
 
         const bytesArgs = [
@@ -536,11 +608,11 @@ export function generateKotlinClient(): string {
         const passArgs = [
           ...pathParams.map((p) => `${p.varName} = ${p.varName}`),
           ...reqQueries.map((q) => `${q.varName} = ${q.varName}`),
-          `content = ByteArrayContent(bytes, parsedMime)`,
+          `content = ByteArrayContent(bytes, ContentType.parse(mime))`,
           ...optQueries.map((q) => `${q.varName} = ${q.varName}`),
         ];
         methods.push(
-          `    suspend fun ${opId}(\n        ${bytesArgs.join(",\n        ")},\n    ): ${ktType} {\n        val parsedMime = runCatching { ContentType.parse(mime) }\n            .getOrElse { ContentType.Application.OctetStream }\n        return ${opId}(\n            ${passArgs.join(",\n            ")},\n        )\n    }`,
+          `    suspend fun ${opId}(\n        ${bytesArgs.join(",\n        ")},\n    ): ${ktType} = ${opId}(\n        ${passArgs.join(",\n        ")},\n    )`,
         );
         continue;
       }
@@ -552,7 +624,7 @@ export function generateKotlinClient(): string {
           : queryParams;
         const reqQueries = visibleQueries.filter((q) => q.required);
         const optQueries = visibleQueries.filter((q) => !q.required);
-        const { ktType, serializerExpr } = resolveJsonTypeFromSchema(jsonSchema, schemas);
+        const { ktType } = resolveJsonTypeFromSchema(jsonSchema, schemas);
         const sigArgs = [
           ...pathParams.map((p) => `${p.varName}: ${p.ktType}`),
           ...reqQueries.map((q) => `${q.varName}: ${q.ktType}`),
@@ -566,28 +638,29 @@ export function generateKotlinClient(): string {
               `            setBody(req)`,
             ]
           : [];
-        const clientArg = isPublic ? ", client = publicHttp" : "";
+        const clientArg = isPublic ? "client = publicHttp" : "";
         const innerLines = [...paramLines, ...bodyLines];
         const callBlock =
           innerLines.length === 0
             ? `${httpMethod}(${urlExpr})`
             : `${httpMethod}(${urlExpr}) {\n${innerLines.join("\n")}\n        }`;
         methods.push(
-          `    suspend fun ${opId}(${sigArgs.join(", ")}): ${ktType} =\n        requestJson(${serializerExpr}${clientArg}) {\n            ${callBlock}\n        }`,
+          `    suspend fun ${opId}(${sigArgs.join(", ")}): ${ktType} =\n        requestJson(${clientArg}) {\n            ${callBlock}\n        }`,
         );
 
         if (hasBinaryRes) {
-          const bytesOpId = opId.replace(/Content$/, "Bytes");
-          const bytesArgs = [
+          const streamOpId = opId.replace(/Content$/, "ToChannel");
+          const streamArgs = [
             ...pathParams.map((p) => `${p.varName}: ${p.ktType}`),
             ...reqQueries.map((q) => `${q.varName}: ${q.ktType}`),
             ...optQueries.map((q) => `${q.varName}: ${q.ktType} = null`),
+            `block: suspend (ByteReadChannel) -> Unit`,
           ];
           const bytesParamLines = emitQueryParamLines(visibleQueries, "            ", [
             ["raw", "true"],
           ]);
           methods.push(
-            `    suspend fun ${bytesOpId}(${bytesArgs.join(", ")}): ByteArray =\n        requestBytes {\n            ${httpMethod}(${urlExpr}) {\n${bytesParamLines.join("\n")}\n            }\n        }`,
+            `    suspend fun ${streamOpId}(\n        ${streamArgs.join(",\n        ")},\n    ) = streamBytesToChannel(\n        requestBuilder = {\n            url(${urlExpr})\n${bytesParamLines.join("\n")}\n        },\n        block = block,\n    )`,
           );
         }
         continue;
@@ -597,14 +670,15 @@ export function generateKotlinClient(): string {
         usedVerbs.add(httpMethod);
         const reqQueries = queryParams.filter((q) => q.required);
         const optQueries = queryParams.filter((q) => !q.required);
-        const sigArgs = [
+        const streamArgs = [
           ...pathParams.map((p) => `${p.varName}: ${p.ktType}`),
           ...reqQueries.map((q) => `${q.varName}: ${q.ktType}`),
           ...optQueries.map((q) => `${q.varName}: ${q.ktType} = null`),
+          `block: suspend (ByteReadChannel) -> Unit`,
         ];
         const paramLines = emitQueryParamLines(queryParams, "            ");
         methods.push(
-          `    suspend fun ${opId}(${sigArgs.join(", ")}): ByteArray =\n        requestBytes {\n            ${httpMethod}(${urlExpr}) {\n${paramLines.join("\n")}\n            }\n        }`,
+          `    suspend fun ${opId}ToChannel(\n        ${streamArgs.join(",\n        ")},\n    ) = streamBytesToChannel(\n        requestBuilder = {\n            url(${urlExpr})\n${paramLines.join("\n")}\n        },\n        block = block,\n    )`,
         );
       }
     }
@@ -619,6 +693,7 @@ package com.orch.app.protocol
 
 import com.orch.app.BuildConfig
 import io.ktor.client.HttpClient
+import io.ktor.client.call.body
 import io.ktor.client.plugins.ResponseException
 import io.ktor.client.plugins.auth.clearAuthTokens
 import io.ktor.client.plugins.sse.SSEClientException
@@ -629,10 +704,11 @@ import io.ktor.client.request.HttpRequestBuilder
 ${verbImports.join("\n")}
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
+import io.ktor.client.request.prepareGet
 import io.ktor.client.request.setBody
 import io.ktor.client.request.url
 import io.ktor.client.statement.HttpResponse
-import io.ktor.client.statement.bodyAsBytes
+import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
@@ -640,11 +716,11 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.content.ByteArrayContent
 import io.ktor.http.content.OutgoingContent
 import io.ktor.http.contentType
+import io.ktor.utils.io.ByteReadChannel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
-import kotlinx.serialization.builtins.ListSerializer
 
 class OrchClient(
     private val http: HttpClient,
@@ -667,8 +743,7 @@ class OrchClient(
         )
     }
 
-    private suspend inline fun <T> requestJson(
-        serializer: KSerializer<T>,
+    private suspend inline fun <reified T> requestJson(
         client: HttpClient = http,
         crossinline block: suspend HttpClient.() -> HttpResponse,
     ): T {
@@ -678,19 +753,21 @@ class OrchClient(
             throw toApiErrorResponse(e.response)
         }
         if (resp.status.value !in 200..299) throw toApiErrorResponse(resp)
-        return OrchJson.decodeFromString(serializer, resp.bodyAsText())
+        return resp.body()
     }
 
-    private suspend inline fun requestBytes(
-        crossinline block: suspend HttpClient.() -> HttpResponse,
-    ): ByteArray {
-        val resp = try {
-            http.block()
+    private suspend fun streamBytesToChannel(
+        requestBuilder: HttpRequestBuilder.() -> Unit,
+        block: suspend (ByteReadChannel) -> Unit,
+    ) {
+        try {
+            http.prepareGet(requestBuilder).execute { resp ->
+                if (resp.status.value !in 200..299) throw toApiErrorResponse(resp)
+                block(resp.bodyAsChannel())
+            }
         } catch (e: ResponseException) {
             throw toApiErrorResponse(e.response)
         }
-        if (resp.status.value !in 200..299) throw toApiErrorResponse(resp)
-        return resp.bodyAsBytes()
     }
 
     private fun <T> streamSse(
@@ -706,7 +783,8 @@ class OrchClient(
                     }
                     try {
                         emit(OrchJson.decodeFromString(serializer, data))
-                    } catch (_: SerializationException) {
+                    } catch (e: SerializationException) {
+                        throw OrchApiException(0, "PROTOCOL_ERROR", "Malformed SSE frame: \${e.message}")
                     }
                 }
             }
@@ -724,12 +802,17 @@ ${methods.join("\n\n")}
         cols: Int,
         rows: Int,
     ): ClientWebSocketSession {
+        val ticket = createWsTicket(
+            WsTicketRequestDto(
+                purpose = WsTicketPurpose.TERMINAL,
+                workspaceUri = workspaceUri,
+            ),
+        )
         val wsBase = cleanBaseUrl()
             .replaceFirst("https://", "wss://")
             .replaceFirst("http://", "ws://")
-        return http.webSocketSession(urlString = "$wsBase/v1/terminal/ws") {
+        return publicHttp.webSocketSession(urlString = "$wsBase\${ticket.wsPath}") {
             url {
-                parameters.append("workspaceUri", workspaceUri)
                 parameters.append("cols", cols.toString())
                 parameters.append("rows", rows.toString())
             }
@@ -740,7 +823,7 @@ ${methods.join("\n\n")}
         val wsBase = cleanBaseUrl()
             .replaceFirst("https://", "wss://")
             .replaceFirst("http://", "ws://")
-        return http.webSocketSession(urlString = "$wsBase$wsPath")
+        return publicHttp.webSocketSession(urlString = "$wsBase$wsPath")
     }
 }
 `;

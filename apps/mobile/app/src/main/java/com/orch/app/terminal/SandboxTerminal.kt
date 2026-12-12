@@ -172,6 +172,12 @@ class SandboxTerminal(private val core: CoreBridge) {
                             _state.update { it.copy(status = TerminalStatus.Exited) }
                         }
                     },
+                    onError = { message ->
+                        val valid = synchronized(lock) { !closed && connectionGen == gen }
+                        if (valid) {
+                            _state.update { it.copy(error = message) }
+                        }
+                    },
                 )
             }
             res.onFailure { err ->

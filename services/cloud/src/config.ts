@@ -2,6 +2,7 @@ import { DEFAULT_WEB_APP_URL, E2B_IDLE_PAUSE_SECS, MONTHLY_BUDGET_USD } from "@o
 
 export interface CloudConfig {
   port: number;
+  allowedOrigins: string[];
   vertexProjectId: string;
   firebaseApiKey: string;
   databaseUrl: string;
@@ -13,9 +14,10 @@ export interface CloudConfig {
   composioApiKey: string;
   composioCallbackUrl: string;
   geminiApiKeys: string[];
-  sentryDsn: string | null;
-  androidUpdateRepo: string | null;
-  githubToken: string | null;
+  sentryDsn: string;
+  wsTicketSecret: string;
+  androidUpdateRepo: string;
+  githubToken: string;
   maxSandboxLeasesPerUser: number;
   maxSandboxLeasesTotal: number;
   e2bIdlePauseSecs: number;
@@ -34,18 +36,41 @@ function optionalInt(name: string, fallback: number): number {
   const raw = process.env[name]?.trim();
   if (!raw) return fallback;
   const parsed = Number.parseInt(raw, 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    throw new Error(`Invalid positive integer for environment variable: ${name}`);
+  }
+  return parsed;
+}
+
+function parseCsvList(raw: string): string[] {
+  return raw
+    .split(",")
+    .map((v) => v.trim())
+    .filter(Boolean);
 }
 
 export function loadCloudConfig(): CloudConfig {
-  const geminiRaw = process.env.GEMINI_API_KEYS?.trim() || "";
-  const geminiApiKeys = geminiRaw
-    .split(",")
-    .map((k) => k.trim())
-    .filter(Boolean);
+  const geminiApiKeys = parseCsvList(requiredEnv("GEMINI_API_KEYS"));
+  if (geminiApiKeys.length === 0) {
+    throw new Error("GEMINI_API_KEYS must contain at least one API key");
+  }
+
+  const allowedOrigins = parseCsvList(
+    process.env.ALLOWED_ORIGINS?.trim() || "https://code.orch.live,https://orch.live",
+  );
+  if (allowedOrigins.length === 0) {
+    throw new Error("ALLOWED_ORIGINS must contain at least one origin");
+  }
+
+  const budgetRaw = process.env.MONTHLY_BUDGET_USD?.trim();
+  const monthlyBudgetUsd = budgetRaw ? Number.parseFloat(budgetRaw) : MONTHLY_BUDGET_USD;
+  if (!Number.isFinite(monthlyBudgetUsd) || monthlyBudgetUsd <= 0) {
+    throw new Error("Invalid positive number for environment variable: MONTHLY_BUDGET_USD");
+  }
 
   return {
     port: optionalInt("PORT", 8080),
+    allowedOrigins,
     vertexProjectId: requiredEnv("VERTEX_PROJECT_ID"),
     firebaseApiKey: requiredEnv("FIREBASE_API_KEY"),
     databaseUrl: requiredEnv("DATABASE_URL"),
@@ -58,14 +83,13 @@ export function loadCloudConfig(): CloudConfig {
     composioCallbackUrl:
       process.env.COMPOSIO_CALLBACK_URL?.trim() || `${DEFAULT_WEB_APP_URL}/oauth/composio`,
     geminiApiKeys,
-    sentryDsn: process.env.SENTRY_DSN?.trim() || null,
+    sentryDsn: requiredEnv("SENTRY_DSN"),
+    wsTicketSecret: requiredEnv("WS_TICKET_SECRET"),
     androidUpdateRepo: process.env.ORCH_ANDROID_UPDATE_REPO?.trim() || "sameer786ss/orch",
-    githubToken: process.env.GITHUB_TOKEN?.trim() || null,
+    githubToken: requiredEnv("GITHUB_TOKEN"),
     maxSandboxLeasesPerUser: optionalInt("MAX_SANDBOX_LEASES_PER_USER", 4),
     maxSandboxLeasesTotal: optionalInt("MAX_SANDBOX_LEASES_TOTAL", 32),
     e2bIdlePauseSecs: optionalInt("E2B_IDLE_PAUSE_SECS", E2B_IDLE_PAUSE_SECS),
-    monthlyBudgetUsd: Number.parseFloat(
-      process.env.MONTHLY_BUDGET_USD?.trim() || String(MONTHLY_BUDGET_USD),
-    ) || MONTHLY_BUDGET_USD,
+    monthlyBudgetUsd,
   };
 }

@@ -1,9 +1,10 @@
 package com.orch.app.ui
 
 import com.orch.app.data.CoreBridge
-import com.orch.app.protocol.runCatchingSuspend
+import com.orch.app.protocol.OrchConstants
 import com.orch.app.protocol.SessionSummaryDto
 import com.orch.app.protocol.UserEvent
+import com.orch.app.protocol.runCatchingSuspend
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -194,9 +195,10 @@ class SessionsViewModel(
                         workspaceUri = workspaceUri,
                         title = "New chat",
                         model = "",
-                        thinkingLevel = "low",
+                        thinkingLevel = OrchConstants.DEFAULT_THINKING_LEVEL,
                         totalInputTokens = 0L,
                         totalOutputTokens = 0L,
+                        latestContextTokens = 0L,
                         totalCostUsd = 0.0,
                         isRunning = true,
                         createdAt = isoNow,

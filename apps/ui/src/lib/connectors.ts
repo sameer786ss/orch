@@ -1,21 +1,11 @@
+import type { ComposioToolkitDto } from "@orch/api-client";
 import { create } from "zustand";
 import { IS_WEB, WEB_SIGNIN_BASE_URL } from "./env";
 import { native } from "./native";
 import { cloudApi, errorMessage } from "./transport";
 
-export interface ConnectorDto {
-  id: string;
-  name: string;
-  description: string;
-  iconUrl: string | null;
-  category: string;
-  toolCount: number;
-  connected: boolean;
-  connectionId: string | null;
-}
-
 interface ConnectorsState {
-  connectors: ConnectorDto[];
+  connectors: ComposioToolkitDto[];
   loading: boolean;
   loaded: boolean;
   error: string | null;
@@ -24,12 +14,12 @@ interface ConnectorsState {
 interface ConnectorsActions {
   load: () => Promise<void>;
   refresh: () => Promise<void>;
-  connect: (toolkitId: string) => Promise<boolean>;
-  disconnect: (toolkitId: string) => Promise<void>;
+  connect: (toolkitSlug: string) => Promise<boolean>;
+  disconnect: (toolkitSlug: string) => Promise<void>;
   setError: (error: string | null) => void;
 }
 
-function mapCategory(slug: string): string {
+export function connectorCategory(slug: string): string {
   const s = slug.toLowerCase();
   if (s === "github" || s === "linear" || s === "jira") return "code";
   if (s === "slack" || s === "gmail") return "communication";
@@ -57,16 +47,7 @@ export const useConnectorsStore = create<ConnectorsState & ConnectorsActions>()(
         throw new Error(errorMessage(res.error ?? "Failed to load connectors"));
       }
       set({
-        connectors: res.data.toolkits.map((t) => ({
-          id: t.slug,
-          name: t.name,
-          description: t.description,
-          iconUrl: t.logo ?? null,
-          category: mapCategory(t.slug),
-          toolCount: 0,
-          connected: t.connected,
-          connectionId: t.connectionId ?? null,
-        })),
+        connectors: res.data.toolkits,
         loading: false,
         loaded: true,
       });
@@ -75,12 +56,12 @@ export const useConnectorsStore = create<ConnectorsState & ConnectorsActions>()(
     }
   },
 
-  connect: async (toolkitId: string) => {
+  connect: async (toolkitSlug: string) => {
     const callbackUrl = IS_WEB
       ? `${WEB_SIGNIN_BASE_URL}/oauth/composio?platform=web`
       : `${WEB_SIGNIN_BASE_URL}/oauth/composio?platform=desktop`;
     const res = await cloudApi.POST("/v1/composio/connect", {
-      body: { toolkit: toolkitId, callbackUrl },
+      body: { toolkit: toolkitSlug, callbackUrl },
     });
     if (res.error || !res.data) {
       throw new Error(errorMessage(res.error ?? "Failed to start OAuth"));
@@ -94,8 +75,8 @@ export const useConnectorsStore = create<ConnectorsState & ConnectorsActions>()(
     return false;
   },
 
-  disconnect: async (toolkitId: string) => {
-    const conn = get().connectors.find((c) => c.id === toolkitId);
+  disconnect: async (toolkitSlug: string) => {
+    const conn = get().connectors.find((c) => c.slug === toolkitSlug);
     const connId = conn?.connectionId;
     if (!connId) return;
 

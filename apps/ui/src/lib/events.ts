@@ -15,7 +15,12 @@ export function useCloudEvents() {
     if (authStatus !== "signedIn") return;
 
     const ac = new AbortController();
+    let lastEventId: string | undefined;
+
     const handleEvent = (ev: UserEventDto) => {
+      if (ev.seq > 0) {
+        lastEventId = String(ev.seq);
+      }
       if (ev.type === "session_updated") {
         useChatStore.getState().applySessionSummary(ev.session);
       } else if (ev.type === "session_deleted") {
@@ -27,6 +32,7 @@ export function useCloudEvents() {
           useArtifactsStore.getState().fileWritten(p);
         }
       } else if (ev.type === "resync_required") {
+        lastEventId = undefined;
         void useChatStore.getState().refreshSessions();
       }
     };
@@ -34,7 +40,7 @@ export function useCloudEvents() {
     const runLoop = async () => {
       while (!ac.signal.aborted) {
         try {
-          await subscribeUserEvents(target, workspacePath, handleEvent, ac.signal);
+          await subscribeUserEvents(target, workspacePath, handleEvent, ac.signal, lastEventId);
         } catch {
           // reconnect backoff
         }

@@ -40,6 +40,7 @@ CREATE TABLE `sessions` (
 	`thinking_level` text DEFAULT 'medium' NOT NULL,
 	`total_input_tokens` integer DEFAULT 0 NOT NULL,
 	`total_output_tokens` integer DEFAULT 0 NOT NULL,
+	`latest_context_tokens` integer DEFAULT 0 NOT NULL,
 	`total_cost_usd` real DEFAULT 0 NOT NULL,
 	`last_message_preview` text,
 	`created_at` text NOT NULL,

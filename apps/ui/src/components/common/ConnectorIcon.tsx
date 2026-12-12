@@ -4,17 +4,17 @@ import { BrandConnectorLogo, hasOfficialBrandLogo } from "./BrandIcons";
 
 export function ConnectorIcon({
   id,
-  iconUrl,
+  logo,
   fallback = null,
   className,
 }: {
   id: string;
-  iconUrl?: string | null;
+  logo?: string | null;
   fallback?: ReactNode;
   className?: string;
 }) {
-  const storeIconUrl = useConnectorsStore((s) => s.connectors.find((c) => c.id === id)?.iconUrl);
-  const src = iconUrl ?? storeIconUrl ?? null;
+  const storeLogo = useConnectorsStore((s) => s.connectors.find((c) => c.slug === id)?.logo);
+  const src = logo ?? storeLogo ?? null;
 
   if (hasOfficialBrandLogo(id)) {
     return <BrandConnectorLogo id={id} className={className} />;

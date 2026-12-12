@@ -3,7 +3,7 @@ import type {
   AgentEvent,
   AgentMessage,
   AgentToolResult,
-  ThinkingLevel,
+  ThinkingLevel as PiThinkingLevel,
 } from "@earendil-works/pi-agent-core";
 import type {
   AssistantMessage,
@@ -34,6 +34,7 @@ import type {
   SessionMessageEntry,
   ThinkingLevelChangeEntry,
 } from "@earendil-works/pi-coding-agent";
+import { THINKING_LEVELS } from "./constants.ts";
 
 export type ContextEditEntry = Extract<SessionEntry, { type: "context_edit" }>;
 export type LabelEntry = Extract<SessionEntry, { type: "label" }>;
@@ -55,6 +56,7 @@ export type {
   ImageContent,
   Message,
   ModelChangeEntry,
+  PiThinkingLevel,
   SessionContext,
   SessionEntry,
   SessionHeader,
@@ -63,7 +65,6 @@ export type {
   SystemMessage,
   TextContent,
   ThinkingContent,
-  ThinkingLevel,
   ThinkingLevelChangeEntry,
   ToolCall,
   ToolResultMessage,
@@ -87,9 +88,14 @@ export const OkResponseSchema = z
   .openapi("OkResponse");
 export type OkResponseDto = z.infer<typeof OkResponseSchema>;
 
+export const HealthStatusSchema = z
+  .enum(["ok", "draining"])
+  .openapi("HealthStatus");
+export type HealthStatus = z.infer<typeof HealthStatusSchema>;
+
 export const HealthResponseSchema = z
   .object({
-    status: z.enum(["ok", "draining"]),
+    status: HealthStatusSchema,
     version: z.string(),
     node: z.string(),
   })
@@ -97,91 +103,9 @@ export const HealthResponseSchema = z
 export type HealthResponseDto = z.infer<typeof HealthResponseSchema>;
 
 export const ThinkingLevelSchema = z
-  .enum(["off", "minimal", "low", "medium", "high", "xhigh", "max"])
+  .enum(THINKING_LEVELS)
   .openapi("ThinkingLevel");
-
-export const TextContentSchema = z
-  .object({
-    type: z.literal("text"),
-    text: z.string(),
-    textSignature: z.string().optional(),
-  })
-  .openapi("TextContent");
-
-export const ThinkingContentSchema = z
-  .object({
-    type: z.literal("thinking"),
-    thinking: z.string(),
-    thinkingSignature: z.string().optional(),
-    redacted: z.boolean().optional(),
-  })
-  .openapi("ThinkingContent");
-
-export const ImageContentSchema = z
-  .object({
-    type: z.literal("image"),
-    data: z.string(),
-    mimeType: z.string(),
-  })
-  .openapi("ImageContent");
-
-export const ToolCallSchema = z
-  .object({
-    type: z.literal("toolCall"),
-    id: z.string(),
-    name: z.string(),
-    arguments: z.record(z.string(), z.unknown()),
-    thoughtSignature: z.string().optional(),
-    namespace: z.string().optional(),
-    argumentsError: z.string().optional(),
-  })
-  .openapi("ToolCall");
-
-export const UsageCostSchema = z
-  .object({
-    input: z.number(),
-    output: z.number(),
-    cacheRead: z.number(),
-    cacheWrite: z.number(),
-    total: z.number(),
-    totalFromProvider: z.boolean().optional(),
-  })
-  .openapi("UsageCost");
-
-export const UsageSchema = z
-  .object({
-    input: z.number(),
-    output: z.number(),
-    cacheRead: z.number(),
-    cacheWrite: z.number(),
-    cacheWrite1h: z.number().optional(),
-    reasoning: z.number().optional(),
-    imageOutput: z.number().optional(),
-    totalTokens: z.number(),
-    cost: UsageCostSchema,
-  })
-  .openapi("Usage");
-
-export const AgentMessageSchema = z
-  .record(z.string(), z.unknown())
-  .openapi("AgentMessage");
-
-export const SessionEntrySchema = z
-  .object({
-    type: z.string(),
-    id: z.string(),
-    parentId: z.string().nullable(),
-    timestamp: z.string(),
-  })
-  .passthrough()
-  .openapi("SessionEntry");
-
-export const AgentSessionEventSchema = z
-  .object({
-    type: z.string(),
-  })
-  .passthrough()
-  .openapi("AgentSessionEvent");
+export type ThinkingLevel = z.infer<typeof ThinkingLevelSchema>;
 
 export const AuthUserSchema = z
   .object({
@@ -328,6 +252,7 @@ export const SessionSummarySchema = z
     thinkingLevel: ThinkingLevelSchema,
     totalInputTokens: z.number().int(),
     totalOutputTokens: z.number().int(),
+    latestContextTokens: z.number().int(),
     totalCostUsd: z.number(),
     isRunning: z.boolean(),
     createdAt: z.string(),
@@ -388,7 +313,7 @@ export const FileDiffDocumentSchema = z
     kind: DiffChangeKindSchema,
     added: z.number().int(),
     removed: z.number().int(),
-    truncated: z.boolean().default(false),
+    truncated: z.boolean(),
     hunks: z.array(DiffHunkSchema),
   })
   .openapi("FileDiffDocument");
@@ -411,6 +336,21 @@ export const ToolIconSchema = z
   .openapi("ToolIcon");
 export type ToolIcon = z.infer<typeof ToolIconSchema>;
 
+export const ToolCallStatusSchema = z
+  .enum(["running", "completed", "error"])
+  .openapi("ToolCallStatus");
+export type ToolCallStatus = z.infer<typeof ToolCallStatusSchema>;
+
+export const MessageRoleSchema = z
+  .enum(["user", "assistant"])
+  .openapi("MessageRole");
+export type MessageRole = z.infer<typeof MessageRoleSchema>;
+
+export const ItemDeltaTypeSchema = z
+  .enum(["text", "reasoning"])
+  .openapi("ItemDeltaType");
+export type ItemDeltaType = z.infer<typeof ItemDeltaTypeSchema>;
+
 export const ToolDisplayInfoSchema = z
   .object({
     label: z.string(),
@@ -423,7 +363,7 @@ export const ToolDisplayInfoSchema = z
     removedLines: z.number().int().nullable().optional(),
     targetText: z.string().nullable().optional(),
     connector: z.string().nullable().optional(),
-    opensArtifact: z.boolean().default(false),
+    opensArtifact: z.boolean(),
   })
   .openapi("ToolDisplayInfo");
 export type ToolDisplayInfoDto = z.infer<typeof ToolDisplayInfoSchema>;
@@ -434,7 +374,7 @@ export const AttachmentViewSchema = z
     path: z.string().nullable().optional(),
     uploadKey: z.string().nullable().optional(),
     mime: z.string().nullable().optional(),
-    isImage: z.boolean().default(false),
+    isImage: z.boolean(),
   })
   .openapi("AttachmentView");
 export type AttachmentViewDto = z.infer<typeof AttachmentViewSchema>;
@@ -444,22 +384,22 @@ export const MessageItemViewSchema = z
     z.object({
       type: z.literal("work"),
       id: z.string(),
-      active: z.boolean().default(false),
-      stopped: z.boolean().default(false),
+      active: z.boolean(),
+      stopped: z.boolean(),
       durationMs: z.number().int().nullable().optional(),
     }),
     z.object({
       type: z.literal("reasoning"),
       id: z.string(),
-      text: z.string().default(""),
-      active: z.boolean().default(false),
+      text: z.string(),
+      active: z.boolean(),
       durationMs: z.number().int().nullable().optional(),
     }),
     z.object({
       type: z.literal("toolCall"),
       id: z.string(),
       name: z.string(),
-      status: z.enum(["running", "completed", "error"]).default("completed"),
+      status: ToolCallStatusSchema,
       display: ToolDisplayInfoSchema,
       output: z.string().nullable().optional(),
       diff: ToolDiffSummarySchema.nullable().optional(),
@@ -468,13 +408,13 @@ export const MessageItemViewSchema = z
     z.object({
       type: z.literal("text"),
       id: z.string(),
-      text: z.string().default(""),
+      text: z.string(),
     }),
     z.object({
       type: z.literal("compacted"),
       id: z.string(),
-      ts: z.number().int().default(0),
-      originalMessageCount: z.number().int().default(0),
+      ts: z.number().int(),
+      originalMessageCount: z.number().int(),
     }),
   ])
   .openapi("MessageItemView");
@@ -483,11 +423,11 @@ export type MessageItemViewDto = z.infer<typeof MessageItemViewSchema>;
 export const ChatMessageViewSchema = z
   .object({
     id: z.string(),
-    role: z.enum(["user", "assistant"]),
+    role: MessageRoleSchema,
     ts: z.number().int(),
     text: z.string().nullable().optional(),
-    attachments: z.array(AttachmentViewSchema).default([]),
-    items: z.array(MessageItemViewSchema).default([]),
+    attachments: z.array(AttachmentViewSchema),
+    items: z.array(MessageItemViewSchema),
     streaming: z.boolean().optional(),
     notice: z.string().nullable().optional(),
     error: z.string().nullable().optional(),
@@ -497,11 +437,11 @@ export type ChatMessageViewDto = z.infer<typeof ChatMessageViewSchema>;
 
 export const TurnUsageSchema = z
   .object({
-    contextTokens: z.number().int().default(0),
-    cachedTokens: z.number().int().default(0),
-    inputTokens: z.number().int().default(0),
-    outputTokens: z.number().int().default(0),
-    reasoningTokens: z.number().int().default(0),
+    contextTokens: z.number().int(),
+    cachedTokens: z.number().int(),
+    inputTokens: z.number().int(),
+    outputTokens: z.number().int(),
+    reasoningTokens: z.number().int(),
   })
   .openapi("TurnUsage");
 export type TurnUsageDto = z.infer<typeof TurnUsageSchema>;
@@ -510,11 +450,11 @@ export const UiStreamEventSchema = z
   .discriminatedUnion("type", [
     z.object({
       type: z.literal("turn_sync"),
-      messages: z.array(ChatMessageViewSchema).default([]),
-      diffs: z.record(z.string(), FileDiffDocumentSchema).default({}),
+      messages: z.array(ChatMessageViewSchema),
+      diffs: z.record(z.string(), FileDiffDocumentSchema),
       activeTurn: ChatMessageViewSchema.optional(),
-      steering: z.array(z.string()).default([]),
-      followUp: z.array(z.string()).default([]),
+      steering: z.array(z.string()),
+      followUp: z.array(z.string()),
       isRunning: z.boolean(),
     }),
     z.object({
@@ -529,14 +469,14 @@ export const UiStreamEventSchema = z
     }),
     z.object({
       type: z.literal("queue_updated"),
-      steering: z.array(z.string()).default([]),
-      followUp: z.array(z.string()).default([]),
+      steering: z.array(z.string()),
+      followUp: z.array(z.string()),
     }),
     z.object({
       type: z.literal("item_delta"),
       itemId: z.string(),
-      itemType: z.enum(["text", "reasoning"]),
-      delta: z.string().default(""),
+      itemType: ItemDeltaTypeSchema,
+      delta: z.string(),
     }),
     z.object({
       type: z.literal("item_upsert"),
@@ -568,7 +508,7 @@ export const UiStreamEventSchema = z
     }),
     z.object({
       type: z.literal("turn_done"),
-      aborted: z.boolean().default(false),
+      aborted: z.boolean(),
     }),
   ])
   .openapi("UiStreamEvent");
@@ -595,28 +535,53 @@ export const DictationEventSchema = z
   .openapi("DictationEvent");
 export type DictationEventDto = z.infer<typeof DictationEventSchema>;
 
+export const DictationClientFrameSchema = z
+  .discriminatedUnion("type", [
+    z.object({
+      type: z.literal("Terminate"),
+    }),
+  ])
+  .openapi("DictationClientFrame");
+export type DictationClientFrameDto = z.infer<typeof DictationClientFrameSchema>;
+
+export const TerminalClientFrameSchema = z
+  .discriminatedUnion("type", [
+    z.object({
+      type: z.literal("resize"),
+      cols: z.number().int().min(1).max(1000),
+      rows: z.number().int().min(1).max(1000),
+    }),
+  ])
+  .openapi("TerminalClientFrame");
+export type TerminalClientFrameDto = z.infer<typeof TerminalClientFrameSchema>;
+
+export const TerminalServerFrameSchema = z
+  .discriminatedUnion("type", [
+    z.object({
+      type: z.literal("exit"),
+      code: z.number().int(),
+    }),
+    z.object({
+      type: z.literal("error"),
+      message: z.string(),
+    }),
+  ])
+  .openapi("TerminalServerFrame");
+export type TerminalServerFrameDto = z.infer<typeof TerminalServerFrameSchema>;
+
 export const SessionHistoryResponseSchema = z
   .object({
     sessionId: z.string(),
     cwd: z.string(),
-    messages: z.array(ChatMessageViewSchema).default([]),
+    messages: z.array(ChatMessageViewSchema),
     latestUsage: TurnUsageSchema.nullable().optional(),
-    diffs: z.record(z.string(), FileDiffDocumentSchema).default({}),
+    diffs: z.record(z.string(), FileDiffDocumentSchema),
     hasMore: z.boolean(),
     nextBefore: z.number().int().nullable().optional(),
     isRunning: z.boolean(),
   })
   .openapi("SessionHistoryResponse");
-export interface SessionHistoryResponseDto {
-  sessionId: string;
-  cwd: string;
-  messages: ChatMessageViewDto[];
-  latestUsage?: TurnUsageDto | null;
-  diffs: Record<string, FileDiffDocumentDto>;
-  hasMore: boolean;
-  nextBefore?: number | null;
-  isRunning: boolean;
-}
+export type SessionHistoryResponseDto = z.infer<typeof SessionHistoryResponseSchema>;
 
 export const UpdateSessionModelRequestSchema = z
   .object({
@@ -624,18 +589,6 @@ export const UpdateSessionModelRequestSchema = z
     thinkingLevel: ThinkingLevelSchema.optional(),
   })
   .openapi("UpdateSessionModelRequest");
-
-export const UploadRefSchema = z
-  .object({
-    uploadKey: z.string(),
-    name: z.string(),
-    mime: z.string(),
-    sizeBytes: z.number().int(),
-    width: z.number().int().nullable().optional(),
-    height: z.number().int().nullable().optional(),
-  })
-  .openapi("UploadRef");
-export type UploadRefDto = z.infer<typeof UploadRefSchema>;
 
 export const AttachmentRefSchema = z
   .object({
@@ -657,6 +610,7 @@ export const ChatSendRequestSchema = z
     attachments: z.array(AttachmentRefSchema).default([]),
     model: z.string().optional(),
     thinkingLevel: ThinkingLevelSchema.optional(),
+    clientMessageId: z.string().optional(),
   })
   .openapi("ChatSendRequest");
 export type ChatSendRequestDto = z.infer<typeof ChatSendRequestSchema>;
@@ -706,7 +660,7 @@ export const FileContentResponseSchema = z
     path: z.string(),
     mime: z.string(),
     isBinary: z.boolean(),
-    viewerKind: ViewerKindSchema.default("text"),
+    viewerKind: ViewerKindSchema,
     content: z.string().nullable().optional(),
     truncated: z.boolean(),
     sizeBytes: z.number().int(),
@@ -730,10 +684,15 @@ export const FileSearchResponseSchema = z
   })
   .openapi("FileSearchResponse");
 
+export const WebSearchTopicSchema = z
+  .enum(["general", "news", "finance"])
+  .openapi("WebSearchTopic");
+export type WebSearchTopic = z.infer<typeof WebSearchTopicSchema>;
+
 export const WebSearchArgsSchema = z
   .object({
     query: z.string().min(1),
-    topic: z.enum(["general", "news", "finance"]).optional(),
+    topic: WebSearchTopicSchema.optional(),
     includeDomains: z.array(z.string()).optional(),
     excludeDomains: z.array(z.string()).optional(),
   })
@@ -781,7 +740,7 @@ export const ComposioSearchRequestSchema = z
   .object({
     query: z.string().min(1),
     toolkit: z.string().optional(),
-    limit: z.number().int().min(1).max(30).default(10),
+    limit: z.number().int().min(1).max(30).optional(),
   })
   .openapi("ComposioSearchRequest");
 
@@ -845,13 +804,28 @@ export const UtilityTitleResponseSchema = z
   })
   .openapi("UtilityTitleResponse");
 
-export const TranscribeTicketResponseSchema = z
+export const WsTicketPurposeSchema = z
+  .enum(["terminal", "transcribe"])
+  .openapi("WsTicketPurpose");
+export type WsTicketPurpose = z.infer<typeof WsTicketPurposeSchema>;
+
+export const WsTicketRequestSchema = z
+  .object({
+    purpose: WsTicketPurposeSchema,
+    workspaceUri: z.string().optional(),
+  })
+  .openapi("WsTicketRequest");
+export type WsTicketRequestDto = z.infer<typeof WsTicketRequestSchema>;
+
+export const WsTicketResponseSchema = z
   .object({
     ticket: z.string(),
     wsPath: z.string(),
-    sampleRate: z.number().int(),
+    expiresInSecs: z.number().int(),
+    sampleRate: z.number().int().optional(),
   })
-  .openapi("TranscribeTicketResponse");
+  .openapi("WsTicketResponse");
+export type WsTicketResponseDto = z.infer<typeof WsTicketResponseSchema>;
 
 export const UserEventSchema = z
   .discriminatedUnion("type", [
@@ -874,7 +848,7 @@ export const UserEventSchema = z
       type: z.literal("workspace_files_changed"),
       seq: z.number().int(),
       workspaceUri: z.string(),
-      paths: z.array(z.string()).default([]),
+      paths: z.array(z.string()),
     }),
     z.object({
       type: z.literal("resync_required"),

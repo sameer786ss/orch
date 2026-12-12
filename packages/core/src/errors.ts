@@ -48,4 +48,8 @@ export class OrchError extends Error {
   static upstream(status: number, message: string) {
     return new OrchError(status >= 400 ? status : 502, ERROR_CODES.UPSTREAM_ERROR, message);
   }
+
+  static internal(message: string, code: string = ERROR_CODES.INTERNAL_ERROR) {
+    return new OrchError(500, code, message);
+  }
 }

@@ -3,27 +3,44 @@ import { contentText, createModels, type Model, type Models } from "@earendil-wo
 import { googleProvider } from "@earendil-works/pi-ai/providers/google";
 import { OrchError, type UserEventHub } from "@orch/core";
 import {
+  CLOUD_SCRATCH_WORKSPACE,
   COMPOSIO_FEATURED_TOOLKITS,
+  DictationClientFrameSchema,
   NVIDIA_BASE_URL,
   UTILITY_MODEL_ID,
   type ComposioToolDto,
   type ComposioToolkitDto,
   type WebSearchArgsDto,
   type WebSearchResponseDto,
+  type WsTicketPurpose,
+  type WsTicketResponseDto,
 } from "@orch/protocol";
 import { tavily } from "@tavily/core";
-import { EventSourceParserStream } from "eventsource-parser/stream";
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createParser } from "eventsource-parser";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import WebSocket from "ws";
 import type { BudgetService } from "./budget.ts";
 import type { CloudConfig } from "./config.ts";
+
+const WS_TICKET_TTL_MS = 60_000;
+const MAX_ACTIVE_TICKETS = 4096;
+const MAX_PENDING_AUDIO_CHUNKS = 64;
+const WS_HEARTBEAT_MS = 25_000;
+
+interface IssuedWsTicket {
+  userId: string;
+  purpose: WsTicketPurpose;
+  workspaceUri?: string;
+  exp: number;
+}
 
 export class CloudGateways {
   private readonly tavilyClient: ReturnType<typeof tavily>;
   private readonly composioClient: Composio;
   private readonly utilityModels: Models;
-  private readonly titleModel: Model<"google-generative-ai"> | undefined;
+  private readonly titleModel: Model<"google-generative-ai">;
   private readonly ticketSecret: Buffer;
+  private readonly issuedTickets = new Map<string, IssuedWsTicket>();
   private geminiCursor = 0;
 
   constructor(
@@ -33,21 +50,26 @@ export class CloudGateways {
   ) {
     this.tavilyClient = tavily({ apiKey: config.tavilyApiKey });
     this.composioClient = new Composio({ apiKey: config.composioApiKey });
-    this.ticketSecret = createHash("sha256")
-      .update(`orch-transcribe-v1:${config.assemblyAiApiKey}:${config.vertexProjectId}`)
-      .digest();
+    this.ticketSecret = Buffer.from(config.wsTicketSecret, "utf8");
 
     const models = createModels();
     models.setProvider(googleProvider());
     this.utilityModels = models;
-    this.titleModel = models.getModel("google", UTILITY_MODEL_ID) as
+    const resolvedTitleModel = models.getModel("google", UTILITY_MODEL_ID) as
       | Model<"google-generative-ai">
       | undefined;
+    if (!resolvedTitleModel) {
+      throw new Error(`Utility title model not found in pi-ai registry: ${UTILITY_MODEL_ID}`);
+    }
+    this.titleModel = resolvedTitleModel;
   }
 
   // ---- Tavily Web Search ----
 
-  async webSearch(args: WebSearchArgsDto): Promise<WebSearchResponseDto> {
+  async webSearch(args: WebSearchArgsDto, signal?: AbortSignal): Promise<WebSearchResponseDto> {
+    if (signal?.aborted) {
+      throw OrchError.badRequest("Search aborted");
+    }
     const query = args.query.trim();
     if (!query) {
       throw OrchError.badRequest("Search query must not be empty");
@@ -98,7 +120,11 @@ export class CloudGateways {
     query: string,
     toolkit?: string,
     limit = 10,
+    signal?: AbortSignal,
   ): Promise<ComposioToolDto[]> {
+    if (signal?.aborted) {
+      throw OrchError.badRequest("Tool search aborted");
+    }
     const rawList = await this.composioClient.tools.getRawComposioTools(
       toolkit
         ? { search: query, toolkits: [toolkit], limit }
@@ -117,7 +143,11 @@ export class CloudGateways {
     userId: string,
     slug: string,
     args: Record<string, unknown>,
+    signal?: AbortSignal,
   ): Promise<{ successful: boolean; data: unknown; error?: string | null }> {
+    if (signal?.aborted) {
+      throw OrchError.badRequest("Tool execution aborted");
+    }
     const res = await this.composioClient.tools.execute(slug, {
       userId,
       arguments: args,
@@ -162,40 +192,38 @@ export class CloudGateways {
 
   async generateTitle(promptText: string): Promise<string> {
     const cleanPrompt = promptText.trim().slice(0, 600);
-    const fallbackTitle = cleanPrompt.split(/\s+/).slice(0, 5).join(" ") || "New chat";
-    if (!cleanPrompt || this.config.geminiApiKeys.length === 0 || !this.titleModel) {
-      return fallbackTitle;
+    if (!cleanPrompt) {
+      throw OrchError.badRequest("Prompt must not be empty");
     }
 
     const key =
       this.config.geminiApiKeys[
         this.geminiCursor++ % this.config.geminiApiKeys.length
       ]!;
-    try {
-      const result = await this.utilityModels.completeSimple(
-        this.titleModel,
-        {
-          messages: [
-            {
-              role: "user",
-              content: `Reply ONLY with a concise 2 to 5 word title (no quotes, no punctuation) summarizing this coding request:\n\n${cleanPrompt}`,
-              timestamp: Date.now(),
-            },
-          ],
-        },
-        {
-          apiKey: key,
-          maxTokens: 48,
-          temperature: 0.2,
-          reasoning: "minimal",
-          signal: AbortSignal.timeout(8_000),
-        },
-      );
-      const raw = contentText(result.content).trim();
-      return raw ? raw.replace(/^["']|["']$/g, "").slice(0, 80) : fallbackTitle;
-    } catch {
-      return fallbackTitle;
+    const result = await this.utilityModels.completeSimple(
+      this.titleModel,
+      {
+        messages: [
+          {
+            role: "user",
+            content: `Reply ONLY with a concise 2 to 5 word title (no quotes, no punctuation) summarizing this coding request:\n\n${cleanPrompt}`,
+            timestamp: Date.now(),
+          },
+        ],
+      },
+      {
+        apiKey: key,
+        maxTokens: 48,
+        temperature: 0.2,
+        reasoning: "low",
+        signal: AbortSignal.timeout(8_000),
+      },
+    );
+    const raw = contentText(result.content).trim().replace(/^["']|["']$/g, "");
+    if (!raw) {
+      throw OrchError.internal("Utility title model returned empty response");
     }
+    return raw.slice(0, 80);
   }
 
   // ---- OpenAI-Compatible NVIDIA Proxy for Electron Desktop ----
@@ -219,7 +247,7 @@ export class CloudGateways {
         })
         .catch(() => undefined);
     } catch {
-      // Ignore non-JSON frames
+      // Non-JSON SSE comment/heartbeat frame
     }
   }
 
@@ -274,28 +302,27 @@ export class CloudGateways {
       });
     }
 
-    const [clientStream, inspectStream] = upstream.body.tee();
-    void (async () => {
-      const reader = inspectStream
-        .pipeThrough(new TextDecoderStream())
-        .pipeThrough(new EventSourceParserStream())
-        .getReader();
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (value?.data) {
-            this.recordProxyUsage(userId, modelId, value.data);
-          }
+    // Single pass-through inspector so client abort cancels upstream immediately without tee buffering
+    const decoder = new TextDecoder("utf-8", { fatal: false });
+    const parser = createParser({
+      onEvent: (ev) => {
+        if (ev.data) {
+          this.recordProxyUsage(userId, modelId, ev.data);
         }
-      } catch {
-        // Upstream aborted or closed
-      } finally {
-        reader.releaseLock();
-      }
-    })();
+      },
+    });
+    const inspectStream = new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        controller.enqueue(chunk);
+        parser.feed(decoder.decode(chunk, { stream: true }));
+      },
+      flush() {
+        const tail = decoder.decode();
+        if (tail) parser.feed(tail);
+      },
+    });
 
-    return new Response(clientStream, {
+    return new Response(upstream.body.pipeThrough(inspectStream), {
       status: upstream.status,
       headers: {
         "Content-Type": "text/event-stream; charset=utf-8",
@@ -305,25 +332,69 @@ export class CloudGateways {
     });
   }
 
-  // ---- AssemblyAI Live Dictation WS ----
+  // ---- Unified Single-Use Signed WebSocket Tickets (Terminal + Dictation) ----
 
-  issueTranscribeTicket(userId: string): { ticket: string; wsPath: string; sampleRate: number } {
+  private pruneExpiredTickets(now: number): void {
+    for (const [nonce, meta] of this.issuedTickets) {
+      if (meta.exp <= now) {
+        this.issuedTickets.delete(nonce);
+      }
+    }
+    while (this.issuedTickets.size >= MAX_ACTIVE_TICKETS) {
+      const oldestKey = this.issuedTickets.keys().next().value;
+      if (!oldestKey) break;
+      this.issuedTickets.delete(oldestKey);
+    }
+  }
+
+  issueWsTicket(
+    userId: string,
+    purpose: WsTicketPurpose,
+    workspaceUri?: string,
+  ): WsTicketResponseDto {
+    const now = Date.now();
+    this.pruneExpiredTickets(now);
+    const nonce = randomBytes(16).toString("base64url");
+    const exp = now + WS_TICKET_TTL_MS;
+    const normalizedWorkspace =
+      purpose === "terminal" ? (workspaceUri || CLOUD_SCRATCH_WORKSPACE) : undefined;
+
+    this.issuedTickets.set(nonce, {
+      userId,
+      purpose,
+      workspaceUri: normalizedWorkspace,
+      exp,
+    });
+
     const payload = Buffer.from(
-      JSON.stringify({ u: userId, exp: Date.now() + 60_000 }),
+      JSON.stringify({ n: nonce, p: purpose, exp }),
       "utf8",
     ).toString("base64url");
     const sig = createHmac("sha256", this.ticketSecret)
       .update(payload)
       .digest("base64url");
     const ticket = `${payload}.${sig}`;
+
+    if (purpose === "transcribe") {
+      return {
+        ticket,
+        wsPath: `/v1/transcribe/ws?ticket=${encodeURIComponent(ticket)}`,
+        expiresInSecs: Math.floor(WS_TICKET_TTL_MS / 1000),
+        sampleRate: 16_000,
+      };
+    }
+
     return {
       ticket,
-      wsPath: `/v1/transcribe/ws?ticket=${encodeURIComponent(ticket)}`,
-      sampleRate: 16_000,
+      wsPath: `/v1/terminal/ws?ticket=${encodeURIComponent(ticket)}`,
+      expiresInSecs: Math.floor(WS_TICKET_TTL_MS / 1000),
     };
   }
 
-  consumeTranscribeTicket(ticket: string): string | null {
+  consumeWsTicket(
+    ticket: string,
+    expectedPurpose: WsTicketPurpose,
+  ): { userId: string; workspaceUri?: string } | null {
     const dot = ticket.indexOf(".");
     if (dot <= 0) return null;
     const payload = ticket.slice(0, dot);
@@ -339,22 +410,41 @@ export class CloudGateways {
     ) {
       return null;
     }
+
+    let decoded: { n?: unknown; p?: unknown; exp?: unknown };
     try {
-      const decoded = JSON.parse(
-        Buffer.from(payload, "base64url").toString("utf8"),
-      ) as { u?: unknown; exp?: unknown };
-      if (
-        typeof decoded.u !== "string" ||
-        typeof decoded.exp !== "number" ||
-        decoded.exp <= Date.now()
-      ) {
-        return null;
-      }
-      return decoded.u;
+      decoded = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as {
+        n?: unknown;
+        p?: unknown;
+        exp?: unknown;
+      };
     } catch {
       return null;
     }
+
+    if (
+      typeof decoded.n !== "string" ||
+      decoded.p !== expectedPurpose ||
+      typeof decoded.exp !== "number" ||
+      decoded.exp <= Date.now()
+    ) {
+      return null;
+    }
+
+    const stored = this.issuedTickets.get(decoded.n);
+    if (!stored) return null;
+    // Atomic single-use deletion
+    this.issuedTickets.delete(decoded.n);
+    if (stored.purpose !== expectedPurpose || stored.exp <= Date.now()) {
+      return null;
+    }
+    return {
+      userId: stored.userId,
+      workspaceUri: stored.workspaceUri,
+    };
   }
+
+  // ---- AssemblyAI Live Dictation WS ----
 
   connectAssemblyAiBridge(clientWs: WebSocket): void {
     const url =
@@ -365,6 +455,28 @@ export class CloudGateways {
 
     const pendingChunks: Array<Buffer | string> = [];
     let upstreamReady = false;
+    let alive = true;
+
+    const heartbeat = setInterval(() => {
+      if (!alive) {
+        clientWs.terminate();
+        return;
+      }
+      alive = false;
+      if (clientWs.readyState === WebSocket.OPEN) {
+        clientWs.ping();
+      }
+    }, WS_HEARTBEAT_MS);
+    heartbeat.unref();
+
+    clientWs.on("pong", () => {
+      alive = true;
+    });
+
+    const cleanup = () => {
+      clearInterval(heartbeat);
+      pendingChunks.length = 0;
+    };
 
     upstream.on("open", () => {
       upstreamReady = true;
@@ -405,30 +517,59 @@ export class CloudGateways {
     });
 
     upstream.on("close", (code, reason) => {
+      cleanup();
       if (clientWs.readyState === WebSocket.OPEN) {
         clientWs.close(code === 1005 ? 1000 : code, reason.toString());
       }
     });
 
     upstream.on("error", () => {
+      cleanup();
       if (clientWs.readyState === WebSocket.OPEN) {
         clientWs.close(1011, "Transcription upstream error");
       }
     });
 
     clientWs.on("message", (data, isBinary) => {
-      const payload = isBinary ? (data as Buffer) : data.toString();
+      let payload: Buffer | string;
+      if (isBinary) {
+        payload = data as Buffer;
+      } else {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(data.toString());
+        } catch {
+          clientWs.close(1003, "Invalid dictation control frame");
+          return;
+        }
+        const valid = DictationClientFrameSchema.safeParse(parsed);
+        if (!valid.success) {
+          clientWs.close(1003, "Invalid dictation control frame");
+          return;
+        }
+        payload = JSON.stringify(valid.data);
+      }
+
       if (upstreamReady && upstream.readyState === WebSocket.OPEN) {
         upstream.send(payload);
       } else {
+        if (pendingChunks.length >= MAX_PENDING_AUDIO_CHUNKS) {
+          cleanup();
+          upstream.close();
+          clientWs.close(1008, "Transcription upstream connect timeout");
+          return;
+        }
         pendingChunks.push(payload);
       }
     });
 
     clientWs.on("close", () => {
+      cleanup();
       if (upstream.readyState === WebSocket.OPEN) {
         upstream.send(JSON.stringify({ type: "Terminate" }));
         upstream.close();
+      } else if (upstream.readyState === WebSocket.CONNECTING) {
+        upstream.terminate();
       }
     });
   }

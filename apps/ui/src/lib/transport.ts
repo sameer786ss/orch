@@ -3,6 +3,7 @@ import {
   streamChatEvents,
   streamUserEvents,
   type ChatSendRequestDto,
+  type OrchFetchClient,
   type UiStreamEventDto,
   type UserEventDto,
 } from "@orch/api-client";
@@ -31,10 +32,7 @@ export async function getActiveToken(): Promise<string | null> {
 }
 
 export function newId(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  return crypto.randomUUID();
 }
 
 export function errorMessage(e: unknown): string {
@@ -60,31 +58,23 @@ export const publicCloudApi = createOrchClient({
 
 let cachedLocalClient: {
   key: string;
-  client: ReturnType<typeof createOrchClient>;
+  baseUrl: string;
+  client: OrchFetchClient;
 } | null = null;
 
-export async function getTargetTransport(target: OrchTarget): Promise<{
-  baseUrl: string;
-  getToken: TokenGetter;
-}> {
-  if (!IS_WEB && target === "local") {
-    const desktop = window.orchDesktop;
-    if (!desktop) {
-      throw new Error("Desktop bridge unavailable");
-    }
-    const cfg = await desktop.getLocalServerConfig();
-    return {
-      baseUrl: cfg.baseUrl,
-      getToken: () => cfg.token,
-    };
+export async function getTargetBaseUrl(target: OrchTarget): Promise<string> {
+  if (IS_WEB || target === "cloud") {
+    return CLOUD_API_URL;
   }
-  return {
-    baseUrl: CLOUD_API_URL,
-    getToken: getActiveToken,
-  };
+  const desktop = window.orchDesktop;
+  if (!desktop) {
+    throw new Error("Desktop bridge unavailable");
+  }
+  const cfg = await desktop.getLocalServerConfig();
+  return cfg.baseUrl;
 }
 
-export async function getTargetClient(target: OrchTarget) {
+export async function getTargetClient(target: OrchTarget): Promise<OrchFetchClient> {
   if (IS_WEB || target === "cloud") {
     return cloudApi;
   }
@@ -97,6 +87,7 @@ export async function getTargetClient(target: OrchTarget) {
   if (!cachedLocalClient || cachedLocalClient.key !== key) {
     cachedLocalClient = {
       key,
+      baseUrl: cfg.baseUrl,
       client: createOrchClient({
         baseUrl: cfg.baseUrl,
         getToken: () => cfg.token,
@@ -106,28 +97,14 @@ export async function getTargetClient(target: OrchTarget) {
   return cachedLocalClient.client;
 }
 
-export async function authorizedFetch(
-  target: OrchTarget,
-  apiPath: string,
-  init?: RequestInit,
-): Promise<Response> {
-  const transport = await getTargetTransport(target);
-  const token = await transport.getToken();
-  const headers = new Headers(init?.headers);
-  if (token) headers.set("Authorization", `Bearer ${token}`);
-  return fetch(`${transport.baseUrl}${apiPath}`, { ...init, headers });
-}
-
 export async function streamChat(
   target: OrchTarget,
   req: ChatSendRequestDto,
   onEvent: (ev: UiStreamEventDto) => void,
   signal?: AbortSignal,
 ): Promise<void> {
-  const transport = await getTargetTransport(target);
-  const gen = await streamChatEvents({
-    baseUrl: transport.baseUrl,
-    getToken: transport.getToken,
+  const client = await getTargetClient(target);
+  const gen = await streamChatEvents(client, {
     method: "POST",
     body: req,
     signal,
@@ -142,13 +119,13 @@ export async function attachSessionStream(
   sessionId: string,
   onEvent: (ev: UiStreamEventDto) => void,
   signal?: AbortSignal,
+  includeHistory = true,
 ): Promise<void> {
-  const transport = await getTargetTransport(target);
-  const gen = await streamChatEvents({
-    baseUrl: transport.baseUrl,
-    getToken: transport.getToken,
+  const client = await getTargetClient(target);
+  const gen = await streamChatEvents(client, {
     method: "GET",
     sessionId,
+    includeHistory,
     signal,
   });
   for await (const ev of gen) {
@@ -161,12 +138,12 @@ export async function subscribeUserEvents(
   workspaceUri: string | undefined,
   onEvent: (ev: UserEventDto) => void,
   signal?: AbortSignal,
+  lastEventId?: string,
 ): Promise<void> {
-  const transport = await getTargetTransport(target);
-  const gen = await streamUserEvents({
-    baseUrl: transport.baseUrl,
-    getToken: transport.getToken,
+  const client = await getTargetClient(target);
+  const gen = await streamUserEvents(client, {
     workspaceUri,
+    lastEventId,
     signal,
   });
   for await (const ev of gen) {

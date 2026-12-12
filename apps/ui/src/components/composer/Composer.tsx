@@ -65,7 +65,7 @@ export function Composer({ home }: { home: boolean }) {
   const connectedCount = useConnectorsStore((s) => s.connectors.reduce((n, c) => n + (c.connected ? 1 : 0), 0));
   const setFinderOpen = useFileFinder((s) => s.setOpen);
   const openTerminal = useArtifactsStore((s) => s.openTerminal);
-  const imagesSupported = selectedModel?.supportsImages ?? false;
+  const imagesSupported = selectedModel?.vision ?? false;
   const [notice, setNotice] = useState<string | null>(null);
   const [hasContent, setHasContent] = useState(false);
 

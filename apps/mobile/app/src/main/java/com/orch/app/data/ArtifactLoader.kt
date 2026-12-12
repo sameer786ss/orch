@@ -6,9 +6,10 @@ import android.util.LruCache
 import android.webkit.MimeTypeMap
 import androidx.core.net.toUri
 import com.orch.app.protocol.FileDiffDocumentDto
+import com.orch.app.protocol.OrchConstants
 import com.orch.app.protocol.ToolDiffSummaryDto
+import com.orch.app.protocol.ViewerKind
 import com.orch.app.protocol.apiError
-import com.orch.app.protocol.runCatchingSuspend
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -220,8 +221,8 @@ class ArtifactLoader(
         val extension = name.substringAfterLast('.', "").lowercase()
         val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "application/octet-stream"
         when (classifyKind(extension, mime)) {
-            QuickKind.IMAGE -> {
-                val file = fetch(workspace, path, name)
+            ViewerKind.IMAGE -> {
+                val file = cachedOrFetch(workspace, path, name)
                 ArtifactState.Ready(
                     name = name,
                     path = path,
@@ -231,16 +232,8 @@ class ArtifactLoader(
                     sourceKey = path
                 )
             }
-            QuickKind.BINARY -> ArtifactState.Ready(
-                name = name,
-                path = path,
-                mime = mime,
-                sizeBytes = null,
-                content = ArtifactContent.DownloadOnly,
-                sourceKey = path
-            )
-            QuickKind.PDF -> {
-                val file = fetch(workspace, path, name)
+            ViewerKind.PDF -> {
+                val file = cachedOrFetch(workspace, path, name)
                 ArtifactState.Ready(
                     name = name,
                     path = path,
@@ -250,38 +243,45 @@ class ArtifactLoader(
                     sourceKey = path
                 )
             }
-            QuickKind.TEXT -> {
+            ViewerKind.BINARY, ViewerKind.VIDEO, ViewerKind.AUDIO -> ArtifactState.Ready(
+                name = name,
+                path = path,
+                mime = mime,
+                sizeBytes = null,
+                content = ArtifactContent.DownloadOnly,
+                sourceKey = path
+            )
+            ViewerKind.TEXT, ViewerKind.MARKDOWN -> {
                 val textResp = core.fileText(workspace, path)
                 val displayPath = textResp.path.ifBlank { path }
-                when (textResp.viewerKind) {
-                    "image" -> {
-                        val file = fetch(workspace, path, name)
-                        ArtifactState.Ready(name, displayPath, textResp.mime, file.length(), ArtifactContent.Image(file), path)
+                val resolvedMime = textResp.mime.ifBlank { mime }
+                when (textResp.viewerKind ?: ViewerKind.TEXT) {
+                    ViewerKind.IMAGE -> {
+                        val file = cachedOrFetch(workspace, path, name)
+                        ArtifactState.Ready(name, displayPath, resolvedMime, file.length(), ArtifactContent.Image(file), path)
                     }
-                    "pdf" -> {
-                        val file = fetch(workspace, path, name)
+                    ViewerKind.PDF -> {
+                        val file = cachedOrFetch(workspace, path, name)
                         ArtifactState.Ready(name, displayPath, "application/pdf", file.length(), ArtifactContent.Pdf(file), path)
                     }
-                    "binary", "video", "audio" -> {
-                        val file = runCatchingSuspend { fetch(workspace, path, name) }.getOrNull()
-                        ArtifactState.Ready(name, displayPath, textResp.mime.ifBlank { mime }, file?.length() ?: textResp.sizeBytes, ArtifactContent.DownloadOnly, path)
+                    ViewerKind.BINARY, ViewerKind.VIDEO, ViewerKind.AUDIO -> {
+                        ArtifactState.Ready(name, displayPath, resolvedMime, textResp.sizeBytes, ArtifactContent.DownloadOnly, path)
                     }
-                    else -> {
+                    ViewerKind.TEXT, ViewerKind.MARKDOWN -> {
                         if (textResp.isBinary) {
-                            val file = runCatchingSuspend { fetch(workspace, path, name) }.getOrNull()
-                            ArtifactState.Ready(name, displayPath, textResp.mime.ifBlank { mime }, file?.length() ?: textResp.sizeBytes, ArtifactContent.DownloadOnly, path)
+                            ArtifactState.Ready(name, displayPath, resolvedMime, textResp.sizeBytes, ArtifactContent.DownloadOnly, path)
                         } else {
                             val contentText = textResp.content.orEmpty()
-                            val bytes = if (textResp.truncated) null else contentText.encodeToByteArray().size.toLong()
+                            val bytes = if (textResp.truncated) textResp.sizeBytes else contentText.encodeToByteArray().size.toLong()
                             ArtifactState.Ready(
                                 name = name,
                                 path = displayPath,
-                                mime = textResp.mime.ifBlank { mime },
+                                mime = resolvedMime,
                                 sizeBytes = bytes,
                                 content = ArtifactContent.Text(
                                     text = contentText,
                                     truncated = textResp.truncated,
-                                    markdown = textResp.viewerKind == "markdown"
+                                    markdown = textResp.viewerKind == ViewerKind.MARKDOWN
                                 ),
                                 sourceKey = path
                             )
@@ -292,13 +292,14 @@ class ArtifactLoader(
         }
     }
 
-    private enum class QuickKind { IMAGE, PDF, BINARY, TEXT }
-
-    private fun classifyKind(extension: String, mime: String): QuickKind = when {
-        extension in IMAGE_EXTENSIONS || mime.startsWith("image/") -> QuickKind.IMAGE
-        extension == "pdf" || mime == "application/pdf" -> QuickKind.PDF
-        extension in BINARY_EXTENSIONS -> QuickKind.BINARY
-        else -> QuickKind.TEXT
+    private fun classifyKind(extension: String, mime: String): ViewerKind = when {
+        extension in OrchConstants.IMAGE_VIEWER_EXTENSIONS || mime.startsWith("image/") -> ViewerKind.IMAGE
+        extension in OrchConstants.PDF_EXTENSIONS || mime == "application/pdf" -> ViewerKind.PDF
+        extension in OrchConstants.VIDEO_EXTENSIONS || mime.startsWith("video/") -> ViewerKind.VIDEO
+        extension in OrchConstants.AUDIO_EXTENSIONS || mime.startsWith("audio/") -> ViewerKind.AUDIO
+        extension in OrchConstants.BINARY_EXTENSIONS -> ViewerKind.BINARY
+        extension in OrchConstants.MARKDOWN_EXTENSIONS -> ViewerKind.MARKDOWN
+        else -> ViewerKind.TEXT
     }
 
     private fun readyFromLocalFile(
@@ -313,7 +314,7 @@ class ArtifactLoader(
             ?: mimeOverride
             ?: "application/octet-stream"
         return when (classifyKind(extension, mime)) {
-            QuickKind.IMAGE -> ArtifactState.Ready(
+            ViewerKind.IMAGE -> ArtifactState.Ready(
                 name = name,
                 path = displayPath,
                 mime = mime,
@@ -321,7 +322,7 @@ class ArtifactLoader(
                 content = ArtifactContent.Image(file),
                 sourceKey = sourceKey
             )
-            QuickKind.PDF -> ArtifactState.Ready(
+            ViewerKind.PDF -> ArtifactState.Ready(
                 name = name,
                 path = displayPath,
                 mime = "application/pdf",
@@ -329,7 +330,7 @@ class ArtifactLoader(
                 content = ArtifactContent.Pdf(file),
                 sourceKey = sourceKey
             )
-            QuickKind.BINARY -> ArtifactState.Ready(
+            ViewerKind.BINARY, ViewerKind.VIDEO, ViewerKind.AUDIO -> ArtifactState.Ready(
                 name = name,
                 path = displayPath,
                 mime = mime,
@@ -337,7 +338,7 @@ class ArtifactLoader(
                 content = ArtifactContent.DownloadOnly,
                 sourceKey = sourceKey
             )
-            QuickKind.TEXT -> {
+            ViewerKind.TEXT, ViewerKind.MARKDOWN -> {
                 val maxBytes = MAX_TEXT_PREVIEW_BYTES
                 val totalLen = file.length()
                 val truncated = totalLen > maxBytes
@@ -364,7 +365,7 @@ class ArtifactLoader(
                         content = ArtifactContent.Text(
                             text = rawBytes.toString(Charsets.UTF_8),
                             truncated = truncated,
-                            markdown = extension == "md" || extension == "markdown"
+                            markdown = extension in OrchConstants.MARKDOWN_EXTENSIONS
                         ),
                         sourceKey = sourceKey
                     )
@@ -410,9 +411,12 @@ class ArtifactLoader(
                     val rawUri = path.substringBefore("#name=")
                     copyContentUri(rawUri.toUri(), path, name)
                 }
-                else -> target(workspace, path, name).takeIf { it.isFile && it.length() > 0 } ?: fetch(workspace, path, name)
+                else -> cachedOrFetch(workspace, path, name)
             }
         }
+
+    private suspend fun cachedOrFetch(workspace: String, path: String, name: String): File =
+        target(workspace, path, name).takeIf { it.isFile && it.length() > 0L } ?: fetch(workspace, path, name)
 
     private fun target(workspace: String, path: String, name: String): File {
         val folder = UUID.nameUUIDFromBytes("$workspace|$path".toByteArray()).toString()
@@ -445,16 +449,6 @@ class ArtifactLoader(
         const val MAX_TEXT_PREVIEW_BYTES = 512 * 1024
         const val MAX_DIFF_CACHE = 128
         val UNSAFE = Regex("[^A-Za-z0-9._-]")
-        val IMAGE_EXTENSIONS = setOf("png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "bmp", "ico", "avif", "svg")
-        val BINARY_EXTENSIONS = setOf(
-            "doc", "docx", "docm", "dotx", "dotm",
-            "xls", "xlsx", "xlsm", "xlsb", "xltx", "xltm",
-            "ppt", "pptx", "pptm", "potx", "ppsx",
-            "odt", "ods", "odp", "rtf", "pages", "numbers", "key",
-            "zip", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar",
-            "jar", "apk", "aab", "dex", "class", "so", "dll", "exe", "bin", "dmg", "iso",
-            "mp3", "wav", "ogg", "flac", "aac", "m4a", "mp4", "mov", "mkv", "avi", "webm"
-        )
     }
 }
 

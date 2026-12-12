@@ -79,15 +79,99 @@
           }
         ]
       },
+      "DictationClientFrame": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "Terminate"
+                ]
+              }
+            },
+            "required": [
+              "type"
+            ]
+          }
+        ]
+      },
+      "TerminalClientFrame": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "resize"
+                ]
+              },
+              "cols": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000
+              },
+              "rows": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000
+              }
+            },
+            "required": [
+              "type",
+              "cols",
+              "rows"
+            ]
+          }
+        ]
+      },
+      "TerminalServerFrame": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "exit"
+                ]
+              },
+              "code": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "type",
+              "code"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "error"
+                ]
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "message"
+            ]
+          }
+        ]
+      },
       "HealthResponse": {
         "type": "object",
         "properties": {
           "status": {
-            "type": "string",
-            "enum": [
-              "ok",
-              "draining"
-            ]
+            "$ref": "#/components/schemas/HealthStatus"
           },
           "version": {
             "type": "string"
@@ -102,15 +186,51 @@
           "node"
         ]
       },
-      "AuthHandoffResponse": {
+      "HealthStatus": {
+        "type": "string",
+        "enum": [
+          "ok",
+          "draining"
+        ]
+      },
+      "AndroidRelease": {
         "type": "object",
         "properties": {
-          "code": {
+          "versionCode": {
+            "type": "integer"
+          },
+          "versionName": {
             "type": "string"
+          },
+          "tag": {
+            "type": "string"
+          },
+          "downloadUrl": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "sizeBytes": {
+            "type": "integer"
+          },
+          "releaseNotes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mandatory": {
+            "type": "boolean"
           }
         },
         "required": [
-          "code"
+          "versionCode",
+          "versionName",
+          "tag",
+          "downloadUrl",
+          "sha256",
+          "sizeBytes"
         ]
       },
       "ApiError": {
@@ -126,6 +246,17 @@
         },
         "required": [
           "error",
+          "code"
+        ]
+      },
+      "AuthHandoffResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          }
+        },
+        "required": [
           "code"
         ]
       },
@@ -274,7 +405,17 @@
             }
           },
           "latestAndroidRelease": {
-            "$ref": "#/components/schemas/AndroidRelease"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AndroidRelease"
+              },
+              {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            ]
           }
         },
         "required": [
@@ -330,13 +471,9 @@
       "ThinkingLevel": {
         "type": "string",
         "enum": [
-          "off",
-          "minimal",
           "low",
           "medium",
-          "high",
-          "xhigh",
-          "max"
+          "high"
         ]
       },
       "ClientLimits": {
@@ -421,49 +558,6 @@
           "updatedAt"
         ]
       },
-      "AndroidRelease": {
-        "type": [
-          "object",
-          "null"
-        ],
-        "properties": {
-          "versionCode": {
-            "type": "integer"
-          },
-          "versionName": {
-            "type": "string"
-          },
-          "tag": {
-            "type": "string"
-          },
-          "downloadUrl": {
-            "type": "string"
-          },
-          "sha256": {
-            "type": "string"
-          },
-          "sizeBytes": {
-            "type": "integer"
-          },
-          "releaseNotes": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "mandatory": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "versionCode",
-          "versionName",
-          "tag",
-          "downloadUrl",
-          "sha256",
-          "sizeBytes"
-        ]
-      },
       "CreateProjectRequest": {
         "type": "object",
         "properties": {
@@ -536,6 +630,9 @@
           "totalOutputTokens": {
             "type": "integer"
           },
+          "latestContextTokens": {
+            "type": "integer"
+          },
           "totalCostUsd": {
             "type": "number"
           },
@@ -563,6 +660,7 @@
           "thinkingLevel",
           "totalInputTokens",
           "totalOutputTokens",
+          "latestContextTokens",
           "totalCostUsd",
           "isRunning",
           "createdAt",
@@ -582,8 +680,7 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ChatMessageView"
-            },
-            "default": []
+            }
           },
           "latestUsage": {
             "$ref": "#/components/schemas/TurnUsage"
@@ -592,8 +689,7 @@
             "type": "object",
             "additionalProperties": {
               "$ref": "#/components/schemas/FileDiffDocument"
-            },
-            "default": {}
+            }
           },
           "hasMore": {
             "type": "boolean"
@@ -611,6 +707,8 @@
         "required": [
           "sessionId",
           "cwd",
+          "messages",
+          "diffs",
           "hasMore",
           "isRunning"
         ]
@@ -622,11 +720,7 @@
             "type": "string"
           },
           "role": {
-            "type": "string",
-            "enum": [
-              "user",
-              "assistant"
-            ]
+            "$ref": "#/components/schemas/MessageRole"
           },
           "ts": {
             "type": "integer"
@@ -641,15 +735,13 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/AttachmentView"
-            },
-            "default": []
+            }
           },
           "items": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/MessageItemView"
-            },
-            "default": []
+            }
           },
           "streaming": {
             "type": "boolean"
@@ -670,7 +762,16 @@
         "required": [
           "id",
           "role",
-          "ts"
+          "ts",
+          "attachments",
+          "items"
+        ]
+      },
+      "MessageRole": {
+        "type": "string",
+        "enum": [
+          "user",
+          "assistant"
         ]
       },
       "AttachmentView": {
@@ -698,12 +799,12 @@
             ]
           },
           "isImage": {
-            "type": "boolean",
-            "default": false
+            "type": "boolean"
           }
         },
         "required": [
-          "name"
+          "name",
+          "isImage"
         ]
       },
       "MessageItemView": {
@@ -721,12 +822,10 @@
                 "type": "string"
               },
               "active": {
-                "type": "boolean",
-                "default": false
+                "type": "boolean"
               },
               "stopped": {
-                "type": "boolean",
-                "default": false
+                "type": "boolean"
               },
               "durationMs": {
                 "type": [
@@ -737,7 +836,9 @@
             },
             "required": [
               "type",
-              "id"
+              "id",
+              "active",
+              "stopped"
             ]
           },
           {
@@ -753,12 +854,10 @@
                 "type": "string"
               },
               "text": {
-                "type": "string",
-                "default": ""
+                "type": "string"
               },
               "active": {
-                "type": "boolean",
-                "default": false
+                "type": "boolean"
               },
               "durationMs": {
                 "type": [
@@ -769,7 +868,9 @@
             },
             "required": [
               "type",
-              "id"
+              "id",
+              "text",
+              "active"
             ]
           },
           {
@@ -788,13 +889,7 @@
                 "type": "string"
               },
               "status": {
-                "type": "string",
-                "enum": [
-                  "running",
-                  "completed",
-                  "error"
-                ],
-                "default": "completed"
+                "$ref": "#/components/schemas/ToolCallStatus"
               },
               "display": {
                 "$ref": "#/components/schemas/ToolDisplayInfo"
@@ -819,6 +914,7 @@
               "type",
               "id",
               "name",
+              "status",
               "display"
             ]
           },
@@ -835,13 +931,13 @@
                 "type": "string"
               },
               "text": {
-                "type": "string",
-                "default": ""
+                "type": "string"
               }
             },
             "required": [
               "type",
-              "id"
+              "id",
+              "text"
             ]
           },
           {
@@ -857,19 +953,27 @@
                 "type": "string"
               },
               "ts": {
-                "type": "integer",
-                "default": 0
+                "type": "integer"
               },
               "originalMessageCount": {
-                "type": "integer",
-                "default": 0
+                "type": "integer"
               }
             },
             "required": [
               "type",
-              "id"
+              "id",
+              "ts",
+              "originalMessageCount"
             ]
           }
+        ]
+      },
+      "ToolCallStatus": {
+        "type": "string",
+        "enum": [
+          "running",
+          "completed",
+          "error"
         ]
       },
       "ToolDisplayInfo": {
@@ -927,14 +1031,14 @@
             ]
           },
           "opensArtifact": {
-            "type": "boolean",
-            "default": false
+            "type": "boolean"
           }
         },
         "required": [
           "label",
           "activeLabel",
-          "icon"
+          "icon",
+          "opensArtifact"
         ]
       },
       "ToolIcon": {
@@ -1002,26 +1106,28 @@
         ],
         "properties": {
           "contextTokens": {
-            "type": "integer",
-            "default": 0
+            "type": "integer"
           },
           "cachedTokens": {
-            "type": "integer",
-            "default": 0
+            "type": "integer"
           },
           "inputTokens": {
-            "type": "integer",
-            "default": 0
+            "type": "integer"
           },
           "outputTokens": {
-            "type": "integer",
-            "default": 0
+            "type": "integer"
           },
           "reasoningTokens": {
-            "type": "integer",
-            "default": 0
+            "type": "integer"
           }
-        }
+        },
+        "required": [
+          "contextTokens",
+          "cachedTokens",
+          "inputTokens",
+          "outputTokens",
+          "reasoningTokens"
+        ]
       },
       "FileDiffDocument": {
         "type": "object",
@@ -1039,8 +1145,7 @@
             "type": "integer"
           },
           "truncated": {
-            "type": "boolean",
-            "default": false
+            "type": "boolean"
           },
           "hunks": {
             "type": "array",
@@ -1054,6 +1159,7 @@
           "kind",
           "added",
           "removed",
+          "truncated",
           "hunks"
         ]
       },
@@ -1190,6 +1296,9 @@
           },
           "thinkingLevel": {
             "$ref": "#/components/schemas/ThinkingLevel"
+          },
+          "clientMessageId": {
+            "type": "string"
           }
         },
         "required": [
@@ -1248,15 +1357,13 @@
                 "type": "array",
                 "items": {
                   "$ref": "#/components/schemas/ChatMessageView"
-                },
-                "default": []
+                }
               },
               "diffs": {
                 "type": "object",
                 "additionalProperties": {
                   "$ref": "#/components/schemas/FileDiffDocument"
-                },
-                "default": {}
+                }
               },
               "activeTurn": {
                 "$ref": "#/components/schemas/ChatMessageView"
@@ -1265,15 +1372,13 @@
                 "type": "array",
                 "items": {
                   "type": "string"
-                },
-                "default": []
+                }
               },
               "followUp": {
                 "type": "array",
                 "items": {
                   "type": "string"
-                },
-                "default": []
+                }
               },
               "isRunning": {
                 "type": "boolean"
@@ -1281,6 +1386,10 @@
             },
             "required": [
               "type",
+              "messages",
+              "diffs",
+              "steering",
+              "followUp",
               "isRunning"
             ]
           },
@@ -1340,19 +1449,19 @@
                 "type": "array",
                 "items": {
                   "type": "string"
-                },
-                "default": []
+                }
               },
               "followUp": {
                 "type": "array",
                 "items": {
                   "type": "string"
-                },
-                "default": []
+                }
               }
             },
             "required": [
-              "type"
+              "type",
+              "steering",
+              "followUp"
             ]
           },
           {
@@ -1368,21 +1477,17 @@
                 "type": "string"
               },
               "itemType": {
-                "type": "string",
-                "enum": [
-                  "text",
-                  "reasoning"
-                ]
+                "$ref": "#/components/schemas/ItemDeltaType"
               },
               "delta": {
-                "type": "string",
-                "default": ""
+                "type": "string"
               }
             },
             "required": [
               "type",
               "itemId",
-              "itemType"
+              "itemType",
+              "delta"
             ]
           },
           {
@@ -1527,14 +1632,21 @@
                 ]
               },
               "aborted": {
-                "type": "boolean",
-                "default": false
+                "type": "boolean"
               }
             },
             "required": [
-              "type"
+              "type",
+              "aborted"
             ]
           }
+        ]
+      },
+      "ItemDeltaType": {
+        "type": "string",
+        "enum": [
+          "text",
+          "reasoning"
         ]
       },
       "ChatSessionActionRequest": {
@@ -1547,41 +1659,6 @@
         },
         "required": [
           "sessionId"
-        ]
-      },
-      "UploadRef": {
-        "type": "object",
-        "properties": {
-          "uploadKey": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "mime": {
-            "type": "string"
-          },
-          "sizeBytes": {
-            "type": "integer"
-          },
-          "width": {
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "height": {
-            "type": [
-              "integer",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "uploadKey",
-          "name",
-          "mime",
-          "sizeBytes"
         ]
       },
       "FileListResponse": {
@@ -1669,6 +1746,7 @@
           "path",
           "mime",
           "isBinary",
+          "viewerKind",
           "truncated",
           "sizeBytes"
         ]
@@ -1683,8 +1761,7 @@
           "video",
           "audio",
           "binary"
-        ],
-        "default": "text"
+        ]
       },
       "FileSearchResponse": {
         "type": "object",
@@ -1814,14 +1891,14 @@
                 "type": "array",
                 "items": {
                   "type": "string"
-                },
-                "default": []
+                }
               }
             },
             "required": [
               "type",
               "seq",
-              "workspaceUri"
+              "workspaceUri",
+              "paths"
             ]
           },
           {
@@ -1923,12 +2000,7 @@
             "minLength": 1
           },
           "topic": {
-            "type": "string",
-            "enum": [
-              "general",
-              "news",
-              "finance"
-            ]
+            "$ref": "#/components/schemas/WebSearchTopic"
           },
           "includeDomains": {
             "type": "array",
@@ -1945,6 +2017,14 @@
         },
         "required": [
           "query"
+        ]
+      },
+      "WebSearchTopic": {
+        "type": "string",
+        "enum": [
+          "general",
+          "news",
+          "finance"
         ]
       },
       "ComposioToolkitsResponse": {
@@ -2050,8 +2130,7 @@
           "limit": {
             "type": "integer",
             "minimum": 1,
-            "maximum": 30,
-            "default": 10
+            "maximum": 30
           }
         },
         "required": [
@@ -2154,7 +2233,7 @@
           "prompt"
         ]
       },
-      "TranscribeTicketResponse": {
+      "WsTicketResponse": {
         "type": "object",
         "properties": {
           "ticket": {
@@ -2163,6 +2242,9 @@
           "wsPath": {
             "type": "string"
           },
+          "expiresInSecs": {
+            "type": "integer"
+          },
           "sampleRate": {
             "type": "integer"
           }
@@ -2170,7 +2252,28 @@
         "required": [
           "ticket",
           "wsPath",
-          "sampleRate"
+          "expiresInSecs"
+        ]
+      },
+      "WsTicketRequest": {
+        "type": "object",
+        "properties": {
+          "purpose": {
+            "$ref": "#/components/schemas/WsTicketPurpose"
+          },
+          "workspaceUri": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "purpose"
+        ]
+      },
+      "WsTicketPurpose": {
+        "type": "string",
+        "enum": [
+          "terminal",
+          "transcribe"
         ]
       }
     },
@@ -2191,6 +2294,47 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/releases/android": {
+      "get": {
+        "operationId": "latestAndroidRelease",
+        "security": [],
+        "tags": [
+          "System"
+        ],
+        "responses": {
+          "200": {
+            "description": "Latest published Android APK release metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AndroidRelease"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "API error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "API error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -3112,6 +3256,17 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "required": false,
+            "name": "includeHistory",
+            "in": "query"
           }
         ],
         "responses": {
@@ -3306,7 +3461,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UploadRef"
+                  "$ref": "#/components/schemas/AttachmentRef"
                 }
               }
             }
@@ -3934,19 +4089,39 @@
         }
       }
     },
-    "/v1/transcribe/ticket": {
+    "/v1/ws/ticket": {
       "post": {
-        "operationId": "transcribeTicket",
+        "operationId": "createWsTicket",
         "tags": [
-          "Transcribe"
+          "WebSocket"
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WsTicketRequest"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "description": "Short-lived WebSocket dictation ticket",
+            "description": "Single-use short-lived WebSocket authentication ticket",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TranscribeTicketResponse"
+                  "$ref": "#/components/schemas/WsTicketResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "API error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }

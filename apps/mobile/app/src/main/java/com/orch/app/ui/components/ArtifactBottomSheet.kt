@@ -327,9 +327,7 @@ private fun AndroidXPdfViewer(file: File) {
 
     val loadState by produceState<PdfLoadState>(PdfLoadState.Loading, fileKey) {
         value = try {
-            val contentUri = runCatching {
-                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-            }.getOrElse { Uri.fromFile(file) }
+            val contentUri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
             val doc = pdfLoader.openDocument(uri = contentUri, password = null)
             PdfLoadState.Ready(doc)
         } catch (se: SecurityException) {

@@ -1,13 +1,8 @@
 import * as Sentry from "@sentry/react";
+import { scrubSecretText } from "@orch/protocol";
 import { IS_WEB, SENTRY_DSN_UI } from "./env";
 
-const SECRET_QUERY_RE = /((?:ticket|token|code|code_verifier|refresh_token|access_token|id_token|api_key|secret)=)[^&\s]+/gi;
-const BEARER_RE = /Bearer\s+[A-Za-z0-9._~+/=-]+/gi;
 const SENSITIVE_KEY_RE = /authorization|cookie|token|secret|password|ticket|verifier|api_key|apikey/i;
-
-function scrubText(value: string): string {
-  return value.replace(SECRET_QUERY_RE, "$1[REDACTED]").replace(BEARER_RE, "Bearer [REDACTED]");
-}
 
 function scrubRecord(record: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -15,7 +10,7 @@ function scrubRecord(record: Record<string, unknown>): Record<string, unknown> {
     if (SENSITIVE_KEY_RE.test(k)) {
       out[k] = "[REDACTED]";
     } else if (typeof v === "string") {
-      out[k] = scrubText(v);
+      out[k] = scrubSecretText(v);
     } else {
       out[k] = v;
     }
@@ -37,7 +32,7 @@ export function initSentry(): void {
     maxBreadcrumbs: 100,
     beforeBreadcrumb(breadcrumb) {
       if (breadcrumb.message) {
-        breadcrumb.message = scrubText(breadcrumb.message);
+        breadcrumb.message = scrubSecretText(breadcrumb.message);
       }
       if (breadcrumb.data && typeof breadcrumb.data === "object") {
         breadcrumb.data = scrubRecord(breadcrumb.data as Record<string, unknown>);
@@ -46,23 +41,23 @@ export function initSentry(): void {
     },
     beforeSend(event) {
       if (event.message) {
-        event.message = scrubText(event.message);
+        event.message = scrubSecretText(event.message);
       }
       if (event.exception?.values) {
         for (const ex of event.exception.values) {
-          if (ex.value) ex.value = scrubText(ex.value);
+          if (ex.value) ex.value = scrubSecretText(ex.value);
         }
       }
       if (event.request) {
-        if (event.request.url) event.request.url = scrubText(event.request.url);
+        if (event.request.url) event.request.url = scrubSecretText(event.request.url);
         if (typeof event.request.query_string === "string") {
-          event.request.query_string = scrubText(event.request.query_string);
+          event.request.query_string = scrubSecretText(event.request.query_string);
         }
         delete event.request.cookies;
         if (event.request.headers) {
           const cleanHeaders: Record<string, string> = {};
           for (const [k, v] of Object.entries(event.request.headers)) {
-            cleanHeaders[k] = SENSITIVE_KEY_RE.test(k) ? "[REDACTED]" : scrubText(String(v));
+            cleanHeaders[k] = SENSITIVE_KEY_RE.test(k) ? "[REDACTED]" : scrubSecretText(String(v));
           }
           event.request.headers = cleanHeaders;
         }

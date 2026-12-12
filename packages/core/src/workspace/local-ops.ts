@@ -108,7 +108,6 @@ export async function listLocalWorkspaceFiles(
     return { entries: sortDirEntries(entries), truncated };
   }
 
-  // Recursive breadth-first scan across workspace root up to MAX_DIR_ENTRIES
   const queue: string[] = [root];
   while (queue.length > 0 && !truncated) {
     const current = queue.shift()!;
@@ -144,37 +143,53 @@ export async function readLocalFileContent(
   filePath: string,
 ): Promise<FileContentResponseDto> {
   const { fullPath, relPath } = await resolveConfinedPath(rootDir, filePath);
-  const st = await fs.stat(fullPath).catch(() => null);
-  if (!st || !st.isFile()) {
+  const fh = await fs.open(fullPath, "r").catch(() => null);
+  if (!fh) {
     throw OrchError.notFound(`File not found: ${filePath}`);
   }
-  const raw = await fs.readFile(fullPath);
-  const mimeType = detectMimeType(fullPath, raw);
-  const binary = isBinaryBuffer(raw) || !isTextMimeType(mimeType);
+  try {
+    const st = await fh.stat();
+    if (!st.isFile()) {
+      throw OrchError.notFound(`File not found: ${filePath}`);
+    }
+    const maxRead = Math.min(st.size, MAX_TEXT_FILE_BYTES + 1);
+    const buf = Buffer.allocUnsafe(maxRead);
+    let offset = 0;
+    while (offset < maxRead) {
+      const { bytesRead } = await fh.read(buf, offset, maxRead - offset, offset);
+      if (bytesRead <= 0) break;
+      offset += bytesRead;
+    }
+    const raw = buf.subarray(0, offset);
+    const mimeType = detectMimeType(fullPath, raw);
+    const binary = isBinaryBuffer(raw) || !isTextMimeType(mimeType);
 
-  if (binary) {
+    if (binary) {
+      return {
+        path: relPath,
+        mime: mimeType,
+        isBinary: true,
+        viewerKind: classifyViewerKind(relPath, mimeType, true),
+        content: null,
+        truncated: false,
+        sizeBytes: st.size,
+      };
+    }
+
+    const truncated = st.size > MAX_TEXT_FILE_BYTES;
+    const textSlice = truncated ? raw.subarray(0, MAX_TEXT_FILE_BYTES) : raw;
     return {
       path: relPath,
       mime: mimeType,
-      isBinary: true,
-      viewerKind: classifyViewerKind(relPath, mimeType, true),
-      content: null,
-      truncated: false,
+      isBinary: false,
+      viewerKind: classifyViewerKind(relPath, mimeType, false),
+      content: textSlice.toString("utf8"),
+      truncated,
       sizeBytes: st.size,
     };
+  } finally {
+    await fh.close();
   }
-
-  const truncated = raw.length > MAX_TEXT_FILE_BYTES;
-  const textSlice = truncated ? raw.subarray(0, MAX_TEXT_FILE_BYTES) : raw;
-  return {
-    path: relPath,
-    mime: mimeType,
-    isBinary: false,
-    viewerKind: classifyViewerKind(relPath, mimeType, false),
-    content: textSlice.toString("utf8"),
-    truncated,
-    sizeBytes: st.size,
-  };
 }
 
 export async function readLocalFileBytes(
@@ -197,9 +212,7 @@ export async function searchLocalWorkspaceFiles(
   const q = query.trim();
   if (!q) return { matches: [], truncated: false };
   const { root } = await resolveConfinedPath(rootDir, ".");
-  const matches: FileSearchMatchDto[] = [];
 
-  // Prefer ripgrep when available on PATH
   try {
     const args = [
       "--line-number",
@@ -221,40 +234,9 @@ export async function searchLocalWorkspaceFiles(
     return parseRipgrepLines(stdout, MAX_SEARCH_RESULTS);
   } catch (err) {
     const code = (err as { code?: string | number }).code;
-    // Exit status 1 means "no matches" in rg
     if (code === 1) return { matches: [], truncated: false };
+    throw OrchError.internal(
+      err instanceof Error ? `Workspace search failed: ${err.message}` : "Workspace search failed",
+    );
   }
-
-  // Fallback JS recursive filename & content search if rg is unavailable
-  const lower = q.toLowerCase();
-  const { entries } = await listLocalWorkspaceFiles(root);
-  for (const entry of entries) {
-    if (matches.length >= MAX_SEARCH_RESULTS) {
-      return { matches, truncated: true };
-    }
-    if (entry.path.toLowerCase().includes(lower)) {
-      matches.push({ path: entry.path, line: null, text: null });
-    }
-    if (entry.isDir || (entry.sizeBytes ?? 0) > 512_000) continue;
-    try {
-      const buf = await fs.readFile(path.join(root, entry.path));
-      if (isBinaryBuffer(buf)) continue;
-      const lines = buf.toString("utf8").split("\n");
-      for (let i = 0; i < lines.length; i++) {
-        if (lines[i]!.toLowerCase().includes(lower)) {
-          matches.push({
-            path: entry.path,
-            line: i + 1,
-            text: lines[i]!.trimEnd().slice(0, 300),
-          });
-          if (matches.length >= MAX_SEARCH_RESULTS) {
-            return { matches, truncated: true };
-          }
-        }
-      }
-    } catch {
-      // Skip unreadable file
-    }
-  }
-  return { matches, truncated: false };
 }

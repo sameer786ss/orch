@@ -1,4 +1,5 @@
 import {
+  OrchError,
   createOrchApp,
   type OrchHost,
   type OrchRepository,
@@ -7,12 +8,13 @@ import {
 } from "@orch/core";
 import { CLOUD_WORKSPACE_PREFIX, type AndroidReleaseDto } from "@orch/protocol";
 import {
+  androidReleaseRoute,
   authAbandonRoute,
   authExchangeRoute,
   authHandoffRoute,
   authRefreshRoute,
   gatewayChatCompletionsRoute,
-  transcribeTicketRoute,
+  wsTicketRoute,
 } from "@orch/protocol/routes";
 import * as Sentry from "@sentry/node";
 import type { Sandbox } from "e2b";
@@ -24,79 +26,96 @@ import type { CloudConfig } from "./config.ts";
 import type { CloudE2bManager } from "./e2b.ts";
 import type { CloudGateways } from "./gateways.ts";
 
-let cachedRelease: { expiresAt: number; value: AndroidReleaseDto | null } | null = null;
+let cachedRelease: {
+  expiresAt: number;
+  etag: string | null;
+  value: AndroidReleaseDto | null;
+} | null = null;
 
 async function fetchLatestAndroidRelease(
-  repo: string | null | undefined,
-  githubToken: string | null | undefined,
+  repo: string,
+  githubToken: string,
 ): Promise<AndroidReleaseDto | null> {
-  if (!repo) return null;
   const now = Date.now();
   if (cachedRelease && cachedRelease.expiresAt > now) {
     return cachedRelease.value;
   }
-  try {
-    const headers: Record<string, string> = {
-      Accept: "application/vnd.github+json",
-      "User-Agent": "Orch-Cloud/2.0",
-    };
-    if (githubToken) headers.Authorization = `Bearer ${githubToken}`;
-    const relResp = await fetch(
-      `https://api.github.com/repos/${repo}/releases?per_page=30`,
-      { headers, signal: AbortSignal.timeout(4000) },
-    );
-    if (!relResp.ok) throw new Error(`GitHub HTTP ${relResp.status}`);
-    const releases = (await relResp.json()) as Array<{
-      tag_name?: string;
-      draft?: boolean;
-      prerelease?: boolean;
-      body?: string | null;
-      assets?: Array<{ name?: string; browser_download_url?: string }>;
-    }>;
-    for (const rel of releases) {
-      if (rel.draft || rel.prerelease || !rel.tag_name) continue;
-      const manifestAsset = rel.assets?.find((a) => a.name === "app-latest.json");
-      if (!manifestAsset?.browser_download_url) continue;
-      const manResp = await fetch(manifestAsset.browser_download_url, {
-        headers,
-        signal: AbortSignal.timeout(4000),
-      });
-      if (!manResp.ok) continue;
-      const m = (await manResp.json()) as {
-        versionCode?: number;
-        versionName?: string;
-        abi?: string;
-        apkUrl?: string;
-        sha256?: string;
-        sizeBytes?: number;
-      };
-      if (
-        (!m.abi || m.abi === "arm64-v8a") &&
-        typeof m.versionCode === "number" &&
-        m.versionCode > 0 &&
-        typeof m.apkUrl === "string" &&
-        m.apkUrl.startsWith("https://") &&
-        typeof m.sha256 === "string" &&
-        /^[0-9a-fA-F]{64}$/.test(m.sha256)
-      ) {
-        const value: AndroidReleaseDto = {
-          versionCode: m.versionCode,
-          versionName: m.versionName?.trim() || rel.tag_name,
-          tag: m.versionName?.trim() ? `v${m.versionName.trim()}` : rel.tag_name,
-          downloadUrl: m.apkUrl,
-          sha256: m.sha256.toLowerCase(),
-          sizeBytes: m.sizeBytes ?? 0,
-          releaseNotes: rel.body ?? null,
-        };
-        cachedRelease = { expiresAt: now + 600_000, value };
-        return value;
-      }
-    }
-    cachedRelease = { expiresAt: now + 300_000, value: null };
-    return null;
-  } catch {
-    return cachedRelease?.value ?? null;
+
+  const headers: Record<string, string> = {
+    Accept: "application/vnd.github+json",
+    "User-Agent": "Orch-Cloud/2.0",
+    Authorization: `Bearer ${githubToken}`,
+  };
+  if (cachedRelease?.etag) {
+    headers["If-None-Match"] = cachedRelease.etag;
   }
+
+  const relResp = await fetch(
+    `https://api.github.com/repos/${repo}/releases?per_page=30`,
+    { headers, signal: AbortSignal.timeout(4000) },
+  );
+  if (relResp.status === 304 && cachedRelease) {
+    cachedRelease = { ...cachedRelease, expiresAt: now + 600_000 };
+    return cachedRelease.value;
+  }
+  if (!relResp.ok) {
+    throw OrchError.unavailable(`GitHub Releases HTTP ${relResp.status}`);
+  }
+  const etag = relResp.headers.get("etag");
+  const releases = (await relResp.json()) as Array<{
+    tag_name?: string;
+    draft?: boolean;
+    prerelease?: boolean;
+    body?: string | null;
+    assets?: Array<{ name?: string; browser_download_url?: string }>;
+  }>;
+
+  for (const rel of releases) {
+    if (rel.draft || rel.prerelease || !rel.tag_name) continue;
+    const manifestAsset = rel.assets?.find((a) => a.name === "app-latest.json");
+    if (!manifestAsset?.browser_download_url) continue;
+    const manResp = await fetch(manifestAsset.browser_download_url, {
+      headers: {
+        Accept: "application/octet-stream",
+        "User-Agent": "Orch-Cloud/2.0",
+        Authorization: `Bearer ${githubToken}`,
+      },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!manResp.ok) continue;
+    const m = (await manResp.json()) as {
+      versionCode?: number;
+      versionName?: string;
+      abi?: string;
+      apkUrl?: string;
+      sha256?: string;
+      sizeBytes?: number;
+    };
+    if (
+      (!m.abi || m.abi === "arm64-v8a") &&
+      typeof m.versionCode === "number" &&
+      m.versionCode > 0 &&
+      typeof m.apkUrl === "string" &&
+      m.apkUrl.startsWith("https://") &&
+      typeof m.sha256 === "string" &&
+      /^[0-9a-fA-F]{64}$/.test(m.sha256)
+    ) {
+      const value: AndroidReleaseDto = {
+        versionCode: m.versionCode,
+        versionName: m.versionName?.trim() || rel.tag_name,
+        tag: m.versionName?.trim() ? `v${m.versionName.trim()}` : rel.tag_name,
+        downloadUrl: m.apkUrl,
+        sha256: m.sha256.toLowerCase(),
+        sizeBytes: m.sizeBytes ?? 0,
+        releaseNotes: rel.body ?? null,
+      };
+      cachedRelease = { expiresAt: now + 600_000, etag, value };
+      return value;
+    }
+  }
+
+  cachedRelease = { expiresAt: now + 300_000, etag, value: null };
+  return null;
 }
 
 export interface CloudAppDeps {
@@ -122,14 +141,22 @@ const PUBLIC_AUTH_PATHS = new Set([
   "/v1/auth/exchange",
   "/v1/auth/refresh",
   "/v1/auth/abandon",
+  "/v1/releases/android",
 ]);
 
 export function createCloudApp(deps: CloudAppDeps) {
+  const getLatestAndroidRelease = () =>
+    fetchLatestAndroidRelease(
+      deps.config.androidUpdateRepo,
+      deps.config.githubToken,
+    );
+
   return createOrchApp({
     repo: deps.repo,
     host: deps.host,
     events: deps.events,
     uploads: deps.uploads,
+    allowedOrigins: deps.config.allowedOrigins,
     isDraining: deps.isDraining,
     onRequest: (info) => {
       deps.logger?.info(info, "http request");
@@ -142,11 +169,7 @@ export function createCloudApp(deps: CloudAppDeps) {
     authenticate: (c) =>
       deps.auth.verifyBearerToken(c.req.header("authorization") || ""),
     getBudget: (userId) => deps.budget.getStatus(userId),
-    getLatestAndroidRelease: () =>
-      fetchLatestAndroidRelease(
-        deps.config.androidUpdateRepo,
-        deps.config.githubToken,
-      ),
+    getLatestAndroidRelease,
     workspace: {
       async createProject(_userId, body) {
         const id = randomUUID();
@@ -181,12 +204,12 @@ export function createCloudApp(deps: CloudAppDeps) {
       },
     },
     integrations: {
-      webSearch: (args) => deps.gateways.webSearch(args),
+      webSearch: (args, signal) => deps.gateways.webSearch(args, signal),
       listToolkits: (userId) => deps.gateways.listToolkits(userId),
-      searchTools: (userId, query, toolkit, limit) =>
-        deps.gateways.searchTools(userId, query, toolkit, limit),
-      executeTool: (userId, slug, args) =>
-        deps.gateways.executeTool(userId, slug, args ?? {}),
+      searchTools: (userId, query, toolkit, limit, signal) =>
+        deps.gateways.searchTools(userId, query, toolkit, limit, signal),
+      executeTool: (userId, slug, args, signal) =>
+        deps.gateways.executeTool(userId, slug, args ?? {}, signal),
       connectToolkit: (userId, toolkit, callbackUrl) =>
         deps.gateways.connectToolkit(userId, toolkit, callbackUrl),
       disconnectConnection: (userId, id) =>
@@ -194,6 +217,15 @@ export function createCloudApp(deps: CloudAppDeps) {
       generateTitle: (_userId, prompt) => deps.gateways.generateTitle(prompt),
     },
     mountPublicRoutes: (app) => {
+      app.openapi(androidReleaseRoute, async (c) => {
+        const release = await getLatestAndroidRelease();
+        if (!release) {
+          throw OrchError.notFound("No published Android release found");
+        }
+        c.header("Cache-Control", "public, max-age=300, stale-while-revalidate=600");
+        return c.json(release, 200);
+      });
+
       app.openapi(authExchangeRoute, async (c) => {
         const body = c.req.valid("json");
         const tokens = await deps.auth.exchangeHandoffCode(
@@ -227,9 +259,14 @@ export function createCloudApp(deps: CloudAppDeps) {
         return c.json({ code }, 200);
       });
 
-      app.openapi(transcribeTicketRoute, (c) => {
+      app.openapi(wsTicketRoute, (c) => {
         const user = c.get("user");
-        const ticket = deps.gateways.issueTranscribeTicket(user.id);
+        const body = c.req.valid("json");
+        const ticket = deps.gateways.issueWsTicket(
+          user.id,
+          body.purpose,
+          body.workspaceUri,
+        );
         return c.json(ticket, 200);
       });
 

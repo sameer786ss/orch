@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,7 +20,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,6 +64,10 @@ private val QUICK_KEYS = listOf(
     QuickKey("Enter", "\r")
 )
 
+private const val INITIAL_FONT_SP = 12f
+private const val MONOSPACE_WIDTH_RATIO = 0.6f
+private const val MONOSPACE_LINE_RATIO = 1.35f
+
 @Composable
 fun TerminalSheet(
     repoName: String,
@@ -67,7 +75,6 @@ fun TerminalSheet(
     terminal: TerminalUi,
     onConnect: (workspace: String, cols: Int, rows: Int) -> Unit,
     onInput: (String) -> Unit,
-    onResize: (cols: Int, rows: Int) -> Unit,
     onClear: () -> Unit,
     onDisconnect: () -> Unit,
     onDismiss: () -> Unit
@@ -82,7 +89,6 @@ fun TerminalSheet(
             terminal = terminal,
             onConnect = onConnect,
             onInput = onInput,
-            onResize = onResize,
             onClear = onClear,
             onDisconnect = onDisconnect,
             onDismiss = onDismiss
@@ -97,16 +103,19 @@ fun TerminalPanelContent(
     terminal: TerminalUi,
     onConnect: (workspace: String, cols: Int, rows: Int) -> Unit,
     onInput: (String) -> Unit,
-    onResize: (cols: Int, rows: Int) -> Unit,
     onClear: () -> Unit,
     onDisconnect: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val focusRequester = remember { FocusRequester() }
     val uriHandler = LocalUriHandler.current
+    var measuredCols by remember { mutableIntStateOf(0) }
+    var measuredRows by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(workspace) {
-        onConnect(workspace, 80, 24)
+    LaunchedEffect(workspace, measuredCols, measuredRows) {
+        if (measuredCols > 0 && measuredRows > 0) {
+            onConnect(workspace, measuredCols, measuredRows)
+        }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -164,7 +173,11 @@ fun TerminalPanelContent(
                         )
                     }
                 } else {
-                    IconButton(onClick = { onConnect(workspace, 80, 24) }) {
+                    IconButton(onClick = {
+                        val cols = if (measuredCols > 0) measuredCols else 80
+                        val rows = if (measuredRows > 0) measuredRows else 24
+                        onConnect(workspace, cols, rows)
+                    }) {
                         Codicon(
                             glyph = Codicons.Refresh,
                             contentDescription = "Reconnect",
@@ -183,20 +196,27 @@ fun TerminalPanelContent(
             )
         }
 
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
                 .background(OrchObsidianDeep)
                 .padding(horizontal = 6.dp, vertical = 4.dp)
         ) {
+            val estCols = (maxWidth.value / (INITIAL_FONT_SP * MONOSPACE_WIDTH_RATIO)).toInt().coerceIn(20, 240)
+            val estRows = (maxHeight.value / (INITIAL_FONT_SP * MONOSPACE_LINE_RATIO)).toInt().coerceIn(8, 100)
+            if (measuredCols == 0 || measuredRows == 0) {
+                measuredCols = estCols
+                measuredRows = estRows
+            }
+
             val emulator = terminal.emulator
             if (emulator != null) {
                 Terminal(
                     terminalEmulator = emulator,
                     modifier = Modifier.fillMaxSize(),
                     typeface = Typeface.MONOSPACE,
-                    initialFontSize = 12.sp,
+                    initialFontSize = INITIAL_FONT_SP.sp,
                     minFontSize = 8.sp,
                     maxFontSize = 24.sp,
                     backgroundColor = OrchObsidianDeep,

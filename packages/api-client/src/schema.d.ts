@@ -20,6 +20,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/releases/android": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["latestAndroidRelease"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/auth/handoff": {
         parameters: {
             query?: never;
@@ -532,7 +548,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/transcribe/ticket": {
+    "/v1/ws/ticket": {
         parameters: {
             query?: never;
             header?: never;
@@ -541,7 +557,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["transcribeTicket"];
+        post: operations["createWsTicket"];
         delete?: never;
         options?: never;
         head?: never;
@@ -584,19 +600,49 @@ export interface components {
             type: "error";
             message: string;
         };
-        HealthResponse: {
+        DictationClientFrame: {
             /** @enum {string} */
-            status: "ok" | "draining";
+            type: "Terminate";
+        };
+        TerminalClientFrame: {
+            /** @enum {string} */
+            type: "resize";
+            cols: number;
+            rows: number;
+        };
+        TerminalServerFrame: {
+            /** @enum {string} */
+            type: "exit";
+            code: number;
+        } | {
+            /** @enum {string} */
+            type: "error";
+            message: string;
+        };
+        HealthResponse: {
+            status: components["schemas"]["HealthStatus"];
             version: string;
             node: string;
         };
-        AuthHandoffResponse: {
-            code: string;
+        /** @enum {string} */
+        HealthStatus: "ok" | "draining";
+        AndroidRelease: {
+            versionCode: number;
+            versionName: string;
+            tag: string;
+            downloadUrl: string;
+            sha256: string;
+            sizeBytes: number;
+            releaseNotes?: string | null;
+            mandatory?: boolean;
         };
         ApiError: {
             error: string;
             code: string;
             details?: unknown;
+        };
+        AuthHandoffResponse: {
+            code: string;
         };
         AuthHandoffRequest: {
             codeChallenge: string;
@@ -632,7 +678,7 @@ export interface components {
             limits: components["schemas"]["ClientLimits"];
             budget: components["schemas"]["BudgetStatus"];
             projects: components["schemas"]["Project"][];
-            latestAndroidRelease?: components["schemas"]["AndroidRelease"];
+            latestAndroidRelease?: components["schemas"]["AndroidRelease"] & (Record<string, never> | null);
         };
         ModelOption: {
             id: string;
@@ -645,7 +691,7 @@ export interface components {
             thinkingLevels: components["schemas"]["ThinkingLevel"][];
         };
         /** @enum {string} */
-        ThinkingLevel: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+        ThinkingLevel: "low" | "medium" | "high";
         ClientLimits: {
             maxAttachmentTotalBytes: number;
             maxAttachmentFileBytes: number;
@@ -666,16 +712,6 @@ export interface components {
             createdAt: string;
             updatedAt: string;
         };
-        AndroidRelease: {
-            versionCode: number;
-            versionName: string;
-            tag: string;
-            downloadUrl: string;
-            sha256: string;
-            sizeBytes: number;
-            releaseNotes?: string | null;
-            mandatory?: boolean;
-        } | null;
         CreateProjectRequest: {
             name: string;
             repoUrl?: string | null;
@@ -694,6 +730,7 @@ export interface components {
             thinkingLevel: components["schemas"]["ThinkingLevel"];
             totalInputTokens: number;
             totalOutputTokens: number;
+            latestContextTokens: number;
             totalCostUsd: number;
             isRunning: boolean;
             createdAt: string;
@@ -703,10 +740,8 @@ export interface components {
         SessionHistoryResponse: {
             sessionId: string;
             cwd: string;
-            /** @default [] */
             messages: components["schemas"]["ChatMessageView"][];
             latestUsage?: components["schemas"]["TurnUsage"];
-            /** @default {} */
             diffs: {
                 [key: string]: components["schemas"]["FileDiffDocument"];
             };
@@ -716,42 +751,36 @@ export interface components {
         };
         ChatMessageView: {
             id: string;
-            /** @enum {string} */
-            role: "user" | "assistant";
+            role: components["schemas"]["MessageRole"];
             ts: number;
             text?: string | null;
-            /** @default [] */
             attachments: components["schemas"]["AttachmentView"][];
-            /** @default [] */
             items: components["schemas"]["MessageItemView"][];
             streaming?: boolean;
             notice?: string | null;
             error?: string | null;
         };
+        /** @enum {string} */
+        MessageRole: "user" | "assistant";
         AttachmentView: {
             name: string;
             path?: string | null;
             uploadKey?: string | null;
             mime?: string | null;
-            /** @default false */
             isImage: boolean;
         };
         MessageItemView: {
             /** @enum {string} */
             type: "work";
             id: string;
-            /** @default false */
             active: boolean;
-            /** @default false */
             stopped: boolean;
             durationMs?: number | null;
         } | {
             /** @enum {string} */
             type: "reasoning";
             id: string;
-            /** @default  */
             text: string;
-            /** @default false */
             active: boolean;
             durationMs?: number | null;
         } | {
@@ -759,11 +788,7 @@ export interface components {
             type: "toolCall";
             id: string;
             name: string;
-            /**
-             * @default completed
-             * @enum {string}
-             */
-            status: "running" | "completed" | "error";
+            status: components["schemas"]["ToolCallStatus"];
             display: components["schemas"]["ToolDisplayInfo"];
             output?: string | null;
             diff?: components["schemas"]["ToolDiffSummary"];
@@ -772,17 +797,16 @@ export interface components {
             /** @enum {string} */
             type: "text";
             id: string;
-            /** @default  */
             text: string;
         } | {
             /** @enum {string} */
             type: "compacted";
             id: string;
-            /** @default 0 */
             ts: number;
-            /** @default 0 */
             originalMessageCount: number;
         };
+        /** @enum {string} */
+        ToolCallStatus: "running" | "completed" | "error";
         ToolDisplayInfo: {
             label: string;
             activeLabel: string;
@@ -794,7 +818,6 @@ export interface components {
             removedLines?: number | null;
             targetText?: string | null;
             connector?: string | null;
-            /** @default false */
             opensArtifact: boolean;
         };
         /** @enum {string} */
@@ -810,15 +833,10 @@ export interface components {
         /** @enum {string} */
         DiffChangeKind: "modified" | "created" | "deleted" | "renamed";
         TurnUsage: {
-            /** @default 0 */
             contextTokens: number;
-            /** @default 0 */
             cachedTokens: number;
-            /** @default 0 */
             inputTokens: number;
-            /** @default 0 */
             outputTokens: number;
-            /** @default 0 */
             reasoningTokens: number;
         } | null;
         FileDiffDocument: {
@@ -826,7 +844,6 @@ export interface components {
             kind: components["schemas"]["DiffChangeKind"];
             added: number;
             removed: number;
-            /** @default false */
             truncated: boolean;
             hunks: components["schemas"]["DiffHunk"][];
         };
@@ -865,6 +882,7 @@ export interface components {
             attachments: components["schemas"]["AttachmentRef"][];
             model?: string;
             thinkingLevel?: components["schemas"]["ThinkingLevel"];
+            clientMessageId?: string;
         };
         AttachmentRef: {
             uploadKey: string;
@@ -877,16 +895,12 @@ export interface components {
         UiStreamEvent: {
             /** @enum {string} */
             type: "turn_sync";
-            /** @default [] */
             messages: components["schemas"]["ChatMessageView"][];
-            /** @default {} */
             diffs: {
                 [key: string]: components["schemas"]["FileDiffDocument"];
             };
             activeTurn?: components["schemas"]["ChatMessageView"];
-            /** @default [] */
             steering: string[];
-            /** @default [] */
             followUp: string[];
             isRunning: boolean;
         } | {
@@ -902,17 +916,13 @@ export interface components {
         } | {
             /** @enum {string} */
             type: "queue_updated";
-            /** @default [] */
             steering: string[];
-            /** @default [] */
             followUp: string[];
         } | {
             /** @enum {string} */
             type: "item_delta";
             itemId: string;
-            /** @enum {string} */
-            itemType: "text" | "reasoning";
-            /** @default  */
+            itemType: components["schemas"]["ItemDeltaType"];
             delta: string;
         } | {
             /** @enum {string} */
@@ -945,19 +955,12 @@ export interface components {
         } | {
             /** @enum {string} */
             type: "turn_done";
-            /** @default false */
             aborted: boolean;
         };
+        /** @enum {string} */
+        ItemDeltaType: "text" | "reasoning";
         ChatSessionActionRequest: {
             sessionId: string;
-        };
-        UploadRef: {
-            uploadKey: string;
-            name: string;
-            mime: string;
-            sizeBytes: number;
-            width?: number | null;
-            height?: number | null;
         };
         FileListResponse: {
             workspaceUri: string;
@@ -975,15 +978,12 @@ export interface components {
             path: string;
             mime: string;
             isBinary: boolean;
-            viewerKind?: components["schemas"]["ViewerKind"];
+            viewerKind: components["schemas"]["ViewerKind"];
             content?: string | null;
             truncated: boolean;
             sizeBytes: number;
         };
-        /**
-         * @default text
-         * @enum {string}
-         */
+        /** @enum {string} */
         ViewerKind: "text" | "markdown" | "image" | "pdf" | "video" | "audio" | "binary";
         FileSearchResponse: {
             matches: components["schemas"]["FileSearchMatch"][];
@@ -1014,7 +1014,6 @@ export interface components {
             type: "workspace_files_changed";
             seq: number;
             workspaceUri: string;
-            /** @default [] */
             paths: string[];
         } | {
             /** @enum {string} */
@@ -1039,11 +1038,12 @@ export interface components {
         };
         WebSearchArgs: {
             query: string;
-            /** @enum {string} */
-            topic?: "general" | "news" | "finance";
+            topic?: components["schemas"]["WebSearchTopic"];
             includeDomains?: string[];
             excludeDomains?: string[];
         };
+        /** @enum {string} */
+        WebSearchTopic: "general" | "news" | "finance";
         ComposioToolkitsResponse: {
             toolkits: components["schemas"]["ComposioToolkit"][];
         };
@@ -1070,8 +1070,7 @@ export interface components {
         ComposioSearchRequest: {
             query: string;
             toolkit?: string;
-            /** @default 10 */
-            limit: number;
+            limit?: number;
         };
         ComposioExecuteResponse: {
             successful: boolean;
@@ -1101,11 +1100,18 @@ export interface components {
         UtilityTitleRequest: {
             prompt: string;
         };
-        TranscribeTicketResponse: {
+        WsTicketResponse: {
             ticket: string;
             wsPath: string;
-            sampleRate: number;
+            expiresInSecs: number;
+            sampleRate?: number;
         };
+        WsTicketRequest: {
+            purpose: components["schemas"]["WsTicketPurpose"];
+            workspaceUri?: string;
+        };
+        /** @enum {string} */
+        WsTicketPurpose: "terminal" | "transcribe";
     };
     responses: never;
     parameters: never;
@@ -1131,6 +1137,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HealthResponse"];
+                };
+            };
+        };
+    };
+    latestAndroidRelease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Latest published Android APK release metadata */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AndroidRelease"];
+                };
+            };
+            /** @description API error */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description API error */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
                 };
             };
         };
@@ -1860,7 +1904,9 @@ export interface operations {
     };
     attachChatViewStream: {
         parameters: {
-            query?: never;
+            query?: {
+                includeHistory?: boolean | null;
+            };
             header?: never;
             path: {
                 id: string;
@@ -2048,7 +2094,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["UploadRef"];
+                    "application/json": components["schemas"]["AttachmentRef"];
                 };
             };
             /** @description API error */
@@ -2479,22 +2525,35 @@ export interface operations {
             };
         };
     };
-    transcribeTicket: {
+    createWsTicket: {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WsTicketRequest"];
+            };
+        };
         responses: {
-            /** @description Short-lived WebSocket dictation ticket */
+            /** @description Single-use short-lived WebSocket authentication ticket */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TranscribeTicketResponse"];
+                    "application/json": components["schemas"]["WsTicketResponse"];
+                };
+            };
+            /** @description API error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
                 };
             };
             /** @description API error */

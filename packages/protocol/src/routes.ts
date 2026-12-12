@@ -1,6 +1,8 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import {
+  AndroidReleaseSchema,
   ApiErrorSchema,
+  AttachmentRefSchema,
   AuthExchangeRequestSchema,
   AuthHandoffRequestSchema,
   AuthHandoffResponseSchema,
@@ -30,15 +32,15 @@ import {
   SessionHistoryResponseSchema,
   SessionPageResponseSchema,
   SessionSummarySchema,
-  TranscribeTicketResponseSchema,
   UiStreamEventSchema,
   UpdateSessionModelRequestSchema,
-  UploadRefSchema,
   UserEventSchema,
   UtilityTitleRequestSchema,
   UtilityTitleResponseSchema,
   WebSearchArgsSchema,
   WebSearchResponseSchema,
+  WsTicketRequestSchema,
+  WsTicketResponseSchema,
 } from "./schemas.ts";
 
 const jsonError = {
@@ -57,6 +59,22 @@ export const healthRoute = createRoute({
       description: "Service health status",
       content: { "application/json": { schema: HealthResponseSchema } },
     },
+  },
+});
+
+export const androidReleaseRoute = createRoute({
+  operationId: "latestAndroidRelease",
+  method: "get",
+  path: "/v1/releases/android",
+  security: [],
+  tags: ["System"],
+  responses: {
+    200: {
+      description: "Latest published Android APK release metadata",
+      content: { "application/json": { schema: AndroidReleaseSchema } },
+    },
+    404: jsonError,
+    502: jsonError,
   },
 });
 
@@ -409,6 +427,9 @@ export const chatStreamGetRoute = createRoute({
   tags: ["Chat"],
   request: {
     params: z.object({ id: z.string() }),
+    query: z.object({
+      includeHistory: z.coerce.boolean().optional(),
+    }),
   },
   responses: {
     200: {
@@ -488,7 +509,7 @@ export const uploadFileRoute = createRoute({
   responses: {
     200: {
       description: "Stored upload metadata",
-      content: { "application/json": { schema: UploadRefSchema } },
+      content: { "application/json": { schema: AttachmentRefSchema } },
     },
     400: jsonError,
     401: jsonError,
@@ -745,16 +766,23 @@ export const utilityTitleRoute = createRoute({
   },
 });
 
-export const transcribeTicketRoute = createRoute({
-  operationId: "transcribeTicket",
+export const wsTicketRoute = createRoute({
+  operationId: "createWsTicket",
   method: "post",
-  path: "/v1/transcribe/ticket",
-  tags: ["Transcribe"],
+  path: "/v1/ws/ticket",
+  tags: ["WebSocket"],
+  request: {
+    body: {
+      required: true,
+      content: { "application/json": { schema: WsTicketRequestSchema } },
+    },
+  },
   responses: {
     200: {
-      description: "Short-lived WebSocket dictation ticket",
-      content: { "application/json": { schema: TranscribeTicketResponseSchema } },
+      description: "Single-use short-lived WebSocket authentication ticket",
+      content: { "application/json": { schema: WsTicketResponseSchema } },
     },
+    400: jsonError,
     401: jsonError,
   },
 });
@@ -789,6 +817,7 @@ export const gatewayChatCompletionsRoute = createRoute({
 
 export const ALL_OPENAPI_ROUTES = [
   healthRoute,
+  androidReleaseRoute,
   authHandoffRoute,
   authExchangeRoute,
   authRefreshRoute,
@@ -823,6 +852,6 @@ export const ALL_OPENAPI_ROUTES = [
   composioConnectRoute,
   composioDisconnectRoute,
   utilityTitleRoute,
-  transcribeTicketRoute,
+  wsTicketRoute,
   gatewayChatCompletionsRoute,
 ] as const;

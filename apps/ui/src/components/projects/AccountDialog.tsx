@@ -3,6 +3,7 @@ import { Progress as ProgressPrimitive } from "radix-ui";
 import { useAuthStore } from "../../lib/auth";
 import { useChatStore } from "../../lib/store";
 import { formatUsd } from "../../lib/utils";
+import { formatBudgetResetDate } from "../../lib/viewTypes";
 import { Avatar } from "../common/Avatar";
 import { Button } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
@@ -19,7 +20,7 @@ export function AccountDialog() {
   const user = useAuthStore((s) => s.user);
   const signOut = useAuthStore((s) => s.signOut);
   const budget = useChatStore((s) => s.budget);
-  const ratio = budget && budget.limitUsd > 0 ? Math.min(1, Math.max(0, budget.costUsd / budget.limitUsd)) : 0;
+  const ratio = budget && budget.limitUsd > 0 ? Math.min(1, Math.max(0, budget.spentUsd / budget.limitUsd)) : 0;
   const pct = Math.round(ratio * 100);
   const level = pct >= 90 ? "danger" : pct >= 75 ? "warn" : undefined;
 
@@ -46,11 +47,11 @@ export function AccountDialog() {
         {budget && (
           <div className="usage usage-dialog" data-level={level}>
             <div className="usage-top">
-              <span>Usage this {budget.period}</span>
+              <span>Usage this month</span>
               <span>
                 {budget.limitUsd > 0
-                  ? `${formatUsd(budget.costUsd)} / ${formatUsd(budget.limitUsd)}`
-                  : formatUsd(budget.costUsd)}
+                  ? `${formatUsd(budget.spentUsd)} / ${formatUsd(budget.limitUsd)}`
+                  : formatUsd(budget.spentUsd)}
               </span>
             </div>
             <ProgressPrimitive.Root className="usage-track" value={pct} max={100}>
@@ -58,7 +59,7 @@ export function AccountDialog() {
             </ProgressPrimitive.Root>
             <div className="usage-meta">
               <span>{pct}% of limit used</span>
-              {budget.resetsOn && <span>Resets {budget.resetsOn}</span>}
+              <span>Resets {formatBudgetResetDate(budget.monthStart)}</span>
             </div>
           </div>
         )}

@@ -1,9 +1,11 @@
 import { getRequestListener } from "@hono/node-server";
+import { createOrchClient, toOrchHttpError } from "@orch/api-client";
 import {
   LocalFsUploadStore,
   OrchError,
   OrchHost,
   UserEventHub,
+  createNodeSqliteDrizzle,
   createOrchApp,
   createSqliteRepository,
   initLocalGitRepo,
@@ -17,27 +19,34 @@ import {
 import {
   DEFAULT_CLOUD_API_URL,
   LOCAL_SCRATCH_WORKSPACE,
-  MONTHLY_BUDGET_USD,
   SKIP_DIRS,
-  type BudgetStatusDto,
-  type ComposioConnectRequestDto,
-  type ComposioToolkitDto,
-  type ComposioToolDto,
+  TerminalClientFrameSchema,
   type DesktopAuthTokens,
+  type WsTicketResponseDto,
 } from "@orch/protocol";
-import Database from "better-sqlite3";
+import { wsTicketRoute } from "@orch/protocol/routes";
 import chokidar, { type FSWatcher } from "chokidar";
-import { drizzle } from "drizzle-orm/better-sqlite3";
 import fixPath from "fix-path";
 import * as pty from "node-pty";
-import { randomUUID, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
 import { WebSocket, WebSocketServer } from "ws";
 
 fixPath();
+
+const LOCAL_WS_TICKET_TTL_MS = 60_000;
+const WS_HEARTBEAT_MS = 25_000;
+const LOCAL_ALLOWED_ORIGINS = [
+  "http://localhost:5173",
+  "http://127.0.0.1:5173",
+  "file://",
+  "null",
+] as const;
 
 interface InitConfig {
   dbPath: string;
@@ -54,7 +63,8 @@ class LocalUtilityServer {
   private host!: OrchHost;
   private events!: UserEventHub;
   private uploads!: LocalFsUploadStore;
-  private db!: Database.Database;
+  private cloudClient!: ReturnType<typeof createOrchClient>;
+  private db!: DatabaseSync;
   private server: Server | null = null;
   private wss: WebSocketServer | null = null;
   private scratchDir!: string;
@@ -68,6 +78,7 @@ class LocalUtilityServer {
     number,
     { resolve: (tokens: DesktopAuthTokens | null) => void; timer: NodeJS.Timeout }
   >();
+  private readonly wsTickets = new Map<string, { workspaceUri: string; exp: number }>();
   private readonly ptys = new Map<string, pty.IPty>();
   private readonly watchers = new Map<
     string,
@@ -79,7 +90,7 @@ class LocalUtilityServer {
     }
   >();
 
-  init(cfg: InitConfig): void {
+  async init(cfg: InitConfig): Promise<void> {
     this.scratchDir = cfg.scratchDir;
     this.cloudApiUrl = cfg.cloudApiUrl.replace(/\/+$/, "");
     this.localToken = cfg.localToken;
@@ -92,11 +103,18 @@ class LocalUtilityServer {
     mkdirSync(cfg.uploadsDir, { recursive: true });
     mkdirSync(this.scratchDir, { recursive: true });
 
-    this.db = new Database(cfg.dbPath);
-    this.db.pragma("journal_mode = WAL");
-    this.db.pragma("foreign_keys = ON");
-    const orm = drizzle(this.db);
-    migrateSqlite(orm, cfg.migrationsDir);
+    this.db = new DatabaseSync(cfg.dbPath);
+    this.db.exec("PRAGMA journal_mode = WAL;");
+    this.db.exec("PRAGMA synchronous = NORMAL;");
+    this.db.exec("PRAGMA foreign_keys = ON;");
+    this.db.exec("PRAGMA busy_timeout = 5000;");
+    const orm = createNodeSqliteDrizzle(this.db);
+    await migrateSqlite(orm, this.db, cfg.migrationsDir);
+
+    this.cloudClient = createOrchClient({
+      baseUrl: this.cloudApiUrl,
+      getToken: () => this.requireFreshToken(),
+    });
 
     this.events = new UserEventHub();
     this.uploads = new LocalFsUploadStore(cfg.uploadsDir);
@@ -120,16 +138,38 @@ class LocalUtilityServer {
         return { cwd, isRemote: false };
       },
       getCustomToolDeps: () => ({
-        webSearch: (args) => this.callCloudJson("/v1/tools/web-search", args),
-        composioSearch: (args) => this.callCloudJson("/v1/composio/search", args),
-        composioExecute: (args) => this.callCloudJson("/v1/composio/execute", args),
+        webSearch: async (args, signal) => {
+          const { data, error, response } = await this.cloudClient.POST(
+            "/v1/tools/web-search",
+            { body: args, signal },
+          );
+          if (error || !data) throw this.wrapCloudError(error, response);
+          return data;
+        },
+        composioSearch: async (args, signal) => {
+          const { data, error, response } = await this.cloudClient.POST(
+            "/v1/composio/search",
+            { body: args, signal },
+          );
+          if (error || !data) throw this.wrapCloudError(error, response);
+          return data;
+        },
+        composioExecute: async (args, signal) => {
+          const { data, error, response } = await this.cloudClient.POST(
+            "/v1/composio/execute",
+            { body: args, signal },
+          );
+          if (error || !data) throw this.wrapCloudError(error, response);
+          return data;
+        },
       }),
       generateSessionTitle: async (_userId, promptText) => {
-        const res = await this.callCloudJson<{ title?: string }>(
+        const { data, error, response } = await this.cloudClient.POST(
           "/v1/utility/title",
-          { prompt: promptText },
-        ).catch(() => null);
-        return res?.title ?? null;
+          { body: { prompt: promptText } },
+        );
+        if (error || !data) throw this.wrapCloudError(error, response);
+        return data.title;
       },
       onError: (err, context) => {
         console.error(`[orch-utility] ${context}:`, err);
@@ -153,16 +193,9 @@ class LocalUtilityServer {
     pending.resolve(tokens);
   }
 
-  private currentUser() {
-    return (
-      this.tokens?.user ?? {
-        id: "local-user",
-        email: null,
-        displayName: "Local User",
-        photoUrl: null,
-        phoneNumber: null,
-      }
-    );
+  private wrapCloudError(error: unknown, response: Response): OrchError {
+    const httpErr = toOrchHttpError(response.status, error);
+    return new OrchError(httpErr.status, httpErr.code, httpErr.message);
   }
 
   private verifyLocalToken(rawHeaderOrToken: string): boolean {
@@ -198,41 +231,13 @@ class LocalUtilityServer {
     return refreshed.idToken;
   }
 
-  private async callCloudJson<T = unknown>(
-    apiPath: string,
-    body?: unknown,
-    method: "GET" | "POST" | "DELETE" = body === undefined ? "GET" : "POST",
-  ): Promise<T> {
-    const token = await this.requireFreshToken();
-    const resp = await fetch(`${this.cloudApiUrl}${apiPath}`, {
-      method,
-      headers: {
-        Authorization: `Bearer ${token}`,
-        ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
-      },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
-    const raw = await resp.text();
-    if (!resp.ok) {
-      let msg = `Cloud request failed (${resp.status})`;
-      try {
-        const parsed = JSON.parse(raw) as { error?: string };
-        if (parsed.error) msg = parsed.error;
-      } catch {
-        if (raw) msg = raw;
-      }
-      throw new OrchError(resp.status, "CLOUD_ERROR", msg);
-    }
-    return JSON.parse(raw) as T;
-  }
-
   private resolveCwd(workspaceUri: string): string {
     const trimmed = workspaceUri.trim();
     if (!trimmed || trimmed === LOCAL_SCRATCH_WORKSPACE || trimmed === "scratch") {
       return this.scratchDir;
     }
     if (trimmed.startsWith("file://")) {
-      return decodeURIComponent(new URL(trimmed).pathname);
+      return fileURLToPath(trimmed);
     }
     if (trimmed.startsWith("local://")) {
       return path.resolve(trimmed.slice("local://".length));
@@ -240,7 +245,32 @@ class LocalUtilityServer {
     return path.resolve(trimmed);
   }
 
-  private acquireWatcher(workspaceUri: string): () => void {
+  private issueLocalTerminalTicket(workspaceUri?: string): WsTicketResponseDto {
+    const now = Date.now();
+    for (const [k, v] of this.wsTickets) {
+      if (v.exp <= now) this.wsTickets.delete(k);
+    }
+    const ticket = randomBytes(24).toString("base64url");
+    this.wsTickets.set(ticket, {
+      workspaceUri: workspaceUri || LOCAL_SCRATCH_WORKSPACE,
+      exp: now + LOCAL_WS_TICKET_TTL_MS,
+    });
+    return {
+      ticket,
+      wsPath: `/v1/terminal/ws?ticket=${encodeURIComponent(ticket)}`,
+      expiresInSecs: Math.floor(LOCAL_WS_TICKET_TTL_MS / 1000),
+    };
+  }
+
+  private consumeLocalTerminalTicket(ticket: string): { workspaceUri: string } | null {
+    const entry = this.wsTickets.get(ticket);
+    if (!entry) return null;
+    this.wsTickets.delete(ticket);
+    if (entry.exp <= Date.now()) return null;
+    return { workspaceUri: entry.workspaceUri };
+  }
+
+  private acquireWatcher(userId: string, workspaceUri: string): () => void {
     const trimmed = workspaceUri.trim();
     if (!trimmed || trimmed === LOCAL_SCRATCH_WORKSPACE) {
       return () => undefined;
@@ -280,7 +310,7 @@ class LocalUtilityServer {
       state.timer = setTimeout(() => {
         const paths = Array.from(pending.values());
         pending.clear();
-        this.events.publishUser(this.currentUser().id, {
+        this.events.publishUser(userId, {
           type: "workspace_files_changed",
           workspaceUri: trimmed,
           paths,
@@ -309,25 +339,18 @@ class LocalUtilityServer {
       host: this.host,
       events: this.events,
       uploads: this.uploads,
+      allowedOrigins: LOCAL_ALLOWED_ORIGINS,
       isDraining: () => this.draining,
       authenticate: async (c) => {
         if (!this.verifyLocalToken(c.req.header("authorization") || "")) {
           return null;
         }
-        return this.currentUser();
+        return this.tokens?.user ?? null;
       },
       getBudget: async () => {
-        const fallback: BudgetStatusDto = {
-          monthStart: `${new Date().toISOString().slice(0, 7)}-01`,
-          spentUsd: 0,
-          limitUsd: MONTHLY_BUDGET_USD,
-          remainingUsd: MONTHLY_BUDGET_USD,
-          exceeded: false,
-        };
-        if (!this.tokens) return fallback;
-        return this.callCloudJson<BudgetStatusDto>("/v1/budget").catch(
-          () => fallback,
-        );
+        const { data, error, response } = await this.cloudClient.GET("/v1/budget");
+        if (error || !data) throw this.wrapCloudError(error, response);
+        return data;
       },
       workspace: {
         createProject: async (_userId, body) => {
@@ -358,67 +381,105 @@ class LocalUtilityServer {
           searchLocalWorkspaceFiles(this.resolveCwd(workspaceUri), query),
       },
       integrations: {
-        webSearch: (args) => this.callCloudJson("/v1/tools/web-search", args),
+        webSearch: async (args, signal) => {
+          const { data, error, response } = await this.cloudClient.POST(
+            "/v1/tools/web-search",
+            { body: args, signal },
+          );
+          if (error || !data) throw this.wrapCloudError(error, response);
+          return data;
+        },
         listToolkits: async () => {
-          const res = await this.callCloudJson<{ toolkits: ComposioToolkitDto[] }>(
+          const { data, error, response } = await this.cloudClient.GET(
             "/v1/composio/toolkits",
           );
-          return res.toolkits;
+          if (error || !data) throw this.wrapCloudError(error, response);
+          return data.toolkits;
         },
-        searchTools: async (_userId, query, toolkit, limit) => {
-          const res = await this.callCloudJson<{ tools: ComposioToolDto[] }>(
+        searchTools: async (_userId, query, toolkit, limit, signal) => {
+          const { data, error, response } = await this.cloudClient.POST(
             "/v1/composio/search",
-            { query, toolkit, limit },
+            { body: { query, toolkit, limit }, signal },
           );
-          return res.tools;
+          if (error || !data) throw this.wrapCloudError(error, response);
+          return data.tools;
         },
-        executeTool: (_userId, slug, args) =>
-          this.callCloudJson("/v1/composio/execute", { slug, arguments: args ?? {} }),
-        connectToolkit: (_userId, toolkit, callbackUrl) =>
-          this.callCloudJson("/v1/composio/connect", {
-            toolkit,
-            callbackUrl,
-          } satisfies ComposioConnectRequestDto),
-        disconnectConnection: (_userId, id) =>
-          this.callCloudJson<void>(
-            `/v1/composio/connections/${encodeURIComponent(id)}`,
-            undefined,
-            "DELETE",
-          ),
+        executeTool: async (_userId, slug, args, signal) => {
+          const { data, error, response } = await this.cloudClient.POST(
+            "/v1/composio/execute",
+            { body: { slug, arguments: args ?? {} }, signal },
+          );
+          if (error || !data) throw this.wrapCloudError(error, response);
+          return {
+            successful: data.successful,
+            data: data.data ?? null,
+            error: data.error ?? null,
+          };
+        },
+        connectToolkit: async (_userId, toolkit, callbackUrl) => {
+          const { data, error, response } = await this.cloudClient.POST(
+            "/v1/composio/connect",
+            { body: { toolkit, callbackUrl } },
+          );
+          if (error || !data) throw this.wrapCloudError(error, response);
+          return data;
+        },
+        disconnectConnection: async (_userId, id) => {
+          const { error, response } = await this.cloudClient.DELETE(
+            "/v1/composio/connections/{id}",
+            { params: { path: { id } } },
+          );
+          if (error) throw this.wrapCloudError(error, response);
+        },
         generateTitle: async (_userId, prompt) => {
-          const res = await this.callCloudJson<{ title?: string }>(
+          const { data, error, response } = await this.cloudClient.POST(
             "/v1/utility/title",
-            { prompt },
-          ).catch(() => null);
-          return res?.title ?? "";
+            { body: { prompt } },
+          );
+          if (error || !data) throw this.wrapCloudError(error, response);
+          return data.title;
         },
       },
-      onUserEventsSubscribe: (_userId, workspaceUri) =>
-        workspaceUri ? this.acquireWatcher(workspaceUri) : () => undefined,
+      mountAuthedRoutes: (authedApp) => {
+        authedApp.openapi(wsTicketRoute, (c) => {
+          const body = c.req.valid("json");
+          if (body.purpose !== "terminal") {
+            throw OrchError.badRequest("Local desktop server only issues terminal tickets");
+          }
+          const ticket = this.issueLocalTerminalTicket(body.workspaceUri);
+          return c.json(ticket, 200);
+        });
+      },
+      onUserEventsSubscribe: (userId, workspaceUri) =>
+        workspaceUri ? this.acquireWatcher(userId, workspaceUri) : () => undefined,
     });
 
     const server = createServer(getRequestListener(app.fetch));
-    const wss = new WebSocketServer({ noServer: true });
+    server.requestTimeout = 0;
+    const wss = new WebSocketServer({
+      noServer: true,
+      maxPayload: 2 * 1024 * 1024,
+      perMessageDeflate: false,
+    });
     this.server = server;
     this.wss = wss;
 
     server.on("upgrade", (req, socket, head) => {
       const url = new URL(req.url || "/", "http://127.0.0.1");
-      const token =
-        req.headers.authorization || url.searchParams.get("token") || "";
-      if (!this.verifyLocalToken(token)) {
-        socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
-        socket.destroy();
-        return;
-      }
       if (url.pathname !== "/v1/terminal/ws") {
         socket.write("HTTP/1.1 404 Not Found\r\n\r\n");
         socket.destroy();
         return;
       }
 
-      const workspaceUri =
-        url.searchParams.get("workspaceUri") || LOCAL_SCRATCH_WORKSPACE;
+      const ticket = url.searchParams.get("ticket");
+      const consumed = ticket ? this.consumeLocalTerminalTicket(ticket) : null;
+      if (!consumed) {
+        socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
+        socket.destroy();
+        return;
+      }
+
       const cols = Math.max(
         20,
         Number.parseInt(url.searchParams.get("cols") || "80", 10) || 80,
@@ -429,8 +490,25 @@ class LocalUtilityServer {
       );
 
       wss.handleUpgrade(req, socket, head, (ws) => {
+        let alive = true;
+        const heartbeat = setInterval(() => {
+          if (!alive) {
+            ws.terminate();
+            return;
+          }
+          alive = false;
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.ping();
+          }
+        }, WS_HEARTBEAT_MS);
+        heartbeat.unref();
+
+        ws.on("pong", () => {
+          alive = true;
+        });
+
         try {
-          const cwd = this.resolveCwd(workspaceUri);
+          const cwd = this.resolveCwd(consumed.workspaceUri);
           mkdirSync(cwd, { recursive: true });
           const shell =
             process.platform === "win32"
@@ -450,44 +528,48 @@ class LocalUtilityServer {
 
           term.onData((data) => {
             if (ws.readyState === WebSocket.OPEN) {
-              ws.send(data);
+              ws.send(Buffer.from(data, "utf8"));
             }
           });
 
-          term.onExit(() => {
+          term.onExit((ev) => {
+            clearInterval(heartbeat);
             this.ptys.delete(termId);
             if (ws.readyState === WebSocket.OPEN) {
+              ws.send(
+                JSON.stringify({
+                  type: "exit",
+                  exitCode: ev.exitCode,
+                }),
+              );
               ws.close(1000, "Process exited");
             }
           });
 
           ws.on("message", (msg, isBinary) => {
-            if (!isBinary) {
-              const text = msg.toString();
-              try {
-                const ctrl = JSON.parse(text) as {
-                  type?: string;
-                  cols?: number;
-                  rows?: number;
-                  data?: string;
-                };
-                if (ctrl.type === "resize" && ctrl.cols && ctrl.rows) {
-                  term.resize(Math.max(20, ctrl.cols), Math.max(10, ctrl.rows));
-                  return;
-                }
-                if (ctrl.type === "input" && typeof ctrl.data === "string") {
-                  term.write(ctrl.data);
-                  return;
-                }
-              } catch {
-                term.write(text);
-                return;
-              }
+            if (isBinary) {
+              term.write((msg as Buffer).toString("utf8"));
+              return;
             }
-            term.write((msg as Buffer).toString("utf8"));
+            let parsed: unknown;
+            try {
+              parsed = JSON.parse(msg.toString());
+            } catch {
+              ws.close(1003, "Expected JSON terminal control frame");
+              return;
+            }
+            const frame = TerminalClientFrameSchema.safeParse(parsed);
+            if (!frame.success) {
+              ws.close(1003, "Invalid terminal control frame");
+              return;
+            }
+            if (frame.data.type === "resize") {
+              term.resize(Math.max(20, frame.data.cols), Math.max(10, frame.data.rows));
+            }
           });
 
           ws.on("close", () => {
+            clearInterval(heartbeat);
             this.ptys.delete(termId);
             try {
               term.kill();
@@ -496,6 +578,7 @@ class LocalUtilityServer {
             }
           });
         } catch {
+          clearInterval(heartbeat);
           ws.close(1011, "Failed to open local terminal");
         }
       });
@@ -547,7 +630,10 @@ process.parentPort.on("message", (event) => {
     | { type: "shutdown" };
 
   if (data.type === "init") {
-    service.init(data);
+    void service.init(data).catch((err) => {
+      console.error("[orch-utility] init failed:", err);
+      process.exit(1);
+    });
   } else if (data.type === "auth-tokens") {
     service.setTokens(data.tokens);
   } else if (data.type === "auth-tokens-reply") {
