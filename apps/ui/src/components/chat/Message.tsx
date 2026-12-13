@@ -230,7 +230,7 @@ const ThinkingStep = memo(function ThinkingStep({ item }: { item: ReasoningItem 
   const [open, setOpen] = useAutoOpen(item.active);
   const scroll = useLiveAutoScroll<HTMLDivElement>(item.active, open);
   const liveMs = useLiveDurationMs(item.active, item.durationMs);
-  const dur = formatDurationSeconds(liveMs);
+  const dur = formatDurationSeconds(liveMs, item.active);
 
   const label = item.active
     ? dur
@@ -259,7 +259,7 @@ const WorkRun = memo(function WorkRun({ run, items }: { run: WorkRunItem; items:
   const open = items.length > 0 && autoOpen;
   const stepsScroll = useLiveAutoScroll<HTMLDivElement>(live, open);
   const liveMs = useLiveDurationMs(live, run.durationMs);
-  const dur = formatDurationSeconds(liveMs);
+  const dur = formatDurationSeconds(liveMs, live);
   const stepSummary = !live && items.length > 0 ? `${items.length} ${items.length === 1 ? "step" : "steps"}` : null;
   const baseLabel = live
     ? dur
@@ -275,6 +275,7 @@ const WorkRun = memo(function WorkRun({ run, items }: { run: WorkRunItem; items:
   const label = stepSummary ? `${baseLabel} · ${stepSummary}` : baseLabel;
 
   if (items.length === 0) {
+    if (!live && !run.stopped) return null;
     return (
       <div className="work">
         <div className="disclosure" data-live={live || undefined} role="status">

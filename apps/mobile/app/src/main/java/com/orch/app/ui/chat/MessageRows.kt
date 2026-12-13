@@ -83,7 +83,6 @@ import java.io.File
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.time.Duration.Companion.milliseconds
 
 @Composable
 fun ChatRowView(
@@ -382,7 +381,7 @@ private fun WorkBlock(
     var toggled by rememberSaveable(row.key, row.live) { mutableStateOf<Boolean?>(null) }
     val open = toggled ?: row.live
     val liveMs = rememberLiveDurationMs(row.live, row.durationMs)
-    val dur = formatDurationSeconds(liveMs)
+    val dur = formatDurationSeconds(liveMs, live = row.live)
     val title = when {
         row.live -> {
             val status = liveWorkStatus(row.items)
@@ -482,7 +481,7 @@ private fun ThinkingBlock(item: MessageItemView.Reasoning) {
     var toggled by rememberSaveable(item.id, item.active) { mutableStateOf<Boolean?>(null) }
     val open = toggled ?: item.active
     val liveMs = rememberLiveDurationMs(item.active, item.durationMs)
-    val dur = formatDurationSeconds(liveMs)
+    val dur = formatDurationSeconds(liveMs, live = item.active)
     val label = if (item.active) {
         if (dur != null) "Thinking · $dur" else "Thinking"
     } else {
@@ -852,15 +851,17 @@ private fun EarlierButton(loading: Boolean, failed: Boolean, onLoad: () -> Unit)
     }
 }
 
-private fun formatDurationSeconds(ms: Long?): String? {
-    if (ms == null || ms < 1_000L) return null
-    val d = ms.milliseconds
-    return d.toComponents { hours, minutes, seconds, _ ->
-        when {
-            hours > 0L -> "${hours}h ${minutes}m"
-            minutes > 0 -> if (seconds > 0) "${minutes}m ${seconds}s" else "${minutes}m"
-            else -> "${seconds}s"
-        }
+private fun formatDurationSeconds(ms: Long?, live: Boolean = false): String? {
+    if (ms == null || ms < 0L) return null
+    if (ms < 1_000L) return if (live) null else "<1s"
+    val totalSec = (ms + 500L) / 1_000L
+    val hours = totalSec / 3_600L
+    val minutes = (totalSec % 3_600L) / 60L
+    val seconds = totalSec % 60L
+    return when {
+        hours > 0L -> if (minutes > 0L) "${hours}h ${minutes}m" else "${hours}h"
+        minutes > 0L -> if (seconds > 0L) "${minutes}m ${seconds}s" else "${minutes}m"
+        else -> "${seconds}s"
     }
 }
 
@@ -868,15 +869,16 @@ private fun formatDurationSeconds(ms: Long?): String? {
 private fun rememberLiveDurationMs(active: Boolean, durationMs: Long?): Long? {
     var liveMs by remember { mutableStateOf(durationMs) }
     LaunchedEffect(active, durationMs) {
-        if (!active || durationMs == null) {
+        if (!active) {
             liveMs = durationMs
             return@LaunchedEffect
         }
+        val baseMs = (durationMs ?: 0L).coerceAtLeast(0L)
         val anchor = SystemClock.elapsedRealtime()
-        liveMs = durationMs
+        liveMs = baseMs
         while (true) {
-            delay(1_000L)
-            liveMs = durationMs + (SystemClock.elapsedRealtime() - anchor).coerceAtLeast(0L)
+            delay(500L)
+            liveMs = baseMs + (SystemClock.elapsedRealtime() - anchor).coerceAtLeast(0L)
         }
     }
     return if (active) liveMs else durationMs

@@ -804,7 +804,56 @@ export class OrchHost {
     entry: ActiveSessionEntry,
     rawEntry: SessionEntry,
   ): SessionEntry {
-    if (rawEntry.type !== "message" || rawEntry.message.role !== "user") {
+    if (rawEntry.type !== "message") {
+      return rawEntry;
+    }
+    if (rawEntry.message.role === "assistant") {
+      const timing = entry.liveMapper.consumeAssistantTiming();
+      if (!timing) return rawEntry;
+      const hasWorkSpan =
+        timing.workStartTs != null &&
+        timing.workEndTs != null &&
+        timing.workEndTs >= timing.workStartTs;
+      const hasThinkingDurations = timing.thinkingDurationsMs.some(
+        (d) => typeof d === "number",
+      );
+      if (!hasWorkSpan && !hasThinkingDurations) {
+        return rawEntry;
+      }
+      return {
+        ...(rawEntry as unknown as Record<string, unknown>),
+        message: {
+          ...(rawEntry.message as unknown as Record<string, unknown>),
+          ...(hasWorkSpan
+            ? {
+                orchWorkStartTs: timing.workStartTs,
+                orchWorkEndTs: timing.workEndTs,
+                durationMs: Math.max(
+                  0,
+                  Math.round(timing.workEndTs! - timing.workStartTs!),
+                ),
+              }
+            : {}),
+          ...(hasThinkingDurations
+            ? { orchThinkingDurationsMs: timing.thinkingDurationsMs }
+            : {}),
+        },
+      } as SessionEntry;
+    }
+    if (rawEntry.message.role === "toolResult") {
+      const toolCallId = (rawEntry.message as { toolCallId?: string }).toolCallId;
+      if (!toolCallId) return rawEntry;
+      const durationMs = entry.liveMapper.consumeToolDuration(toolCallId);
+      if (durationMs == null) return rawEntry;
+      return {
+        ...(rawEntry as unknown as Record<string, unknown>),
+        message: {
+          ...(rawEntry.message as unknown as Record<string, unknown>),
+          durationMs,
+        },
+      } as SessionEntry;
+    }
+    if (rawEntry.message.role !== "user") {
       return rawEntry;
     }
     const msg = rawEntry.message as unknown as {
@@ -903,6 +952,7 @@ export class OrchHost {
       await this.syncSessionEntries(entry);
       if (entry.agentSession.isIdle) {
         entry.pendingPromptMeta.length = 0;
+        entry.liveMapper.clearPendingPersistenceTimings();
         entry.agentSession.clearQueue();
       }
       const current = await this.deps.repo.getSession(entry.userId, entry.sessionId);

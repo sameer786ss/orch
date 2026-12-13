@@ -534,10 +534,70 @@ export function reduceSessionEntriesToView(
     }
     messages.push(currentBot);
     currentBot = null;
+    openWork = null;
+    openWorkStartTs = null;
+    openWorkEndTs = null;
+  };
+
+  let openWork: Extract<MessageItemViewDto, { type: "work" }> | null = null;
+  let openWorkStartTs: number | null = null;
+  let openWorkEndTs: number | null = null;
+
+  const closeOpenWork = () => {
+    openWork = null;
+    openWorkStartTs = null;
+    openWorkEndTs = null;
+  };
+
+  const syncOpenWorkDuration = (fallbackDurationMs: number | null) => {
+    if (!openWork) return;
+    if (
+      openWorkStartTs != null &&
+      openWorkEndTs != null &&
+      openWorkEndTs >= openWorkStartTs
+    ) {
+      openWork.durationMs = Math.round(openWorkEndTs - openWorkStartTs);
+    } else if (openWork.durationMs == null && fallbackDurationMs != null) {
+      openWork.durationMs = Math.max(0, Math.round(fallbackDurationMs));
+    }
+  };
+
+  const ensureOpenWork = (
+    id: string,
+    stopped: boolean,
+    startTs: number | null,
+    endTs: number | null,
+    fallbackDurationMs: number | null,
+  ) => {
+    if (!openWork) {
+      openWork = {
+        type: "work",
+        id,
+        active: false,
+        stopped,
+        durationMs: null,
+      };
+      openWorkStartTs = startTs;
+      openWorkEndTs = endTs;
+      syncOpenWorkDuration(fallbackDurationMs);
+      currentBot!.items.push(openWork);
+      return;
+    }
+    if (stopped) openWork.stopped = true;
+    if (startTs != null) {
+      openWorkStartTs =
+        openWorkStartTs == null ? startTs : Math.min(openWorkStartTs, startTs);
+    }
+    if (endTs != null) {
+      openWorkEndTs =
+        openWorkEndTs == null ? endTs : Math.max(openWorkEndTs, endTs);
+    }
+    syncOpenWorkDuration(fallbackDurationMs);
   };
 
   for (const entry of entries) {
     if (entry.type === "compaction") {
+      closeOpenWork();
       if (!currentBot) {
         currentBot = {
           id: `bot-${entry.id}`,
@@ -573,7 +633,12 @@ export function reduceSessionEntriesToView(
         ),
       );
     } else if (role === "assistant") {
-      const am = msg as AssistantMessage & { durationMs?: number };
+      const am = msg as AssistantMessage & {
+        durationMs?: number;
+        orchWorkStartTs?: number;
+        orchWorkEndTs?: number;
+        orchThinkingDurationsMs?: Array<number | null>;
+      };
       if (am.usage) {
         latestUsage = toTurnUsage(am.usage);
       }
@@ -590,30 +655,48 @@ export function reduceSessionEntriesToView(
         currentBot.error = am.errorMessage;
       }
 
-      const workId = `work-${entry.id}`;
-      const hasWork = am.content.some(
-        (b) => b.type === "thinking" || b.type === "toolCall",
-      );
-      if (hasWork) {
-        currentBot.items.push({
-          type: "work",
-          id: workId,
-          active: false,
-          stopped: am.stopReason === "aborted" || am.stopReason === "error",
-          durationMs: typeof am.durationMs === "number" ? am.durationMs : null,
-        });
-      }
+      const isStopped = am.stopReason === "aborted" || am.stopReason === "error";
+      const amWorkStart =
+        typeof am.orchWorkStartTs === "number" ? am.orchWorkStartTs : null;
+      const amWorkEnd =
+        typeof am.orchWorkEndTs === "number" ? am.orchWorkEndTs : null;
+      const amDuration =
+        typeof am.durationMs === "number" ? am.durationMs : null;
+      const thinkingDurations = Array.isArray(am.orchThinkingDurationsMs)
+        ? am.orchThinkingDurationsMs
+        : null;
+      let thinkingIdx = 0;
+      let sawTextInMessage = false;
 
       am.content.forEach((block, idx) => {
         if (block.type === "thinking" && block.thinking.trim()) {
+          ensureOpenWork(
+            sawTextInMessage ? `work-${entry.id}-${idx}` : `work-${entry.id}`,
+            isStopped,
+            sawTextInMessage ? null : amWorkStart,
+            sawTextInMessage ? null : amWorkEnd,
+            sawTextInMessage ? null : amDuration,
+          );
+          const rawThinkingDur = thinkingDurations?.[thinkingIdx] ?? null;
+          thinkingIdx += 1;
           currentBot!.items.push({
             type: "reasoning",
             id: `${entry.id}-t-${idx}`,
             text: block.thinking,
             active: false,
-            durationMs: typeof am.durationMs === "number" ? am.durationMs : null,
+            durationMs:
+              typeof rawThinkingDur === "number" && rawThinkingDur >= 0
+                ? Math.round(rawThinkingDur)
+                : null,
           });
         } else if (block.type === "toolCall") {
+          ensureOpenWork(
+            sawTextInMessage ? `work-${entry.id}-${idx}` : `work-${entry.id}`,
+            isStopped,
+            sawTextInMessage ? null : amWorkStart,
+            sawTextInMessage ? null : amWorkEnd,
+            sawTextInMessage ? null : amDuration,
+          );
           let writeSummary: ToolDiffSummaryDto | null = null;
           if (
             block.name === "write" &&
@@ -636,6 +719,23 @@ export function reduceSessionEntriesToView(
           toolCallsById.set(block.id, item);
           currentBot!.items.push(item);
         } else if (block.type === "text" && block.text.trim()) {
+          if (!sawTextInMessage && openWork) {
+            if (amWorkStart != null) {
+              openWorkStartTs =
+                openWorkStartTs == null
+                  ? amWorkStart
+                  : Math.min(openWorkStartTs, amWorkStart);
+            }
+            if (amWorkEnd != null) {
+              openWorkEndTs =
+                openWorkEndTs == null
+                  ? amWorkEnd
+                  : Math.max(openWorkEndTs, amWorkEnd);
+            }
+            syncOpenWorkDuration(amDuration);
+          }
+          closeOpenWork();
+          sawTextInMessage = true;
           currentBot!.items.push({
             type: "text",
             id: `${entry.id}-txt-${idx}`,
@@ -643,13 +743,28 @@ export function reduceSessionEntriesToView(
           });
         }
       });
+
+      if (
+        isStopped &&
+        openWork &&
+        amWorkEnd != null &&
+        (openWorkEndTs == null || amWorkEnd > openWorkEndTs)
+      ) {
+        openWork.stopped = true;
+        openWorkEndTs = amWorkEnd;
+        syncOpenWorkDuration(amDuration);
+      }
     } else if (role === "toolResult") {
       const tr = msg as ToolResultMessage & { durationMs?: number };
       const targetTool = toolCallsById.get(tr.toolCallId);
+      const trDuration =
+        typeof tr.durationMs === "number" && tr.durationMs >= 0
+          ? Math.round(tr.durationMs)
+          : null;
       if (targetTool) {
         targetTool.status = tr.isError ? "error" : "completed";
         targetTool.output = toolResultText(tr);
-        targetTool.durationMs = typeof tr.durationMs === "number" ? tr.durationMs : null;
+        targetTool.durationMs = trDuration;
         if (tr.toolName === "edit") {
           const filePath = targetTool.display.fullPath || "file";
           const extracted = extractDiffDocFromEditDetails(filePath, tr.details);
@@ -666,6 +781,25 @@ export function reduceSessionEntriesToView(
           }
         }
       }
+      if (openWork) {
+        const trEnd =
+          typeof tr.timestamp === "number" && tr.timestamp > 0
+            ? tr.timestamp
+            : null;
+        const trStart =
+          trEnd != null && trDuration != null ? trEnd - trDuration : null;
+        if (trStart != null) {
+          openWorkStartTs =
+            openWorkStartTs == null
+              ? trStart
+              : Math.min(openWorkStartTs, trStart);
+        }
+        if (trEnd != null) {
+          openWorkEndTs =
+            openWorkEndTs == null ? trEnd : Math.max(openWorkEndTs, trEnd);
+        }
+        syncOpenWorkDuration(trDuration);
+      }
     }
   }
 
@@ -673,16 +807,30 @@ export function reduceSessionEntriesToView(
   return { messages, latestUsage, diffs };
 }
 
+export interface AssistantPersistenceTiming {
+  workStartTs: number | null;
+  workEndTs: number | null;
+  thinkingDurationsMs: Array<number | null>;
+}
+
 export class LiveTurnMapper {
   private activeMsgId: string | null = null;
-  private workId = "";
+  private activeWorkId: string | null = null;
+  private activeWorkStartedAt: number | null = null;
   private activeReasoningId: string | null = null;
+  private activeReasoningStartedAt: number | null = null;
+  private activeReasoningText = "";
   private activeTextId: string | null = null;
   private hasAssistantContent = false;
   private seqCounter = 0;
   private settled = false;
   private activeTurn: ChatMessageViewDto | null = null;
   private activeDiffs: Record<string, FileDiffDocumentDto> = {};
+  private currentAssistantThinkingDurations: Array<number | null> = [];
+  private currentAssistantWorkSpan: { startTs: number; endTs: number } | null = null;
+  private readonly completedAssistantTimings: AssistantPersistenceTiming[] = [];
+  private readonly completedToolDurations = new Map<string, number>();
+  private readonly toolStartedAt = new Map<string, number>();
   private readonly toolCalls = new Map<
     string,
     Extract<MessageItemViewDto, { type: "toolCall" }>
@@ -690,20 +838,62 @@ export class LiveTurnMapper {
 
   constructor(private readonly normalizePath: (p: string) => string = genericNormalizePath) {}
 
+  consumeAssistantTiming(): AssistantPersistenceTiming | null {
+    return this.completedAssistantTimings.shift() ?? null;
+  }
+
+  consumeToolDuration(toolCallId: string): number | null {
+    const dur = this.completedToolDurations.get(toolCallId);
+    if (dur === undefined) return null;
+    this.completedToolDurations.delete(toolCallId);
+    return dur;
+  }
+
+  clearPendingPersistenceTimings(): void {
+    this.completedAssistantTimings.length = 0;
+    this.completedToolDurations.clear();
+  }
+
   getSnapshot(): {
     activeTurn: ChatMessageViewDto | null;
     diffs: Record<string, FileDiffDocumentDto>;
   } {
+    if (!this.activeTurn) {
+      return { activeTurn: null, diffs: { ...this.activeDiffs } };
+    }
+    const now = Date.now();
+    const cloned = structuredClone(this.activeTurn);
+    for (const item of cloned.items) {
+      if (
+        item.type === "work" &&
+        item.active &&
+        item.id === this.activeWorkId &&
+        this.activeWorkStartedAt != null
+      ) {
+        item.durationMs = Math.max(0, now - this.activeWorkStartedAt);
+      } else if (
+        item.type === "reasoning" &&
+        item.active &&
+        item.id === this.activeReasoningId &&
+        this.activeReasoningStartedAt != null
+      ) {
+        item.durationMs = Math.max(0, now - this.activeReasoningStartedAt);
+      }
+    }
     return {
-      activeTurn: this.activeTurn ? structuredClone(this.activeTurn) : null,
+      activeTurn: cloned,
       diffs: { ...this.activeDiffs },
     };
   }
 
   finishTurn(aborted = false): UiStreamEventDto[] {
     if (this.settled) return [];
+    const now = Date.now();
+    const events: UiStreamEventDto[] = [];
+    this.finalizeActiveReasoning(events, now);
+    this.finalizeActiveWork(events, now, aborted);
     this.settled = true;
-    const events: UiStreamEventDto[] = [{ type: "turn_done", aborted }];
+    events.push({ type: "turn_done", aborted });
     this.recordMappedEvents(events);
     this.resetTurnState();
     return events;
@@ -718,7 +908,13 @@ export class LiveTurnMapper {
           ts: uEv.ts,
           attachments: [],
           items: [
-            { type: "work", id: uEv.workId, active: true, stopped: false },
+            {
+              type: "work",
+              id: uEv.workId,
+              active: true,
+              stopped: false,
+              durationMs: 0,
+            },
           ],
           streaming: true,
         };
@@ -742,27 +938,106 @@ export class LiveTurnMapper {
     return events;
   }
 
-  private ensureStarted(out: UiStreamEventDto[]): void {
+  private ensureStarted(out: UiStreamEventDto[], now = Date.now()): void {
     if (this.activeMsgId) return;
     this.seqCounter += 1;
-    this.activeMsgId = `bot-${Date.now()}-${this.seqCounter}`;
-    this.workId = `work-${this.activeMsgId}`;
+    this.activeMsgId = `bot-${now}-${this.seqCounter}`;
+    this.activeWorkId = `work-${this.activeMsgId}`;
+    this.activeWorkStartedAt = now;
     this.settled = false;
     out.push({
       type: "turn_start",
       messageId: this.activeMsgId,
-      workId: this.workId,
-      ts: Date.now(),
+      workId: this.activeWorkId,
+      ts: now,
     });
+  }
+
+  private ensureActiveWork(out: UiStreamEventDto[], now: number): void {
+    if (this.activeWorkId) return;
+    this.seqCounter += 1;
+    this.activeWorkId = `work-${this.activeMsgId ?? "turn"}-${this.seqCounter}`;
+    this.activeWorkStartedAt = now;
+    out.push({
+      type: "item_upsert",
+      item: {
+        type: "work",
+        id: this.activeWorkId,
+        active: true,
+        stopped: false,
+        durationMs: 0,
+      },
+    });
+  }
+
+  private finalizeActiveReasoning(
+    out: UiStreamEventDto[],
+    now: number,
+    finalContent?: string,
+  ): void {
+    if (!this.activeReasoningId && this.activeReasoningStartedAt == null) return;
+    const text = finalContent ?? this.activeReasoningText;
+    const durationMs =
+      this.activeReasoningStartedAt != null
+        ? Math.max(0, Math.round(now - this.activeReasoningStartedAt))
+        : null;
+    if (this.activeReasoningId && text.trim()) {
+      out.push({
+        type: "item_upsert",
+        item: {
+          type: "reasoning",
+          id: this.activeReasoningId,
+          text,
+          active: false,
+          durationMs,
+        },
+      });
+      this.currentAssistantThinkingDurations.push(durationMs);
+    }
+    this.activeReasoningId = null;
+    this.activeReasoningStartedAt = null;
+    this.activeReasoningText = "";
+  }
+
+  private finalizeActiveWork(
+    out: UiStreamEventDto[],
+    now: number,
+    stopped: boolean,
+  ): void {
+    if (!this.activeWorkId) return;
+    const startTs = this.activeWorkStartedAt;
+    const durationMs =
+      startTs != null ? Math.max(0, Math.round(now - startTs)) : null;
+    if (startTs != null) {
+      this.currentAssistantWorkSpan = { startTs, endTs: now };
+    }
+    out.push({
+      type: "item_upsert",
+      item: {
+        type: "work",
+        id: this.activeWorkId,
+        active: false,
+        stopped,
+        durationMs,
+      },
+    });
+    this.activeWorkId = null;
+    this.activeWorkStartedAt = null;
   }
 
   private resetTurnState(): void {
     this.activeMsgId = null;
-    this.workId = "";
+    this.activeWorkId = null;
+    this.activeWorkStartedAt = null;
     this.activeReasoningId = null;
+    this.activeReasoningStartedAt = null;
+    this.activeReasoningText = "";
     this.activeTextId = null;
     this.hasAssistantContent = false;
     this.activeTurn = null;
+    this.currentAssistantThinkingDurations = [];
+    this.currentAssistantWorkSpan = null;
+    this.toolStartedAt.clear();
     this.toolCalls.clear();
   }
 
@@ -772,6 +1047,7 @@ export class LiveTurnMapper {
 
   private mapRawEvent(ev: AgentSessionEvent): UiStreamEventDto[] {
     const out: UiStreamEventDto[] = [];
+    const now = Date.now();
     const anyEv = ev as unknown as {
       type: string;
       aborted?: boolean;
@@ -792,12 +1068,12 @@ export class LiveTurnMapper {
 
       case "agent_start": {
         this.resetTurnState();
-        this.ensureStarted(out);
+        this.ensureStarted(out, now);
         return out;
       }
 
       case "message_start": {
-        this.ensureStarted(out);
+        this.ensureStarted(out, now);
         const startEv = ev as Extract<AgentSessionEvent, { type: "message_start" }>;
         if (startEv.message.role === "user") {
           const um = startEv.message as UserMessage & {
@@ -808,29 +1084,47 @@ export class LiveTurnMapper {
           this.seqCounter += 1;
           const userView = buildUserMessageView(
             um,
-            um.id || `u-${Date.now()}-${this.seqCounter}`,
-            Date.now(),
+            um.id || `u-${now}-${this.seqCounter}`,
+            now,
           );
           const splitPriorTurn = this.hasAssistantContent;
+          if (splitPriorTurn) {
+            this.finalizeActiveReasoning(out, now);
+            this.finalizeActiveWork(out, now, false);
+          }
           out.push({ type: "user_committed", message: userView });
           if (splitPriorTurn) {
             this.resetTurnState();
-            this.ensureStarted(out);
+            this.ensureStarted(out, now);
           }
+        } else if (startEv.message.role === "assistant") {
+          this.currentAssistantThinkingDurations = [];
+          this.currentAssistantWorkSpan = null;
         }
         return out;
       }
 
       case "message_update": {
-        this.ensureStarted(out);
+        this.ensureStarted(out, now);
         const upd = ev as Extract<AgentSessionEvent, { type: "message_update" }>;
         const ame = upd.assistantMessageEvent;
-        if (ame.type === "thinking_delta") {
+        if (ame.type === "thinking_start") {
+          this.ensureActiveWork(out, now);
+          if (this.activeReasoningStartedAt == null) {
+            this.activeReasoningStartedAt = now;
+          }
+        } else if (ame.type === "thinking_delta") {
           this.hasAssistantContent = true;
+          this.ensureActiveWork(out, now);
           if (!this.activeReasoningId) {
             this.seqCounter += 1;
             this.activeReasoningId = `r-${this.seqCounter}`;
+            if (this.activeReasoningStartedAt == null) {
+              this.activeReasoningStartedAt = now;
+            }
+            this.activeReasoningText = "";
           }
+          this.activeReasoningText += ame.delta;
           out.push({
             type: "item_delta",
             itemId: this.activeReasoningId,
@@ -839,23 +1133,11 @@ export class LiveTurnMapper {
           });
         } else if (ame.type === "thinking_end") {
           this.hasAssistantContent = true;
-          if (this.activeReasoningId) {
-            out.push({
-              type: "item_upsert",
-              item: {
-                type: "reasoning",
-                id: this.activeReasoningId,
-                text: ame.content,
-                active: false,
-              },
-            });
-            this.activeReasoningId = null;
-          }
+          this.finalizeActiveReasoning(out, now, ame.content);
         } else if (ame.type === "text_delta") {
           this.hasAssistantContent = true;
-          if (this.activeReasoningId) {
-            this.activeReasoningId = null;
-          }
+          this.finalizeActiveReasoning(out, now);
+          this.finalizeActiveWork(out, now, false);
           if (!this.activeTextId) {
             this.seqCounter += 1;
             this.activeTextId = `t-${this.seqCounter}`;
@@ -882,6 +1164,19 @@ export class LiveTurnMapper {
         const endEv = ev as Extract<AgentSessionEvent, { type: "message_end" }>;
         if (endEv.message.role === "assistant") {
           const am = endEv.message as AssistantMessage;
+          this.finalizeActiveReasoning(out, now);
+          const workSpan =
+            this.currentAssistantWorkSpan ??
+            (this.activeWorkStartedAt != null
+              ? { startTs: this.activeWorkStartedAt, endTs: now }
+              : null);
+          this.completedAssistantTimings.push({
+            workStartTs: workSpan?.startTs ?? null,
+            workEndTs: workSpan?.endTs ?? null,
+            thinkingDurationsMs: [...this.currentAssistantThinkingDurations],
+          });
+          this.currentAssistantThinkingDurations = [];
+          this.currentAssistantWorkSpan = null;
           if (am.content.length > 0 || am.errorMessage) {
             this.hasAssistantContent = true;
           }
@@ -899,11 +1194,13 @@ export class LiveTurnMapper {
       }
 
       case "tool_execution_start": {
-        this.ensureStarted(out);
+        this.ensureStarted(out, now);
         this.hasAssistantContent = true;
         this.activeTextId = null;
-        this.activeReasoningId = null;
+        this.finalizeActiveReasoning(out, now);
+        this.ensureActiveWork(out, now);
         const tsEv = ev as Extract<AgentSessionEvent, { type: "tool_execution_start" }>;
+        this.toolStartedAt.set(tsEv.toolCallId, now);
         let writeSummary: ToolDiffSummaryDto | null = null;
         if (
           tsEv.toolName === "write" &&
@@ -933,7 +1230,7 @@ export class LiveTurnMapper {
           diff: writeSummary,
         };
         this.toolCalls.set(tsEv.toolCallId, item);
-        out.push({ type: "item_upsert", item, workActive: true });
+        out.push({ type: "item_upsert", item });
         return out;
       }
 
@@ -950,12 +1247,23 @@ export class LiveTurnMapper {
 
       case "tool_execution_end": {
         const teEv = ev as Extract<AgentSessionEvent, { type: "tool_execution_end" }>;
+        const startedAt = this.toolStartedAt.get(teEv.toolCallId);
+        this.toolStartedAt.delete(teEv.toolCallId);
+        const durationMs =
+          typeof anyEv.durationMs === "number"
+            ? Math.max(0, Math.round(anyEv.durationMs))
+            : startedAt != null
+              ? Math.max(0, Math.round(now - startedAt))
+              : null;
+        if (durationMs != null) {
+          this.completedToolDurations.set(teEv.toolCallId, durationMs);
+        }
         const tc = this.toolCalls.get(teEv.toolCallId);
         if (tc) {
           const updated: Extract<MessageItemViewDto, { type: "toolCall" }> = {
             ...tc,
             status: teEv.isError ? "error" : "completed",
-            durationMs: typeof anyEv.durationMs === "number" ? anyEv.durationMs : null,
+            durationMs,
             output: toolResultText(teEv.result),
             display: { ...tc.display },
           };
@@ -994,7 +1302,7 @@ export class LiveTurnMapper {
       }
 
       case "compaction_start": {
-        this.ensureStarted(out);
+        this.ensureStarted(out, now);
         this.hasAssistantContent = true;
         out.push({ type: "turn_notice", notice: "Compacting conversation context…" });
         return out;
@@ -1005,13 +1313,15 @@ export class LiveTurnMapper {
         out.push({ type: "turn_notice", notice: null });
         if (ceEv.result) {
           this.hasAssistantContent = true;
+          this.finalizeActiveReasoning(out, now);
+          this.finalizeActiveWork(out, now, false);
           this.seqCounter += 1;
           out.push({
             type: "item_upsert",
             item: {
               type: "compacted",
-              id: `cmp-${Date.now()}-${this.seqCounter}`,
-              ts: Date.now(),
+              id: `cmp-${now}-${this.seqCounter}`,
+              ts: now,
               originalMessageCount: 0,
             },
           });
@@ -1030,9 +1340,12 @@ export class LiveTurnMapper {
 
       case "agent_end": {
         if (!anyEv.willRetry && !this.settled) {
+          const aborted = Boolean(anyEv.aborted);
+          this.finalizeActiveReasoning(out, now);
+          this.finalizeActiveWork(out, now, aborted);
           this.settled = true;
           this.resetTurnState();
-          out.push({ type: "turn_done", aborted: Boolean(anyEv.aborted) });
+          out.push({ type: "turn_done", aborted });
         }
         return out;
       }
@@ -1112,11 +1425,11 @@ export function applyUiStreamEvent(
     case "turn_done": {
       msg.streaming = false;
       for (const item of msg.items) {
-        if (item.type === "work") {
+        if (item.type === "work" && item.active) {
           item.active = false;
           item.stopped = ev.aborted;
         }
-        if (item.type === "reasoning") {
+        if (item.type === "reasoning" && item.active) {
           item.active = false;
         }
       }

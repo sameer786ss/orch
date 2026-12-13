@@ -54,10 +54,19 @@ export async function fetchDiffDocument(id: string): Promise<FileDiffDocument> {
   return fetched;
 }
 
-export function formatDurationSeconds(ms?: number | null): string | null {
-  if (!ms || ms < 500) return null;
-  const secs = ms / 1000;
-  return secs < 10 ? `${secs.toFixed(1)}s` : `${Math.round(secs)}s`;
+export function formatDurationSeconds(
+  ms?: number | null,
+  live = false,
+): string | null {
+  if (ms == null || ms < 0) return null;
+  if (ms < 1000) return live ? null : "<1s";
+  const totalSec = Math.round(ms / 1000);
+  const hours = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  if (hours > 0) return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
+  if (mins > 0) return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
+  return `${secs}s`;
 }
 
 export function useLiveDurationMs(
@@ -70,9 +79,11 @@ export function useLiveDurationMs(
       setElapsed(durationMs ?? null);
       return;
     }
-    const start = Date.now() - (durationMs ?? 0);
+    const base = Math.max(0, durationMs ?? 0);
+    const start = Date.now() - base;
+    setElapsed(base);
     const id = window.setInterval(() => setElapsed(Date.now() - start), 500);
     return () => window.clearInterval(id);
   }, [active, durationMs]);
-  return elapsed;
+  return active ? elapsed : (durationMs ?? null);
 }

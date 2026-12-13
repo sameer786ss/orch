@@ -375,8 +375,8 @@ internal class ChatTurnBuffer(
         if (msg != null) {
             val closedItems = msg.items.map { item ->
                 when (item) {
-                    is MessageItemView.Work -> item.copy(active = false, stopped = aborted)
-                    is MessageItemView.Reasoning -> item.copy(active = false)
+                    is MessageItemView.Work -> if (item.active) item.copy(active = false, stopped = aborted) else item
+                    is MessageItemView.Reasoning -> if (item.active) item.copy(active = false) else item
                     else -> item
                 }
             }
