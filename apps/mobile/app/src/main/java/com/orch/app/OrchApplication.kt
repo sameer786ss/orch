@@ -104,7 +104,7 @@ class OrchApplication : Application(), SingletonImageLoader.Factory {
             options.isEnableTimeToFullDisplayTracing = true
             options.isEnableFramesTracking = true
             options.tracesSampleRate = if (BuildConfig.DEBUG) 1.0 else 0.2
-            options.tracePropagationTargets = listOf(apiHost)
+            options.setTracePropagationTargets(listOf(apiHost))
             options.maxBreadcrumbs = 100
             options.beforeSend = SentryOptions.BeforeSendCallback { event, _ ->
                 scrubEvent(event)
