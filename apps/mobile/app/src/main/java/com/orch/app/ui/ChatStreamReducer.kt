@@ -19,6 +19,7 @@ import com.orch.app.protocol.ThinkingLevel
 import com.orch.app.protocol.TurnUsageDto
 import com.orch.app.protocol.UiStreamEvent
 import io.sentry.SentryLevel
+import kotlin.math.roundToInt
 
 const val DEFAULT_WORKSPACE_NAME = "General"
 
@@ -47,8 +48,8 @@ data class SessionTokenUsage(
     val reasoningTokens: Long = 0L
 ) {
     val cacheHitPercent: Int?
-        get() = if (inputTokens > 0L) {
-            ((cachedTokens * 100.0) / inputTokens.toDouble()).toInt().coerceIn(0, 100)
+        get() = if (contextTokens > 0L && cachedTokens > 0L) {
+            ((cachedTokens * 100.0) / contextTokens.toDouble()).roundToInt()
         } else {
             null
         }

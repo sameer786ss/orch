@@ -12,11 +12,11 @@ interface ContextRingProps {
 
 export const ContextRing = memo(function ContextRing({ contextWindow, usage }: ContextRingProps) {
   const max = contextWindow || 262144;
-  const { contextTokens, cachedTokens, inputTokens } = usage;
+  const { contextTokens, cachedTokens } = usage;
   const pct = Math.min(100, Math.max(0, Math.round((contextTokens / max) * 100)));
   const compactAt = Math.round(max * AUTO_COMPACT_RATIO);
   const level = contextTokens >= compactAt || pct > 85 ? "danger" : contextTokens >= compactAt * 0.8 ? "warn" : undefined;
-  const cacheHit = inputTokens && cachedTokens !== undefined ? Math.round((cachedTokens / inputTokens) * 100) : null;
+  const cacheHit = contextTokens > 0 && cachedTokens !== undefined ? Math.round((cachedTokens / contextTokens) * 100) : null;
   const tip =
     `Context: ${formatTokens(contextTokens)} of ${formatWindow(max)} tokens (${pct}%)` +
     (cacheHit !== null ? `, ${cacheHit}% cached` : "");
