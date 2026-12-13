@@ -52,7 +52,7 @@ jobs:
           set -euo pipefail
           version="${{ inputs.version }}"
           IFS='.' read -r major minor patch <<< "$version"
-          tag="app-v${version}"
+          tag="android-latest"
           export VERSION_NAME="$version"
           export VERSION_CODE=$(( major * 1000000 + minor * 1000 + patch ))
           echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
@@ -80,22 +80,27 @@ jobs:
           }
           EOF
 
-      - name: Publish APK atomically
+      - name: Publish rolling android-latest release
         working-directory: apps/mobile
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           version="${{ inputs.version }}"
-          tag="app-v${version}"
-          gh release delete "$tag" --yes --cleanup-tag || true
-          gh release create "$tag" \
-            Orch.apk \
-            app-latest.json \
-            --draft \
-            --target "$GITHUB_SHA" \
-            --title "Orch Mobile v${version}" \
-            --notes ""
+          tag="android-latest"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" Orch.apk app-latest.json --clobber
+            gh release edit "$tag" --title "Orch Mobile v${version}" --notes "" --latest=false
+          else
+            gh release create "$tag" \
+              Orch.apk \
+              app-latest.json \
+              --draft \
+              --target "$GITHUB_SHA" \
+              --title "Orch Mobile v${version}" \
+              --notes ""
+            gh release edit "$tag" --draft=false --latest=false
+          fi
           assets="$(gh release view "$tag" --json assets --jq '.assets[].name')"
           for required in Orch.apk app-latest.json; do
             case $'\n'"$assets"$'\n' in
@@ -106,17 +111,3 @@ jobs:
                 ;;
             esac
           done
-          gh release edit "$tag" --draft=false --latest=false
-
-          if gh release view android-latest >/dev/null 2>&1; then
-            gh release upload android-latest Orch.apk app-latest.json --clobber
-            gh release edit android-latest --title "Orch Mobile v${version}" --notes "" --latest=false
-          else
-            gh release create android-latest \
-              Orch.apk \
-              app-latest.json \
-              --target "$GITHUB_SHA" \
-              --title "Orch Mobile v${version}" \
-              --notes "" \
-              --latest=false
-          fi

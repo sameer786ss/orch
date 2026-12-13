@@ -335,17 +335,49 @@ export class CloudE2bManager {
     return lease.sandbox;
   }
 
+  private async ensureWorkspacePermissions(sandbox: Sandbox): Promise<void> {
+    const writable = await sandbox.commands
+      .run(
+        `test -w ${SANDBOX_HOME} && test -d ${WORKSPACE_ROOT} && test -w ${WORKSPACE_ROOT} && test -d ${CLOUD_UPLOADS_ROOT} && test -w ${CLOUD_UPLOADS_ROOT}`,
+        { timeoutMs: 10_000 },
+      )
+      .then((r) => r.exitCode === 0)
+      .catch(() => false);
+    if (writable) return;
+
+    const idRes = await sandbox.commands
+      .run("id -u && id -g", { timeoutMs: 10_000 })
+      .catch(() => null);
+    const [uid = "1000", gid = "1000"] = (idRes?.stdout ?? "").trim().split(/\s+/);
+    const fixSteps = [
+      `mkdir -p ${WORKSPACE_ROOT} ${CLOUD_UPLOADS_ROOT}`,
+      ...(uid !== "0"
+        ? [
+            `chown ${uid}:${gid} ${SANDBOX_HOME}`,
+            `chown -R ${uid}:${gid} ${WORKSPACE_ROOT} ${SANDBOX_HOME}/.orch`,
+          ]
+        : []),
+      `chmod u+rwx ${SANDBOX_HOME}`,
+      `chmod -R u+rwX ${WORKSPACE_ROOT} ${SANDBOX_HOME}/.orch`,
+    ];
+    await sandbox.commands.run(fixSteps.join(" && "), {
+      user: "root",
+      timeoutMs: 20_000,
+    });
+  }
+
   private async initializeWorkspaceDir(
     sandbox: Sandbox,
     repoUrl: string | null,
   ): Promise<void> {
+    await this.ensureWorkspacePermissions(sandbox);
+
     const hasGit = await sandbox.files.exists(`${WORKSPACE_ROOT}/.git`).catch(() => false);
     if (hasGit) {
       await sandbox.commands
-        .run(
-          `mkdir -p ${WORKSPACE_ROOT} && chmod u+rwx ${WORKSPACE_ROOT} && git config --global --add safe.directory ${WORKSPACE_ROOT}`,
-          { timeoutMs: 15_000 },
-        )
+        .run(`git config --global --add safe.directory ${WORKSPACE_ROOT}`, {
+          timeoutMs: 15_000,
+        })
         .catch(() => undefined);
       return;
     }
@@ -376,7 +408,7 @@ export class CloudE2bManager {
     }
 
     await sandbox.commands.run(
-      `mkdir -p ${WORKSPACE_ROOT} && chmod u+rwx ${WORKSPACE_ROOT} && cd ${WORKSPACE_ROOT} && git init -q && git config --global --add safe.directory ${WORKSPACE_ROOT}`,
+      `cd ${WORKSPACE_ROOT} && git init -q && git config --global --add safe.directory ${WORKSPACE_ROOT}`,
       { timeoutMs: 30_000 },
     );
   }

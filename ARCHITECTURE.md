@@ -328,7 +328,7 @@ Uses native GitHub Actions caching (`setup-node@v4` `cache: "pnpm"`, `setup-grad
 | Path | Trigger | What It Does |
 | :--- | :--- | :--- |
 | `.github/workflows/cloud-build.yml` | `workflow_dispatch` | Builds single-bundle `@orch/cloud` (`dist/`) and deploys `orch.service` + `Caddyfile` to the Cloud VM (`api.orch.live`) with healthcheck/rollback. |
-| `.github/workflows/app-release.yml` | `workflow_dispatch` | Builds & signs `arm64-v8a` Android release APK (`Orch.apk` + `app-latest.json`) and publishes both `app-v<version>` and rolling `android-latest` GitHub Releases. |
+| `.github/workflows/app-release.yml` | `workflow_dispatch` | Builds & signs `arm64-v8a` Android release APK (`Orch.apk` + `app-latest.json`) and publishes the single rolling `android-latest` GitHub Release. |
 | `.github/workflows/code-release.yml` | `workflow_dispatch` | Builds macOS (`arm64` & `x64` DMGs) and Windows (`Orch-Windows-Setup.exe` + `latest.yml`) Electron installers and publishes GitHub Release `code-v<version>`. |
 
 ### Monorepo Root
@@ -337,7 +337,7 @@ Uses native GitHub Actions caching (`setup-node@v4` `cache: "pnpm"`, `setup-grad
 | :--- | :--- |
 | `package.json` | Root workspace scripts (`dev`, `build`, `typecheck`, `lint`, `gen:api`, `gen:check`) via Turborepo and `pnpm@10.34.10` / Node 24. |
 | `pnpm-workspace.yaml` | Defines workspace packages (`apps/ui`, `apps/web`, `apps/desktop`, `packages/*`, `services/*`), `allowBuilds`, and React 19 / TS overrides. |
-| `pnpm-lock.yaml` | Lockfile *(needs `pnpm install` online to sync recent `@sentry/nextjs`, `@sentry/electron`, and `typebox` updates)*. |
+| `pnpm-lock.yaml` | Workspace dependency lockfile (`pnpm@10.34.10`). |
 | `turbo.json` | Task dependency graph (`build`, `build:web`, `typecheck`, `lint`, `dev`). |
 | `tsconfig.base.json` | Shared strict TypeScript compiler baseline inherited across packages & apps. |
 | `.nvmrc` | Pins Node `24`. |
