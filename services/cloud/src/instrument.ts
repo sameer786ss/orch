@@ -26,7 +26,12 @@ if (dsn) {
     environment: process.env.NODE_ENV?.trim() || "production",
     tracesSampleRate: 0.2,
     attachStacktrace: true,
-    sendDefaultPii: false,
+    dataCollection: {
+      userInfo: false,
+      cookies: false,
+      httpHeaders: false,
+      httpBodies: [],
+    },
     initialScope: {
       tags: {
         service: "orch-cloud",

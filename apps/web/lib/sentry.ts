@@ -55,7 +55,12 @@ export function initWebSentry(): void {
     release: 'orch-web-auth@1.0.0',
     environment: isProd ? 'production' : 'development',
     attachStacktrace: true,
-    sendDefaultPii: false,
+    dataCollection: {
+      userInfo: false,
+      cookies: false,
+      httpHeaders: false,
+      httpBodies: [],
+    },
     tracesSampleRate: isProd ? 0.2 : 1.0,
     tracePropagationTargets: [cloudApiOrigin, /^\//],
     integrations: [

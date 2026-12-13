@@ -19,7 +19,7 @@ export const useUpdaterStore = create<UpdaterStatusSnapshot & UpdaterActions>((s
   let lastReportedError: string | null = null;
   if (impl) {
     impl.subscribe((snap) => {
-      if (snap.status === "error" && snap.error && snap.error !== lastReportedError) {
+      if (snap.status === "failed" && snap.error && snap.error !== lastReportedError) {
         lastReportedError = snap.error;
         captureSentryMessage(snap.error, {
           area: "updater",
