@@ -10,6 +10,7 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.svg.SvgDecoder
 import com.orch.app.protocol.OrchNetwork
 import io.sentry.Breadcrumb
+import io.sentry.KeyValueCollectionBehavior
 import io.sentry.SentryEvent
 import io.sentry.SentryOptions
 import io.sentry.android.core.SentryAndroid
@@ -93,7 +94,10 @@ class OrchApplication : Application(), SingletonImageLoader.Factory {
             options.dsn = BuildConfig.SENTRY_DSN
             options.release = "${BuildConfig.APPLICATION_ID}@${BuildConfig.VERSION_NAME}+${BuildConfig.VERSION_CODE}"
             options.environment = if (BuildConfig.DEBUG) "development" else "production"
-            options.isSendDefaultPii = false
+            options.dataCollection.setUserInfo(false)
+            options.dataCollection.setCookies(KeyValueCollectionBehavior.off())
+            options.dataCollection.httpHeaders.setRequest(KeyValueCollectionBehavior.off())
+            options.dataCollection.httpHeaders.setResponse(KeyValueCollectionBehavior.off())
             options.isEnableAutoSessionTracking = true
             options.isAnrEnabled = true
             options.isEnableNdk = true

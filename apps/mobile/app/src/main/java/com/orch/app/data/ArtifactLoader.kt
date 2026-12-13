@@ -261,7 +261,7 @@ class ArtifactLoader(
                 val textResp = core.fileText(workspace, path)
                 val displayPath = textResp.path.ifBlank { path }
                 val resolvedMime = textResp.mime.ifBlank { mime }
-                when (textResp.viewerKind ?: ViewerKind.TEXT) {
+                when (textResp.viewerKind) {
                     ViewerKind.IMAGE -> {
                         val file = cachedOrFetch(workspace, path, name)
                         ArtifactState.Ready(name, displayPath, resolvedMime, file.length(), ArtifactContent.Image(file), path)

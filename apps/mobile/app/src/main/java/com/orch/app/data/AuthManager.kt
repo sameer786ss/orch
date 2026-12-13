@@ -312,35 +312,37 @@ class AuthManager private constructor(context: Context) {
         }
     }
 
-    private suspend fun refreshProfileInternal() = profileMutex.withLock {
-        if (profileSynced) return
-        val current = _user.value ?: return
-        val fetchedDto = runCatchingSuspend {
-            val token = getValidToken(false)
-            withContext(Dispatchers.IO) {
-                val resp = OrchNetwork.publicKtor.get("${BuildConfig.CLOUD_API_URL.trimEnd('/')}/v1/auth/me") {
-                    header(HttpHeaders.Authorization, "Bearer $token")
+    private suspend fun refreshProfileInternal() {
+        profileMutex.withLock {
+            if (profileSynced) return
+            val current = _user.value ?: return
+            val fetchedDto = runCatchingSuspend {
+                val token = getValidToken(false)
+                withContext(Dispatchers.IO) {
+                    val resp = OrchNetwork.publicKtor.get("${BuildConfig.CLOUD_API_URL.trimEnd('/')}/v1/auth/me") {
+                        header(HttpHeaders.Authorization, "Bearer $token")
+                    }
+                    if (resp.status.value !in 200..299) {
+                        throw apiError(resp.status.value, "Failed to sync profile")
+                    }
+                    resp.body<AuthUserDto>()
                 }
-                if (resp.status.value !in 200..299) {
-                    throw apiError(resp.status.value, "Failed to sync profile")
-                }
-                resp.body<AuthUserDto>()
+            }.onFailure { err ->
+                OrchSentry.captureError(err, area = "auth", action = "sync_profile")
+            }.getOrNull() ?: return
+            val fetched = AuthUser(
+                id = fetchedDto.id,
+                email = fetchedDto.email?.takeIf { it.isNotBlank() },
+                displayName = fetchedDto.displayName?.takeIf { it.isNotBlank() },
+                photoUrl = fetchedDto.photoUrl?.trim()?.takeIf { it.isNotEmpty() }
+            )
+            if (_user.value?.id != current.id || fetched.id != current.id) return
+            if (fetched != current) {
+                persistUserProfile(fetched)
+                _user.value = fetched
             }
-        }.onFailure { err ->
-            OrchSentry.captureError(err, area = "auth", action = "sync_profile")
-        }.getOrNull() ?: return
-        val fetched = AuthUser(
-            id = fetchedDto.id,
-            email = fetchedDto.email?.takeIf { it.isNotBlank() },
-            displayName = fetchedDto.displayName?.takeIf { it.isNotBlank() },
-            photoUrl = fetchedDto.photoUrl?.trim()?.takeIf { it.isNotEmpty() }
-        )
-        if (_user.value?.id != current.id || fetched.id != current.id) return
-        if (fetched != current) {
-            persistUserProfile(fetched)
-            _user.value = fetched
+            profileSynced = true
         }
-        profileSynced = true
     }
 
     fun signOut() {
