@@ -301,7 +301,7 @@ export function createOrchApp(deps: OrchAppDeps): OpenAPIHono<OrchAppBindings> {
     return c.json(
       {
         status: deps.isDraining() ? ("draining" as const) : ("ok" as const),
-        version: "2.0.0",
+        version: "1.1.0",
         node: process.version,
       },
       200,

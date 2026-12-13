@@ -52,7 +52,7 @@ export function initWebSentry(): void {
 
   Sentry.init({
     dsn,
-    release: 'orch-web-auth@1.0.0',
+    release: 'orch-web-auth@1.1.0',
     environment: isProd ? 'production' : 'development',
     attachStacktrace: true,
     dataCollection: {

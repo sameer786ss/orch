@@ -25,8 +25,8 @@ android {
     applicationId = "com.orch.app"
     minSdk = 31
     targetSdk = 36
-    versionCode = providers.environmentVariable("VERSION_CODE").orNull?.toIntOrNull() ?: 1_000_002
-    versionName = providers.environmentVariable("VERSION_NAME").orNull ?: "1.0.2"
+    versionCode = providers.environmentVariable("VERSION_CODE").orNull?.toIntOrNull() ?: 1_001_000
+    versionName = providers.environmentVariable("VERSION_NAME").orNull ?: "1.1.0"
 
     val cloudApiUrl = providers.environmentVariable("CLOUD_API_URL").orNull?.trim()?.takeIf { it.isNotEmpty() }
       ?: "https://orchapi.duckdns.org"

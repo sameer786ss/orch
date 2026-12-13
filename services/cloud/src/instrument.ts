@@ -22,7 +22,7 @@ const dsn = process.env.SENTRY_DSN?.trim();
 if (dsn) {
   Sentry.init({
     dsn,
-    release: `orch-cloud@${process.env.ORCH_RELEASE?.trim() || "2.0.0"}`,
+    release: `orch-cloud@${process.env.ORCH_RELEASE?.trim() || "1.1.0"}`,
     environment: process.env.NODE_ENV?.trim() || "production",
     tracesSampleRate: 0.2,
     attachStacktrace: true,

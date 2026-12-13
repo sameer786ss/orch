@@ -20,7 +20,7 @@ export function buildOpenApiDocument() {
     openapi: "3.1.0",
     info: {
       title: "Orch Cloud & Local API",
-      version: "2.0.0",
+      version: "1.1.0",
       description:
         "Clean-slate TypeScript protocol built directly on @earendil-works/pi-coding-agent and Hono.",
     },
