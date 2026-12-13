@@ -1,24 +1,13 @@
-declare const sampleRate: number;
-declare abstract class AudioWorkletProcessor {
-  readonly port: MessagePort;
-  abstract process(
-    inputs: Float32Array[][],
-    outputs: Float32Array[][],
-    parameters: Record<string, Float32Array>,
-  ): boolean;
-}
-declare function registerProcessor(
-  name: string,
-  processorCtor: new () => AudioWorkletProcessor,
-): void;
-
 class Pcm16DownsamplerProcessor extends AudioWorkletProcessor {
-  private readonly ratio = sampleRate / 16000;
-  private pos = 0;
-  private buf = new Int16Array(1600);
-  private offset = 0;
+  constructor() {
+    super();
+    this.ratio = sampleRate / 16000;
+    this.pos = 0;
+    this.buf = new Int16Array(1600);
+    this.offset = 0;
+  }
 
-  process(inputs: Float32Array[][]): boolean {
+  process(inputs) {
     const input = inputs[0]?.[0];
     if (!input || input.length === 0) return true;
     while (this.pos < input.length) {

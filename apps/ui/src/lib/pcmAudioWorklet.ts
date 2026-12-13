@@ -1,4 +1,4 @@
-import workletUrl from "./pcmWorklet.processor.ts?url";
+import workletUrl from "./pcmWorklet.processor.js?url&no-inline";
 
 export interface PcmCaptureHandle {
   stop(): Promise<void>;

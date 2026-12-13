@@ -173,7 +173,7 @@ export function createDesktopRuntime(): AppRuntime {
     const port = await getLocalUtilityPort();
     const id = newId();
     const hasBody = req.body !== null && req.method !== "GET" && req.method !== "HEAD";
-    const body = hasBody ? await req.arrayBuffer() : null;
+    const body = hasBody ? new Uint8Array(await req.arrayBuffer()) : null;
 
     return new Promise<Response>((resolve, reject) => {
       const pending: PendingHttpCall = {
@@ -211,11 +211,7 @@ export function createDesktopRuntime(): AppRuntime {
         body,
       };
 
-      if (body && body.byteLength > 0) {
-        port.postMessage(payload, [body]);
-      } else {
-        port.postMessage(payload);
-      }
+      port.postMessage(payload);
     });
   };
 
