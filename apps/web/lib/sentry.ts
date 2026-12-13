@@ -4,7 +4,7 @@ import {
   scrubSecretValue,
   scrubSentryBreadcrumb,
   scrubSentryEvent,
-  scrubSentryTransaction,
+  scrubSentrySpan,
 } from '@orch/protocol'
 import * as Sentry from '@sentry/nextjs'
 
@@ -25,7 +25,7 @@ function createBaseOptions(
   | 'initialScope'
   | 'beforeSend'
   | 'beforeBreadcrumb'
-  | 'beforeSendTransaction'
+  | 'beforeSendSpan'
 > {
   const isProd = process.env.NODE_ENV === 'production'
   return {
@@ -46,8 +46,8 @@ function createBaseOptions(
     beforeBreadcrumb(breadcrumb) {
       return scrubSentryBreadcrumb(breadcrumb)
     },
-    beforeSendTransaction(event) {
-      return scrubSentryTransaction(event)
+    beforeSendSpan(span) {
+      return scrubSentrySpan(span)
     },
   }
 }

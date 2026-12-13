@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
+  FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
   SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
   GH_REPO: ${{ github.repository }}

@@ -33,9 +33,9 @@ const LOOPBACK_HTML =
   "<p>Signed in to Orch. You can close this tab and return to the app.</p></body></html>";
 
 function readFirebaseApiKey(): string {
-  const apiKey = process.env.VITE_FIREBASE_API_KEY?.trim() || "";
+  const apiKey = process.env.FIREBASE_API_KEY?.trim() || "";
   if (!apiKey) {
-    throw new Error("Missing VITE_FIREBASE_API_KEY for desktop auth");
+    throw new Error("Missing FIREBASE_API_KEY for desktop auth");
   }
   return apiKey;
 }

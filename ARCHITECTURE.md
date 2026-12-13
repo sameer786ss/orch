@@ -386,7 +386,7 @@ One unified `SENTRY_DSN` secret is shared across `services/cloud`, `apps/web`, `
 
 | Variable | Required | Where Read | Purpose |
 | :--- | :--- | :--- | :--- |
-| `VITE_FIREBASE_API_KEY` | Yes | `apps/desktop/electron.vite.config.ts`, `src/main/auth.ts` | Firebase API key used by Desktop Identity Toolkit / SecureToken REST auth |
+| `FIREBASE_API_KEY` | Yes | `apps/desktop/electron.vite.config.ts`, `src/main/auth.ts` | Firebase API key used by Desktop Identity Toolkit / SecureToken REST auth (shared with Mobile) |
 | `SENTRY_DSN` | Recommended | `apps/desktop/electron.vite.config.ts`, `src/main/index.ts`, `apps/ui/src/lib/sentry.ts` | Unified Sentry DSN for Electron Main + Renderer |
 | `GH_TOKEN` | Workflow | `.github/workflows/code-release.yml` | Set to `${{ secrets.GITHUB_TOKEN }}` |
 

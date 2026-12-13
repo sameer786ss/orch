@@ -140,10 +140,28 @@ export function scrubSentryBreadcrumb<T extends SentryScrubBreadcrumb>(
   return breadcrumb;
 }
 
-export function scrubSentryTransaction<T extends SentryScrubEvent>(
-  event: T,
+export interface SentryScrubSpan {
+  name?: string;
+  attributes?: Record<string, unknown>;
+}
+
+export function scrubSentrySpan<T extends SentryScrubSpan>(
+  span: T,
   urlFallbackOrigin?: string,
 ): T {
-  scrubSentryRequest(event.request, urlFallbackOrigin);
-  return event;
+  if (typeof span.name === "string") {
+    span.name = scrubSecretText(span.name);
+  }
+  if (span.attributes) {
+    const cleaned = scrubSecretValue(span.attributes) as Record<string, unknown>;
+    for (const key of ["url.full", "http.url", "url.query", "http.query"] as const) {
+      if (typeof cleaned[key] === "string") {
+        cleaned[key] = scrubSentryUrl(cleaned[key], urlFallbackOrigin);
+      }
+    }
+    for (const [k, v] of Object.entries(cleaned)) {
+      span.attributes[k] = v;
+    }
+  }
+  return span;
 }

@@ -5,7 +5,7 @@ import {
   scrubSecretValue,
   scrubSentryBreadcrumb,
   scrubSentryEvent,
-  scrubSentryTransaction,
+  scrubSentrySpan,
 } from "@orch/protocol";
 import { runtime } from "./runtime";
 import { initPlatformSentry } from "./sentryPlatform";
@@ -42,8 +42,8 @@ export function initSentry(): void {
       beforeSend(event) {
         return scrubSentryEvent(event);
       },
-      beforeSendTransaction(event) {
-        return scrubSentryTransaction(event);
+      beforeSendSpan(span) {
+        return scrubSentrySpan(span);
       },
     },
     Sentry.init,

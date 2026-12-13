@@ -16,7 +16,7 @@ const desktopPkg = JSON.parse(
 ) as { version?: string };
 
 export default defineConfig(({ mode }) => {
-  const env = loadEnv(mode, resolve(__dirname, "../.."), ["SENTRY_DSN", "VITE_"]);
+  const env = loadEnv(mode, resolve(__dirname, "../.."), ["SENTRY_DSN", "FIREBASE_API_KEY"]);
   const readVar = (key: string) => (process.env[key] ?? env[key] ?? "").trim();
   const sentryDsn = readVar("SENTRY_DSN");
 
@@ -24,7 +24,7 @@ export default defineConfig(({ mode }) => {
   main: {
     define: {
       "process.env.SENTRY_DSN": JSON.stringify(sentryDsn),
-      "process.env.VITE_FIREBASE_API_KEY": JSON.stringify(readVar("VITE_FIREBASE_API_KEY")),
+      "process.env.FIREBASE_API_KEY": JSON.stringify(readVar("FIREBASE_API_KEY")),
     },
     build: {
       sourcemap: "hidden",

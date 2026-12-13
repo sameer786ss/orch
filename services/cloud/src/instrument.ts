@@ -1,7 +1,7 @@
 import {
   scrubSentryBreadcrumb,
   scrubSentryEvent,
-  scrubSentryTransaction,
+  scrubSentrySpan,
 } from "@orch/protocol";
 import * as Sentry from "@sentry/node";
 
@@ -32,8 +32,8 @@ if (dsn) {
     beforeBreadcrumb(breadcrumb) {
       return scrubSentryBreadcrumb(breadcrumb);
     },
-    beforeSendTransaction(event) {
-      return scrubSentryTransaction(event);
+    beforeSendSpan(span) {
+      return scrubSentrySpan(span);
     },
   });
 }

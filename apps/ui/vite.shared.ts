@@ -1,4 +1,4 @@
-export const RENDERER_ENV_PREFIX = ["VITE_", "SENTRY_DSN"];
+export const RENDERER_ENV_PREFIX = ["SENTRY_DSN"];
 
 export const REACT_COMPILER_BABEL = {
   plugins: [["babel-plugin-react-compiler", { target: "19" }]],
