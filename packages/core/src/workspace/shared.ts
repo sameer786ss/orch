@@ -42,7 +42,7 @@ export function sortDirEntries(entries: DirEntryDto[]): DirEntryDto[] {
   });
 }
 
-export function parseRipgrepLines(
+export function parseGrepLines(
   stdout: string,
   maxResults = MAX_SEARCH_RESULTS,
 ): { matches: FileSearchMatchDto[]; truncated: boolean } {

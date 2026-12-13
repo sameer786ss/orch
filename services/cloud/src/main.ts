@@ -26,7 +26,12 @@ import { WebSocket, WebSocketServer } from "ws";
 import { CloudAuthService } from "./auth.ts";
 import { BudgetService } from "./budget.ts";
 import { loadCloudConfig } from "./config.ts";
-import { CloudE2bManager, WORKSPACE_ROOT, resolveRemoteUploadKeyPath } from "./e2b.ts";
+import {
+  CloudE2bManager,
+  SANDBOX_USER,
+  WORKSPACE_ROOT,
+  resolveRemoteUploadKeyPath,
+} from "./e2b.ts";
 import { CloudGateways } from "./gateways.ts";
 import { createCloudApp } from "./routes.ts";
 
@@ -322,6 +327,7 @@ async function main() {
 
           try {
             const handle = await sandbox.pty.create({
+              user: SANDBOX_USER,
               cols,
               rows,
               cwd: WORKSPACE_ROOT,
