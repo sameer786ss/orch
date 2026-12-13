@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -786,21 +785,13 @@ private fun CopyAction(
     val hasCopy = text.isNotBlank()
     if (!hasCopy && timeText == null) return
 
-    val edgeOffset = if (hasCopy) {
-        if (alignEnd) 16.dp else (-16).dp
-    } else {
-        0.dp
-    }
-
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(
-            space = 2.dp,
+            space = 4.dp,
             alignment = if (alignEnd) Alignment.End else Alignment.Start
         ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .offset(x = edgeOffset)
+        modifier = Modifier.fillMaxWidth()
     ) {
         if (alignEnd && timeText != null) {
             Text(

@@ -35,6 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import coil3.compose.AsyncImage
+import com.orch.app.protocol.ComposioToolkitDto
 import com.orch.app.ui.ConnectorItemUi
 import com.orch.app.ui.ConnectorsUi
 import com.orch.app.ui.components.OrchActionChip
@@ -73,6 +75,29 @@ import com.orch.app.ui.theme.OrchShimmerBlock
 import com.orch.app.ui.theme.OrchSuccess
 import com.orch.app.ui.theme.OrchTheme
 import com.orch.app.ui.theme.obsidianAmbientBackdrop
+
+private data class CategoryFilterUi(
+    val id: String,
+    val label: String,
+    val count: Int
+)
+
+private val CATEGORY_SPLIT_REGEX = Regex("[-_]+")
+
+private fun connectorCategories(def: ComposioToolkitDto): List<String> =
+    def.categories
+        .orEmpty()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .ifEmpty { listOf("Other") }
+
+private fun formatCategoryLabel(raw: String): String =
+    CATEGORY_SPLIT_REGEX
+        .split(raw.trim())
+        .filter { it.isNotEmpty() }
+        .joinToString(" ") { part ->
+            part.replaceFirstChar { ch -> if (ch.isLowerCase()) ch.titlecase() else ch.toString() }
+        }
 
 @Composable
 fun ConnectorsScreen(
@@ -94,21 +119,53 @@ fun ConnectorsScreen(
     val connectedCount = remember(connectors.items) {
         connectors.items.count { it.connected }
     }
+    val categoryFilters = remember(connectors.items) {
+        val counts = linkedMapOf<String, Pair<String, Int>>()
+        for (item in connectors.items) {
+            val seen = hashSetOf<String>()
+            for (raw in connectorCategories(item.definition)) {
+                val key = raw.lowercase()
+                if (!seen.add(key)) continue
+                val existing = counts[key]
+                counts[key] = if (existing == null) {
+                    formatCategoryLabel(raw) to 1
+                } else {
+                    existing.first to (existing.second + 1)
+                }
+            }
+        }
+        counts.entries
+            .sortedWith(compareByDescending<Map.Entry<String, Pair<String, Int>>> { it.value.second }.thenBy { it.value.first.lowercase() })
+            .map { CategoryFilterUi(id = it.key, label = it.value.first, count = it.value.second) }
+    }
+    LaunchedEffect(categoryFilters) {
+        if (selectedFilter != "all" && selectedFilter != "connected" && categoryFilters.none { it.id == selectedFilter }) {
+            selectedFilter = "all"
+        }
+    }
     val trimmedQuery = searchQuery.trim()
 
     val filteredItems = remember(connectors.items, selectedFilter, trimmedQuery) {
         val byCategory = when (selectedFilter) {
+            "all" -> connectors.items
             "connected" -> connectors.items.filter { it.connected }
-            else -> connectors.items
+            else -> connectors.items.filter { item ->
+                connectorCategories(item.definition).any { it.equals(selectedFilter, ignoreCase = true) }
+            }
         }
         val bySearch = if (trimmedQuery.isEmpty()) {
             byCategory
         } else {
             byCategory.filter { item ->
                 val def = item.definition
+                val cats = connectorCategories(def)
                 def.name.contains(trimmedQuery, ignoreCase = true) ||
                     def.description.contains(trimmedQuery, ignoreCase = true) ||
-                    def.slug.contains(trimmedQuery, ignoreCase = true)
+                    def.slug.contains(trimmedQuery, ignoreCase = true) ||
+                    cats.any {
+                        it.contains(trimmedQuery, ignoreCase = true) ||
+                            formatCategoryLabel(it).contains(trimmedQuery, ignoreCase = true)
+                    }
             }
         }
         if (selectedFilter == "all") {
@@ -210,7 +267,7 @@ fun ConnectorsScreen(
                     modifier = Modifier.padding(horizontal = adaptive.horizontalMargin)
                 )
 
-                if (connectedCount > 0) {
+                if (connectors.items.isNotEmpty()) {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier
@@ -224,13 +281,23 @@ fun ConnectorsScreen(
                             selected = selectedFilter == "all",
                             onClick = { selectedFilter = "all" }
                         )
-                        CategoryFilterPill(
-                            label = "Connected",
-                            count = connectedCount,
-                            selected = selectedFilter == "connected",
-                            accentDotColor = OrchSuccess,
-                            onClick = { selectedFilter = "connected" }
-                        )
+                        if (connectedCount > 0) {
+                            CategoryFilterPill(
+                                label = "Connected",
+                                count = connectedCount,
+                                selected = selectedFilter == "connected",
+                                accentDotColor = OrchSuccess,
+                                onClick = { selectedFilter = "connected" }
+                            )
+                        }
+                        categoryFilters.forEach { category ->
+                            CategoryFilterPill(
+                                label = category.label,
+                                count = category.count,
+                                selected = selectedFilter == category.id,
+                                onClick = { selectedFilter = category.id }
+                            )
+                        }
                     }
                 }
             }
@@ -292,12 +359,11 @@ fun ConnectorsScreen(
                             )
                         }
                         Text(
-                            text = if (trimmedQuery.isNotEmpty()) {
-                                "No connectors matching \"$trimmedQuery\""
-                            } else if (selectedFilter == "connected") {
-                                "No connected apps yet"
-                            } else {
-                                "No connectors available"
+                            text = when {
+                                trimmedQuery.isNotEmpty() -> "No connectors matching \"$trimmedQuery\""
+                                selectedFilter == "connected" -> "No connected apps yet"
+                                selectedFilter != "all" -> "No connectors in this category"
+                                else -> "No connectors available"
                             },
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -440,14 +506,24 @@ private fun ConnectorCard(
                     ConnectorLogo(iconUrl = def.logo)
                 }
 
+                val categoryLabel = remember(def.categories) {
+                    formatCategoryLabel(connectorCategories(def).first())
+                }
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(
                         text = def.name,
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = categoryLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )

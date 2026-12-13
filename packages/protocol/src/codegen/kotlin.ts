@@ -787,7 +787,7 @@ class OrchClient(
         } catch (e: SSEClientException) {
             val resp = e.response
             if (resp != null) throw toApiErrorResponse(resp)
-            throw OrchApiException(0, "SSE_ERROR", e.message ?: "SSE failure")
+            throw (e.cause ?: e).toApiError()
         }
     }
 

@@ -19,7 +19,10 @@ import io.sentry.okhttp.SentryOkHttpEventListener
 import io.sentry.okhttp.SentryOkHttpInterceptor
 import kotlinx.coroutines.CancellationException
 import okhttp3.OkHttpClient
+import java.io.EOFException
 import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
@@ -45,12 +48,21 @@ inline fun <T> runCatchingSuspend(block: () -> T): Result<T> = try {
     Result.failure(t)
 }
 
-fun Throwable.toApiError(): OrchApiException = when (this) {
-    is OrchApiException -> this
-    is UnknownHostException -> apiError(0, "No internet connection.", "OFFLINE")
-    is SocketTimeoutException -> apiError(0, "Request timed out.", "TIMEOUT")
-    is IOException -> apiError(0, message ?: "Connection lost.", "IO_ERROR")
-    else -> apiError(-1, message ?: "Something went wrong.", "UNKNOWN")
+fun Throwable.toApiError(): OrchApiException {
+    for (cause in generateSequence(this) { it.cause }) {
+        when (cause) {
+            is OrchApiException -> return cause
+            is UnknownHostException -> return apiError(0, "No internet connection.", "OFFLINE")
+            is SocketTimeoutException -> return apiError(0, "Request timed out.", "TIMEOUT")
+            is ConnectException,
+            is SocketException,
+            is EOFException -> return apiError(0, "Connection lost. Please check your network.", "OFFLINE")
+        }
+    }
+    return when (this) {
+        is IOException -> apiError(0, message ?: "Connection lost.", "IO_ERROR")
+        else -> apiError(-1, message ?: "Something went wrong.", "UNKNOWN")
+    }
 }
 
 object OrchNetwork {
