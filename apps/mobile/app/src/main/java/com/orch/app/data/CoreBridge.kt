@@ -6,12 +6,14 @@ import com.orch.app.protocol.DictationClientFrame
 import com.orch.app.protocol.DictationEvent
 import com.orch.app.protocol.DirEntryDto
 import com.orch.app.protocol.FileSearchMatchDto
+import com.orch.app.protocol.OrchApiException
 import com.orch.app.protocol.OrchClient
 import com.orch.app.protocol.OrchJson
 import com.orch.app.protocol.OrchNetwork
 import com.orch.app.protocol.TerminalClientFrame
 import com.orch.app.protocol.TerminalServerFrame
 import com.orch.app.protocol.UserEvent
+import com.orch.app.protocol.runCatchingSuspend
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.websocket.ClientWebSocketSession
 import io.ktor.http.ContentType

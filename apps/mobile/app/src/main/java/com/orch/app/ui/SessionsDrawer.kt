@@ -451,7 +451,6 @@ fun SessionsDrawer(
             )
         }
     }
-    }
 }
 
 @Composable

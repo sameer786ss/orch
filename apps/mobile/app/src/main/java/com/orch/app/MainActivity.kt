@@ -9,7 +9,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.browser.auth.AuthTabColorSchemeParams
 import androidx.browser.auth.AuthTabIntent
-import androidx.browser.auth.ExperimentalAuthTab
 import androidx.core.net.toUri
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
@@ -58,7 +57,6 @@ class MainActivity : ComponentActivity() {
     private val connectorCallbacks = Channel<Uri>(Channel.BUFFERED)
     private lateinit var authManager: AuthManager
 
-    @OptIn(ExperimentalAuthTab::class)
     private val authTabLauncher = AuthTabIntent.registerActivityResultLauncher(this) { result ->
         when (result.resultCode) {
             AuthTabIntent.RESULT_OK -> {
@@ -74,7 +72,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    @OptIn(ExperimentalAuthTab::class)
     private val connectorTabLauncher = AuthTabIntent.registerActivityResultLauncher(this) { result ->
         when (result.resultCode) {
             AuthTabIntent.RESULT_OK -> result.resultUri?.let { connectorCallbacks.trySend(it) }
@@ -96,13 +93,11 @@ class MainActivity : ComponentActivity() {
             .build()
     }
 
-    @OptIn(ExperimentalAuthTab::class)
     private fun launchAuthTab(uri: Uri) {
         val callbackHost = BuildConfig.ORCH_WEB_BASE_URL.toUri().host ?: "orch.live"
         authTabIntent().launch(authTabLauncher, uri, callbackHost, "/auth/android-callback")
     }
 
-    @OptIn(ExperimentalAuthTab::class)
     private fun launchConnectorTab(url: String) {
         val uri = url.toUri()
         if (!uri.scheme.equals("https", ignoreCase = true) || uri.host.isNullOrBlank()) return
