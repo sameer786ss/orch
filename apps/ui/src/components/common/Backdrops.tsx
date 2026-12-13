@@ -15,6 +15,27 @@ const SHADER_GL_ATTRS: WebGLContextAttributes = {
 const SHADER_MAX_PIXELS = 1280 * 720;
 const SHADER_STYLE = { width: "100%", height: "100%", display: "block" } as const;
 
+let webgl2Supported: boolean | null = null;
+
+function supportsWebGL2(): boolean {
+  if (webgl2Supported !== null) return webgl2Supported;
+  if (typeof document === "undefined") return false;
+  try {
+    const canvas = document.createElement("canvas");
+    const gl = canvas.getContext("webgl2", SHADER_GL_ATTRS);
+    if (!gl) {
+      webgl2Supported = false;
+      return false;
+    }
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+    webgl2Supported = true;
+    return true;
+  } catch {
+    webgl2Supported = false;
+    return false;
+  }
+}
+
 function useBackdropController(active: boolean, containerRef: RefObject<HTMLDivElement | null>) {
   const overlayOpen = useOverlayStore((s) => s.count > 0);
   const [ready, setReady] = useState(false);
@@ -32,6 +53,7 @@ function useBackdropController(active: boolean, containerRef: RefObject<HTMLDivE
   const [inView, setInView] = useState(true);
 
   useEffect(() => {
+    if (!supportsWebGL2()) return;
     const id = window.requestAnimationFrame(() => setReady(true));
     return () => window.cancelAnimationFrame(id);
   }, []);

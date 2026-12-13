@@ -5,6 +5,7 @@ import {
   type AuthTokensResponseDto,
   type DesktopAuthTokens,
 } from "@orch/protocol";
+import * as Sentry from "@sentry/electron/main";
 import { app, safeStorage, shell } from "electron";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
@@ -122,13 +123,25 @@ export class DesktopAuthVault {
       if (error || !data) {
         if (response.status === 401 || response.status === 403) {
           this.clear();
+        } else {
+          Sentry.withScope((scope) => {
+            scope.setTag("orch.area", "auth");
+            scope.setTag("orch.action", "vault_refresh");
+            scope.setTag("http.status_code", String(response.status));
+            Sentry.captureException(toOrchHttpError(response.status, error));
+          });
         }
         return null;
       }
       const tokens = toDesktopTokens(data);
       this.save(tokens);
       return tokens;
-    } catch {
+    } catch (err) {
+      Sentry.withScope((scope) => {
+        scope.setTag("orch.area", "auth");
+        scope.setTag("orch.action", "vault_refresh");
+        Sentry.captureException(err instanceof Error ? err : new Error(String(err)));
+      });
       return null;
     }
   }
@@ -166,7 +179,12 @@ export class DesktopAuthVault {
       const raw = safeStorage.decryptString(buf);
       const parsed = JSON.parse(raw) as DesktopAuthTokens;
       return parsed?.idToken && parsed?.refreshToken ? parsed : null;
-    } catch {
+    } catch (err) {
+      Sentry.withScope((scope) => {
+        scope.setTag("orch.area", "auth");
+        scope.setTag("orch.action", "vault_decrypt");
+        Sentry.captureException(err instanceof Error ? err : new Error(String(err)));
+      });
       return null;
     }
   }

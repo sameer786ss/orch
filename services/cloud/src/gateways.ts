@@ -15,6 +15,7 @@ import {
   type WsTicketPurpose,
   type WsTicketResponseDto,
 } from "@orch/protocol";
+import * as Sentry from "@sentry/node";
 import { tavily } from "@tavily/core";
 import { createParser } from "eventsource-parser";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
@@ -245,7 +246,15 @@ export class CloudGateways {
         .then((status) => {
           this.events.publishUser(userId, { type: "budget_updated", budget: status });
         })
-        .catch(() => undefined);
+        .catch((err) => {
+          Sentry.withScope((scope) => {
+            scope.setUser({ id: userId });
+            scope.setTag("orch.area", "budget");
+            scope.setTag("orch.action", "record_proxy_stream_usage");
+            if (modelId) scope.setTag("orch.model", modelId);
+            Sentry.captureException(err);
+          });
+        });
     } catch {
       // Non-JSON SSE comment/heartbeat frame
     }
@@ -292,7 +301,15 @@ export class CloudGateways {
               this.events.publishUser(userId, { type: "budget_updated", budget: status });
             }
           })
-          .catch(() => undefined);
+          .catch((err) => {
+            Sentry.withScope((scope) => {
+              scope.setUser({ id: userId });
+              scope.setTag("orch.area", "budget");
+              scope.setTag("orch.action", "record_proxy_usage");
+              if (modelId) scope.setTag("orch.model", modelId);
+              Sentry.captureException(err);
+            });
+          });
       }
       return new Response(upstream.body, {
         status: upstream.status,
@@ -496,6 +513,10 @@ export class CloudGateways {
           error?: string;
         };
         if (msg.error) {
+          Sentry.captureMessage(`AssemblyAI upstream error: ${String(msg.error)}`, {
+            level: "error",
+            tags: { "orch.area": "dictation", "orch.action": "assemblyai_message_error" },
+          });
           clientWs.send(JSON.stringify({ type: "error", message: String(msg.error) }));
           return;
         }
@@ -523,8 +544,13 @@ export class CloudGateways {
       }
     });
 
-    upstream.on("error", () => {
+    upstream.on("error", (err) => {
       cleanup();
+      Sentry.withScope((scope) => {
+        scope.setTag("orch.area", "dictation");
+        scope.setTag("orch.action", "assemblyai_ws_error");
+        Sentry.captureException(err);
+      });
       if (clientWs.readyState === WebSocket.OPEN) {
         clientWs.close(1011, "Transcription upstream error");
       }

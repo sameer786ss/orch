@@ -22,6 +22,12 @@ import { registerAuthResetHandler, useAuthStore } from "./auth";
 import { registerDiffFetcher, seedDiffCache, type FileDiffDocument } from "./diffs";
 import type { PlatformAttachmentInput } from "./native";
 import {
+  addSentryBreadcrumb,
+  captureSentryError,
+  captureSentryMessage,
+  syncSentryScopeContext,
+} from "./sentry";
+import {
   attachSessionStream,
   errorMessage,
   getTargetClient,
@@ -182,11 +188,17 @@ async function persistSessionModelUpdate(
   if (!sessions.some((s) => s.id === sessionId)) return;
   const target = useWorkspaceStore.getState().activeTarget();
   const api = await getTargetClient(target);
-  const { error } = await api.PATCH("/v1/sessions/{id}/model", {
+  const { error, response } = await api.PATCH("/v1/sessions/{id}/model", {
     params: { path: { id: sessionId } },
     body: { model, thinkingLevel },
   });
   if (error) {
+    captureSentryError(error, {
+      area: "chat",
+      action: "update_session_model",
+      status: response.status,
+      extra: { sessionId, model, thinkingLevel },
+    });
     useChatStore.setState((s) => {
       s.error = errorMessage(error);
     });
@@ -242,7 +254,12 @@ export const useChatStore = create(
           s.limits = boot.limits;
           s.budget = boot.budget;
         });
+        syncSentryScopeContext({
+          model: selected?.id ?? null,
+          thinkingEffort: get().thinkingEffort,
+        });
       } catch (e) {
+        captureSentryError(e, { area: "chat", action: "bootstrap", extra: { target } });
         set((s) => {
           s.error = errorMessage(e);
         });
@@ -250,8 +267,9 @@ export const useChatStore = create(
 
       activeStreamAbort?.abort();
       activeStreamAbort = null;
+      const nextSessionId = newId();
       set((s) => {
-        s.currentSessionId = newId();
+        s.currentSessionId = nextSessionId;
         s.messages = [];
         s.optimisticUser = null;
         s.activeTurn = null;
@@ -261,6 +279,7 @@ export const useChatStore = create(
         s.streaming = false;
         s.sessionTokens = { contextTokens: 0, cachedTokens: 0, inputTokens: 0 };
       });
+      syncSentryScopeContext({ sessionId: nextSessionId, contextTokens: 0 });
       await get().refreshSessions();
     },
 
@@ -280,8 +299,13 @@ export const useChatStore = create(
           s.sessions = page.sessions;
           s.sessionsNextCursor = page.nextCursor ?? null;
         });
-      } catch {
-        // non-fatal
+      } catch (err) {
+        captureSentryError(err, {
+          area: "chat",
+          action: "refresh_sessions",
+          level: "warning",
+          extra: { target },
+        });
       }
     },
 
@@ -296,19 +320,28 @@ export const useChatStore = create(
       });
       try {
         const api = await getTargetClient(target);
-        const { data: page, error } = await api.GET("/v1/sessions", {
+        const { data: page, error, response } = await api.GET("/v1/sessions", {
           params: {
             query: { workspaceUri, limit: 40, cursor: sessionsNextCursor },
           },
         });
-        if (error || !page) throw new Error("Failed to load more sessions");
+        if (error || !page) {
+          throw Object.assign(new Error(errorMessage(error ?? "Failed to load more sessions")), {
+            status: response.status,
+          });
+        }
 
         set((s) => {
           s.sessions = [...s.sessions, ...page.sessions];
           s.sessionsNextCursor = page.nextCursor ?? null;
           s.loadingMoreSessions = false;
         });
-      } catch {
+      } catch (err) {
+        captureSentryError(err, {
+          area: "chat",
+          action: "load_more_sessions",
+          extra: { target },
+        });
         set((s) => {
           s.loadingMoreSessions = false;
         });
@@ -331,13 +364,18 @@ export const useChatStore = create(
         s.error = null;
       });
 
+      syncSentryScopeContext({ sessionId, target });
+      addSentryBreadcrumb("chat", `select session ${sessionId}`, { target });
+
       try {
         const api = await getTargetClient(target);
-        const { data: hist, error } = await api.GET("/v1/sessions/{id}/history", {
+        const { data: hist, error, response } = await api.GET("/v1/sessions/{id}/history", {
           params: { path: { id: sessionId }, query: { limit: 200 } },
         });
         if (error || !hist) {
-          throw new Error(errorMessage(error ?? "Failed to load conversation"));
+          throw Object.assign(new Error(errorMessage(error ?? "Failed to load conversation")), {
+            status: response.status,
+          });
         }
 
         const latestUsage = hist.latestUsage ?? {
@@ -357,6 +395,7 @@ export const useChatStore = create(
           };
           s.streaming = hist.isRunning;
         });
+        syncSentryScopeContext({ contextTokens: latestUsage.contextTokens });
 
         if (hist.isRunning) {
           const ac = new AbortController();
@@ -396,9 +435,22 @@ export const useChatStore = create(
                 s.streaming = latest.isRunning;
               });
             })
-            .catch(() => undefined);
+            .catch((err) => {
+              if (!ac.signal.aborted) {
+                captureSentryError(err, {
+                  area: "chat",
+                  action: "attach_session_stream",
+                  extra: { target, sessionId },
+                });
+              }
+            });
         }
       } catch (e) {
+        captureSentryError(e, {
+          area: "chat",
+          action: "select_session",
+          extra: { target, sessionId },
+        });
         set((s) => {
           s.error = errorMessage(e);
         });
@@ -414,13 +466,17 @@ export const useChatStore = create(
       });
       try {
         const api = await getTargetClient(target);
-        const { data: hist, error } = await api.GET("/v1/sessions/{id}/history", {
+        const { data: hist, error, response } = await api.GET("/v1/sessions/{id}/history", {
           params: {
             path: { id: currentSessionId },
             query: { limit: 200, before: nextBeforeSeq },
           },
         });
-        if (error || !hist) throw new Error("Failed to load earlier messages");
+        if (error || !hist) {
+          throw Object.assign(new Error(errorMessage(error ?? "Failed to load earlier messages")), {
+            status: response.status,
+          });
+        }
 
         seedDiffCache(hist.diffs ?? {});
         set((s) => {
@@ -429,7 +485,12 @@ export const useChatStore = create(
           s.nextBeforeSeq = hist.nextBefore ?? null;
           s.loadingEarlierMessages = false;
         });
-      } catch {
+      } catch (err) {
+        captureSentryError(err, {
+          area: "chat",
+          action: "load_earlier_messages",
+          extra: { target, sessionId: currentSessionId },
+        });
         set((s) => {
           s.loadingEarlierMessages = false;
         });
@@ -459,8 +520,9 @@ export const useChatStore = create(
     newChat: () => {
       activeStreamAbort?.abort();
       activeStreamAbort = null;
+      const nextSessionId = newId();
       set((s) => {
-        s.currentSessionId = newId();
+        s.currentSessionId = nextSessionId;
         s.messages = [];
         s.optimisticUser = null;
         s.activeTurn = null;
@@ -471,6 +533,7 @@ export const useChatStore = create(
         s.error = null;
         s.sessionTokens = { contextTokens: 0, cachedTokens: 0, inputTokens: 0 };
       });
+      syncSentryScopeContext({ sessionId: nextSessionId, contextTokens: 0 });
     },
 
     setSelectedModel: (modelId: string) => {
@@ -485,6 +548,7 @@ export const useChatStore = create(
       set((s) => {
         s.selectedModel = found;
       });
+      syncSentryScopeContext({ model: found.id });
       void persistSessionModelUpdate(currentSessionId, sessions, found.id, thinkingEffort);
     },
 
@@ -499,6 +563,7 @@ export const useChatStore = create(
       set((s) => {
         s.thinkingEffort = normalized;
       });
+      syncSentryScopeContext({ thinkingEffort: normalized });
       void persistSessionModelUpdate(currentSessionId, sessions, selectedModel?.id, normalized);
     },
 
@@ -620,6 +685,17 @@ export const useChatStore = create(
         }
         return true;
       } catch (e) {
+        captureSentryError(e, {
+          area: "chat",
+          action: "send_turn",
+          extra: {
+            target,
+            sessionId: currentSessionId,
+            model: selectedModel?.id,
+            thinkingEffort,
+            attachments: attachments.length,
+          },
+        });
         const msg = errorMessage(e);
         set((s) => {
           if (startedLocalTurn) {
@@ -846,6 +922,7 @@ function applyUiEvent(sessionId: string, uEv: UiStreamEventDto): void {
           cachedTokens: uEv.usage.cachedTokens,
           inputTokens: uEv.usage.inputTokens,
         };
+        syncSentryScopeContext({ contextTokens: uEv.usage.contextTokens });
         break;
       }
       case "turn_done": {
@@ -859,6 +936,14 @@ function applyUiEvent(sessionId: string, uEv: UiStreamEventDto): void {
         break;
       }
       default: {
+        if (uEv.type === "turn_error") {
+          captureSentryMessage(uEv.message, {
+            area: "chat",
+            action: "turn_error",
+            level: "error",
+            extra: { sessionId },
+          });
+        }
         if (!draft.activeTurn) {
           draft.activeTurn = {
             rev: 1,

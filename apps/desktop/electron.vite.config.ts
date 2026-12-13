@@ -1,7 +1,12 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "electron-vite";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { loadEnv } from "vite";
+
+const desktopPkg = JSON.parse(
+  readFileSync(new URL("./package.json", import.meta.url), "utf8"),
+) as { version?: string };
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, resolve(__dirname, "../.."), "SENTRY_DSN");
@@ -13,6 +18,7 @@ export default defineConfig(({ mode }) => {
       "process.env.SENTRY_DSN": JSON.stringify(sentryDsn),
     },
     build: {
+      sourcemap: "hidden",
       externalizeDeps: {
         exclude: ["@orch/api-client", "@orch/core", "@orch/protocol"],
       },
@@ -49,6 +55,7 @@ export default defineConfig(({ mode }) => {
     envPrefix: ["VITE_", "SENTRY_DSN"],
     define: {
       __ORCH_IS_WEB__: JSON.stringify(false),
+      __ORCH_APP_VERSION__: JSON.stringify(desktopPkg.version ?? "0.0.0"),
     },
     plugins: [
       react({
@@ -61,7 +68,7 @@ export default defineConfig(({ mode }) => {
       outDir: resolve(__dirname, "out/renderer"),
       emptyOutDir: true,
       target: "esnext",
-      sourcemap: false,
+      sourcemap: "hidden",
       minify: "esbuild",
       cssMinify: "esbuild",
       modulePreload: {

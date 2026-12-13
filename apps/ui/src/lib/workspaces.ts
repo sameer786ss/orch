@@ -8,7 +8,7 @@ import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import { IS_WEB } from "./env";
 import { native } from "./native";
-import { addSentryBreadcrumb, syncSentryScopeContext } from "./sentry";
+import { addSentryBreadcrumb, captureSentryError, syncSentryScopeContext } from "./sentry";
 import { cloudApi, errorMessage, getTargetClient, type OrchTarget } from "./transport";
 import { getBasename } from "./utils";
 
@@ -102,10 +102,18 @@ async function fetchLocalProjects(): Promise<ProjectDto[]> {
   if (IS_WEB || !window.orchDesktop) return [];
   try {
     const api = await getTargetClient("local");
-    const { data, error } = await api.GET("/v1/projects");
-    if (error || !data) return [];
+    const { data, error, response } = await api.GET("/v1/projects");
+    if (error || !data) {
+      captureSentryError(error ?? "Failed to load local projects", {
+        area: "workspaces",
+        action: "fetch_local_projects",
+        status: response.status,
+      });
+      return [];
+    }
     return data;
-  } catch {
+  } catch (err) {
+    captureSentryError(err, { area: "workspaces", action: "fetch_local_projects" });
     return [];
   }
 }
@@ -124,7 +132,10 @@ export const useWorkspaceStore = create(
           fetchLocalProjects(),
           initialCloudProjects
             ? Promise.resolve(initialCloudProjects)
-            : fetchCloudProjects().catch(() => [] as ProjectDto[]),
+            : fetchCloudProjects().catch((err) => {
+                captureSentryError(err, { area: "workspaces", action: "fetch_cloud_projects" });
+                return [] as ProjectDto[];
+              }),
         ]);
         const merged = [...localList, ...cloudList].map(projectToWorkspace);
         const saved = readSavedId();
@@ -138,8 +149,10 @@ export const useWorkspaceStore = create(
         syncSentryScopeContext({
           target: current ? current.kind : workspaceMode(null),
           workspace: current?.path ?? get().scratchPath,
+          workspaceId: current?.id ?? null,
         });
       } catch (e) {
+        captureSentryError(e, { area: "workspaces", action: "initialize" });
         set((s) => {
           s.status = "ready";
           s.error = errorMessage(e);
@@ -150,7 +163,10 @@ export const useWorkspaceStore = create(
     refreshProjects: async () => {
       const [localList, cloudList] = await Promise.all([
         fetchLocalProjects(),
-        fetchCloudProjects().catch(() => [] as ProjectDto[]),
+        fetchCloudProjects().catch((err) => {
+          captureSentryError(err, { area: "workspaces", action: "refresh_cloud_projects" });
+          return [] as ProjectDto[];
+        }),
       ]);
       const merged = [...localList, ...cloudList].map(projectToWorkspace);
       set((s) => {
@@ -213,6 +229,7 @@ export const useWorkspaceStore = create(
         saveActiveId(ws.id);
         return true;
       } catch (e) {
+        captureSentryError(e, { area: "workspaces", action: "pick_and_open_local" });
         set((s) => {
           s.busy = false;
           s.error = errorMessage(e);
@@ -249,6 +266,7 @@ export const useWorkspaceStore = create(
         saveActiveId(ws.id);
         return true;
       } catch (e) {
+        captureSentryError(e, { area: "workspaces", action: "create_local" });
         set((s) => {
           s.busy = false;
           s.error = errorMessage(e);
@@ -277,6 +295,7 @@ export const useWorkspaceStore = create(
         get().warmActive();
         return true;
       } catch (e) {
+        captureSentryError(e, { area: "workspaces", action: "create_cloud" });
         set((s) => {
           s.busy = false;
           s.error = errorMessage(e);
@@ -289,7 +308,17 @@ export const useWorkspaceStore = create(
       const target = get().projects.find((p) => p.id === id);
       if (!target) return;
       const api = await getTargetClient(target.kind);
-      await api.DELETE("/v1/projects/{id}", { params: { path: { id } } });
+      const { error, response } = await api.DELETE("/v1/projects/{id}", {
+        params: { path: { id } },
+      });
+      if (error) {
+        captureSentryError(error, {
+          area: "workspaces",
+          action: "delete_project",
+          status: response.status,
+          extra: { target: target.kind, projectId: id },
+        });
+      }
       set((s) => {
         s.projects = s.projects.filter((p) => p.id !== id);
         if (s.current?.id === id) {
@@ -304,7 +333,14 @@ export const useWorkspaceStore = create(
       if (cur?.kind === "cloud") {
         void cloudApi
           .POST("/v1/projects/{id}/warm", { params: { path: { id: cur.id } } })
-          .catch(() => undefined);
+          .catch((err) => {
+            captureSentryError(err, {
+              area: "workspaces",
+              action: "warm_cloud_project",
+              level: "warning",
+              extra: { projectId: cur.id },
+            });
+          });
       }
     },
 

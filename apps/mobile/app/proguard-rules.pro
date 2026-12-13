@@ -1,5 +1,4 @@
 -keepattributes SourceFile,LineNumberTable
--renamesourcefileattribute SourceFile
 -keepattributes *Annotation*, InnerClasses, Signature, Exceptions
 -keep,allowobfuscation,allowshrinking class kotlin.coroutines.Continuation
 -keep class com.orch.app.OrchApplication { *; }

@@ -2,6 +2,7 @@ import type { ComposioToolkitDto } from "@orch/api-client";
 import { create } from "zustand";
 import { IS_WEB, WEB_SIGNIN_BASE_URL } from "./env";
 import { native } from "./native";
+import { addSentryBreadcrumb, captureSentryError, captureSentryMessage } from "./sentry";
 import { cloudApi, errorMessage } from "./transport";
 
 interface ConnectorsState {
@@ -54,7 +55,11 @@ export const useConnectorsStore = create<ConnectorsState & ConnectorsActions>()(
     try {
       const res = await cloudApi.GET("/v1/composio/toolkits");
       if (res.error || !res.data) {
-        throw new Error(errorMessage(res.error ?? "Failed to load connectors"));
+        const err = Object.assign(
+          new Error(errorMessage(res.error ?? "Failed to load connectors")),
+          { status: res.response.status },
+        );
+        throw err;
       }
       set({
         connectors: res.data.toolkits,
@@ -62,6 +67,7 @@ export const useConnectorsStore = create<ConnectorsState & ConnectorsActions>()(
         loaded: true,
       });
     } catch (e) {
+      captureSentryError(e, { area: "connectors", action: "refresh" });
       set({ loading: false, error: errorMessage(e) });
     }
   },
@@ -73,13 +79,22 @@ export const useConnectorsStore = create<ConnectorsState & ConnectorsActions>()(
       params.get("error_description")?.trim() ||
       params.get("error")?.trim() ||
       "";
+    addSentryBreadcrumb("connectors", "handle oauth callback", { status });
     await get().refresh();
     if (status === "failed" || status === "error" || detail) {
-      set({ error: detail || "Connector authorization was not completed." });
+      const msg = detail || "Connector authorization was not completed.";
+      captureSentryMessage(msg, {
+        area: "connectors",
+        action: "oauth_callback",
+        level: "error",
+        extra: { status },
+      });
+      set({ error: msg });
     }
   },
 
   connect: async (toolkitSlug: string) => {
+    addSentryBreadcrumb("connectors", `connect ${toolkitSlug}`);
     const callbackUrl = IS_WEB
       ? `${WEB_SIGNIN_BASE_URL}/oauth/composio?platform=web`
       : `${WEB_SIGNIN_BASE_URL}/oauth/composio?platform=desktop`;
@@ -87,7 +102,14 @@ export const useConnectorsStore = create<ConnectorsState & ConnectorsActions>()(
       body: { toolkit: toolkitSlug, callbackUrl },
     });
     if (res.error || !res.data) {
-      throw new Error(errorMessage(res.error ?? "Failed to start OAuth"));
+      const err = new Error(errorMessage(res.error ?? "Failed to start OAuth"));
+      captureSentryError(err, {
+        area: "connectors",
+        action: "connect_toolkit",
+        status: res.response.status,
+        extra: { toolkitSlug },
+      });
+      throw err;
     }
 
     if (res.data.redirectUrl) {
@@ -107,10 +129,20 @@ export const useConnectorsStore = create<ConnectorsState & ConnectorsActions>()(
     const connId = conn?.connectionId;
     if (!connId) return;
 
+    addSentryBreadcrumb("connectors", `disconnect ${toolkitSlug}`);
     const res = await cloudApi.DELETE("/v1/composio/connections/{id}", {
       params: { path: { id: connId } },
     });
-    if (res.error) throw new Error(errorMessage(res.error));
+    if (res.error) {
+      const err = new Error(errorMessage(res.error));
+      captureSentryError(err, {
+        area: "connectors",
+        action: "disconnect_toolkit",
+        status: res.response.status,
+        extra: { toolkitSlug },
+      });
+      throw err;
+    }
     await get().refresh();
   },
 }));

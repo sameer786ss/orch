@@ -1,6 +1,7 @@
 package com.orch.app
 
 import android.app.Application
+import androidx.core.net.toUri
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
@@ -86,25 +87,38 @@ private fun scrubEvent(event: SentryEvent): SentryEvent {
 class OrchApplication : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
+        val apiHost = BuildConfig.CLOUD_API_URL.toUri().host?.takeIf { it.isNotBlank() }
+            ?: "orchapi.duckdns.org"
         SentryAndroid.init(this) { options ->
             options.dsn = BuildConfig.SENTRY_DSN
             options.release = "${BuildConfig.APPLICATION_ID}@${BuildConfig.VERSION_NAME}+${BuildConfig.VERSION_CODE}"
             options.environment = if (BuildConfig.DEBUG) "development" else "production"
+            options.isSendDefaultPii = false
             options.isEnableAutoSessionTracking = true
             options.isAnrEnabled = true
-            options.isEnableNdk = false
+            options.isEnableNdk = true
             options.isAttachStacktrace = true
-            options.isAttachViewHierarchy = false
+            options.isAttachViewHierarchy = true
             options.isAttachScreenshot = false
-            options.isEnableUserInteractionTracing = false
-            options.isEnableTimeToFullDisplayTracing = false
-            options.isEnableFramesTracking = false
+            options.isEnableUserInteractionTracing = true
+            options.isEnableTimeToFullDisplayTracing = true
+            options.isEnableFramesTracking = true
+            options.tracesSampleRate = if (BuildConfig.DEBUG) 1.0 else 0.2
+            options.tracePropagationTargets = listOf(apiHost)
             options.maxBreadcrumbs = 100
             options.beforeSend = SentryOptions.BeforeSendCallback { event, _ ->
                 scrubEvent(event)
             }
             options.beforeBreadcrumb = SentryOptions.BeforeBreadcrumbCallback { breadcrumb, _ ->
                 scrubBreadcrumb(breadcrumb)
+            }
+            options.beforeSendTransaction = SentryOptions.BeforeSendTransactionCallback { transaction, _ ->
+                transaction.request?.let { req ->
+                    req.url = req.url?.let(::scrubSecretText)
+                    req.queryString = req.queryString?.let(::scrubSecretText)
+                    req.cookies = null
+                }
+                transaction
             }
         }
     }

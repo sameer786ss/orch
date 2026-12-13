@@ -59,6 +59,8 @@ connectbot-termlib = { group = "org.connectbot", name = "termlib", version.ref =
 tink-android = { group = "com.google.crypto.tink", name = "tink-android", version.ref = "tink" }
 sentry-bom = { group = "io.sentry", name = "sentry-bom", version.ref = "sentryBom" }
 sentry-android = { group = "io.sentry", name = "sentry-android" }
+sentry-okhttp = { group = "io.sentry", name = "sentry-okhttp" }
+sentry-compose-android = { group = "io.sentry", name = "sentry-compose-android" }
 haze = { group = "dev.chrisbanes.haze", name = "haze", version.ref = "haze" }
 haze-blur = { group = "dev.chrisbanes.haze", name = "haze-blur", version.ref = "haze" }
 haze-glass = { group = "dev.chrisbanes.haze", name = "haze-glass", version.ref = "haze" }

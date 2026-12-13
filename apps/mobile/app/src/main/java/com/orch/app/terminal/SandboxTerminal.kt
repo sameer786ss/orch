@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.orch.app.data.CoreBridge
+import com.orch.app.data.OrchSentry
 import com.orch.app.protocol.runCatchingSuspend
 import com.orch.app.protocol.toApiError
 import com.orch.app.ui.theme.OrchObsidianDeep
@@ -181,6 +182,12 @@ class SandboxTerminal(private val core: CoreBridge) {
                 )
             }
             res.onFailure { err ->
+                OrchSentry.captureError(
+                    err,
+                    area = "terminal",
+                    action = "connect",
+                    extras = mapOf("workspace" to workspace)
+                )
                 val valid = synchronized(lock) { !closed && connectionGen == gen }
                 if (valid) {
                     synchronized(lock) {

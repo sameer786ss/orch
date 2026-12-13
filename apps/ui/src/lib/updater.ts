@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { native, type UpdaterStatusSnapshot } from "./native";
+import { captureSentryMessage } from "./sentry";
 
 interface UpdaterActions {
   start: () => Promise<void>;
@@ -15,7 +16,21 @@ export const useUpdaterStore = create<UpdaterStatusSnapshot & UpdaterActions>((s
     error: null,
   };
 
-  if (impl) impl.subscribe((snap) => set(snap));
+  let lastReportedError: string | null = null;
+  if (impl) {
+    impl.subscribe((snap) => {
+      if (snap.status === "error" && snap.error && snap.error !== lastReportedError) {
+        lastReportedError = snap.error;
+        captureSentryMessage(snap.error, {
+          area: "updater",
+          action: "status_error",
+          level: "error",
+          extra: { version: snap.version },
+        });
+      }
+      set(snap);
+    });
+  }
 
   return {
     ...initial,

@@ -14,6 +14,9 @@ import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.http.Url
 import io.ktor.http.encodedPath
 import io.ktor.serialization.kotlinx.json.json
+import io.sentry.HttpStatusCodeRange
+import io.sentry.okhttp.SentryOkHttpEventListener
+import io.sentry.okhttp.SentryOkHttpInterceptor
 import kotlinx.coroutines.CancellationException
 import okhttp3.OkHttpClient
 import java.io.IOException
@@ -57,6 +60,13 @@ object OrchNetwork {
      */
     val okHttp: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .eventListener(SentryOkHttpEventListener())
+            .addInterceptor(
+                SentryOkHttpInterceptor(
+                    captureFailedRequests = true,
+                    failedRequestStatusCodes = listOf(HttpStatusCodeRange(500, 599)),
+                )
+            )
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .writeTimeout(60, TimeUnit.SECONDS)

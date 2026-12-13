@@ -265,7 +265,14 @@ export function createOrchApp(deps: OrchAppDeps): OpenAPIHono<OrchAppBindings> {
     "*",
     cors({
       origin: (origin) => (originAllowSet.has(origin) ? origin : ""),
-      allowHeaders: ["Authorization", "Content-Type", "Accept", "Last-Event-ID"],
+      allowHeaders: [
+        "Authorization",
+        "Content-Type",
+        "Accept",
+        "Last-Event-ID",
+        "sentry-trace",
+        "baggage",
+      ],
       allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
       maxAge: 86_400,
     }),

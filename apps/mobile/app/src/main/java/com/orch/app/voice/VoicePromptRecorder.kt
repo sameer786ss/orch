@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import com.orch.app.data.OrchSentry
 import com.orch.app.protocol.runCatchingSuspend
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -84,6 +85,12 @@ class VoicePromptRecorder {
                                     break
                                 }
                             } else if (n < 0) {
+                                OrchSentry.captureMessage(
+                                    message = "AudioRecord read failed with code $n",
+                                    area = "voice",
+                                    action = "audio_read_error",
+                                    extras = mapOf("code" to n)
+                                )
                                 if (recording.compareAndSet(true, false)) {
                                     onError("Microphone recording was interrupted.")
                                 }
@@ -98,6 +105,8 @@ class VoicePromptRecorder {
                     }
                 }
             }
+        }.onFailure { err ->
+            OrchSentry.captureError(err, area = "voice", action = "recorder_start")
         }
     }
 

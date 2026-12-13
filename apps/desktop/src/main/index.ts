@@ -1,5 +1,9 @@
 import { resolveLocalDirectory } from "@orch/core";
-import { DEFAULT_CLOUD_API_URL } from "@orch/protocol";
+import {
+  DEFAULT_CLOUD_API_URL,
+  scrubSecretText,
+  type DesktopAuthTokens,
+} from "@orch/protocol";
 import * as Sentry from "@sentry/electron/main";
 import {
   BrowserWindow,
@@ -68,35 +72,126 @@ function isNewerSemver(remote: string, current: string): boolean {
   return a.pre === "" && b.pre !== "";
 }
 
+function scrubValue(value: unknown): unknown {
+  if (typeof value === "string") return scrubSecretText(value);
+  if (Array.isArray(value)) return value.map(scrubValue);
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (/(authorization|token|secret|cookie|password|verifier|api[-_]?key)/i.test(k)) {
+        out[k] = "[Filtered]";
+      } else {
+        out[k] = scrubValue(v);
+      }
+    }
+    return out;
+  }
+  return value;
+}
+
 Sentry.init({
-  dsn: process.env.SENTRY_DSN?.trim(),
+  dsn: process.env.SENTRY_DSN?.trim() || undefined,
+  release: `orch-desktop@${app.getVersion()}`,
+  environment: app.isPackaged ? "production" : "development",
+  tracesSampleRate: app.isPackaged ? 0.2 : 1.0,
+  attachStacktrace: true,
+  sendDefaultPii: false,
+  initialScope: {
+    tags: {
+      platform: process.platform,
+      arch: process.arch,
+      process: "main",
+    },
+  },
   beforeSend(event) {
     if (event.request?.headers) {
       delete event.request.headers.authorization;
+      delete event.request.headers.Authorization;
+      delete event.request.headers.cookie;
+      delete event.request.headers.Cookie;
+      delete event.request.headers["x-api-key"];
+    }
+    if (event.message) {
+      event.message = scrubSecretText(event.message);
+    }
+    if (event.exception?.values) {
+      for (const ex of event.exception.values) {
+        if (ex.value) ex.value = scrubSecretText(ex.value);
+      }
+    }
+    if (event.extra) {
+      event.extra = scrubValue(event.extra) as Record<string, unknown>;
     }
     return event;
   },
+  beforeBreadcrumb(breadcrumb) {
+    if (breadcrumb.message) {
+      breadcrumb.message = scrubSecretText(breadcrumb.message);
+    }
+    if (breadcrumb.data) {
+      breadcrumb.data = scrubValue(breadcrumb.data) as Record<string, unknown>;
+    }
+    return breadcrumb;
+  },
 });
+
+function syncMainSentryUser(tokens: DesktopAuthTokens | null): void {
+  if (!tokens) {
+    Sentry.setUser(null);
+    return;
+  }
+  Sentry.setUser({
+    id: tokens.user.id,
+    email: tokens.user.email,
+  });
+}
+
+function captureDesktopError(
+  err: unknown,
+  area: string,
+  action: string,
+  extra?: Record<string, unknown>,
+): void {
+  const errorObj = err instanceof Error ? err : new Error(String(err));
+  Sentry.withScope((scope) => {
+    scope.setTag("orch.area", area);
+    scope.setTag("orch.action", action);
+    if (extra) {
+      for (const [k, v] of Object.entries(extra)) {
+        scope.setExtra(k, v);
+      }
+    }
+    Sentry.captureException(errorObj);
+  });
+}
 
 let mainWindow: BrowserWindow | null = null;
 let backendProc: UtilityProcess | null = null;
 let authVault: DesktopAuthVault | null = null;
 let pendingDeepLink: string | null = null;
 let localServerReadyPromise: Promise<{ baseUrl: string; token: string }> | null = null;
+let isQuitting = false;
 
 function handleDeepLink(url: string): void {
   if (!url.startsWith("orch://")) return;
 
   if (url.startsWith("orch://auth-callback") && authVault) {
+    Sentry.addBreadcrumb({
+      category: "auth",
+      message: "Received desktop auth-callback deep link",
+      level: "info",
+    });
     void authVault
       .completeCallback(url)
       .then((tokens) => {
+        syncMainSentryUser(tokens);
         backendProc?.postMessage({ type: "auth-tokens", tokens });
         mainWindow?.webContents.send("orch:auth-updated", tokens);
         if (mainWindow?.isMinimized()) mainWindow.restore();
         mainWindow?.focus();
       })
       .catch((err) => {
+        captureDesktopError(err, "auth", "deep_link_callback");
         const message = err instanceof Error ? err.message : "Sign-in failed";
         mainWindow?.webContents.send("orch:deep-link", {
           url,
@@ -137,16 +232,47 @@ function ensureBackendServer(): Promise<{ baseUrl: string; token: string }> {
       let settled = false;
 
       proc.on("message", (msg: unknown) => {
-        const data = msg as { type?: string; requestId?: number; port?: number };
+        const data = msg as {
+          type?: string;
+          requestId?: number;
+          port?: number;
+          context?: string;
+          name?: string;
+          message?: string;
+          stack?: string;
+          extra?: Record<string, unknown>;
+        };
         if (data?.type === "server-ready" && typeof data.port === "number") {
           settled = true;
+          Sentry.addBreadcrumb({
+            category: "utility",
+            message: "Local utility server ready",
+            data: { port: data.port },
+            level: "info",
+          });
           resolve({
             baseUrl: `http://127.0.0.1:${data.port}`,
             token: localToken,
           });
+        } else if (data?.type === "sentry-error") {
+          const forwarded = new Error(data.message || "Utility process error");
+          if (data.name) forwarded.name = data.name;
+          if (data.stack) forwarded.stack = data.stack;
+          Sentry.withScope((scope) => {
+            scope.setTag("process", "utility");
+            scope.setTag("orch.area", "utility");
+            scope.setTag("orch.context", data.context || "unknown");
+            if (data.extra) {
+              for (const [k, v] of Object.entries(data.extra)) {
+                scope.setExtra(k, v);
+              }
+            }
+            Sentry.captureException(forwarded);
+          });
         } else if (data?.type === "request-auth-refresh") {
           void vault.refresh().then((refreshed) => {
             const current = vault.getTokens();
+            syncMainSentryUser(refreshed ?? current);
             proc.postMessage({
               type: "auth-tokens-reply",
               requestId: data.requestId,
@@ -167,6 +293,13 @@ function ensureBackendServer(): Promise<{ baseUrl: string; token: string }> {
         if (!settled) {
           settled = true;
           reject(new Error(`Utility server exited unexpectedly (${code})`));
+        } else if (!isQuitting && code !== 0) {
+          captureDesktopError(
+            new Error(`Utility server exited unexpectedly (${code})`),
+            "utility",
+            "unexpected_exit",
+            { exitCode: code },
+          );
         }
       });
     },
@@ -315,6 +448,24 @@ function createWindow(): void {
     }
   });
 
+  mainWindow.webContents.on("render-process-gone", (_event, details) => {
+    if (details.reason !== "clean-exit") {
+      captureDesktopError(
+        new Error(`Renderer process gone: ${details.reason}`),
+        "renderer",
+        "render_process_gone",
+        { reason: details.reason, exitCode: details.exitCode },
+      );
+    }
+  });
+
+  mainWindow.on("unresponsive", () => {
+    Sentry.captureMessage("Renderer window became unresponsive", {
+      level: "warning",
+      tags: { "orch.area": "renderer", "orch.action": "unresponsive" },
+    });
+  });
+
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url)) {
       void shell.openExternal(url);
@@ -359,10 +510,13 @@ if (!gotLock) {
     }
     registerRendererProtocol();
     authVault = new DesktopAuthVault();
+    syncMainSentryUser(authVault.getTokens());
     const initialDeep = process.argv.find((a) => a.startsWith("orch://"));
     if (initialDeep) pendingDeepLink = initialDeep;
 
-    void ensureBackendServer().catch(() => undefined);
+    void ensureBackendServer().catch((err) => {
+      captureDesktopError(err, "utility", "boot");
+    });
 
     ipcMain.handle("orch:local-server-config", () => ensureBackendServer());
 
@@ -376,11 +530,13 @@ if (!gotLock) {
       const refreshed = await authVault.refresh();
       const current = authVault.getTokens();
       if (refreshed) {
+        syncMainSentryUser(refreshed);
         backendProc?.postMessage({ type: "auth-tokens", tokens: refreshed });
         mainWindow?.webContents.send("orch:auth-updated", refreshed);
         return refreshed;
       }
       if (current === null) {
+        syncMainSentryUser(null);
         backendProc?.postMessage({ type: "auth-tokens", tokens: null });
         mainWindow?.webContents.send("orch:auth-updated", null);
       }
@@ -388,6 +544,7 @@ if (!gotLock) {
     });
     ipcMain.handle("auth:clear", () => {
       authVault?.clear();
+      syncMainSentryUser(null);
       backendProc?.postMessage({ type: "auth-tokens", tokens: null });
       mainWindow?.webContents.send("orch:auth-updated", null);
       return true;
@@ -444,6 +601,7 @@ if (!gotLock) {
         }
         return { status: "up-to-date" };
       } catch (err) {
+        captureDesktopError(err, "updater", "check");
         return {
           status: "error",
           error: err instanceof Error ? err.message : "Update check failed",
@@ -487,6 +645,7 @@ if (!gotLock) {
         });
       });
       autoUpdater.on("error", (err) => {
+        captureDesktopError(err, "updater", "auto_updater");
         mainWindow?.webContents.send("orch:updater-status", {
           status: "error",
           error: err.message,
@@ -508,6 +667,7 @@ if (!gotLock) {
   });
 
   app.on("before-quit", () => {
+    isQuitting = true;
     backendProc?.postMessage({ type: "shutdown" });
   });
 }

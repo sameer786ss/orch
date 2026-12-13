@@ -82,6 +82,8 @@ dependencies {
   implementation(platform(libs.androidx.compose.bom))
   implementation(platform(libs.sentry.bom))
   implementation(libs.sentry.android)
+  implementation(libs.sentry.okhttp)
+  implementation(libs.sentry.compose.android)
   implementation(libs.androidx.activity.compose)
   implementation(libs.androidx.browser)
   implementation(libs.androidx.core.ktx)

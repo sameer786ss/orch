@@ -60,6 +60,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.orch.app.data.ArtifactState
 import com.orch.app.data.AuthManager
+import com.orch.app.data.OrchSentry
 import com.orch.app.protocol.AndroidReleaseDto
 import com.orch.app.ui.chat.ChatScreen
 import com.orch.app.ui.components.ArtifactModalBottomSheet
@@ -84,7 +85,6 @@ import com.orch.app.ui.theme.drawerEndBorder
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
-import io.sentry.Sentry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
@@ -130,10 +130,18 @@ fun OrchApp(
             runCatching {
                 openOAuthBrowser(context, url)
             }.onFailure {
-                Sentry.captureException(it)
+                OrchSentry.captureError(it, area = "oauth", action = "open_browser")
                 vm.emitNotice("Unable to open browser.")
             }
         }
+    }
+
+    LaunchedEffect(screen, sheet) {
+        OrchSentry.addBreadcrumb(
+            category = "navigation",
+            message = "View changed",
+            data = mapOf("screen" to screen.name, "sheet" to sheet.name)
+        )
     }
 
     LaunchedEffect(vm) { vm.notices.collectLatest { snackbar.showSnackbar(it) } }

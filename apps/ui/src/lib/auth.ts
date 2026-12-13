@@ -5,7 +5,12 @@ import { useArtifactsStore } from "./artifacts";
 import { useConnectorsStore } from "./connectors";
 import { IS_WEB, WEB_SIGNIN_BASE_URL } from "./env";
 import { toUserDisplay, type UserDisplay } from "./native";
-import { setSentryUser } from "./sentry";
+import {
+  addSentryBreadcrumb,
+  captureSentryError,
+  captureSentryMessage,
+  setSentryUser,
+} from "./sentry";
 import {
   cloudApi,
   errorMessage,
@@ -58,7 +63,8 @@ async function loadStoredAuth(): Promise<StoredAuthSession | null> {
       req.onsuccess = () => resolve((req.result as StoredAuthSession | undefined) ?? null);
       req.onerror = () => reject(req.error);
     });
-  } catch {
+  } catch (err) {
+    captureSentryError(err, { area: "auth", action: "load_stored_auth", level: "warning" });
     return null;
   }
 }
@@ -73,8 +79,8 @@ async function saveStoredAuth(session: StoredAuthSession): Promise<void> {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
-  } catch {
-    // ignore
+  } catch (err) {
+    captureSentryError(err, { area: "auth", action: "save_stored_auth", level: "warning" });
   }
 }
 
@@ -91,16 +97,16 @@ async function clearStoredAuth(): Promise<void> {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
-  } catch {
-    // ignore
+  } catch (err) {
+    captureSentryError(err, { area: "auth", action: "clear_stored_auth", level: "warning" });
   }
 }
 
 function savePendingPkce(pkce: PendingPkce): void {
   try {
     sessionStorage.setItem(PKCE_KEY, JSON.stringify(pkce));
-  } catch {
-    // ignore
+  } catch (err) {
+    captureSentryError(err, { area: "auth", action: "save_pending_pkce", level: "warning" });
   }
 }
 
@@ -109,7 +115,8 @@ function consumePendingPkce(): PendingPkce | null {
     const raw = sessionStorage.getItem(PKCE_KEY);
     sessionStorage.removeItem(PKCE_KEY);
     return raw ? (JSON.parse(raw) as PendingPkce) : null;
-  } catch {
+  } catch (err) {
+    captureSentryError(err, { area: "auth", action: "consume_pending_pkce", level: "warning" });
     return null;
   }
 }
@@ -154,8 +161,17 @@ async function refreshWebSession(refreshToken: string): Promise<WebRefreshResult
       if (error || !data) {
         const revoked = response.status === 401 || response.status === 403;
         if (revoked) {
+          addSentryBreadcrumb("auth", "web session revoked during refresh", {
+            status: response.status,
+          }, "warning");
           webTokens = null;
           await clearStoredAuth();
+        } else {
+          captureSentryError(error ?? "Token refresh failed", {
+            area: "auth",
+            action: "refresh_web_session",
+            status: response.status,
+          });
         }
         return { ok: false, revoked };
       }
@@ -167,7 +183,8 @@ async function refreshWebSession(refreshToken: string): Promise<WebRefreshResult
       webTokens = next;
       await saveStoredAuth({ refreshToken: data.refreshToken, user: data.user });
       return { ok: true, tokens: next, user: data.user };
-    } catch {
+    } catch (err) {
+      captureSentryError(err, { area: "auth", action: "refresh_web_session" });
       return { ok: false, revoked: false };
     }
   })().finally(() => {
@@ -303,6 +320,11 @@ export const useAuthStore = create(
               parsed.protocol === "orch:" &&
               parsed.hostname.toLowerCase() === "auth-callback"
             ) {
+              captureSentryMessage(error, {
+                area: "auth",
+                action: "desktop_auth_callback_error",
+                level: "error",
+              });
               set((s) => {
                 s.signingIn = false;
                 s.error = error;
@@ -317,6 +339,7 @@ export const useAuthStore = create(
             get().handleSessionRevoked();
           } else {
             void ensureAuthenticatedUser(tokens.user, set, get).catch((err) => {
+              captureSentryError(err, { area: "auth", action: "desktop_finalize_user" });
               set((s) => {
                 s.signingIn = false;
                 if (s.status !== "signedIn") {
@@ -332,7 +355,10 @@ export const useAuthStore = create(
         try {
           const existing = await window.orchDesktop.getAuthState();
           if (existing) {
-            const refreshed = await window.orchDesktop.refreshAuth().catch(() => null);
+            const refreshed = await window.orchDesktop.refreshAuth().catch((err) => {
+              captureSentryError(err, { area: "auth", action: "desktop_refresh_init" });
+              return null;
+            });
             const active = refreshed ?? (await window.orchDesktop.getAuthState());
             if (active) {
               await ensureAuthenticatedUser(active.user, set, get);
@@ -340,6 +366,7 @@ export const useAuthStore = create(
             }
           }
         } catch (e) {
+          captureSentryError(e, { area: "auth", action: "desktop_initialize" });
           set((s) => {
             s.error = errorMessage(e);
           });
@@ -361,6 +388,11 @@ export const useAuthStore = create(
           window.history.replaceState(null, "", "/");
 
           if (err) {
+            captureSentryMessage(err, {
+              area: "auth",
+              action: "web_auth_callback_error",
+              level: "error",
+            });
             set((s) => {
               s.status = "signedOut";
               s.error = err;
@@ -368,11 +400,13 @@ export const useAuthStore = create(
             return;
           }
           if (code && state && pkce && state === pkce.state) {
-            const { data, error } = await publicCloudApi.POST("/v1/auth/exchange", {
+            const { data, error, response } = await publicCloudApi.POST("/v1/auth/exchange", {
               body: { code, codeVerifier: pkce.verifier },
             });
             if (error || !data) {
-              throw new Error(errorMessage(error ?? "Sign-in failed"));
+              throw Object.assign(new Error(errorMessage(error ?? "Sign-in failed")), {
+                status: response.status,
+              });
             }
             webTokens = {
               idToken: data.idToken,
@@ -383,6 +417,12 @@ export const useAuthStore = create(
             await finalizeAuthenticatedUser(data.user, set);
             return;
           }
+          captureSentryMessage("Web auth callback PKCE verification failed", {
+            area: "auth",
+            action: "web_auth_pkce_mismatch",
+            level: "warning",
+            extra: { hasCode: Boolean(code), hasState: Boolean(state), hasPkce: Boolean(pkce) },
+          });
           set((s) => {
             s.status = "signedOut";
             s.user = null;
@@ -400,6 +440,7 @@ export const useAuthStore = create(
           }
         }
       } catch (e) {
+        captureSentryError(e, { area: "auth", action: "web_initialize" });
         set((s) => {
           s.error = errorMessage(e);
         });
@@ -413,6 +454,7 @@ export const useAuthStore = create(
 
     signInWithGoogle: async () => {
       if (get().signingIn) return;
+      addSentryBreadcrumb("auth", "sign in with google clicked");
       set((s) => {
         s.signingIn = true;
         s.error = null;
@@ -436,6 +478,7 @@ export const useAuthStore = create(
         target.searchParams.set("state", state);
         window.location.assign(target.toString());
       } catch (e) {
+        captureSentryError(e, { area: "auth", action: "start_sign_in" });
         set((s) => {
           s.signingIn = false;
           s.error = errorMessage(e);

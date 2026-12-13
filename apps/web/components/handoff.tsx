@@ -19,6 +19,7 @@ import {
   type HandoffPlatform,
   type HandoffState,
 } from '@/lib/handoff'
+import { addWebBreadcrumb, captureWebMessage } from '@/lib/sentry'
 
 function getCopy(platform: HandoffPlatform | null) {
   const appName =
@@ -65,6 +66,17 @@ export function Handoff() {
     setPlatform(detectedPlatform)
 
     const next = resolveConnectorHandoff(search, detectedPlatform)
+    addWebBreadcrumb('connectors', 'Resolved Composio OAuth handoff', {
+      platform: detectedPlatform ?? 'unknown',
+      status: next.status,
+    })
+    if (next.status === 'error') {
+      captureWebMessage(next.message, {
+        area: 'connectors',
+        action: 'composio_oauth_handoff_error',
+        tags: { platform: detectedPlatform ?? 'unknown' },
+      })
+    }
     if (search) {
       window.history.replaceState(null, '', window.location.pathname)
     }

@@ -10,17 +10,14 @@ import com.orch.app.data.ArtifactLoader
 import com.orch.app.data.AuthManager
 import com.orch.app.data.CoreBridge
 import com.orch.app.data.OrchPreferences
+import com.orch.app.data.OrchSentry
 import com.orch.app.protocol.AndroidReleaseDto
 import com.orch.app.protocol.BudgetStatusDto
-import com.orch.app.protocol.OrchApiException
 import com.orch.app.protocol.UserEvent
 import com.orch.app.protocol.runCatchingSuspend
 import com.orch.app.protocol.toApiError
 import com.orch.app.terminal.TerminalUi
-import io.sentry.Breadcrumb
-import io.sentry.Sentry
 import io.sentry.SentryLevel
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,7 +28,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.io.File
-import java.net.UnknownHostException
 
 data class BudgetUi(
     val budget: BudgetStatusDto? = null,
@@ -144,14 +140,8 @@ class OrchViewModel(
         _notices.tryEmit(message)
     }
 
-    private fun captureUnexpected(error: Throwable) {
-        if (error !is CancellationException && error !is UnknownHostException && error !is OrchApiException) {
-            Sentry.captureException(error)
-        }
-    }
-
     private fun report(error: Throwable) {
-        captureUnexpected(error)
+        OrchSentry.captureError(error, area = "app", action = "operation")
         emitNotice(error.toApiError().message)
     }
 
@@ -162,7 +152,7 @@ class OrchViewModel(
             val savedEffortDeferred = async { preferences.thinkingEffort.first() }
             val boot = runCatchingSuspend { core.bootstrap() }
                 .onFailure { err ->
-                    captureUnexpected(err)
+                    OrchSentry.captureError(err, area = "bootstrap", action = "bootstrap_all")
                     _budget.value = BudgetUi(loading = false, error = err.toApiError().message)
                 }
                 .getOrNull() ?: return@launch
@@ -200,12 +190,10 @@ class OrchViewModel(
                     }
                 }
                 is UserEvent.ResyncRequired -> {
-                    Sentry.addBreadcrumb(
-                        Breadcrumb().apply {
-                            category = "sse.user_events"
-                            message = "User event stream requested full resync"
-                            level = SentryLevel.WARNING
-                        }
+                    OrchSentry.addBreadcrumb(
+                        category = "sse.user_events",
+                        message = "User event stream requested full resync",
+                        level = SentryLevel.WARNING
                     )
                     workspaceController.refreshProjects()
                     sessionsController.refreshSessions()
@@ -224,6 +212,7 @@ class OrchViewModel(
             runCatchingSuspend { core.budget() }
                 .onSuccess { _budget.value = BudgetUi(budget = it, loading = false) }
                 .onFailure { err ->
+                    OrchSentry.captureError(err, area = "budget", action = "refresh")
                     _budget.value = _budget.value.copy(loading = false, error = err.toApiError().message)
                 }
         }
@@ -235,6 +224,11 @@ class OrchViewModel(
         val route = uri.path?.trim('/') ?: ""
         if (host != "oauth" || route != "composio") return
         val status = uri.getQueryParameter("status")?.lowercase().orEmpty()
+        OrchSentry.addBreadcrumb(
+            category = "connectors",
+            message = "Handled Composio OAuth redirect",
+            data = mapOf("status" to status)
+        )
         if (status == "success" || status == "connected") {
             emitNotice("Connector connected")
             connectorsController.loadConnectors(force = true)
@@ -242,6 +236,12 @@ class OrchViewModel(
             val detail = uri.getQueryParameter("message")?.takeIf { it.isNotBlank() }
                 ?: uri.getQueryParameter("error")?.takeIf { it.isNotBlank() }
                 ?: "The connector sign-in was not completed."
+            OrchSentry.captureMessage(
+                message = detail,
+                area = "connectors",
+                action = "oauth_redirect_error",
+                extras = mapOf("status" to status)
+            )
             emitNotice(detail)
             connectorsController.loadConnectors(force = true)
         }

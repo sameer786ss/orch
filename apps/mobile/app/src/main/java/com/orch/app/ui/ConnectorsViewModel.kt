@@ -2,6 +2,7 @@ package com.orch.app.ui
 
 import com.orch.app.BuildConfig
 import com.orch.app.data.CoreBridge
+import com.orch.app.data.OrchSentry
 import com.orch.app.protocol.ComposioToolkitDto
 import com.orch.app.protocol.runCatchingSuspend
 import com.orch.app.protocol.toApiError
@@ -61,6 +62,7 @@ class ConnectorsViewModel(
                     )
                 }
                 .onFailure { error ->
+                    OrchSentry.captureError(error, area = "connectors", action = "load")
                     _connectors.update { it.copy(loading = false, error = error.toApiError().message) }
                 }
         }

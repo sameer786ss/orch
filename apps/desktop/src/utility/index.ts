@@ -21,6 +21,7 @@ import {
   LOCAL_SCRATCH_WORKSPACE,
   SKIP_DIRS,
   TerminalClientFrameSchema,
+  scrubSecretText,
   type DesktopAuthTokens,
   type WsTicketResponseDto,
 } from "@orch/protocol";
@@ -38,6 +39,35 @@ import { fileURLToPath } from "node:url";
 import { WebSocket, WebSocketServer } from "ws";
 
 fixPath();
+
+function reportUtilityError(
+  err: unknown,
+  context: string,
+  extra?: Record<string, unknown>,
+): void {
+  console.error(`[orch-utility] ${context}:`, err);
+  const errorObj = err instanceof Error ? err : new Error(String(err));
+  try {
+    process.parentPort.postMessage({
+      type: "sentry-error",
+      context,
+      name: errorObj.name || "Error",
+      message: scrubSecretText(errorObj.message || "Utility process error"),
+      stack: errorObj.stack ? scrubSecretText(errorObj.stack) : undefined,
+      extra,
+    });
+  } catch {
+    // Parent port may already be closed during shutdown
+  }
+}
+
+process.on("uncaughtException", (err) => {
+  reportUtilityError(err, "uncaughtException");
+});
+
+process.on("unhandledRejection", (reason) => {
+  reportUtilityError(reason, "unhandledRejection");
+});
 
 const LOCAL_WS_TICKET_TTL_MS = 60_000;
 const WS_HEARTBEAT_MS = 25_000;
@@ -173,7 +203,7 @@ class LocalUtilityServer {
         return data.title;
       },
       onError: (err, context) => {
-        console.error(`[orch-utility] ${context}:`, err);
+        reportUtilityError(err, `host:${context}`);
       },
     });
 
@@ -320,6 +350,10 @@ class LocalUtilityServer {
       state.timer.unref();
     });
 
+    state.watcher.on("error", (err) => {
+      reportUtilityError(err, "watcher", { workspaceUri: trimmed });
+    });
+
     this.watchers.set(trimmed, state);
     return () => this.releaseWatcher(trimmed);
   }
@@ -342,6 +376,9 @@ class LocalUtilityServer {
       uploads: this.uploads,
       allowedOrigins: LOCAL_ALLOWED_ORIGINS,
       isDraining: () => this.draining,
+      onUnhandledError: (err, context) => {
+        reportUtilityError(err, context ? `http:${context}` : "http:unhandled");
+      },
       authenticate: async (c) => {
         if (!this.verifyLocalToken(c.req.header("authorization") || "")) {
           return null;
@@ -578,7 +615,8 @@ class LocalUtilityServer {
               // ignore
             }
           });
-        } catch {
+        } catch (err) {
+          reportUtilityError(err, "terminal:spawn", { workspaceUri: consumed.workspaceUri });
           clearInterval(heartbeat);
           ws.close(1011, "Failed to open local terminal");
         }
@@ -632,7 +670,7 @@ process.parentPort.on("message", (event) => {
 
   if (data.type === "init") {
     void service.init(data).catch((err) => {
-      console.error("[orch-utility] init failed:", err);
+      reportUtilityError(err, "init");
       process.exit(1);
     });
   } else if (data.type === "auth-tokens") {

@@ -157,11 +157,20 @@ export function createCloudApp(deps: CloudAppDeps) {
     },
     onUnhandledError: (err, context) => {
       deps.logger?.error({ err, context }, "request error");
-      Sentry.captureException(err);
+      Sentry.withScope((scope) => {
+        scope.setTag("orch.area", "http");
+        if (context) scope.setTag("orch.context", context);
+        Sentry.captureException(err);
+      });
     },
     isPublicPath: (path) => PUBLIC_AUTH_PATHS.has(path),
-    authenticate: (c) =>
-      deps.auth.verifyBearerToken(c.req.header("authorization") || ""),
+    authenticate: async (c) => {
+      const user = await deps.auth.verifyBearerToken(c.req.header("authorization") || "");
+      if (user) {
+        Sentry.setUser({ id: user.id });
+      }
+      return user;
+    },
     getBudget: (userId) => deps.budget.getStatus(userId),
     getLatestAndroidRelease,
     workspace: {

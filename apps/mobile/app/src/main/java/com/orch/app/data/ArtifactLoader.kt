@@ -158,7 +158,13 @@ class ArtifactLoader(
                     } else {
                         dest
                     }
-                } catch (_: Throwable) {
+                } catch (t: Throwable) {
+                    OrchSentry.captureError(
+                        t,
+                        area = "artifact",
+                        action = "download_upload",
+                        extras = mapOf("workspace" to workspace)
+                    )
                     partial.delete()
                     null
                 }

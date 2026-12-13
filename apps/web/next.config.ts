@@ -7,6 +7,17 @@ const isDev = process.env.NODE_ENV !== 'production'
 const cloudApiOrigin = new URL(
   process.env.NEXT_PUBLIC_CLOUD_API_URL?.trim() || 'https://orchapi.duckdns.org',
 ).origin
+const firebaseUpstreamHost = (() => {
+  const configuredAuthDomain = process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN?.trim()
+  if (
+    configuredAuthDomain &&
+    (configuredAuthDomain.endsWith('.firebaseapp.com') || configuredAuthDomain.endsWith('.web.app'))
+  ) {
+    return configuredAuthDomain
+  }
+  const projectId = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID?.trim()
+  return projectId ? `${projectId}.firebaseapp.com` : null
+})()
 
 const cspHeader = [
   "default-src 'self'",
@@ -14,7 +25,7 @@ const cspHeader = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: https:",
   "font-src 'self' data:",
-  isDev ? "connect-src 'self' ws: wss:" : "connect-src 'self'",
+  isDev ? "connect-src 'self' https://*.sentry.io ws: wss:" : "connect-src 'self' https://*.sentry.io",
   "frame-ancestors 'self'",
   "base-uri 'self'",
   "form-action 'self'",
@@ -30,8 +41,8 @@ const signinCspHeader = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: https:",
   "font-src 'self' data:",
-  `connect-src 'self'${cloudApiOrigin ? ` ${cloudApiOrigin}` : ''} https://*.firebaseapp.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://oauth2.googleapis.com https://www.googleapis.com https://www.google.com https://www.gstatic.com https://www.recaptcha.net${isDev ? ' http://localhost:* ws: wss:' : ''}`,
-  "frame-src https://accounts.google.com https://*.firebaseapp.com https://www.google.com https://www.recaptcha.net https://recaptcha.google.com",
+  `connect-src 'self'${cloudApiOrigin ? ` ${cloudApiOrigin}` : ''} https://*.sentry.io https://*.firebaseapp.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://oauth2.googleapis.com https://www.googleapis.com https://www.google.com https://www.gstatic.com https://www.recaptcha.net${isDev ? ' http://localhost:* ws: wss:' : ''}`,
+  "frame-src 'self' https://accounts.google.com https://*.firebaseapp.com https://www.google.com https://www.recaptcha.net https://recaptcha.google.com",
   "frame-ancestors 'none'",
   "base-uri 'self'",
   "form-action 'self'",
@@ -44,6 +55,13 @@ const config: NextConfig = {
   poweredByHeader: false,
   compress: true,
   reactStrictMode: true,
+  env: {
+    NEXT_PUBLIC_SENTRY_DSN: (
+      process.env.NEXT_PUBLIC_SENTRY_DSN ??
+      process.env.SENTRY_DSN ??
+      ''
+    ).trim(),
+  },
   transpilePackages: ['@orch/protocol', '@orch/api-client'],
   turbopack: {
     root: monorepoRoot,
@@ -55,10 +73,23 @@ const config: NextConfig = {
     deviceSizes: [640, 750, 828, 1080, 1280, 1440, 1920],
     imageSizes: [16, 32, 48, 64, 96, 128, 256],
   },
+  async rewrites() {
+    if (!firebaseUpstreamHost) return []
+    return [
+      {
+        source: '/__/auth/:path*',
+        destination: `https://${firebaseUpstreamHost}/__/auth/:path*`,
+      },
+      {
+        source: '/__/firebase/:path*',
+        destination: `https://${firebaseUpstreamHost}/__/firebase/:path*`,
+      },
+    ]
+  },
   async headers() {
     return [
       {
-        source: '/:path*',
+        source: '/((?!__/auth/|__/firebase/).*)',
         headers: [
           { key: 'Content-Security-Policy', value: cspHeader },
           { key: 'X-DNS-Prefetch-Control', value: 'on' },

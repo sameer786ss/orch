@@ -7,6 +7,7 @@ import com.orch.app.data.ArtifactLoader
 import com.orch.app.data.ArtifactState
 import com.orch.app.data.CoreBridge
 import com.orch.app.data.OrchPreferences
+import com.orch.app.data.OrchSentry
 import com.orch.app.data.artifactDisplayName
 import com.orch.app.data.normalizeFilePath
 import com.orch.app.protocol.DirEntryDto
@@ -22,7 +23,6 @@ import com.orch.app.protocol.toApiError
 import com.orch.app.terminal.SandboxTerminal
 import com.orch.app.terminal.TerminalUi
 import com.orch.app.ui.components.formatUnifiedPatch
-import io.sentry.Sentry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -121,7 +121,8 @@ class WorkspaceViewModel(
         projectsJob = scope.launch {
             runCatchingSuspend { core.projects() }
                 .onSuccess { applyProjects(it) }
-                .onFailure {
+                .onFailure { err ->
+                    OrchSentry.captureError(err, area = "workspace", action = "refresh_projects")
                     workspaceState.update { it.copy(projectsFailed = it.projects.isEmpty()) }
                 }
         }
@@ -204,6 +205,7 @@ class WorkspaceViewModel(
                 onStartNewChat(created.id)
                 onSuccess()
             }.onFailure { error ->
+                OrchSentry.captureError(error, area = "workspace", action = "create_project")
                 workspaceState.update {
                     it.copy(projectBusy = false, projectError = error.toApiError().message)
                 }
@@ -311,6 +313,12 @@ class WorkspaceViewModel(
                         _files.update { it.copy(searchEntries = hits, loading = false, error = null) }
                     }
                     .onFailure { err ->
+                        OrchSentry.captureError(
+                            err,
+                            area = "files",
+                            action = "search",
+                            extras = mapOf("workspace" to workspace)
+                        )
                         if (_files.value.workspace != workspace) return@onFailure
                         _files.update { it.copy(searchEntries = emptyList(), loading = false, error = err.toApiError().message) }
                     }
@@ -329,6 +337,12 @@ class WorkspaceViewModel(
                         }
                     }
                     .onFailure { err ->
+                        OrchSentry.captureError(
+                            err,
+                            area = "files",
+                            action = "list_tree",
+                            extras = mapOf("workspace" to workspace, "path" to targetPath)
+                        )
                         if (_files.value.workspace != workspace) return@onFailure
                         _files.update {
                             it.copy(treeEntries = emptyList(), treeTruncated = false, loading = false, error = err.toApiError().message)
@@ -390,6 +404,12 @@ class WorkspaceViewModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Throwable) {
+                OrchSentry.captureError(
+                    failure,
+                    area = "artifact",
+                    action = "open_file",
+                    extras = mapOf("workspace" to workspace, "path" to path)
+                )
                 ArtifactState.Failed(name, subtitle, failure.toApiError().message)
             }
             _artifactUi.update { it.copy(state = state) }
@@ -407,6 +427,12 @@ class WorkspaceViewModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Throwable) {
+                OrchSentry.captureError(
+                    failure,
+                    area = "artifact",
+                    action = "open_diff",
+                    extras = mapOf("sessionId" to sessionId, "path" to summary.path)
+                )
                 ArtifactState.Failed(name, summary.path, failure.toApiError().message)
             }
             _artifactUi.update { it.copy(state = state) }
@@ -444,7 +470,12 @@ class WorkspaceViewModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Throwable) {
-                Sentry.captureException(failure)
+                OrchSentry.captureError(
+                    failure,
+                    area = "artifact",
+                    action = "save_artifact",
+                    extras = mapOf("path" to path)
+                )
                 failure.toApiError().message
             } finally {
                 _artifactUi.update { it.copy(saving = false) }

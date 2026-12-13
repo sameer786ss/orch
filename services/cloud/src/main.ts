@@ -1,3 +1,4 @@
+import "./instrument.ts";
 import { getRequestListener } from "@hono/node-server";
 import {
   OrchError,
@@ -12,7 +13,6 @@ import {
   CLOUD_SCRATCH_WORKSPACE,
   NVIDIA_BASE_URL,
   TerminalClientFrameSchema,
-  scrubSecretText,
 } from "@orch/protocol";
 import * as Sentry from "@sentry/node";
 import { drizzle } from "drizzle-orm/postgres-js";
@@ -78,21 +78,6 @@ async function main() {
     level: process.env.LOG_LEVEL || "info",
   });
   const config = loadCloudConfig();
-
-  Sentry.init({
-    dsn: config.sentryDsn,
-    tracesSampleRate: 0.1,
-    beforeSend(event) {
-      if (event.request?.headers) {
-        delete event.request.headers.authorization;
-        delete event.request.headers.cookie;
-      }
-      if (event.message) {
-        event.message = scrubSecretText(event.message);
-      }
-      return event;
-    },
-  });
 
   const sql = postgres(config.databaseUrl, {
     max: 15,
@@ -218,7 +203,11 @@ async function main() {
       gateways.generateTitle(promptText),
     onError: (err, context) => {
       logger.error({ err, context }, "orch-host error");
-      Sentry.captureException(err);
+      Sentry.withScope((scope) => {
+        scope.setTag("orch.area", "host");
+        scope.setTag("orch.context", context);
+        Sentry.captureException(err);
+      });
     },
   });
   hostRef = host;
@@ -374,6 +363,13 @@ async function main() {
           } catch (err) {
             releaseTerminal();
             logger.error({ err }, "failed to create E2B PTY");
+            Sentry.withScope((scope) => {
+              scope.setUser({ id: consumed.userId });
+              scope.setTag("orch.area", "terminal");
+              scope.setTag("orch.action", "e2b_pty_create");
+              scope.setExtra("workspaceUri", workspaceUri);
+              Sentry.captureException(err);
+            });
             if (ws.readyState === WebSocket.OPEN) {
               ws.close(1011, "Failed to open terminal");
             }
@@ -387,7 +383,12 @@ async function main() {
       const status = err instanceof OrchError ? err.status : 500;
       if (status >= 500) {
         logger.error({ err }, "websocket upgrade error");
-        Sentry.captureException(err);
+        Sentry.withScope((scope) => {
+          scope.setTag("orch.area", "websocket");
+          scope.setTag("orch.action", "upgrade");
+          scope.setTag("http.status_code", String(status));
+          Sentry.captureException(err);
+        });
       }
       socket.write(`HTTP/1.1 ${httpStatusLine(status)}\r\n\r\n`);
       socket.destroy();
@@ -411,6 +412,7 @@ async function main() {
     await e2b.pauseAllActive().catch(() => undefined);
     server.close();
     await sql.end({ timeout: 5 }).catch(() => undefined);
+    await Sentry.flush(2000).catch(() => undefined);
     process.exit(0);
   };
 
@@ -418,7 +420,14 @@ async function main() {
   process.on("SIGINT", () => void shutdown("SIGINT"));
 }
 
-main().catch((err) => {
+main().catch(async (err) => {
   console.error("Fatal startup error:", err);
+  Sentry.withScope((scope) => {
+    scope.setLevel("fatal");
+    scope.setTag("orch.area", "startup");
+    scope.setTag("orch.action", "boot");
+    Sentry.captureException(err);
+  });
+  await Sentry.flush(2000).catch(() => undefined);
   process.exit(1);
 });

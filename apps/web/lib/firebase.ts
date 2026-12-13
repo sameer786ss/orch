@@ -40,12 +40,24 @@ export function normalizePhoneE164(raw: string): string | null {
   return E164_REGEX.test(compact) ? compact : null
 }
 
+function resolveAuthDomain(): string {
+  const configured = process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN!.trim()
+  if (
+    typeof window !== 'undefined' &&
+    window.location.protocol === 'https:' &&
+    window.location.hostname === 'orch.live'
+  ) {
+    return window.location.host
+  }
+  return configured
+}
+
 function getFirebaseAuth() {
   const app =
     getApps()[0] ??
     initializeApp({
       apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY!.trim(),
-      authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN!.trim(),
+      authDomain: resolveAuthDomain(),
       projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID!.trim(),
       appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID!.trim(),
     })

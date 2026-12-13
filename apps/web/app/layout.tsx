@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from 'next'
 import { Outfit } from 'next/font/google'
 import { JsonLd } from '@/components/marketing'
+import { SentryInit } from '@/components/sentry-init'
 import { SiteFooter } from '@/components/site-footer'
 import { SiteHeader } from '@/components/site-header'
 import { ThemeProvider } from '@/components/theme-provider'
@@ -95,6 +96,7 @@ export default function RootLayout({
     <html lang="en" suppressHydrationWarning className={cn('font-sans', outfit.variable)}>
       <body className="flex min-h-screen flex-col bg-background text-foreground antialiased">
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
+          <SentryInit />
           <JsonLd data={siteGraphJsonLd} />
           <SiteHeader />
           <div className="flex-1">{children}</div>

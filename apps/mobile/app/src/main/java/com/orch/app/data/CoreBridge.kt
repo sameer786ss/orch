@@ -46,6 +46,7 @@ import io.ktor.websocket.Frame
 import io.ktor.websocket.close
 import io.ktor.websocket.readBytes
 import io.ktor.websocket.readText
+import io.sentry.SentryLevel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -302,6 +303,8 @@ class CoreBridge(authManager: AuthManager) {
                 for (frame in outgoing) {
                     session.send(frame)
                 }
+            }.onFailure { err ->
+                OrchSentry.captureError(err, area = "dictation", action = "ws_write")
             }
         }
         dictationReadJob = scope.launch {
@@ -316,6 +319,7 @@ class CoreBridge(authManager: AuthManager) {
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
+                OrchSentry.captureError(t, area = "dictation", action = "ws_read")
                 onEvent(DictationEvent.Error(t.message ?: "Dictation stream disconnected"))
             } finally {
                 if (dictationSession === session) {
@@ -382,6 +386,13 @@ class CoreBridge(authManager: AuthManager) {
                 for (frame in outgoing) {
                     session.send(frame)
                 }
+            }.onFailure { err ->
+                OrchSentry.captureError(
+                    err,
+                    area = "terminal",
+                    action = "ws_write",
+                    extras = mapOf("workspace" to workspace)
+                )
             }
         }
         var connRef: TerminalConnection? = null
@@ -397,6 +408,12 @@ class CoreBridge(authManager: AuthManager) {
                                     return@consumeEach
                                 }
                                 is TerminalServerFrame.Error -> {
+                                    OrchSentry.captureMessage(
+                                        message = ctrl.message,
+                                        area = "terminal",
+                                        action = "server_error",
+                                        extras = mapOf("workspace" to workspace)
+                                    )
                                     onError(ctrl.message)
                                 }
                             }
@@ -407,6 +424,12 @@ class CoreBridge(authManager: AuthManager) {
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
+                OrchSentry.captureError(
+                    t,
+                    area = "terminal",
+                    action = "ws_read",
+                    extras = mapOf("workspace" to workspace)
+                )
                 onError(t.message ?: "Terminal connection lost")
             } finally {
                 outgoing.close()
@@ -450,17 +473,34 @@ class CoreBridge(authManager: AuthManager) {
         userEventJob?.cancel()
         userEventJob = scope.launch {
             var lastEventId: String? = null
+            var consecutiveErrors = 0
             while (isActive) {
                 var hadError = false
                 var authRejected = false
                 api.streamUserEvents(lastEventId = lastEventId)
                     .catch { err ->
                         hadError = true
+                        consecutiveErrors += 1
                         if (err is OrchApiException && (err.statusCode == 401 || err.statusCode == 403)) {
                             authRejected = true
                         }
+                        OrchSentry.addBreadcrumb(
+                            category = "sse.user_events",
+                            message = "User event stream error",
+                            data = mapOf("consecutiveErrors" to consecutiveErrors, "authRejected" to authRejected),
+                            level = SentryLevel.WARNING
+                        )
+                        if (consecutiveErrors == 1 || consecutiveErrors % 5 == 0) {
+                            OrchSentry.captureError(
+                                err,
+                                area = "sse",
+                                action = "user_events",
+                                extras = mapOf("consecutiveErrors" to consecutiveErrors)
+                            )
+                        }
                     }
                     .collect { ev ->
+                        consecutiveErrors = 0
                         if (ev.seq > 0L) {
                             lastEventId = ev.seq.toString()
                         }

@@ -5,6 +5,7 @@ import com.orch.app.chat.EarlierRow
 import com.orch.app.chat.QueuedRow
 import com.orch.app.chat.rowsOf
 import com.orch.app.data.ArtifactLoader
+import com.orch.app.data.OrchSentry
 import com.orch.app.protocol.ChatMessageViewDto
 import com.orch.app.protocol.ItemDeltaType
 import com.orch.app.protocol.MessageItemView
@@ -17,6 +18,7 @@ import com.orch.app.protocol.SessionSummaryDto
 import com.orch.app.protocol.ThinkingLevel
 import com.orch.app.protocol.TurnUsageDto
 import com.orch.app.protocol.UiStreamEvent
+import io.sentry.SentryLevel
 
 const val DEFAULT_WORKSPACE_NAME = "General"
 
@@ -347,6 +349,12 @@ internal class ChatTurnBuffer(
         }
 
         is UiStreamEvent.TurnError -> {
+            OrchSentry.captureMessage(
+                message = ev.message,
+                area = "chat",
+                action = "turn_error",
+                level = SentryLevel.ERROR
+            )
             emitNotice(ev.message)
             val base = ensureActiveMessage()
             if (base.error == null) {

@@ -1,5 +1,10 @@
+import { readFileSync } from "node:fs";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+
+const uiPkg = JSON.parse(
+  readFileSync(new URL("./package.json", import.meta.url), "utf8"),
+) as { version?: string };
 
 export default defineConfig(({ mode }) => {
   const isWeb = mode === "web" || process.env.VITE_TARGET === "web";
@@ -15,10 +20,11 @@ export default defineConfig(({ mode }) => {
     envPrefix: ["VITE_", "SENTRY_DSN"],
     define: {
       __ORCH_IS_WEB__: JSON.stringify(isWeb),
+      __ORCH_APP_VERSION__: JSON.stringify(uiPkg.version ?? "0.0.0"),
     },
     build: {
       target: "esnext",
-      sourcemap: false,
+      sourcemap: "hidden",
       minify: "esbuild",
       cssMinify: "esbuild",
       modulePreload: {

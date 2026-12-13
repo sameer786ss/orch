@@ -160,6 +160,7 @@ class AuthManager private constructor(context: Context) {
     fun startSignIn(context: Context) {
         _error.value = null
         try {
+            OrchSentry.addBreadcrumb("auth", "Starting mobile OAuth sign-in")
             val pkce = generatePkce()
             val url = buildSigninUrl(
                 webBase = BuildConfig.ORCH_WEB_BASE_URL,
@@ -176,7 +177,7 @@ class AuthManager private constructor(context: Context) {
             scope.launch { persistPendingPkce(attempt) }
             openOAuthBrowser(context, url)
         } catch (err: Throwable) {
-            Sentry.captureException(err)
+            OrchSentry.captureError(err, area = "auth", action = "start_sign_in")
             _error.value = err.localizedMessage ?: "Unable to start sign-in."
         }
     }
@@ -187,8 +188,10 @@ class AuthManager private constructor(context: Context) {
         ) {
             return false
         }
+        OrchSentry.addBreadcrumb("auth", "Received mobile auth-callback deep link")
         val err = uri.getQueryParameter("error_description") ?: uri.getQueryParameter("error")
         if (!err.isNullOrBlank()) {
+            OrchSentry.captureMessage(err, area = "auth", action = "callback_error")
             pendingPkce = null
             scope.launch { clearPendingPkce() }
             _signingIn.value = false
@@ -206,6 +209,16 @@ class AuthManager private constructor(context: Context) {
             val attempt = inMemoryAttempt ?: consumePersistedPkce()
             clearPendingPkce()
             if (attempt == null || state.isNullOrBlank() || state != attempt.state || code.isNullOrBlank()) {
+                OrchSentry.captureMessage(
+                    message = "Mobile sign-in PKCE verification failed",
+                    area = "auth",
+                    action = "callback_pkce_mismatch",
+                    extras = mapOf(
+                        "hasAttempt" to (attempt != null),
+                        "hasCode" to !code.isNullOrBlank(),
+                        "stateMatches" to (state != null && state == attempt?.state)
+                    )
+                )
                 _signingIn.value = false
                 _error.value = "Sign-in verification failed. Please try again."
                 return@launch
@@ -235,12 +248,14 @@ class AuthManager private constructor(context: Context) {
                     _signingIn.value = false
                 } else {
                     val persistErr = persisted.exceptionOrNull()
-                    if (persistErr != null) Sentry.captureException(persistErr)
+                    if (persistErr != null) {
+                        OrchSentry.captureError(persistErr, area = "auth", action = "persist_session")
+                    }
                     _signingIn.value = false
                     _error.value = "Unable to securely save your sign-in session. Please try again."
                 }
             }.onFailure { failure ->
-                Sentry.captureException(failure)
+                OrchSentry.captureError(failure, area = "auth", action = "exchange_auth")
                 _signingIn.value = false
                 _error.value = failure.toApiError().message
             }
@@ -275,6 +290,8 @@ class AuthManager private constructor(context: Context) {
         } catch (err: OrchApiException) {
             if (err.statusCode == 401 || err.statusCode == 403) {
                 clearSession()
+            } else {
+                OrchSentry.captureError(err, area = "auth", action = "refresh_auth")
             }
             throw err
         }
@@ -309,6 +326,8 @@ class AuthManager private constructor(context: Context) {
                 }
                 resp.body<AuthUserDto>()
             }
+        }.onFailure { err ->
+            OrchSentry.captureError(err, area = "auth", action = "sync_profile")
         }.getOrNull() ?: return
         val fetched = AuthUser(
             id = fetchedDto.id,

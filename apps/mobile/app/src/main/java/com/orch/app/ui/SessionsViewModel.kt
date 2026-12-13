@@ -1,6 +1,7 @@
 package com.orch.app.ui
 
 import com.orch.app.data.CoreBridge
+import com.orch.app.data.OrchSentry
 import com.orch.app.protocol.OrchConstants
 import com.orch.app.protocol.SessionSummaryDto
 import com.orch.app.protocol.UserEvent
@@ -57,7 +58,8 @@ class SessionsViewModel(
                         loadingMoreSessions = false
                     )
                 }
-            }.onFailure {
+            }.onFailure { err ->
+                OrchSentry.captureError(err, area = "sessions", action = "refresh")
                 workspaceState.update { state ->
                     state.copy(
                         sessionsFailed = state.sessions.isEmpty(),

@@ -39,6 +39,7 @@ export interface OrchDesktopBridge {
 
 declare global {
   const __ORCH_IS_WEB__: boolean;
+  const __ORCH_APP_VERSION__: string;
 
   interface ImportMetaEnv {
     readonly VITE_CLOUD_API_URL?: string;
