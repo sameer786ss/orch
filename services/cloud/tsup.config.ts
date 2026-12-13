@@ -28,7 +28,8 @@ export default defineConfig({
   splitting: false,
   shims: true,
   sourcemap: "hidden",
-  noExternal: [/.*/],
+  external: ["kerberos"],
+  noExternal: [/^(?!kerberos$).+/],
   banner: {
     js: 'import { createRequire as __orchCreateRequire } from "node:module"; const require = __orchCreateRequire(import.meta.url);',
   },
