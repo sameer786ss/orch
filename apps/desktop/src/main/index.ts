@@ -399,10 +399,8 @@ function createWindow(): void {
     mainWindow.setMenuBarVisibility(false);
   }
 
-  void mainWindow.webContents.setVisualZoomLevelLimits(1, 1);
-
   const syncWindowState = () => {
-    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return;
     mainWindow.webContents.send("orch:window-state", {
       maximized: mainWindow.isMaximized(),
       fullscreen: mainWindow.isFullScreen(),
@@ -440,6 +438,8 @@ function createWindow(): void {
   });
 
   mainWindow.webContents.on("did-finish-load", () => {
+    if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return;
+    void mainWindow.webContents.setVisualZoomLevelLimits(1, 1).catch(() => undefined);
     syncWindowState();
     if (pendingDeepLink) {
       const next = pendingDeepLink;
