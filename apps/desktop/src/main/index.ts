@@ -33,18 +33,6 @@ const RENDERER_DIST_DIR = resolve(__dirname, "../renderer");
 const RELEASES_LATEST_URL = "https://github.com/sameer786ss/orch/releases/latest";
 const WINDOWS_LATEST_YML_URL = `${RELEASES_LATEST_URL}/download/latest.yml`;
 
-protocol.registerSchemesAsPrivileged([
-  {
-    scheme: "orch",
-    privileges: {
-      standard: true,
-      secure: true,
-      supportFetchAPI: true,
-      corsEnabled: true,
-      stream: true,
-    },
-  },
-]);
 
 app.commandLine.appendSwitch("enable-gpu-rasterization");
 app.commandLine.appendSwitch("enable-accelerated-2d-canvas");
@@ -135,6 +123,23 @@ Sentry.init({
   },
 });
 
+// Must run after Sentry.init(): @sentry/electron calls
+// protocol.registerSchemesAsPrivileged for its own IPC scheme and proxies
+// subsequent calls to merge schemes; calling it before Sentry.init() causes
+// Sentry to overwrite `orch` and drop its secure/standard privileges.
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: "orch",
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true,
+    },
+  },
+]);
+
 function syncMainSentryUser(tokens: DesktopAuthTokens | null): void {
   if (!tokens) {
     Sentry.setUser(null);
@@ -142,7 +147,7 @@ function syncMainSentryUser(tokens: DesktopAuthTokens | null): void {
   }
   Sentry.setUser({
     id: tokens.user.id,
-    email: tokens.user.email,
+    email: tokens.user.email ?? undefined,
   });
 }
 
