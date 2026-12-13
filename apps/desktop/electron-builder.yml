@@ -18,6 +18,7 @@ protocols:
 mac:
   category: public.app-category.developer-tools
   icon: resources/icon.icns
+  darkModeSupport: true
   minimumSystemVersion: "15.0.0"
   artifactName: Orch-macOS-${arch}.${ext}
   target:
@@ -25,6 +26,23 @@ mac:
       arch:
         - arm64
         - x64
+dmg:
+  title: ${productName}
+  icon: resources/icon.icns
+  iconSize: 96
+  format: ULFO
+  filesystem: APFS
+  backgroundColor: "#111010"
+  window:
+    width: 540
+    height: 360
+  contents:
+    - x: 145
+      y: 175
+    - x: 395
+      y: 175
+      type: link
+      path: /Applications
 win:
   icon: resources/icon.ico
   artifactName: Orch-Windows-Setup.${ext}
@@ -35,7 +53,19 @@ win:
 nsis:
   oneClick: false
   perMachine: false
+  allowElevation: true
   allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Orch
+  runAfterFinish: true
+  installerIcon: resources/icon.ico
+  uninstallerIcon: resources/icon.ico
+  uninstallDisplayName: ${productName}
+  unicode: true
+  differentialPackage: store-asar
+  packElevateHelper: true
+  warningsAsErrors: true
 publish:
   provider: github
   owner: sameer786ss

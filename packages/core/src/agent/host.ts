@@ -8,8 +8,10 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { ImageContent, Model } from "@earendil-works/pi-ai";
 import {
+  CLOUD_SCRATCH_WORKSPACE,
   DEFAULT_MODEL_ID,
   DEFAULT_THINKING_LEVEL,
+  LOCAL_SCRATCH_WORKSPACE,
   LiveTurnMapper,
   MODEL_CATALOG,
   RASTER_EXTENSIONS,
@@ -651,6 +653,39 @@ export class OrchHost {
         const settingsManager = SettingsManager.inMemory();
         const agentDir =
           this.deps.agentDir ?? path.join(os.homedir(), ".orch", "pi-agent");
+        const isLocalWindows = !workspace.isRemote && process.platform === "win32";
+        const isScratch =
+          opts.workspaceUri === CLOUD_SCRATCH_WORKSPACE ||
+          opts.workspaceUri === LOCAL_SCRATCH_WORKSPACE ||
+          opts.workspaceUri === "scratch";
+        const systemPromptLines = [
+          "You are Orch, a senior software engineer.",
+          `Current working directory (workspace root): ${workspace.cwd}`,
+          ...(workspace.isRemote
+            ? [
+                `You are running in an isolated Linux cloud sandbox rooted at ${workspace.cwd}.`,
+                `All file tools (read, write, edit, ls, find, grep) are confined to ${workspace.cwd}. Always use relative paths (e.g. "app.py", "src/index.ts") or paths under ${workspace.cwd} when reading, creating, or editing files.`,
+                ...(isScratch
+                  ? [
+                      `This is a dedicated writable scratch workspace at ${workspace.cwd}. Create, edit, and run files directly here freely.`,
+                    ]
+                  : []),
+              ]
+            : isLocalWindows
+              ? [
+                  "You are running on Windows. Use the powershell tool for shell commands.",
+                  ...(isScratch
+                    ? [
+                        `This is a dedicated writable scratch workspace at ${workspace.cwd}.`,
+                      ]
+                    : []),
+                ]
+              : isScratch
+                ? [`This is a dedicated writable scratch workspace at ${workspace.cwd}.`]
+                : []),
+          "Make accurate, minimal edits using tools. Always verify changes.",
+        ];
+
         const resourceLoader = new DefaultResourceLoader({
           cwd: workspace.cwd,
           agentDir,
@@ -659,11 +694,7 @@ export class OrchHost {
           noThemes: true,
           noSkills: true,
           noPromptTemplates: true,
-          appendSystemPrompt: [
-            "You are Orch, a senior software engineer.",
-            `Workspace directory: ${workspace.cwd}`,
-            "Make accurate, minimal edits using tools. Always verify changes.",
-          ],
+          appendSystemPrompt: systemPromptLines,
         });
         await resourceLoader.reload();
 
@@ -676,6 +707,10 @@ export class OrchHost {
           ? [...(workspace.tools ?? []), ...appTools]
           : appTools;
 
+        const localTools = isLocalWindows
+          ? ["read", "powershell", "edit", "write", "grep", "find", "ls"]
+          : ["read", "bash", "edit", "write", "grep", "find", "ls"];
+
         const { session } = await createAgentSession({
           cwd: workspace.cwd,
           agentDir,
@@ -684,7 +719,7 @@ export class OrchHost {
           thinkingLevel: initialThinking,
           ...(workspace.isRemote
             ? { noTools: "builtin" as const }
-            : { tools: ["read", "bash", "edit", "write", "grep", "find", "ls"] }),
+            : { tools: localTools }),
           customTools: combinedCustomTools,
           resourceLoader,
           sessionManager,

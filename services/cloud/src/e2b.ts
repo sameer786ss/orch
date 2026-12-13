@@ -31,6 +31,7 @@ import {
 } from "@orch/protocol";
 import { Sandbox } from "e2b";
 import { randomUUID } from "node:crypto";
+import os from "node:os";
 import path from "node:path";
 import type { CloudConfig } from "./config.ts";
 
@@ -53,17 +54,97 @@ function shellQuote(arg: string): string {
   return `'${arg.replace(/'/g, `'\\''`)}'`;
 }
 
+const SANDBOX_HOME = "/home/user";
+const HOST_HOME = os.homedir().replace(/\\/g, "/").replace(/\/+$/, "");
+
 function confineRemotePath(relPath: string): string {
-  const cleaned = relPath.trim() || ".";
-  if (cleaned === "/" || cleaned === ".") return WORKSPACE_ROOT;
-  const stripped = cleaned.startsWith(WORKSPACE_ROOT)
-    ? cleaned.slice(WORKSPACE_ROOT.length).replace(/^\/+/, "") || "."
-    : cleaned.replace(/^\/+/, "");
-  const normalized = path.posix.normalize(stripped);
-  if (normalized === ".." || normalized.startsWith("../")) {
-    throw OrchError.badRequest(`Path escapes workspace: ${relPath}`);
+  const raw = relPath.trim().replace(/\\/g, "/");
+  if (!raw || raw === "." || raw === "/") return WORKSPACE_ROOT;
+
+  let candidate = raw;
+  if (candidate === "~") {
+    return WORKSPACE_ROOT;
   }
-  return normalized === "." ? WORKSPACE_ROOT : `${WORKSPACE_ROOT}/${normalized}`;
+  if (candidate.startsWith("~/")) {
+    candidate = candidate.slice(2);
+  } else if (
+    HOST_HOME &&
+    HOST_HOME !== SANDBOX_HOME &&
+    (candidate === HOST_HOME || candidate.startsWith(`${HOST_HOME}/`))
+  ) {
+    candidate = candidate.slice(HOST_HOME.length).replace(/^\/+/, "") || ".";
+  }
+
+  const isAbs = candidate.startsWith("/");
+  const resolved = isAbs
+    ? path.posix.normalize(candidate)
+    : path.posix.normalize(`${WORKSPACE_ROOT}/${candidate}`);
+
+  if (resolved === WORKSPACE_ROOT) return WORKSPACE_ROOT;
+  if (resolved.startsWith(`${WORKSPACE_ROOT}/`)) return resolved;
+
+  if (
+    isAbs &&
+    !resolved.startsWith("/home/") &&
+    !resolved.startsWith("/root") &&
+    !resolved.startsWith("/etc") &&
+    !resolved.startsWith("/proc") &&
+    !resolved.startsWith("/sys") &&
+    !resolved.startsWith("/var") &&
+    !resolved.startsWith("/usr") &&
+    !resolved.startsWith("/bin") &&
+    !resolved.startsWith("/sbin") &&
+    !resolved.startsWith("/dev")
+  ) {
+    const mapped = path.posix.normalize(`${WORKSPACE_ROOT}/${resolved.replace(/^\/+/, "")}`);
+    if (mapped === WORKSPACE_ROOT || mapped.startsWith(`${WORKSPACE_ROOT}/`)) {
+      return mapped;
+    }
+  }
+
+  throw OrchError.badRequest(
+    `Path "${relPath}" is outside workspace root (${WORKSPACE_ROOT}). Use a relative path or a path inside ${WORKSPACE_ROOT}.`,
+  );
+}
+
+function buildSandboxCommandEnv(
+  optsEnv: Record<string, string | undefined> | undefined,
+  cwd: string,
+): Record<string, string> {
+  const envs: Record<string, string> = {
+    HOME: SANDBOX_HOME,
+    PWD: cwd,
+    TERM: "xterm-256color",
+  };
+  if (optsEnv) {
+    for (const [key, value] of Object.entries(optsEnv)) {
+      if (
+        typeof value === "string" &&
+        key.startsWith("PI_") &&
+        key !== "PI_SESSION_FILE"
+      ) {
+        envs[key] = value;
+      }
+    }
+  }
+  return envs;
+}
+
+function extractCommandExitResult(
+  err: unknown,
+): { exitCode: number; stdout: string; stderr: string } | null {
+  if (!err || typeof err !== "object") return null;
+  const candidate = err as {
+    exitCode?: unknown;
+    stdout?: unknown;
+    stderr?: unknown;
+  };
+  if (typeof candidate.exitCode !== "number") return null;
+  return {
+    exitCode: candidate.exitCode,
+    stdout: typeof candidate.stdout === "string" ? candidate.stdout : "",
+    stderr: typeof candidate.stderr === "string" ? candidate.stderr : "",
+  };
 }
 
 function confineReadablePath(inputPath: string): string {
@@ -284,26 +365,43 @@ export class CloudE2bManager {
     repoUrl: string | null,
   ): Promise<void> {
     const hasGit = await sandbox.files.exists(`${WORKSPACE_ROOT}/.git`).catch(() => false);
-    if (hasGit) return;
+    if (hasGit) {
+      await sandbox.commands
+        .run(
+          `mkdir -p ${WORKSPACE_ROOT} && chmod u+rwx ${WORKSPACE_ROOT} && git config --global --add safe.directory ${WORKSPACE_ROOT}`,
+          { timeoutMs: 15_000 },
+        )
+        .catch(() => undefined);
+      return;
+    }
 
     if (repoUrl && repoUrl.trim()) {
       const script = [
         `if [ ! -d ${WORKSPACE_ROOT}/.git ]; then`,
         `  rm -rf ${WORKSPACE_ROOT} && mkdir -p ${WORKSPACE_ROOT}`,
         `  git clone --depth 1 ${shellQuote(repoUrl.trim())} ${WORKSPACE_ROOT}`,
+        `  git config --global --add safe.directory ${WORKSPACE_ROOT}`,
         `fi`,
       ].join("\n");
-      const res = await sandbox.commands.run(script, { timeoutMs: 120_000 });
-      if (res.exitCode !== 0) {
+      try {
+        const res = await sandbox.commands.run(script, { timeoutMs: 120_000 });
+        if (res.exitCode !== 0) {
+          throw OrchError.badRequest(
+            `Failed to clone repository: ${res.stderr || res.stdout || "git clone failed"}`,
+          );
+        }
+      } catch (err) {
+        if (err instanceof OrchError) throw err;
+        const exitErr = extractCommandExitResult(err);
         throw OrchError.badRequest(
-          `Failed to clone repository: ${res.stderr || res.stdout || "git clone failed"}`,
+          `Failed to clone repository: ${exitErr?.stderr || exitErr?.stdout || "git clone failed"}`,
         );
       }
       return;
     }
 
     await sandbox.commands.run(
-      `mkdir -p ${WORKSPACE_ROOT} && cd ${WORKSPACE_ROOT} && git init -q`,
+      `mkdir -p ${WORKSPACE_ROOT} && chmod u+rwx ${WORKSPACE_ROOT} && cd ${WORKSPACE_ROOT} && git init -q && git config --global --add safe.directory ${WORKSPACE_ROOT}`,
       { timeoutMs: 30_000 },
     );
   }
@@ -376,6 +474,7 @@ export class CloudE2bManager {
         },
         mkdir: async (dir) => {
           const target = confineRemotePath(dir);
+          if (target === WORKSPACE_ROOT) return;
           await sandbox.files.makeDir(target);
         },
       },
@@ -390,13 +489,7 @@ export class CloudE2bManager {
             background: true,
             cwd: safeCwd,
             timeoutMs: (opts.timeout ?? 120) * 1000,
-            envs: opts.env
-              ? Object.fromEntries(
-                  Object.entries(opts.env).filter(
-                    (entry): entry is [string, string] => typeof entry[1] === "string",
-                  ),
-                )
-              : undefined,
+            envs: buildSandboxCommandEnv(opts.env, safeCwd),
             onStdout: (chunk) => {
               this.touchSandbox(sandbox);
               opts.onData(Buffer.from(chunk));
@@ -419,6 +512,12 @@ export class CloudE2bManager {
           try {
             const res = await handle.wait();
             return { exitCode: res.exitCode ?? 0 };
+          } catch (err) {
+            const exitResult = extractCommandExitResult(err);
+            if (exitResult) {
+              return { exitCode: exitResult.exitCode };
+            }
+            throw err;
           } finally {
             opts.signal?.removeEventListener("abort", onAbort);
           }
@@ -434,8 +533,16 @@ export class CloudE2bManager {
           const safeCwd = confineRemotePath(cwd);
           const limit = Math.min(Math.max(opts.limit || 200, 1), 1000);
           const cmd = `cd ${shellQuote(safeCwd)} && find . -maxdepth 8 -name ${shellQuote(pattern)} -not -path '*/.git/*' -not -path '*/node_modules/*' | head -n ${limit}`;
-          const res = await sandbox.commands.run(cmd, { timeoutMs: 20_000 });
-          return res.stdout
+          let stdout = "";
+          try {
+            const res = await sandbox.commands.run(cmd, { timeoutMs: 20_000 });
+            stdout = res.stdout;
+          } catch (err) {
+            const exitResult = extractCommandExitResult(err);
+            if (!exitResult) throw err;
+            stdout = exitResult.stdout;
+          }
+          return stdout
             .split("\n")
             .map((l) => l.trim().replace(/^\.\//, ""))
             .filter(Boolean);
@@ -507,8 +614,16 @@ export class CloudE2bManager {
           signal?.addEventListener("abort", onAbort, { once: true });
         }
         try {
-          const res = await handle.wait();
-          const text = res.stdout.trim() || "No matches found.";
+          let stdout = "";
+          try {
+            const res = await handle.wait();
+            stdout = res.stdout;
+          } catch (err) {
+            const exitResult = extractCommandExitResult(err);
+            if (!exitResult) throw err;
+            stdout = exitResult.stdout;
+          }
+          const text = stdout.trim() || "No matches found.";
           return {
             content: [{ type: "text" as const, text }],
             details: undefined,
@@ -750,8 +865,16 @@ export class CloudE2bManager {
       .map((d) => `--glob ${shellQuote(`!${d}/**`)}`)
       .join(" ");
     const cmd = `cd ${shellQuote(WORKSPACE_ROOT)} && rg --line-number --no-heading --color never --ignore-case --fixed-strings --max-count 5 ${excludes} -- ${shellQuote(q)} . | head -n ${MAX_SEARCH_RESULTS + 1}`;
-    const res = await sandbox.commands.run(cmd, { timeoutMs: 25_000 });
-    return parseRipgrepLines(res.stdout, MAX_SEARCH_RESULTS);
+    let stdout = "";
+    try {
+      const res = await sandbox.commands.run(cmd, { timeoutMs: 25_000 });
+      stdout = res.stdout;
+    } catch (err) {
+      const exitResult = extractCommandExitResult(err);
+      if (!exitResult) throw err;
+      stdout = exitResult.stdout;
+    }
+    return parseRipgrepLines(stdout, MAX_SEARCH_RESULTS);
   }
 
   private async evictIfOverCapacity(userId: string): Promise<void> {

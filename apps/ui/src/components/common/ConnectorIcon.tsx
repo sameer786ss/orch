@@ -1,6 +1,5 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useConnectorsStore } from "../../lib/connectors";
-import { BrandConnectorLogo, hasOfficialBrandLogo } from "./BrandIcons";
 
 export function ConnectorIcon({
   id,
@@ -15,19 +14,23 @@ export function ConnectorIcon({
 }) {
   const storeLogo = useConnectorsStore((s) => s.connectors.find((c) => c.slug === id)?.logo);
   const src = logo ?? storeLogo ?? null;
+  const [failed, setFailed] = useState(false);
 
-  if (hasOfficialBrandLogo(id)) {
-    return <BrandConnectorLogo id={id} className={className} />;
-  }
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
 
-  if (!src) return <>{fallback}</>;
+  if (!src || failed) return <>{fallback}</>;
 
   return (
     <img
       src={src}
       alt=""
+      loading="lazy"
+      decoding="async"
       className={className ? `img-icon ${className}` : "img-icon"}
       referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
     />
   );
 }

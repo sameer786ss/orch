@@ -1,18 +1,20 @@
 import { useEffect, useRef } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
-import { WebglAddon } from "@xterm/addon-webgl";
 import "@xterm/xterm/css/xterm.css";
 import { native } from "../../lib/native";
 import { errorMessage, newId } from "../../lib/transport";
 import { useWorkspaceStore, workspaceMode } from "../../lib/workspaces";
 
+const TERMINAL_FONT_FAMILY =
+  'ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, "Cascadia Mono", Consolas, "Liberation Mono", monospace';
+
 const THEME = {
   background: "#0a0909",
   foreground: "#d6d3d1",
-  cursor: "#fd4518",
+  cursor: "#e7e5e4",
   cursorAccent: "#0a0909",
-  selectionBackground: "rgba(253, 69, 24, 0.28)",
+  selectionBackground: "rgba(255, 255, 255, 0.16)",
   black: "#171616",
   red: "#f87171",
   green: "#4ade80",
@@ -49,20 +51,18 @@ export function TerminalView({ id }: { id: string }) {
 
     const term = new Terminal({
       fontSize: 13,
-      fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--mono").trim(),
-      lineHeight: 1.38,
-      cursorBlink: false,
+      fontFamily: TERMINAL_FONT_FAMILY,
+      lineHeight: 1.2,
+      cursorStyle: "bar",
+      cursorWidth: 2,
+      cursorInactiveStyle: "outline",
+      cursorBlink: true,
       scrollback: 5000,
       theme: THEME,
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(container);
-    const webgl = new WebglAddon();
-    webgl.onContextLoss(() => {
-      webgl.dispose();
-    });
-    term.loadAddon(webgl);
 
     const safeFit = () => {
       if (container.clientWidth <= 0 || container.clientHeight <= 0) return false;
@@ -138,7 +138,6 @@ export function TerminalView({ id }: { id: string }) {
       window.clearTimeout(ptyResizeTimer);
       input.dispose();
       observer.disconnect();
-      webgl.dispose();
       if (opened) void native.terminalClose(sessionId).catch(() => undefined);
       term.dispose();
     };

@@ -724,6 +724,7 @@ export const ComposioToolkitSchema = z
     name: z.string(),
     description: z.string(),
     logo: z.string().nullable().optional(),
+    categories: z.array(z.string()).optional(),
     connected: z.boolean(),
     connectionId: z.string().nullable().optional(),
   })

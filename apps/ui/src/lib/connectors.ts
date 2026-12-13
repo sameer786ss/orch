@@ -22,11 +22,11 @@ interface ConnectorsActions {
   reset: () => void;
 }
 
-export function connectorCategory(slug: string): string {
-  const s = slug.toLowerCase();
-  if (s === "github" || s === "linear" || s === "jira") return "code";
-  if (s === "slack" || s === "gmail") return "communication";
-  return "productivity";
+export function connectorCategories(connector: ComposioToolkitDto): string[] {
+  const categories = (connector.categories ?? [])
+    .map((c) => c.trim())
+    .filter((c) => c.length > 0);
+  return categories.length > 0 ? categories : ["Other"];
 }
 
 export const useConnectorsStore = create<ConnectorsState & ConnectorsActions>()((set, get) => ({

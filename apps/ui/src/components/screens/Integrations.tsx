@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ComposioToolkitDto } from "@orch/api-client";
 import * as m from "motion/react-m";
 import { Tabs as TabsPrimitive } from "radix-ui";
-import { connectorCategory, useConnectorsStore } from "../../lib/connectors";
+import { connectorCategories, useConnectorsStore } from "../../lib/connectors";
 import { MOTION_FAST } from "../../lib/motion";
 import { errorMessage } from "../../lib/transport";
 import { ConnectorIcon } from "../common/ConnectorIcon";
@@ -13,18 +13,13 @@ import { Codicon } from "../ui/Codicon";
 type Pending = { slug: string; kind: "connect" | "disconnect" };
 
 const CONNECT_WAIT_MS = 120_000;
+const CATALOG_PAGE_SIZE = 60;
 
-const CATEGORY_LABELS: Record<string, string> = {
-  code: "Engineering",
-  web: "Web & Browser",
-  design: "Design",
-  productivity: "Workspace",
-  communication: "Communication",
-  cloud: "Cloud & Ops",
-};
-
-const formatCategory = (s: string) =>
-  CATEGORY_LABELS[s.toLowerCase()] ?? (s.charAt(0).toUpperCase() + s.slice(1));
+function formatCategoryLabel(raw: string): string {
+  return raw
+    .replace(/[-_]+/g, " ")
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
 
 function ConnectorCard({
   connector,
@@ -39,8 +34,8 @@ function ConnectorCard({
 }) {
   const own = pending?.slug === connector.slug ? pending.kind : null;
   const busy = pending !== null && (pending.slug === connector.slug || pending.kind === "disconnect");
-  const category = connectorCategory(connector.slug);
-  const meta = formatCategory(category);
+  const categories = connectorCategories(connector);
+  const meta = formatCategoryLabel(categories[0] ?? "Other");
 
   return (
     <article className="int-card" data-connected={connector.connected || undefined}>
@@ -104,6 +99,7 @@ export function Integrations() {
   const [pending, setPending] = useState<Pending | null>(null);
   const [filter, setFilter] = useState("all");
   const [query, setQuery] = useState("");
+  const [visibleLimit, setVisibleLimit] = useState(CATALOG_PAGE_SIZE);
   const tabsRef = useRef<HTMLDivElement>(null);
   const [scrollEdges, setScrollEdges] = useState({ left: false, right: false });
 
@@ -115,6 +111,10 @@ export function Integrations() {
       void refresh();
     }
   }, [handleOAuthCallback, refresh]);
+
+  useEffect(() => {
+    setVisibleLimit(CATALOG_PAGE_SIZE);
+  }, [filter, query]);
 
   useEffect(() => {
     if (pending?.kind !== "connect") return;
@@ -174,17 +174,41 @@ export function Integrations() {
   const connectedCount = useMemo(() => connectors.filter((c) => c.connected).length, [connectors]);
 
   const filters = useMemo(() => {
-    const categories = Array.from(new Set(connectors.map((c) => connectorCategory(c.slug)))).sort();
+    const counts = new Map<string, { label: string; count: number }>();
+    for (const c of connectors) {
+      const seenForItem = new Set<string>();
+      for (const raw of connectorCategories(c)) {
+        const key = raw.toLowerCase();
+        if (seenForItem.has(key)) continue;
+        seenForItem.add(key);
+        const existing = counts.get(key);
+        if (existing) {
+          existing.count += 1;
+        } else {
+          counts.set(key, { label: formatCategoryLabel(raw), count: 1 });
+        }
+      }
+    }
+    const sorted = Array.from(counts.entries()).sort((a, b) => {
+      if (b[1].count !== a[1].count) return b[1].count - a[1].count;
+      return a[1].label.localeCompare(b[1].label);
+    });
     return [
       { id: "all", label: "All", count: connectors.length },
       { id: "connected", label: "Connected", count: connectedCount },
-      ...categories.map((id) => ({
+      ...sorted.map(([id, info]) => ({
         id,
-        label: formatCategory(id),
-        count: connectors.filter((c) => connectorCategory(c.slug) === id).length,
+        label: info.label,
+        count: info.count,
       })),
     ];
   }, [connectors, connectedCount]);
+
+  useEffect(() => {
+    if (filter !== "all" && filter !== "connected" && !filters.some((f) => f.id === filter)) {
+      setFilter("all");
+    }
+  }, [filter, filters]);
 
   const updateScrollEdges = useCallback(() => {
     const el = tabsRef.current;
@@ -235,15 +259,17 @@ export function Integrations() {
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
     return connectors.filter((c) => {
-      const cat = connectorCategory(c.slug);
+      const cats = connectorCategories(c);
       if (filter === "connected" && !c.connected) return false;
-      if (filter !== "all" && filter !== "connected" && cat !== filter) return false;
+      if (filter !== "all" && filter !== "connected" && !cats.some((cat) => cat.toLowerCase() === filter)) {
+        return false;
+      }
       if (!q) return true;
       return (
         c.name.toLowerCase().includes(q) ||
+        c.slug.toLowerCase().includes(q) ||
         c.description.toLowerCase().includes(q) ||
-        cat.toLowerCase().includes(q) ||
-        formatCategory(cat).toLowerCase().includes(q)
+        cats.some((cat) => cat.toLowerCase().includes(q) || formatCategoryLabel(cat).toLowerCase().includes(q))
       );
     });
   }, [connectors, filter, query]);
@@ -251,6 +277,8 @@ export function Integrations() {
   const splitView = filter === "all" && !query.trim() && connectedCount > 0;
   const connectedList = useMemo(() => (splitView ? visible.filter((c) => c.connected) : []), [splitView, visible]);
   const availableList = useMemo(() => (splitView ? visible.filter((c) => !c.connected) : visible), [splitView, visible]);
+  const pagedAvailable = useMemo(() => availableList.slice(0, visibleLimit), [availableList, visibleLimit]);
+  const remainingCount = availableList.length - pagedAvailable.length;
 
   if (!loaded) {
     return (
@@ -373,7 +401,7 @@ export function Integrations() {
                   </div>
                 )}
                 <div className="int-grid">
-                  {availableList.map((c) => (
+                  {pagedAvailable.map((c) => (
                     <ConnectorCard
                       key={c.slug}
                       connector={c}
@@ -383,6 +411,17 @@ export function Integrations() {
                     />
                   ))}
                 </div>
+                {remainingCount > 0 && (
+                  <div className="int-more">
+                    <Button
+                      size="sm"
+                      variant="subtle"
+                      onClick={() => setVisibleLimit((n) => n + CATALOG_PAGE_SIZE)}
+                    >
+                      Show more ({remainingCount} remaining)
+                    </Button>
+                  </div>
+                )}
               </section>
             )}
 

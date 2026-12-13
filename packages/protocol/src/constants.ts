@@ -88,17 +88,6 @@ export const SKIP_DIRS = new Set<string>([
   ".gradle",
 ]);
 
-export const COMPOSIO_FEATURED_TOOLKITS = [
-  "github",
-  "slack",
-  "gmail",
-  "googledrive",
-  "googlecalendar",
-  "notion",
-  "linear",
-  "jira",
-] as const;
-
 export interface StaticModelDefinition {
   id: string;
   provider: string;

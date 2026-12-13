@@ -355,6 +355,7 @@ export function inferToolDisplay(
         opensArtifact: Boolean(relPath),
       };
     case "bash":
+    case "powershell":
       return {
         label: "Ran command",
         activeLabel: "Running",

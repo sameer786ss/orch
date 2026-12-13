@@ -4,7 +4,6 @@ import { googleProvider } from "@earendil-works/pi-ai/providers/google";
 import { OrchError, type UserEventHub } from "@orch/core";
 import {
   CLOUD_SCRATCH_WORKSPACE,
-  COMPOSIO_FEATURED_TOOLKITS,
   DictationClientFrameSchema,
   NVIDIA_BASE_URL,
   UTILITY_MODEL_ID,
@@ -27,12 +26,23 @@ const WS_TICKET_TTL_MS = 60_000;
 const MAX_ACTIVE_TICKETS = 4096;
 const MAX_PENDING_AUDIO_CHUNKS = 64;
 const WS_HEARTBEAT_MS = 25_000;
+const TOOLKIT_CATALOG_TTL_MS = 15 * 60_000;
+const TOOLKIT_PAGE_LIMIT = 1000;
+const MAX_CATALOG_PAGES = 20;
 
 interface IssuedWsTicket {
   userId: string;
   purpose: WsTicketPurpose;
   workspaceUri?: string;
   exp: number;
+}
+
+interface CatalogToolkitEntry {
+  slug: string;
+  name: string;
+  description: string;
+  logo: string | null;
+  categories: string[];
 }
 
 export class CloudGateways {
@@ -43,6 +53,8 @@ export class CloudGateways {
   private readonly ticketSecret: Buffer;
   private readonly issuedTickets = new Map<string, IssuedWsTicket>();
   private geminiCursor = 0;
+  private toolkitCatalogCache: { expiresAt: number; items: CatalogToolkitEntry[] } | null = null;
+  private toolkitCatalogInflight: Promise<CatalogToolkitEntry[]> | null = null;
 
   constructor(
     private readonly config: CloudConfig,
@@ -98,22 +110,140 @@ export class CloudGateways {
 
   // ---- Composio SaaS Connectors ----
 
+  private async loadToolkitCatalog(): Promise<CatalogToolkitEntry[]> {
+    const now = Date.now();
+    if (this.toolkitCatalogCache && this.toolkitCatalogCache.expiresAt > now) {
+      return this.toolkitCatalogCache.items;
+    }
+    if (this.toolkitCatalogInflight) {
+      return this.toolkitCatalogInflight;
+    }
+
+    this.toolkitCatalogInflight = (async () => {
+      const client = this.composioClient.getClient();
+      const seen = new Set<string>();
+      const entries: CatalogToolkitEntry[] = [];
+      let cursor: string | undefined;
+
+      for (let page = 0; page < MAX_CATALOG_PAGES; page++) {
+        const response = await client.toolkits.list({
+          sort_by: "usage",
+          limit: TOOLKIT_PAGE_LIMIT,
+          ...(cursor ? { cursor } : {}),
+        });
+        for (const item of response.items ?? []) {
+          const slug = item.slug?.trim();
+          if (!slug) continue;
+          const key = slug.toLowerCase();
+          if (seen.has(key)) continue;
+          seen.add(key);
+
+          const rawCategories = item.meta?.categories ?? [];
+          const categories = rawCategories
+            .map((cat) => (typeof cat === "string" ? cat : cat?.name ?? cat?.id ?? "").trim())
+            .filter((name, idx, arr) => name.length > 0 && arr.indexOf(name) === idx);
+
+          const name = item.name?.trim() || slug;
+          const description = item.meta?.description?.trim() || `${name} integration`;
+          const logo = item.meta?.logo?.trim() || null;
+
+          entries.push({
+            slug,
+            name,
+            description,
+            logo,
+            categories,
+          });
+        }
+
+        const nextCursor = response.next_cursor ?? undefined;
+        if (!nextCursor || nextCursor === cursor) break;
+        cursor = nextCursor;
+      }
+
+      this.toolkitCatalogCache = {
+        expiresAt: Date.now() + TOOLKIT_CATALOG_TTL_MS,
+        items: entries,
+      };
+      return entries;
+    })();
+
+    try {
+      return await this.toolkitCatalogInflight;
+    } finally {
+      this.toolkitCatalogInflight = null;
+    }
+  }
+
+  private async loadActiveConnections(userId: string): Promise<Map<string, string>> {
+    const bySlug = new Map<string, string>();
+    let cursor: string | undefined;
+
+    for (let page = 0; page < MAX_CATALOG_PAGES; page++) {
+      const accounts = await this.composioClient.connectedAccounts.list({
+        userIds: [userId],
+        statuses: ["ACTIVE"],
+        limit: 200,
+        ...(cursor ? { cursor } : {}),
+      });
+      for (const account of accounts.items ?? []) {
+        const slug = account.toolkit?.slug?.trim().toLowerCase();
+        if (slug && !bySlug.has(slug)) {
+          bySlug.set(slug, account.id);
+        }
+      }
+      const nextCursor = accounts.nextCursor ?? undefined;
+      if (!nextCursor || nextCursor === cursor) break;
+      cursor = nextCursor;
+    }
+
+    return bySlug;
+  }
+
   async listToolkits(userId: string): Promise<ComposioToolkitDto[]> {
-    const session = await this.composioClient.sessions.create(userId, {
-      manageConnections: false,
-    });
-    const result = await session.toolkits({
-      toolkits: [...COMPOSIO_FEATURED_TOOLKITS],
-      limit: 50,
-    });
-    return result.items.map((item) => ({
-      slug: item.slug,
-      name: item.name,
-      description: `${item.name} integration via Composio`,
-      logo: item.logo ?? null,
-      connected: Boolean(item.connection?.isActive),
-      connectionId: item.connection?.connectedAccount?.id ?? null,
-    }));
+    const [catalog, activeBySlug] = await Promise.all([
+      this.loadToolkitCatalog(),
+      this.loadActiveConnections(userId),
+    ]);
+
+    const connected: ComposioToolkitDto[] = [];
+    const available: ComposioToolkitDto[] = [];
+    const matchedSlugs = new Set<string>();
+
+    for (const item of catalog) {
+      const key = item.slug.toLowerCase();
+      const connectionId = activeBySlug.get(key) ?? null;
+      const dto: ComposioToolkitDto = {
+        slug: item.slug,
+        name: item.name,
+        description: item.description,
+        logo: item.logo,
+        categories: item.categories.length > 0 ? item.categories : undefined,
+        connected: connectionId !== null,
+        connectionId,
+      };
+      if (connectionId !== null) {
+        matchedSlugs.add(key);
+        connected.push(dto);
+      } else {
+        available.push(dto);
+      }
+    }
+
+    // Preserve any active user connection whose toolkit is not in the public catalog listing.
+    for (const [slug, connectionId] of activeBySlug) {
+      if (matchedSlugs.has(slug)) continue;
+      connected.push({
+        slug,
+        name: slug.charAt(0).toUpperCase() + slug.slice(1),
+        description: `${slug} integration`,
+        logo: null,
+        connected: true,
+        connectionId,
+      });
+    }
+
+    return [...connected, ...available];
   }
 
   async searchTools(
@@ -127,9 +257,7 @@ export class CloudGateways {
       throw OrchError.badRequest("Tool search aborted");
     }
     const rawList = await this.composioClient.tools.getRawComposioTools(
-      toolkit
-        ? { search: query, toolkits: [toolkit], limit }
-        : { search: query, toolkits: [...COMPOSIO_FEATURED_TOOLKITS], limit },
+      toolkit ? { search: query, toolkits: [toolkit], limit } : { search: query, limit },
     );
     return rawList.map((tool) => ({
       slug: tool.slug,
@@ -179,10 +307,22 @@ export class CloudGateways {
   }
 
   async disconnectConnection(userId: string, connectionId: string): Promise<void> {
-    const accounts = await this.composioClient.connectedAccounts.list({
-      userIds: [userId],
-    });
-    const owned = accounts.items.some((a) => a.id === connectionId);
+    let cursor: string | undefined;
+    let owned = false;
+    for (let page = 0; page < MAX_CATALOG_PAGES; page++) {
+      const accounts = await this.composioClient.connectedAccounts.list({
+        userIds: [userId],
+        limit: 200,
+        ...(cursor ? { cursor } : {}),
+      });
+      if ((accounts.items ?? []).some((a) => a.id === connectionId)) {
+        owned = true;
+        break;
+      }
+      const nextCursor = accounts.nextCursor ?? undefined;
+      if (!nextCursor || nextCursor === cursor) break;
+      cursor = nextCursor;
+    }
     if (!owned) {
       throw OrchError.notFound("Connected account not found");
     }

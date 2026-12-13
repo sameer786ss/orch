@@ -42,6 +42,7 @@ if (process.platform === "darwin") {
   app.commandLine.appendSwitch("enable-zero-copy");
   app.commandLine.appendSwitch("enable-native-gpu-memory-buffers");
 } else if (process.platform === "win32") {
+  app.setAppUserModelId("dev.orch.desktop");
   app.commandLine.appendSwitch("use-angle", "d3d11");
 }
 

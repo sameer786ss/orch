@@ -1,5 +1,8 @@
 {
   "name": "orch-desktop",
+  "description": "Orch AI engineering workspace",
+  "author": "Orch",
+  "homepage": "https://orch.live",
   "private": true,
   "version": "1.1.0",
   "type": "module",

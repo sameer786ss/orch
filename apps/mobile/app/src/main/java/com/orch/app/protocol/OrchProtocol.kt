@@ -796,6 +796,7 @@ data class ComposioToolkitDto(
     val name: String,
     val description: String,
     val logo: String? = null,
+    val categories: List<String> = emptyList(),
     val connected: Boolean,
     val connectionId: String? = null,
 )

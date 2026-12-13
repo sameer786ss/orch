@@ -1052,6 +1052,7 @@ export interface components {
             name: string;
             description: string;
             logo?: string | null;
+            categories?: string[];
             connected: boolean;
             connectionId?: string | null;
         };
