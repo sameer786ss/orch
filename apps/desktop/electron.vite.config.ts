@@ -29,7 +29,7 @@ export default defineConfig(({ mode }) => {
     build: {
       sourcemap: "hidden",
       externalizeDeps: {
-        exclude: ["@orch/api-client", "@orch/core", "@orch/protocol"],
+        exclude: ["@orch/api-client", "@orch/core", "@orch/protocol", "drizzle-orm"],
       },
       rollupOptions: {
         input: {

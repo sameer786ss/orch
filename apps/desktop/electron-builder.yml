@@ -5,6 +5,7 @@ directories:
   output: dist-release
 files:
   - out/**/*
+  - "!out/**/*.map"
   - package.json
 extraResources:
   - from: ../../packages/core/drizzle/sqlite
@@ -59,7 +60,6 @@ nsis:
   uninstallerIcon: resources/icon.ico
   uninstallDisplayName: ${productName}
   unicode: true
-  differentialPackage: store-asar
   packElevateHelper: true
   warningsAsErrors: true
 publish:

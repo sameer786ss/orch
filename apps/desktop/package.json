@@ -17,20 +17,20 @@
     "package:win": "electron-vite build && electron-builder --win nsis --x64 --publish never"
   },
   "dependencies": {
-    "@orch/api-client": "workspace:*",
-    "@orch/core": "workspace:*",
-    "@orch/protocol": "workspace:*",
     "@sentry/electron": "^8.5.0",
     "chokidar": "^6.0.1",
-    "drizzle-orm": "^0.45.4",
     "electron-updater": "^6.8.3",
     "fix-path": "^5.0.0",
     "node-pty": "^1.1.0"
   },
   "devDependencies": {
+    "@orch/api-client": "workspace:*",
+    "@orch/core": "workspace:*",
+    "@orch/protocol": "workspace:*",
     "@types/node": "^24.0.0",
     "@vitejs/plugin-react": "^4.6.0",
     "babel-plugin-react-compiler": "^1.0.0",
+    "drizzle-orm": "^0.45.4",
     "electron": "^45.7.0",
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
