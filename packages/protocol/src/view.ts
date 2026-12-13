@@ -526,6 +526,22 @@ export function reduceSessionEntriesToView(
     reasoningTokens: 0,
   };
 
+  const workState: {
+    item: Extract<MessageItemViewDto, { type: "work" }> | null;
+    startTs: number | null;
+    endTs: number | null;
+  } = {
+    item: null,
+    startTs: null,
+    endTs: null,
+  };
+
+  const closeOpenWork = () => {
+    workState.item = null;
+    workState.startTs = null;
+    workState.endTs = null;
+  };
+
   const flushBot = () => {
     if (!currentBot) return;
     for (const item of currentBot.items) {
@@ -534,32 +550,38 @@ export function reduceSessionEntriesToView(
     }
     messages.push(currentBot);
     currentBot = null;
-    openWork = null;
-    openWorkStartTs = null;
-    openWorkEndTs = null;
-  };
-
-  let openWork: Extract<MessageItemViewDto, { type: "work" }> | null = null;
-  let openWorkStartTs: number | null = null;
-  let openWorkEndTs: number | null = null;
-
-  const closeOpenWork = () => {
-    openWork = null;
-    openWorkStartTs = null;
-    openWorkEndTs = null;
+    closeOpenWork();
   };
 
   const syncOpenWorkDuration = (fallbackDurationMs: number | null) => {
-    if (!openWork) return;
+    const item = workState.item;
+    if (!item) return;
     if (
-      openWorkStartTs != null &&
-      openWorkEndTs != null &&
-      openWorkEndTs >= openWorkStartTs
+      workState.startTs != null &&
+      workState.endTs != null &&
+      workState.endTs >= workState.startTs
     ) {
-      openWork.durationMs = Math.round(openWorkEndTs - openWorkStartTs);
-    } else if (openWork.durationMs == null && fallbackDurationMs != null) {
-      openWork.durationMs = Math.max(0, Math.round(fallbackDurationMs));
+      item.durationMs = Math.round(workState.endTs - workState.startTs);
+    } else if (item.durationMs == null && fallbackDurationMs != null) {
+      item.durationMs = Math.max(0, Math.round(fallbackDurationMs));
     }
+  };
+
+  const extendOpenWorkSpan = (
+    startTs: number | null,
+    endTs: number | null,
+    fallbackDurationMs: number | null,
+  ) => {
+    if (!workState.item) return;
+    if (startTs != null) {
+      workState.startTs =
+        workState.startTs == null ? startTs : Math.min(workState.startTs, startTs);
+    }
+    if (endTs != null) {
+      workState.endTs =
+        workState.endTs == null ? endTs : Math.max(workState.endTs, endTs);
+    }
+    syncOpenWorkDuration(fallbackDurationMs);
   };
 
   const ensureOpenWork = (
@@ -569,30 +591,23 @@ export function reduceSessionEntriesToView(
     endTs: number | null,
     fallbackDurationMs: number | null,
   ) => {
-    if (!openWork) {
-      openWork = {
+    if (!workState.item) {
+      const created: Extract<MessageItemViewDto, { type: "work" }> = {
         type: "work",
         id,
         active: false,
         stopped,
         durationMs: null,
       };
-      openWorkStartTs = startTs;
-      openWorkEndTs = endTs;
+      workState.item = created;
+      workState.startTs = startTs;
+      workState.endTs = endTs;
       syncOpenWorkDuration(fallbackDurationMs);
-      currentBot!.items.push(openWork);
+      currentBot!.items.push(created);
       return;
     }
-    if (stopped) openWork.stopped = true;
-    if (startTs != null) {
-      openWorkStartTs =
-        openWorkStartTs == null ? startTs : Math.min(openWorkStartTs, startTs);
-    }
-    if (endTs != null) {
-      openWorkEndTs =
-        openWorkEndTs == null ? endTs : Math.max(openWorkEndTs, endTs);
-    }
-    syncOpenWorkDuration(fallbackDurationMs);
+    if (stopped) workState.item.stopped = true;
+    extendOpenWorkSpan(startTs, endTs, fallbackDurationMs);
   };
 
   for (const entry of entries) {
@@ -719,20 +734,8 @@ export function reduceSessionEntriesToView(
           toolCallsById.set(block.id, item);
           currentBot!.items.push(item);
         } else if (block.type === "text" && block.text.trim()) {
-          if (!sawTextInMessage && openWork) {
-            if (amWorkStart != null) {
-              openWorkStartTs =
-                openWorkStartTs == null
-                  ? amWorkStart
-                  : Math.min(openWorkStartTs, amWorkStart);
-            }
-            if (amWorkEnd != null) {
-              openWorkEndTs =
-                openWorkEndTs == null
-                  ? amWorkEnd
-                  : Math.max(openWorkEndTs, amWorkEnd);
-            }
-            syncOpenWorkDuration(amDuration);
+          if (!sawTextInMessage && workState.item) {
+            extendOpenWorkSpan(amWorkStart, amWorkEnd, amDuration);
           }
           closeOpenWork();
           sawTextInMessage = true;
@@ -746,13 +749,12 @@ export function reduceSessionEntriesToView(
 
       if (
         isStopped &&
-        openWork &&
+        workState.item &&
         amWorkEnd != null &&
-        (openWorkEndTs == null || amWorkEnd > openWorkEndTs)
+        (workState.endTs == null || amWorkEnd > workState.endTs)
       ) {
-        openWork.stopped = true;
-        openWorkEndTs = amWorkEnd;
-        syncOpenWorkDuration(amDuration);
+        workState.item.stopped = true;
+        extendOpenWorkSpan(amWorkStart, amWorkEnd, amDuration);
       }
     } else if (role === "toolResult") {
       const tr = msg as ToolResultMessage & { durationMs?: number };
@@ -781,24 +783,14 @@ export function reduceSessionEntriesToView(
           }
         }
       }
-      if (openWork) {
+      if (workState.item) {
         const trEnd =
           typeof tr.timestamp === "number" && tr.timestamp > 0
             ? tr.timestamp
             : null;
         const trStart =
           trEnd != null && trDuration != null ? trEnd - trDuration : null;
-        if (trStart != null) {
-          openWorkStartTs =
-            openWorkStartTs == null
-              ? trStart
-              : Math.min(openWorkStartTs, trStart);
-        }
-        if (trEnd != null) {
-          openWorkEndTs =
-            openWorkEndTs == null ? trEnd : Math.max(openWorkEndTs, trEnd);
-        }
-        syncOpenWorkDuration(trDuration);
+        extendOpenWorkSpan(trStart, trEnd, trDuration);
       }
     }
   }
