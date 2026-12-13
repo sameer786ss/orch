@@ -366,14 +366,6 @@ export function inferToolDisplay(
             : null,
         opensArtifact: false,
       };
-    case "grep":
-      return {
-        label: "Searched code",
-        activeLabel: "Searching",
-        icon: "search",
-        targetText: typeof args?.pattern === "string" ? args.pattern : null,
-        opensArtifact: false,
-      };
     case "find":
     case "ls":
       return {

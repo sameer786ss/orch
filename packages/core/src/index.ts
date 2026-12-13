@@ -1,3 +1,4 @@
+export { getPowerShellConfig } from "@earendil-works/pi-coding-agent";
 export * from "./agent/events.ts";
 export * from "./agent/host.ts";
 export * from "./agent/models.ts";

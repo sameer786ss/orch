@@ -6,7 +6,7 @@ import {
   SettingsManager,
   createAgentSession,
 } from "@earendil-works/pi-coding-agent";
-import type { ImageContent, Model } from "@earendil-works/pi-ai";
+import { contentText, type ImageContent, type Model } from "@earendil-works/pi-ai";
 import {
   CLOUD_SCRATCH_WORKSPACE,
   DEFAULT_MODEL_ID,
@@ -78,8 +78,8 @@ export interface OrchHostDeps {
 }
 
 interface PendingPromptMeta {
+  displayText?: string;
   attachments: AttachmentViewDto[];
-  notes: string[];
   imageMeta: Array<{ uploadKey: string; name: string; mime: string }>;
   attachedToLiveMessage: boolean;
 }
@@ -105,20 +105,8 @@ interface ActiveSessionEntry {
   titlePromise?: Promise<void>;
 }
 
-function isRasterAttachment(att: AttachmentRefDto, actualMime: string): boolean {
-  if (actualMime.toLowerCase().startsWith("image/")) return true;
-  const ext = path.extname(att.name).replace(/^\./, "").toLowerCase();
-  return (RASTER_EXTENSIONS as readonly string[]).includes(ext);
-}
-
 function extractAssistantTextPreview(msg: AssistantMessage): string | null {
-  const parts: string[] = [];
-  for (const block of msg.content) {
-    if (block.type === "text" && block.text) {
-      parts.push(block.text);
-    }
-  }
-  const combined = parts.join(" ").replace(/\s+/g, " ").trim();
+  const combined = contentText(msg.content, " ").replace(/\s+/g, " ").trim();
   if (!combined) return null;
   return combined.length > 160 ? `${combined.slice(0, 157)}...` : combined;
 }
@@ -385,13 +373,18 @@ export class OrchHost {
       req.attachments ?? [],
     );
 
-    // Trigger title generation if this is a brand new session
     void this.maybeGenerateTitle(userId, entry, req.text);
 
-    // Strictly enqueue FIFO metadata for every prompt so identical prompt text never mis-correlates
+    const promptText =
+      prepared.notes.length > 0
+        ? req.text.trim()
+          ? `${req.text}\n\n${prepared.notes.join("\n")}`
+          : prepared.notes.join("\n")
+        : req.text;
+
     entry.pendingPromptMeta.push({
+      ...(prepared.notes.length > 0 ? { displayText: req.text } : {}),
       attachments: prepared.attachments,
-      notes: prepared.notes,
       imageMeta: prepared.imageMeta,
       attachedToLiveMessage: false,
     });
@@ -407,7 +400,7 @@ export class OrchHost {
     let preflightSettled = false;
 
     void entry.agentSession
-      .prompt(req.text, {
+      .prompt(promptText, {
         images: prepared.images.length > 0 ? prepared.images : undefined,
         streamingBehavior: "steer",
         expandPromptTemplates: false,
@@ -669,8 +662,7 @@ export class OrchHost {
           `Current working directory (workspace root): ${workspace.cwd}`,
           ...(workspace.isRemote
             ? [
-                `You are running in an isolated Linux cloud sandbox rooted at ${workspace.cwd}.`,
-                `All file tools (read, write, edit, ls, find, grep) are confined to ${workspace.cwd}. Always use relative paths (e.g. "app.py", "src/index.ts") or paths under ${workspace.cwd} when reading, creating, or editing files.`,
+                `You are running in an isolated Linux cloud sandbox with working directory ${workspace.cwd}.`,
                 ...(isScratch
                   ? [
                       `This is a dedicated writable scratch workspace at ${workspace.cwd}. Create, edit, and run files directly here freely.`,
@@ -714,8 +706,8 @@ export class OrchHost {
           : appTools;
 
         const localTools = isLocalWindows
-          ? ["read", "powershell", "edit", "write", "grep", "find", "ls"]
-          : ["read", "bash", "edit", "write", "grep", "find", "ls"];
+          ? ["read", "powershell", "edit", "write", "find", "ls"]
+          : ["read", "bash", "edit", "write", "find", "ls"];
 
         const { session } = await createAgentSession({
           cwd: workspace.cwd,
@@ -731,35 +723,6 @@ export class OrchHost {
           sessionManager,
           settingsManager,
         });
-
-        const prevTransformContext = session.agent.transformContext;
-        session.agent.transformContext = async (messages, signal) => {
-          const base = prevTransformContext
-            ? await prevTransformContext(messages, signal)
-            : messages;
-          return base.map((msg) => {
-            const um = msg as {
-              role?: string;
-              content?: unknown;
-              orchAttachmentNotes?: string[];
-            };
-            if (
-              um.role !== "user" ||
-              !Array.isArray(um.orchAttachmentNotes) ||
-              um.orchAttachmentNotes.length === 0
-            ) {
-              return msg;
-            }
-            const noteBlock = { type: "text" as const, text: um.orchAttachmentNotes.join("\n") };
-            const nextContent =
-              typeof um.content === "string"
-                ? [{ type: "text" as const, text: um.content }, noteBlock]
-                : Array.isArray(um.content)
-                  ? [...um.content, noteBlock]
-                  : [noteBlock];
-            return { ...um, content: nextContent } as typeof msg;
-          });
-        };
 
         const normalizePath = createWorkspacePathNormalizer(workspace.cwd);
 
@@ -799,11 +762,11 @@ export class OrchHost {
             if (meta) {
               meta.attachedToLiveMessage = true;
               const target = ev.message as unknown as {
+                orchText?: string;
                 orchAttachments?: AttachmentViewDto[];
-                orchAttachmentNotes?: string[];
               };
+              if (meta.displayText !== undefined) target.orchText = meta.displayText;
               if (meta.attachments.length > 0) target.orchAttachments = meta.attachments;
-              if (meta.notes.length > 0) target.orchAttachmentNotes = meta.notes;
             }
           }
           this.publishMappedEvents(entry, ev);
@@ -899,8 +862,8 @@ export class OrchHost {
       role: "user";
       content: string | Array<{ type?: string; text?: string; mimeType?: string; data?: string }>;
       timestamp?: number;
+      orchText?: string;
       orchAttachments?: AttachmentViewDto[];
-      orchAttachmentNotes?: string[];
     };
     const pending = entry.pendingPromptMeta.shift();
     let imgIdx = 0;
@@ -923,11 +886,9 @@ export class OrchHost {
       message: {
         ...msg,
         content: nextContent,
+        ...(pending?.displayText !== undefined ? { orchText: pending.displayText } : {}),
         ...(pending?.attachments.length
           ? { orchAttachments: pending.attachments }
-          : {}),
-        ...(pending?.notes.length
-          ? { orchAttachmentNotes: pending.notes }
           : {}),
       },
     } as SessionEntry;
@@ -1020,21 +981,6 @@ export class OrchHost {
             session: toSessionSummary(current, true),
           });
         }
-      } else if (ev.type === "session_info_changed" && ev.name) {
-        const updated = await this.deps.repo.updateSessionMeta(
-          entry.userId,
-          entry.sessionId,
-          {
-            title: ev.name,
-            updatedAt: new Date().toISOString(),
-          },
-        );
-        if (updated) {
-          this.deps.events.publishUser(entry.userId, {
-            type: "session_updated",
-            session: toSessionSummary(updated, this.isRunning(entry.sessionId)),
-          });
-        }
       }
     } catch (err) {
       this.deps.onError?.(err, `sideEffects(${entry.sessionId}, ${ev.type})`);
@@ -1054,19 +1000,7 @@ export class OrchHost {
       try {
         const title = await this.deps.generateSessionTitle(userId, promptText);
         if (title.trim()) {
-          const cleanTitle = title.trim().slice(0, 80);
-          entry.agentSession.setSessionName(cleanTitle);
-          const updated = await this.deps.repo.updateSessionMeta(
-            userId,
-            entry.sessionId,
-            { title: cleanTitle, updatedAt: new Date().toISOString() },
-          );
-          if (updated) {
-            this.deps.events.publishUser(userId, {
-              type: "session_updated",
-              session: toSessionSummary(updated, this.isRunning(entry.sessionId)),
-            });
-          }
+          entry.agentSession.setSessionName(title.trim().slice(0, 80));
         }
       } catch (err) {
         this.deps.onError?.(err, `generateSessionTitle(${entry.sessionId})`);
@@ -1151,7 +1085,10 @@ export class OrchHost {
 
     for (const att of attachments) {
       const mime = att.mime || "application/octet-stream";
-      const raster = isRasterAttachment(att, mime);
+      const ext = path.extname(att.name).replace(/^\./, "").toLowerCase();
+      const raster =
+        mime.toLowerCase().startsWith("image/") ||
+        (RASTER_EXTENSIONS as readonly string[]).includes(ext);
       viewAttachments.push({
         name: att.name,
         uploadKey: att.uploadKey,

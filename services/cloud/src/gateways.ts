@@ -261,12 +261,17 @@ export class CloudGateways {
     if (signal?.aborted) {
       throw OrchError.badRequest("Tool execution aborted");
     }
-    const res = await this.composioClient.tools.execute(slug, {
-      userId,
-      arguments: args,
+    const session = await this.composioClient.sessions.create(userId, {
+      manageConnections: false,
     });
+    const res = await session.execute(
+      slug,
+      args,
+      undefined,
+      signal ? { signal } : undefined,
+    );
     return {
-      successful: Boolean(res.successful),
+      successful: res.resultType === "completed",
       data: res.data ?? null,
       error: res.error ?? null,
     };

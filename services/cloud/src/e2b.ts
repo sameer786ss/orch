@@ -2,7 +2,6 @@ import {
   createBashToolDefinition,
   createEditToolDefinition,
   createFindToolDefinition,
-  createGrepToolDefinition,
   createLsToolDefinition,
   createReadToolDefinition,
   createWriteToolDefinition,
@@ -56,7 +55,19 @@ function shellQuote(arg: string): string {
 
 const SANDBOX_HOME = "/home/user";
 
-function confineRemotePath(relPath: string): string {
+function resolveSandboxPath(inputPath: string): string {
+  const raw = inputPath.trim().replace(/\\/g, "/");
+  if (!raw || raw === ".") return WORKSPACE_ROOT;
+  if (raw === "~") return SANDBOX_HOME;
+  if (raw.startsWith("~/")) {
+    return path.posix.resolve(SANDBOX_HOME, raw.slice(2));
+  }
+  return raw.startsWith("/")
+    ? path.posix.normalize(raw)
+    : path.posix.resolve(WORKSPACE_ROOT, raw);
+}
+
+function confineWorkspacePath(relPath: string): string {
   const raw = relPath.trim().replace(/\\/g, "/");
   if (!raw || raw === "." || raw === "/") return WORKSPACE_ROOT;
 
@@ -122,23 +133,7 @@ function extractCommandExitResult(
   };
 }
 
-function confineReadablePath(inputPath: string): string {
-  const trimmed = inputPath.trim();
-  if (
-    trimmed === CLOUD_UPLOADS_ROOT ||
-    trimmed.startsWith(`${CLOUD_UPLOADS_ROOT}/`)
-  ) {
-    const normalized = path.posix.normalize(trimmed);
-    if (
-      normalized !== CLOUD_UPLOADS_ROOT &&
-      !normalized.startsWith(`${CLOUD_UPLOADS_ROOT}/`)
-    ) {
-      throw OrchError.badRequest(`Path escapes uploads directory: ${inputPath}`);
-    }
-    return normalized;
-  }
-  return confineRemotePath(inputPath);
-}
+
 
 function assertSafeUploadSessionId(sessionId: string): string {
   if (!SESSION_ID_RE.test(sessionId) || sessionId === "." || sessionId === "..") {
@@ -222,6 +217,7 @@ function detectImageMagic(bytes: Uint8Array): string | null {
 export class CloudE2bManager {
   private readonly leases = new Map<string, SandboxLease>();
   private readonly inflight = new Map<string, Promise<SandboxLease>>();
+  private readonly sandboxUsers = new Map<string, string>();
   private sweepTimer: NodeJS.Timeout | null = null;
   private activeCheck?: (userId: string, workspaceUri: string) => boolean;
 
@@ -335,20 +331,36 @@ export class CloudE2bManager {
     return lease.sandbox;
   }
 
+  private getSandboxUser(sandbox: Sandbox): string {
+    return this.sandboxUsers.get(sandbox.sandboxId) ?? "user";
+  }
+
   private async ensureWorkspacePermissions(sandbox: Sandbox): Promise<void> {
+    const idRes = await sandbox.commands
+      .run("id -un && id -u && id -g", { timeoutMs: 10_000 })
+      .catch(() => null);
+    const [username = "user", uid = "1000", gid = "1000"] = (idRes?.stdout ?? "")
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    const sandboxUser = username;
+    this.sandboxUsers.set(sandbox.sandboxId, sandboxUser);
+
+    const checkScript = [
+      `test -w ${SANDBOX_HOME}`,
+      `test -d ${WORKSPACE_ROOT}`,
+      `test -w ${WORKSPACE_ROOT}`,
+      `test -d ${CLOUD_UPLOADS_ROOT}`,
+      `test -w ${CLOUD_UPLOADS_ROOT}`,
+      `test -z "$(find ${WORKSPACE_ROOT} ${SANDBOX_HOME}/.orch ! -uid ${shellQuote(uid)} -print -quit 2>/dev/null)"`,
+    ].join(" && ");
+
     const writable = await sandbox.commands
-      .run(
-        `test -w ${SANDBOX_HOME} && test -d ${WORKSPACE_ROOT} && test -w ${WORKSPACE_ROOT} && test -d ${CLOUD_UPLOADS_ROOT} && test -w ${CLOUD_UPLOADS_ROOT}`,
-        { timeoutMs: 10_000 },
-      )
+      .run(checkScript, { user: sandboxUser, timeoutMs: 10_000 })
       .then((r) => r.exitCode === 0)
       .catch(() => false);
     if (writable) return;
 
-    const idRes = await sandbox.commands
-      .run("id -u && id -g", { timeoutMs: 10_000 })
-      .catch(() => null);
-    const [uid = "1000", gid = "1000"] = (idRes?.stdout ?? "").trim().split(/\s+/);
     const fixSteps = [
       `mkdir -p ${WORKSPACE_ROOT} ${CLOUD_UPLOADS_ROOT}`,
       ...(uid !== "0"
@@ -371,11 +383,15 @@ export class CloudE2bManager {
     repoUrl: string | null,
   ): Promise<void> {
     await this.ensureWorkspacePermissions(sandbox);
+    const sandboxUser = this.getSandboxUser(sandbox);
 
-    const hasGit = await sandbox.files.exists(`${WORKSPACE_ROOT}/.git`).catch(() => false);
+    const hasGit = await sandbox.files
+      .exists(`${WORKSPACE_ROOT}/.git`, { user: sandboxUser })
+      .catch(() => false);
     if (hasGit) {
       await sandbox.commands
         .run(`git config --global --add safe.directory ${WORKSPACE_ROOT}`, {
+          user: sandboxUser,
           timeoutMs: 15_000,
         })
         .catch(() => undefined);
@@ -391,7 +407,10 @@ export class CloudE2bManager {
         `fi`,
       ].join("\n");
       try {
-        const res = await sandbox.commands.run(script, { timeoutMs: 120_000 });
+        const res = await sandbox.commands.run(script, {
+          user: sandboxUser,
+          timeoutMs: 120_000,
+        });
         if (res.exitCode !== 0) {
           throw OrchError.badRequest(
             `Failed to clone repository: ${res.stderr || res.stdout || "git clone failed"}`,
@@ -409,22 +428,30 @@ export class CloudE2bManager {
 
     await sandbox.commands.run(
       `cd ${WORKSPACE_ROOT} && git init -q && git config --global --add safe.directory ${WORKSPACE_ROOT}`,
-      { timeoutMs: 30_000 },
+      { user: sandboxUser, timeoutMs: 30_000 },
     );
   }
 
   createPiTools(sandbox: Sandbox): ToolDefinition[] {
+    const sandboxUser = () => this.getSandboxUser(sandbox);
+
     const readTool = createReadToolDefinition(WORKSPACE_ROOT, {
       operations: {
         readFile: async (absPath) => {
           this.touchSandbox(sandbox);
-          const target = confineReadablePath(absPath);
-          const bytes = await sandbox.files.read(target, { format: "bytes" });
+          const target = resolveSandboxPath(absPath);
+          const bytes = await sandbox.files.read(target, {
+            format: "bytes",
+            user: sandboxUser(),
+          });
           return Buffer.from(bytes);
         },
         createReadStream: async function* (absPath, opts) {
-          const target = confineReadablePath(absPath);
-          const stream = await sandbox.files.read(target, { format: "stream" });
+          const target = resolveSandboxPath(absPath);
+          const stream = await sandbox.files.read(target, {
+            format: "stream",
+            user: sandboxUser(),
+          });
           for await (const chunk of stream) {
             if (opts.signal?.aborted) break;
             yield chunk;
@@ -432,13 +459,18 @@ export class CloudE2bManager {
         },
         access: async (absPath) => {
           this.touchSandbox(sandbox);
-          const target = confineReadablePath(absPath);
-          const exists = await sandbox.files.exists(target);
+          const target = resolveSandboxPath(absPath);
+          const exists = await sandbox.files.exists(target, {
+            user: sandboxUser(),
+          });
           if (!exists) throw new Error(`ENOENT: ${target}`);
         },
         detectImageMimeType: async (absPath) => {
-          const target = confineReadablePath(absPath);
-          const stream = await sandbox.files.read(target, { format: "stream" });
+          const target = resolveSandboxPath(absPath);
+          const stream = await sandbox.files.read(target, {
+            format: "stream",
+            user: sandboxUser(),
+          });
           const reader = stream.getReader();
           try {
             const { value } = await reader.read();
@@ -455,18 +487,25 @@ export class CloudE2bManager {
       operations: {
         readFile: async (absPath) => {
           this.touchSandbox(sandbox);
-          const target = confineRemotePath(absPath);
-          const bytes = await sandbox.files.read(target, { format: "bytes" });
+          const target = resolveSandboxPath(absPath);
+          const bytes = await sandbox.files.read(target, {
+            format: "bytes",
+            user: sandboxUser(),
+          });
           return Buffer.from(bytes);
         },
         writeFile: async (absPath, content) => {
           this.touchSandbox(sandbox);
-          const target = confineRemotePath(absPath);
-          await sandbox.files.write(target, content);
+          const target = resolveSandboxPath(absPath);
+          await sandbox.files.write(target, content, {
+            user: sandboxUser(),
+          });
         },
         access: async (absPath) => {
-          const target = confineRemotePath(absPath);
-          const exists = await sandbox.files.exists(target);
+          const target = resolveSandboxPath(absPath);
+          const exists = await sandbox.files.exists(target, {
+            user: sandboxUser(),
+          });
           if (!exists) throw new Error(`ENOENT: ${target}`);
         },
       },
@@ -476,13 +515,17 @@ export class CloudE2bManager {
       operations: {
         writeFile: async (absPath, content) => {
           this.touchSandbox(sandbox);
-          const target = confineRemotePath(absPath);
-          await sandbox.files.write(target, content);
+          const target = resolveSandboxPath(absPath);
+          await sandbox.files.write(target, content, {
+            user: sandboxUser(),
+          });
         },
         mkdir: async (dir) => {
-          const target = confineRemotePath(dir);
+          const target = resolveSandboxPath(dir);
           if (target === WORKSPACE_ROOT) return;
-          await sandbox.files.makeDir(target);
+          await sandbox.files.makeDir(target, {
+            user: sandboxUser(),
+          });
         },
       },
     });
@@ -491,8 +534,9 @@ export class CloudE2bManager {
       operations: {
         exec: async (command, cwd, opts) => {
           this.touchSandbox(sandbox);
-          const safeCwd = confineRemotePath(cwd);
+          const safeCwd = resolveSandboxPath(cwd);
           const handle = await sandbox.commands.run(command, {
+            user: sandboxUser(),
             background: true,
             cwd: safeCwd,
             timeoutMs: (opts.timeout ?? 120) * 1000,
@@ -534,15 +578,21 @@ export class CloudE2bManager {
 
     const findTool = createFindToolDefinition(WORKSPACE_ROOT, {
       operations: {
-        exists: async (absPath) => sandbox.files.exists(confineRemotePath(absPath)),
+        exists: async (absPath) =>
+          sandbox.files.exists(resolveSandboxPath(absPath), {
+            user: sandboxUser(),
+          }),
         glob: async (pattern, cwd, opts) => {
           this.touchSandbox(sandbox);
-          const safeCwd = confineRemotePath(cwd);
+          const safeCwd = resolveSandboxPath(cwd);
           const limit = Math.min(Math.max(opts.limit || 200, 1), 1000);
           const cmd = `cd ${shellQuote(safeCwd)} && find . -maxdepth 8 -name ${shellQuote(pattern)} -not -path '*/.git/*' -not -path '*/node_modules/*' | head -n ${limit}`;
           let stdout = "";
           try {
-            const res = await sandbox.commands.run(cmd, { timeoutMs: 20_000 });
+            const res = await sandbox.commands.run(cmd, {
+              user: sandboxUser(),
+              timeoutMs: 20_000,
+            });
             stdout = res.stdout;
           } catch (err) {
             const exitResult = extractCommandExitResult(err);
@@ -559,89 +609,27 @@ export class CloudE2bManager {
 
     const lsTool = createLsToolDefinition(WORKSPACE_ROOT, {
       operations: {
-        exists: async (absPath) => sandbox.files.exists(confineRemotePath(absPath)),
+        exists: async (absPath) =>
+          sandbox.files.exists(resolveSandboxPath(absPath), {
+            user: sandboxUser(),
+          }),
         stat: async (absPath) => {
-          const info = await sandbox.files.getInfo(confineRemotePath(absPath));
+          const info = await sandbox.files.getInfo(resolveSandboxPath(absPath), {
+            user: sandboxUser(),
+          });
           return { isDirectory: () => String(info.type).toLowerCase().includes("dir") };
         },
         readdir: async (absPath) => {
           this.touchSandbox(sandbox);
-          const items = await sandbox.files.list(confineRemotePath(absPath));
+          const items = await sandbox.files.list(resolveSandboxPath(absPath), {
+            user: sandboxUser(),
+          });
           return items.map((i) => i.name);
         },
       },
     });
 
-    const baseGrep = createGrepToolDefinition(WORKSPACE_ROOT);
-    const grepTool = {
-      ...baseGrep,
-      execute: async (
-        _toolCallId: string,
-        params: {
-          pattern: string;
-          path?: string;
-          glob?: string;
-          ignoreCase?: boolean;
-          literal?: boolean;
-          context?: number;
-          limit?: number;
-        },
-        signal?: AbortSignal,
-      ) => {
-        this.touchSandbox(sandbox);
-        const safePath = confineRemotePath(params.path || ".");
-        const limit = Math.min(Math.max(params.limit ?? 100, 1), 500);
-        const ctxCount =
-          typeof params.context === "number" && params.context > 0
-            ? Math.min(params.context, 10)
-            : 0;
-        const flags = [
-          "--line-number",
-          "--no-heading",
-          "--color",
-          "never",
-          params.ignoreCase ? "-i" : "",
-          params.literal ? "-F" : "",
-          ctxCount > 0 ? `-C ${ctxCount}` : "",
-          params.glob ? `--glob ${shellQuote(params.glob)}` : "",
-        ]
-          .filter(Boolean)
-          .join(" ");
-        const cmd = `cd ${shellQuote(WORKSPACE_ROOT)} && rg ${flags} -- ${shellQuote(params.pattern)} ${shellQuote(safePath)} | head -n ${limit}`;
-        const handle = await sandbox.commands.run(cmd, {
-          background: true,
-          timeoutMs: 30_000,
-        });
-        const onAbort = () => {
-          void handle.kill().catch(() => undefined);
-        };
-        if (signal?.aborted) {
-          onAbort();
-        } else {
-          signal?.addEventListener("abort", onAbort, { once: true });
-        }
-        try {
-          let stdout = "";
-          try {
-            const res = await handle.wait();
-            stdout = res.stdout;
-          } catch (err) {
-            const exitResult = extractCommandExitResult(err);
-            if (!exitResult) throw err;
-            stdout = exitResult.stdout;
-          }
-          const text = stdout.trim() || "No matches found.";
-          return {
-            content: [{ type: "text" as const, text }],
-            details: undefined,
-          };
-        } finally {
-          signal?.removeEventListener("abort", onAbort);
-        }
-      },
-    };
-
-    return [readTool, editTool, writeTool, bashTool, findTool, lsTool, grepTool] as ToolDefinition[];
+    return [readTool, editTool, writeTool, bashTool, findTool, lsTool] as ToolDefinition[];
   }
 
   async saveUpload(
@@ -666,8 +654,13 @@ export class CloudE2bManager {
     const uploadKey = `${safeSession}/${randomUUID()}-${safeName}`;
     const { fullPath } = resolveRemoteUploadKeyPath(uploadKey);
 
-    await sandbox.files.makeDir(`${CLOUD_UPLOADS_ROOT}/${safeSession}`);
-    await sandbox.files.write(fullPath, new Uint8Array(opts.bytes));
+    const sandboxUser = this.getSandboxUser(sandbox);
+    await sandbox.files.makeDir(`${CLOUD_UPLOADS_ROOT}/${safeSession}`, {
+      user: sandboxUser,
+    });
+    await sandbox.files.write(fullPath, new Uint8Array(opts.bytes), {
+      user: sandboxUser,
+    });
 
     return {
       uploadKey,
@@ -685,7 +678,9 @@ export class CloudE2bManager {
   ): Promise<{ bytes: Buffer; mime: string; name?: string | null }> {
     this.touchSandbox(sandbox);
     const { fileName, fullPath } = resolveRemoteUploadKeyPath(key);
-    const exists = await sandbox.files.exists(fullPath);
+    const exists = await sandbox.files.exists(fullPath, {
+      user: this.getSandboxUser(sandbox),
+    });
     if (!exists) {
       throw OrchError.notFound(`Upload not found: ${key}`);
     }
@@ -713,6 +708,7 @@ export class CloudE2bManager {
     const safeSession = assertSafeUploadSessionId(sessionId);
     await sandbox.commands
       .run(`rm -rf ${shellQuote(`${CLOUD_UPLOADS_ROOT}/${safeSession}`)}`, {
+        user: this.getSandboxUser(sandbox),
         timeoutMs: 10_000,
       })
       .catch(() => undefined);
@@ -723,7 +719,9 @@ export class CloudE2bManager {
     target: string,
     maxBytes: number,
   ): Promise<{ bytes: Buffer; truncated: boolean; totalSize?: number }> {
-    const info = await sandbox.files.getInfo(target).catch(() => null);
+    const info = await sandbox.files
+      .getInfo(target, { user: this.getSandboxUser(sandbox) })
+      .catch(() => null);
     if (!info) {
       throw OrchError.notFound(`File not found: ${target}`);
     }
@@ -731,7 +729,10 @@ export class CloudE2bManager {
       throw OrchError.badRequest(`Path is a directory: ${target}`);
     }
 
-    const stream = await sandbox.files.read(target, { format: "stream" });
+    const stream = await sandbox.files.read(target, {
+      format: "stream",
+      user: this.getSandboxUser(sandbox),
+    });
     const reader = stream.getReader();
     const chunks: Uint8Array[] = [];
     let collected = 0;
@@ -774,9 +775,12 @@ export class CloudE2bManager {
     dir?: string,
   ): Promise<{ entries: DirEntryDto[]; truncated: boolean }> {
     this.touchSandbox(sandbox);
-    const target = confineRemotePath(dir || ".");
+    const target = confineWorkspacePath(dir || ".");
     const isSubdir = Boolean(dir && dir !== "." && dir !== "/");
-    const items = await sandbox.files.list(target, { depth: isSubdir ? 1 : 8 });
+    const items = await sandbox.files.list(target, {
+      depth: isSubdir ? 1 : 8,
+      user: this.getSandboxUser(sandbox),
+    });
     const entries: DirEntryDto[] = [];
     let truncated = false;
 
@@ -806,7 +810,7 @@ export class CloudE2bManager {
     filePath: string,
   ): Promise<FileContentResponseDto> {
     this.touchSandbox(sandbox);
-    const target = confineRemotePath(filePath);
+    const target = confineWorkspacePath(filePath);
     const { bytes, truncated, totalSize } = await this.readStreamBounded(
       sandbox,
       target,
@@ -844,7 +848,7 @@ export class CloudE2bManager {
     filePath: string,
   ): Promise<{ bytes: Buffer; mime: string }> {
     this.touchSandbox(sandbox);
-    const target = confineRemotePath(filePath);
+    const target = confineWorkspacePath(filePath);
     const { bytes, truncated } = await this.readStreamBounded(
       sandbox,
       target,
@@ -869,16 +873,21 @@ export class CloudE2bManager {
     const q = query.trim();
     if (!q) return { matches: [], truncated: false };
     const excludes = Array.from(SKIP_DIRS)
-      .map((d) => `--glob ${shellQuote(`!${d}/**`)}`)
+      .map((d) => `--exclude-dir=${shellQuote(d)}`)
       .join(" ");
-    const cmd = `cd ${shellQuote(WORKSPACE_ROOT)} && rg --line-number --no-heading --color never --ignore-case --fixed-strings --max-count 5 ${excludes} -- ${shellQuote(q)} . | head -n ${MAX_SEARCH_RESULTS + 1}`;
+    const cmd = `cd ${shellQuote(WORKSPACE_ROOT)} && grep -rnIHF --color=never -i --max-count=5 ${excludes} -- ${shellQuote(q)} . | head -n ${MAX_SEARCH_RESULTS + 1}; exit "\${PIPESTATUS[0]}"`;
     let stdout = "";
     try {
-      const res = await sandbox.commands.run(cmd, { timeoutMs: 25_000 });
+      const res = await sandbox.commands.run(cmd, {
+        user: this.getSandboxUser(sandbox),
+        timeoutMs: 25_000,
+      });
       stdout = res.stdout;
     } catch (err) {
       const exitResult = extractCommandExitResult(err);
-      if (!exitResult) throw err;
+      if (!exitResult || (exitResult.exitCode !== 1 && exitResult.exitCode !== 141)) {
+        throw err;
+      }
       stdout = exitResult.stdout;
     }
     return parseRipgrepLines(stdout, MAX_SEARCH_RESULTS);
@@ -892,6 +901,7 @@ export class CloudE2bManager {
       const oldest = userLeases.shift();
       if (oldest) {
         this.leases.delete(oldest.key);
+        this.sandboxUsers.delete(oldest.sandbox.sandboxId);
         await oldest.sandbox.pause().catch(() => undefined);
       }
     }
@@ -903,6 +913,7 @@ export class CloudE2bManager {
       const oldest = allLeases.shift();
       if (oldest) {
         this.leases.delete(oldest.key);
+        this.sandboxUsers.delete(oldest.sandbox.sandboxId);
         await oldest.sandbox.pause().catch(() => undefined);
       }
     }
@@ -924,6 +935,7 @@ export class CloudE2bManager {
       }
       if (lease.lastUsedAt < cutoff) {
         this.leases.delete(key);
+        this.sandboxUsers.delete(lease.sandbox.sandboxId);
         await lease.sandbox.pause().catch(() => undefined);
       }
     }
@@ -936,6 +948,7 @@ export class CloudE2bManager {
     }
     const entries = Array.from(this.leases.values());
     this.leases.clear();
+    this.sandboxUsers.clear();
     await Promise.race([
       Promise.allSettled(entries.map((l) => l.sandbox.pause().catch(() => undefined))),
       new Promise((resolve) => setTimeout(resolve, 25_000)),

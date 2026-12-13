@@ -7,6 +7,7 @@ import {
   createNodeSqliteDrizzle,
   createOrchApp,
   createSqliteRepository,
+  getPowerShellConfig,
   initLocalGitRepo,
   listLocalWorkspaceFiles,
   migrateSqlite,
@@ -402,9 +403,9 @@ class LocalUtilityService {
       mkdirSync(cwd, { recursive: true });
       const shell =
         process.platform === "win32"
-          ? process.env.COMSPEC || "powershell.exe"
+          ? getPowerShellConfig().shell
           : process.env.SHELL || (process.platform === "darwin" ? "/bin/zsh" : "/bin/bash");
-      const shellArgs = process.platform === "win32" ? [] : ["-l"];
+      const shellArgs = process.platform === "win32" ? ["-NoLogo"] : ["-l"];
       const term = pty.spawn(shell, shellArgs, {
         name: "xterm-256color",
         cols: Math.max(20, cols || 80),

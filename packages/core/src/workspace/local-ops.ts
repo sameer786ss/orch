@@ -21,7 +21,6 @@ import {
   detectMimeType,
   isBinaryBuffer,
   isTextMimeType,
-  parseRipgrepLines,
   sortDirEntries,
 } from "./shared.ts";
 
@@ -195,31 +194,43 @@ export async function searchLocalWorkspaceFiles(
   const q = query.trim();
   if (!q) return { matches: [], truncated: false };
   const { root } = await resolveConfinedPath(rootDir, ".");
+  const needle = q.toLowerCase();
+  const matches: FileSearchMatchDto[] = [];
+  const queue: string[] = [root];
 
-  try {
-    const args = [
-      "--line-number",
-      "--no-heading",
-      "--color",
-      "never",
-      "--ignore-case",
-      "--fixed-strings",
-      "--max-count",
-      "5",
-      ...Array.from(SKIP_DIRS).flatMap((d) => ["--glob", `!${d}/**`]),
-      q,
-      ".",
-    ];
-    const { stdout } = await execFileAsync("rg", args, {
-      cwd: root,
-      maxBuffer: 2 * 1024 * 1024,
-    });
-    return parseRipgrepLines(stdout, MAX_SEARCH_RESULTS);
-  } catch (err) {
-    const code = (err as { code?: string | number }).code;
-    if (code === 1) return { matches: [], truncated: false };
-    throw OrchError.internal(
-      err instanceof Error ? `Workspace search failed: ${err.message}` : "Workspace search failed",
-    );
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    const items = await fs.readdir(current, { withFileTypes: true }).catch(() => []);
+    for (const item of items) {
+      if (item.isDirectory() && SKIP_DIRS.has(item.name)) continue;
+      const itemPath = path.join(current, item.name);
+      const st = await fs.lstat(itemPath).catch(() => null);
+      if (!st || st.isSymbolicLink()) continue;
+      if (st.isDirectory()) {
+        queue.push(itemPath);
+        continue;
+      }
+      if (st.size > MAX_TEXT_FILE_BYTES) continue;
+      const buf = await fs.readFile(itemPath).catch(() => null);
+      if (!buf || isBinaryBuffer(buf)) continue;
+
+      const relPath = path.relative(root, itemPath).split(path.sep).join("/");
+      const lines = buf.toString("utf8").split(/\r?\n/);
+      let fileMatches = 0;
+      for (let i = 0; i < lines.length; i++) {
+        if (!lines[i]!.toLowerCase().includes(needle)) continue;
+        matches.push({
+          path: relPath,
+          line: i + 1,
+          text: lines[i]!.trimEnd().slice(0, 300),
+        });
+        fileMatches += 1;
+        if (matches.length >= MAX_SEARCH_RESULTS) {
+          return { matches, truncated: true };
+        }
+        if (fileMatches >= 5) break;
+      }
+    }
   }
+  return { matches, truncated: false };
 }
