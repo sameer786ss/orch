@@ -1,13 +1,11 @@
 import { memo, useEffect, useState } from "react";
 import { Progress as ProgressPrimitive } from "radix-ui";
-import type { SessionSummary } from "../../lib/viewTypes";
+import type { SessionSummaryDto } from "@orch/protocol";
 import { useAuthStore } from "../../lib/auth";
 import { useConnectorsStore } from "../../lib/connectors";
-import { IS_WEB } from "../../lib/env";
-import { formatRelativeTime } from "../../lib/native";
 import { useChatStore } from "../../lib/store";
-import { formatUsd } from "../../lib/utils";
-import { useWorkspaceStore, workspaceMode, type WorkspaceRef } from "../../lib/workspaces";
+import { formatRelativeTime, formatUsd } from "../../lib/utils";
+import { useWorkspaceStore, type WorkspaceRef } from "../../lib/workspaces";
 import { Avatar } from "../common/Avatar";
 import { Button, IconButton } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
@@ -64,9 +62,9 @@ const SessionRow = memo(function SessionRow({
   active,
   onRequestDelete,
 }: {
-  session: SessionSummary;
+  session: SessionSummaryDto;
   active: boolean;
-  onRequestDelete: (session: SessionSummary) => void;
+  onRequestDelete: (session: SessionSummaryDto) => void;
 }) {
   const selectSession = useChatStore((s) => s.selectSession);
   const title = session.title || "New conversation";
@@ -148,9 +146,9 @@ function ProjectRow({
             <MenuItem data-danger="" onSelect={() => onRequestRemove(project)}>
               <Codicon name="trash" />
               <span className="row-label">
-                {workspaceMode(project) === "cloud" ? "Delete project" : "Remove project"}
+                {__ORCH_IS_WEB__ ? "Delete project" : "Remove project"}
                 <span className="menu-hint">
-                  {workspaceMode(project) === "cloud"
+                  {__ORCH_IS_WEB__
                     ? "Deletes cloud workspace and all project chats"
                     : "Clears local chats; files stay on disk"}
                 </span>
@@ -179,7 +177,7 @@ function ConversationsAndProjects() {
   const selectGeneral = useWorkspaceStore((s) => s.selectGeneral);
   const removeProject = useWorkspaceStore((s) => s.remove);
   const openProjectDialog = useNewProjectDialog((s) => s.setOpen);
-  const [pendingSession, setPendingSession] = useState<SessionSummary | null>(null);
+  const [pendingSession, setPendingSession] = useState<SessionSummaryDto | null>(null);
   const [pendingProject, setPendingProject] = useState<WorkspaceRef | null>(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -272,7 +270,7 @@ function ConversationsAndProjects() {
             side="right"
             size="xs"
             disabled={locked}
-            onClick={() => openProjectDialog(true, IS_WEB ? "cloud" : "mode")}
+            onClick={() => openProjectDialog(true)}
           >
             <Codicon name="add" />
           </IconButton>
@@ -330,15 +328,15 @@ function ConversationsAndProjects() {
       <ConfirmDialog
         open={pendingProject !== null}
         onOpenChange={(next) => !next && setPendingProject(null)}
-        title={pendingProject && workspaceMode(pendingProject) === "cloud" ? "Delete cloud project?" : "Remove local project?"}
+        title={__ORCH_IS_WEB__ ? "Delete cloud project?" : "Remove local project?"}
         description={
           pendingProject
-            ? workspaceMode(pendingProject) === "cloud"
+            ? __ORCH_IS_WEB__
               ? `This deletes ${pendingProject.name} from Orch across all devices, removes its cloud workspace, and permanently deletes all conversations for this project.`
               : `This removes ${pendingProject.name} from Orch and clears its local conversation history. Your files on disk stay untouched.`
             : ""
         }
-        confirmLabel={pendingProject && workspaceMode(pendingProject) === "cloud" ? "Delete project" : "Remove project"}
+        confirmLabel={__ORCH_IS_WEB__ ? "Delete project" : "Remove project"}
         pending={deleting}
         onConfirm={confirmRemoveProject}
       />

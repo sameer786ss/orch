@@ -5,15 +5,10 @@ import {
   type FileContentResponseDto,
   type FileListResponseDto,
 } from "@orch/api-client";
-import { classifyViewerKind, MAX_TEXT_FILE_BYTES } from "@orch/protocol";
+import { classifyViewerKind, MAX_TEXT_FILE_BYTES, RASTER_EXTENSIONS } from "@orch/protocol";
 import { useArtifactsStore } from "./artifacts";
-import { errorMessage, getTargetClient, type OrchTarget } from "./transport";
+import { api, errorMessage } from "./transport";
 import { useWorkspaceStore } from "./workspaces";
-
-export type CloudFileEntry = DirEntryDto;
-export type CloudTreeEntry = DirEntryDto;
-export type CloudDirListing = FileListResponseDto;
-export type CloudFileContent = FileContentResponseDto;
 
 const UPLOAD_SCHEME = "upload://";
 
@@ -27,11 +22,10 @@ let inflightFileList: {
 } | null = null;
 
 async function fetchWorkspaceFileIndex(
-  target: OrchTarget,
   workspaceUri: string,
   treeVersion: number,
 ): Promise<DirEntryDto[]> {
-  const key = `${target}:${workspaceUri}:${treeVersion}`;
+  const key = `${workspaceUri}:${treeVersion}`;
   if (fileListCache?.key === key) {
     return fileListCache.entries;
   }
@@ -40,7 +34,6 @@ async function fetchWorkspaceFileIndex(
   }
 
   const promise = (async () => {
-    const api = await getTargetClient(target);
     const { data, error } = await api.GET("/v1/files", {
       params: { query: { workspaceUri } },
     });
@@ -65,9 +58,8 @@ export async function listWorkspaceFiles(
 ): Promise<DirEntryDto[]> {
   const ws = useWorkspaceStore.getState();
   const workspaceUri = ws.activePath();
-  const target = ws.activeTarget();
   const treeVersion = useArtifactsStore.getState().treeVersion;
-  const entries = await fetchWorkspaceFileIndex(target, workspaceUri, treeVersion);
+  const entries = await fetchWorkspaceFileIndex(workspaceUri, treeVersion);
 
   const q = query.trim().toLowerCase();
   return entries
@@ -78,9 +70,7 @@ export async function listWorkspaceFiles(
 export async function listWorkspaceDir(dir = ""): Promise<FileListResponseDto> {
   const ws = useWorkspaceStore.getState();
   const workspaceUri = ws.activePath();
-  const target = ws.activeTarget();
   const reqDir = dir || ".";
-  const api = await getTargetClient(target);
 
   const { data, error } = await api.GET("/v1/files", {
     params: { query: { workspaceUri, dir: reqDir } },
@@ -94,8 +84,6 @@ export async function listWorkspaceDir(dir = ""): Promise<FileListResponseDto> {
 export async function readTextFile(path: string): Promise<FileContentResponseDto> {
   const ws = useWorkspaceStore.getState();
   const workspaceUri = ws.activePath();
-  const target = ws.activeTarget();
-  const api = await getTargetClient(target);
 
   if (path.startsWith(UPLOAD_SCHEME)) {
     const key = path.slice(UPLOAD_SCHEME.length);
@@ -142,11 +130,106 @@ export async function readTextFile(path: string): Promise<FileContentResponseDto
   return data;
 }
 
+const RASTER_EXT_SET = new Set<string>(RASTER_EXTENSIONS);
+
+export interface PlatformAttachmentInput {
+  path: string;
+  name: string;
+  mime: string;
+  sizeBytes: number;
+  isImage: boolean;
+  previewUrl?: string;
+  uploadKey?: string;
+  width?: number;
+  height?: number;
+  file?: File;
+}
+
+export function revokeAttachmentPreviews(items: PlatformAttachmentInput[]): void {
+  for (const item of items) {
+    if (item.previewUrl && item.previewUrl.startsWith("blob:")) {
+      URL.revokeObjectURL(item.previewUrl);
+    }
+  }
+}
+
+async function fileToAttachment(file: File, imageExts: Set<string>): Promise<PlatformAttachmentInput> {
+  const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+  const isImage = file.type.startsWith("image/") || imageExts.has(ext);
+  const previewUrl = isImage ? URL.createObjectURL(file) : undefined;
+  let width: number | undefined;
+  let height: number | undefined;
+  if (previewUrl) {
+    await new Promise<void>((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        width = img.naturalWidth;
+        height = img.naturalHeight;
+        resolve();
+      };
+      img.onerror = () => resolve();
+      img.src = previewUrl;
+    });
+  }
+  return {
+    path: `web:${file.name}:${file.size}:${file.lastModified}`,
+    name: file.name,
+    mime: file.type || "application/octet-stream",
+    sizeBytes: file.size,
+    isImage,
+    previewUrl,
+    width,
+    height,
+    file,
+  };
+}
+
+function pickBrowserFiles(accept: string, multiple: boolean): Promise<File[]> {
+  return new Promise((resolve) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    if (accept) input.accept = accept;
+    input.multiple = multiple;
+    input.onchange = () => resolve(Array.from(input.files ?? []));
+    input.oncancel = () => resolve([]);
+    input.click();
+  });
+}
+
+export async function pickAttachmentFiles(opts: {
+  imagesOnly: boolean;
+  imageExts: string[];
+}): Promise<PlatformAttachmentInput[]> {
+  const imageSet = new Set(opts.imageExts.map((e) => e.toLowerCase()));
+  const accept = opts.imagesOnly ? opts.imageExts.map((e) => `.${e}`).join(",") : "";
+  const files = await pickBrowserFiles(accept, true);
+  return Promise.all(files.map((f) => fileToAttachment(f, imageSet)));
+}
+
+export function subscribeAttachmentDrop(cb: (items: PlatformAttachmentInput[]) => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  const onDragOver = (e: DragEvent) => {
+    if (e.dataTransfer?.types.includes("Files")) {
+      e.preventDefault();
+    }
+  };
+  const onDrop = (e: DragEvent) => {
+    const files = Array.from(e.dataTransfer?.files ?? []);
+    if (files.length === 0) return;
+    e.preventDefault();
+    void Promise.all(files.map((f) => fileToAttachment(f, RASTER_EXT_SET))).then(cb);
+  };
+  window.addEventListener("dragover", onDragOver);
+  window.addEventListener("drop", onDrop);
+  return () => {
+    window.removeEventListener("dragover", onDragOver);
+    window.removeEventListener("drop", onDrop);
+  };
+}
+
 export async function readBinaryFile(path: string): Promise<ArrayBuffer> {
   const ws = useWorkspaceStore.getState();
   const workspaceUri = ws.activePath();
-  const target = ws.activeTarget();
-  const api = await getTargetClient(target);
 
   if (path.startsWith(UPLOAD_SCHEME)) {
     const key = path.slice(UPLOAD_SCHEME.length);

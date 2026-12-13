@@ -1,6 +1,5 @@
 package com.orch.app
 
-import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
@@ -8,6 +7,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.browser.auth.AuthTabColorSchemeParams
+import androidx.browser.auth.AuthTabIntent
+import androidx.browser.auth.ExperimentalAuthTab
+import androidx.core.net.toUri
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -52,15 +55,64 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
 
 class MainActivity : ComponentActivity() {
-    private val deepLinks = Channel<Uri>(Channel.BUFFERED)
+    private val connectorCallbacks = Channel<Uri>(Channel.BUFFERED)
     private lateinit var authManager: AuthManager
+
+    @OptIn(ExperimentalAuthTab::class)
+    private val authTabLauncher = AuthTabIntent.registerActivityResultLauncher(this) { result ->
+        when (result.resultCode) {
+            AuthTabIntent.RESULT_OK -> {
+                val uri = result.resultUri
+                if (uri != null) {
+                    authManager.handleAuthCallback(uri)
+                } else {
+                    authManager.failSignIn("Sign-in response was missing callback parameters.")
+                }
+            }
+            AuthTabIntent.RESULT_CANCELED -> authManager.cancelSignIn()
+            else -> authManager.failSignIn("Sign-in verification failed. Please try again.")
+        }
+    }
+
+    @OptIn(ExperimentalAuthTab::class)
+    private val connectorTabLauncher = AuthTabIntent.registerActivityResultLauncher(this) { result ->
+        when (result.resultCode) {
+            AuthTabIntent.RESULT_OK -> result.resultUri?.let { connectorCallbacks.trySend(it) }
+            AuthTabIntent.RESULT_CANCELED -> {
+                connectorCallbacks.trySend("${BuildConfig.ORCH_WEB_BASE_URL}/oauth/composio?status=cancelled".toUri())
+            }
+            else -> {
+                connectorCallbacks.trySend("${BuildConfig.ORCH_WEB_BASE_URL}/oauth/composio?status=error".toUri())
+            }
+        }
+    }
+
+    private fun authTabIntent(): AuthTabIntent {
+        val colors = AuthTabColorSchemeParams.Builder()
+            .setToolbarColor(Color.parseColor("#0A0909"))
+            .build()
+        return AuthTabIntent.Builder()
+            .setDefaultColorSchemeParams(colors)
+            .build()
+    }
+
+    @OptIn(ExperimentalAuthTab::class)
+    private fun launchAuthTab(uri: Uri) {
+        val callbackHost = BuildConfig.ORCH_WEB_BASE_URL.toUri().host ?: "orch.live"
+        authTabIntent().launch(authTabLauncher, uri, callbackHost, "/auth/android-callback")
+    }
+
+    @OptIn(ExperimentalAuthTab::class)
+    private fun launchConnectorTab(url: String) {
+        val uri = url.toUri()
+        if (!uri.scheme.equals("https", ignoreCase = true) || uri.host.isNullOrBlank()) return
+        val callbackHost = BuildConfig.ORCH_WEB_BASE_URL.toUri().host ?: "orch.live"
+        authTabIntent().launch(connectorTabLauncher, uri, callbackHost, "/oauth/composio")
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         authManager = AuthManager.get(applicationContext)
-        if (savedInstanceState == null) {
-            dispatchDeepLink(intent)
-        }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
@@ -69,24 +121,14 @@ class MainActivity : ComponentActivity() {
             OrchTheme {
                 AppRoot(
                     authManager = authManager,
-                    deepLinks = remember { deepLinks.receiveAsFlow() }
+                    connectorCallbacks = remember { connectorCallbacks.receiveAsFlow() },
+                    onStartSignIn = {
+                        authManager.createSignInUri()?.let { launchAuthTab(it) }
+                    },
+                    onLaunchOAuth = { url -> launchConnectorTab(url) }
                 )
             }
         }
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        dispatchDeepLink(intent)
-    }
-
-    private fun dispatchDeepLink(intent: Intent?) {
-        val uri = intent?.data ?: return
-        if (!uri.scheme.equals("orch", ignoreCase = true)) return
-        intent.data = null
-        if (authManager.handleAuthCallback(uri)) return
-        deepLinks.trySend(uri)
     }
 }
 
@@ -107,7 +149,9 @@ private class UserViewModelScope : ViewModel(), ViewModelStoreOwner {
 @Composable
 private fun AppRoot(
     authManager: AuthManager,
-    deepLinks: Flow<Uri>
+    connectorCallbacks: Flow<Uri>,
+    onStartSignIn: () -> Unit,
+    onLaunchOAuth: (String) -> Unit
 ) {
     val userScope: UserViewModelScope = viewModel()
     val updates: UpdateViewModel = viewModel()
@@ -152,7 +196,7 @@ private fun AppRoot(
                     AuthScreen(
                         isLoading = signingIn,
                         errorMessage = authError,
-                        onSignIn = { ctx -> authManager.startSignIn(ctx) }
+                        onSignIn = { onStartSignIn() }
                     )
                 }
                 RootStage.Workspace -> {
@@ -172,8 +216,8 @@ private fun AppRoot(
                             userName = current.displayName,
                             userEmail = current.email,
                             userPhotoUrl = current.photoUrl,
-                            deepLinks = deepLinks,
-                            onLatestRelease = updates::onBootstrapRelease
+                            connectorCallbacks = connectorCallbacks,
+                            onLaunchOAuth = onLaunchOAuth
                         )
                     }
                 }

@@ -37,7 +37,6 @@ import kotlinx.serialization.SerializationException
 
 class OrchClient(
     private val http: HttpClient,
-    private val publicHttp: HttpClient = OrchNetwork.publicKtor,
     private val baseUrlProvider: () -> String = { BuildConfig.CLOUD_API_URL },
 ) {
     private fun cleanBaseUrl(): String = baseUrlProvider().trimEnd('/')
@@ -57,11 +56,10 @@ class OrchClient(
     }
 
     private suspend inline fun <reified T> requestJson(
-        client: HttpClient = http,
         crossinline block: suspend HttpClient.() -> HttpResponse,
     ): T {
         val resp = try {
-            client.block()
+            http.block()
         } catch (e: ResponseException) {
             throw toApiErrorResponse(e.response)
         }
@@ -109,66 +107,63 @@ class OrchClient(
     }
 
     suspend fun health(): HealthResponseDto =
-        requestJson(client = publicHttp) {
+        requestJson {
             get("${cleanBaseUrl()}/health")
         }
 
-    suspend fun latestAndroidRelease(): AndroidReleaseDto =
-        requestJson(client = publicHttp) {
-            get("${cleanBaseUrl()}/v1/releases/android")
-        }
-
     suspend fun createAuthHandoff(req: AuthHandoffRequestDto): AuthHandoffResponseDto =
-        requestJson() {
+        requestJson {
             post("${cleanBaseUrl()}/v1/auth/handoff") {
             contentType(ContentType.Application.Json)
             setBody(req)
         }
         }
 
-    suspend fun exchangeAuth(req: AuthExchangeRequestDto): AuthTokensResponseDto =
-        requestJson(client = publicHttp) {
+    suspend fun exchangeAuth(req: AuthExchangeRequestDto): AuthExchangeResponseDto =
+        requestJson {
             post("${cleanBaseUrl()}/v1/auth/exchange") {
             contentType(ContentType.Application.Json)
             setBody(req)
         }
         }
 
-    suspend fun refreshAuth(req: AuthRefreshRequestDto): AuthTokensResponseDto =
-        requestJson(client = publicHttp) {
-            post("${cleanBaseUrl()}/v1/auth/refresh") {
-            contentType(ContentType.Application.Json)
-            setBody(req)
+    suspend fun createAuthSession(): AuthSessionResponseDto =
+        requestJson {
+            post("${cleanBaseUrl()}/v1/auth/session")
         }
+
+    suspend fun logoutAuth(): OkResponseDto =
+        requestJson {
+            post("${cleanBaseUrl()}/v1/auth/logout")
         }
 
     suspend fun abandonAuth(): OkResponseDto =
-        requestJson() {
+        requestJson {
             post("${cleanBaseUrl()}/v1/auth/abandon")
         }
 
     suspend fun authMe(): AuthUserDto =
-        requestJson() {
+        requestJson {
             get("${cleanBaseUrl()}/v1/auth/me")
         }
 
     suspend fun bootstrap(): BootstrapResponseDto =
-        requestJson() {
+        requestJson {
             get("${cleanBaseUrl()}/v1/bootstrap")
         }
 
     suspend fun budget(): BudgetStatusDto =
-        requestJson() {
+        requestJson {
             get("${cleanBaseUrl()}/v1/budget")
         }
 
     suspend fun listProjects(): List<ProjectDto> =
-        requestJson() {
+        requestJson {
             get("${cleanBaseUrl()}/v1/projects")
         }
 
     suspend fun createProject(req: CreateProjectRequestDto): ProjectDto =
-        requestJson() {
+        requestJson {
             post("${cleanBaseUrl()}/v1/projects") {
             contentType(ContentType.Application.Json)
             setBody(req)
@@ -176,17 +171,17 @@ class OrchClient(
         }
 
     suspend fun deleteProject(id: String): OkResponseDto =
-        requestJson() {
+        requestJson {
             delete("${cleanBaseUrl()}/v1/projects/$id")
         }
 
     suspend fun warmProject(id: String): OkResponseDto =
-        requestJson() {
+        requestJson {
             post("${cleanBaseUrl()}/v1/projects/$id/warm")
         }
 
     suspend fun listSessions(workspaceUri: String? = null, limit: Int? = null, cursor: String? = null): SessionPageResponseDto =
-        requestJson() {
+        requestJson {
             get("${cleanBaseUrl()}/v1/sessions") {
             if (!workspaceUri.isNullOrBlank()) parameter("workspaceUri", workspaceUri)
             if (limit != null) parameter("limit", limit)
@@ -195,7 +190,7 @@ class OrchClient(
         }
 
     suspend fun sessionHistory(id: String, limit: Int? = null, before: Long? = null): SessionHistoryResponseDto =
-        requestJson() {
+        requestJson {
             get("${cleanBaseUrl()}/v1/sessions/$id/history") {
             if (limit != null) parameter("limit", limit)
             if (before != null) parameter("before", before)
@@ -203,12 +198,12 @@ class OrchClient(
         }
 
     suspend fun sessionDiff(id: String, toolCallId: String): FileDiffDocumentDto =
-        requestJson() {
+        requestJson {
             get("${cleanBaseUrl()}/v1/sessions/$id/diffs/$toolCallId")
         }
 
     suspend fun updateSessionModel(id: String, req: UpdateSessionModelRequestDto): SessionSummaryDto =
-        requestJson() {
+        requestJson {
             patch("${cleanBaseUrl()}/v1/sessions/$id/model") {
             contentType(ContentType.Application.Json)
             setBody(req)
@@ -216,28 +211,17 @@ class OrchClient(
         }
 
     suspend fun deleteSession(id: String): OkResponseDto =
-        requestJson() {
+        requestJson {
             delete("${cleanBaseUrl()}/v1/sessions/$id")
         }
 
     suspend fun sendChat(req: ChatSendRequestDto): ChatActionResponseDto =
-        requestJson() {
+        requestJson {
             post("${cleanBaseUrl()}/v1/chat/send") {
             contentType(ContentType.Application.Json)
             setBody(req)
         }
         }
-
-    fun streamChatView(req: ChatSendRequestDto): Flow<UiStreamEvent> = streamSse(
-        serializer = UiStreamEvent.serializer(),
-        requestBuilder = {
-            url("${cleanBaseUrl()}/v1/chat/stream")
-            method = HttpMethod.Post
-            contentType(ContentType.Application.Json)
-            header(HttpHeaders.Accept, "text/event-stream")
-            setBody(req)
-        },
-    )
 
     fun attachChatViewStream(id: String, includeHistory: Boolean? = null): Flow<UiStreamEvent> = streamSse(
         serializer = UiStreamEvent.serializer(),
@@ -250,16 +234,8 @@ class OrchClient(
     )
 
     suspend fun abortChat(req: ChatSessionActionRequestDto): ChatActionResponseDto =
-        requestJson() {
+        requestJson {
             post("${cleanBaseUrl()}/v1/chat/abort") {
-            contentType(ContentType.Application.Json)
-            setBody(req)
-        }
-        }
-
-    suspend fun compactChat(req: ChatSessionActionRequestDto): ChatActionResponseDto =
-        requestJson() {
-            post("${cleanBaseUrl()}/v1/chat/compact") {
             contentType(ContentType.Application.Json)
             setBody(req)
         }
@@ -314,7 +290,7 @@ class OrchClient(
     )
 
     suspend fun listFiles(workspaceUri: String, dir: String? = null): FileListResponseDto =
-        requestJson() {
+        requestJson {
             get("${cleanBaseUrl()}/v1/files") {
             parameter("workspaceUri", workspaceUri)
             if (!dir.isNullOrBlank()) parameter("dir", dir)
@@ -322,7 +298,7 @@ class OrchClient(
         }
 
     suspend fun readFileContent(workspaceUri: String, path: String): FileContentResponseDto =
-        requestJson() {
+        requestJson {
             get("${cleanBaseUrl()}/v1/files/content") {
             parameter("workspaceUri", workspaceUri)
             parameter("path", path)
@@ -344,7 +320,7 @@ class OrchClient(
     )
 
     suspend fun searchFiles(workspaceUri: String, query: String): FileSearchResponseDto =
-        requestJson() {
+        requestJson {
             get("${cleanBaseUrl()}/v1/files/search") {
             parameter("workspaceUri", workspaceUri)
             parameter("query", query)
@@ -363,7 +339,7 @@ class OrchClient(
     )
 
     suspend fun webSearch(req: WebSearchArgsDto): WebSearchResponseDto =
-        requestJson() {
+        requestJson {
             post("${cleanBaseUrl()}/v1/tools/web-search") {
             contentType(ContentType.Application.Json)
             setBody(req)
@@ -371,12 +347,12 @@ class OrchClient(
         }
 
     suspend fun composioToolkits(): ComposioToolkitsResponseDto =
-        requestJson() {
+        requestJson {
             get("${cleanBaseUrl()}/v1/composio/toolkits")
         }
 
     suspend fun composioSearch(req: ComposioSearchRequestDto): ComposioSearchResponseDto =
-        requestJson() {
+        requestJson {
             post("${cleanBaseUrl()}/v1/composio/search") {
             contentType(ContentType.Application.Json)
             setBody(req)
@@ -384,7 +360,7 @@ class OrchClient(
         }
 
     suspend fun composioExecute(req: ComposioExecuteRequestDto): ComposioExecuteResponseDto =
-        requestJson() {
+        requestJson {
             post("${cleanBaseUrl()}/v1/composio/execute") {
             contentType(ContentType.Application.Json)
             setBody(req)
@@ -392,7 +368,7 @@ class OrchClient(
         }
 
     suspend fun composioConnect(req: ComposioConnectRequestDto): ComposioConnectResponseDto =
-        requestJson() {
+        requestJson {
             post("${cleanBaseUrl()}/v1/composio/connect") {
             contentType(ContentType.Application.Json)
             setBody(req)
@@ -400,21 +376,13 @@ class OrchClient(
         }
 
     suspend fun composioDisconnect(id: String): OkResponseDto =
-        requestJson() {
+        requestJson {
             delete("${cleanBaseUrl()}/v1/composio/connections/$id")
         }
 
     suspend fun utilityTitle(req: UtilityTitleRequestDto): UtilityTitleResponseDto =
-        requestJson() {
+        requestJson {
             post("${cleanBaseUrl()}/v1/utility/title") {
-            contentType(ContentType.Application.Json)
-            setBody(req)
-        }
-        }
-
-    suspend fun createWsTicket(req: WsTicketRequestDto): WsTicketResponseDto =
-        requestJson() {
-            post("${cleanBaseUrl()}/v1/ws/ticket") {
             contentType(ContentType.Application.Json)
             setBody(req)
         }
@@ -425,27 +393,22 @@ class OrchClient(
         cols: Int,
         rows: Int,
     ): ClientWebSocketSession {
-        val ticket = createWsTicket(
-            WsTicketRequestDto(
-                purpose = WsTicketPurpose.TERMINAL,
-                workspaceUri = workspaceUri,
-            ),
-        )
         val wsBase = cleanBaseUrl()
             .replaceFirst("https://", "wss://")
             .replaceFirst("http://", "ws://")
-        return publicHttp.webSocketSession(urlString = "$wsBase${ticket.wsPath}") {
+        return http.webSocketSession(urlString = "$wsBase/v1/terminal/ws") {
             url {
+                parameters.append("workspaceUri", workspaceUri)
                 parameters.append("cols", cols.toString())
                 parameters.append("rows", rows.toString())
             }
         }
     }
 
-    suspend fun openDictationSession(wsPath: String): ClientWebSocketSession {
+    suspend fun openDictationSession(): ClientWebSocketSession {
         val wsBase = cleanBaseUrl()
             .replaceFirst("https://", "wss://")
             .replaceFirst("http://", "ws://")
-        return publicHttp.webSocketSession(urlString = "$wsBase$wsPath")
+        return http.webSocketSession(urlString = "$wsBase/v1/transcribe/ws")
     }
 }

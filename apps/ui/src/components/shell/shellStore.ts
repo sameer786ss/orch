@@ -1,8 +1,8 @@
 import { useEffect } from "react";
 import { create } from "zustand";
-import { IS_WEB } from "../../lib/env";
+import { runtime, type RuntimeAppView } from "../../lib/runtime";
 
-type AppView = "chat" | "integrations";
+type AppView = RuntimeAppView;
 type ViewportClass = "compact" | "medium" | "expanded";
 
 function computeViewportClass(): ViewportClass {
@@ -11,42 +11,6 @@ function computeViewportClass(): ViewportClass {
   if (w <= 640) return "compact";
   if (w <= 1024) return "medium";
   return "expanded";
-}
-
-let pendingWebConnectorOAuthParams: URLSearchParams | null = null;
-
-export function consumeWebConnectorOAuthParams(): URLSearchParams | null {
-  const params = pendingWebConnectorOAuthParams;
-  pendingWebConnectorOAuthParams = null;
-  return params;
-}
-
-function initialWebView(): AppView {
-  if (!IS_WEB || typeof window === "undefined") return "chat";
-  const path = window.location.pathname.replace(/\/+$/, "").toLowerCase();
-  const params = new URLSearchParams(window.location.search);
-  if (params.get("oauth") === "connector") {
-    pendingWebConnectorOAuthParams = new URLSearchParams(params.toString());
-    try {
-      window.history.replaceState(null, "", "/integrations");
-    } catch {
-    }
-    return "integrations";
-  }
-  return path === "/integrations" ? "integrations" : "chat";
-}
-
-function syncWebViewPath(view: AppView) {
-  if (!IS_WEB || typeof window === "undefined") return;
-  const currentPath = window.location.pathname.replace(/\/+$/, "").toLowerCase();
-  if (currentPath === "/auth-callback") return;
-  const targetPath = view === "integrations" ? "/integrations" : "/";
-  if (window.location.pathname !== targetPath) {
-    try {
-      window.history.replaceState(null, "", targetPath);
-    } catch {
-    }
-  }
 }
 
 interface ShellStore {
@@ -63,12 +27,12 @@ const initialViewport = computeViewportClass();
 
 export const useShell = create<ShellStore>((set) => ({
   sidebarOpen: initialViewport !== "compact",
-  view: initialWebView(),
+  view: runtime.navigation.initialView(),
   viewportClass: initialViewport,
   toggleSidebar: () => set((s) => ({ sidebarOpen: !s.sidebarOpen })),
   setSidebarOpen: (sidebarOpen) => set({ sidebarOpen }),
   setView: (view) => {
-    syncWebViewPath(view);
+    runtime.navigation.syncViewPath(view);
     set({ view });
   },
   setViewportClass: (viewportClass) =>

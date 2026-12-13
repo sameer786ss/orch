@@ -2,7 +2,7 @@ import { useEffect, useRef, type MouseEvent, type RefObject } from "react";
 import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
 import { Popover as PopoverPrimitive } from "radix-ui";
-import type { CloudFileEntry } from "../../lib/files";
+import type { DirEntryDto } from "@orch/api-client";
 import { MOTION_FAST } from "../../lib/motion";
 import { getBasename, getDirname } from "../../lib/utils";
 import { FileIcon } from "../common/FileIcon";
@@ -11,7 +11,7 @@ interface SuggestionsProps {
   anchorRef: RefObject<HTMLDivElement | null>;
   open: boolean;
   query: string;
-  fileHits: CloudFileEntry[];
+  fileHits: DirEntryDto[];
   loadingFiles: boolean;
   activeIndex: number;
   onSelectFile: (path: string) => void;

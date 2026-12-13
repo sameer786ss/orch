@@ -68,10 +68,10 @@ import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.LocalOrchAdaptiveInfo
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
-import com.orch.app.ui.theme.OrchGlassHighlight
 import com.orch.app.ui.theme.OrchMotion
 import com.orch.app.ui.theme.OrchShimmerBlock
 import com.orch.app.ui.theme.OrchSuccess
+import com.orch.app.ui.theme.OrchTheme
 import com.orch.app.ui.theme.obsidianAmbientBackdrop
 
 @Composable
@@ -626,7 +626,7 @@ private fun ConnectorLogo(iconUrl: String?) {
         Codicon(
             glyph = Codicons.Extensions,
             contentDescription = null,
-            tint = OrchGlassHighlight.copy(alpha = 0.78f),
+            tint = OrchTheme.colors.glassHighlight.copy(alpha = 0.78f),
             size = 22.dp
         )
     }

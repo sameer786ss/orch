@@ -103,7 +103,7 @@ async function main() {
 
   const events = new UserEventHub();
   const auth = new CloudAuthService(config, db);
-  const budget = new BudgetService(config, db);
+  const budget = new BudgetService(db);
   const activeTerminals = new Map<string, number>();
   const terminalKey = (userId: string, workspaceUri: string) =>
     `${userId}::${workspaceUri}`;
@@ -239,6 +239,8 @@ async function main() {
     noServer: true,
     maxPayload: 2 * 1024 * 1024,
     perMessageDeflate: false,
+    handleProtocols: (protocols) =>
+      protocols.has("orch-bearer") ? "orch-bearer" : false,
   });
 
   server.on("upgrade", async (req, socket, head) => {
@@ -246,13 +248,33 @@ async function main() {
       if (draining) {
         throw OrchError.unavailable("Server is restarting");
       }
+      const origin = req.headers.origin?.trim();
+      if (
+        origin &&
+        origin !== "https://code.orch.live" &&
+        origin !== "https://orch.live" &&
+        origin !== "orch://app"
+      ) {
+        throw OrchError.forbidden("Origin not allowed");
+      }
       const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+      const subprotocols = (req.headers["sec-websocket-protocol"] || "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const bearerIdx = subprotocols.indexOf("orch-bearer");
+      const subprotocolToken =
+        bearerIdx >= 0 && subprotocols[bearerIdx + 1]
+          ? subprotocols[bearerIdx + 1]!
+          : undefined;
+      const user = await auth.authenticateRequest({
+        authorization: subprotocolToken
+          ? `Bearer ${subprotocolToken}`
+          : req.headers.authorization,
+        cookie: req.headers.cookie,
+      });
 
       if (url.pathname === "/v1/transcribe/ws") {
-        const ticket = url.searchParams.get("ticket");
-        if (!ticket || !gateways.consumeWsTicket(ticket, "transcribe")) {
-          throw OrchError.unauthenticated("Valid single-use dictation ticket required");
-        }
         wss.handleUpgrade(req, socket, head, (ws) => {
           gateways.connectAssemblyAiBridge(ws);
         });
@@ -260,18 +282,14 @@ async function main() {
       }
 
       if (url.pathname === "/v1/terminal/ws") {
-        const ticket = url.searchParams.get("ticket");
-        const consumed = ticket ? gateways.consumeWsTicket(ticket, "terminal") : null;
-        if (!consumed) {
-          throw OrchError.unauthenticated("Valid single-use terminal ticket required");
-        }
-        const workspaceUri = consumed.workspaceUri || CLOUD_SCRATCH_WORKSPACE;
+        const workspaceUri =
+          url.searchParams.get("workspaceUri")?.trim() || CLOUD_SCRATCH_WORKSPACE;
         const cols = Math.max(20, Number.parseInt(url.searchParams.get("cols") || "80", 10) || 80);
         const rows = Math.max(10, Number.parseInt(url.searchParams.get("rows") || "24", 10) || 24);
 
-        const sandbox = await resolveUserSandbox(consumed.userId, workspaceUri);
+        const sandbox = await resolveUserSandbox(user.id, workspaceUri);
 
-        const tKey = terminalKey(consumed.userId, workspaceUri);
+        const tKey = terminalKey(user.id, workspaceUri);
         activeTerminals.set(tKey, (activeTerminals.get(tKey) ?? 0) + 1);
 
         wss.handleUpgrade(req, socket, head, async (ws) => {
@@ -364,7 +382,7 @@ async function main() {
             releaseTerminal();
             logger.error({ err }, "failed to create E2B PTY");
             Sentry.withScope((scope) => {
-              scope.setUser({ id: consumed.userId });
+              scope.setUser({ id: user.id });
               scope.setTag("orch.area", "terminal");
               scope.setTag("orch.action", "e2b_pty_create");
               scope.setExtra("workspaceUri", workspaceUri);

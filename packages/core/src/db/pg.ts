@@ -119,7 +119,7 @@ export const pgAuthHandoffs = pgTable(
   {
     code: text("code").primaryKey(),
     codeChallenge: text("code_challenge").notNull(),
-    refreshToken: text("refresh_token").notNull(),
+    firebaseUid: text("firebase_uid").notNull(),
     expiresAt: text("expires_at").notNull(),
     createdAt: text("created_at").notNull(),
   },

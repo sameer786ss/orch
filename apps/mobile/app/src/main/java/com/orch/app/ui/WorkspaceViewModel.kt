@@ -10,6 +10,7 @@ import com.orch.app.data.OrchPreferences
 import com.orch.app.data.OrchSentry
 import com.orch.app.data.artifactDisplayName
 import com.orch.app.data.normalizeFilePath
+import com.orch.app.protocol.CreateProjectRequestDto
 import com.orch.app.protocol.DirEntryDto
 import com.orch.app.protocol.FileDiffDocumentDto
 import com.orch.app.protocol.FileSearchMatchDto
@@ -119,7 +120,7 @@ class WorkspaceViewModel(
     fun refreshProjects() {
         if (projectsJob?.isActive == true) return
         projectsJob = scope.launch {
-            runCatchingSuspend { core.projects() }
+            runCatchingSuspend { core.api.listProjects() }
                 .onSuccess { applyProjects(it) }
                 .onFailure { err ->
                     OrchSentry.captureError(err, area = "workspace", action = "refresh_projects")
@@ -129,7 +130,7 @@ class WorkspaceViewModel(
     }
 
     suspend fun loadProjects(): List<ProjectDto>? {
-        val remote = runCatchingSuspend { core.projects() }.getOrNull() ?: return null
+        val remote = runCatchingSuspend { core.api.listProjects() }.getOrNull() ?: return null
         workspaceState.update { it.copy(projects = remote, projectsFailed = false) }
         return remote
     }
@@ -182,10 +183,12 @@ class WorkspaceViewModel(
         workspaceState.update { it.copy(projectBusy = true, projectError = null) }
         scope.launch {
             runCatchingSuspend {
-                core.createProject(
-                    name = trimmedName,
-                    repoUrl = repoUrl?.trim()?.takeIf { it.isNotEmpty() },
-                    workspace = path?.trim()?.takeIf { it.isNotEmpty() }
+                core.api.createProject(
+                    CreateProjectRequestDto(
+                        name = trimmedName,
+                        repoUrl = repoUrl?.trim()?.takeIf { it.isNotEmpty() },
+                        workspaceUri = path?.trim()?.takeIf { it.isNotEmpty() }
+                    )
                 )
             }.onSuccess { created ->
                 generalSelected = false
@@ -201,7 +204,7 @@ class WorkspaceViewModel(
                     )
                 }
                 scope.launch { preferences.setActiveProjectId(created.id) }
-                scope.launch { core.warmProject(created.id) }
+                scope.launch { runCatchingSuspend { core.api.warmProject(created.id) } }
                 onStartNewChat(created.id)
                 onSuccess()
             }.onFailure { error ->
@@ -238,7 +241,7 @@ class WorkspaceViewModel(
     private fun refreshWorkspaceSessions(workspace: String) {
         scope.launch {
             val page = runCatchingSuspend {
-                core.sessionsPage(workspace = workspace, limit = SessionsViewModel.SESSIONS_PAGE_SIZE, cursor = null)
+                core.api.listSessions(workspaceUri = workspace, limit = SessionsViewModel.SESSIONS_PAGE_SIZE, cursor = null)
             }.getOrNull() ?: return@launch
             onMergeWorkspaceSessions(page.sessions)
         }
@@ -249,7 +252,7 @@ class WorkspaceViewModel(
         val deletedProject = workspaceState.value.projects.firstOrNull { it.id == projectId }
         workspaceState.update { it.copy(deletingProjectId = projectId, projectError = null) }
         scope.launch {
-            runCatchingSuspend { core.deleteProject(projectId) }
+            runCatchingSuspend { core.api.deleteProject(projectId) }
                 .onSuccess {
                     val remaining = workspaceState.value.projects.filterNot { it.id == projectId }
                     val nextActive = if (workspaceState.value.activeProjectId == projectId) {
@@ -284,7 +287,7 @@ class WorkspaceViewModel(
         } else {
             onProjectChangedForChat(project)
         }
-        scope.launch { core.warmProject(project.id) }
+        scope.launch { runCatchingSuspend { core.api.warmProject(project.id) } }
     }
 
     fun browseFiles(

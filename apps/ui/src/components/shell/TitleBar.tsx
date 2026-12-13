@@ -1,5 +1,5 @@
 import { useArtifactsStore } from "../../lib/artifacts";
-import { IS_WEB } from "../../lib/env";
+import { runtime } from "../../lib/runtime";
 import { IS_MAC } from "../../lib/utils";
 import { useWorkspaceStore } from "../../lib/workspaces";
 import { FinderLogo } from "../common/BrandIcons";
@@ -64,7 +64,7 @@ export function TitleBar({ shell = false }: { shell?: boolean }) {
     <header className="titlebar">
       <div className="titlebar-side">
         <TrafficSpacer />
-        {(IS_WEB || !IS_MAC) && (
+        {runtime.showWindowBrand && (
           <span className="titlebar-brand">
             <img src="/icon.png" alt="" className="titlebar-icon" />
             <span className="titlebar-wordmark">Orch</span>
@@ -76,7 +76,7 @@ export function TitleBar({ shell = false }: { shell?: boolean }) {
         {shell && <Title />}
       </div>
       <div className="titlebar-side titlebar-end">
-        {shell && !IS_WEB && <UpdateBadge />}
+        {shell && runtime.supportsUpdater && <UpdateBadge />}
         {shell && <QuickFilesButton />}
         {shell && <PanelToggle />}
       </div>

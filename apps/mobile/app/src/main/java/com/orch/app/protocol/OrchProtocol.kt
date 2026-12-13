@@ -12,7 +12,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
 object OrchConstants {
-    const val DEFAULT_CLOUD_API_URL = "https://orchapi.duckdns.org"
+    const val DEFAULT_CLOUD_API_URL = "https://api.orch.live"
     const val DEFAULT_WEB_APP_URL = "https://orch.live"
     const val CLOUD_SCRATCH_WORKSPACE = "cloud://scratch"
     const val LOCAL_SCRATCH_WORKSPACE = "local://scratch"
@@ -166,14 +166,6 @@ enum class WebSearchTopic(val wireName: String) {
     NEWS("news"),
     @SerialName("finance")
     FINANCE("finance"),
-}
-
-@Serializable
-enum class WsTicketPurpose(val wireName: String) {
-    @SerialName("terminal")
-    TERMINAL("terminal"),
-    @SerialName("transcribe")
-    TRANSCRIBE("transcribe"),
 }
 
 // =============================================================================
@@ -445,15 +437,8 @@ data class HealthResponseDto(
 )
 
 @Serializable
-data class AndroidReleaseDto(
-    val versionCode: Long,
-    val versionName: String,
-    val tag: String,
-    val downloadUrl: String,
-    val sha256: String,
-    val sizeBytes: Long,
-    val releaseNotes: String? = null,
-    val mandatory: Boolean? = null,
+data class AuthHandoffResponseDto(
+    val code: String,
 )
 
 @Serializable
@@ -464,21 +449,13 @@ data class ApiErrorDto(
 )
 
 @Serializable
-data class AuthHandoffResponseDto(
-    val code: String,
-)
-
-@Serializable
 data class AuthHandoffRequestDto(
     val codeChallenge: String,
-    val refreshToken: String,
 )
 
 @Serializable
-data class AuthTokensResponseDto(
-    val idToken: String,
-    val refreshToken: String,
-    val expiresIn: Long,
+data class AuthExchangeResponseDto(
+    val customToken: String,
     val user: AuthUserDto,
 )
 
@@ -498,8 +475,8 @@ data class AuthExchangeRequestDto(
 )
 
 @Serializable
-data class AuthRefreshRequestDto(
-    val refreshToken: String,
+data class AuthSessionResponseDto(
+    val user: AuthUserDto,
 )
 
 @Serializable
@@ -514,7 +491,6 @@ data class BootstrapResponseDto(
     val limits: ClientLimitsDto,
     val budget: BudgetStatusDto,
     val projects: List<ProjectDto> = emptyList(),
-    val latestAndroidRelease: AndroidReleaseDto? = null,
 )
 
 @Serializable
@@ -796,7 +772,7 @@ data class ComposioToolkitDto(
     val name: String,
     val description: String,
     val logo: String? = null,
-    val categories: List<String> = emptyList(),
+    val categories: List<String>? = null,
     val connected: Boolean,
     val connectionId: String? = null,
 )
@@ -856,18 +832,4 @@ data class UtilityTitleResponseDto(
 @Serializable
 data class UtilityTitleRequestDto(
     val prompt: String,
-)
-
-@Serializable
-data class WsTicketResponseDto(
-    val ticket: String,
-    val wsPath: String,
-    val expiresInSecs: Long,
-    val sampleRate: Long? = null,
-)
-
-@Serializable
-data class WsTicketRequestDto(
-    val purpose: WsTicketPurpose,
-    val workspaceUri: String? = null,
 )

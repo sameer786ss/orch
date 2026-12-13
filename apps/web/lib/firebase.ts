@@ -1,6 +1,7 @@
 import { createOrchClient, toOrchHttpError } from '@orch/api-client'
 import { DEFAULT_CLOUD_API_URL } from '@orch/protocol'
 import { getApps, initializeApp } from 'firebase/app'
+import { parsePhoneNumberFromString, type CountryCode } from 'libphonenumber-js'
 import {
   GoogleAuthProvider,
   RecaptchaVerifier,
@@ -16,28 +17,49 @@ import {
 } from 'firebase/auth'
 
 export function getCloudApiUrl(): string {
-  return (process.env.NEXT_PUBLIC_CLOUD_API_URL || DEFAULT_CLOUD_API_URL)
-    .trim()
-    .replace(/\/+$/, '')
+  return DEFAULT_CLOUD_API_URL
 }
 
-const ALLOWED_REDIRECT_URIS = new Set([
-  'orch://auth-callback',
-  'https://code.orch.live/auth-callback',
-  'http://localhost:5173/auth-callback',
-])
+const ANDROID_CALLBACK_URI = 'https://orch.live/auth/android-callback'
 
-const E164_REGEX = /^\+[1-9]\d{7,14}$/
-
-export function validateRedirectUri(raw: string | null): string | null {
+export function validateRedirectUri(
+  raw: string | null,
+  platform: 'web' | 'desktop' | 'mobile',
+): string | null {
+  if (platform === 'web') return null
   if (!raw) return null
   const trimmed = raw.trim()
-  return ALLOWED_REDIRECT_URIS.has(trimmed) ? trimmed : null
+  if (platform === 'mobile') {
+    return trimmed === ANDROID_CALLBACK_URI ? trimmed : null
+  }
+  try {
+    const parsed = new URL(trimmed)
+    const port = Number.parseInt(parsed.port, 10)
+    if (
+      parsed.protocol === 'http:' &&
+      parsed.hostname === '127.0.0.1' &&
+      Number.isInteger(port) &&
+      port >= 1024 &&
+      port <= 65535 &&
+      parsed.pathname === '/auth-callback' &&
+      !parsed.search &&
+      !parsed.hash
+    ) {
+      return parsed.toString()
+    }
+  } catch {
+  }
+  return null
 }
 
-export function normalizePhoneE164(raw: string): string | null {
-  const compact = raw.trim().replace(/[\s\-()]/g, '')
-  return E164_REGEX.test(compact) ? compact : null
+export function normalizePhoneE164(raw: string, countryIso?: string): string | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  const parsed = parsePhoneNumberFromString(
+    trimmed,
+    countryIso ? (countryIso.toUpperCase() as CountryCode) : undefined,
+  )
+  return parsed?.isValid() ? parsed.number : null
 }
 
 function resolveAuthDomain(): string {
@@ -66,7 +88,6 @@ function getFirebaseAuth() {
 
 export interface SignedInSession {
   idToken: string
-  refreshToken: string
   user: {
     id: string
     email: string | null
@@ -143,13 +164,8 @@ export async function buildSignedInSession(user: User): Promise<SignedInSession>
     throw new Error('Phone verification is required to complete sign-in.')
   }
   const idToken = await user.getIdToken(true)
-  const refreshToken = user.refreshToken
-  if (!refreshToken) {
-    throw new Error('Authentication provider did not return a refresh token.')
-  }
   return {
     idToken,
-    refreshToken,
     user: {
       id: user.uid,
       email: user.email ?? null,
@@ -195,13 +211,24 @@ export async function createAuthHandoff(
   const res = await client.POST('/v1/auth/handoff', {
     body: {
       codeChallenge,
-      refreshToken: session.refreshToken,
     },
   })
   if (!res.response.ok || !res.data) {
     throw toOrchHttpError(res.response.status, res.error)
   }
   return res.data.code
+}
+
+export async function createWebAuthSession(session: SignedInSession): Promise<void> {
+  const client = createOrchClient({
+    baseUrl: getCloudApiUrl(),
+    getToken: () => session.idToken,
+    credentials: 'include',
+  })
+  const res = await client.POST('/v1/auth/session')
+  if (!res.response.ok || !res.data) {
+    throw toOrchHttpError(res.response.status, res.error)
+  }
 }
 
 function getFirebaseErrorCode(err: unknown): string | null {

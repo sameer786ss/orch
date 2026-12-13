@@ -61,10 +61,10 @@ import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
-import com.orch.app.ui.theme.OrchGlassHighlight
 import com.orch.app.ui.theme.OrchMotion
 import com.orch.app.ui.theme.OrchShimmerText
 import com.orch.app.ui.theme.OrchSuccess
+import com.orch.app.ui.theme.OrchTheme
 import com.orch.app.ui.theme.obsidianFrostedDrawer
 import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.delay
@@ -199,7 +199,7 @@ fun SessionsDrawer(
                 onClick = onConnectors,
                 shape = MaterialTheme.shapes.medium,
                 color = if (onConnectorsScreen) {
-                    OrchGlassHighlight.copy(alpha = 0.12f)
+                    OrchTheme.colors.glassHighlight.copy(alpha = 0.12f)
                 } else {
                     MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.84f)
                 },
@@ -220,7 +220,7 @@ fun SessionsDrawer(
                         tint = if (onConnectorsScreen) {
                             MaterialTheme.colorScheme.primary
                         } else {
-                            OrchGlassHighlight.copy(alpha = 0.80f)
+                            OrchTheme.colors.glassHighlight.copy(alpha = 0.80f)
                         },
                         size = 18.dp
                     )
@@ -451,6 +451,7 @@ fun SessionsDrawer(
             )
         }
     }
+    }
 }
 
 @Composable
@@ -472,23 +473,18 @@ private fun SessionItem(
             null
         }
     }
+    Surface(
+        shape = shape,
+        color = if (selected) OrchTheme.colors.glassHighlight.copy(alpha = 0.11f) else Color.Transparent,
+        border = if (selected) OrchGlass.CardBorderHighlighted else null,
+        modifier = modifier.fillMaxWidth()
+    ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = modifier
+        modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .clip(shape)
-            .background(
-                if (selected) OrchGlassHighlight.copy(alpha = 0.11f) else Color.Transparent
-            )
-            .then(
-                if (selected) {
-                    Modifier.border(border = OrchGlass.CardBorderHighlighted, shape = shape)
-                } else {
-                    Modifier
-                }
-            )
             .combinedClickable(
                 role = Role.Button,
                 onClick = onClick,
@@ -539,6 +535,7 @@ private fun SessionItem(
                 maxLines = 1
             )
         }
+    }
     }
 }
 

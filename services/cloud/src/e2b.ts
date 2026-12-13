@@ -18,6 +18,7 @@ import {
   sortDirEntries,
 } from "@orch/core";
 import {
+  E2B_IDLE_PAUSE_SECS,
   MAX_ATTACHMENT_SOURCE_BYTES,
   MAX_DIR_ENTRIES,
   MAX_SEARCH_RESULTS,
@@ -31,7 +32,6 @@ import {
 } from "@orch/protocol";
 import { Sandbox } from "e2b";
 import { randomUUID } from "node:crypto";
-import os from "node:os";
 import path from "node:path";
 import type { CloudConfig } from "./config.ts";
 
@@ -55,7 +55,6 @@ function shellQuote(arg: string): string {
 }
 
 const SANDBOX_HOME = "/home/user";
-const HOST_HOME = os.homedir().replace(/\\/g, "/").replace(/\/+$/, "");
 
 function confineRemotePath(relPath: string): string {
   const raw = relPath.trim().replace(/\\/g, "/");
@@ -67,12 +66,6 @@ function confineRemotePath(relPath: string): string {
   }
   if (candidate.startsWith("~/")) {
     candidate = candidate.slice(2);
-  } else if (
-    HOST_HOME &&
-    HOST_HOME !== SANDBOX_HOME &&
-    (candidate === HOST_HOME || candidate.startsWith(`${HOST_HOME}/`))
-  ) {
-    candidate = candidate.slice(HOST_HOME.length).replace(/^\/+/, "") || ".";
   }
 
   const isAbs = candidate.startsWith("/");
@@ -80,26 +73,8 @@ function confineRemotePath(relPath: string): string {
     ? path.posix.normalize(candidate)
     : path.posix.normalize(`${WORKSPACE_ROOT}/${candidate}`);
 
-  if (resolved === WORKSPACE_ROOT) return WORKSPACE_ROOT;
-  if (resolved.startsWith(`${WORKSPACE_ROOT}/`)) return resolved;
-
-  if (
-    isAbs &&
-    !resolved.startsWith("/home/") &&
-    !resolved.startsWith("/root") &&
-    !resolved.startsWith("/etc") &&
-    !resolved.startsWith("/proc") &&
-    !resolved.startsWith("/sys") &&
-    !resolved.startsWith("/var") &&
-    !resolved.startsWith("/usr") &&
-    !resolved.startsWith("/bin") &&
-    !resolved.startsWith("/sbin") &&
-    !resolved.startsWith("/dev")
-  ) {
-    const mapped = path.posix.normalize(`${WORKSPACE_ROOT}/${resolved.replace(/^\/+/, "")}`);
-    if (mapped === WORKSPACE_ROOT || mapped.startsWith(`${WORKSPACE_ROOT}/`)) {
-      return mapped;
-    }
+  if (resolved === WORKSPACE_ROOT || resolved.startsWith(`${WORKSPACE_ROOT}/`)) {
+    return resolved;
   }
 
   throw OrchError.badRequest(
@@ -276,7 +251,7 @@ export class CloudE2bManager {
       if (now - lease.lastTimeoutBumpAt >= TIMEOUT_BUMP_INTERVAL_MS) {
         lease.lastTimeoutBumpAt = now;
         void sandbox
-          .setTimeout(this.config.e2bIdlePauseSecs * 1000)
+          .setTimeout(E2B_IDLE_PAUSE_SECS * 1000)
           .catch(() => undefined);
       }
       break;
@@ -297,7 +272,7 @@ export class CloudE2bManager {
         existing.lastUsedAt = now;
         existing.lastTimeoutBumpAt = now;
         await existing.sandbox
-          .setTimeout(this.config.e2bIdlePauseSecs * 1000)
+          .setTimeout(E2B_IDLE_PAUSE_SECS * 1000)
           .catch(() => undefined);
         return existing.sandbox;
       }
@@ -321,14 +296,14 @@ export class CloudE2bManager {
           }).catch(() => null);
           if (sandbox) {
             await sandbox
-              .setTimeout(this.config.e2bIdlePauseSecs * 1000)
+              .setTimeout(E2B_IDLE_PAUSE_SECS * 1000)
               .catch(() => undefined);
           }
         }
         if (!sandbox) {
           sandbox = await Sandbox.create(this.config.e2bTemplateId, {
             apiKey: this.config.e2bApiKey,
-            timeoutMs: this.config.e2bIdlePauseSecs * 1000,
+            timeoutMs: E2B_IDLE_PAUSE_SECS * 1000,
             lifecycle: {
               onTimeout: "pause",
               autoResume: true,
@@ -903,14 +878,14 @@ export class CloudE2bManager {
 
   private async reconcileLeases(): Promise<void> {
     const now = Date.now();
-    const cutoff = now - this.config.e2bIdlePauseSecs * 1000;
+    const cutoff = now - E2B_IDLE_PAUSE_SECS * 1000;
     for (const [key, lease] of this.leases) {
       if (this.activeCheck?.(lease.userId, lease.workspaceUri)) {
         lease.lastUsedAt = now;
         if (now - lease.lastTimeoutBumpAt >= TIMEOUT_BUMP_INTERVAL_MS) {
           lease.lastTimeoutBumpAt = now;
           void lease.sandbox
-            .setTimeout(this.config.e2bIdlePauseSecs * 1000)
+            .setTimeout(E2B_IDLE_PAUSE_SECS * 1000)
             .catch(() => undefined);
         }
         continue;

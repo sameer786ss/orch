@@ -1,12 +1,11 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
-import type { ToolDiffSummary } from "./diffs";
+import type { ToolDiffSummaryDto } from "@orch/protocol";
 import { clearDiffCache } from "./diffs";
 import { clearMediaUrlCache } from "./images";
-import type { DocumentArtifactKind } from "./native";
 import { addSentryBreadcrumb } from "./sentry";
 import { newId } from "./transport";
-import { getBasename, getExt, toRelativeWorkspacePath } from "./utils";
+import { getBasename, getExt, toRelativeWorkspacePath, type DocumentArtifactKind } from "./utils";
 import { useWorkspaceStore } from "./workspaces";
 
 function normalizeWorkspacePath(filePath: string): string {
@@ -42,7 +41,7 @@ export interface ArtifactTab {
   kind: ArtifactKind;
   path?: string;
   label?: string;
-  diff?: ToolDiffSummary;
+  diff?: ToolDiffSummaryDto;
 }
 
 interface ArtifactsState {
@@ -56,7 +55,7 @@ interface ArtifactsState {
 
 interface ArtifactsActions {
   openFile: (path: string) => void;
-  openDiff: (summary: ToolDiffSummary) => void;
+  openDiff: (summary: ToolDiffSummaryDto) => void;
   openTerminal: () => void;
   fileWritten: (path: string) => void;
   bumpTreeVersion: () => void;
@@ -113,7 +112,7 @@ export const useArtifactsStore = create(
       });
     },
 
-    openDiff: (summary: ToolDiffSummary) => {
+    openDiff: (summary: ToolDiffSummaryDto) => {
       const cleanPath = normalizeWorkspacePath(summary.path);
       addSentryBreadcrumb("ui", "open artifact diff");
       set((s) => {

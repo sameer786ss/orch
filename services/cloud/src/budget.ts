@@ -1,8 +1,7 @@
 import { OrchError, pgBudgetUsage } from "@orch/core";
-import { ERROR_CODES, computeTurnCostUsd, type BudgetStatusDto, type Usage } from "@orch/protocol";
+import { ERROR_CODES, MONTHLY_BUDGET_USD, computeTurnCostUsd, type BudgetStatusDto, type Usage } from "@orch/protocol";
 import { and, eq, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
-import type { CloudConfig } from "./config.ts";
 
 export function currentMonthStartUtc(now = new Date()): string {
   const y = now.getUTCFullYear();
@@ -12,7 +11,6 @@ export function currentMonthStartUtc(now = new Date()): string {
 
 export class BudgetService {
   constructor(
-    private readonly config: CloudConfig,
     private readonly db: PostgresJsDatabase<Record<string, never>>,
   ) {}
 
@@ -30,7 +28,7 @@ export class BudgetService {
       .limit(1);
 
     const spentUsd = rows[0]?.spentUsd ?? 0;
-    const limitUsd = this.config.monthlyBudgetUsd;
+    const limitUsd = MONTHLY_BUDGET_USD;
     const remainingUsd = Math.max(0, limitUsd - spentUsd);
     return {
       monthStart,

@@ -1,11 +1,10 @@
-import { useEffect, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, type ReactNode } from "react";
 import { domAnimation, LazyMotion, MotionConfig } from "motion/react";
 import { ErrorBoundary, type FallbackProps } from "react-error-boundary";
 import { useAuthStore } from "./lib/auth";
 import { useConnectorsStore } from "./lib/connectors";
-import { IS_WEB } from "./lib/env";
 import { useCloudEvents } from "./lib/events";
-import { native } from "./lib/native";
+import { runtime } from "./lib/runtime";
 import { Sentry } from "./lib/sentry";
 import { useChatStore } from "./lib/store";
 import { useUpdaterStore } from "./lib/updater";
@@ -15,38 +14,23 @@ import { TooltipProvider } from "./components/ui/Tooltip";
 import { FileFinder } from "./components/panel/FileFinder";
 import { AccountDialog } from "./components/projects/AccountDialog";
 import { NewProjectDialog } from "./components/projects/NewProjectDialog";
-import { Frame } from "./components/shell/Frame";
 import { TitleBar } from "./components/shell/TitleBar";
-import { SignIn } from "./components/screens/SignIn";
+
+const Frame = lazy(() => import("./components/shell/Frame").then((m) => ({ default: m.Frame })));
+const SignIn = lazy(() => import("./components/screens/SignIn").then((m) => ({ default: m.SignIn })));
 
 function Shell() {
   useCloudEvents();
   useEffect(() => {
-    if (IS_WEB) return;
-    let unsub: (() => void) | undefined;
-    void native
-      .onDeepLink((url) => {
-        try {
-          const parsed = new URL(url);
-          if (
-            parsed.protocol === "orch:" &&
-            parsed.hostname.toLowerCase() === "oauth" &&
-            parsed.pathname.replace(/\/+$/, "").toLowerCase() === "/composio"
-          ) {
-            void useConnectorsStore.getState().handleOAuthCallback(parsed.searchParams);
-          }
-        } catch {
-          // ignore malformed deep link URL
-        }
-      })
-      .then((fn) => {
-        unsub = fn;
-      });
-    return () => unsub?.();
+    return runtime.onConnectorCallback((params) => {
+      void useConnectorsStore.getState().handleOAuthCallback(params);
+    });
   }, []);
   return (
     <div className="app">
-      <Frame />
+      <Suspense fallback={<Loading />}>
+        <Frame />
+      </Suspense>
       <FileFinder />
     </div>
   );
@@ -89,17 +73,29 @@ function Window({ shell = false, children }: { shell?: boolean; children: ReactN
 
 function Root() {
   const authStatus = useAuthStore((s) => s.status);
+  const authError = useAuthStore((s) => s.error);
   const initializeAuth = useAuthStore((s) => s.initialize);
+  const signInWithGoogle = useAuthStore((s) => s.signInWithGoogle);
   const initializeChat = useChatStore((s) => s.initialize);
   const startUpdater = useUpdaterStore((s) => s.start);
   const workspaceStatus = useWorkspaceStore((s) => s.status);
+  const autoRedirectWebSignIn =
+    runtime.kind === "web" && authStatus === "signedOut" && !authError;
 
   useEffect(() => {
     void initializeAuth();
   }, [initializeAuth]);
 
   useEffect(() => {
-    if (!IS_WEB && authStatus !== "loading" && import.meta.env.PROD) void startUpdater();
+    if (autoRedirectWebSignIn) {
+      void signInWithGoogle();
+    }
+  }, [autoRedirectWebSignIn, signInWithGoogle]);
+
+  useEffect(() => {
+    if (runtime.supportsUpdater && authStatus !== "loading" && import.meta.env.PROD) {
+      void startUpdater();
+    }
   }, [authStatus, startUpdater]);
 
   useEffect(() => {
@@ -107,15 +103,24 @@ function Root() {
   }, [workspaceStatus, initializeChat]);
 
   let screen: ReactNode;
-  if (authStatus === "loading") screen = <Window><Loading /></Window>;
-  else if (authStatus === "signedOut") screen = <Window><SignIn /></Window>;
-  else if (workspaceStatus === "loading" || workspaceStatus === "idle") screen = <Window><Loading /></Window>;
-  else
+  if (authStatus === "loading" || autoRedirectWebSignIn) screen = <Window><Loading /></Window>;
+  else if (authStatus === "signedOut") {
+    screen = (
+      <Window>
+        <Suspense fallback={<Loading />}>
+          <SignIn />
+        </Suspense>
+      </Window>
+    );
+  } else if (workspaceStatus === "loading" || workspaceStatus === "idle") {
+    screen = <Window><Loading /></Window>;
+  } else {
     screen = (
       <Window shell>
         <Shell />
       </Window>
     );
+  }
 
   return (
     <>

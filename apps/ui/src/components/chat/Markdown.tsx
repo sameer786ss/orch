@@ -5,7 +5,7 @@ import "katex/dist/katex.min.css";
 import "streamdown/styles.css";
 import { useArtifactsStore } from "../../lib/artifacts";
 import { useWorkspaceImageUrl } from "../../lib/images";
-import { native } from "../../lib/native";
+import { runtime } from "../../lib/runtime";
 import { orchCodePlugin } from "../../lib/shiki";
 import { createMentionRegex, looksLikePath } from "../../lib/utils";
 import { FileChip } from "../common/FileChip";
@@ -126,7 +126,7 @@ const COMPONENTS: Components = {
     if (!isSafeExternalHref(link)) {
       return <span>{children}</span>;
     }
-    const openExternalLink = () => void native.openExternal(link);
+    const openExternalLink = () => void runtime.openExternal(link);
     return (
       <a
         {...props}
@@ -152,7 +152,7 @@ const COMPONENTS: Components = {
     if (!source) return null;
     if (/^https?:/i.test(source)) {
       return (
-        <Button variant="subtle" size="sm" title={source} onClick={() => void native.openExternal(source)}>
+        <Button variant="subtle" size="sm" title={source} onClick={() => void runtime.openExternal(source)}>
           <span>{alt || "Remote image"}</span>
           <Codicon name="link-external" />
         </Button>

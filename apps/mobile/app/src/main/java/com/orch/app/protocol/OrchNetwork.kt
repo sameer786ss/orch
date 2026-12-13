@@ -85,19 +85,6 @@ object OrchNetwork {
             .build()
     }
 
-    val publicKtor: HttpClient by lazy {
-        HttpClient(OkHttp) {
-            engine { preconfigured = streamOkHttp }
-            install(ContentNegotiation) { json(OrchJson) }
-            install(WebSockets)
-            install(HttpTimeout) {
-                connectTimeoutMillis = 15_000L
-                socketTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
-                requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
-            }
-        }
-    }
-
     fun authenticatedKtor(
         baseUrl: String = BuildConfig.CLOUD_API_URL,
         tokenLoader: suspend (forceRefresh: Boolean) -> String?,
@@ -124,11 +111,7 @@ object OrchNetwork {
                     val targetHost = Url(baseUrl).host
                     request.url.host == targetHost &&
                         path != "/health" &&
-                        !path.startsWith("/v1/releases/android") &&
-                        !path.startsWith("/v1/auth/exchange") &&
-                        !path.startsWith("/v1/auth/refresh") &&
-                        !path.startsWith("/v1/terminal/ws") &&
-                        !path.startsWith("/v1/transcribe/ws")
+                        !path.startsWith("/v1/auth/exchange")
                 }
             }
         }

@@ -1,14 +1,16 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
+import type {
+  DiffLineDto,
+  FileDiffDocumentDto,
+  ToolDiffSummaryDto,
+} from "@orch/protocol";
 import { useArtifactsStore } from "../../lib/artifacts";
 import {
   diffChangeLabel,
   fetchDiffDocument,
   formatUnifiedPatch,
   peekDiffDocument,
-  type DiffLine,
-  type FileDiffDocument,
-  type ToolDiffSummary,
 } from "../../lib/diffs";
 import { highlightSourceTokens, languageForPath, type TokenSpan } from "../../lib/shiki";
 import { errorMessage } from "../../lib/transport";
@@ -19,7 +21,7 @@ import { Crumbs } from "./Crumbs";
 
 type UnifiedRow =
   | { kind: "hunk"; key: string; header: string }
-  | { kind: "line"; key: string; line: DiffLine; tokenIndex: number };
+  | { kind: "line"; key: string; line: DiffLineDto; tokenIndex: number };
 
 interface IndexedDiff {
   rows: UnifiedRow[];
@@ -27,7 +29,7 @@ interface IndexedDiff {
   gutterChars: number;
 }
 
-function buildIndexedDiff(doc: FileDiffDocument): IndexedDiff {
+function buildIndexedDiff(doc: FileDiffDocumentDto): IndexedDiff {
   const rows: UnifiedRow[] = [];
   const codeLines: string[] = [];
   let maxLine = 1;
@@ -65,9 +67,9 @@ function renderCode(spans: TokenSpan[] | undefined, fallback: string) {
 const LINE_HEIGHT = 20;
 const PAD = 8;
 
-export const DiffView = memo(function DiffView({ summary }: { summary: ToolDiffSummary }) {
+export const DiffView = memo(function DiffView({ summary }: { summary: ToolDiffSummaryDto }) {
   const scrollRef = useRef<HTMLDivElement>(null);
-  const [doc, setDoc] = useState<FileDiffDocument | null>(() => peekDiffDocument(summary.id));
+  const [doc, setDoc] = useState<FileDiffDocumentDto | null>(() => peekDiffDocument(summary.id));
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [tokens, setTokens] = useState<TokenSpan[][] | null>(null);

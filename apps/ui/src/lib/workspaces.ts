@@ -1,15 +1,9 @@
 import type { ProjectDto } from "@orch/api-client";
-import {
-  CLOUD_SCRATCH_WORKSPACE,
-  CLOUD_WORKSPACE_PREFIX,
-  LOCAL_SCRATCH_WORKSPACE,
-} from "@orch/protocol";
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
-import { IS_WEB } from "./env";
-import { native } from "./native";
+import { runtime } from "./runtime";
 import { addSentryBreadcrumb, captureSentryError, syncSentryScopeContext } from "./sentry";
-import { cloudApi, errorMessage, getTargetClient, type OrchTarget } from "./transport";
+import { api, errorMessage } from "./transport";
 import { getBasename } from "./utils";
 
 const ACTIVE_STORAGE_KEY = "orch.workspace.active";
@@ -17,26 +11,18 @@ const ACTIVE_STORAGE_KEY = "orch.workspace.active";
 export interface WorkspaceRef {
   id: string;
   name: string;
-  kind: OrchTarget;
   path: string;
   repoDir?: string;
   repoUrl?: string;
 }
 
 function projectToWorkspace(p: ProjectDto): WorkspaceRef {
-  const isCloud = p.workspaceUri.startsWith(CLOUD_WORKSPACE_PREFIX);
   return {
     id: p.id,
     name: p.name,
-    kind: isCloud ? "cloud" : "local",
     path: p.workspaceUri,
     repoUrl: p.repoUrl ?? undefined,
   };
-}
-
-export function workspaceMode(ws: WorkspaceRef | null): OrchTarget {
-  if (IS_WEB) return "cloud";
-  return ws?.kind ?? "local";
 }
 
 type WorkspaceStatus = "idle" | "loading" | "ready";
@@ -51,7 +37,7 @@ interface WorkspaceState {
 }
 
 interface WorkspaceActions {
-  initialize: (initialCloudProjects?: ProjectDto[] | null) => Promise<void>;
+  initialize: (initialProjects?: ProjectDto[] | null) => Promise<void>;
   refreshProjects: () => Promise<void>;
   select: (id: string) => Promise<void>;
   selectGeneral: () => Promise<void>;
@@ -63,12 +49,11 @@ interface WorkspaceActions {
   reset: () => void;
   dismissError: () => void;
   activePath: () => string;
-  activeTarget: () => OrchTarget;
 }
 
 const INITIAL_STATE: WorkspaceState = {
   status: "idle",
-  scratchPath: IS_WEB ? CLOUD_SCRATCH_WORKSPACE : LOCAL_SCRATCH_WORKSPACE,
+  scratchPath: runtime.defaultScratchPath,
   current: null,
   projects: [],
   busy: false,
@@ -88,66 +73,37 @@ function saveActiveId(id: string | null): void {
     if (id) localStorage.setItem(ACTIVE_STORAGE_KEY, id);
     else localStorage.removeItem(ACTIVE_STORAGE_KEY);
   } catch {
-    // ignore
   }
 }
 
-async function fetchCloudProjects(): Promise<ProjectDto[]> {
-  const { data, error } = await cloudApi.GET("/v1/projects");
-  if (error || !data) throw new Error(errorMessage(error ?? "Failed to load cloud projects"));
+async function fetchProjects(): Promise<ProjectDto[]> {
+  const { data, error } = await api.GET("/v1/projects");
+  if (error || !data) throw new Error(errorMessage(error ?? "Failed to load projects"));
   return data;
-}
-
-async function fetchLocalProjects(): Promise<ProjectDto[]> {
-  if (IS_WEB || !window.orchDesktop) return [];
-  try {
-    const api = await getTargetClient("local");
-    const { data, error, response } = await api.GET("/v1/projects");
-    if (error || !data) {
-      captureSentryError(error ?? "Failed to load local projects", {
-        area: "workspaces",
-        action: "fetch_local_projects",
-        status: response.status,
-      });
-      return [];
-    }
-    return data;
-  } catch (err) {
-    captureSentryError(err, { area: "workspaces", action: "fetch_local_projects" });
-    return [];
-  }
 }
 
 export const useWorkspaceStore = create(
   immer<WorkspaceState & WorkspaceActions>((set, get) => ({
     ...INITIAL_STATE,
 
-    initialize: async (initialCloudProjects) => {
+    initialize: async (initialProjects) => {
       set((s) => {
         s.status = "loading";
         s.error = null;
       });
       try {
-        const [localList, cloudList] = await Promise.all([
-          fetchLocalProjects(),
-          initialCloudProjects
-            ? Promise.resolve(initialCloudProjects)
-            : fetchCloudProjects().catch((err) => {
-                captureSentryError(err, { area: "workspaces", action: "fetch_cloud_projects" });
-                return [] as ProjectDto[];
-              }),
-        ]);
-        const merged = [...localList, ...cloudList].map(projectToWorkspace);
+        const list = initialProjects ?? (await fetchProjects());
+        const workspaces = list.map(projectToWorkspace);
         const saved = readSavedId();
-        const current = saved ? (merged.find((p) => p.id === saved) ?? null) : null;
+        const current = saved ? (workspaces.find((p) => p.id === saved) ?? null) : null;
 
         set((s) => {
           s.status = "ready";
-          s.projects = merged;
+          s.projects = workspaces;
           s.current = current;
         });
         syncSentryScopeContext({
-          target: current ? current.kind : workspaceMode(null),
+          target: runtime.target,
           workspace: current?.path ?? get().scratchPath,
           workspaceId: current?.id ?? null,
         });
@@ -161,18 +117,12 @@ export const useWorkspaceStore = create(
     },
 
     refreshProjects: async () => {
-      const [localList, cloudList] = await Promise.all([
-        fetchLocalProjects(),
-        fetchCloudProjects().catch((err) => {
-          captureSentryError(err, { area: "workspaces", action: "refresh_cloud_projects" });
-          return [] as ProjectDto[];
-        }),
-      ]);
-      const merged = [...localList, ...cloudList].map(projectToWorkspace);
+      const list = await fetchProjects();
+      const workspaces = list.map(projectToWorkspace);
       set((s) => {
-        s.projects = merged;
+        s.projects = workspaces;
         if (s.current) {
-          s.current = merged.find((p) => p.id === s.current!.id) ?? null;
+          s.current = workspaces.find((p) => p.id === s.current!.id) ?? null;
         }
       });
     },
@@ -185,7 +135,7 @@ export const useWorkspaceStore = create(
       });
       addSentryBreadcrumb("workspace", `select ${found?.path ?? "scratch"}`);
       syncSentryScopeContext({
-        target: workspaceMode(found),
+        target: runtime.target,
         workspace: found?.path ?? get().scratchPath,
       });
       get().warmActive();
@@ -197,20 +147,20 @@ export const useWorkspaceStore = create(
         s.current = null;
       });
       syncSentryScopeContext({
-        target: workspaceMode(null),
+        target: runtime.target,
         workspace: get().scratchPath,
       });
     },
 
     pickAndOpenLocal: async () => {
-      const dir = await native.pickDirectory();
+      if (__ORCH_IS_WEB__) return false;
+      const dir = await runtime.pickDirectory();
       if (!dir) return false;
       set((s) => {
         s.busy = true;
         s.error = null;
       });
       try {
-        const api = await getTargetClient("local");
         const { data: created, error } = await api.POST("/v1/projects", {
           body: {
             name: getBasename(dir) || "Workspace",
@@ -239,6 +189,7 @@ export const useWorkspaceStore = create(
     },
 
     createLocal: async (parentDir, folderName, initGit) => {
+      if (__ORCH_IS_WEB__) return false;
       set((s) => {
         s.busy = true;
         s.error = null;
@@ -246,7 +197,6 @@ export const useWorkspaceStore = create(
       try {
         const cleanParent = parentDir.replace(/[\\/]+$/, "");
         const workspaceUri = `${cleanParent}/${folderName.trim()}`;
-        const api = await getTargetClient("local");
         const { data: created, error } = await api.POST("/v1/projects", {
           body: {
             name: folderName.trim(),
@@ -276,12 +226,13 @@ export const useWorkspaceStore = create(
     },
 
     createCloud: async (name, _path, repoUrl) => {
+      if (!__ORCH_IS_WEB__) return false;
       set((s) => {
         s.busy = true;
         s.error = null;
       });
       try {
-        const { data, error } = await cloudApi.POST("/v1/projects", {
+        const { data, error } = await api.POST("/v1/projects", {
           body: { name: name.trim(), repoUrl: repoUrl?.trim() || null },
         });
         if (error || !data) throw new Error(errorMessage(error ?? "Failed to create cloud project"));
@@ -307,7 +258,6 @@ export const useWorkspaceStore = create(
     remove: async (id) => {
       const target = get().projects.find((p) => p.id === id);
       if (!target) return;
-      const api = await getTargetClient(target.kind);
       const { error, response } = await api.DELETE("/v1/projects/{id}", {
         params: { path: { id } },
       });
@@ -316,7 +266,7 @@ export const useWorkspaceStore = create(
           area: "workspaces",
           action: "delete_project",
           status: response.status,
-          extra: { target: target.kind, projectId: id },
+          extra: { target: runtime.target, projectId: id },
         });
       }
       set((s) => {
@@ -329,9 +279,10 @@ export const useWorkspaceStore = create(
     },
 
     warmActive: () => {
+      if (!__ORCH_IS_WEB__) return;
       const cur = get().current;
-      if (cur?.kind === "cloud") {
-        void cloudApi
+      if (cur) {
+        void api
           .POST("/v1/projects/{id}/warm", { params: { path: { id: cur.id } } })
           .catch((err) => {
             captureSentryError(err, {
@@ -355,7 +306,5 @@ export const useWorkspaceStore = create(
     },
 
     activePath: () => get().current?.path ?? get().scratchPath,
-
-    activeTarget: () => workspaceMode(get().current),
   })),
 );

@@ -70,8 +70,8 @@ import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.icons.FileIcon
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
-import com.orch.app.ui.theme.OrchGlassHighlight
 import com.orch.app.ui.theme.OrchShimmerBlock
+import com.orch.app.ui.theme.OrchTheme
 import com.orch.app.ui.theme.OrchWarning
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -345,7 +345,7 @@ fun ProjectPickerSheet(
                     Codicon(
                         glyph = Codicons.Folder,
                         contentDescription = null,
-                        tint = if (activeProjectId == null) OrchGlassHighlight else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = if (activeProjectId == null) OrchTheme.colors.glassHighlight else MaterialTheme.colorScheme.onSurfaceVariant,
                         size = 18.dp
                     )
                 }
@@ -369,7 +369,7 @@ fun ProjectPickerSheet(
                         Codicon(
                             glyph = Codicons.Folder,
                             contentDescription = null,
-                            tint = if (selected) OrchGlassHighlight else MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = if (selected) OrchTheme.colors.glassHighlight else MaterialTheme.colorScheme.onSurfaceVariant,
                             size = 18.dp
                         )
                     },

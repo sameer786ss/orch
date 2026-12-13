@@ -5,11 +5,11 @@ import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Placeholder from "@tiptap/extension-placeholder";
 import { getBasename } from "../../lib/utils";
-import { revokeAttachmentPreviews } from "../../lib/native";
+import { revokeAttachmentPreviews } from "../../lib/files";
 import { MOTION_FAST, MOTION_HOME_LOWER, MOTION_SMOOTH } from "../../lib/motion";
 import { useChatStore } from "../../lib/store";
 import { useConnectorsStore } from "../../lib/connectors";
-import { useWorkspaceStore, workspaceMode } from "../../lib/workspaces";
+import { useWorkspaceStore } from "../../lib/workspaces";
 import { Attachment } from "../common/Attachment";
 import { FinderLogo } from "../common/BrandIcons";
 import { useFileFinder } from "../panel/FileFinder";
@@ -184,7 +184,7 @@ export function Composer({ home }: { home: boolean }) {
   const canSend = hasContent || attachments.length > 0;
   const latestSession = sessions[0] ?? null;
   const workspaceMeta = [
-    currentProject ? (workspaceMode(currentProject) === "cloud" ? "Cloud workspace" : "Local workspace") : "Shared scratch",
+    currentProject ? (__ORCH_IS_WEB__ ? "Cloud workspace" : "Local workspace") : "Shared scratch",
     sessions.length > 0 ? `${sessions.length} ${sessions.length === 1 ? "session" : "sessions"}` : null,
     connectedCount > 0 ? `${connectedCount} ${connectedCount === 1 ? "integration" : "integrations"}` : null,
   ]

@@ -1,50 +1,20 @@
 import { useEffect, useState } from "react";
 import { create } from "zustand";
 import { Checkbox as CheckboxPrimitive, Label as LabelPrimitive, Tabs as TabsPrimitive } from "radix-ui";
-import { IS_WEB } from "../../lib/env";
-import { native } from "../../lib/native";
+import { runtime } from "../../lib/runtime";
 import { useWorkspaceStore } from "../../lib/workspaces";
 import { DesktopPcLogo, FinderLogo } from "../common/BrandIcons";
 import { Button } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
 import { Dialog } from "../ui/Dialog";
 
-export type ProjectDialogMode = "mode" | "local" | "cloud";
-
 export const useNewProjectDialog = create<{
   open: boolean;
-  mode: ProjectDialogMode;
-  setOpen: (open: boolean, mode?: ProjectDialogMode) => void;
+  setOpen: (open: boolean) => void;
 }>((set) => ({
   open: false,
-  mode: "mode",
-  setOpen: (open, mode) =>
-    set((prev) => ({
-      open,
-      mode: mode ?? (open ? prev.mode : "mode"),
-    })),
+  setOpen: (open) => set({ open }),
 }));
-
-function ModeChooser({ onSelect }: { onSelect: (mode: "local" | "cloud") => void }) {
-  return (
-    <div className="mode-grid">
-      <button type="button" className="card mode-card" onClick={() => onSelect("local")}>
-        <span className="card-icon">
-          <DesktopPcLogo />
-        </span>
-        <strong>Local project</strong>
-        <span className="card-text">Open or create a repository folder directly on this computer.</span>
-      </button>
-      <button type="button" className="card mode-card" onClick={() => onSelect("cloud")}>
-        <span className="card-icon">
-          <Codicon name="cloud" />
-        </span>
-        <strong>Cloud project</strong>
-        <span className="card-text">Spin up an isolated cloud workspace with terminal and git sync.</span>
-      </button>
-    </div>
-  );
-}
 
 function LocalView({ onDone }: { onDone: () => void }) {
   const pickAndOpen = useWorkspaceStore((s) => s.pickAndOpenLocal);
@@ -59,7 +29,7 @@ function LocalView({ onDone }: { onDone: () => void }) {
   const [localError, setLocalError] = useState<string | null>(null);
 
   const chooseParent = async () => {
-    const selected = await native.pickDirectory();
+    const selected = await runtime.pickDirectory();
     if (selected) {
       setParentDir(selected);
       setLocalError(null);
@@ -261,8 +231,6 @@ function CloudView({ onDone }: { onDone: () => void }) {
 
 export function NewProjectDialog() {
   const open = useNewProjectDialog((s) => s.open);
-  const rawMode = useNewProjectDialog((s) => s.mode);
-  const mode: ProjectDialogMode = IS_WEB ? "cloud" : rawMode;
   const setOpen = useNewProjectDialog((s) => s.setOpen);
   const dismissWorkspaceError = useWorkspaceStore((s) => s.dismissError);
 
@@ -272,47 +240,24 @@ export function NewProjectDialog() {
     }
   }, [open, dismissWorkspaceError]);
 
-  const title =
-    mode === "mode"
-      ? "New project"
-      : mode === "local"
-        ? "Local project"
-        : "New cloud workspace";
-  const subtitle =
-    mode === "mode"
-      ? "Choose where your project files and terminal should live."
-      : mode === "local"
-        ? "Connect a local directory from this machine."
-        : "Provision a workspace synced across sessions and devices.";
-
   return (
     <Dialog
       open={open}
       onOpenChange={(next) => setOpen(next)}
-      title={title}
-      subtitle={subtitle}
-      iconNode={mode === "local" ? <DesktopPcLogo /> : undefined}
-      icon={mode === "local" ? undefined : "cloud"}
+      title={__ORCH_IS_WEB__ ? "New cloud workspace" : "Local project"}
+      subtitle={
+        __ORCH_IS_WEB__
+          ? "Provision a workspace synced across sessions and devices."
+          : "Connect a local directory from this machine."
+      }
+      iconNode={__ORCH_IS_WEB__ ? undefined : <DesktopPcLogo />}
+      icon={__ORCH_IS_WEB__ ? "cloud" : undefined}
     >
-      {!IS_WEB && mode !== "mode" && (
-        <TabsPrimitive.Root value={mode} onValueChange={(v) => setOpen(true, v as "local" | "cloud")}>
-          <div className="dialog-bar">
-            <TabsPrimitive.List className="segmented" aria-label="Project environment">
-              <TabsPrimitive.Trigger value="local" className="seg-btn" data-active={mode === "local"}>
-                <Codicon name="folder" />
-                <span>Local</span>
-              </TabsPrimitive.Trigger>
-              <TabsPrimitive.Trigger value="cloud" className="seg-btn" data-active={mode === "cloud"}>
-                <Codicon name="cloud" />
-                <span>Cloud</span>
-              </TabsPrimitive.Trigger>
-            </TabsPrimitive.List>
-          </div>
-        </TabsPrimitive.Root>
+      {__ORCH_IS_WEB__ ? (
+        <CloudView onDone={() => setOpen(false)} />
+      ) : (
+        <LocalView onDone={() => setOpen(false)} />
       )}
-      {mode === "mode" && <ModeChooser onSelect={(selected) => setOpen(true, selected)} />}
-      {mode === "local" && <LocalView onDone={() => setOpen(false)} />}
-      {mode === "cloud" && <CloudView onDone={() => setOpen(false)} />}
     </Dialog>
   );
 }

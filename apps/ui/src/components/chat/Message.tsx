@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as m from "motion/react-m";
 import { Collapsible as CollapsiblePrimitive } from "radix-ui";
-import type { ChatMessageView, MessageItemView, ToolIcon } from "../../lib/viewTypes";
+import type { ChatMessageViewDto, MessageItemViewDto, ToolIcon } from "@orch/protocol";
 import { formatDurationSeconds, useLiveDurationMs } from "../../lib/diffs";
 import { MOTION_FAST } from "../../lib/motion";
 import { useCopy } from "../../lib/utils";
@@ -26,10 +26,10 @@ const TOOL_ICONS: Record<Exclude<ToolIcon, "file" | "folder">, CodiconName> = {
   zapOff: "flame",
 };
 
-type ReasoningItem = Extract<MessageItemView, { type: "reasoning" }>;
-type ToolCallItem = Extract<MessageItemView, { type: "toolCall" }>;
-type WorkRunItem = Extract<MessageItemView, { type: "work" }>;
-type CompactedItem = Extract<MessageItemView, { type: "compacted" }>;
+type ReasoningItem = Extract<MessageItemViewDto, { type: "reasoning" }>;
+type ToolCallItem = Extract<MessageItemViewDto, { type: "toolCall" }>;
+type WorkRunItem = Extract<MessageItemViewDto, { type: "work" }>;
+type CompactedItem = Extract<MessageItemViewDto, { type: "compacted" }>;
 type StepItem = ReasoningItem | ToolCallItem;
 type Segment =
   | { kind: "work"; id: string; run: WorkRunItem; items: StepItem[] }
@@ -38,7 +38,7 @@ type Segment =
 
 const PENDING_RUN: WorkRunItem = { type: "work", id: "pending", active: true, stopped: false };
 
-function buildSegments(items: MessageItemView[]): Segment[] {
+function buildSegments(items: MessageItemViewDto[]): Segment[] {
   const segments: Segment[] = [];
   for (const item of items) {
     const last = segments[segments.length - 1];
@@ -334,7 +334,7 @@ function CopyAction({
   );
 }
 
-function UserMessage({ message, animate }: { message: ChatMessageView; animate: boolean }) {
+function UserMessage({ message, animate }: { message: ChatMessageViewDto; animate: boolean }) {
   const text = message.text?.trim() ?? "";
   return (
     <m.div
@@ -369,7 +369,7 @@ function UserMessage({ message, animate }: { message: ChatMessageView; animate: 
   );
 }
 
-function AssistantMessage({ message, animate }: { message: ChatMessageView; animate: boolean }) {
+function AssistantMessage({ message, animate }: { message: ChatMessageViewDto; animate: boolean }) {
   const segments = useMemo(() => buildSegments(message.items), [message.items]);
   const fullText = useMemo(
     () =>
@@ -417,7 +417,7 @@ function AssistantMessage({ message, animate }: { message: ChatMessageView; anim
   );
 }
 
-export const Message = memo(function Message({ message, animate = false }: { message: ChatMessageView; animate?: boolean }) {
+export const Message = memo(function Message({ message, animate = false }: { message: ChatMessageViewDto; animate?: boolean }) {
   if (message.role === "user") return <UserMessage message={message} animate={animate} />;
   return <AssistantMessage message={message} animate={animate} />;
 });

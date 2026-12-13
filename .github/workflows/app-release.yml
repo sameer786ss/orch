@@ -14,7 +14,6 @@ concurrency:
 
 permissions:
   contents: write
-  actions: write
 
 jobs:
   release:
@@ -41,12 +40,14 @@ jobs:
       - name: Build signed arm64-v8a release APK
         working-directory: apps/mobile
         env:
-          CLOUD_API_URL: https://orchapi.duckdns.org
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-          SENTRY_DSN_MOB: ${{ secrets.SENTRY_DSN_MOB }}
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+          FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
+          FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
+          FIREBASE_APP_ID: ${{ secrets.FIREBASE_APP_ID }}
         run: |
           set -euo pipefail
           version="${{ inputs.version }}"
@@ -107,10 +108,15 @@ jobs:
           done
           gh release edit "$tag" --draft=false --latest=false
 
-  prune-cache:
-    needs: [release]
-    if: success() && github.ref == 'refs/heads/main'
-    uses: ./.github/workflows/prune-caches.yml
-    with:
-      prefixes: |
-        gradle-home-v1|
+          if gh release view android-latest >/dev/null 2>&1; then
+            gh release upload android-latest Orch.apk app-latest.json --clobber
+            gh release edit android-latest --title "Orch Mobile v${version}" --notes "" --latest=false
+          else
+            gh release create android-latest \
+              Orch.apk \
+              app-latest.json \
+              --target "$GITHUB_SHA" \
+              --title "Orch Mobile v${version}" \
+              --notes "" \
+              --latest=false
+          fi

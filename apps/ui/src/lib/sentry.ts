@@ -1,95 +1,55 @@
 import * as Sentry from "@sentry/react";
-import { scrubSecretText } from "@orch/protocol";
-import { CLOUD_API_URL, IS_WEB, SENTRY_DSN } from "./env";
-
-const SENSITIVE_KEY_RE =
-  /authorization|cookie|token|secret|password|ticket|verifier|api_key|apikey/i;
-
-function scrubRecord(record: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(record)) {
-    if (SENSITIVE_KEY_RE.test(k)) {
-      out[k] = "[REDACTED]";
-    } else if (typeof v === "string") {
-      out[k] = scrubSecretText(v);
-    } else {
-      out[k] = v;
-    }
-  }
-  return out;
-}
-
-function scrubRequestFields(request: Sentry.RequestEventData | undefined): void {
-  if (!request) return;
-  if (request.url) request.url = scrubSecretText(request.url);
-  if (typeof request.query_string === "string") {
-    request.query_string = scrubSecretText(request.query_string);
-  }
-  delete request.cookies;
-  if (request.headers) {
-    const cleanHeaders: Record<string, string> = {};
-    for (const [k, v] of Object.entries(request.headers)) {
-      cleanHeaders[k] = SENSITIVE_KEY_RE.test(k) ? "[REDACTED]" : scrubSecretText(String(v));
-    }
-    request.headers = cleanHeaders;
-  }
-}
+import {
+  DEFAULT_CLOUD_API_URL,
+  scrubSecretText,
+  scrubSecretValue,
+  scrubSentryBreadcrumb,
+  scrubSentryEvent,
+  scrubSentryTransaction,
+} from "@orch/protocol";
+import { runtime } from "./runtime";
+import { initPlatformSentry } from "./sentryPlatform";
 
 export function initSentry(): void {
-  const traceTargets: Array<string | RegExp> = [/^http:\/\/127\.0\.0\.1:\d+/];
-  if (CLOUD_API_URL) {
-    traceTargets.push(CLOUD_API_URL);
-  }
+  const dsn = (import.meta.env.SENTRY_DSN ?? "").trim();
+  const traceTargets: Array<string | RegExp> = [DEFAULT_CLOUD_API_URL];
 
-  Sentry.init({
-    dsn: SENTRY_DSN,
-    release: `orch-${IS_WEB ? "web" : "desktop"}@${__ORCH_APP_VERSION__}`,
-    environment: import.meta.env.MODE,
-    attachStacktrace: true,
-    tracesSampleRate: import.meta.env.PROD ? 0.2 : 1.0,
-    tracePropagationTargets: traceTargets,
-    integrations: [
-      Sentry.browserTracingIntegration(),
-      Sentry.httpClientIntegration({
-        failedRequestStatusCodes: [[500, 599]],
-        failedRequestTargets: traceTargets,
-      }),
-    ],
-    dataCollection: {
-      userInfo: false,
-      cookies: false,
-      httpHeaders: false,
-      httpBodies: [],
+  initPlatformSentry(
+    {
+      dsn,
+      release: runtime.sentryRelease,
+      environment: import.meta.env.MODE,
+      attachStacktrace: true,
+      tracesSampleRate: import.meta.env.PROD ? 0.2 : 1.0,
+      tracePropagationTargets: traceTargets,
+      integrations: [
+        Sentry.browserTracingIntegration(),
+        Sentry.httpClientIntegration({
+          failedRequestStatusCodes: [[500, 599]],
+          failedRequestTargets: traceTargets,
+        }),
+      ],
+      dataCollection: {
+        userInfo: false,
+        cookies: false,
+        httpHeaders: false,
+        httpBodies: [],
+      },
+      maxBreadcrumbs: 100,
+      beforeBreadcrumb(breadcrumb) {
+        return scrubSentryBreadcrumb(breadcrumb);
+      },
+      beforeSend(event) {
+        return scrubSentryEvent(event);
+      },
+      beforeSendTransaction(event) {
+        return scrubSentryTransaction(event);
+      },
     },
-    maxBreadcrumbs: 100,
-    beforeBreadcrumb(breadcrumb) {
-      if (breadcrumb.message) {
-        breadcrumb.message = scrubSecretText(breadcrumb.message);
-      }
-      if (breadcrumb.data && typeof breadcrumb.data === "object") {
-        breadcrumb.data = scrubRecord(breadcrumb.data as Record<string, unknown>);
-      }
-      return breadcrumb;
-    },
-    beforeSend(event) {
-      if (event.message) {
-        event.message = scrubSecretText(event.message);
-      }
-      if (event.exception?.values) {
-        for (const ex of event.exception.values) {
-          if (ex.value) ex.value = scrubSecretText(ex.value);
-        }
-      }
-      scrubRequestFields(event.request);
-      return event;
-    },
-    beforeSendTransaction(event) {
-      scrubRequestFields(event.request);
-      return event;
-    },
-  });
-  Sentry.setTag("platform", IS_WEB ? "web" : "desktop");
-  Sentry.setTag("runtime", IS_WEB ? "browser" : "electron-renderer");
+    Sentry.init,
+  );
+  Sentry.setTag("platform", runtime.sentryPlatform);
+  Sentry.setTag("runtime", runtime.sentryRuntime);
 }
 
 export function setSentryUser(id: string | null): void {
@@ -204,7 +164,7 @@ export function captureSentryError(error: unknown, context: CaptureErrorContext)
     if (errorCode) scope.setTag("orch.error_code", errorCode);
     if (inferredStatus !== undefined) scope.setTag("http.status_code", String(inferredStatus));
     if (context.extra) {
-      scope.setExtras(scrubRecord(context.extra));
+      scope.setExtras(scrubSecretValue(context.extra) as Record<string, unknown>);
     }
     Sentry.captureException(normalized);
   });
@@ -220,7 +180,7 @@ export function captureSentryMessage(
     scope.setTag("orch.action", context.action);
     if (context.status !== undefined) scope.setTag("http.status_code", String(context.status));
     if (context.extra) {
-      scope.setExtras(scrubRecord(context.extra));
+      scope.setExtras(scrubSecretValue(context.extra) as Record<string, unknown>);
     }
     Sentry.captureMessage(scrubSecretText(message));
   });

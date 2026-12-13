@@ -1,13 +1,12 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import {
-  AndroidReleaseSchema,
   ApiErrorSchema,
   AttachmentRefSchema,
   AuthExchangeRequestSchema,
+  AuthExchangeResponseSchema,
   AuthHandoffRequestSchema,
   AuthHandoffResponseSchema,
-  AuthRefreshRequestSchema,
-  AuthTokensResponseSchema,
+  AuthSessionResponseSchema,
   AuthUserSchema,
   BootstrapResponseSchema,
   BudgetStatusSchema,
@@ -39,8 +38,6 @@ import {
   UtilityTitleResponseSchema,
   WebSearchArgsSchema,
   WebSearchResponseSchema,
-  WsTicketRequestSchema,
-  WsTicketResponseSchema,
 } from "./schemas.ts";
 
 const jsonError = {
@@ -59,22 +56,6 @@ export const healthRoute = createRoute({
       description: "Service health status",
       content: { "application/json": { schema: HealthResponseSchema } },
     },
-  },
-});
-
-export const androidReleaseRoute = createRoute({
-  operationId: "latestAndroidRelease",
-  method: "get",
-  path: "/v1/releases/android",
-  security: [],
-  tags: ["System"],
-  responses: {
-    200: {
-      description: "Latest published Android APK release metadata",
-      content: { "application/json": { schema: AndroidReleaseSchema } },
-    },
-    404: jsonError,
-    502: jsonError,
   },
 });
 
@@ -115,32 +96,41 @@ export const authExchangeRoute = createRoute({
   },
   responses: {
     200: {
-      description: "Firebase ID and refresh tokens",
-      content: { "application/json": { schema: AuthTokensResponseSchema } },
+      description: "Firebase custom token for native sign-in",
+      content: { "application/json": { schema: AuthExchangeResponseSchema } },
     },
     400: jsonError,
     401: jsonError,
   },
 });
 
-export const authRefreshRoute = createRoute({
-  operationId: "refreshAuth",
+export const authSessionRoute = createRoute({
+  operationId: "createAuthSession",
   method: "post",
-  path: "/v1/auth/refresh",
-  security: [],
+  path: "/v1/auth/session",
   tags: ["Auth"],
-  request: {
-    body: {
-      required: true,
-      content: { "application/json": { schema: AuthRefreshRequestSchema } },
-    },
-  },
   responses: {
     200: {
-      description: "Refreshed tokens",
-      content: { "application/json": { schema: AuthTokensResponseSchema } },
+      description: "Web HttpOnly Firebase session cookie created",
+      content: { "application/json": { schema: AuthSessionResponseSchema } },
     },
     401: jsonError,
+    403: jsonError,
+    409: jsonError,
+  },
+});
+
+export const authLogoutRoute = createRoute({
+  operationId: "logoutAuth",
+  method: "post",
+  path: "/v1/auth/logout",
+  security: [],
+  tags: ["Auth"],
+  responses: {
+    200: {
+      description: "Web session cleared",
+      content: { "application/json": { schema: OkResponseSchema } },
+    },
   },
 });
 
@@ -396,30 +386,6 @@ export const chatSendRoute = createRoute({
   },
 });
 
-export const chatStreamPostRoute = createRoute({
-  operationId: "streamChatView",
-  method: "post",
-  path: "/v1/chat/stream",
-  tags: ["Chat"],
-  request: {
-    body: {
-      required: true,
-      content: { "application/json": { schema: ChatSendRequestSchema } },
-    },
-  },
-  responses: {
-    200: {
-      description: "SSE stream of normalized UiStreamEvent JSON frames",
-      content: {
-        "text/event-stream": { schema: UiStreamEventSchema },
-      },
-    },
-    400: jsonError,
-    401: jsonError,
-    429: jsonError,
-  },
-});
-
 export const chatStreamGetRoute = createRoute({
   operationId: "attachChatViewStream",
   method: "get",
@@ -460,27 +426,6 @@ export const chatAbortRoute = createRoute({
       content: { "application/json": { schema: ChatActionResponseSchema } },
     },
     401: jsonError,
-  },
-});
-
-export const chatCompactRoute = createRoute({
-  operationId: "compactChat",
-  method: "post",
-  path: "/v1/chat/compact",
-  tags: ["Chat"],
-  request: {
-    body: {
-      required: true,
-      content: { "application/json": { schema: ChatSessionActionRequestSchema } },
-    },
-  },
-  responses: {
-    200: {
-      description: "Compaction completed",
-      content: { "application/json": { schema: ChatActionResponseSchema } },
-    },
-    401: jsonError,
-    404: jsonError,
   },
 });
 
@@ -766,27 +711,6 @@ export const utilityTitleRoute = createRoute({
   },
 });
 
-export const wsTicketRoute = createRoute({
-  operationId: "createWsTicket",
-  method: "post",
-  path: "/v1/ws/ticket",
-  tags: ["WebSocket"],
-  request: {
-    body: {
-      required: true,
-      content: { "application/json": { schema: WsTicketRequestSchema } },
-    },
-  },
-  responses: {
-    200: {
-      description: "Single-use short-lived WebSocket authentication ticket",
-      content: { "application/json": { schema: WsTicketResponseSchema } },
-    },
-    400: jsonError,
-    401: jsonError,
-  },
-});
-
 export const gatewayChatCompletionsRoute = createRoute({
   operationId: "gatewayChatCompletions",
   method: "post",
@@ -817,10 +741,10 @@ export const gatewayChatCompletionsRoute = createRoute({
 
 export const ALL_OPENAPI_ROUTES = [
   healthRoute,
-  androidReleaseRoute,
   authHandoffRoute,
   authExchangeRoute,
-  authRefreshRoute,
+  authSessionRoute,
+  authLogoutRoute,
   authAbandonRoute,
   authMeRoute,
   bootstrapRoute,
@@ -835,10 +759,8 @@ export const ALL_OPENAPI_ROUTES = [
   updateSessionModelRoute,
   deleteSessionRoute,
   chatSendRoute,
-  chatStreamPostRoute,
   chatStreamGetRoute,
   chatAbortRoute,
-  chatCompactRoute,
   uploadFileRoute,
   downloadUploadRoute,
   listFilesRoute,
@@ -852,6 +774,5 @@ export const ALL_OPENAPI_ROUTES = [
   composioConnectRoute,
   composioDisconnectRoute,
   utilityTitleRoute,
-  wsTicketRoute,
   gatewayChatCompletionsRoute,
 ] as const;

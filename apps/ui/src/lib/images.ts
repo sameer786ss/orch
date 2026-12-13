@@ -1,7 +1,7 @@
 import { downloadUploadBlob } from "@orch/api-client";
 import { useEffect, useState } from "react";
 import { readBinaryFile } from "./files";
-import { getTargetClient, type OrchTarget } from "./transport";
+import { api } from "./transport";
 import { useWorkspaceStore } from "./workspaces";
 
 const mediaUrlCache = new Map<string, string>();
@@ -16,11 +16,10 @@ export function clearMediaUrlCache(): void {
 }
 
 async function fetchUploadObjectUrl(
-  target: OrchTarget,
   workspaceUri: string,
   uploadKey: string,
 ): Promise<string> {
-  const key = `upload:${target}:${workspaceUri}:${uploadKey}`;
+  const key = `upload:${workspaceUri}:${uploadKey}`;
   const hit = mediaUrlCache.get(key);
   if (hit) return hit;
 
@@ -28,7 +27,6 @@ async function fetchUploadObjectUrl(
   if (existing) return existing;
 
   const job = (async () => {
-    const api = await getTargetClient(target);
     const blob = await downloadUploadBlob(api, { workspaceUri, key: uploadKey });
     const url = URL.createObjectURL(blob);
     mediaUrlCache.set(key, url);
@@ -42,9 +40,8 @@ async function fetchUploadObjectUrl(
 }
 
 export function useUploadImageUrl(uploadKey: string | null | undefined): string | null {
-  const target = useWorkspaceStore((s) => s.activeTarget());
   const workspaceUri = useWorkspaceStore((s) => s.activePath());
-  const cacheKey = uploadKey ? `upload:${target}:${workspaceUri}:${uploadKey}` : null;
+  const cacheKey = uploadKey ? `upload:${workspaceUri}:${uploadKey}` : null;
   const [src, setSrc] = useState<string | null>(() =>
     cacheKey ? (mediaUrlCache.get(cacheKey) ?? null) : null,
   );
@@ -55,7 +52,7 @@ export function useUploadImageUrl(uploadKey: string | null | undefined): string 
       return;
     }
     let cancelled = false;
-    void fetchUploadObjectUrl(target, workspaceUri, uploadKey)
+    void fetchUploadObjectUrl(workspaceUri, uploadKey)
       .then((url) => {
         if (!cancelled) setSrc(url);
       })
@@ -65,7 +62,7 @@ export function useUploadImageUrl(uploadKey: string | null | undefined): string 
     return () => {
       cancelled = true;
     };
-  }, [uploadKey, target, workspaceUri]);
+  }, [uploadKey, workspaceUri]);
 
   return src;
 }
@@ -74,7 +71,6 @@ export function useWorkspaceImageUrl(
   filePath: string | null | undefined,
   version = 0,
 ): string | null {
-  const target = useWorkspaceStore((s) => s.activeTarget());
   const workspacePath = useWorkspaceStore((s) => s.activePath());
   const [src, setSrc] = useState<string | null>(null);
 
@@ -84,7 +80,7 @@ export function useWorkspaceImageUrl(
       return;
     }
     let cancelled = false;
-    const cacheKey = `file:${target}:${workspacePath}:${filePath}:v${version}`;
+    const cacheKey = `file:${workspacePath}:${filePath}:v${version}`;
     const cached = mediaUrlCache.get(cacheKey);
     if (cached) {
       setSrc(cached);
@@ -105,7 +101,7 @@ export function useWorkspaceImageUrl(
     return () => {
       cancelled = true;
     };
-  }, [filePath, target, workspacePath, version]);
+  }, [filePath, workspacePath, version]);
 
   return src;
 }

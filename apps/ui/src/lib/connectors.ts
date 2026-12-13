@@ -1,9 +1,8 @@
 import type { ComposioToolkitDto } from "@orch/api-client";
 import { create } from "zustand";
-import { IS_WEB, WEB_SIGNIN_BASE_URL } from "./env";
-import { native } from "./native";
+import { runtime } from "./runtime";
 import { addSentryBreadcrumb, captureSentryError, captureSentryMessage } from "./sentry";
-import { cloudApi, errorMessage } from "./transport";
+import { api, errorMessage } from "./transport";
 
 interface ConnectorsState {
   connectors: ComposioToolkitDto[];
@@ -53,7 +52,7 @@ export const useConnectorsStore = create<ConnectorsState & ConnectorsActions>()(
   refresh: async () => {
     set({ loading: true, error: null });
     try {
-      const res = await cloudApi.GET("/v1/composio/toolkits");
+      const res = await api.GET("/v1/composio/toolkits");
       if (res.error || !res.data) {
         const err = Object.assign(
           new Error(errorMessage(res.error ?? "Failed to load connectors")),
@@ -95,10 +94,8 @@ export const useConnectorsStore = create<ConnectorsState & ConnectorsActions>()(
 
   connect: async (toolkitSlug: string) => {
     addSentryBreadcrumb("connectors", `connect ${toolkitSlug}`);
-    const callbackUrl = IS_WEB
-      ? `${WEB_SIGNIN_BASE_URL}/oauth/composio?platform=web`
-      : `${WEB_SIGNIN_BASE_URL}/oauth/composio?platform=desktop`;
-    const res = await cloudApi.POST("/v1/composio/connect", {
+    const callbackUrl = await runtime.prepareConnectorCallbackUrl();
+    const res = await api.POST("/v1/composio/connect", {
       body: { toolkit: toolkitSlug, callbackUrl },
     });
     if (res.error || !res.data) {
@@ -113,11 +110,7 @@ export const useConnectorsStore = create<ConnectorsState & ConnectorsActions>()(
     }
 
     if (res.data.redirectUrl) {
-      if (IS_WEB) {
-        window.location.assign(res.data.redirectUrl);
-      } else {
-        await native.openExternal(res.data.redirectUrl);
-      }
+      await runtime.openConnectorRedirect(res.data.redirectUrl);
       return true;
     }
     await get().refresh();
@@ -130,7 +123,7 @@ export const useConnectorsStore = create<ConnectorsState & ConnectorsActions>()(
     if (!connId) return;
 
     addSentryBreadcrumb("connectors", `disconnect ${toolkitSlug}`);
-    const res = await cloudApi.DELETE("/v1/composio/connections/{id}", {
+    const res = await api.DELETE("/v1/composio/connections/{id}", {
       params: { path: { id: connId } },
     });
     if (res.error) {

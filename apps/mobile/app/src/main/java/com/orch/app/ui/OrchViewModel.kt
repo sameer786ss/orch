@@ -2,16 +2,17 @@ package com.orch.app.ui
 
 import android.app.Application
 import android.net.Uri
+import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.orch.app.BuildConfig
 import com.orch.app.data.ArtifactLoader
 import com.orch.app.data.AuthManager
 import com.orch.app.data.CoreBridge
 import com.orch.app.data.OrchPreferences
 import com.orch.app.data.OrchSentry
-import com.orch.app.protocol.AndroidReleaseDto
 import com.orch.app.protocol.BudgetStatusDto
 import com.orch.app.protocol.UserEvent
 import com.orch.app.protocol.runCatchingSuspend
@@ -52,9 +53,6 @@ class OrchViewModel(
 
     private val _budget = MutableStateFlow(BudgetUi())
     val budget: StateFlow<BudgetUi> = _budget.asStateFlow()
-
-    private val _latestRelease = MutableStateFlow<AndroidReleaseDto?>(null)
-    val latestRelease: StateFlow<AndroidReleaseDto?> = _latestRelease.asStateFlow()
 
     private val _notices = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val notices: SharedFlow<String> = _notices.asSharedFlow()
@@ -150,7 +148,7 @@ class OrchViewModel(
         viewModelScope.launch {
             val savedModelIdDeferred = async { preferences.modelId.first().takeIf { it.isNotBlank() } }
             val savedEffortDeferred = async { preferences.thinkingEffort.first() }
-            val boot = runCatchingSuspend { core.bootstrap() }
+            val boot = runCatchingSuspend { core.api.bootstrap() }
                 .onFailure { err ->
                     OrchSentry.captureError(err, area = "bootstrap", action = "bootstrap_all")
                     _budget.value = BudgetUi(loading = false, error = err.toApiError().message)
@@ -159,7 +157,6 @@ class OrchViewModel(
 
             chatController.setLimits(boot.limits)
             _budget.value = BudgetUi(budget = boot.budget, loading = false)
-            _latestRelease.value = boot.latestAndroidRelease
             chatController.applyModels(boot.models, savedModelIdDeferred.await(), savedEffortDeferred.await())
             workspaceController.applyProjects(boot.projects)
             sessionsController.refreshSessions()
@@ -209,7 +206,7 @@ class OrchViewModel(
     fun refreshBudget() {
         viewModelScope.launch {
             _budget.value = _budget.value.copy(loading = true, error = null)
-            runCatchingSuspend { core.budget() }
+            runCatchingSuspend { core.api.budget() }
                 .onSuccess { _budget.value = BudgetUi(budget = it, loading = false) }
                 .onFailure { err ->
                     OrchSentry.captureError(err, area = "budget", action = "refresh")
@@ -219,29 +216,40 @@ class OrchViewModel(
     }
 
     fun onOAuthRedirect(uri: Uri) {
-        if (!uri.scheme.equals("orch", ignoreCase = true)) return
-        val host = uri.host?.lowercase().orEmpty()
-        val route = uri.path?.trim('/') ?: ""
-        if (host != "oauth" || route != "composio") return
+        val expectedHost = BuildConfig.ORCH_WEB_BASE_URL.toUri().host
+        if (!uri.scheme.equals("https", ignoreCase = true)) return
+        if (expectedHost.isNullOrBlank() || !uri.host.equals(expectedHost, ignoreCase = true)) return
+        if (uri.path?.trim('/') != "oauth/composio") return
         val status = uri.getQueryParameter("status")?.lowercase().orEmpty()
+        val errorParam = uri.getQueryParameter("error")?.takeIf { it.isNotBlank() }
+        val connectedAccountId = uri.getQueryParameter("connectedAccountId")?.takeIf { it.isNotBlank() }
+            ?: uri.getQueryParameter("connected_account_id")?.takeIf { it.isNotBlank() }
+        val isSuccess = status in setOf("success", "connected", "active") ||
+            (status.isBlank() && errorParam == null && connectedAccountId != null)
         OrchSentry.addBreadcrumb(
             category = "connectors",
             message = "Handled Composio OAuth redirect",
             data = mapOf("status" to status)
         )
-        if (status == "success" || status == "connected") {
+        if (isSuccess) {
             emitNotice("Connector connected")
             connectorsController.loadConnectors(force = true)
         } else {
-            val detail = uri.getQueryParameter("message")?.takeIf { it.isNotBlank() }
-                ?: uri.getQueryParameter("error")?.takeIf { it.isNotBlank() }
-                ?: "The connector sign-in was not completed."
-            OrchSentry.captureMessage(
-                message = detail,
-                area = "connectors",
-                action = "oauth_redirect_error",
-                extras = mapOf("status" to status)
-            )
+            val detail = if (status == "cancelled") {
+                "Connector sign-in was cancelled."
+            } else {
+                uri.getQueryParameter("message")?.takeIf { it.isNotBlank() }
+                    ?: errorParam
+                    ?: "The connector sign-in was not completed."
+            }
+            if (status != "cancelled") {
+                OrchSentry.captureMessage(
+                    message = detail,
+                    area = "connectors",
+                    action = "oauth_redirect_error",
+                    extras = mapOf("status" to status)
+                )
+            }
             emitNotice(detail)
             connectorsController.loadConnectors(force = true)
         }

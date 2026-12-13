@@ -9,7 +9,6 @@ import android.net.ConnectivityManager
 import android.os.Build
 import android.provider.Settings
 import androidx.core.net.toUri
-import com.orch.app.protocol.AndroidReleaseDto
 import com.orch.app.protocol.OrchNetwork
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -17,6 +16,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -59,28 +60,36 @@ class AppUpdater(private val context: Context) {
         return cm.isActiveNetworkMetered
     }
 
-    fun fromRelease(dto: AndroidReleaseDto): UpdateInfo? {
-        if (dto.versionCode <= 0L) return null
-        if (!isAllowedDownloadUrl(dto.downloadUrl) || !SHA256_RE.matches(dto.sha256)) return null
-
-        val label = dto.versionName.takeIf { it.isNotBlank() }?.let { "v$it" }
-            ?: dto.tag.takeIf { it.isNotBlank() }
-            ?: displayVersion(dto.versionCode)
-        return UpdateInfo(
-            versionCode = dto.versionCode,
-            tag = label,
-            apkUrl = dto.downloadUrl,
-            sha256 = dto.sha256.lowercase(),
-            sizeBytes = dto.sizeBytes
-        )
+    suspend fun checkLatest(): UpdateInfo? = withContext(Dispatchers.IO) {
+        val request = Request.Builder().url(LATEST_MANIFEST_URL).build()
+        http.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return@withContext null
+            val raw = response.body.string()
+            if (raw.isBlank()) return@withContext null
+            val manifest = ManifestJson.decodeFromString<GitHubAndroidManifest>(raw)
+            if (manifest.abi != null && manifest.abi != "arm64-v8a") return@withContext null
+            if (manifest.versionCode <= 0L) return@withContext null
+            if (!isAllowedDownloadUrl(manifest.apkUrl) || !SHA256_RE.matches(manifest.sha256)) {
+                return@withContext null
+            }
+            val label = manifest.versionName.trim().takeIf { it.isNotEmpty() }?.let { "v$it" }
+                ?: manifest.tag.trim().takeIf { it.isNotEmpty() }
+                ?: displayVersion(manifest.versionCode)
+            UpdateInfo(
+                versionCode = manifest.versionCode,
+                tag = label,
+                apkUrl = manifest.apkUrl,
+                sha256 = manifest.sha256.lowercase(),
+                sizeBytes = manifest.sizeBytes
+            )
+        }
     }
 
     private fun isAllowedDownloadUrl(rawUrl: String): Boolean {
         val uri = rawUrl.toUri()
         if (!uri.scheme.equals("https", ignoreCase = true)) return false
         val host = uri.host?.lowercase() ?: return false
-        val cloudHost = com.orch.app.BuildConfig.CLOUD_API_URL.toUri().host?.lowercase()
-        return host in ALLOWED_DOWNLOAD_HOSTS || (cloudHost != null && host == cloudHost)
+        return host in ALLOWED_DOWNLOAD_HOSTS
     }
 
     suspend fun download(info: UpdateInfo, onProgress: (Float) -> Unit): File = withContext(Dispatchers.IO) {
@@ -222,8 +231,23 @@ class AppUpdater(private val context: Context) {
         return archive.longVersionCode
     }
 
+    @Serializable
+    private data class GitHubAndroidManifest(
+        val versionCode: Long = 0L,
+        val versionName: String = "",
+        val tag: String = "",
+        val abi: String? = null,
+        val apkUrl: String = "",
+        val sha256: String = "",
+        val sizeBytes: Long = 0L
+    )
+
     private companion object {
         const val BUFFER_BYTES = 64 * 1024
+        const val LATEST_MANIFEST_URL =
+            "https://github.com/sameer786ss/orch/releases/download/android-latest/app-latest.json"
+
+        val ManifestJson = Json { ignoreUnknownKeys = true }
 
         val ALLOWED_DOWNLOAD_HOSTS = setOf(
             "github.com",

@@ -16,7 +16,7 @@ export const MONTHLY_BUDGET_USD = 20;
 export const CLOUD_SCRATCH_WORKSPACE = "cloud://scratch";
 export const LOCAL_SCRATCH_WORKSPACE = "local://scratch";
 export const CLOUD_WORKSPACE_PREFIX = "cloud://";
-export const DEFAULT_CLOUD_API_URL = "https://orchapi.duckdns.org";
+export const DEFAULT_CLOUD_API_URL = "https://api.orch.live";
 export const DEFAULT_WEB_APP_URL = "https://orch.live";
 
 export const NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1";

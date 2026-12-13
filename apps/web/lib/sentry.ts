@@ -1,67 +1,65 @@
-import { DEFAULT_CLOUD_API_URL, scrubSecretText } from '@orch/protocol'
-import * as Sentry from '@sentry/react'
+import {
+  DEFAULT_CLOUD_API_URL,
+  scrubSecretText,
+  scrubSecretValue,
+  scrubSentryBreadcrumb,
+  scrubSentryEvent,
+  scrubSentryTransaction,
+} from '@orch/protocol'
+import * as Sentry from '@sentry/nextjs'
 
-const SENSITIVE_KEY_PATTERN =
-  /(authorization|token|secret|cookie|password|verifier|code_challenge|phone|otp|api[-_]?key)/i
-
-let initialized = false
-
-function scrubUrl(raw: string): string {
-  try {
-    const parsed = new URL(raw, 'https://orch.live')
-    for (const key of Array.from(parsed.searchParams.keys())) {
-      if (/(code|state|token|verifier|challenge|phone|key|secret)/i.test(key)) {
-        parsed.searchParams.set(key, '[Filtered]')
-      }
-    }
-    return raw.startsWith('http') ? parsed.toString() : `${parsed.pathname}${parsed.search}`
-  } catch {
-    return scrubSecretText(raw)
-  }
+function resolveDsn(): string {
+  return (process.env.NEXT_PUBLIC_SENTRY_DSN ?? process.env.SENTRY_DSN ?? '').trim()
 }
 
-function scrubValue(value: unknown): unknown {
-  if (typeof value === 'string') return scrubSecretText(value)
-  if (Array.isArray(value)) return value.map(scrubValue)
-  if (value && typeof value === 'object') {
-    const out: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      out[k] = SENSITIVE_KEY_PATTERN.test(k) ? '[Filtered]' : scrubValue(v)
-    }
-    return out
-  }
-  return value
-}
-
-export function initWebSentry(): void {
-  if (initialized || typeof window === 'undefined') return
-  initialized = true
-
-  const dsn = (process.env.NEXT_PUBLIC_SENTRY_DSN ?? '').trim()
-  if (!dsn) return
-
-  const cloudApiOrigin = (() => {
-    try {
-      return new URL(process.env.NEXT_PUBLIC_CLOUD_API_URL?.trim() || DEFAULT_CLOUD_API_URL).origin
-    } catch {
-      return DEFAULT_CLOUD_API_URL
-    }
-  })()
-
+function createBaseOptions(
+  runtimeTag: string,
+  dsn: string,
+): Pick<
+  Sentry.BrowserOptions,
+  | 'dsn'
+  | 'release'
+  | 'environment'
+  | 'attachStacktrace'
+  | 'tracesSampleRate'
+  | 'initialScope'
+  | 'beforeSend'
+  | 'beforeBreadcrumb'
+  | 'beforeSendTransaction'
+> {
   const isProd = process.env.NODE_ENV === 'production'
-
-  Sentry.init({
+  return {
     dsn,
-    release: 'orch-web-auth@1.1.0',
+    release: 'orch@1.1.0',
     environment: isProd ? 'production' : 'development',
     attachStacktrace: true,
-    dataCollection: {
-      userInfo: false,
-      cookies: false,
-      httpHeaders: false,
-      httpBodies: [],
-    },
     tracesSampleRate: isProd ? 0.2 : 1.0,
+    initialScope: {
+      tags: {
+        runtime: runtimeTag,
+        surface: 'orch.live',
+      },
+    },
+    beforeSend(event) {
+      return scrubSentryEvent(event)
+    },
+    beforeBreadcrumb(breadcrumb) {
+      return scrubSentryBreadcrumb(breadcrumb)
+    },
+    beforeSendTransaction(event) {
+      return scrubSentryTransaction(event)
+    },
+  }
+}
+
+export function initWebBrowserSentry(): void {
+  const dsn = resolveDsn()
+  if (!dsn || Sentry.getClient()) return
+
+  const cloudApiOrigin = new URL(DEFAULT_CLOUD_API_URL).origin
+
+  Sentry.init({
+    ...createBaseOptions('web-auth', dsn),
     tracePropagationTargets: [cloudApiOrigin, /^\//],
     integrations: [
       Sentry.browserTracingIntegration(),
@@ -70,55 +68,13 @@ export function initWebSentry(): void {
         failedRequestTargets: [cloudApiOrigin, /^\//],
       }),
     ],
-    initialScope: {
-      tags: {
-        runtime: 'web-auth',
-        surface: 'orch.live',
-      },
-    },
-    beforeSend(event) {
-      if (event.request?.url) {
-        event.request.url = scrubUrl(event.request.url)
-      }
-      if (event.request?.headers) {
-        delete event.request.headers.authorization
-        delete event.request.headers.Authorization
-        delete event.request.headers.cookie
-        delete event.request.headers.Cookie
-      }
-      if (event.message) {
-        event.message = scrubSecretText(event.message)
-      }
-      if (event.exception?.values) {
-        for (const ex of event.exception.values) {
-          if (ex.value) ex.value = scrubSecretText(ex.value)
-        }
-      }
-      if (event.extra) {
-        event.extra = scrubValue(event.extra) as Record<string, unknown>
-      }
-      return event
-    },
-    beforeBreadcrumb(breadcrumb) {
-      if (breadcrumb.message) {
-        breadcrumb.message = scrubSecretText(breadcrumb.message)
-      }
-      if (breadcrumb.data) {
-        const cleaned = scrubValue(breadcrumb.data) as Record<string, unknown>
-        if (typeof cleaned.url === 'string') cleaned.url = scrubUrl(cleaned.url)
-        if (typeof cleaned.from === 'string') cleaned.from = scrubUrl(cleaned.from)
-        if (typeof cleaned.to === 'string') cleaned.to = scrubUrl(cleaned.to)
-        breadcrumb.data = cleaned
-      }
-      return breadcrumb
-    },
-    beforeSendTransaction(event) {
-      if (event.request?.url) {
-        event.request.url = scrubUrl(event.request.url)
-      }
-      return event
-    },
   })
+}
+
+export function initWebRuntimeSentry(runtimeTag: 'nextjs-server' | 'nextjs-edge'): void {
+  const dsn = resolveDsn()
+  if (!dsn || Sentry.getClient()) return
+  Sentry.init(createBaseOptions(runtimeTag, dsn))
 }
 
 export interface WebSentryContext {
@@ -139,7 +95,7 @@ export function addWebBreadcrumb(
   Sentry.addBreadcrumb({
     category,
     message,
-    data: data ? (scrubValue(data) as Record<string, unknown>) : undefined,
+    data: data ? (scrubSecretValue(data) as Record<string, unknown>) : undefined,
     level,
   })
 }
@@ -170,7 +126,7 @@ export function captureWebError(err: unknown, context: WebSentryContext): void {
     }
     if (context.extra) {
       for (const [k, v] of Object.entries(context.extra)) {
-        scope.setExtra(k, scrubValue(v))
+        scope.setExtra(k, scrubSecretValue(v))
       }
     }
     Sentry.captureException(errorObj)
@@ -190,7 +146,7 @@ export function captureWebMessage(message: string, context: WebSentryContext): v
     }
     if (context.extra) {
       for (const [k, v] of Object.entries(context.extra)) {
-        scope.setExtra(k, scrubValue(v))
+        scope.setExtra(k, scrubSecretValue(v))
       }
     }
     Sentry.captureMessage(scrubSecretText(message))

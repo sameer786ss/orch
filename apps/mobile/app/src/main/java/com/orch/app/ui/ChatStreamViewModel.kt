@@ -9,6 +9,7 @@ import com.orch.app.protocol.AttachmentRefDto
 import com.orch.app.protocol.AttachmentViewDto
 import com.orch.app.protocol.ChatMessageViewDto
 import com.orch.app.protocol.ChatSendRequestDto
+import com.orch.app.protocol.ChatSessionActionRequestDto
 import com.orch.app.protocol.ClientLimitsDto
 import com.orch.app.protocol.DictationEvent
 import com.orch.app.protocol.MessageRole
@@ -18,6 +19,7 @@ import com.orch.app.protocol.ProjectDto
 import com.orch.app.protocol.PromptDisposition
 import com.orch.app.protocol.ThinkingLevel
 import com.orch.app.protocol.UiStreamEvent
+import com.orch.app.protocol.UpdateSessionModelRequestDto
 import com.orch.app.protocol.UserEvent
 import com.orch.app.protocol.apiError
 import com.orch.app.protocol.runCatchingSuspend
@@ -136,7 +138,10 @@ class ChatStreamViewModel(
             preferences.setThinkingEffort(nextEffort)
             if (isPersistedSession) {
                 runCatchingSuspend {
-                    core.updateSessionModel(activeSessionId, model = model.id, thinkingLevel = nextEffort)
+                    core.api.updateSessionModel(
+                        id = activeSessionId,
+                        req = UpdateSessionModelRequestDto(model = model.id, thinkingLevel = nextEffort)
+                    )
                 }
             }
         }
@@ -155,7 +160,10 @@ class ChatStreamViewModel(
             preferences.setThinkingEffort(resolved)
             if (isPersistedSession) {
                 runCatchingSuspend {
-                    core.updateSessionModel(activeSessionId, thinkingLevel = resolved)
+                    core.api.updateSessionModel(
+                        id = activeSessionId,
+                        req = UpdateSessionModelRequestDto(thinkingLevel = resolved)
+                    )
                 }
             }
         }
@@ -219,7 +227,7 @@ class ChatStreamViewModel(
         syncSentryScope()
         historyJob = scope.launch {
             val loadedDeferred = async {
-                runCatchingSuspend { core.loadSession(sessionId = id, limit = HISTORY_LIMIT) }
+                runCatchingSuspend { core.api.sessionHistory(id = id, limit = HISTORY_LIMIT) }
             }
             val listDeferred = async { sessionsVm.loadSessions() }
             val projectsDeferred = async {
@@ -277,7 +285,7 @@ class ChatStreamViewModel(
         publishNow()
         scope.launch {
             val result = runCatchingSuspend {
-                core.loadSession(sessionId = id, limit = HISTORY_LIMIT, before = cursor)
+                core.api.sessionHistory(id = id, limit = HISTORY_LIMIT, before = cursor)
             }
             if (chatState.value.sessionId != id || pagingGeneration != generation) return@launch
             buffer.loadingEarlier = false
@@ -300,7 +308,7 @@ class ChatStreamViewModel(
         if (deletingCurrent) newChat(currentProjectId)
 
         scope.launch {
-            val result = runCatchingSuspend { core.deleteSession(id) }
+            val result = runCatchingSuspend { core.api.deleteSession(id) }
             sessionsVm.unmarkDeleting(id)
             if (result.isFailure) {
                 result.exceptionOrNull()?.let(reportError)
@@ -393,7 +401,7 @@ class ChatStreamViewModel(
             val myGen = ++turnGeneration
             beginOptimisticTurn(userMsg, previewUris, nextPhase)
             stopTracking()
-            ui.project?.id?.let { projectId -> scope.launch { core.warmProject(projectId) } }
+            ui.project?.id?.let { projectId -> scope.launch { runCatchingSuspend { core.api.warmProject(projectId) } } }
             streamJob = scope.launch {
                 launchPromptTurn(
                     myGen = myGen,
@@ -413,11 +421,11 @@ class ChatStreamViewModel(
             val myGen = ++turnGeneration
             historyJob?.cancel()
             publishJob?.cancel()
-            ui.project?.id?.let { projectId -> scope.launch { core.warmProject(projectId) } }
+            ui.project?.id?.let { projectId -> scope.launch { runCatchingSuspend { core.api.warmProject(projectId) } } }
             streamJob = scope.launch {
                 previousJob?.cancel()
                 if (hadPendingSend) {
-                    runCatchingSuspend { core.cancelChat(sessionId) }
+                    runCatchingSuspend { core.api.abortChat(ChatSessionActionRequestDto(sessionId = sessionId)) }
                 }
                 if (myGen != turnGeneration || chatState.value.sessionId != sessionId) return@launch
                 beginOptimisticTurn(userMsg, previewUris, nextPhase)
@@ -457,7 +465,7 @@ class ChatStreamViewModel(
             }
             if (steerGen != turnGeneration || chatState.value.sessionId != sessionId) return@launch
             val sendResult = runCatchingSuspend {
-                core.sendChat(
+                core.api.sendChat(
                     ChatSendRequestDto(
                         sessionId = sessionId,
                         workspaceUri = workspaceUri,
@@ -610,7 +618,8 @@ class ChatStreamViewModel(
         )
 
         val result = runCatchingSuspend {
-            core.streamChatView(req).collect { ev ->
+            core.api.sendChat(req)
+            core.api.attachChatViewStream(sessionId, includeHistory = false).collect { ev ->
                 if (myGen != turnGeneration || chatState.value.sessionId != sessionId) return@collect
                 if (!firstFrameMarked) {
                     firstFrameMarked = true
@@ -658,12 +667,12 @@ class ChatStreamViewModel(
             publishNow()
             sessionsVm.markIdle(id)
             if (wasSending) {
-                scope.launch { runCatchingSuspend { core.cancelChat(id) } }
+                scope.launch { runCatchingSuspend { core.api.abortChat(ChatSessionActionRequestDto(sessionId = id)) } }
             }
             return
         }
         scope.launch {
-            runCatchingSuspend { core.cancelChat(id) }.onFailure(reportError)
+            runCatchingSuspend { core.api.abortChat(ChatSessionActionRequestDto(sessionId = id)) }.onFailure(reportError)
         }
         scope.launch {
             delay(CANCEL_TIMEOUT_MS)
@@ -714,7 +723,7 @@ class ChatStreamViewModel(
         streamJob = scope.launch {
             var sawTurnDone = false
             val result = runCatchingSuspend {
-                core.attachChatViewStream(sessionId, includeHistory = includeHistory).collect { ev ->
+                core.api.attachChatViewStream(id = sessionId, includeHistory = includeHistory).collect { ev ->
                     if (chatState.value.sessionId != sessionId) return@collect
                     if (ev is UiStreamEvent.TurnDone) sawTurnDone = true
                     dispatchUiEvent(sessionId, ev)
@@ -729,7 +738,7 @@ class ChatStreamViewModel(
                 publishNow()
             }
             if (result.isSuccess && !sawTurnDone) {
-                val hist = runCatchingSuspend { core.loadSession(sessionId = sessionId, limit = HISTORY_LIMIT) }.getOrNull()
+                val hist = runCatchingSuspend { core.api.sessionHistory(id = sessionId, limit = HISTORY_LIMIT) }.getOrNull()
                 if (hist != null && chatState.value.sessionId == sessionId) {
                     buffer.applyHistoryReset(hist)
                     publishNow()

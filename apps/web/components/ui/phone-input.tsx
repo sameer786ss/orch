@@ -54,11 +54,6 @@ export function PhoneNumberInput({
     [countryIso]
   )
 
-  const maxLocalDigits = Math.max(
-    4,
-    E164_MAX_DIGITS - (selectedCountry.dialCode.length - 1)
-  )
-
   const filteredCountries = React.useMemo(() => {
     const query = search.trim().toLowerCase()
     if (!query) return COUNTRY_CALLING_CODES
@@ -83,14 +78,7 @@ export function PhoneNumberInput({
 
   const handleSelectCountry = (iso: string) => {
     const nextCountry = findCountryByIso(iso)
-    const nextMax = Math.max(
-      4,
-      E164_MAX_DIGITS - (nextCountry.dialCode.length - 1)
-    )
     onCountryChange(nextCountry.iso)
-    if (nationalNumber.length > nextMax) {
-      onNationalNumberChange(nationalNumber.slice(0, nextMax))
-    }
     setOpen(false)
     setSearch("")
     requestAnimationFrame(() => {
@@ -103,15 +91,11 @@ export function PhoneNumberInput({
     const pasted = splitPastedInternationalNumber(raw)
     if (pasted) {
       const matched = findCountryByIso(pasted.iso)
-      const matchedMax = Math.max(
-        4,
-        E164_MAX_DIGITS - (matched.dialCode.length - 1)
-      )
       onCountryChange(matched.iso)
-      onNationalNumberChange(pasted.nationalDigits.slice(0, matchedMax))
+      onNationalNumberChange(pasted.nationalDigits.slice(0, E164_MAX_DIGITS))
       return
     }
-    const digitsOnly = raw.replace(/\D/g, "").slice(0, maxLocalDigits)
+    const digitsOnly = raw.replace(/\D/g, "").slice(0, E164_MAX_DIGITS)
     onNationalNumberChange(digitsOnly)
   }
 

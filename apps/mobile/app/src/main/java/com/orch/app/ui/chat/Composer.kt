@@ -86,9 +86,9 @@ import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.icons.FileIcon
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
-import com.orch.app.ui.theme.OrchGlassHighlight
 import com.orch.app.ui.theme.OrchMotion
 import com.orch.app.ui.theme.OrchShimmerText
+import com.orch.app.ui.theme.OrchTheme
 import com.orch.app.ui.theme.obsidianGlass
 import com.orch.app.voice.VoicePromptRecorder
 import dev.chrisbanes.haze.HazeState
@@ -409,9 +409,9 @@ fun Composer(
                                 color = if (contextRatio > 0.85f) {
                                     MaterialTheme.colorScheme.error
                                 } else {
-                                    OrchGlassHighlight.copy(alpha = 0.72f)
+                                    OrchTheme.colors.glassHighlight.copy(alpha = 0.72f)
                                 },
-                                trackColor = OrchGlassHighlight.copy(alpha = 0.14f)
+                                trackColor = OrchTheme.colors.glassHighlight.copy(alpha = 0.14f)
                             )
                         }
                     }
@@ -756,7 +756,7 @@ private fun MicButton(
                 text = String.format(Locale.US, "%d:%02d", elapsedSeconds / 60, elapsedSeconds % 60),
                 style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                 baseColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
-                highlightColor = OrchGlassHighlight
+                highlightColor = OrchTheme.colors.glassHighlight
             )
         }
         OrchCircleIconButton(

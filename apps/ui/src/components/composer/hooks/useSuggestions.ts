@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Editor } from "@tiptap/react";
 import { useDebouncedCallback } from "use-debounce";
-import { listWorkspaceFiles, type CloudFileEntry } from "../../../lib/files";
+import type { DirEntryDto } from "@orch/api-client";
+import { listWorkspaceFiles } from "../../../lib/files";
 
 interface MentionToken {
   query: string;
@@ -16,7 +17,7 @@ export function useSuggestions({
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [fileHits, setFileHits] = useState<CloudFileEntry[]>([]);
+  const [fileHits, setFileHits] = useState<DirEntryDto[]>([]);
   const [loadingFiles, setLoadingFiles] = useState(false);
   const [highlighted, setHighlighted] = useState(0);
 

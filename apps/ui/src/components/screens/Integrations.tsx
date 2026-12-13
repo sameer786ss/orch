@@ -4,9 +4,9 @@ import * as m from "motion/react-m";
 import { Tabs as TabsPrimitive } from "radix-ui";
 import { connectorCategories, useConnectorsStore } from "../../lib/connectors";
 import { MOTION_FAST } from "../../lib/motion";
+import { runtime } from "../../lib/runtime";
 import { errorMessage } from "../../lib/transport";
 import { ConnectorIcon } from "../common/ConnectorIcon";
-import { consumeWebConnectorOAuthParams } from "../shell/shellStore";
 import { Button, IconButton } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
 
@@ -104,7 +104,7 @@ export function Integrations() {
   const [scrollEdges, setScrollEdges] = useState({ left: false, right: false });
 
   useEffect(() => {
-    const oauthParams = consumeWebConnectorOAuthParams();
+    const oauthParams = runtime.navigation.consumeConnectorOAuthParams();
     if (oauthParams) {
       void handleOAuthCallback(oauthParams);
     } else {

@@ -10,7 +10,8 @@ import { Codicon } from "../ui/Codicon";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/Menu";
 import { Tooltip } from "../ui/Tooltip";
 import { useFileFinder } from "./FileFinder";
-import { TerminalView } from "./TerminalView";
+
+const TerminalView = lazy(() => import("./TerminalView").then((m) => ({ default: m.TerminalView })));
 
 const FileViewer = lazy(() => import("./FileViewer").then((m) => ({ default: m.FileViewer })));
 const DiffView = lazy(() => import("./DiffView").then((m) => ({ default: m.DiffView })));
@@ -143,7 +144,9 @@ function TabBody({ tab, active }: { tab: ArtifactTab; active: boolean }) {
         )}
       >
         {tab.kind === "terminal" ? (
-          <TerminalView id={tab.id} />
+          <Suspense fallback={LOADING}>
+            <TerminalView id={tab.id} />
+          </Suspense>
         ) : tab.kind === "diff" && tab.diff ? (
           <Suspense fallback={LOADING}>
             <DiffView summary={tab.diff} />

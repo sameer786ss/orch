@@ -11,10 +11,6 @@ extraResources:
     to: drizzle/sqlite
 asarUnpack:
   - node_modules/node-pty/**
-protocols:
-  - name: Orch Protocol
-    schemes:
-      - orch
 mac:
   category: public.app-category.developer-tools
   icon: resources/icon.icns

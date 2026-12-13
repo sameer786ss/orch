@@ -1,5 +1,5 @@
 import { OrchError, pgAuthHandoffs, pgVerifiedUsers } from "@orch/core";
-import { ERROR_CODES, type AuthTokensResponseDto, type AuthUserDto } from "@orch/protocol";
+import { ERROR_CODES, type AuthExchangeResponseDto, type AuthUserDto } from "@orch/protocol";
 import { eq, lt } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { getApps, initializeApp } from "firebase-admin/app";
@@ -11,9 +11,43 @@ export interface VerifiedUser extends AuthUserDto {
   id: string;
 }
 
+export const SESSION_COOKIE_NAME = "__session";
+export const SESSION_COOKIE_DOMAIN = ".orch.live";
+const SESSION_COOKIE_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 const E164_RE = /^\+[1-9]\d{7,14}$/;
 const HANDOFF_TTL_MS = 5 * 60 * 1000;
 const MAX_VERIFIED_UID_CACHE = 4096;
+
+export function extractSessionCookie(cookieHeader: string | undefined): string | null {
+  if (!cookieHeader) return null;
+  for (const part of cookieHeader.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx <= 0) continue;
+    const name = part.slice(0, idx).trim();
+    if (name !== SESSION_COOKIE_NAME) continue;
+    const rawVal = part.slice(idx + 1).trim();
+    if (!rawVal) return null;
+    try {
+      return decodeURIComponent(rawVal);
+    } catch {
+      return rawVal;
+    }
+  }
+  return null;
+}
+
+export function buildSessionSetCookie(value: string, maxAgeSecs: number): string {
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(value)}`,
+    `Domain=${SESSION_COOKIE_DOMAIN}`,
+    "Path=/",
+    `Max-Age=${maxAgeSecs}`,
+    "HttpOnly",
+    "Secure",
+    "SameSite=Lax",
+  ];
+  return parts.join("; ");
+}
 
 export class CloudAuthService {
   private readonly verifiedUidCache = new Set<string>();
@@ -45,22 +79,7 @@ export class CloudAuthService {
     this.verifiedUidCache.add(uid);
   }
 
-  private async decodeAndValidateToken(rawHeaderOrToken: string): Promise<{
-    decoded: DecodedIdToken;
-    phoneNumber: string;
-  }> {
-    const raw = rawHeaderOrToken.replace(/^Bearer\s+/i, "").trim();
-    if (!raw) {
-      throw OrchError.unauthenticated("Missing Authorization Bearer token");
-    }
-
-    let decoded: DecodedIdToken;
-    try {
-      decoded = await this.auth.verifyIdToken(raw, false);
-    } catch {
-      throw OrchError.unauthenticated("Invalid or expired Firebase ID token");
-    }
-
+  private assertGoogleAndPhone(decoded: DecodedIdToken): string {
     const identities = (decoded.firebase?.identities ?? {}) as Record<string, unknown>;
     const hasGoogle =
       decoded.firebase?.sign_in_provider === "google.com" ||
@@ -81,7 +100,7 @@ export class CloudAuthService {
       );
     }
 
-    return { decoded, phoneNumber: rawPhone };
+    return rawPhone;
   }
 
   private async ensurePhoneUniqueness(uid: string, phoneNumber: string): Promise<void> {
@@ -117,20 +136,90 @@ export class CloudAuthService {
     this.cacheVerifiedUid(uid);
   }
 
-  async verifyBearerToken(rawHeaderOrToken: string): Promise<VerifiedUser> {
-    const { decoded, phoneNumber } = await this.decodeAndValidateToken(rawHeaderOrToken);
-
-    // Fast path: skip Postgres roundtrip once UID has verified custom claim or is in cache
+  private async finalizeDecoded(decoded: DecodedIdToken): Promise<VerifiedUser> {
+    const phoneNumber = this.assertGoogleAndPhone(decoded);
     if (decoded.orch_verified !== true) {
       await this.ensurePhoneUniqueness(decoded.uid, phoneNumber);
     }
-
     return {
       id: decoded.uid,
       email: typeof decoded.email === "string" ? decoded.email : null,
       displayName: typeof decoded.name === "string" ? decoded.name : null,
       photoUrl: typeof decoded.picture === "string" ? decoded.picture : null,
       phoneNumber,
+    };
+  }
+
+  async verifyBearerToken(rawHeaderOrToken: string): Promise<VerifiedUser> {
+    const raw = rawHeaderOrToken.replace(/^Bearer\s+/i, "").trim();
+    if (!raw) {
+      throw OrchError.unauthenticated("Missing Authorization Bearer token");
+    }
+
+    let decoded: DecodedIdToken;
+    try {
+      decoded = await this.auth.verifyIdToken(raw, false);
+    } catch {
+      throw OrchError.unauthenticated("Invalid or expired Firebase ID token");
+    }
+
+    return this.finalizeDecoded(decoded);
+  }
+
+  async authenticateRequest(headers: {
+    authorization?: string;
+    cookie?: string;
+  }): Promise<VerifiedUser> {
+    const authHeader = headers.authorization?.trim() || "";
+    if (authHeader) {
+      return this.verifyBearerToken(authHeader);
+    }
+
+    const sessionCookie = extractSessionCookie(headers.cookie);
+    if (!sessionCookie) {
+      throw OrchError.unauthenticated("Authentication required");
+    }
+
+    let decoded: DecodedIdToken;
+    try {
+      decoded = await this.auth.verifySessionCookie(sessionCookie, true);
+    } catch {
+      throw OrchError.unauthenticated("Invalid or expired session");
+    }
+
+    return this.finalizeDecoded(decoded);
+  }
+
+  async createWebSessionCookie(rawBearerHeader: string): Promise<{
+    cookieValue: string;
+    maxAgeSecs: number;
+    user: VerifiedUser;
+  }> {
+    const rawIdToken = rawBearerHeader.replace(/^Bearer\s+/i, "").trim();
+    if (!rawIdToken) {
+      throw OrchError.unauthenticated("Missing Authorization Bearer token");
+    }
+
+    const user = await this.verifyBearerToken(rawIdToken);
+    if (!user.phoneNumber) {
+      throw OrchError.forbidden(
+        "Verified phone number is required",
+        ERROR_CODES.PHONE_VERIFICATION_REQUIRED,
+      );
+    }
+    await this.ensurePhoneUniqueness(user.id, user.phoneNumber);
+    await this.auth
+      .setCustomUserClaims(user.id, { orch_verified: true })
+      .catch(() => undefined);
+
+    const cookieValue = await this.auth.createSessionCookie(rawIdToken, {
+      expiresIn: SESSION_COOKIE_MAX_AGE_MS,
+    });
+
+    return {
+      cookieValue,
+      maxAgeSecs: Math.floor(SESSION_COOKIE_MAX_AGE_MS / 1000),
+      user,
     };
   }
 
@@ -150,7 +239,6 @@ export class CloudAuthService {
   async createHandoffCode(
     user: VerifiedUser,
     codeChallenge: string,
-    refreshToken: string,
   ): Promise<string> {
     if (!user.phoneNumber) {
       throw OrchError.forbidden(
@@ -159,7 +247,6 @@ export class CloudAuthService {
       );
     }
     await this.ensurePhoneUniqueness(user.id, user.phoneNumber);
-    // Stamp custom claim once at handoff so future ID tokens verify statelessly
     await this.auth
       .setCustomUserClaims(user.id, { orch_verified: true })
       .catch(() => undefined);
@@ -172,7 +259,7 @@ export class CloudAuthService {
     await this.db.insert(pgAuthHandoffs).values({
       code,
       codeChallenge,
-      refreshToken,
+      firebaseUid: user.id,
       expiresAt: new Date(now + HANDOFF_TTL_MS).toISOString(),
       createdAt: new Date(now).toISOString(),
     });
@@ -182,7 +269,7 @@ export class CloudAuthService {
   async exchangeHandoffCode(
     code: string,
     codeVerifier: string,
-  ): Promise<AuthTokensResponseDto> {
+  ): Promise<AuthExchangeResponseDto> {
     const rows = await this.db
       .delete(pgAuthHandoffs)
       .where(eq(pgAuthHandoffs.code, code))
@@ -208,39 +295,35 @@ export class CloudAuthService {
       throw OrchError.unauthenticated("Invalid PKCE code verifier");
     }
 
-    return this.refreshIdToken(pending.refreshToken);
-  }
+    const record = await this.auth.getUser(pending.firebaseUid);
+    const hasGoogle = record.providerData.some((p) => p.providerId === "google.com");
+    if (!hasGoogle) {
+      throw OrchError.forbidden(
+        "Google sign-in is required to access Orch",
+        ERROR_CODES.GOOGLE_ACCOUNT_REQUIRED,
+      );
+    }
+    const rawPhone = record.phoneNumber?.trim() || "";
+    if (!E164_RE.test(rawPhone)) {
+      throw OrchError.forbidden(
+        "Verified phone number is required",
+        ERROR_CODES.PHONE_VERIFICATION_REQUIRED,
+      );
+    }
 
-  async refreshIdToken(refreshToken: string): Promise<AuthTokensResponseDto> {
-    const endpoint = `https://securetoken.googleapis.com/v1/token?key=${encodeURIComponent(
-      this.config.firebaseApiKey,
-    )}`;
-    const body = new URLSearchParams({
-      grant_type: "refresh_token",
-      refresh_token: refreshToken,
+    const customToken = await this.auth.createCustomToken(record.uid, {
+      orch_verified: true,
     });
-    const resp = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: body.toString(),
-    });
-    if (!resp.ok) {
-      throw OrchError.unauthenticated("Refresh token rejected by Firebase");
-    }
-    const data = (await resp.json()) as {
-      id_token?: string;
-      refresh_token?: string;
-      expires_in?: string;
-    };
-    if (!data.id_token || !data.refresh_token) {
-      throw OrchError.unauthenticated("Incomplete token response from Firebase");
-    }
-    const verified = await this.verifyBearerToken(data.id_token);
+
     return {
-      idToken: data.id_token,
-      refreshToken: data.refresh_token,
-      expiresIn: Number.parseInt(data.expires_in || "3600", 10) || 3600,
-      user: verified,
+      customToken,
+      user: {
+        id: record.uid,
+        email: record.email ?? null,
+        displayName: record.displayName ?? null,
+        photoUrl: record.photoURL ?? null,
+        phoneNumber: rawPhone,
+      },
     };
   }
 }

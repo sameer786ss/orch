@@ -3,7 +3,7 @@ export const DOWNLOAD_LINKS = {
   macArm64: 'https://github.com/sameer786ss/orch/releases/latest/download/Orch-macOS-arm64.dmg',
   macX64: 'https://github.com/sameer786ss/orch/releases/latest/download/Orch-macOS-x64.dmg',
   windowsExe: 'https://github.com/sameer786ss/orch/releases/latest/download/Orch-Windows-Setup.exe',
-  androidApk: '/download/android',
+  androidApk: 'https://github.com/sameer786ss/orch/releases/download/android-latest/Orch.apk',
   githubReleases: 'https://github.com/sameer786ss/orch/releases',
 } as const
 

@@ -35,7 +35,6 @@ export default defineConfig({
   esbuildOptions(options) {
     options.legalComments = "none";
     options.drop = ["debugger"];
-    options.external = ["kerberos"];
     options.define = {
       ...options.define,
       "process.env.NODE_ENV": '"production"',

@@ -1,13 +1,15 @@
 import { memo, useEffect, useMemo, useState } from "react";
+import type {
+  DiffLineDto,
+  FileDiffDocumentDto,
+  ToolDiffSummaryDto,
+} from "@orch/protocol";
 import { useArtifactsStore } from "../../lib/artifacts";
 import {
   diffChangeLabel,
   fetchDiffDocument,
   formatUnifiedPatch,
   peekDiffDocument,
-  type DiffLine,
-  type FileDiffDocument,
-  type ToolDiffSummary,
 } from "../../lib/diffs";
 import { highlightSourceTokens, languageForPath, type TokenSpan } from "../../lib/shiki";
 import { errorMessage } from "../../lib/transport";
@@ -19,9 +21,9 @@ const MAX_INLINE_LINES = 120;
 
 type PreviewRow =
   | { kind: "hunk"; key: string; header: string }
-  | { kind: "line"; key: string; line: DiffLine; tokenIndex: number };
+  | { kind: "line"; key: string; line: DiffLineDto; tokenIndex: number };
 
-function buildInlinePreview(doc: FileDiffDocument): {
+function buildInlinePreview(doc: FileDiffDocumentDto): {
   rows: PreviewRow[];
   codeLines: string[];
   totalLines: number;
@@ -54,8 +56,8 @@ function buildInlinePreview(doc: FileDiffDocument): {
   return { rows, codeLines, totalLines, clipped };
 }
 
-export const InlineDiffCard = memo(function InlineDiffCard({ summary }: { summary: ToolDiffSummary }) {
-  const [doc, setDoc] = useState<FileDiffDocument | null>(() => peekDiffDocument(summary.id));
+export const InlineDiffCard = memo(function InlineDiffCard({ summary }: { summary: ToolDiffSummaryDto }) {
+  const [doc, setDoc] = useState<FileDiffDocumentDto | null>(() => peekDiffDocument(summary.id));
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [tokens, setTokens] = useState<TokenSpan[][] | null>(null);

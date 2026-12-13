@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { native, type UpdaterStatusSnapshot } from "./native";
+import { runtime, type UpdaterStatusSnapshot } from "./runtime";
 import { captureSentryMessage } from "./sentry";
 
 interface UpdaterActions {
@@ -8,7 +8,7 @@ interface UpdaterActions {
 }
 
 export const useUpdaterStore = create<UpdaterStatusSnapshot & UpdaterActions>((set) => {
-  const impl = native.updater;
+  const impl = runtime.updater;
   const initial: UpdaterStatusSnapshot = impl?.getSnapshot() ?? {
     status: "idle",
     version: "",

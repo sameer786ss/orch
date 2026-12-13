@@ -11,7 +11,7 @@ import {
   classifyViewerKind,
 } from "@orch/protocol";
 import { execFile } from "node:child_process";
-import { existsSync, realpathSync, statSync } from "node:fs";
+import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -38,23 +38,6 @@ export function expandUserPath(rawPath: string): string {
     return path.join(os.homedir(), trimmed.slice(2));
   }
   return path.resolve(trimmed);
-}
-
-export function resolveLocalDirectory(rawPath: string): {
-  path: string;
-  exists: boolean;
-  isDir: boolean;
-} {
-  const resolved = expandUserPath(rawPath);
-  if (!existsSync(resolved)) {
-    return { path: resolved, exists: false, isDir: false };
-  }
-  const st = statSync(resolved);
-  return {
-    path: realpathSync(resolved),
-    exists: true,
-    isDir: st.isDirectory(),
-  };
 }
 
 export async function resolveConfinedPath(

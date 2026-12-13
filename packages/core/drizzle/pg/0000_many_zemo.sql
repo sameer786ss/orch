@@ -1,7 +1,7 @@
 CREATE TABLE "auth_handoffs" (
 	"code" text PRIMARY KEY NOT NULL,
 	"code_challenge" text NOT NULL,
-	"refresh_token" text NOT NULL,
+	"firebase_uid" text NOT NULL,
 	"expires_at" text NOT NULL,
 	"created_at" text NOT NULL
 );

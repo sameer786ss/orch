@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Editor } from "@tiptap/react";
-import { native } from "../../../lib/native";
-import { errorMessage } from "../../../lib/transport";
+import { errorMessage, startDictation, stopDictation as stopCloudDictation } from "../../../lib/transport";
 
 export function useDictation({
   editorRef,
@@ -60,7 +59,7 @@ export function useDictation({
     if (!recordingRef.current) return;
     setRecording(false);
     try {
-      await native.stopDictation();
+      await stopCloudDictation();
     } catch (e) {
       interimRangeRef.current = null;
       setNotice(errorMessage(e));
@@ -71,7 +70,7 @@ export function useDictation({
     return () => {
       clearTimer();
       if (recordingRef.current) {
-        void native.stopDictation().catch(() => {});
+        void stopCloudDictation().catch(() => {});
       }
     };
   }, [clearTimer]);
@@ -89,7 +88,7 @@ export function useDictation({
       void stopDictation();
     }, 60_000);
     try {
-      await native.startDictation((event) => {
+      await startDictation((event) => {
         if (event.type === "partial") {
           applyTranscript(event.text, false);
         } else if (event.type === "final") {

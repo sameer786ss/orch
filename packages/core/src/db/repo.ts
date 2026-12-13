@@ -163,25 +163,42 @@ function toProjectDto(r: {
   };
 }
 
-export function createPgRepository(
-  db: PostgresJsDatabase<Record<string, never>>,
+interface RepoTables {
+  projects: typeof pgProjects | typeof sqliteProjects;
+  workspaces: typeof pgWorkspaces | typeof sqliteWorkspaces;
+  sessions: typeof pgSessions | typeof sqliteSessions;
+  sessionEntries: typeof pgSessionEntries | typeof sqliteSessionEntries;
+  sessionDiffs: typeof pgSessionDiffs | typeof sqliteSessionDiffs;
+}
+
+function createDrizzleRepository(
+  db: any,
+  tables: any,
   isSessionRunning: (sessionId: string) => boolean,
 ): OrchRepository {
+  const { projects, workspaces, sessions, sessionEntries, sessionDiffs } = tables as RepoTables & {
+    projects: any;
+    workspaces: any;
+    sessions: any;
+    sessionEntries: any;
+    sessionDiffs: any;
+  };
+
   return {
     async listProjects(userId) {
       const rows = await db
         .select()
-        .from(pgProjects)
-        .where(eq(pgProjects.userId, userId))
-        .orderBy(desc(pgProjects.updatedAt));
+        .from(projects)
+        .where(eq(projects.userId, userId))
+        .orderBy(desc(projects.updatedAt));
       return rows.map(toProjectDto);
     },
 
     async getProject(userId, projectId) {
       const rows = await db
         .select()
-        .from(pgProjects)
-        .where(and(eq(pgProjects.userId, userId), eq(pgProjects.id, projectId)))
+        .from(projects)
+        .where(and(eq(projects.userId, userId), eq(projects.id, projectId)))
         .limit(1);
       return rows[0] ? toProjectDto(rows[0]) : null;
     },
@@ -189,11 +206,11 @@ export function createPgRepository(
     async getProjectByWorkspaceUri(userId, workspaceUri) {
       const rows = await db
         .select()
-        .from(pgProjects)
+        .from(projects)
         .where(
           and(
-            eq(pgProjects.userId, userId),
-            eq(pgProjects.workspaceUri, workspaceUri),
+            eq(projects.userId, userId),
+            eq(projects.workspaceUri, workspaceUri),
           ),
         )
         .limit(1);
@@ -206,13 +223,13 @@ export function createPgRepository(
       if (existing) {
         const nextRepoUrl = project.repoUrl ?? existing.repoUrl ?? null;
         await db
-          .update(pgProjects)
+          .update(projects)
           .set({
             name: project.name,
             repoUrl: nextRepoUrl,
             updatedAt: now,
           })
-          .where(and(eq(pgProjects.userId, userId), eq(pgProjects.id, existing.id)));
+          .where(and(eq(projects.userId, userId), eq(projects.id, existing.id)));
         return {
           ...existing,
           name: project.name,
@@ -230,25 +247,25 @@ export function createPgRepository(
         createdAt: now,
         updatedAt: now,
       };
-      await db.insert(pgProjects).values(row);
+      await db.insert(projects).values(row);
       return toProjectDto(row);
     },
 
     async deleteProject(userId, projectId) {
       const deleted = await db
-        .delete(pgProjects)
-        .where(and(eq(pgProjects.userId, userId), eq(pgProjects.id, projectId)))
+        .delete(projects)
+        .where(and(eq(projects.userId, userId), eq(projects.id, projectId)))
         .returning({
-          id: pgProjects.id,
-          workspaceUri: pgProjects.workspaceUri,
+          id: projects.id,
+          workspaceUri: projects.workspaceUri,
         });
       if (deleted[0]) {
         await db
-          .delete(pgWorkspaces)
+          .delete(workspaces)
           .where(
             and(
-              eq(pgWorkspaces.userId, userId),
-              eq(pgWorkspaces.workspaceUri, deleted[0].workspaceUri),
+              eq(workspaces.userId, userId),
+              eq(workspaces.workspaceUri, deleted[0].workspaceUri),
             ),
           );
         return true;
@@ -258,12 +275,12 @@ export function createPgRepository(
 
     async getWorkspaceSandboxId(userId, workspaceUri) {
       const rows = await db
-        .select({ sandboxId: pgWorkspaces.sandboxId })
-        .from(pgWorkspaces)
+        .select({ sandboxId: workspaces.sandboxId })
+        .from(workspaces)
         .where(
           and(
-            eq(pgWorkspaces.userId, userId),
-            eq(pgWorkspaces.workspaceUri, workspaceUri),
+            eq(workspaces.userId, userId),
+            eq(workspaces.workspaceUri, workspaceUri),
           ),
         )
         .limit(1);
@@ -273,34 +290,34 @@ export function createPgRepository(
     async setWorkspaceSandboxId(userId, workspaceUri, sandboxId) {
       const now = new Date().toISOString();
       await db
-        .insert(pgWorkspaces)
+        .insert(workspaces)
         .values({ userId, workspaceUri, sandboxId, updatedAt: now })
         .onConflictDoUpdate({
-          target: [pgWorkspaces.userId, pgWorkspaces.workspaceUri],
+          target: [workspaces.userId, workspaces.workspaceUri],
           set: { sandboxId, updatedAt: now },
         });
     },
 
     async listSessions(userId, opts) {
       const limit = Math.min(Math.max(opts?.limit ?? 50, 1), 200);
-      const conditions = [eq(pgSessions.userId, userId)];
+      const conditions = [eq(sessions.userId, userId)];
       if (opts?.workspaceUri) {
-        conditions.push(eq(pgSessions.workspaceUri, opts.workspaceUri));
+        conditions.push(eq(sessions.workspaceUri, opts.workspaceUri));
       }
       if (opts?.cursor) {
-        conditions.push(lt(pgSessions.updatedAt, opts.cursor));
+        conditions.push(lt(sessions.updatedAt, opts.cursor));
       }
       const rows = await db
         .select()
-        .from(pgSessions)
+        .from(sessions)
         .where(and(...conditions))
-        .orderBy(desc(pgSessions.updatedAt))
+        .orderBy(desc(sessions.updatedAt))
         .limit(limit + 1);
       const hasMore = rows.length > limit;
       const sliced = rows.slice(0, limit);
       const nextCursor = hasMore ? sliced[sliced.length - 1]?.updatedAt ?? null : null;
       return {
-        sessions: sliced.map((r) => toSessionSummary(r, isSessionRunning(r.id))),
+        sessions: sliced.map((r: StoredSessionRecord) => toSessionSummary(r, isSessionRunning(r.id))),
         nextCursor,
       };
     },
@@ -308,18 +325,18 @@ export function createPgRepository(
     async getSession(userId, sessionId) {
       const rows = await db
         .select()
-        .from(pgSessions)
-        .where(and(eq(pgSessions.userId, userId), eq(pgSessions.id, sessionId)))
+        .from(sessions)
+        .where(and(eq(sessions.userId, userId), eq(sessions.id, sessionId)))
         .limit(1);
       return rows[0] ?? null;
     },
 
     async upsertSession(record) {
       await db
-        .insert(pgSessions)
+        .insert(sessions)
         .values(record)
         .onConflictDoUpdate({
-          target: pgSessions.id,
+          target: sessions.id,
           set: {
             title: record.title,
             model: record.model,
@@ -336,9 +353,9 @@ export function createPgRepository(
 
     async updateSessionMeta(userId, sessionId, patch) {
       const updated = await db
-        .update(pgSessions)
+        .update(sessions)
         .set(patch)
-        .where(and(eq(pgSessions.userId, userId), eq(pgSessions.id, sessionId)))
+        .where(and(eq(sessions.userId, userId), eq(sessions.id, sessionId)))
         .returning();
       return updated[0] ?? null;
     },
@@ -346,33 +363,33 @@ export function createPgRepository(
     async incrementSessionUsage(userId, sessionId, deltas) {
       const now = new Date().toISOString();
       const updated = await db
-        .update(pgSessions)
+        .update(sessions)
         .set({
-          totalInputTokens: sql`${pgSessions.totalInputTokens} + ${deltas.inputTokens}`,
-          totalOutputTokens: sql`${pgSessions.totalOutputTokens} + ${deltas.outputTokens}`,
+          totalInputTokens: sql`${sessions.totalInputTokens} + ${deltas.inputTokens}`,
+          totalOutputTokens: sql`${sessions.totalOutputTokens} + ${deltas.outputTokens}`,
           latestContextTokens: deltas.latestContextTokens,
-          totalCostUsd: sql`${pgSessions.totalCostUsd} + ${deltas.costUsd}`,
+          totalCostUsd: sql`${sessions.totalCostUsd} + ${deltas.costUsd}`,
           ...(deltas.lastMessagePreview !== undefined && deltas.lastMessagePreview !== null
             ? { lastMessagePreview: deltas.lastMessagePreview }
             : {}),
           updatedAt: now,
         })
-        .where(and(eq(pgSessions.userId, userId), eq(pgSessions.id, sessionId)))
+        .where(and(eq(sessions.userId, userId), eq(sessions.id, sessionId)))
         .returning();
       return updated[0] ?? null;
     },
 
     async deleteSession(userId, sessionId) {
       const deleted = await db
-        .delete(pgSessions)
-        .where(and(eq(pgSessions.userId, userId), eq(pgSessions.id, sessionId)))
-        .returning({ id: pgSessions.id });
+        .delete(sessions)
+        .where(and(eq(sessions.userId, userId), eq(sessions.id, sessionId)))
+        .returning({ id: sessions.id });
       return deleted.length > 0;
     },
 
     async appendSessionEntry(sessionId, entry) {
       await db
-        .insert(pgSessionEntries)
+        .insert(sessionEntries)
         .values({
           sessionId,
           entryId: entry.id,
@@ -382,40 +399,40 @@ export function createPgRepository(
           createdAt: entry.timestamp ?? new Date().toISOString(),
         })
         .onConflictDoUpdate({
-          target: [pgSessionEntries.sessionId, pgSessionEntries.entryId],
+          target: [sessionEntries.sessionId, sessionEntries.entryId],
           set: { entryJson: entry },
         });
     },
 
     async loadSessionEntries(sessionId) {
       const rows = await db
-        .select({ entryJson: pgSessionEntries.entryJson })
-        .from(pgSessionEntries)
-        .where(eq(pgSessionEntries.sessionId, sessionId))
-        .orderBy(asc(pgSessionEntries.seq));
-      return rows.map((r) => r.entryJson);
+        .select({ entryJson: sessionEntries.entryJson })
+        .from(sessionEntries)
+        .where(eq(sessionEntries.sessionId, sessionId))
+        .orderBy(asc(sessionEntries.seq));
+      return rows.map((r: { entryJson: SessionEntry }) => r.entryJson);
     },
 
     async getSessionHistorySlice(sessionId, limit, beforeSeq) {
       const safeLimit = Math.min(Math.max(limit, 1), 1000);
-      const conds = [eq(pgSessionEntries.sessionId, sessionId)];
+      const conds = [eq(sessionEntries.sessionId, sessionId)];
       if (beforeSeq !== undefined) {
-        conds.push(lt(pgSessionEntries.seq, beforeSeq));
+        conds.push(lt(sessionEntries.seq, beforeSeq));
       }
       const rows = await db
         .select({
-          seq: pgSessionEntries.seq,
-          entryJson: pgSessionEntries.entryJson,
+          seq: sessionEntries.seq,
+          entryJson: sessionEntries.entryJson,
         })
-        .from(pgSessionEntries)
+        .from(sessionEntries)
         .where(and(...conds))
-        .orderBy(desc(pgSessionEntries.seq))
+        .orderBy(desc(sessionEntries.seq))
         .limit(safeLimit + 1);
 
       const hasMore = rows.length > safeLimit;
       const sliced = rows.slice(0, safeLimit).reverse();
       return {
-        entries: sliced.map((r) => r.entryJson),
+        entries: sliced.map((r: { entryJson: SessionEntry }) => r.entryJson),
         hasMore,
         nextBefore: sliced[0]?.seq ?? null,
       };
@@ -424,7 +441,7 @@ export function createPgRepository(
     async upsertSessionDiff(sessionId, toolCallId, diff) {
       const now = new Date().toISOString();
       await db
-        .insert(pgSessionDiffs)
+        .insert(sessionDiffs)
         .values({
           sessionId,
           toolCallId,
@@ -432,19 +449,19 @@ export function createPgRepository(
           createdAt: now,
         })
         .onConflictDoUpdate({
-          target: [pgSessionDiffs.sessionId, pgSessionDiffs.toolCallId],
+          target: [sessionDiffs.sessionId, sessionDiffs.toolCallId],
           set: { diffJson: diff },
         });
     },
 
     async getSessionDiff(sessionId, toolCallId) {
       const rows = await db
-        .select({ diffJson: pgSessionDiffs.diffJson })
-        .from(pgSessionDiffs)
+        .select({ diffJson: sessionDiffs.diffJson })
+        .from(sessionDiffs)
         .where(
           and(
-            eq(pgSessionDiffs.sessionId, sessionId),
-            eq(pgSessionDiffs.toolCallId, toolCallId),
+            eq(sessionDiffs.sessionId, sessionId),
+            eq(sessionDiffs.toolCallId, toolCallId),
           ),
         )
         .limit(1);
@@ -453,292 +470,36 @@ export function createPgRepository(
   };
 }
 
+export function createPgRepository(
+  db: PostgresJsDatabase<Record<string, never>>,
+  isSessionRunning: (sessionId: string) => boolean,
+): OrchRepository {
+  return createDrizzleRepository(
+    db,
+    {
+      projects: pgProjects,
+      workspaces: pgWorkspaces,
+      sessions: pgSessions,
+      sessionEntries: pgSessionEntries,
+      sessionDiffs: pgSessionDiffs,
+    },
+    isSessionRunning,
+  );
+}
+
 export function createSqliteRepository(
   db: NodeSqliteDrizzleDb,
   isSessionRunning: (sessionId: string) => boolean,
 ): OrchRepository {
-  return {
-    async listProjects(userId) {
-      const rows = await db
-        .select()
-        .from(sqliteProjects)
-        .where(eq(sqliteProjects.userId, userId))
-        .orderBy(desc(sqliteProjects.updatedAt));
-      return rows.map(toProjectDto);
+  return createDrizzleRepository(
+    db,
+    {
+      projects: sqliteProjects,
+      workspaces: sqliteWorkspaces,
+      sessions: sqliteSessions,
+      sessionEntries: sqliteSessionEntries,
+      sessionDiffs: sqliteSessionDiffs,
     },
-
-    async getProject(userId, projectId) {
-      const rows = await db
-        .select()
-        .from(sqliteProjects)
-        .where(and(eq(sqliteProjects.userId, userId), eq(sqliteProjects.id, projectId)))
-        .limit(1);
-      return rows[0] ? toProjectDto(rows[0]) : null;
-    },
-
-    async getProjectByWorkspaceUri(userId, workspaceUri) {
-      const rows = await db
-        .select()
-        .from(sqliteProjects)
-        .where(
-          and(
-            eq(sqliteProjects.userId, userId),
-            eq(sqliteProjects.workspaceUri, workspaceUri),
-          ),
-        )
-        .limit(1);
-      return rows[0] ? toProjectDto(rows[0]) : null;
-    },
-
-    async upsertProject(userId, project) {
-      const now = new Date().toISOString();
-      const existing = await this.getProjectByWorkspaceUri(userId, project.workspaceUri);
-      if (existing) {
-        const nextRepoUrl = project.repoUrl ?? existing.repoUrl ?? null;
-        await db
-          .update(sqliteProjects)
-          .set({
-            name: project.name,
-            repoUrl: nextRepoUrl,
-            updatedAt: now,
-          })
-          .where(and(eq(sqliteProjects.userId, userId), eq(sqliteProjects.id, existing.id)));
-        return {
-          ...existing,
-          name: project.name,
-          repoUrl: nextRepoUrl,
-          updatedAt: now,
-        };
-      }
-
-      const row = {
-        id: project.id,
-        userId,
-        name: project.name,
-        workspaceUri: project.workspaceUri,
-        repoUrl: project.repoUrl ?? null,
-        createdAt: now,
-        updatedAt: now,
-      };
-      await db.insert(sqliteProjects).values(row);
-      return toProjectDto(row);
-    },
-
-    async deleteProject(userId, projectId) {
-      const deleted = await db
-        .delete(sqliteProjects)
-        .where(and(eq(sqliteProjects.userId, userId), eq(sqliteProjects.id, projectId)))
-        .returning({
-          id: sqliteProjects.id,
-          workspaceUri: sqliteProjects.workspaceUri,
-        });
-      if (deleted[0]) {
-        await db
-          .delete(sqliteWorkspaces)
-          .where(
-            and(
-              eq(sqliteWorkspaces.userId, userId),
-              eq(sqliteWorkspaces.workspaceUri, deleted[0].workspaceUri),
-            ),
-          );
-        return true;
-      }
-      return false;
-    },
-
-    async getWorkspaceSandboxId(userId, workspaceUri) {
-      const rows = await db
-        .select({ sandboxId: sqliteWorkspaces.sandboxId })
-        .from(sqliteWorkspaces)
-        .where(
-          and(
-            eq(sqliteWorkspaces.userId, userId),
-            eq(sqliteWorkspaces.workspaceUri, workspaceUri),
-          ),
-        )
-        .limit(1);
-      return rows[0]?.sandboxId ?? null;
-    },
-
-    async setWorkspaceSandboxId(userId, workspaceUri, sandboxId) {
-      const now = new Date().toISOString();
-      await db
-        .insert(sqliteWorkspaces)
-        .values({ userId, workspaceUri, sandboxId, updatedAt: now })
-        .onConflictDoUpdate({
-          target: [sqliteWorkspaces.userId, sqliteWorkspaces.workspaceUri],
-          set: { sandboxId, updatedAt: now },
-        });
-    },
-
-    async listSessions(userId, opts) {
-      const limit = Math.min(Math.max(opts?.limit ?? 50, 1), 200);
-      const conditions = [eq(sqliteSessions.userId, userId)];
-      if (opts?.workspaceUri) {
-        conditions.push(eq(sqliteSessions.workspaceUri, opts.workspaceUri));
-      }
-      if (opts?.cursor) {
-        conditions.push(lt(sqliteSessions.updatedAt, opts.cursor));
-      }
-      const rows = await db
-        .select()
-        .from(sqliteSessions)
-        .where(and(...conditions))
-        .orderBy(desc(sqliteSessions.updatedAt))
-        .limit(limit + 1);
-      const hasMore = rows.length > limit;
-      const sliced = rows.slice(0, limit);
-      const nextCursor = hasMore ? sliced[sliced.length - 1]?.updatedAt ?? null : null;
-      return {
-        sessions: sliced.map((r) => toSessionSummary(r, isSessionRunning(r.id))),
-        nextCursor,
-      };
-    },
-
-    async getSession(userId, sessionId) {
-      const rows = await db
-        .select()
-        .from(sqliteSessions)
-        .where(and(eq(sqliteSessions.userId, userId), eq(sqliteSessions.id, sessionId)))
-        .limit(1);
-      return rows[0] ?? null;
-    },
-
-    async upsertSession(record) {
-      await db
-        .insert(sqliteSessions)
-        .values(record)
-        .onConflictDoUpdate({
-          target: sqliteSessions.id,
-          set: {
-            title: record.title,
-            model: record.model,
-            thinkingLevel: record.thinkingLevel,
-            totalInputTokens: record.totalInputTokens,
-            totalOutputTokens: record.totalOutputTokens,
-            latestContextTokens: record.latestContextTokens,
-            totalCostUsd: record.totalCostUsd,
-            lastMessagePreview: record.lastMessagePreview,
-            updatedAt: record.updatedAt,
-          },
-        });
-    },
-
-    async updateSessionMeta(userId, sessionId, patch) {
-      const updated = await db
-        .update(sqliteSessions)
-        .set(patch)
-        .where(and(eq(sqliteSessions.userId, userId), eq(sqliteSessions.id, sessionId)))
-        .returning();
-      return updated[0] ?? null;
-    },
-
-    async incrementSessionUsage(userId, sessionId, deltas) {
-      const now = new Date().toISOString();
-      const updated = await db
-        .update(sqliteSessions)
-        .set({
-          totalInputTokens: sql`${sqliteSessions.totalInputTokens} + ${deltas.inputTokens}`,
-          totalOutputTokens: sql`${sqliteSessions.totalOutputTokens} + ${deltas.outputTokens}`,
-          latestContextTokens: deltas.latestContextTokens,
-          totalCostUsd: sql`${sqliteSessions.totalCostUsd} + ${deltas.costUsd}`,
-          ...(deltas.lastMessagePreview !== undefined && deltas.lastMessagePreview !== null
-            ? { lastMessagePreview: deltas.lastMessagePreview }
-            : {}),
-          updatedAt: now,
-        })
-        .where(and(eq(sqliteSessions.userId, userId), eq(sqliteSessions.id, sessionId)))
-        .returning();
-      return updated[0] ?? null;
-    },
-
-    async deleteSession(userId, sessionId) {
-      const deleted = await db
-        .delete(sqliteSessions)
-        .where(and(eq(sqliteSessions.userId, userId), eq(sqliteSessions.id, sessionId)))
-        .returning({ id: sqliteSessions.id });
-      return deleted.length > 0;
-    },
-
-    async appendSessionEntry(sessionId, entry) {
-      await db
-        .insert(sqliteSessionEntries)
-        .values({
-          sessionId,
-          entryId: entry.id,
-          parentId: entry.parentId,
-          entryType: entry.type,
-          entryJson: entry,
-          createdAt: entry.timestamp ?? new Date().toISOString(),
-        })
-        .onConflictDoUpdate({
-          target: [sqliteSessionEntries.sessionId, sqliteSessionEntries.entryId],
-          set: { entryJson: entry },
-        });
-    },
-
-    async loadSessionEntries(sessionId) {
-      const rows = await db
-        .select({ entryJson: sqliteSessionEntries.entryJson })
-        .from(sqliteSessionEntries)
-        .where(eq(sqliteSessionEntries.sessionId, sessionId))
-        .orderBy(asc(sqliteSessionEntries.seq));
-      return rows.map((r) => r.entryJson);
-    },
-
-    async getSessionHistorySlice(sessionId, limit, beforeSeq) {
-      const safeLimit = Math.min(Math.max(limit, 1), 1000);
-      const conds = [eq(sqliteSessionEntries.sessionId, sessionId)];
-      if (beforeSeq !== undefined) {
-        conds.push(lt(sqliteSessionEntries.seq, beforeSeq));
-      }
-      const rows = await db
-        .select({
-          seq: sqliteSessionEntries.seq,
-          entryJson: sqliteSessionEntries.entryJson,
-        })
-        .from(sqliteSessionEntries)
-        .where(and(...conds))
-        .orderBy(desc(sqliteSessionEntries.seq))
-        .limit(safeLimit + 1);
-
-      const hasMore = rows.length > safeLimit;
-      const sliced = rows.slice(0, safeLimit).reverse();
-      return {
-        entries: sliced.map((r) => r.entryJson),
-        hasMore,
-        nextBefore: sliced[0]?.seq ?? null,
-      };
-    },
-
-    async upsertSessionDiff(sessionId, toolCallId, diff) {
-      const now = new Date().toISOString();
-      await db
-        .insert(sqliteSessionDiffs)
-        .values({
-          sessionId,
-          toolCallId,
-          diffJson: diff,
-          createdAt: now,
-        })
-        .onConflictDoUpdate({
-          target: [sqliteSessionDiffs.sessionId, sqliteSessionDiffs.toolCallId],
-          set: { diffJson: diff },
-        });
-    },
-
-    async getSessionDiff(sessionId, toolCallId) {
-      const rows = await db
-        .select({ diffJson: sqliteSessionDiffs.diffJson })
-        .from(sqliteSessionDiffs)
-        .where(
-          and(
-            eq(sqliteSessionDiffs.sessionId, sessionId),
-            eq(sqliteSessionDiffs.toolCallId, toolCallId),
-          ),
-        )
-        .limit(1);
-      return rows[0]?.diffJson ?? null;
-    },
-  };
+    isSessionRunning,
+  );
 }

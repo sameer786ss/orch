@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import { useAuthStore } from "../../lib/auth";
-import { IS_WEB } from "../../lib/env";
-import { native } from "../../lib/native";
+import { runtime } from "../../lib/runtime";
 import { GoogleLogo } from "../common/BrandIcons";
 import { Button } from "../ui/Button";
 import { Screen } from "./Screen";
@@ -12,7 +11,7 @@ function ExternalLink({ href, children }: { href: string; children: ReactNode })
       href={href}
       onClick={(e) => {
         e.preventDefault();
-        void native.openExternal(href);
+        void runtime.openExternal(href);
       }}
     >
       {children}
@@ -28,11 +27,7 @@ export function SignIn() {
   return (
     <Screen
       title="Welcome to Orch"
-      subtitle={
-        IS_WEB
-          ? "Your AI software engineer in the cloud. Sign in to plan, build and ship."
-          : "Your AI software engineer on the desktop. Sign in to plan, build and ship."
-      }
+      subtitle={runtime.signInSubtitle}
     >
       <Button variant="primary" size="xl" disabled={signingIn} aria-busy={signingIn} onClick={() => void signIn()}>
         {signingIn ? <span className="spinner" /> : <GoogleLogo />}

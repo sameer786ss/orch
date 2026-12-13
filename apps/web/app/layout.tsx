@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from 'next'
 import { Outfit } from 'next/font/google'
+import { DEFAULT_CLOUD_API_URL } from '@orch/protocol'
 import { JsonLd } from '@/components/marketing'
-import { SentryInit } from '@/components/sentry-init'
 import { SiteFooter } from '@/components/site-footer'
 import { SiteHeader } from '@/components/site-header'
 import { ThemeProvider } from '@/components/theme-provider'
@@ -86,6 +86,7 @@ export const metadata: Metadata = {
 }
 
 const siteGraphJsonLd = buildSiteGraphJsonLd()
+const cloudApiOrigin = new URL(DEFAULT_CLOUD_API_URL).origin
 
 export default function RootLayout({
   children,
@@ -94,9 +95,14 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en" suppressHydrationWarning className={cn('font-sans', outfit.variable)}>
+      <head>
+        <link rel="preconnect" href="https://code.orch.live" />
+        <link rel="dns-prefetch" href="https://code.orch.live" />
+        <link rel="preconnect" href={cloudApiOrigin} />
+        <link rel="dns-prefetch" href={cloudApiOrigin} />
+      </head>
       <body className="flex min-h-screen flex-col bg-background text-foreground antialiased">
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
-          <SentryInit />
           <JsonLd data={siteGraphJsonLd} />
           <SiteHeader />
           <div className="flex-1">{children}</div>

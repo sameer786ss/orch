@@ -42,10 +42,8 @@ import com.orch.app.ui.components.OrchSheetHeader
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchDimens
-import com.orch.app.ui.theme.OrchObsidianDeep
 import com.orch.app.ui.theme.OrchShimmerText
 import com.orch.app.ui.theme.OrchSuccess
-import com.orch.app.ui.theme.OrchTextPrimary
 import org.connectbot.terminal.Terminal
 
 private data class QuickKey(val label: String, val sequence: String)
@@ -196,11 +194,13 @@ fun TerminalPanelContent(
             )
         }
 
+        val terminalBg = MaterialTheme.colorScheme.surfaceContainerLowest
+        val terminalFg = MaterialTheme.colorScheme.onSurface
         BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .background(OrchObsidianDeep)
+                .background(terminalBg)
                 .padding(horizontal = 6.dp, vertical = 4.dp)
         ) {
             val estCols = (maxWidth.value / (INITIAL_FONT_SP * MONOSPACE_WIDTH_RATIO)).toInt().coerceIn(20, 240)
@@ -219,8 +219,8 @@ fun TerminalPanelContent(
                     initialFontSize = INITIAL_FONT_SP.sp,
                     minFontSize = 8.sp,
                     maxFontSize = 24.sp,
-                    backgroundColor = OrchObsidianDeep,
-                    foregroundColor = OrchTextPrimary,
+                    backgroundColor = terminalBg,
+                    foregroundColor = terminalFg,
                     keyboardEnabled = terminal.status == TerminalStatus.Connected,
                     showSoftKeyboard = true,
                     focusRequester = focusRequester,

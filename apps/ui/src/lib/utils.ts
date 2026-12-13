@@ -1,18 +1,48 @@
 import { useState, useCallback, useRef, useEffect } from "react";
+import type { AuthUserDto } from "@orch/api-client";
+import { runtime } from "./runtime";
 
-const DESKTOP_PLATFORM =
-  typeof window !== "undefined" ? window.orchDesktop?.platform : undefined;
+export type DocumentArtifactKind = "pdf" | "docx" | "xlsx" | "pptx";
 
-export const IS_MAC =
-  DESKTOP_PLATFORM !== undefined
-    ? DESKTOP_PLATFORM === "darwin"
-    : typeof navigator !== "undefined" &&
-      /Macintosh|Mac OS X|iPhone|iPad|iPod/.test(navigator.userAgent);
+export interface UserDisplay {
+  id: string;
+  email: string | null;
+  displayName: string;
+  avatarUrl: string | null;
+  initial: string;
+}
 
-export const IS_WIN =
-  DESKTOP_PLATFORM !== undefined
-    ? DESKTOP_PLATFORM === "win32"
-    : typeof navigator !== "undefined" && /Windows/.test(navigator.userAgent);
+export function toUserDisplay(user: AuthUserDto): UserDisplay {
+  const display = user.displayName?.trim() || user.email?.split("@")[0] || "You";
+  const initial = (display[0] || user.email?.[0] || "?").toUpperCase();
+  return {
+    id: user.id,
+    email: user.email ?? null,
+    displayName: display,
+    avatarUrl: user.photoUrl ?? null,
+    initial,
+  };
+}
+
+export function formatRelativeTime(ts?: number | string): string {
+  if (!ts) return "";
+  const ms = typeof ts === "string" ? Date.parse(ts) : ts < 1e12 ? ts * 1000 : ts;
+  if (!Number.isFinite(ms)) return "";
+  const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+  if (diffSec < 60) return "now";
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m`;
+  if (diffSec < 86_400) return `${Math.floor(diffSec / 3600)}h`;
+  return `${Math.floor(diffSec / 86_400)}d`;
+}
+
+export function formatBudgetResetDate(monthStart: string): string {
+  const dt = new Date(`${monthStart}T00:00:00Z`);
+  dt.setUTCMonth(dt.getUTCMonth() + 1);
+  return dt.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+export const IS_MAC = runtime.isMac;
+export const IS_WIN = runtime.isWin;
 
 function normalizePath(pathStr: string): string {
   if (!pathStr) return "";

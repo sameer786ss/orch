@@ -8,6 +8,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
@@ -107,13 +108,34 @@ private val OrchColorScheme = darkColorScheme(
     onErrorContainer = OrchOnErrorContainer
 )
 
+@Immutable
+data class OrchExtendedColors(
+    val glassHighlight: Color = OrchGlassHighlight,
+    val obsidianDeep: Color = OrchObsidianDeep,
+    val obsidianGlow: Color = OrchObsidianGlow,
+    val accentGlow: Color = OrchAccentGlow,
+    val success: Color = OrchSuccess,
+    val warning: Color = OrchWarning,
+)
+
+val LocalOrchColors = staticCompositionLocalOf { OrchExtendedColors() }
+
+object OrchTheme {
+    val colors: OrchExtendedColors
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalOrchColors.current
+}
+
 @Composable
 fun OrchTheme(
     content: @Composable () -> Unit
 ) {
     val adaptiveInfo = rememberOrchAdaptiveInfo()
+    val extendedColors = remember { OrchExtendedColors() }
     CompositionLocalProvider(
-        LocalOrchAdaptiveInfo provides adaptiveInfo
+        LocalOrchAdaptiveInfo provides adaptiveInfo,
+        LocalOrchColors provides extendedColors
     ) {
         MaterialTheme(
             colorScheme = OrchColorScheme,

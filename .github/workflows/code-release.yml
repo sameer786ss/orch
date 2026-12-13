@@ -16,8 +16,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  VITE_CLOUD_API_URL: https://orchapi.duckdns.org
-  VITE_WEB_APP_URL: https://orch.live
+  VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
   SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
   GH_REPO: ${{ github.repository }}
@@ -58,8 +57,17 @@ jobs:
           node-version: "24"
           cache: "pnpm"
 
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+          key: electron-mac-arm64-${{ hashFiles('pnpm-lock.yaml', 'apps/desktop/electron-builder.yml') }}
+          restore-keys: |
+            electron-mac-arm64-
+
       - name: Install desktop & UI dependencies
-        run: pnpm install --frozen-lockfile --filter orch-desktop... --filter orch-ui...
+        run: pnpm install --frozen-lockfile --filter @orch/desktop... --filter @orch/ui...
 
       - name: Build & Package macOS arm64 DMG
         working-directory: apps/desktop
@@ -90,8 +98,17 @@ jobs:
           node-version: "24"
           cache: "pnpm"
 
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+          key: electron-mac-x64-${{ hashFiles('pnpm-lock.yaml', 'apps/desktop/electron-builder.yml') }}
+          restore-keys: |
+            electron-mac-x64-
+
       - name: Install desktop & UI dependencies
-        run: pnpm install --frozen-lockfile --filter orch-desktop... --filter orch-ui...
+        run: pnpm install --frozen-lockfile --filter @orch/desktop... --filter @orch/ui...
 
       - name: Build & Package macOS x64 DMG
         working-directory: apps/desktop
@@ -122,8 +139,17 @@ jobs:
           node-version: "24"
           cache: "pnpm"
 
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/AppData/Local/electron/Cache
+            ~/AppData/Local/electron-builder/Cache
+          key: electron-win-x64-${{ hashFiles('pnpm-lock.yaml', 'apps/desktop/electron-builder.yml') }}
+          restore-keys: |
+            electron-win-x64-
+
       - name: Install desktop & UI dependencies
-        run: pnpm install --frozen-lockfile --filter orch-desktop... --filter orch-ui...
+        run: pnpm install --frozen-lockfile --filter @orch/desktop... --filter @orch/ui...
 
       - name: Build & Package Windows x64 NSIS
         working-directory: apps/desktop

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { renderAsync } from "docx-preview";
 import { readBinaryFile } from "../../../lib/files";
-import { native } from "../../../lib/native";
+import { runtime } from "../../../lib/runtime";
 import { errorMessage } from "../../../lib/transport";
 import { ViewerState, ViewerToolbar, useZoom } from "./ViewerToolbar";
 
@@ -118,7 +118,7 @@ export function DocxViewer({ path }: { path: string }) {
           try {
             const parsed = new URL(href);
             if (parsed.protocol === "http:" || parsed.protocol === "https:" || parsed.protocol === "mailto:") {
-              void native.openExternal(href);
+              void runtime.openExternal(href);
             }
           } catch {
           }

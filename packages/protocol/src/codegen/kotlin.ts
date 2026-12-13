@@ -512,7 +512,6 @@ export function generateKotlinClient(): string {
       if (!op?.operationId || op.operationId === "gatewayChatCompletions") continue;
 
       const opId = op.operationId;
-      const isPublic = Array.isArray(op.security) && op.security.length === 0;
       const params = op.parameters ?? [];
       const pathParams = params
         .filter((p) => p.in === "path")
@@ -638,14 +637,13 @@ export function generateKotlinClient(): string {
               `            setBody(req)`,
             ]
           : [];
-        const clientArg = isPublic ? "client = publicHttp" : "";
         const innerLines = [...paramLines, ...bodyLines];
         const callBlock =
           innerLines.length === 0
             ? `${httpMethod}(${urlExpr})`
             : `${httpMethod}(${urlExpr}) {\n${innerLines.join("\n")}\n        }`;
         methods.push(
-          `    suspend fun ${opId}(${sigArgs.join(", ")}): ${ktType} =\n        requestJson(${clientArg}) {\n            ${callBlock}\n        }`,
+          `    suspend fun ${opId}(${sigArgs.join(", ")}): ${ktType} =\n        requestJson {\n            ${callBlock}\n        }`,
         );
 
         if (hasBinaryRes) {
@@ -724,7 +722,6 @@ import kotlinx.serialization.SerializationException
 
 class OrchClient(
     private val http: HttpClient,
-    private val publicHttp: HttpClient = OrchNetwork.publicKtor,
     private val baseUrlProvider: () -> String = { BuildConfig.CLOUD_API_URL },
 ) {
     private fun cleanBaseUrl(): String = baseUrlProvider().trimEnd('/')
@@ -744,11 +741,10 @@ class OrchClient(
     }
 
     private suspend inline fun <reified T> requestJson(
-        client: HttpClient = http,
         crossinline block: suspend HttpClient.() -> HttpResponse,
     ): T {
         val resp = try {
-            client.block()
+            http.block()
         } catch (e: ResponseException) {
             throw toApiErrorResponse(e.response)
         }
@@ -802,28 +798,23 @@ ${methods.join("\n\n")}
         cols: Int,
         rows: Int,
     ): ClientWebSocketSession {
-        val ticket = createWsTicket(
-            WsTicketRequestDto(
-                purpose = WsTicketPurpose.TERMINAL,
-                workspaceUri = workspaceUri,
-            ),
-        )
         val wsBase = cleanBaseUrl()
             .replaceFirst("https://", "wss://")
             .replaceFirst("http://", "ws://")
-        return publicHttp.webSocketSession(urlString = "$wsBase\${ticket.wsPath}") {
+        return http.webSocketSession(urlString = "$wsBase/v1/terminal/ws") {
             url {
+                parameters.append("workspaceUri", workspaceUri)
                 parameters.append("cols", cols.toString())
                 parameters.append("rows", rows.toString())
             }
         }
     }
 
-    suspend fun openDictationSession(wsPath: String): ClientWebSocketSession {
+    suspend fun openDictationSession(): ClientWebSocketSession {
         val wsBase = cleanBaseUrl()
             .replaceFirst("https://", "wss://")
             .replaceFirst("http://", "ws://")
-        return publicHttp.webSocketSession(urlString = "$wsBase$wsPath")
+        return http.webSocketSession(urlString = "$wsBase/v1/transcribe/ws")
     }
 }
 `;

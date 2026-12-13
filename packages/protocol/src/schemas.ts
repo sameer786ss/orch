@@ -121,7 +121,6 @@ export type AuthUserDto = z.infer<typeof AuthUserSchema>;
 export const AuthHandoffRequestSchema = z
   .object({
     codeChallenge: z.string().min(43).max(128),
-    refreshToken: z.string().min(1),
   })
   .openapi("AuthHandoffRequest");
 
@@ -138,25 +137,23 @@ export const AuthExchangeRequestSchema = z
   })
   .openapi("AuthExchangeRequest");
 
-export const AuthRefreshRequestSchema = z
+export const AuthExchangeResponseSchema = z
   .object({
-    refreshToken: z.string().min(1),
-  })
-  .openapi("AuthRefreshRequest");
-
-export const AuthTokensResponseSchema = z
-  .object({
-    idToken: z.string(),
-    refreshToken: z.string(),
-    expiresIn: z.number().int(),
+    customToken: z.string(),
     user: AuthUserSchema,
   })
-  .openapi("AuthTokensResponse");
-export type AuthTokensResponseDto = z.infer<typeof AuthTokensResponseSchema>;
+  .openapi("AuthExchangeResponse");
+export type AuthExchangeResponseDto = z.infer<typeof AuthExchangeResponseSchema>;
+
+export const AuthSessionResponseSchema = z
+  .object({
+    user: AuthUserSchema,
+  })
+  .openapi("AuthSessionResponse");
+export type AuthSessionResponseDto = z.infer<typeof AuthSessionResponseSchema>;
 
 export interface DesktopAuthTokens {
   idToken: string;
-  refreshToken: string;
   expiresAt: number;
   user: AuthUserDto;
 }
@@ -217,20 +214,6 @@ export const CreateProjectRequestSchema = z
   .openapi("CreateProjectRequest");
 export type CreateProjectRequestDto = z.infer<typeof CreateProjectRequestSchema>;
 
-export const AndroidReleaseSchema = z
-  .object({
-    versionCode: z.number().int(),
-    versionName: z.string(),
-    tag: z.string(),
-    downloadUrl: z.string(),
-    sha256: z.string(),
-    sizeBytes: z.number().int(),
-    releaseNotes: z.string().nullable().optional(),
-    mandatory: z.boolean().optional(),
-  })
-  .openapi("AndroidRelease");
-export type AndroidReleaseDto = z.infer<typeof AndroidReleaseSchema>;
-
 export const BootstrapResponseSchema = z
   .object({
     user: AuthUserSchema,
@@ -238,7 +221,6 @@ export const BootstrapResponseSchema = z
     limits: ClientLimitsSchema,
     budget: BudgetStatusSchema,
     projects: z.array(ProjectSchema),
-    latestAndroidRelease: AndroidReleaseSchema.nullable().optional(),
   })
   .openapi("BootstrapResponse");
 export type BootstrapResponseDto = z.infer<typeof BootstrapResponseSchema>;
@@ -804,29 +786,6 @@ export const UtilityTitleResponseSchema = z
     title: z.string(),
   })
   .openapi("UtilityTitleResponse");
-
-export const WsTicketPurposeSchema = z
-  .enum(["terminal", "transcribe"])
-  .openapi("WsTicketPurpose");
-export type WsTicketPurpose = z.infer<typeof WsTicketPurposeSchema>;
-
-export const WsTicketRequestSchema = z
-  .object({
-    purpose: WsTicketPurposeSchema,
-    workspaceUri: z.string().optional(),
-  })
-  .openapi("WsTicketRequest");
-export type WsTicketRequestDto = z.infer<typeof WsTicketRequestSchema>;
-
-export const WsTicketResponseSchema = z
-  .object({
-    ticket: z.string(),
-    wsPath: z.string(),
-    expiresInSecs: z.number().int(),
-    sampleRate: z.number().int().optional(),
-  })
-  .openapi("WsTicketResponse");
-export type WsTicketResponseDto = z.infer<typeof WsTicketResponseSchema>;
 
 export const UserEventSchema = z
   .discriminatedUnion("type", [

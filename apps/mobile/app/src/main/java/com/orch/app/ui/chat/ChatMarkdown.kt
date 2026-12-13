@@ -60,7 +60,7 @@ import com.mikepenz.markdown.model.rememberStreamingMarkdownState
 import com.orch.app.ui.components.OrchCopyButton
 import com.orch.app.ui.components.OrchDivider
 import com.orch.app.ui.components.highlightCodeBlock
-import com.orch.app.ui.theme.InterFontFamily
+import com.orch.app.ui.theme.HubotSansFontFamily
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
 import kotlinx.coroutines.Dispatchers
@@ -113,7 +113,7 @@ fun ChatMarkdown(
         val heading = { size: Int ->
             val scaled = if (compact) (size - 4).coerceAtLeast(13) else size
             TextStyle(
-                fontFamily = InterFontFamily,
+                fontFamily = HubotSansFontFamily,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = scaled.sp,
                 lineHeight = (scaled + 6).sp,

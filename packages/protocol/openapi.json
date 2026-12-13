@@ -193,44 +193,15 @@
           "draining"
         ]
       },
-      "AndroidRelease": {
+      "AuthHandoffResponse": {
         "type": "object",
         "properties": {
-          "versionCode": {
-            "type": "integer"
-          },
-          "versionName": {
+          "code": {
             "type": "string"
-          },
-          "tag": {
-            "type": "string"
-          },
-          "downloadUrl": {
-            "type": "string"
-          },
-          "sha256": {
-            "type": "string"
-          },
-          "sizeBytes": {
-            "type": "integer"
-          },
-          "releaseNotes": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "mandatory": {
-            "type": "boolean"
           }
         },
         "required": [
-          "versionCode",
-          "versionName",
-          "tag",
-          "downloadUrl",
-          "sha256",
-          "sizeBytes"
+          "code"
         ]
       },
       "ApiError": {
@@ -249,17 +220,6 @@
           "code"
         ]
       },
-      "AuthHandoffResponse": {
-        "type": "object",
-        "properties": {
-          "code": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "code"
-        ]
-      },
       "AuthHandoffRequest": {
         "type": "object",
         "properties": {
@@ -267,37 +227,24 @@
             "type": "string",
             "minLength": 43,
             "maxLength": 128
-          },
-          "refreshToken": {
-            "type": "string",
-            "minLength": 1
           }
         },
         "required": [
-          "codeChallenge",
-          "refreshToken"
+          "codeChallenge"
         ]
       },
-      "AuthTokensResponse": {
+      "AuthExchangeResponse": {
         "type": "object",
         "properties": {
-          "idToken": {
+          "customToken": {
             "type": "string"
-          },
-          "refreshToken": {
-            "type": "string"
-          },
-          "expiresIn": {
-            "type": "integer"
           },
           "user": {
             "$ref": "#/components/schemas/AuthUser"
           }
         },
         "required": [
-          "idToken",
-          "refreshToken",
-          "expiresIn",
+          "customToken",
           "user"
         ]
       },
@@ -354,16 +301,15 @@
           "codeVerifier"
         ]
       },
-      "AuthRefreshRequest": {
+      "AuthSessionResponse": {
         "type": "object",
         "properties": {
-          "refreshToken": {
-            "type": "string",
-            "minLength": 1
+          "user": {
+            "$ref": "#/components/schemas/AuthUser"
           }
         },
         "required": [
-          "refreshToken"
+          "user"
         ]
       },
       "OkResponse": {
@@ -403,19 +349,6 @@
             "items": {
               "$ref": "#/components/schemas/Project"
             }
-          },
-          "latestAndroidRelease": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/AndroidRelease"
-              },
-              {
-                "type": [
-                  "object",
-                  "null"
-                ]
-              }
-            ]
           }
         },
         "required": [
@@ -2238,49 +2171,6 @@
         "required": [
           "prompt"
         ]
-      },
-      "WsTicketResponse": {
-        "type": "object",
-        "properties": {
-          "ticket": {
-            "type": "string"
-          },
-          "wsPath": {
-            "type": "string"
-          },
-          "expiresInSecs": {
-            "type": "integer"
-          },
-          "sampleRate": {
-            "type": "integer"
-          }
-        },
-        "required": [
-          "ticket",
-          "wsPath",
-          "expiresInSecs"
-        ]
-      },
-      "WsTicketRequest": {
-        "type": "object",
-        "properties": {
-          "purpose": {
-            "$ref": "#/components/schemas/WsTicketPurpose"
-          },
-          "workspaceUri": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "purpose"
-        ]
-      },
-      "WsTicketPurpose": {
-        "type": "string",
-        "enum": [
-          "terminal",
-          "transcribe"
-        ]
       }
     },
     "parameters": {}
@@ -2300,47 +2190,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HealthResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/releases/android": {
-      "get": {
-        "operationId": "latestAndroidRelease",
-        "security": [],
-        "tags": [
-          "System"
-        ],
-        "responses": {
-          "200": {
-            "description": "Latest published Android APK release metadata",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AndroidRelease"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "API error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "502": {
-            "description": "API error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -2437,11 +2286,11 @@
         },
         "responses": {
           "200": {
-            "description": "Firebase ID and refresh tokens",
+            "description": "Firebase custom token for native sign-in",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AuthTokensResponse"
+                  "$ref": "#/components/schemas/AuthExchangeResponse"
                 }
               }
             }
@@ -2469,30 +2318,19 @@
         }
       }
     },
-    "/v1/auth/refresh": {
+    "/v1/auth/session": {
       "post": {
-        "operationId": "refreshAuth",
-        "security": [],
+        "operationId": "createAuthSession",
         "tags": [
           "Auth"
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AuthRefreshRequest"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
-            "description": "Refreshed tokens",
+            "description": "Web HttpOnly Firebase session cookie created",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AuthTokensResponse"
+                  "$ref": "#/components/schemas/AuthSessionResponse"
                 }
               }
             }
@@ -2503,6 +2341,47 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "API error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/logout": {
+      "post": {
+        "operationId": "logoutAuth",
+        "security": [],
+        "tags": [
+          "Auth"
+        ],
+        "responses": {
+          "200": {
+            "description": "Web session cleared",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponse"
                 }
               }
             }
@@ -3188,66 +3067,6 @@
         }
       }
     },
-    "/v1/chat/stream": {
-      "post": {
-        "operationId": "streamChatView",
-        "tags": [
-          "Chat"
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ChatSendRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "SSE stream of normalized UiStreamEvent JSON frames",
-            "content": {
-              "text/event-stream": {
-                "schema": {
-                  "$ref": "#/components/schemas/UiStreamEvent"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "API error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "API error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "API error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/v1/chat/{id}/stream": {
       "get": {
         "operationId": "attachChatViewStream",
@@ -3337,56 +3156,6 @@
             }
           },
           "401": {
-            "description": "API error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/chat/compact": {
-      "post": {
-        "operationId": "compactChat",
-        "tags": [
-          "Chat"
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ChatSessionActionRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Compaction completed",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ChatActionResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "API error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "404": {
             "description": "API error",
             "content": {
               "application/json": {
@@ -4078,56 +3847,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/UtilityTitleResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "API error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/ws/ticket": {
-      "post": {
-        "operationId": "createWsTicket",
-        "tags": [
-          "WebSocket"
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/WsTicketRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Single-use short-lived WebSocket authentication ticket",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WsTicketResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "API error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }

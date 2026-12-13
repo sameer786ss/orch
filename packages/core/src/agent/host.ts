@@ -127,8 +127,31 @@ export class OrchHost {
   private readonly active = new Map<string, ActiveSessionEntry>();
   private readonly opening = new Map<string, Promise<ActiveSessionEntry>>();
   private readonly viewListeners = new Map<string, Set<(ev: UiStreamEventDto) => void>>();
+  private sharedModelRuntime: { baseUrl: string; promise: Promise<ModelRuntime> } | null = null;
 
   constructor(private readonly deps: OrchHostDeps) {}
+
+  private async getSharedModelRuntime(apiCfg: {
+    baseUrl: string;
+    apiKey: string;
+  }): Promise<ModelRuntime> {
+    const cleanBaseUrl = apiCfg.baseUrl.replace(/\/+$/, "");
+    if (!this.sharedModelRuntime || this.sharedModelRuntime.baseUrl !== cleanBaseUrl) {
+      const createdPromise = createOrchModelRuntime({
+        baseUrl: cleanBaseUrl,
+        apiKey: apiCfg.apiKey,
+      }).catch((err) => {
+        if (this.sharedModelRuntime?.promise === createdPromise) {
+          this.sharedModelRuntime = null;
+        }
+        throw err;
+      });
+      this.sharedModelRuntime = { baseUrl: cleanBaseUrl, promise: createdPromise };
+    }
+    const runtime = await this.sharedModelRuntime.promise;
+    await runtime.setRuntimeApiKey("nvidia", apiCfg.apiKey);
+    return runtime;
+  }
 
   private broadcastViewEvent(sessionId: string, ev: UiStreamEventDto): void {
     const listeners = this.viewListeners.get(sessionId);
@@ -334,7 +357,6 @@ export class OrchHost {
       thinkingLevel: req.thinkingLevel,
     });
 
-    // Refresh API key on runtime before every run (crucial for expiring Firebase JWTs)
     const apiCfg = await this.deps.getNvidiaApiConfig(userId);
     await entry.modelRuntime.setRuntimeApiKey("nvidia", apiCfg.apiKey);
 
@@ -439,22 +461,6 @@ export class OrchHost {
     entry.aborted = true;
     entry.agentSession.clearQueue();
     await entry.agentSession.abort();
-    return { sessionId, accepted: true };
-  }
-
-  async compactChat(userId: string, sessionId: string): Promise<{ sessionId: string; accepted: boolean }> {
-    const record = await this.deps.repo.getSession(userId, sessionId);
-    if (!record) {
-      throw OrchError.notFound(`Session not found: ${sessionId}`);
-    }
-    const entry = await this.ensureActiveSession(userId, {
-      sessionId,
-      workspaceUri: record.workspaceUri,
-      modelId: record.model,
-      thinkingLevel: record.thinkingLevel as ThinkingLevel,
-    });
-    this.touchIdleTimer(entry);
-    await entry.agentSession.compact();
     return { sessionId, accepted: true };
   }
 
@@ -699,7 +705,7 @@ export class OrchHost {
         await resourceLoader.reload();
 
         const apiCfg = await this.deps.getNvidiaApiConfig(userId);
-        const modelRuntime = await createOrchModelRuntime(apiCfg);
+        const modelRuntime = await this.getSharedModelRuntime(apiCfg);
         const model = resolveModelSelection(modelRuntime, initialModel);
 
         const appTools = createOrchCustomTools(this.deps.getCustomToolDeps(userId));
@@ -726,8 +732,6 @@ export class OrchHost {
           settingsManager,
         });
 
-        // Inject file-attachment paths only at LLM inference time so transcript
-        // entries and queue updates retain clean user text.
         const prevTransformContext = session.agent.transformContext;
         session.agent.transformContext = async (messages, signal) => {
           const base = prevTransformContext

@@ -1,4 +1,4 @@
-orchapi.duckdns.org {
+api.orch.live {
     request_body {
         max_size 30MB
     }
@@ -11,7 +11,7 @@ orchapi.duckdns.org {
     }
 
     @sse {
-        path /v1/chat/stream /v1/chat/*/stream /v1/events /v1/gateway/chat/completions
+        path /v1/chat/*/stream /v1/events /v1/gateway/chat/completions
     }
     handle @sse {
         reverse_proxy 127.0.0.1:8080 {

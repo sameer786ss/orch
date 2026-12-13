@@ -5,10 +5,145 @@ const SECRET_PATTERNS: readonly RegExp[] = [
   /(?:nvapi|sk|tvly|e2b|ghp|gho|ghs|AIza)[A-Za-z0-9_\-]{12,}/g,
 ];
 
+const SENSITIVE_KEY_RE =
+  /(authorization|token|secret|cookie|password|verifier|code_challenge|phone|otp|ticket|api[-_]?key)/i;
+
+const SENSITIVE_QUERY_RE =
+  /(code|state|token|verifier|challenge|phone|key|secret)/i;
+
+export interface SentryScrubRequest {
+  url?: string;
+  query_string?: unknown;
+  cookies?: unknown;
+  headers?: Record<string, string>;
+}
+
+export interface SentryScrubEvent {
+  message?: string;
+  request?: SentryScrubRequest;
+  exception?: {
+    values?: Array<{ value?: string }>;
+  };
+  extra?: Record<string, unknown>;
+}
+
+export interface SentryScrubBreadcrumb {
+  message?: string;
+  data?: Record<string, unknown>;
+}
+
 export function scrubSecretText(input: string): string {
   let out = input;
   for (const re of SECRET_PATTERNS) {
     out = out.replace(re, "[REDACTED]");
   }
   return out;
+}
+
+export function scrubSecretValue(value: unknown): unknown {
+  if (typeof value === "string") return scrubSecretText(value);
+  if (Array.isArray(value)) return value.map(scrubSecretValue);
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = SENSITIVE_KEY_RE.test(k) ? "[Filtered]" : scrubSecretValue(v);
+    }
+    return out;
+  }
+  return value;
+}
+
+export function scrubSentryUrl(
+  raw: string,
+  fallbackOrigin = "https://orch.live",
+): string {
+  try {
+    const parsed = new URL(raw, fallbackOrigin);
+    for (const key of Array.from(parsed.searchParams.keys())) {
+      if (SENSITIVE_QUERY_RE.test(key)) {
+        parsed.searchParams.set(key, "[Filtered]");
+      }
+    }
+    const clean = /^https?:\/\//i.test(raw)
+      ? parsed.toString()
+      : `${parsed.pathname}${parsed.search}`;
+    return scrubSecretText(clean);
+  } catch {
+    return scrubSecretText(raw);
+  }
+}
+
+function scrubSentryRequest(
+  request: SentryScrubRequest | undefined,
+  fallbackOrigin?: string,
+): void {
+  if (!request) return;
+  if (request.url) {
+    request.url = scrubSentryUrl(request.url, fallbackOrigin);
+  }
+  if (typeof request.query_string === "string") {
+    request.query_string = scrubSecretText(request.query_string);
+  }
+  if ("cookies" in request) {
+    delete request.cookies;
+  }
+  if (request.headers) {
+    const cleanHeaders: Record<string, string> = {};
+    for (const [k, v] of Object.entries(request.headers)) {
+      cleanHeaders[k] = SENSITIVE_KEY_RE.test(k)
+        ? "[Filtered]"
+        : scrubSecretText(String(v));
+    }
+    request.headers = cleanHeaders;
+  }
+}
+
+export function scrubSentryEvent<T extends SentryScrubEvent>(
+  event: T,
+  urlFallbackOrigin?: string,
+): T {
+  scrubSentryRequest(event.request, urlFallbackOrigin);
+  if (event.message) {
+    event.message = scrubSecretText(event.message);
+  }
+  if (event.exception?.values) {
+    for (const ex of event.exception.values) {
+      if (ex.value) ex.value = scrubSecretText(ex.value);
+    }
+  }
+  if (event.extra) {
+    event.extra = scrubSecretValue(event.extra) as Record<string, unknown>;
+  }
+  return event;
+}
+
+export function scrubSentryBreadcrumb<T extends SentryScrubBreadcrumb>(
+  breadcrumb: T,
+  urlFallbackOrigin?: string,
+): T {
+  if (breadcrumb.message) {
+    breadcrumb.message = scrubSecretText(breadcrumb.message);
+  }
+  if (breadcrumb.data) {
+    const cleaned = scrubSecretValue(breadcrumb.data) as Record<string, unknown>;
+    if (typeof cleaned.url === "string") {
+      cleaned.url = scrubSentryUrl(cleaned.url, urlFallbackOrigin);
+    }
+    if (typeof cleaned.from === "string") {
+      cleaned.from = scrubSentryUrl(cleaned.from, urlFallbackOrigin);
+    }
+    if (typeof cleaned.to === "string") {
+      cleaned.to = scrubSentryUrl(cleaned.to, urlFallbackOrigin);
+    }
+    breadcrumb.data = cleaned;
+  }
+  return breadcrumb;
+}
+
+export function scrubSentryTransaction<T extends SentryScrubEvent>(
+  event: T,
+  urlFallbackOrigin?: string,
+): T {
+  scrubSentryRequest(event.request, urlFallbackOrigin);
+  return event;
 }

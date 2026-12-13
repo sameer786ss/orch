@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDebouncedCallback } from "use-debounce";
+import type { DirEntryDto, FileListResponseDto } from "@orch/api-client";
 import { useArtifactsStore } from "../../../lib/artifacts";
-import { listWorkspaceDir, type CloudDirListing, type CloudTreeEntry } from "../../../lib/files";
+import { listWorkspaceDir } from "../../../lib/files";
 import { errorMessage } from "../../../lib/transport";
 import { useWorkspaceStore } from "../../../lib/workspaces";
 
 export const ROOT = "";
 
 export interface TreeRow {
-  entry: CloudTreeEntry;
+  entry: DirEntryDto;
   depth: number;
   parent: string;
 }
@@ -16,7 +17,7 @@ export interface TreeRow {
 interface TreeCache {
   workspacePath: string;
   treeVersion: number;
-  listings: Record<string, CloudDirListing>;
+  listings: Record<string, FileListResponseDto>;
   expanded: ReadonlySet<string>;
 }
 
@@ -36,7 +37,7 @@ export function useFileTree() {
       ? treeCache
       : null;
 
-  const [listings, setListings] = useState<Record<string, CloudDirListing>>(() => initialHit?.listings ?? {});
+  const [listings, setListings] = useState<Record<string, FileListResponseDto>>(() => initialHit?.listings ?? {});
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => initialHit?.expanded ?? new Set());
   const [error, setError] = useState<string | null>(null);
 
@@ -60,7 +61,7 @@ export function useFileTree() {
     const results = await Promise.allSettled(paths.map((path) => listWorkspaceDir(path)));
     if (seq !== reqSeqRef.current) return;
 
-    const next: Record<string, CloudDirListing> = {};
+    const next: Record<string, FileListResponseDto> = {};
     const gone: string[] = [];
     let rootError: string | null = null;
     results.forEach((result, i) => {

@@ -1,5 +1,6 @@
 {
-  "name": "orch-desktop",
+  "name": "@orch/desktop",
+  "productName": "Orch",
   "description": "Orch AI engineering workspace",
   "author": "Orch",
   "homepage": "https://orch.live",
@@ -16,24 +17,18 @@
     "package:win": "electron-vite build && electron-builder --win nsis --x64 --publish never"
   },
   "dependencies": {
-    "@earendil-works/pi-agent-core": "^1.10.0",
-    "@earendil-works/pi-ai": "^1.10.0",
-    "@earendil-works/pi-coding-agent": "^1.10.0",
-    "@hono/node-server": "^2.1.11",
     "@orch/api-client": "workspace:*",
     "@orch/core": "workspace:*",
     "@orch/protocol": "workspace:*",
-    "@sentry/electron": "^7.0.0",
+    "@sentry/electron": "^8.5.0",
     "chokidar": "^6.0.1",
     "drizzle-orm": "^0.45.4",
     "electron-updater": "^6.8.3",
     "fix-path": "^5.0.0",
-    "node-pty": "^1.1.0",
-    "ws": "^8.23.2"
+    "node-pty": "^1.1.0"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
-    "@types/ws": "^8.18.1",
     "@vitejs/plugin-react": "^4.6.0",
     "babel-plugin-react-compiler": "^1.0.0",
     "electron": "^45.7.0",

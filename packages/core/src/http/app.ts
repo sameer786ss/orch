@@ -8,7 +8,6 @@ import {
   RASTER_EXTENSIONS,
   STREAM_KEEPALIVE_SECS,
   toModelOptionDtos,
-  type AndroidReleaseDto,
   type AuthUserDto,
   type BudgetStatusDto,
   type ComposioConnectResponseSchema,
@@ -29,10 +28,8 @@ import {
   bootstrapRoute,
   budgetRoute,
   chatAbortRoute,
-  chatCompactRoute,
   chatSendRoute,
   chatStreamGetRoute,
-  chatStreamPostRoute,
   composioConnectRoute,
   composioDisconnectRoute,
   composioExecuteRoute,
@@ -143,7 +140,6 @@ export interface OrchAppDeps {
   onRequest?: (info: { method: string; path: string; status: number; durationMs: number }) => void;
   onUnhandledError?: (err: unknown, context?: string) => void;
   getBudget: (userId: string) => Promise<BudgetStatusDto>;
-  getLatestAndroidRelease?: () => Promise<AndroidReleaseDto | null>;
   onUserEventsSubscribe?: (userId: string, workspaceUri?: string) => () => void;
   mountPublicRoutes?: (app: OpenAPIHono<OrchAppBindings>) => void;
   mountAuthedRoutes?: (app: OpenAPIHono<OrchAppBindings>) => void;
@@ -265,6 +261,7 @@ export function createOrchApp(deps: OrchAppDeps): OpenAPIHono<OrchAppBindings> {
     "*",
     cors({
       origin: (origin) => (originAllowSet.has(origin) ? origin : ""),
+      credentials: true,
       allowHeaders: [
         "Authorization",
         "Content-Type",
@@ -334,10 +331,9 @@ export function createOrchApp(deps: OrchAppDeps): OpenAPIHono<OrchAppBindings> {
 
   app.openapi(bootstrapRoute, async (c) => {
     const user = c.get("user");
-    const [budget, projects, latestAndroidRelease] = await Promise.all([
+    const [budget, projects] = await Promise.all([
       deps.getBudget(user.id),
       deps.repo.listProjects(user.id),
-      deps.getLatestAndroidRelease ? deps.getLatestAndroidRelease() : Promise.resolve(null),
     ]);
     return c.json(
       {
@@ -350,7 +346,6 @@ export function createOrchApp(deps: OrchAppDeps): OpenAPIHono<OrchAppBindings> {
         },
         budget,
         projects: projects.filter((p) => !isScratchWorkspace(p.workspaceUri)),
-        latestAndroidRelease,
       },
       200,
     );
@@ -461,22 +456,6 @@ export function createOrchApp(deps: OrchAppDeps): OpenAPIHono<OrchAppBindings> {
     return c.json(res, 202);
   });
 
-  app.openapi(chatStreamPostRoute, async (c) => {
-    if (deps.isDraining()) {
-      throw OrchError.unavailable("Server is restarting, please retry");
-    }
-    const user = c.get("user");
-    const body = c.req.valid("json");
-    return createSseResponse(
-      c,
-      (writeEvent, finish) => ({
-        unsubscribe: subscribeSessionViewSse(deps.host, body.sessionId, writeEvent, finish),
-        onReady: () => deps.host.sendChat(user.id, body).then(() => undefined),
-      }),
-      (err) => deps.onUnhandledError?.(err, `${c.req.method} ${c.req.path}`),
-    );
-  });
-
   app.openapi(chatStreamGetRoute, async (c) => {
     const user = c.get("user");
     const { id } = c.req.valid("param");
@@ -507,13 +486,6 @@ export function createOrchApp(deps: OrchAppDeps): OpenAPIHono<OrchAppBindings> {
     const user = c.get("user");
     const body = c.req.valid("json");
     const res = await deps.host.abortChat(user.id, body.sessionId);
-    return c.json(res, 200);
-  });
-
-  app.openapi(chatCompactRoute, async (c) => {
-    const user = c.get("user");
-    const body = c.req.valid("json");
-    const res = await deps.host.compactChat(user.id, body.sessionId);
     return c.json(res, 200);
   });
 

@@ -20,22 +20,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/releases/android": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["latestAndroidRelease"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/auth/handoff": {
         parameters: {
             query?: never;
@@ -68,7 +52,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/auth/refresh": {
+    "/v1/auth/session": {
         parameters: {
             query?: never;
             header?: never;
@@ -77,7 +61,23 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["refreshAuth"];
+        post: operations["createAuthSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["logoutAuth"];
         delete?: never;
         options?: never;
         head?: never;
@@ -292,22 +292,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/chat/stream": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["streamChatView"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/chat/{id}/stream": {
         parameters: {
             query?: never;
@@ -334,22 +318,6 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["abortChat"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/chat/compact": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["compactChat"];
         delete?: never;
         options?: never;
         head?: never;
@@ -548,22 +516,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/ws/ticket": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["createWsTicket"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/gateway/chat/completions": {
         parameters: {
             query?: never;
@@ -626,32 +578,19 @@ export interface components {
         };
         /** @enum {string} */
         HealthStatus: "ok" | "draining";
-        AndroidRelease: {
-            versionCode: number;
-            versionName: string;
-            tag: string;
-            downloadUrl: string;
-            sha256: string;
-            sizeBytes: number;
-            releaseNotes?: string | null;
-            mandatory?: boolean;
+        AuthHandoffResponse: {
+            code: string;
         };
         ApiError: {
             error: string;
             code: string;
             details?: unknown;
         };
-        AuthHandoffResponse: {
-            code: string;
-        };
         AuthHandoffRequest: {
             codeChallenge: string;
-            refreshToken: string;
         };
-        AuthTokensResponse: {
-            idToken: string;
-            refreshToken: string;
-            expiresIn: number;
+        AuthExchangeResponse: {
+            customToken: string;
             user: components["schemas"]["AuthUser"];
         };
         AuthUser: {
@@ -665,8 +604,8 @@ export interface components {
             code: string;
             codeVerifier: string;
         };
-        AuthRefreshRequest: {
-            refreshToken: string;
+        AuthSessionResponse: {
+            user: components["schemas"]["AuthUser"];
         };
         OkResponse: {
             /** @enum {boolean} */
@@ -678,7 +617,6 @@ export interface components {
             limits: components["schemas"]["ClientLimits"];
             budget: components["schemas"]["BudgetStatus"];
             projects: components["schemas"]["Project"][];
-            latestAndroidRelease?: components["schemas"]["AndroidRelease"] & (Record<string, never> | null);
         };
         ModelOption: {
             id: string;
@@ -1101,18 +1039,6 @@ export interface components {
         UtilityTitleRequest: {
             prompt: string;
         };
-        WsTicketResponse: {
-            ticket: string;
-            wsPath: string;
-            expiresInSecs: number;
-            sampleRate?: number;
-        };
-        WsTicketRequest: {
-            purpose: components["schemas"]["WsTicketPurpose"];
-            workspaceUri?: string;
-        };
-        /** @enum {string} */
-        WsTicketPurpose: "terminal" | "transcribe";
     };
     responses: never;
     parameters: never;
@@ -1138,44 +1064,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HealthResponse"];
-                };
-            };
-        };
-    };
-    latestAndroidRelease: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Latest published Android APK release metadata */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AndroidRelease"];
-                };
-            };
-            /** @description API error */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description API error */
-            502: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
                 };
             };
         };
@@ -1253,13 +1141,13 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Firebase ID and refresh tokens */
+            /** @description Firebase custom token for native sign-in */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AuthTokensResponse"];
+                    "application/json": components["schemas"]["AuthExchangeResponse"];
                 };
             };
             /** @description API error */
@@ -1282,26 +1170,22 @@ export interface operations {
             };
         };
     };
-    refreshAuth: {
+    createAuthSession: {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AuthRefreshRequest"];
-            };
-        };
+        requestBody?: never;
         responses: {
-            /** @description Refreshed tokens */
+            /** @description Web HttpOnly Firebase session cookie created */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AuthTokensResponse"];
+                    "application/json": components["schemas"]["AuthSessionResponse"];
                 };
             };
             /** @description API error */
@@ -1311,6 +1195,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description API error */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description API error */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    logoutAuth: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Web session cleared */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkResponse"];
                 };
             };
         };
@@ -1852,57 +1774,6 @@ export interface operations {
             };
         };
     };
-    streamChatView: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ChatSendRequest"];
-            };
-        };
-        responses: {
-            /** @description SSE stream of normalized UiStreamEvent JSON frames */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/event-stream": components["schemas"]["UiStreamEvent"];
-                };
-            };
-            /** @description API error */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description API error */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description API error */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-        };
-    };
     attachChatViewStream: {
         parameters: {
             query?: {
@@ -1969,48 +1840,6 @@ export interface operations {
             };
             /** @description API error */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-        };
-    };
-    compactChat: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ChatSessionActionRequest"];
-            };
-        };
-        responses: {
-            /** @description Compaction completed */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChatActionResponse"];
-                };
-            };
-            /** @description API error */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description API error */
-            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2513,48 +2342,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UtilityTitleResponse"];
-                };
-            };
-            /** @description API error */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-        };
-    };
-    createWsTicket: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["WsTicketRequest"];
-            };
-        };
-        responses: {
-            /** @description Single-use short-lived WebSocket authentication ticket */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WsTicketResponse"];
-                };
-            };
-            /** @description API error */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
                 };
             };
             /** @description API error */

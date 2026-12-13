@@ -2,38 +2,16 @@ package com.orch.app.data
 
 import com.orch.app.BuildConfig
 import com.orch.app.protocol.AttachmentRefDto
-import com.orch.app.protocol.BootstrapResponseDto
-import com.orch.app.protocol.BudgetStatusDto
-import com.orch.app.protocol.ChatActionResponseDto
-import com.orch.app.protocol.ChatSendRequestDto
-import com.orch.app.protocol.ChatSessionActionRequestDto
-import com.orch.app.protocol.ComposioConnectRequestDto
-import com.orch.app.protocol.ComposioConnectResponseDto
-import com.orch.app.protocol.ComposioToolkitDto
-import com.orch.app.protocol.CreateProjectRequestDto
 import com.orch.app.protocol.DictationClientFrame
 import com.orch.app.protocol.DictationEvent
 import com.orch.app.protocol.DirEntryDto
-import com.orch.app.protocol.FileContentResponseDto
-import com.orch.app.protocol.FileDiffDocumentDto
 import com.orch.app.protocol.FileSearchMatchDto
-import com.orch.app.protocol.OrchApiException
 import com.orch.app.protocol.OrchClient
 import com.orch.app.protocol.OrchJson
 import com.orch.app.protocol.OrchNetwork
-import com.orch.app.protocol.ProjectDto
-import com.orch.app.protocol.SessionHistoryResponseDto
-import com.orch.app.protocol.SessionPageResponseDto
-import com.orch.app.protocol.SessionSummaryDto
 import com.orch.app.protocol.TerminalClientFrame
 import com.orch.app.protocol.TerminalServerFrame
-import com.orch.app.protocol.ThinkingLevel
-import com.orch.app.protocol.UiStreamEvent
-import com.orch.app.protocol.UpdateSessionModelRequestDto
 import com.orch.app.protocol.UserEvent
-import com.orch.app.protocol.WsTicketPurpose
-import com.orch.app.protocol.WsTicketRequestDto
-import com.orch.app.protocol.runCatchingSuspend
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.websocket.ClientWebSocketSession
 import io.ktor.http.ContentType
@@ -99,70 +77,6 @@ class CoreBridge(authManager: AuthManager) {
             fileIndexCache.clear()
         }
     }
-
-    // ---- Bootstrap, Budget & Projects ----
-
-    suspend fun bootstrap(): BootstrapResponseDto = api.bootstrap()
-
-    suspend fun budget(): BudgetStatusDto = api.budget()
-
-    suspend fun projects(): List<ProjectDto> = api.listProjects()
-
-    suspend fun createProject(name: String, repoUrl: String?, workspace: String?): ProjectDto =
-        api.createProject(CreateProjectRequestDto(name = name, repoUrl = repoUrl, workspaceUri = workspace))
-
-    suspend fun deleteProject(projectId: String) {
-        api.deleteProject(projectId)
-    }
-
-    suspend fun warmProject(projectId: String) {
-        runCatchingSuspend { api.warmProject(projectId) }
-    }
-
-    // ---- Sessions & Server-Reduced Chat ----
-
-    suspend fun sessionsPage(
-        workspace: String? = null,
-        limit: Int = 50,
-        cursor: String? = null,
-    ): SessionPageResponseDto = api.listSessions(workspaceUri = workspace, limit = limit, cursor = cursor)
-
-    suspend fun loadSession(
-        sessionId: String,
-        limit: Int = 200,
-        before: Long? = null,
-    ): SessionHistoryResponseDto = api.sessionHistory(id = sessionId, limit = limit, before = before)
-
-    suspend fun loadSessionDiff(sessionId: String, toolCallId: String): FileDiffDocumentDto =
-        api.sessionDiff(id = sessionId, toolCallId = toolCallId)
-
-    suspend fun updateSessionModel(
-        sessionId: String,
-        model: String? = null,
-        thinkingLevel: ThinkingLevel? = null,
-    ): SessionSummaryDto = api.updateSessionModel(
-        id = sessionId,
-        req = UpdateSessionModelRequestDto(model = model, thinkingLevel = thinkingLevel),
-    )
-
-    suspend fun deleteSession(sessionId: String) {
-        api.deleteSession(sessionId)
-    }
-
-    suspend fun cancelChat(sessionId: String) {
-        api.abortChat(ChatSessionActionRequestDto(sessionId = sessionId))
-    }
-
-    suspend fun sendChat(req: ChatSendRequestDto): ChatActionResponseDto = api.sendChat(req)
-
-    fun streamChatView(req: ChatSendRequestDto): Flow<UiStreamEvent> = api.streamChatView(req)
-
-    fun attachChatViewStream(
-        sessionId: String,
-        includeHistory: Boolean? = null,
-    ): Flow<UiStreamEvent> = api.attachChatViewStream(id = sessionId, includeHistory = includeHistory)
-
-    // ---- Streaming Files & Uploads ----
 
     suspend fun uploadFile(
         workspaceUri: String,
@@ -262,9 +176,6 @@ class CoreBridge(authManager: AuthManager) {
         return res.entries to res.truncated
     }
 
-    suspend fun fileText(workspace: String, path: String): FileContentResponseDto =
-        api.readFileContent(workspace, path)
-
     suspend fun fileBinaryToFile(workspace: String, path: String, destPath: String) {
         val out = File(destPath)
         out.parentFile?.mkdirs()
@@ -277,23 +188,9 @@ class CoreBridge(authManager: AuthManager) {
         }
     }
 
-    // ---- Connectors ----
-
-    suspend fun connectors(): List<ComposioToolkitDto> = api.composioToolkits().toolkits
-
-    suspend fun connectConnector(toolkit: String, callbackUrl: String? = null): ComposioConnectResponseDto =
-        api.composioConnect(ComposioConnectRequestDto(toolkit = toolkit, callbackUrl = callbackUrl))
-
-    suspend fun disconnectConnector(connectionId: String) {
-        api.composioDisconnect(connectionId)
-    }
-
-    // ---- Normalized Dictation WS ----
-
     suspend fun dictationStart(onEvent: (DictationEvent) -> Unit) {
         dictationCancel()
-        val ticket = api.createWsTicket(WsTicketRequestDto(purpose = WsTicketPurpose.TRANSCRIBE))
-        val session = api.openDictationSession(ticket.wsPath)
+        val session = api.openDictationSession()
         val outgoing = Channel<Frame>(Channel.UNLIMITED)
         dictationSession = session
         dictationOut = outgoing

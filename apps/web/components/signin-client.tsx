@@ -20,7 +20,6 @@ import { PhoneNumberInput } from '@/components/ui/phone-input'
 import {
   DEFAULT_COUNTRY_ISO,
   detectBrowserCountryIso,
-  findCountryByIso,
 } from '@/lib/countries'
 import {
   abandonUnverifiedUserKeepalive,
@@ -29,6 +28,7 @@ import {
   consumeGoogleRedirectResult,
   createAuthHandoff,
   createPhoneRecaptcha,
+  createWebAuthSession,
   deleteUnverifiedUser,
   formatAuthError,
   isCredentialAlreadyInUse,
@@ -44,23 +44,37 @@ import {
 } from '@/lib/firebase'
 import { addWebBreadcrumb, captureWebError, captureWebMessage } from '@/lib/sentry'
 
+type PlatformKind = 'web' | 'desktop' | 'mobile'
 type PlatformLabel = 'Orch Web' | 'Orch Desktop' | 'Orch Mobile'
 type SignInStep = 'google' | 'phone' | 'otp' | 'done'
 
-function resolvePlatformLabel(raw: string | null): PlatformLabel {
+function resolvePlatformKind(raw: string | null): PlatformKind {
   const value = raw?.trim().toLowerCase()
-  if (value === 'android' || value === 'mobile') return 'Orch Mobile'
-  if (value === 'web') return 'Orch Web'
-  return 'Orch Desktop'
+  if (value === 'android' || value === 'mobile') return 'mobile'
+  if (value === 'desktop') return 'desktop'
+  return 'web'
+}
+
+function resolvePlatformLabel(kind: PlatformKind): PlatformLabel {
+  if (kind === 'mobile') return 'Orch Mobile'
+  if (kind === 'desktop') return 'Orch Desktop'
+  return 'Orch Web'
 }
 
 export function SignInClient() {
   const params = useSearchParams()
-  const platform = resolvePlatformLabel(params.get('platform'))
-  const redirectUri = useMemo(() => validateRedirectUri(params.get('redirect_uri')), [params])
+  const platformKind = resolvePlatformKind(params.get('platform'))
+  const platform = resolvePlatformLabel(platformKind)
+  const redirectUri = useMemo(
+    () => validateRedirectUri(params.get('redirect_uri'), platformKind),
+    [params, platformKind],
+  )
   const codeChallenge = params.get('code_challenge')?.trim() || ''
   const state = params.get('state')?.trim() || ''
-  const hasValidRequest = Boolean(redirectUri && codeChallenge.length >= 43 && state.length >= 8)
+  const hasValidRequest =
+    platformKind === 'web'
+      ? true
+      : Boolean(redirectUri && codeChallenge.length >= 43 && state.length >= 8)
 
   const [step, setStep] = useState<SignInStep>('google')
   const [busy, setBusy] = useState(false)
@@ -68,7 +82,7 @@ export function SignInClient() {
   const [callbackUrl, setCallbackUrl] = useState<string | null>(null)
 
   const [pendingUser, setPendingUser] = useState<User | null>(null)
-  const [countryIso, setCountryIso] = useState(DEFAULT_COUNTRY_ISO)
+  const [countryIso, setCountryIso] = useState<string>(DEFAULT_COUNTRY_ISO)
   const [nationalNumber, setNationalNumber] = useState('')
   const [verifiedPhoneTarget, setVerifiedPhoneTarget] = useState('')
   const [otpInput, setOtpInput] = useState('')
@@ -107,9 +121,23 @@ export function SignInClient() {
   }, [])
 
   const completeHandoff = async (user: User) => {
-    if (!redirectUri) return
-    addWebBreadcrumb('auth', 'Creating auth handoff code', { platform })
+    addWebBreadcrumb('auth', 'Completing auth sign-in', { platform })
     const session = await buildSignedInSession(user)
+
+    if (platformKind === 'web') {
+      await createWebAuthSession(session)
+      pendingAbandonTokenRef.current = null
+      setPendingUser(null)
+      setConfirmation(null)
+      clearRecaptcha()
+      const target = 'https://code.orch.live/'
+      setCallbackUrl(target)
+      setStep('done')
+      window.location.replace(target)
+      return
+    }
+
+    if (!redirectUri) return
     const code = await createAuthHandoff(session, codeChallenge)
     pendingAbandonTokenRef.current = null
     setPendingUser(null)
@@ -121,11 +149,7 @@ export function SignInClient() {
     setCallbackUrl(target)
     setStep('done')
     addWebBreadcrumb('auth', 'Redirecting back to client app', { platform })
-    if (redirectUri.startsWith('http://') || redirectUri.startsWith('https://')) {
-      window.location.replace(target)
-    } else {
-      window.location.href = target
-    }
+    window.location.replace(target)
   }
 
   const resetAndDeletePending = async (userToDelete: User | null, nextError: string | null) => {
@@ -206,11 +230,11 @@ export function SignInClient() {
     return () => {
       active = false
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasValidRequest, redirectUri, platform])
 
   const handleGoogleSignIn = async () => {
-    if (!hasValidRequest || !redirectUri || busy) return
+    if (!hasValidRequest || busy) return
+    if (platformKind !== 'web' && !redirectUri) return
     setBusy(true)
     setErrorMessage(null)
     let redirecting = false
@@ -255,8 +279,7 @@ export function SignInClient() {
   const handleSendCode = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (!pendingUser || busy) return
-    const country = findCountryByIso(countryIso)
-    const normalized = normalizePhoneE164(`${country.dialCode}${nationalNumber}`)
+    const normalized = normalizePhoneE164(nationalNumber, countryIso)
     if (!normalized) {
       setErrorMessage('Enter a valid phone number for the selected country.')
       return

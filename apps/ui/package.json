@@ -1,13 +1,13 @@
 {
-  "name": "orch-ui",
+  "name": "@orch/ui",
   "private": true,
   "version": "1.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "dev:web": "vite --mode web --port 1421",
-    "build": "tsc && vite build",
-    "build:web": "tsc && vite build --mode web",
+    "build": "vite build",
+    "build:web": "vite build --mode web",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview"
   },

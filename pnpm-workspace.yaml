@@ -8,11 +8,9 @@ packages:
 allowBuilds:
   "@firebase/util": true
   "electron": true
-  "electron-winstaller": true
   "esbuild": true
   "node-pty": true
   "protobufjs": true
-  "sharp": true
 
 overrides:
   react: "19.1.1"

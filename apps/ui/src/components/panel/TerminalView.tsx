@@ -2,9 +2,9 @@ import { useEffect, useRef } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
-import { native } from "../../lib/native";
+import { runtime } from "../../lib/runtime";
 import { errorMessage, newId } from "../../lib/transport";
-import { useWorkspaceStore, workspaceMode } from "../../lib/workspaces";
+import { useWorkspaceStore } from "../../lib/workspaces";
 
 const TERMINAL_FONT_FAMILY =
   'ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, "Cascadia Mono", Consolas, "Liberation Mono", monospace';
@@ -37,7 +37,6 @@ export function TerminalView({ id }: { id: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const currentProject = useWorkspaceStore((s) => s.current);
   const scratchPath = useWorkspaceStore((s) => s.scratchPath);
-  const target = workspaceMode(currentProject);
   const workspace = currentProject?.path ?? scratchPath;
 
   useEffect(() => {
@@ -71,8 +70,8 @@ export function TerminalView({ id }: { id: string }) {
     };
     safeFit();
 
-    native
-      .openTerminal(target, sessionId, workspace, term.cols, term.rows, (event) => {
+    runtime
+      .openTerminal(sessionId, workspace, term.cols, term.rows, (event) => {
         if (disposed) return;
         if (event.type === "data") term.write(event.data);
         else if (event.type === "error") term.write(`\r\n\x1b[31m${event.message}\x1b[0m\r\n`);
@@ -81,17 +80,17 @@ export function TerminalView({ id }: { id: string }) {
       .then(async () => {
         opened = true;
         if (disposed) {
-          void native.terminalClose(sessionId).catch(() => undefined);
+          void runtime.terminalClose(sessionId).catch(() => undefined);
           return;
         }
         if (pendingResize) {
           const { cols: c, rows: r } = pendingResize;
           pendingResize = null;
-          await native.terminalResize(sessionId, c, r).catch(() => undefined);
+          await runtime.terminalResize(sessionId, c, r).catch(() => undefined);
         }
         while (!disposed && pendingInput.length > 0) {
           const chunk = pendingInput.shift()!;
-          await native.terminalWrite(sessionId, chunk).catch(() => undefined);
+          await runtime.terminalWrite(sessionId, chunk).catch(() => undefined);
         }
       })
       .catch((e) => !disposed && term.write(`\r\n\x1b[31m${errorMessage(e)}\x1b[0m\r\n`));
@@ -102,7 +101,7 @@ export function TerminalView({ id }: { id: string }) {
         pendingInput.push(data);
         return;
       }
-      void native.terminalWrite(sessionId, data).catch(() => undefined);
+      void runtime.terminalWrite(sessionId, data).catch(() => undefined);
     });
 
     let cols = term.cols;
@@ -124,7 +123,7 @@ export function TerminalView({ id }: { id: string }) {
         window.clearTimeout(ptyResizeTimer);
         ptyResizeTimer = window.setTimeout(() => {
           if (disposed) return;
-          void native.terminalResize(sessionId, cols, rows).catch(() => undefined);
+          void runtime.terminalResize(sessionId, cols, rows).catch(() => undefined);
         }, 80);
       });
     });
@@ -138,10 +137,10 @@ export function TerminalView({ id }: { id: string }) {
       window.clearTimeout(ptyResizeTimer);
       input.dispose();
       observer.disconnect();
-      if (opened) void native.terminalClose(sessionId).catch(() => undefined);
+      if (opened) void runtime.terminalClose(sessionId).catch(() => undefined);
       term.dispose();
     };
-  }, [id, workspace, target]);
+  }, [id, workspace]);
 
   return <div className="term" ref={ref} />;
 }

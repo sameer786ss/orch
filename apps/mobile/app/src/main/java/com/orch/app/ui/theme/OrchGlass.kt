@@ -150,11 +150,13 @@ fun Modifier.obsidianGlass(
     tintAlpha: Float = 0.12f,
     strongBorder: Boolean = false
 ): Modifier {
-    val style = remember(shape, clear, tintAlpha) {
+    val glassHighlight = OrchTheme.colors.glassHighlight
+    val surfaceColor = MaterialTheme.colorScheme.surfaceVariant
+    val style = remember(shape, clear, tintAlpha, glassHighlight, surfaceColor) {
         val base = if (clear) GlassStyle.clear else GlassStyle.regular
         base.then {
-            backgroundColor(OrchSurface.copy(alpha = 0.48f))
-            tint(OrchGlassHighlight.copy(alpha = tintAlpha))
+            backgroundColor(surfaceColor.copy(alpha = 0.48f))
+            tint(glassHighlight.copy(alpha = tintAlpha))
             shape(shape)
         }
     }
@@ -340,11 +342,12 @@ fun OrchShimmerBlock(
         ),
         label = "shimmerAlpha"
     )
+    val highlight = OrchTheme.colors.glassHighlight
     Box(
         modifier = modifier
             .clip(shape)
             .drawBehind {
-                drawRect(OrchGlassHighlight.copy(alpha = alpha.value))
+                drawRect(highlight.copy(alpha = alpha.value))
             }
     )
 }

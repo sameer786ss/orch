@@ -1,11 +1,18 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Group, Panel, Separator, useGroupRef, type Layout } from "react-resizable-panels";
 import { useArtifactsStore } from "../../lib/artifacts";
 import { ChatView } from "../chat/ChatView";
-import { ArtifactPanel } from "../panel/ArtifactPanel";
-import { Integrations } from "../screens/Integrations";
 import { ChatHeader } from "./ChatHeader";
 import { useShell } from "./shellStore";
+
+const ArtifactPanel = lazy(() => import("../panel/ArtifactPanel").then((m) => ({ default: m.ArtifactPanel })));
+const Integrations = lazy(() => import("../screens/Integrations").then((m) => ({ default: m.Integrations })));
+
+const PANE_LOADING = (
+  <div className="center">
+    <span className="spinner" />
+  </div>
+);
 
 const DEFAULT_PANEL_PCT = 42;
 
@@ -32,6 +39,13 @@ export function Workspace() {
   const groupRef = useGroupRef();
   const panelPct = useRef(DEFAULT_PANEL_PCT);
   const [initialLayout] = useState(() => layoutFor(panelShown, effectiveMaximized, DEFAULT_PANEL_PCT));
+  const [panelMounted, setPanelMounted] = useState(panelShown);
+
+  useEffect(() => {
+    if (panelShown && !panelMounted) {
+      setPanelMounted(true);
+    }
+  }, [panelShown, panelMounted]);
 
   useEffect(() => {
     const group = groupRef.current;
@@ -73,7 +87,9 @@ export function Workspace() {
             </div>
             {view === "integrations" && (
               <div className="view view-overlay">
-                <Integrations />
+                <Suspense fallback={PANE_LOADING}>
+                  <Integrations />
+                </Suspense>
               </div>
             )}
           </div>
@@ -82,7 +98,11 @@ export function Workspace() {
       <Separator className="gutter" disabled={!split} />
       <Panel id="artifacts" className="pane" style={{ overflow: "hidden" }} minSize={minPaneSize} collapsible collapsedSize={0}>
         <section className="col" inert={!panelShown}>
-          <ArtifactPanel visible={panelShown} />
+          {panelMounted ? (
+            <Suspense fallback={PANE_LOADING}>
+              <ArtifactPanel visible={panelShown} />
+            </Suspense>
+          ) : null}
         </section>
       </Panel>
     </Group>

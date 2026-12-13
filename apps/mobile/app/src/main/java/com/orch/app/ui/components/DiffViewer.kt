@@ -60,7 +60,7 @@ import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchError
 import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchSuccess
-import com.orch.app.ui.theme.OrchWarning
+import com.orch.app.ui.theme.OrchTheme
 import dev.snipme.highlights.Highlights
 import dev.snipme.highlights.model.BoldHighlight
 import dev.snipme.highlights.model.CodeHighlight
@@ -515,9 +515,9 @@ fun DiffArtifactView(
 @Composable
 private fun ChangeKindPill(kind: DiffChangeKind) {
     val fg = when (kind) {
-        DiffChangeKind.CREATED -> OrchSuccess
-        DiffChangeKind.DELETED -> OrchError
-        DiffChangeKind.MODIFIED, DiffChangeKind.RENAMED -> OrchWarning
+        DiffChangeKind.CREATED -> OrchTheme.colors.success
+        DiffChangeKind.DELETED -> MaterialTheme.colorScheme.error
+        DiffChangeKind.MODIFIED, DiffChangeKind.RENAMED -> OrchTheme.colors.warning
     }
     Text(
         text = diffChangeLabel(kind),
@@ -538,14 +538,14 @@ private fun DiffStatCounts(added: Long, removed: Long) {
             Text(
                 text = "+$added",
                 style = statStyle,
-                color = OrchSuccess
+                color = OrchTheme.colors.success
             )
         }
         if (removed > 0L) {
             Text(
                 text = "-$removed",
                 style = statStyle,
-                color = OrchError
+                color = MaterialTheme.colorScheme.error
             )
         }
     }
@@ -603,8 +603,8 @@ private fun DiffCodeRow(
         DiffLineKind.CONTEXT -> " "
     }
     val signColor = when (line.kind) {
-        DiffLineKind.ADD -> OrchSuccess
-        DiffLineKind.REMOVE -> OrchError
+        DiffLineKind.ADD -> OrchTheme.colors.success
+        DiffLineKind.REMOVE -> MaterialTheme.colorScheme.error
         DiffLineKind.CONTEXT -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
     }
     val bodyStyle = MaterialTheme.typography.bodyMedium

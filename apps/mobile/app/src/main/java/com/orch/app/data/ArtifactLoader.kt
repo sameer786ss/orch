@@ -190,7 +190,7 @@ class ArtifactLoader(
     suspend fun loadDiffDocument(sessionId: String, toolCallId: String): FileDiffDocumentDto =
         withContext(Dispatchers.IO) {
             synchronized(diffCache) { diffCache.get(toolCallId) }?.let { return@withContext it }
-            val loaded = core.loadSessionDiff(sessionId, toolCallId)
+            val loaded = core.api.sessionDiff(id = sessionId, toolCallId = toolCallId)
             putDiff(toolCallId, loaded)
             loaded
         }
@@ -258,7 +258,7 @@ class ArtifactLoader(
                 sourceKey = path
             )
             ViewerKind.TEXT, ViewerKind.MARKDOWN -> {
-                val textResp = core.fileText(workspace, path)
+                val textResp = core.api.readFileContent(workspace, path)
                 val displayPath = textResp.path.ifBlank { path }
                 val resolvedMime = textResp.mime.ifBlank { mime }
                 when (textResp.viewerKind) {

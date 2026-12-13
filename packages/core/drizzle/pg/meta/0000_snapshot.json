@@ -20,8 +20,8 @@
           "primaryKey": false,
           "notNull": true
         },
-        "refresh_token": {
-          "name": "refresh_token",
+        "firebase_uid": {
+          "name": "firebase_uid",
           "type": "text",
           "primaryKey": false,
           "notNull": true

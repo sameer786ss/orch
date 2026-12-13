@@ -3,7 +3,6 @@ import { contentText, createModels, type Model, type Models } from "@earendil-wo
 import { googleProvider } from "@earendil-works/pi-ai/providers/google";
 import { OrchError, type UserEventHub } from "@orch/core";
 import {
-  CLOUD_SCRATCH_WORKSPACE,
   DictationClientFrameSchema,
   NVIDIA_BASE_URL,
   UTILITY_MODEL_ID,
@@ -11,31 +10,19 @@ import {
   type ComposioToolkitDto,
   type WebSearchArgsDto,
   type WebSearchResponseDto,
-  type WsTicketPurpose,
-  type WsTicketResponseDto,
 } from "@orch/protocol";
 import * as Sentry from "@sentry/node";
 import { tavily } from "@tavily/core";
 import { createParser } from "eventsource-parser";
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import WebSocket from "ws";
 import type { BudgetService } from "./budget.ts";
 import type { CloudConfig } from "./config.ts";
 
-const WS_TICKET_TTL_MS = 60_000;
-const MAX_ACTIVE_TICKETS = 4096;
 const MAX_PENDING_AUDIO_CHUNKS = 64;
 const WS_HEARTBEAT_MS = 25_000;
 const TOOLKIT_CATALOG_TTL_MS = 15 * 60_000;
 const TOOLKIT_PAGE_LIMIT = 1000;
 const MAX_CATALOG_PAGES = 20;
-
-interface IssuedWsTicket {
-  userId: string;
-  purpose: WsTicketPurpose;
-  workspaceUri?: string;
-  exp: number;
-}
 
 interface CatalogToolkitEntry {
   slug: string;
@@ -50,8 +37,6 @@ export class CloudGateways {
   private readonly composioClient: Composio;
   private readonly utilityModels: Models;
   private readonly titleModel: Model<"google-generative-ai">;
-  private readonly ticketSecret: Buffer;
-  private readonly issuedTickets = new Map<string, IssuedWsTicket>();
   private geminiCursor = 0;
   private toolkitCatalogCache: { expiresAt: number; items: CatalogToolkitEntry[] } | null = null;
   private toolkitCatalogInflight: Promise<CatalogToolkitEntry[]> | null = null;
@@ -63,7 +48,6 @@ export class CloudGateways {
   ) {
     this.tavilyClient = tavily({ apiKey: config.tavilyApiKey });
     this.composioClient = new Composio({ apiKey: config.composioApiKey });
-    this.ticketSecret = Buffer.from(config.wsTicketSecret, "utf8");
 
     const models = createModels();
     models.setProvider(googleProvider());
@@ -257,9 +241,9 @@ export class CloudGateways {
       throw OrchError.badRequest("Tool search aborted");
     }
     const rawList = await this.composioClient.tools.getRawComposioTools(
-      toolkit ? { search: query, toolkits: [toolkit], limit } : { search: query, limit },
+      toolkit ? { search: query, toolkits: [toolkit], limit } : { search: query },
     );
-    return rawList.map((tool) => ({
+    return rawList.slice(0, limit).map((tool) => ({
       slug: tool.slug,
       name: tool.name || tool.slug,
       description: tool.description || "",
@@ -297,7 +281,7 @@ export class CloudGateways {
       manageConnections: true,
     });
     const req = await session.authorize(toolkit, {
-      callbackUrl: callbackUrl || this.config.composioCallbackUrl,
+      callbackUrl: callbackUrl || "https://code.orch.live/?oauth=connector",
     });
     return {
       redirectUrl: req.redirectUrl ?? null,
@@ -488,120 +472,6 @@ export class CloudGateways {
       },
     });
   }
-
-  // ---- Unified Single-Use Signed WebSocket Tickets (Terminal + Dictation) ----
-
-  private pruneExpiredTickets(now: number): void {
-    for (const [nonce, meta] of this.issuedTickets) {
-      if (meta.exp <= now) {
-        this.issuedTickets.delete(nonce);
-      }
-    }
-    while (this.issuedTickets.size >= MAX_ACTIVE_TICKETS) {
-      const oldestKey = this.issuedTickets.keys().next().value;
-      if (!oldestKey) break;
-      this.issuedTickets.delete(oldestKey);
-    }
-  }
-
-  issueWsTicket(
-    userId: string,
-    purpose: WsTicketPurpose,
-    workspaceUri?: string,
-  ): WsTicketResponseDto {
-    const now = Date.now();
-    this.pruneExpiredTickets(now);
-    const nonce = randomBytes(16).toString("base64url");
-    const exp = now + WS_TICKET_TTL_MS;
-    const normalizedWorkspace =
-      purpose === "terminal" ? (workspaceUri || CLOUD_SCRATCH_WORKSPACE) : undefined;
-
-    this.issuedTickets.set(nonce, {
-      userId,
-      purpose,
-      workspaceUri: normalizedWorkspace,
-      exp,
-    });
-
-    const payload = Buffer.from(
-      JSON.stringify({ n: nonce, p: purpose, exp }),
-      "utf8",
-    ).toString("base64url");
-    const sig = createHmac("sha256", this.ticketSecret)
-      .update(payload)
-      .digest("base64url");
-    const ticket = `${payload}.${sig}`;
-
-    if (purpose === "transcribe") {
-      return {
-        ticket,
-        wsPath: `/v1/transcribe/ws?ticket=${encodeURIComponent(ticket)}`,
-        expiresInSecs: Math.floor(WS_TICKET_TTL_MS / 1000),
-        sampleRate: 16_000,
-      };
-    }
-
-    return {
-      ticket,
-      wsPath: `/v1/terminal/ws?ticket=${encodeURIComponent(ticket)}`,
-      expiresInSecs: Math.floor(WS_TICKET_TTL_MS / 1000),
-    };
-  }
-
-  consumeWsTicket(
-    ticket: string,
-    expectedPurpose: WsTicketPurpose,
-  ): { userId: string; workspaceUri?: string } | null {
-    const dot = ticket.indexOf(".");
-    if (dot <= 0) return null;
-    const payload = ticket.slice(0, dot);
-    const sig = ticket.slice(dot + 1);
-    const expected = createHmac("sha256", this.ticketSecret)
-      .update(payload)
-      .digest("base64url");
-    const sigBuf = Buffer.from(sig, "utf8");
-    const expectedBuf = Buffer.from(expected, "utf8");
-    if (
-      sigBuf.length !== expectedBuf.length ||
-      !timingSafeEqual(sigBuf, expectedBuf)
-    ) {
-      return null;
-    }
-
-    let decoded: { n?: unknown; p?: unknown; exp?: unknown };
-    try {
-      decoded = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as {
-        n?: unknown;
-        p?: unknown;
-        exp?: unknown;
-      };
-    } catch {
-      return null;
-    }
-
-    if (
-      typeof decoded.n !== "string" ||
-      decoded.p !== expectedPurpose ||
-      typeof decoded.exp !== "number" ||
-      decoded.exp <= Date.now()
-    ) {
-      return null;
-    }
-
-    const stored = this.issuedTickets.get(decoded.n);
-    if (!stored) return null;
-    // Atomic single-use deletion
-    this.issuedTickets.delete(decoded.n);
-    if (stored.purpose !== expectedPurpose || stored.exp <= Date.now()) {
-      return null;
-    }
-    return {
-      userId: stored.userId,
-      workspaceUri: stored.workspaceUri,
-    };
-  }
-
-  // ---- AssemblyAI Live Dictation WS ----
 
   connectAssemblyAiBridge(clientWs: WebSocket): void {
     const url =

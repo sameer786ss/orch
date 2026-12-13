@@ -73,11 +73,10 @@ import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.icons.FileIcon
 import com.orch.app.ui.theme.OrchDimens
-import com.orch.app.ui.theme.OrchError
 import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchMotion
 import com.orch.app.ui.theme.OrchShimmerText
-import com.orch.app.ui.theme.OrchSuccess
+import com.orch.app.ui.theme.OrchTheme
 import kotlinx.coroutines.delay
 import java.io.File
 import java.text.DateFormat
@@ -751,10 +750,10 @@ private fun FileTag(display: ToolDisplayInfoDto, filename: String, onOpenFile: (
             Text(it, style = metricStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         display.addedLines?.takeIf { it > 0L }?.let {
-            Text("+$it", style = metricStyle, color = OrchSuccess)
+            Text("+$it", style = metricStyle, color = OrchTheme.colors.success)
         }
         display.removedLines?.takeIf { it > 0L }?.let {
-            Text("-$it", style = metricStyle, color = OrchError)
+            Text("-$it", style = metricStyle, color = MaterialTheme.colorScheme.error)
         }
     }
 }

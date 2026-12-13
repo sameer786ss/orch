@@ -2,6 +2,7 @@ import type { UserEventDto } from "@orch/api-client";
 import { useEffect } from "react";
 import { useArtifactsStore } from "./artifacts";
 import { useAuthStore } from "./auth";
+import { runtime } from "./runtime";
 import { addSentryBreadcrumb, captureSentryError } from "./sentry";
 import { useChatStore } from "./store";
 import { subscribeUserEvents } from "./transport";
@@ -10,7 +11,6 @@ import { useWorkspaceStore } from "./workspaces";
 export function useCloudEvents() {
   const authStatus = useAuthStore((s) => s.status);
   const workspacePath = useWorkspaceStore((s) => s.activePath());
-  const target = useWorkspaceStore((s) => s.activeTarget());
 
   useEffect(() => {
     if (authStatus !== "signedIn") return;
@@ -36,7 +36,7 @@ export function useCloudEvents() {
         }
       } else if (ev.type === "resync_required") {
         addSentryBreadcrumb("sse.user_events", "User event stream requested full resync", {
-          target,
+          target: runtime.target,
         }, "warning");
         lastEventId = undefined;
         void useChatStore.getState().refreshSessions();
@@ -46,13 +46,13 @@ export function useCloudEvents() {
     const runLoop = async () => {
       while (!ac.signal.aborted) {
         try {
-          await subscribeUserEvents(target, workspacePath, handleEvent, ac.signal, lastEventId);
+          await subscribeUserEvents(workspacePath, handleEvent, ac.signal, lastEventId);
           consecutiveFailures = 0;
         } catch (err) {
           if (ac.signal.aborted) break;
           consecutiveFailures += 1;
           addSentryBreadcrumb("sse.user_events", "User event stream disconnected", {
-            target,
+            target: runtime.target,
             attempt: consecutiveFailures,
           }, "warning");
           if (consecutiveFailures === 1 || consecutiveFailures % 5 === 0) {
@@ -60,7 +60,7 @@ export function useCloudEvents() {
               area: "sse",
               action: "user_events_stream",
               level: consecutiveFailures >= 5 ? "error" : "warning",
-              extra: { target, consecutiveFailures },
+              extra: { target: runtime.target, consecutiveFailures },
             });
           }
         }
@@ -74,5 +74,5 @@ export function useCloudEvents() {
     return () => {
       ac.abort();
     };
-  }, [authStatus, workspacePath, target]);
+  }, [authStatus, workspacePath]);
 }

@@ -1,6 +1,5 @@
 import type {
   AttachmentRefDto,
-  ChatSendRequestDto,
   UiStreamEventDto,
   UserEventDto,
 } from "@orch/protocol";
@@ -15,6 +14,7 @@ export interface OrchClientOptions {
   baseUrl: string;
   getToken: () => Promise<string | null> | string | null;
   fetch?: typeof globalThis.fetch;
+  credentials?: RequestCredentials;
 }
 
 export class OrchHttpError extends Error {
@@ -59,6 +59,7 @@ export function createOrchClient(options: OrchClientOptions) {
   const client = createClient<paths>({
     baseUrl: cleanBase,
     fetch: options.fetch,
+    credentials: options.credentials,
   });
 
   const authMiddleware: Middleware = {
@@ -108,31 +109,16 @@ export async function* streamSseJson<T>(
 export async function streamChatEvents(
   client: OrchFetchClient,
   params: {
-    method: "POST" | "GET";
-    sessionId?: string;
+    sessionId: string;
     includeHistory?: boolean;
-    body?: ChatSendRequestDto;
     signal?: AbortSignal;
   },
 ): Promise<AsyncGenerator<UiStreamEventDto, void, unknown>> {
   const headers = { Accept: "text/event-stream" };
 
-  if (params.method === "POST") {
-    const res = await client.POST("/v1/chat/stream", {
-      body: params.body!,
-      headers,
-      parseAs: "stream",
-      signal: params.signal,
-    });
-    if (!res.response.ok || !res.data) {
-      throw toOrchHttpError(res.response.status, res.error);
-    }
-    return streamSseJson<UiStreamEventDto>(res.data, params.signal);
-  }
-
   const res = await client.GET("/v1/chat/{id}/stream", {
     params: {
-      path: { id: params.sessionId ?? "" },
+      path: { id: params.sessionId },
       query:
         params.includeHistory !== undefined
           ? { includeHistory: params.includeHistory }

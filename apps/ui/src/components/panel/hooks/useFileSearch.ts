@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { useDebouncedCallback } from "use-debounce";
-import { listWorkspaceFiles, type CloudFileEntry } from "../../../lib/files";
+import type { DirEntryDto } from "@orch/api-client";
+import { listWorkspaceFiles } from "../../../lib/files";
 import { errorMessage } from "../../../lib/transport";
 
 const SEARCH_LIMIT = 200;
 
 export function useFileSearch(query: string) {
   const text = query.trim();
-  const [hits, setHits] = useState<CloudFileEntry[]>([]);
+  const [hits, setHits] = useState<DirEntryDto[]>([]);
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const requestRef = useRef(0);

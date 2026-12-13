@@ -3,6 +3,7 @@ package com.orch.app.ui
 import com.orch.app.BuildConfig
 import com.orch.app.data.CoreBridge
 import com.orch.app.data.OrchSentry
+import com.orch.app.protocol.ComposioConnectRequestDto
 import com.orch.app.protocol.ComposioToolkitDto
 import com.orch.app.protocol.runCatchingSuspend
 import com.orch.app.protocol.toApiError
@@ -44,7 +45,7 @@ class ConnectorsViewModel(
         }
         _connectors.update { it.copy(loading = true, error = null) }
         connectorsJob = scope.launch {
-            runCatchingSuspend { core.connectors() }
+            runCatchingSuspend { core.api.composioToolkits().toolkits }
                 .onSuccess { toolkits ->
                     val busySlugs = _connectors.value.items
                         .filter { it.busy }
@@ -74,9 +75,11 @@ class ConnectorsViewModel(
         setConnectorBusy(slug, true)
         scope.launch {
             runCatchingSuspend {
-                core.connectConnector(
-                    toolkit = slug,
-                    callbackUrl = "${BuildConfig.ORCH_WEB_BASE_URL}/oauth/composio?platform=mobile"
+                core.api.composioConnect(
+                    ComposioConnectRequestDto(
+                        toolkit = slug,
+                        callbackUrl = "${BuildConfig.ORCH_WEB_BASE_URL}/oauth/composio"
+                    )
                 ).redirectUrl
             }
                 .onSuccess { url ->
@@ -99,7 +102,7 @@ class ConnectorsViewModel(
         if (current.busy) return
         setConnectorBusy(slug, true)
         scope.launch {
-            runCatchingSuspend { core.disconnectConnector(accountId) }
+            runCatchingSuspend { core.api.composioDisconnect(accountId) }
                 .onSuccess {
                     _connectors.update { state ->
                         state.copy(

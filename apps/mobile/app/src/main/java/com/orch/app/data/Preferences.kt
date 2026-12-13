@@ -10,6 +10,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.orch.app.protocol.ThinkingLevel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.io.IOException
 
@@ -48,9 +49,39 @@ class OrchPreferences(context: Context) {
         }
     }
 
+    suspend fun setPendingPkce(codeVerifier: String, state: String) {
+        store.edit { prefs ->
+            prefs[PKCE_VERIFIER] = codeVerifier
+            prefs[PKCE_STATE] = state
+        }
+    }
+
+    suspend fun consumePendingPkce(): Pair<String, String>? {
+        var result: Pair<String, String>? = null
+        store.edit { prefs ->
+            val verifier = prefs[PKCE_VERIFIER]
+            val state = prefs[PKCE_STATE]
+            prefs.remove(PKCE_VERIFIER)
+            prefs.remove(PKCE_STATE)
+            if (!verifier.isNullOrBlank() && !state.isNullOrBlank()) {
+                result = verifier to state
+            }
+        }
+        return result
+    }
+
+    suspend fun clearPendingPkce() {
+        store.edit { prefs ->
+            prefs.remove(PKCE_VERIFIER)
+            prefs.remove(PKCE_STATE)
+        }
+    }
+
     private companion object {
         val MODEL = stringPreferencesKey("default_model")
         val THINKING_EFFORT = stringPreferencesKey("thinking_effort")
         val ACTIVE_PROJECT_ID = stringPreferencesKey("active_project_id")
+        val PKCE_VERIFIER = stringPreferencesKey("pkce_code_verifier")
+        val PKCE_STATE = stringPreferencesKey("pkce_state")
     }
 }

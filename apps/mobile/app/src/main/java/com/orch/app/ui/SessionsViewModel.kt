@@ -45,7 +45,7 @@ class SessionsViewModel(
         val generation = ++listGeneration
         refreshJob = scope.launch {
             val res = runCatchingSuspend {
-                core.sessionsPage(limit = SESSIONS_PAGE_SIZE, cursor = null)
+                core.api.listSessions(limit = SESSIONS_PAGE_SIZE, cursor = null)
             }
             if (generation != listGeneration) return@launch
             res.onSuccess { page ->
@@ -75,7 +75,7 @@ class SessionsViewModel(
         loadMoreJob?.cancel()
         val generation = ++listGeneration
         val page = runCatchingSuspend {
-            core.sessionsPage(limit = SESSIONS_PAGE_SIZE, cursor = null)
+            core.api.listSessions(limit = SESSIONS_PAGE_SIZE, cursor = null)
         }.getOrNull() ?: return null
         if (generation != listGeneration) return filterDeleting(page.sessions)
         val fresh = filterDeleting(page.sessions)
@@ -97,7 +97,7 @@ class SessionsViewModel(
         val generation = listGeneration
         workspaceState.update { it.copy(loadingMoreSessions = true) }
         loadMoreJob = scope.launch {
-            runCatchingSuspend { core.sessionsPage(limit = SESSIONS_PAGE_SIZE, cursor = cursor) }
+            runCatchingSuspend { core.api.listSessions(limit = SESSIONS_PAGE_SIZE, cursor = cursor) }
                 .onSuccess { page ->
                     if (generation != listGeneration) return@onSuccess
                     val filtered = filterDeleting(page.sessions)

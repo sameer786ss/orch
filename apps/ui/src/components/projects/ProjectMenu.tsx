@@ -1,12 +1,11 @@
-import { IS_WEB } from "../../lib/env";
-import { useWorkspaceStore, workspaceMode, type WorkspaceRef } from "../../lib/workspaces";
+import { useWorkspaceStore, type WorkspaceRef } from "../../lib/workspaces";
 import { Button } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from "../ui/Menu";
 import { useNewProjectDialog } from "./NewProjectDialog";
 
-export function ProjectIcon({ project, open }: { project: WorkspaceRef; open?: boolean }) {
-  if (workspaceMode(project) === "cloud") return <Codicon name="cloud" />;
+export function ProjectIcon({ open }: { project?: WorkspaceRef; open?: boolean }) {
+  if (__ORCH_IS_WEB__) return <Codicon name="cloud" />;
   return open ? <Codicon name="folder-opened" /> : <Codicon name="folder" />;
 }
 
@@ -14,24 +13,15 @@ function OpenProjectItems() {
   const locked = useWorkspaceStore((s) => s.busy);
   const openProjectDialog = useNewProjectDialog((s) => s.setOpen);
   return (
-    <>
-      {!IS_WEB && (
-        <MenuItem disabled={locked} onSelect={() => openProjectDialog(true, "local")}>
-          <Codicon name="folder-opened" />
-          <span className="row-label">
-            Local project
-            <span className="menu-hint">Open or create a folder on this computer</span>
-          </span>
-        </MenuItem>
-      )}
-      <MenuItem disabled={locked} onSelect={() => openProjectDialog(true, "cloud")}>
-        <Codicon name="cloud" />
-        <span className="row-label">
-          Cloud project
-          <span className="menu-hint">Create a cloud project workspace</span>
+    <MenuItem disabled={locked} onSelect={() => openProjectDialog(true)}>
+      <Codicon name={__ORCH_IS_WEB__ ? "cloud" : "folder-opened"} />
+      <span className="row-label">
+        {__ORCH_IS_WEB__ ? "Cloud project" : "Local project"}
+        <span className="menu-hint">
+          {__ORCH_IS_WEB__ ? "Create a cloud project workspace" : "Open or create a folder on this computer"}
         </span>
-      </MenuItem>
-    </>
+      </span>
+    </MenuItem>
   );
 }
 

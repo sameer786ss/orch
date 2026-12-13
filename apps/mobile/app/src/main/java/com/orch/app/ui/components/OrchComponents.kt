@@ -1,18 +1,13 @@
 package com.orch.app.ui.components
 
 import android.content.ClipData
-import android.content.Context
 import android.text.format.Formatter
-import androidx.browser.customtabs.CustomTabColorSchemeParams
-import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.ui.platform.LocalContext
-import androidx.core.net.toUri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -79,7 +74,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ClipEntry
@@ -100,36 +94,13 @@ import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
-import com.orch.app.ui.theme.OrchBackground
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
-import com.orch.app.ui.theme.OrchGlassHighlight
 import com.orch.app.ui.theme.OrchMotion
-import com.orch.app.ui.theme.OrchSuccess
+import com.orch.app.ui.theme.OrchTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
-
-private val SheetTopHairlineBrush = Brush.horizontalGradient(
-    colors = listOf(
-        Color.Transparent,
-        OrchGlassHighlight.copy(alpha = 0.24f),
-        Color.Transparent
-    )
-)
-
-fun openOAuthBrowser(context: Context, url: String) {
-    val uri = url.toUri()
-    if (!uri.scheme.equals("https", ignoreCase = true) || uri.host.isNullOrBlank()) return
-    val colors = CustomTabColorSchemeParams.Builder()
-        .setToolbarColor(OrchBackground.toArgb())
-        .build()
-    CustomTabsIntent.Builder()
-        .setDefaultColorSchemeParams(colors)
-        .setShowTitle(true)
-        .build()
-        .launchUrl(context, uri)
-}
 
 @Composable
 fun formatByteSize(bytes: Long): String = Formatter.formatShortFileSize(LocalContext.current, bytes)
@@ -211,24 +182,21 @@ fun OrchCopyButton(
         }
     }
 
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier
-            .minimumInteractiveComponentSize()
-            .size(buttonSize)
-            .clip(CircleShape)
-            .clickable(role = Role.Button) {
-                haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                scope.launch {
-                    clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(clipLabel, text)))
-                    copied = true
-                }
+    val successColor = OrchTheme.colors.success
+    IconButton(
+        onClick = {
+            haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+            scope.launch {
+                clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(clipLabel, text)))
+                copied = true
             }
+        },
+        modifier = modifier.size(buttonSize)
     ) {
         Codicon(
             glyph = if (copied) Codicons.Check else Codicons.Copy,
             contentDescription = if (copied) "Copied" else contentDescription,
-            tint = if (copied) OrchSuccess else defaultTint,
+            tint = if (copied) successColor else defaultTint,
             size = iconSize
         )
     }
@@ -248,84 +216,102 @@ fun OrchSelectableRow(
     trailing: (@Composable () -> Unit)? = null
 ) {
     val rowShape = MaterialTheme.shapes.medium
-    val clickModifier = if (onLongClick != null) {
-        Modifier.combinedClickable(
-            enabled = enabled,
-            role = Role.RadioButton,
-            onClick = onClick,
-            onLongClick = onLongClick,
-            onLongClickLabel = onLongClickLabel
-        )
+    val rowColor = if (selected) {
+        OrchTheme.colors.glassHighlight.copy(alpha = 0.11f)
     } else {
-        Modifier.clickable(
-            enabled = enabled,
-            role = Role.RadioButton,
-            onClick = onClick
-        )
+        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.76f)
     }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .clip(rowShape)
-            .background(
-                if (selected) OrchGlassHighlight.copy(alpha = 0.11f)
-                else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.76f)
-            )
-            .border(
-                border = OrchGlass.cardBorder(highlighted = selected),
-                shape = rowShape
-            )
-            .semantics { this.selected = selected }
-            .then(clickModifier)
-            .padding(horizontal = 14.dp, vertical = 10.dp)
-    ) {
-        if (leading != null) {
-            leading()
-        }
-        Column(
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-            modifier = Modifier.weight(1f)
+    val rowBorder = OrchGlass.cardBorder(highlighted = selected)
+    val rowContent: @Composable () -> Unit = {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .then(
+                    if (onLongClick != null) {
+                        Modifier.combinedClickable(
+                            enabled = enabled,
+                            role = Role.RadioButton,
+                            onClick = onClick,
+                            onLongClick = onLongClick,
+                            onLongClickLabel = onLongClickLabel
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
+                .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall.copy(
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                ),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (!subtitle.isNullOrBlank()) {
+            if (leading != null) {
+                leading()
+            }
+            Column(
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier.weight(1f)
+            ) {
                 Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            if (trailing != null) {
+                trailing()
+            } else if (selected) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary)
+                ) {
+                    Codicon(
+                        glyph = Codicons.Check,
+                        contentDescription = "Selected",
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        size = 15.dp
+                    )
+                }
             }
         }
-        if (trailing != null) {
-            trailing()
-        } else if (selected) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(26.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary)
-            ) {
-                Codicon(
-                    glyph = Codicons.Check,
-                    contentDescription = "Selected",
-                    tint = MaterialTheme.colorScheme.onPrimary,
-                    size = 15.dp
-                )
-            }
-        }
+    }
+    if (onLongClick == null) {
+        Surface(
+            onClick = onClick,
+            enabled = enabled,
+            shape = rowShape,
+            color = rowColor,
+            border = rowBorder,
+            modifier = modifier
+                .fillMaxWidth()
+                .semantics { this.selected = selected },
+            content = rowContent
+        )
+    } else {
+        Surface(
+            shape = rowShape,
+            color = rowColor,
+            border = rowBorder,
+            modifier = modifier
+                .fillMaxWidth()
+                .semantics { this.selected = selected },
+            content = rowContent
+        )
     }
 }
 
@@ -342,6 +328,16 @@ fun OrchBottomSheet(
         enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
     )
     val sheetShape = if (fullScreen) RectangleShape else RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
+    val glassHighlight = OrchTheme.colors.glassHighlight
+    val sheetTopHairlineBrush = remember(glassHighlight) {
+        Brush.horizontalGradient(
+            colors = listOf(
+                Color.Transparent,
+                glassHighlight.copy(alpha = 0.24f),
+                Color.Transparent
+            )
+        )
+    }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -364,7 +360,7 @@ fun OrchBottomSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(1.dp)
-                            .background(SheetTopHairlineBrush)
+                            .background(sheetTopHairlineBrush)
                     )
                     Box(
                         contentAlignment = Alignment.Center,
@@ -376,7 +372,7 @@ fun OrchBottomSheet(
                             modifier = Modifier
                                 .size(width = 40.dp, height = 4.dp)
                                 .clip(CircleShape)
-                                .background(OrchGlassHighlight.copy(alpha = 0.24f))
+                                .background(glassHighlight.copy(alpha = 0.24f))
                         )
                     }
                 }
@@ -818,7 +814,7 @@ fun OrchTextField(
             colors = OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
                 unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.75f),
-                focusedBorderColor = OrchGlassHighlight.copy(alpha = 0.42f),
+                focusedBorderColor = OrchTheme.colors.glassHighlight.copy(alpha = 0.42f),
                 unfocusedBorderColor = MaterialTheme.colorScheme.outline,
                 cursorColor = MaterialTheme.colorScheme.primary
             ),
@@ -1028,7 +1024,7 @@ fun OrchActionChip(
     trailing: (@Composable (Color) -> Unit)? = null
 ) {
     val bg by animateColorAsState(
-        targetValue = if (selected) OrchGlassHighlight.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+        targetValue = if (selected) OrchTheme.colors.glassHighlight.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerHigh,
         animationSpec = OrchMotion.ColorSpec,
         label = "chipBg"
     )

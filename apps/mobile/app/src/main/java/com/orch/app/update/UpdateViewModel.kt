@@ -4,7 +4,6 @@ import android.app.Application
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.orch.app.protocol.AndroidReleaseDto
 import com.orch.app.protocol.runCatchingSuspend
 import com.orch.app.protocol.toApiError
 import io.sentry.Sentry
@@ -44,6 +43,7 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
 
     init {
         viewModelScope.launch { updater.cleanStale() }
+        checkForUpdate()
         viewModelScope.launch {
             UpdateEvents.failures.collect { message ->
                 val current = state.value
@@ -56,35 +56,43 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun onForeground() {
-        val current = state.value
         val now = SystemClock.elapsedRealtime()
+        val current = state.value
         if (hidden.value && (current is UpdateState.Available || current is UpdateState.Ready)) {
             if (lastCheck != 0L && now - lastCheck >= MIN_CHECK_INTERVAL_MS) {
                 lastCheck = now
                 hidden.value = false
             }
+            return
+        }
+        if (lastCheck == 0L || now - lastCheck >= MIN_CHECK_INTERVAL_MS) {
+            checkForUpdate()
         }
     }
 
-    fun onBootstrapRelease(release: AndroidReleaseDto?) {
-        val dto = release ?: return
-        val info = updater.fromRelease(dto) ?: return
-        if (info.versionCode <= updater.installedVersion) return
-        val now = SystemClock.elapsedRealtime()
-        when (val current = state.value) {
-            UpdateState.Idle -> {
-                lastCheck = now
-                hidden.value = false
-                state.value = UpdateState.Available(info, isMetered = updater.isMeteredNetwork())
-            }
-            is UpdateState.Available -> {
-                if (info.versionCode > current.info.versionCode) {
-                    lastCheck = now
+    private fun checkForUpdate() {
+        lastCheck = SystemClock.elapsedRealtime()
+        viewModelScope.launch {
+            val info = runCatchingSuspend { updater.checkLatest() }
+                .onFailure { err ->
+                    if (err is CancellationException) throw err
+                    Sentry.captureException(err)
+                }
+                .getOrNull() ?: return@launch
+            if (info.versionCode <= updater.installedVersion) return@launch
+            when (val current = state.value) {
+                UpdateState.Idle -> {
                     hidden.value = false
                     state.value = UpdateState.Available(info, isMetered = updater.isMeteredNetwork())
                 }
+                is UpdateState.Available -> {
+                    if (info.versionCode > current.info.versionCode) {
+                        hidden.value = false
+                        state.value = UpdateState.Available(info, isMetered = updater.isMeteredNetwork())
+                    }
+                }
+                else -> Unit
             }
-            else -> Unit
         }
     }
 

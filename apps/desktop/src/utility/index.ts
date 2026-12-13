@@ -1,4 +1,3 @@
-import { getRequestListener } from "@hono/node-server";
 import { createOrchClient, toOrchHttpError } from "@orch/api-client";
 import {
   LocalFsUploadStore,
@@ -20,23 +19,17 @@ import {
   DEFAULT_CLOUD_API_URL,
   LOCAL_SCRATCH_WORKSPACE,
   SKIP_DIRS,
-  TerminalClientFrameSchema,
   scrubSecretText,
   type DesktopAuthTokens,
-  type WsTicketResponseDto,
 } from "@orch/protocol";
-import { wsTicketRoute } from "@orch/protocol/routes";
 import chokidar, { type FSWatcher } from "chokidar";
 import fixPath from "fix-path";
 import * as pty from "node-pty";
-import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
-import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
-import { WebSocket, WebSocketServer } from "ws";
 
 fixPath();
 
@@ -57,7 +50,6 @@ function reportUtilityError(
       extra,
     });
   } catch {
-    // Parent port may already be closed during shutdown
   }
 }
 
@@ -69,38 +61,43 @@ process.on("unhandledRejection", (reason) => {
   reportUtilityError(reason, "unhandledRejection");
 });
 
-const LOCAL_WS_TICKET_TTL_MS = 60_000;
-const WS_HEARTBEAT_MS = 25_000;
-const LOCAL_ALLOWED_ORIGINS = [
-  "orch://app",
-  "http://localhost:5173",
-  "http://127.0.0.1:5173",
-  "http://localhost:1420",
-  "http://127.0.0.1:1420",
-] as const;
-
 interface InitConfig {
   dbPath: string;
   uploadsDir: string;
   scratchDir: string;
   migrationsDir: string;
   cloudApiUrl: string;
-  localToken: string;
   tokens: DesktopAuthTokens | null;
 }
 
-class LocalUtilityServer {
+type UtilityPort = Electron.MessagePortMain;
+
+type PortInboundMessage =
+  | {
+      kind: "http-request";
+      id: string;
+      method: string;
+      url: string;
+      headers: [string, string][];
+      body?: ArrayBuffer | Uint8Array | null;
+    }
+  | { kind: "http-abort"; id: string }
+  | { kind: "term-open"; termId: string; workspaceUri: string; cols: number; rows: number }
+  | { kind: "term-write"; termId: string; data: string }
+  | { kind: "term-resize"; termId: string; cols: number; rows: number }
+  | { kind: "term-close"; termId: string };
+
+class LocalUtilityService {
   private repo!: OrchRepository;
   private host!: OrchHost;
   private events!: UserEventHub;
   private uploads!: LocalFsUploadStore;
   private cloudClient!: ReturnType<typeof createOrchClient>;
   private db!: DatabaseSync;
-  private server: Server | null = null;
-  private wss: WebSocketServer | null = null;
+  private app: ReturnType<typeof createOrchApp> | null = null;
+  private activePort: UtilityPort | null = null;
   private scratchDir!: string;
   private cloudApiUrl = DEFAULT_CLOUD_API_URL;
-  private localToken = "";
   private tokens: DesktopAuthTokens | null = null;
   private draining = false;
   private initialized = false;
@@ -109,7 +106,10 @@ class LocalUtilityServer {
     number,
     { resolve: (tokens: DesktopAuthTokens | null) => void; timer: NodeJS.Timeout }
   >();
-  private readonly wsTickets = new Map<string, { workspaceUri: string; exp: number }>();
+  private readonly activeRequests = new Map<
+    string,
+    { controller: AbortController; reader?: ReadableStreamDefaultReader<Uint8Array> }
+  >();
   private readonly ptys = new Map<string, pty.IPty>();
   private readonly watchers = new Map<
     string,
@@ -124,7 +124,6 @@ class LocalUtilityServer {
   async init(cfg: InitConfig): Promise<void> {
     this.scratchDir = cfg.scratchDir;
     this.cloudApiUrl = cfg.cloudApiUrl.replace(/\/+$/, "");
-    this.localToken = cfg.localToken;
     this.tokens = cfg.tokens;
 
     if (this.initialized) return;
@@ -207,7 +206,29 @@ class LocalUtilityServer {
       },
     });
 
-    this.startHttpServer();
+    this.app = this.createApp();
+    process.parentPort.postMessage({ type: "utility-ready" });
+  }
+
+  attachPort(port: UtilityPort): void {
+    this.cleanupPortResources();
+    if (this.activePort) {
+      try {
+        this.activePort.close();
+      } catch {
+      }
+    }
+    this.activePort = port;
+    port.on("message", (event) => {
+      this.handlePortMessage(port, event.data as PortInboundMessage);
+    });
+    port.on("close", () => {
+      if (this.activePort === port) {
+        this.activePort = null;
+        this.cleanupPortResources();
+      }
+    });
+    port.start();
   }
 
   setTokens(tokens: DesktopAuthTokens | null): void {
@@ -224,17 +245,211 @@ class LocalUtilityServer {
     pending.resolve(tokens);
   }
 
+  private cleanupPortResources(): void {
+    for (const active of this.activeRequests.values()) {
+      active.controller.abort();
+      void active.reader?.cancel().catch(() => undefined);
+    }
+    this.activeRequests.clear();
+
+    for (const term of this.ptys.values()) {
+      try {
+        term.kill();
+      } catch {
+      }
+    }
+    this.ptys.clear();
+  }
+
+  private handlePortMessage(port: UtilityPort, msg: PortInboundMessage): void {
+    if (!msg || typeof msg !== "object") return;
+    if (msg.kind === "http-request") {
+      void this.handleHttpRequest(port, msg);
+    } else if (msg.kind === "http-abort") {
+      const entry = this.activeRequests.get(msg.id);
+      if (entry) {
+        this.activeRequests.delete(msg.id);
+        entry.controller.abort();
+        void entry.reader?.cancel().catch(() => undefined);
+      }
+    } else if (msg.kind === "term-open") {
+      this.openTerminal(port, msg.termId, msg.workspaceUri, msg.cols, msg.rows);
+    } else if (msg.kind === "term-write") {
+      this.ptys.get(msg.termId)?.write(msg.data);
+    } else if (msg.kind === "term-resize") {
+      const term = this.ptys.get(msg.termId);
+      if (term) {
+        term.resize(Math.max(20, msg.cols), Math.max(10, msg.rows));
+      }
+    } else if (msg.kind === "term-close") {
+      const term = this.ptys.get(msg.termId);
+      if (term) {
+        this.ptys.delete(msg.termId);
+        try {
+          term.kill();
+        } catch {
+        }
+      }
+    }
+  }
+
+  private async handleHttpRequest(
+    port: UtilityPort,
+    msg: Extract<PortInboundMessage, { kind: "http-request" }>,
+  ): Promise<void> {
+    if (!this.app) {
+      port.postMessage({
+        kind: "http-error",
+        id: msg.id,
+        message: "Utility service not initialized",
+      });
+      return;
+    }
+
+    const controller = new AbortController();
+    const state: { controller: AbortController; reader?: ReadableStreamDefaultReader<Uint8Array> } = {
+      controller,
+    };
+    this.activeRequests.set(msg.id, state);
+
+    try {
+      const hasReqBody =
+        msg.method !== "GET" &&
+        msg.method !== "HEAD" &&
+        msg.body !== undefined &&
+        msg.body !== null;
+      const bodyBytes = hasReqBody
+        ? msg.body instanceof Uint8Array
+          ? msg.body
+          : new Uint8Array(msg.body!)
+        : undefined;
+
+      const req = new Request(msg.url, {
+        method: msg.method,
+        headers: msg.headers,
+        body: bodyBytes,
+        signal: controller.signal,
+      });
+
+      const res = await this.app.fetch(req);
+      if (controller.signal.aborted) return;
+
+      const hasBody =
+        res.body !== null &&
+        msg.method !== "HEAD" &&
+        res.status !== 204 &&
+        res.status !== 304;
+
+      port.postMessage({
+        kind: "http-response",
+        id: msg.id,
+        status: res.status,
+        statusText: res.statusText,
+        headers: Array.from(res.headers.entries()),
+        hasBody,
+      });
+
+      if (!hasBody || !res.body) {
+        return;
+      }
+
+      const reader = res.body.getReader();
+      state.reader = reader;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done || controller.signal.aborted) break;
+        if (value && value.byteLength > 0) {
+          port.postMessage({
+            kind: "http-chunk",
+            id: msg.id,
+            chunk: Uint8Array.from(value),
+          });
+        }
+      }
+
+      if (!controller.signal.aborted) {
+        port.postMessage({ kind: "http-end", id: msg.id });
+      }
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        const message = err instanceof Error ? err.message : "Local request failed";
+        port.postMessage({ kind: "http-error", id: msg.id, message });
+      }
+    } finally {
+      this.activeRequests.delete(msg.id);
+    }
+  }
+
+  private openTerminal(
+    port: UtilityPort,
+    termId: string,
+    workspaceUri: string,
+    cols: number,
+    rows: number,
+  ): void {
+    const existing = this.ptys.get(termId);
+    if (existing) {
+      this.ptys.delete(termId);
+      try {
+        existing.kill();
+      } catch {
+      }
+    }
+
+    try {
+      const cwd = this.resolveCwd(workspaceUri);
+      mkdirSync(cwd, { recursive: true });
+      const shell =
+        process.platform === "win32"
+          ? process.env.COMSPEC || "powershell.exe"
+          : process.env.SHELL || (process.platform === "darwin" ? "/bin/zsh" : "/bin/bash");
+      const shellArgs = process.platform === "win32" ? [] : ["-l"];
+      const term = pty.spawn(shell, shellArgs, {
+        name: "xterm-256color",
+        cols: Math.max(20, cols || 80),
+        rows: Math.max(10, rows || 24),
+        cwd,
+        env: { ...process.env, TERM: "xterm-256color" } as Record<string, string>,
+      });
+      this.ptys.set(termId, term);
+
+      term.onData((data) => {
+        if (this.activePort === port) {
+          port.postMessage({
+            kind: "term-event",
+            termId,
+            event: { type: "data", data },
+          });
+        }
+      });
+
+      term.onExit((ev) => {
+        if (this.ptys.get(termId) === term) {
+          this.ptys.delete(termId);
+        }
+        if (this.activePort === port) {
+          port.postMessage({
+            kind: "term-event",
+            termId,
+            event: { type: "exit", code: ev.exitCode ?? null },
+          });
+        }
+      });
+    } catch (err) {
+      reportUtilityError(err, "terminal:spawn", { workspaceUri });
+      const message = err instanceof Error ? err.message : "Failed to open local terminal";
+      port.postMessage({
+        kind: "term-event",
+        termId,
+        event: { type: "error", message },
+      });
+    }
+  }
+
   private wrapCloudError(error: unknown, response: Response): OrchError {
     const httpErr = toOrchHttpError(response.status, error);
     return new OrchError(httpErr.status, httpErr.code, httpErr.message);
-  }
-
-  private verifyLocalToken(rawHeaderOrToken: string): boolean {
-    const token = rawHeaderOrToken.replace(/^Bearer\s+/i, "").trim();
-    if (!token || !this.localToken) return false;
-    const a = Buffer.from(token, "utf8");
-    const b = Buffer.from(this.localToken, "utf8");
-    return a.length === b.length && timingSafeEqual(a, b);
   }
 
   private async requireFreshToken(): Promise<string> {
@@ -274,31 +489,6 @@ class LocalUtilityServer {
       return path.resolve(trimmed.slice("local://".length));
     }
     return path.resolve(trimmed);
-  }
-
-  private issueLocalTerminalTicket(workspaceUri?: string): WsTicketResponseDto {
-    const now = Date.now();
-    for (const [k, v] of this.wsTickets) {
-      if (v.exp <= now) this.wsTickets.delete(k);
-    }
-    const ticket = randomBytes(24).toString("base64url");
-    this.wsTickets.set(ticket, {
-      workspaceUri: workspaceUri || LOCAL_SCRATCH_WORKSPACE,
-      exp: now + LOCAL_WS_TICKET_TTL_MS,
-    });
-    return {
-      ticket,
-      wsPath: `/v1/terminal/ws?ticket=${encodeURIComponent(ticket)}`,
-      expiresInSecs: Math.floor(LOCAL_WS_TICKET_TTL_MS / 1000),
-    };
-  }
-
-  private consumeLocalTerminalTicket(ticket: string): { workspaceUri: string } | null {
-    const entry = this.wsTickets.get(ticket);
-    if (!entry) return null;
-    this.wsTickets.delete(ticket);
-    if (entry.exp <= Date.now()) return null;
-    return { workspaceUri: entry.workspaceUri };
   }
 
   private acquireWatcher(userId: string, workspaceUri: string): () => void {
@@ -368,23 +558,18 @@ class LocalUtilityServer {
     void entry.watcher.close().catch(() => undefined);
   }
 
-  private startHttpServer(): void {
-    const app = createOrchApp({
+  private createApp() {
+    return createOrchApp({
       repo: this.repo,
       host: this.host,
       events: this.events,
       uploads: this.uploads,
-      allowedOrigins: LOCAL_ALLOWED_ORIGINS,
+      allowedOrigins: [],
       isDraining: () => this.draining,
       onUnhandledError: (err, context) => {
-        reportUtilityError(err, context ? `http:${context}` : "http:unhandled");
+        reportUtilityError(err, context ? `rpc:${context}` : "rpc:unhandled");
       },
-      authenticate: async (c) => {
-        if (!this.verifyLocalToken(c.req.header("authorization") || "")) {
-          return null;
-        }
-        return this.tokens?.user ?? null;
-      },
+      authenticate: async () => this.tokens?.user ?? null,
       getBudget: async () => {
         const { data, error, response } = await this.cloudClient.GET("/v1/budget");
         if (error || !data) throw this.wrapCloudError(error, response);
@@ -478,156 +663,8 @@ class LocalUtilityServer {
           return data.title;
         },
       },
-      mountAuthedRoutes: (authedApp) => {
-        authedApp.openapi(wsTicketRoute, (c) => {
-          const body = c.req.valid("json");
-          if (body.purpose !== "terminal") {
-            throw OrchError.badRequest("Local desktop server only issues terminal tickets");
-          }
-          const ticket = this.issueLocalTerminalTicket(body.workspaceUri);
-          return c.json(ticket, 200);
-        });
-      },
       onUserEventsSubscribe: (userId, workspaceUri) =>
         workspaceUri ? this.acquireWatcher(userId, workspaceUri) : () => undefined,
-    });
-
-    const server = createServer(getRequestListener(app.fetch));
-    server.requestTimeout = 0;
-    const wss = new WebSocketServer({
-      noServer: true,
-      maxPayload: 2 * 1024 * 1024,
-      perMessageDeflate: false,
-    });
-    this.server = server;
-    this.wss = wss;
-
-    server.on("upgrade", (req, socket, head) => {
-      const url = new URL(req.url || "/", "http://127.0.0.1");
-      if (url.pathname !== "/v1/terminal/ws") {
-        socket.write("HTTP/1.1 404 Not Found\r\n\r\n");
-        socket.destroy();
-        return;
-      }
-
-      const ticket = url.searchParams.get("ticket");
-      const consumed = ticket ? this.consumeLocalTerminalTicket(ticket) : null;
-      if (!consumed) {
-        socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
-        socket.destroy();
-        return;
-      }
-
-      const cols = Math.max(
-        20,
-        Number.parseInt(url.searchParams.get("cols") || "80", 10) || 80,
-      );
-      const rows = Math.max(
-        10,
-        Number.parseInt(url.searchParams.get("rows") || "24", 10) || 24,
-      );
-
-      wss.handleUpgrade(req, socket, head, (ws) => {
-        let alive = true;
-        const heartbeat = setInterval(() => {
-          if (!alive) {
-            ws.terminate();
-            return;
-          }
-          alive = false;
-          if (ws.readyState === WebSocket.OPEN) {
-            ws.ping();
-          }
-        }, WS_HEARTBEAT_MS);
-        heartbeat.unref();
-
-        ws.on("pong", () => {
-          alive = true;
-        });
-
-        try {
-          const cwd = this.resolveCwd(consumed.workspaceUri);
-          mkdirSync(cwd, { recursive: true });
-          const shell =
-            process.platform === "win32"
-              ? process.env.COMSPEC || "powershell.exe"
-              : process.env.SHELL ||
-                (process.platform === "darwin" ? "/bin/zsh" : "/bin/bash");
-          const shellArgs = process.platform === "win32" ? [] : ["-l"];
-          const termId = randomUUID();
-          const term = pty.spawn(shell, shellArgs, {
-            name: "xterm-256color",
-            cols,
-            rows,
-            cwd,
-            env: { ...process.env, TERM: "xterm-256color" } as Record<string, string>,
-          });
-          this.ptys.set(termId, term);
-
-          term.onData((data) => {
-            if (ws.readyState === WebSocket.OPEN) {
-              ws.send(Buffer.from(data, "utf8"));
-            }
-          });
-
-          term.onExit((ev) => {
-            clearInterval(heartbeat);
-            this.ptys.delete(termId);
-            if (ws.readyState === WebSocket.OPEN) {
-              ws.send(
-                JSON.stringify({
-                  type: "exit",
-                  exitCode: ev.exitCode,
-                }),
-              );
-              ws.close(1000, "Process exited");
-            }
-          });
-
-          ws.on("message", (msg, isBinary) => {
-            if (isBinary) {
-              term.write((msg as Buffer).toString("utf8"));
-              return;
-            }
-            let parsed: unknown;
-            try {
-              parsed = JSON.parse(msg.toString());
-            } catch {
-              ws.close(1003, "Expected JSON terminal control frame");
-              return;
-            }
-            const frame = TerminalClientFrameSchema.safeParse(parsed);
-            if (!frame.success) {
-              ws.close(1003, "Invalid terminal control frame");
-              return;
-            }
-            if (frame.data.type === "resize") {
-              term.resize(Math.max(20, frame.data.cols), Math.max(10, frame.data.rows));
-            }
-          });
-
-          ws.on("close", () => {
-            clearInterval(heartbeat);
-            this.ptys.delete(termId);
-            try {
-              term.kill();
-            } catch {
-              // ignore
-            }
-          });
-        } catch (err) {
-          reportUtilityError(err, "terminal:spawn", { workspaceUri: consumed.workspaceUri });
-          clearInterval(heartbeat);
-          ws.close(1011, "Failed to open local terminal");
-        }
-      });
-    });
-
-    server.listen(0, "127.0.0.1", () => {
-      const addr = server.address() as AddressInfo | null;
-      if (addr) {
-        process.parentPort.postMessage({ type: "server-ready", port: addr.port });
-      }
     });
   }
 
@@ -638,32 +675,30 @@ class LocalUtilityServer {
       pending.resolve(this.tokens);
     }
     this.pendingRefreshes.clear();
-
-    for (const term of this.ptys.values()) {
-      try {
-        term.kill();
-      } catch {
-        // ignore
-      }
-    }
-    this.ptys.clear();
+    this.cleanupPortResources();
     for (const w of this.watchers.values()) {
       if (w.timer) clearTimeout(w.timer);
       await w.watcher.close().catch(() => undefined);
     }
     this.watchers.clear();
     await this.host?.disposeAll().catch(() => undefined);
-    this.wss?.close();
-    this.server?.close();
+    if (this.activePort) {
+      try {
+        this.activePort.close();
+      } catch {
+      }
+      this.activePort = null;
+    }
     this.db?.close();
   }
 }
 
-const service = new LocalUtilityServer();
+const service = new LocalUtilityService();
 
 process.parentPort.on("message", (event) => {
   const data = event.data as
     | ({ type: "init" } & InitConfig)
+    | { type: "connect-port" }
     | { type: "auth-tokens"; tokens: DesktopAuthTokens | null }
     | { type: "auth-tokens-reply"; requestId?: number; tokens: DesktopAuthTokens | null }
     | { type: "shutdown" };
@@ -673,6 +708,9 @@ process.parentPort.on("message", (event) => {
       reportUtilityError(err, "init");
       process.exit(1);
     });
+  } else if (data.type === "connect-port") {
+    const port = event.ports[0];
+    if (port) service.attachPort(port);
   } else if (data.type === "auth-tokens") {
     service.setTokens(data.tokens);
   } else if (data.type === "auth-tokens-reply") {

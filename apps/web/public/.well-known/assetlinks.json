@@ -1,0 +1,15 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls",
+      "delegate_permission/common.get_login_creds"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.orch.app",
+      "sha256_cert_fingerprints": [
+        "80:9D:C4:2C:BC:3E:C3:27:B1:90:8F:E9:A1:C8:6D:32:5C:1F:F5:4C:E7:A1:61:C8:FD:43:35:3E:5C:5E:38:8A"
+      ]
+    }
+  }
+]

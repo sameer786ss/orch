@@ -1,12 +1,11 @@
 import path from 'node:path'
+import { withSentryConfig } from '@sentry/nextjs/config'
 import type { NextConfig } from 'next'
 
 const monorepoRoot = path.resolve(import.meta.dirname, '../..')
 
 const isDev = process.env.NODE_ENV !== 'production'
-const cloudApiOrigin = new URL(
-  process.env.NEXT_PUBLIC_CLOUD_API_URL?.trim() || 'https://orchapi.duckdns.org',
-).origin
+const cloudApiOrigin = 'https://api.orch.live'
 const firebaseUpstreamHost = (() => {
   const configuredAuthDomain = process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN?.trim()
   if (
@@ -50,6 +49,22 @@ const signinCspHeader = [
   ...(isDev ? [] : ['upgrade-insecure-requests']),
 ].join('; ')
 
+const baseSecurityHeaders = [
+  { key: 'X-DNS-Prefetch-Control', value: 'on' },
+  ...(isDev
+    ? []
+    : [
+        {
+          key: 'Strict-Transport-Security',
+          value: 'max-age=63072000; includeSubDomains; preload',
+        },
+      ]),
+  { key: 'X-Content-Type-Options', value: 'nosniff' },
+  { key: 'Cross-Origin-Resource-Policy', value: 'same-origin' },
+  { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+  { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=(), browsing-topics=()' },
+]
+
 const config: NextConfig = {
   reactCompiler: true,
   poweredByHeader: false,
@@ -89,39 +104,21 @@ const config: NextConfig = {
   async headers() {
     return [
       {
-        source: '/((?!__/auth/|__/firebase/).*)',
+        source: '/((?!signin$|__/auth/|__/firebase/).*)',
         headers: [
+          ...baseSecurityHeaders,
           { key: 'Content-Security-Policy', value: cspHeader },
-          { key: 'X-DNS-Prefetch-Control', value: 'on' },
-          ...(isDev
-            ? []
-            : [
-                {
-                  key: 'Strict-Transport-Security',
-                  value: 'max-age=63072000; includeSubDomains; preload',
-                },
-              ]),
-          { key: 'X-Content-Type-Options', value: 'nosniff' },
           { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
           { key: 'Cross-Origin-Opener-Policy', value: 'same-origin' },
-          { key: 'Cross-Origin-Resource-Policy', value: 'same-origin' },
-          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
-          { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=(), browsing-topics=()' },
         ],
       },
       {
         source: '/signin',
         headers: [
+          ...baseSecurityHeaders,
           { key: 'Content-Security-Policy', value: signinCspHeader },
           { key: 'Cross-Origin-Opener-Policy', value: 'same-origin-allow-popups' },
           { key: 'X-Frame-Options', value: 'DENY' },
-        ],
-      },
-      {
-        source: '/oauth/:path*',
-        headers: [
-          { key: 'Cross-Origin-Opener-Policy', value: 'unsafe-none' },
-          { key: 'Cross-Origin-Resource-Policy', value: 'cross-origin' },
         ],
       },
       {
@@ -140,4 +137,15 @@ const config: NextConfig = {
   },
 }
 
-export default config
+const sentryAuthToken = process.env.SENTRY_AUTH_TOKEN?.trim() || undefined
+
+export default withSentryConfig(config, {
+  org: process.env.SENTRY_ORG?.trim() || undefined,
+  project: process.env.SENTRY_PROJECT?.trim() || undefined,
+  authToken: sentryAuthToken,
+  silent: !process.env.CI,
+  sourcemaps: sentryAuthToken ? { deleteSourcemapsAfterUpload: true } : { disable: true },
+  bundleSizeOptimizations: {
+    excludeDebugStatements: true,
+  },
+})

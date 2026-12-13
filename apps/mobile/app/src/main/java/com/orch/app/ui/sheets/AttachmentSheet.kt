@@ -21,7 +21,7 @@ import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
-import com.orch.app.ui.theme.OrchGlassHighlight
+import com.orch.app.ui.theme.OrchTheme
 
 @Composable
 fun AttachmentSheet(
@@ -90,7 +90,7 @@ private fun AttachmentSourceTile(
                     glyph = icon,
                     contentDescription = null,
                     size = 18.dp,
-                    tint = OrchGlassHighlight
+                    tint = OrchTheme.colors.glassHighlight
                 )
             }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {

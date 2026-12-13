@@ -28,15 +28,22 @@ android {
     versionCode = providers.environmentVariable("VERSION_CODE").orNull?.toIntOrNull() ?: 1_001_000
     versionName = providers.environmentVariable("VERSION_NAME").orNull ?: "1.1.0"
 
-    val cloudApiUrl = providers.environmentVariable("CLOUD_API_URL").orNull?.trim()?.takeIf { it.isNotEmpty() }
-      ?: "https://orchapi.duckdns.org"
-    buildConfigField("String", "CLOUD_API_URL", "\"${cloudApiUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
+    buildConfigField("String", "CLOUD_API_URL", "\"https://api.orch.live\"")
     buildConfigField("String", "ORCH_WEB_BASE_URL", "\"https://orch.live\"")
     buildConfigField("String", "ORCH_TERMS_URL", "\"https://orch.live/terms\"")
     buildConfigField("String", "ORCH_PRIVACY_URL", "\"https://orch.live/privacy\"")
-    val sentryDsn = providers.environmentVariable("SENTRY_DSN_MOB").orNull?.trim()?.takeIf { it.isNotEmpty() }
-      ?: error("SENTRY_DSN_MOB is not set")
+    val sentryDsn = providers.environmentVariable("SENTRY_DSN").orNull?.trim()?.takeIf { it.isNotEmpty() }
+      ?: error("SENTRY_DSN is not set")
     buildConfigField("String", "SENTRY_DSN", "\"${sentryDsn.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
+    val firebaseApiKey = providers.environmentVariable("FIREBASE_API_KEY").orNull?.trim()?.takeIf { it.isNotEmpty() }
+      ?: error("FIREBASE_API_KEY is not set")
+    val firebaseProjectId = providers.environmentVariable("FIREBASE_PROJECT_ID").orNull?.trim()?.takeIf { it.isNotEmpty() }
+      ?: error("FIREBASE_PROJECT_ID is not set")
+    val firebaseAppId = providers.environmentVariable("FIREBASE_APP_ID").orNull?.trim()?.takeIf { it.isNotEmpty() }
+      ?: error("FIREBASE_APP_ID is not set")
+    buildConfigField("String", "FIREBASE_API_KEY", "\"${firebaseApiKey.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
+    buildConfigField("String", "FIREBASE_PROJECT_ID", "\"${firebaseProjectId.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
+    buildConfigField("String", "FIREBASE_APP_ID", "\"${firebaseAppId.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
 
     ndk {
       abiFilters += "arm64-v8a"
@@ -114,7 +121,8 @@ dependencies {
   implementation(libs.markdown.renderer.m3)
   implementation(libs.highlights)
   implementation(libs.connectbot.termlib)
-  implementation(libs.tink.android)
+  implementation(platform(libs.firebase.bom))
+  implementation(libs.firebase.auth)
   implementation(libs.haze)
   implementation(libs.haze.blur)
   implementation(libs.haze.glass)

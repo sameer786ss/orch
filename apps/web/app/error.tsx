@@ -7,7 +7,7 @@ import { BrandLogo } from '@/components/brand-logo'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardFooter, CardHeader } from '@/components/ui/card'
-import { captureWebError, initWebSentry } from '@/lib/sentry'
+import { captureWebError } from '@/lib/sentry'
 
 export default function RouteError({
   error,
@@ -17,7 +17,6 @@ export default function RouteError({
   reset: () => void
 }) {
   useEffect(() => {
-    initWebSentry()
     captureWebError(error, {
       area: 'web',
       action: 'route_error_boundary',

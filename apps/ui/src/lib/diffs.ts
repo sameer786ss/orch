@@ -2,25 +2,16 @@ import { useEffect, useState } from "react";
 import {
   diffChangeLabel,
   formatUnifiedPatch,
-  type DiffChangeKind,
-  type DiffHunkDto,
-  type DiffLineDto,
   type FileDiffDocumentDto,
-  type ToolDiffSummaryDto,
 } from "@orch/protocol";
 
-export type { DiffChangeKind };
-export type DiffLine = DiffLineDto;
-export type DiffHunk = DiffHunkDto;
-export type FileDiffDocument = FileDiffDocumentDto;
-export type ToolDiffSummary = ToolDiffSummaryDto;
 export { diffChangeLabel, formatUnifiedPatch };
 
-const diffCache = new Map<string, FileDiffDocument>();
-let remoteDiffFetcher: ((toolCallId: string) => Promise<FileDiffDocument | null>) | null = null;
+const diffCache = new Map<string, FileDiffDocumentDto>();
+let remoteDiffFetcher: ((toolCallId: string) => Promise<FileDiffDocumentDto | null>) | null = null;
 
 export function registerDiffFetcher(
-  fetcher: (toolCallId: string) => Promise<FileDiffDocument | null>,
+  fetcher: (toolCallId: string) => Promise<FileDiffDocumentDto | null>,
 ): void {
   remoteDiffFetcher = fetcher;
 }
@@ -29,18 +20,18 @@ export function clearDiffCache(): void {
   diffCache.clear();
 }
 
-export function seedDiffCache(diffs?: Record<string, FileDiffDocument> | null): void {
+export function seedDiffCache(diffs?: Record<string, FileDiffDocumentDto> | null): void {
   if (!diffs) return;
   for (const [id, doc] of Object.entries(diffs)) {
     diffCache.set(id, doc);
   }
 }
 
-export function peekDiffDocument(id: string): FileDiffDocument | null {
+export function peekDiffDocument(id: string): FileDiffDocumentDto | null {
   return diffCache.get(id) ?? null;
 }
 
-export async function fetchDiffDocument(id: string): Promise<FileDiffDocument> {
+export async function fetchDiffDocument(id: string): Promise<FileDiffDocumentDto> {
   const cached = diffCache.get(id);
   if (cached) return cached;
   if (!remoteDiffFetcher) {
