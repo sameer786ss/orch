@@ -1,6 +1,21 @@
+import { DEFAULT_CLOUD_API_URL } from '@orch/protocol'
 import * as Sentry from '@sentry/nextjs'
-import { initWebBrowserSentry } from '@/lib/sentry'
+import { createWebSentryOptions, resolveWebSentryDsn } from '@/lib/sentry'
 
-initWebBrowserSentry()
+const dsn = resolveWebSentryDsn()
+if (dsn && !Sentry.getClient()) {
+  const cloudApiOrigin = new URL(DEFAULT_CLOUD_API_URL).origin
+  Sentry.init({
+    ...createWebSentryOptions('web-auth', dsn),
+    tracePropagationTargets: [cloudApiOrigin, /^\//],
+    integrations: [
+      Sentry.browserTracingIntegration(),
+      Sentry.httpClientIntegration({
+        failedRequestStatusCodes: [[500, 599]],
+        failedRequestTargets: [cloudApiOrigin, /^\//],
+      }),
+    ],
+  })
+}
 
 export const onRouterTransitionStart = Sentry.captureRouterTransitionStart

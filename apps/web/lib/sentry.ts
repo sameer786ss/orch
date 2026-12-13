@@ -1,5 +1,4 @@
 import {
-  DEFAULT_CLOUD_API_URL,
   scrubSecretText,
   scrubSecretValue,
   scrubSentryBreadcrumb,
@@ -8,11 +7,11 @@ import {
 } from '@orch/protocol'
 import * as Sentry from '@sentry/nextjs'
 
-function resolveDsn(): string {
+export function resolveWebSentryDsn(): string {
   return (process.env.NEXT_PUBLIC_SENTRY_DSN ?? process.env.SENTRY_DSN ?? '').trim()
 }
 
-function createBaseOptions(
+export function createWebSentryOptions(
   runtimeTag: string,
   dsn: string,
 ): Pick<
@@ -52,29 +51,10 @@ function createBaseOptions(
   }
 }
 
-export function initWebBrowserSentry(): void {
-  const dsn = resolveDsn()
-  if (!dsn || Sentry.getClient()) return
-
-  const cloudApiOrigin = new URL(DEFAULT_CLOUD_API_URL).origin
-
-  Sentry.init({
-    ...createBaseOptions('web-auth', dsn),
-    tracePropagationTargets: [cloudApiOrigin, /^\//],
-    integrations: [
-      Sentry.browserTracingIntegration(),
-      Sentry.httpClientIntegration({
-        failedRequestStatusCodes: [[500, 599]],
-        failedRequestTargets: [cloudApiOrigin, /^\//],
-      }),
-    ],
-  })
-}
-
 export function initWebRuntimeSentry(runtimeTag: 'nextjs-server' | 'nextjs-edge'): void {
-  const dsn = resolveDsn()
+  const dsn = resolveWebSentryDsn()
   if (!dsn || Sentry.getClient()) return
-  Sentry.init(createBaseOptions(runtimeTag, dsn))
+  Sentry.init(createWebSentryOptions(runtimeTag, dsn))
 }
 
 export interface WebSentryContext {
