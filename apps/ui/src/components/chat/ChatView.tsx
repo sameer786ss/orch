@@ -10,7 +10,7 @@ export function ChatView({ visible = true }: { visible?: boolean }) {
     (s) =>
       s.messages.length > 0 ||
       s.activeMessage !== null ||
-      s.queuedSteers.length > 0 ||
+      s.queuedMessages.length > 0 ||
       s.pendingApprovals.length > 0 ||
       s.pendingSuspensions.length > 0 ||
       s.tasks.length > 0,

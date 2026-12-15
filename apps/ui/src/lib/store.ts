@@ -16,8 +16,13 @@ import { useArtifactsStore } from "./artifacts";
 import { useAuthStore } from "./auth";
 import { registerAuthResetHandler } from "./authReset";
 import { attachmentsToMastraFiles, type PlatformAttachmentInput } from "./files";
-import { getOrchSessionClient, mastraClient } from "./mastraClient";
-import { ORCH_AGENT_CONTROLLER_ID } from "@orch/protocol";
+import { getOrchSessionClient } from "./mastraClient";
+import {
+  extractUserMessageText,
+  normalizeMastraMessage,
+  normalizeMastraMessages,
+  upsertMastraMessage,
+} from "./mastraMessages";
 import { getActiveWorkspacePath } from "./projects";
 import { queryClient, queryKeys } from "./queryClient";
 import {
@@ -48,6 +53,14 @@ export interface PendingSuspensionItem {
   toolCallId: string;
   toolName: string;
   suspendPayload?: unknown;
+}
+
+export interface QueuedMessageItem {
+  id: string;
+  text: string;
+  parts: MastraMessagePart[];
+  createdAt: number;
+  status: "sending" | "queued";
 }
 
 const WRITE_TOOL_NAMES = new Set([
@@ -86,12 +99,46 @@ interface SyncedSessionMeta {
   workspaceUri?: string;
 }
 
+type DeltaEvent = Extract<
+  AgentControllerEvent,
+  { type: "message_update" | "tool_update" | "shell_output" }
+>;
+
 let activeSubscription: AgentControllerSubscription | null = null;
 let subscribedKey: string | null = null;
 const createdSessions = new Set<string>();
 const syncedSessions = new Map<string, SyncedSessionMeta>();
 
+let pendingDeltaThreadId: string | null = null;
+let pendingDeltas: DeltaEvent[] = [];
+let pendingDeltaRafId: number | null = null;
+
+function scheduleFrame(fn: () => void): number {
+  if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+    return window.requestAnimationFrame(fn);
+  }
+  return setTimeout(fn, 16) as unknown as number;
+}
+
+function cancelFrame(id: number): void {
+  if (typeof window !== "undefined" && typeof window.cancelAnimationFrame === "function") {
+    window.cancelAnimationFrame(id);
+  } else {
+    clearTimeout(id);
+  }
+}
+
+function clearPendingDeltas(): void {
+  if (pendingDeltaRafId !== null) {
+    cancelFrame(pendingDeltaRafId);
+    pendingDeltaRafId = null;
+  }
+  pendingDeltaThreadId = null;
+  pendingDeltas = [];
+}
+
 function closeActiveSubscription(): void {
+  clearPendingDeltas();
   if (activeSubscription) {
     activeSubscription.unsubscribe();
     activeSubscription = null;
@@ -114,15 +161,30 @@ function extractWireErrorMessage(err: unknown): string {
   return errorMessage(err);
 }
 
+function popMatchedQueuedMessage(
+  queue: readonly QueuedMessageItem[],
+  incoming: MastraDBMessage,
+): QueuedMessageItem[] {
+  if (queue.length === 0) return queue as QueuedMessageItem[];
+  const incomingText = extractUserMessageText(incoming);
+  let matchIdx = -1;
+  if (incomingText) {
+    matchIdx = queue.findIndex((item) => item.text.trim() === incomingText);
+  }
+  if (matchIdx < 0) {
+    matchIdx = 0;
+  }
+  return queue.filter((_, idx) => idx !== matchIdx);
+}
+
 interface ChatState {
   currentSessionId: string;
   modeId: AgentMode;
   messages: MastraDBMessage[];
   activeMessage: MastraDBMessage | null;
-  activeRev: number;
   activeToolOutputs: Record<string, string>;
   activeStartedAt: Record<string, number>;
-  queuedSteers: string[];
+  queuedMessages: QueuedMessageItem[];
   pendingApprovals: PendingApprovalItem[];
   pendingSuspensions: PendingSuspensionItem[];
   tasks: TaskItemSnapshot[];
@@ -161,10 +223,9 @@ const initialState = (): ChatState => ({
   modeId: "build",
   messages: [],
   activeMessage: null,
-  activeRev: 0,
   activeToolOutputs: {},
   activeStartedAt: {},
-  queuedSteers: [],
+  queuedMessages: [],
   pendingApprovals: [],
   pendingSuspensions: [],
   tasks: [],
@@ -242,13 +303,157 @@ function applyMessageUpdate(
   };
 }
 
+function flushPendingDeltas(): void {
+  if (pendingDeltaRafId !== null) {
+    cancelFrame(pendingDeltaRafId);
+    pendingDeltaRafId = null;
+  }
+  if (pendingDeltas.length === 0) {
+    pendingDeltaThreadId = null;
+    return;
+  }
+
+  const targetThreadId = pendingDeltaThreadId;
+  const batch = pendingDeltas;
+  pendingDeltaThreadId = null;
+  pendingDeltas = [];
+
+  if (!targetThreadId || useChatStore.getState().currentSessionId !== targetThreadId) {
+    return;
+  }
+
+  const workspaceUri = getActiveWorkspacePath();
+  let shouldInvalidateFiles = false;
+
+  useChatStore.setState((prev) => {
+    if (prev.currentSessionId !== targetThreadId) return {};
+
+    let nextActive = prev.activeMessage;
+    let nextMessages = prev.messages;
+    let nextStarted = prev.activeStartedAt;
+    let nextOutputs = prev.activeToolOutputs;
+
+    let activeChanged = false;
+    let messagesChanged = false;
+    let startedChanged = false;
+    let outputsChanged = false;
+
+    for (const raw of batch) {
+      if (raw.type === "message_update") {
+        if (nextActive && nextActive.id === raw.id) {
+          nextActive = applyMessageUpdate(nextActive, raw.event);
+          activeChanged = true;
+        } else {
+          const idx = nextMessages.findIndex((m) => m.id === raw.id);
+          if (idx >= 0) {
+            if (!messagesChanged) {
+              nextMessages = [...nextMessages];
+              messagesChanged = true;
+            }
+            nextMessages[idx] = applyMessageUpdate(nextMessages[idx], raw.event);
+          }
+        }
+
+        if (raw.event.type === "part" && raw.event.part.type === "tool-invocation") {
+          const inv = raw.event.part.toolInvocation;
+          if (inv.toolCallId && !nextStarted[inv.toolCallId]) {
+            if (!startedChanged) {
+              nextStarted = { ...nextStarted };
+              startedChanged = true;
+            }
+            nextStarted[inv.toolCallId] = Date.now();
+          }
+          if (
+            (inv.state === "result" || inv.state === "output-error") &&
+            WRITE_TOOL_NAMES.has(inv.toolName)
+          ) {
+            shouldInvalidateFiles = true;
+          }
+        }
+      } else if (raw.type === "tool_update") {
+        if (typeof raw.partialResult === "string") {
+          if (!outputsChanged) {
+            nextOutputs = { ...nextOutputs };
+            outputsChanged = true;
+          }
+          nextOutputs[raw.toolCallId] = raw.partialResult;
+        }
+      } else if (raw.type === "shell_output") {
+        if (!outputsChanged) {
+          nextOutputs = { ...nextOutputs };
+          outputsChanged = true;
+        }
+        nextOutputs[raw.toolCallId] = `${nextOutputs[raw.toolCallId] ?? ""}${raw.output}`;
+      }
+    }
+
+    if (!activeChanged && !messagesChanged && !startedChanged && !outputsChanged) {
+      return {};
+    }
+
+    const patch: Partial<ChatState> = {};
+    if (activeChanged) patch.activeMessage = nextActive;
+    if (messagesChanged) patch.messages = nextMessages;
+    if (startedChanged) patch.activeStartedAt = nextStarted;
+    if (outputsChanged) patch.activeToolOutputs = nextOutputs;
+    return patch;
+  });
+
+  if (shouldInvalidateFiles) {
+    void queryClient.invalidateQueries({ queryKey: ["files", workspaceUri] });
+  }
+}
+
+function enqueueDeltaEvent(threadId: string, event: DeltaEvent): void {
+  if (pendingDeltaThreadId && pendingDeltaThreadId !== threadId) {
+    flushPendingDeltas();
+  }
+  pendingDeltaThreadId = threadId;
+  pendingDeltas.push(event);
+  if (pendingDeltaRafId === null) {
+    pendingDeltaRafId = scheduleFrame(() => {
+      pendingDeltaRafId = null;
+      flushPendingDeltas();
+    });
+  }
+}
+
 function handleControllerEvent(threadId: string, raw: AgentControllerEvent): void {
-  if (!isKnownAgentControllerEvent(raw)) return;
   const state = useChatStore.getState();
   if (state.currentSessionId !== threadId) return;
+
+  const rawType = (raw as { type?: string }).type;
+  if (rawType === "follow_up_queued") {
+    useChatStore.setState((prev) => {
+      const sendingIdx = prev.queuedMessages.findIndex((item) => item.status === "sending");
+      if (sendingIdx < 0) return {};
+      const nextQueue = [...prev.queuedMessages];
+      nextQueue[sendingIdx] = { ...nextQueue[sendingIdx], status: "queued" };
+      return { queuedMessages: nextQueue };
+    });
+    return;
+  }
+
+  if (!isKnownAgentControllerEvent(raw)) return;
+
+  if (
+    raw.type === "message_update" ||
+    raw.type === "tool_update" ||
+    raw.type === "shell_output"
+  ) {
+    enqueueDeltaEvent(threadId, raw);
+    return;
+  }
+
+  // Flush any buffered deltas synchronously before applying structural lifecycle events
+  // so message ordering, final tokens, and tool outputs are never lost or reordered.
+  flushPendingDeltas();
+
   const workspaceUri = getActiveWorkspacePath();
 
   useChatStore.setState((prev) => {
+    if (prev.currentSessionId !== threadId) return {};
+
     switch (raw.type) {
       case "agent_start":
         return {
@@ -264,92 +469,66 @@ function handleControllerEvent(threadId: string, raw: AgentControllerEvent): voi
         return {
           streaming: false,
           stopped: raw.reason === "aborted",
-          messages: prev.activeMessage ? [...prev.messages, prev.activeMessage] : prev.messages,
+          messages: prev.activeMessage
+            ? upsertMastraMessage(prev.messages, prev.activeMessage)
+            : prev.messages,
           activeMessage: null,
-          activeRev: prev.activeMessage ? prev.activeRev + 1 : prev.activeRev,
+          queuedMessages: raw.reason === "aborted" ? [] : prev.queuedMessages,
         };
-      case "message_start":
-        if (raw.message.role === "user") {
-          const optIdx = prev.messages.findIndex((m) => m.id.startsWith("opt-"));
-          const nextMessages =
-            optIdx >= 0
-              ? prev.messages.map((m, i) => (i === optIdx ? raw.message : m))
-              : prev.messages.some((m) => m.id === raw.message.id)
-                ? prev.messages
-                : [...prev.messages, raw.message];
+      case "message_start": {
+        const normalized = normalizeMastraMessage(raw.message);
+        if (!normalized) return {};
+
+        if (normalized.role === "user") {
+          const baseMessages = prev.activeMessage
+            ? upsertMastraMessage(prev.messages, prev.activeMessage)
+            : prev.messages;
+          const optIdx = baseMessages.findIndex((m) => m.id.startsWith("opt-"));
+          let nextMessages: MastraDBMessage[];
+          let nextQueued = prev.queuedMessages;
+
+          if (optIdx >= 0) {
+            const withoutDup = baseMessages.filter(
+              (m, i) => i === optIdx || m.id !== normalized.id,
+            );
+            nextMessages = withoutDup.map((m) =>
+              m.id === baseMessages[optIdx].id ? normalized : m,
+            );
+          } else {
+            nextMessages = upsertMastraMessage(baseMessages, normalized);
+            nextQueued = popMatchedQueuedMessage(prev.queuedMessages, normalized);
+          }
+
           void queryClient.invalidateQueries({ queryKey: queryKeys.threads(workspaceUri) });
-          return { messages: nextMessages, queuedSteers: [] };
+          return {
+            messages: nextMessages,
+            activeMessage: null,
+            queuedMessages: nextQueued,
+          };
         }
-        if (raw.message.role === "assistant") {
+
+        if (normalized.role === "assistant") {
           const nextMessages =
-            prev.activeMessage && prev.activeMessage.id !== raw.message.id
-              ? [...prev.messages, prev.activeMessage]
+            prev.activeMessage && prev.activeMessage.id !== normalized.id
+              ? upsertMastraMessage(prev.messages, prev.activeMessage)
               : prev.messages;
           return {
             messages: nextMessages,
-            activeMessage: raw.message,
-            activeRev: prev.activeRev + 1,
+            activeMessage: normalized,
           };
         }
         return {};
-      case "message_update": {
-        let nextActive = prev.activeMessage;
-        let nextMessages = prev.messages;
-        let nextRev = prev.activeRev;
-        if (prev.activeMessage && prev.activeMessage.id === raw.id) {
-          nextActive = applyMessageUpdate(prev.activeMessage, raw.event);
-          nextRev += 1;
-        } else {
-          const idx = prev.messages.findIndex((m) => m.id === raw.id);
-          if (idx >= 0) {
-            nextMessages = prev.messages.map((m, i) =>
-              i === idx ? applyMessageUpdate(m, raw.event) : m,
-            );
-          }
-        }
-        let nextStarted = prev.activeStartedAt;
-        if (raw.event.type === "part" && raw.event.part.type === "tool-invocation") {
-          const inv = raw.event.part.toolInvocation;
-          if (inv.toolCallId && !prev.activeStartedAt[inv.toolCallId]) {
-            nextStarted = { ...prev.activeStartedAt, [inv.toolCallId]: Date.now() };
-          }
-          if (
-            (inv.state === "result" || inv.state === "output-error") &&
-            WRITE_TOOL_NAMES.has(inv.toolName)
-          ) {
-            void queryClient.invalidateQueries({ queryKey: ["files", workspaceUri] });
-          }
-        }
-        return {
-          activeMessage: nextActive,
-          messages: nextMessages,
-          activeRev: nextRev,
-          activeStartedAt: nextStarted,
-        };
       }
       case "message_end":
         if (prev.activeMessage && prev.activeMessage.id === raw.id) {
           return {
-            messages: [...prev.messages, prev.activeMessage],
+            messages: upsertMastraMessage(prev.messages, prev.activeMessage),
             activeMessage: null,
-            activeRev: prev.activeRev + 1,
           };
         }
         return {};
       case "tool_start":
         return { activeStartedAt: { ...prev.activeStartedAt, [raw.toolCallId]: Date.now() } };
-      case "tool_update":
-        if (typeof raw.partialResult === "string") {
-          return { activeToolOutputs: { ...prev.activeToolOutputs, [raw.toolCallId]: raw.partialResult } };
-        }
-        return {};
-      case "shell_output":
-        return {
-          activeToolOutputs: {
-            ...prev.activeToolOutputs,
-            [raw.toolCallId]: `${prev.activeToolOutputs[raw.toolCallId] ?? ""}${raw.output}`,
-          },
-        };
       case "tool_end": {
         const nextOutputs = { ...prev.activeToolOutputs };
         delete nextOutputs[raw.toolCallId];
@@ -425,7 +604,8 @@ function handleControllerEvent(threadId: string, raw: AgentControllerEvent): voi
       case "thread_deleted":
         void queryClient.invalidateQueries({ queryKey: queryKeys.threads(workspaceUri) });
         if (raw.threadId === prev.currentSessionId) {
-          return { messages: [], activeMessage: null, streaming: false };
+          clearPendingDeltas();
+          return { messages: [], activeMessage: null, queuedMessages: [], streaming: false };
         }
         return {};
       case "info":
@@ -456,15 +636,30 @@ async function ensureSubscribed(
     reconnect: true,
     onEvent: (ev) => handleControllerEvent(threadId, ev),
     onReconnect: () => {
-      void sc.listMessages(threadId, {
-        perPage: 80,
-        page: 0,
-        orderBy: { field: "createdAt", direction: "DESC" },
-      }).then((res) => {
+      clearPendingDeltas();
+      void Promise.all([
+        sc.listMessages(threadId, {
+          perPage: 80,
+          page: 0,
+          orderBy: { field: "createdAt", direction: "DESC" },
+        }),
+        sc.state({ threadId }).catch(() => null),
+      ]).then(([res, sessionState]) => {
         if (useChatStore.getState().currentSessionId !== threadId) return;
-        useChatStore.setState({
-          messages: [...res.messages].reverse(),
-          hasMoreMessages: res.hasMore,
+        const normalized = normalizeMastraMessages([...res.messages].reverse());
+        const normalizedIds = new Set(normalized.map((m) => m.id));
+        const running = sessionState ? Boolean(sessionState.running) : undefined;
+        useChatStore.setState((prev) => {
+          const keepActive =
+            prev.activeMessage &&
+            !normalizedIds.has(prev.activeMessage.id) &&
+            (running ?? prev.streaming);
+          return {
+            messages: normalized,
+            activeMessage: keepActive ? prev.activeMessage : null,
+            hasMoreMessages: res.hasMore,
+            streaming: running ?? prev.streaming,
+          };
         });
       });
     },
@@ -492,10 +687,9 @@ export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
       currentSessionId: id,
       messages: [],
       activeMessage: null,
-      activeRev: 0,
       activeToolOutputs: {},
       activeStartedAt: {},
-      queuedSteers: [],
+      queuedMessages: [],
       pendingApprovals: [],
       pendingSuspensions: [],
       tasks: [],
@@ -509,18 +703,15 @@ export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
     });
 
     try {
-      const res = await mastraClient
-        .getAgentController(ORCH_AGENT_CONTROLLER_ID)
-        .session(userId)
-        .listMessages(id, {
-          perPage: 80,
-          page: 0,
-          orderBy: { field: "createdAt", direction: "DESC" },
-        });
+      const res = await getOrchSessionClient(userId, id).listMessages(id, {
+        perPage: 80,
+        page: 0,
+        orderBy: { field: "createdAt", direction: "DESC" },
+      });
 
       if (get().currentSessionId !== id) return;
       set({
-        messages: [...res.messages].reverse(),
+        messages: normalizeMastraMessages([...res.messages].reverse()),
         hasMoreMessages: res.hasMore,
         nextPage: 1,
       });
@@ -561,17 +752,19 @@ export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
     const userId = requireUserId();
     set({ loadingEarlierMessages: true });
     try {
-      const res = await mastraClient
-        .getAgentController(ORCH_AGENT_CONTROLLER_ID)
-        .session(userId)
-        .listMessages(currentSessionId, {
+      const res = await getOrchSessionClient(userId, currentSessionId).listMessages(
+        currentSessionId,
+        {
           perPage: 80,
           page: nextPage,
           orderBy: { field: "createdAt", direction: "DESC" },
-        });
+        },
+      );
+      if (get().currentSessionId !== currentSessionId) return;
       set((prev) => {
-        const older = [...res.messages].reverse();
+        const older = normalizeMastraMessages([...res.messages].reverse());
         const seen = new Set(prev.messages.map((m) => m.id));
+        if (prev.activeMessage) seen.add(prev.activeMessage.id);
         return {
           messages: [...older.filter((m) => !seen.has(m.id)), ...prev.messages],
           hasMoreMessages: res.hasMore,
@@ -596,10 +789,9 @@ export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
       currentSessionId: id,
       messages: [],
       activeMessage: null,
-      activeRev: 0,
       activeToolOutputs: {},
       activeStartedAt: {},
-      queuedSteers: [],
+      queuedMessages: [],
       pendingApprovals: [],
       pendingSuspensions: [],
       tasks: [],
@@ -653,10 +845,11 @@ export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
       modeId,
       selectedModelId,
       thinkingEffort,
-      streaming,
+      streaming: wasStreaming,
     } = get();
 
     const optimisticId = `opt-${newId()}`;
+    const queueId = `q-${newId()}`;
     const optimisticParts: MastraMessagePart[] = [];
     if (text) {
       optimisticParts.push({ type: "text", text } as MastraMessagePart);
@@ -672,9 +865,16 @@ export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
       }
     }
 
-    if (streaming) {
+    if (wasStreaming) {
+      const queuedItem: QueuedMessageItem = {
+        id: queueId,
+        text,
+        parts: optimisticParts,
+        createdAt: Date.now(),
+        status: "sending",
+      };
       set((prev) => ({
-        queuedSteers: [...prev.queuedSteers, text],
+        queuedMessages: [...prev.queuedMessages, queuedItem],
         error: null,
       }));
     } else {
@@ -706,15 +906,15 @@ export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
       ]);
 
       const key = `${userId}:${currentSessionId}`;
-      const prev = syncedSessions.get(key) ?? {};
+      const prevMeta = syncedSessions.get(key) ?? {};
       const syncOps: Promise<unknown>[] = [];
-      if (prev.workspaceUri !== workspaceUri) {
+      if (prevMeta.workspaceUri !== workspaceUri) {
         syncOps.push(sc.setState({ workspaceUri, thinkingLevel: thinkingEffort }));
       }
-      if (prev.modeId !== modeId) {
+      if (prevMeta.modeId !== modeId) {
         syncOps.push(sc.switchMode(modeId));
       }
-      if (prev.modelId !== selectedModelId || prev.thinkingEffort !== thinkingEffort) {
+      if (prevMeta.modelId !== selectedModelId || prevMeta.thinkingEffort !== thinkingEffort) {
         syncOps.push(sc.switchModel(selectedModelId, { thinkingLevel: thinkingEffort }));
       }
       if (syncOps.length > 0) {
@@ -729,8 +929,17 @@ export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
 
       const payload = files.length > 0 ? { content: text, files } : text;
       const reqOpts = { requestContext: { workspaceUri } };
-      if (streaming) {
-        await sc.steer(payload, reqOpts);
+      if (wasStreaming) {
+        await sc.followUp(payload, reqOpts);
+        set((prev) => {
+          const idx = prev.queuedMessages.findIndex(
+            (item) => item.id === queueId && item.status === "sending",
+          );
+          if (idx < 0) return {};
+          const nextQueue = [...prev.queuedMessages];
+          nextQueue[idx] = { ...nextQueue[idx], status: "queued" };
+          return { queuedMessages: nextQueue };
+        });
       } else {
         await sc.sendMessage(payload, reqOpts);
       }
@@ -738,11 +947,13 @@ export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
     } catch (err) {
       captureSentryMessage(errorMessage(err), { area: "chat", action: "send" });
       set((prev) => ({
-        messages: !streaming
+        messages: !wasStreaming
           ? prev.messages.filter((m) => m.id !== optimisticId)
           : prev.messages,
-        streaming: !streaming ? false : prev.streaming,
-        queuedSteers: streaming ? prev.queuedSteers.slice(0, -1) : prev.queuedSteers,
+        streaming: !wasStreaming ? false : prev.streaming,
+        queuedMessages: wasStreaming
+          ? prev.queuedMessages.filter((item) => item.id !== queueId)
+          : prev.queuedMessages,
         error: errorMessage(err),
       }));
       return false;

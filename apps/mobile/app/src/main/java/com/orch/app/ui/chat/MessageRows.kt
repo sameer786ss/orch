@@ -235,7 +235,7 @@ private fun QueuedBubble(row: QueuedRow) {
             }
         }
         Text(
-            text = "Queued",
+            text = row.label,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

@@ -351,22 +351,40 @@ class ChatStreamViewModel(
 
         _attachments.value = emptyList()
         if (wasStreaming) {
-            val steerText = prompt.ifEmpty { "Continue" }
-            buffer.queuedSteers = buffer.queuedSteers + steerText
+            val followUpText = prompt.ifEmpty { "Continue" }
+            val queueId = UUID.randomUUID().toString()
+            buffer.queuedFollowUps = buffer.queuedFollowUps + QueuedFollowUp(
+                id = queueId,
+                text = followUpText,
+                sending = true,
+            )
             publishNow()
             scope.launch {
-                val activeLimits = limits ?: run {
+                val activeLimits = limits
+                if (pending.isNotEmpty() && activeLimits == null) {
+                    buffer.queuedFollowUps = buffer.queuedFollowUps.filterNot { it.id == queueId }
+                    _attachments.value = pending
+                    publishNow()
                     reportError(apiError(-1, "Attachment limits are not loaded yet."))
                     return@launch
                 }
                 runCatchingSuspend {
-                    val files = uploader.encodeAll(pending, activeLimits)
+                    val files = if (pending.isEmpty()) emptyList() else uploader.encodeAll(pending, activeLimits!!)
                     ensureSessionCreated(userId, sessionId, workspaceUri)
-                    core.api.sendOrSteerMessage(userId, sessionId, steerText, files, workspaceUri, steer = true)
+                    core.api.sendOrFollowUpMessage(userId, sessionId, followUpText, files, workspaceUri, followUp = true)
+                }.onSuccess {
+                    if (chatState.value.sessionId == sessionId) {
+                        buffer.queuedFollowUps = buffer.queuedFollowUps.map { item ->
+                            if (item.id == queueId && item.sending) item.copy(sending = false) else item
+                        }
+                        publishNow()
+                    }
                 }.onFailure { err ->
-                    buffer.queuedSteers = buffer.queuedSteers.dropLast(1)
-                    _attachments.value = pending
-                    publishNow()
+                    if (chatState.value.sessionId == sessionId) {
+                        buffer.queuedFollowUps = buffer.queuedFollowUps.filterNot { it.id == queueId }
+                        _attachments.value = pending
+                        publishNow()
+                    }
                     reportError(err)
                 }
             }
@@ -380,7 +398,7 @@ class ChatStreamViewModel(
         buffer.optimisticPreviewUris = previewUris
         buffer.activeMessage = null
         buffer.activeTurnCancelled = false
-        buffer.queuedSteers = emptyList()
+        buffer.queuedFollowUps = emptyList()
         publishNow()
 
         ui.project?.id?.let { projectId -> scope.launch { runCatchingSuspend { core.api.warmProject(projectId) } } }
@@ -466,7 +484,7 @@ class ChatStreamViewModel(
         }
 
         val sendResult = runCatchingSuspend {
-            core.api.sendOrSteerMessage(userId, sessionId, prompt, files, workspaceUri, steer = false)
+            core.api.sendOrFollowUpMessage(userId, sessionId, prompt, files, workspaceUri, followUp = false)
         }
         if (sendResult.isFailure) {
             sseJob.cancel()

@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
 import { MOTION_FAST } from "../../lib/motion";
 import { useChatStore } from "../../lib/store";
+import { Attachment } from "../common/Attachment";
 import { Button } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
 import { Message } from "./Message";
@@ -10,12 +11,28 @@ import { renderTextWithMentions } from "./Markdown";
 
 const NEAR_BOTTOM_PX = 100;
 
+interface RawQueuedFilePart {
+  type: "file";
+  data?: string;
+  mediaType?: string;
+  mimeType?: string;
+  filename?: string;
+}
+
+function queuedFileSrc(part: RawQueuedFilePart): string | undefined {
+  if (!part.data) return undefined;
+  if (part.data.startsWith("data:") || part.data.startsWith("blob:") || part.data.startsWith("http")) {
+    return part.data;
+  }
+  const mime = part.mediaType ?? part.mimeType ?? "application/octet-stream";
+  return `data:${mime};base64,${part.data}`;
+}
+
 export function MessageList() {
   const currentSessionId = useChatStore((s) => s.currentSessionId);
   const messages = useChatStore((s) => s.messages);
   const activeMessage = useChatStore((s) => s.activeMessage);
-  const activeRev = useChatStore((s) => s.activeRev);
-  const queuedSteers = useChatStore((s) => s.queuedSteers);
+  const queuedMessages = useChatStore((s) => s.queuedMessages);
   const streaming = useChatStore((s) => s.streaming);
   const stopped = useChatStore((s) => s.stopped);
   const notice = useChatStore((s) => s.notice);
@@ -23,6 +40,14 @@ export function MessageList() {
   const hasMore = useChatStore((s) => s.hasMoreMessages);
   const loadingEarlier = useChatStore((s) => s.loadingEarlierMessages);
   const loadEarlier = useChatStore((s) => s.loadEarlierMessages);
+
+  const displayMessages = useMemo(() => {
+    if (!activeMessage) return messages;
+    if (messages.some((msg) => msg.id === activeMessage.id)) {
+      return messages.map((msg) => (msg.id === activeMessage.id ? activeMessage : msg));
+    }
+    return [...messages, activeMessage];
+  }, [messages, activeMessage]);
 
   const ref = useRef<HTMLDivElement>(null);
   const innerRef = useRef<HTMLDivElement>(null);
@@ -33,7 +58,7 @@ export function MessageList() {
   const lastCommittedCount = useRef(0);
   const prevHeight = useRef(0);
   const prevScrollTop = useRef(0);
-  const lastSteerCount = useRef(0);
+  const lastQueuedCount = useRef(0);
 
   const pinToBottom = useCallback(() => {
     const el = ref.current;
@@ -87,7 +112,7 @@ export function MessageList() {
       lastCommittedCount.current = 0;
       prevHeight.current = 0;
       prevScrollTop.current = 0;
-      lastSteerCount.current = 0;
+      lastQueuedCount.current = 0;
       pinned.current = true;
     }
 
@@ -104,11 +129,11 @@ export function MessageList() {
     prevHeight.current = 0;
     prevScrollTop.current = 0;
 
-    const newSteer = queuedSteers.length > lastSteerCount.current;
-    lastSteerCount.current = queuedSteers.length;
+    const newQueued = queuedMessages.length > lastQueuedCount.current;
+    lastQueuedCount.current = queuedMessages.length;
 
     const userJustSent =
-      newSteer || (delta > 0 && messages[messages.length - 1]?.role === "user");
+      newQueued || (delta > 0 && messages[messages.length - 1]?.role === "user");
 
     if (userJustSent && streaming) {
       pinToBottom();
@@ -119,7 +144,9 @@ export function MessageList() {
     } else if (streaming) {
       setShowJump(true);
     }
-  }, [currentSessionId, messages, activeRev, queuedSteers.length, streaming, pinToBottom]);
+  }, [currentSessionId, messages, activeMessage?.id, queuedMessages.length, streaming, pinToBottom]);
+
+  const activeId = activeMessage?.id ?? null;
 
   return (
     <div className="chat-body">
@@ -144,44 +171,66 @@ export function MessageList() {
               </Button>
             </div>
           )}
-          {messages.map((message, idx) => {
-            const isLast = !activeMessage && idx === messages.length - 1;
+          {displayMessages.map((message, idx) => {
+            const isActive = activeId !== null && message.id === activeId;
+            const isLast = idx === displayMessages.length - 1;
+            const showTurnState = isActive || (isLast && activeId === null);
             return (
               <Message
                 key={message.id}
                 message={message}
-                streaming={isLast && streaming && !activeMessage}
-                stopped={isLast && stopped}
-                notice={isLast && !activeMessage ? notice : null}
-                turnError={isLast && !activeMessage ? turnError : null}
+                streaming={showTurnState && streaming}
+                stopped={showTurnState && stopped}
+                notice={showTurnState ? notice : null}
+                turnError={showTurnState ? turnError : null}
+                animate={isActive}
               />
             );
           })}
-          {activeMessage && (
-            <Message
-              key={`live-${activeMessage.id}-${activeRev}`}
-              message={activeMessage}
-              streaming={streaming}
-              stopped={stopped}
-              notice={notice}
-              turnError={turnError}
-              animate
-            />
-          )}
-          {queuedSteers.map((steerText, idx) => (
-            <m.div
-              key={`queued-${idx}-${steerText.slice(0, 24)}`}
-              className="msg-user"
-              initial={{ opacity: 0, y: 5 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={MOTION_FAST}
-            >
-              <div className="msg-bubble selectable">{renderTextWithMentions(steerText)}</div>
-              <div className="msg-actions">
-                <span className="msg-time">Queued</span>
-              </div>
-            </m.div>
-          ))}
+          {queuedMessages.map((item, idx) => {
+            const files = item.parts.filter((p) => p.type === "file") as unknown as RawQueuedFilePart[];
+            const positionLabel =
+              queuedMessages.length > 1
+                ? item.status === "sending"
+                  ? `Sending #${idx + 1}…`
+                  : `Queued #${idx + 1}`
+                : item.status === "sending"
+                  ? "Sending…"
+                  : "Queued";
+            return (
+              <m.div
+                key={item.id}
+                className="msg-user"
+                initial={{ opacity: 0, y: 5 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={MOTION_FAST}
+              >
+                {files.length > 0 && (
+                  <div className="msg-files">
+                    {files.map((f, i) => {
+                      const mime = f.mediaType ?? f.mimeType ?? "";
+                      const isImg = mime.startsWith("image/");
+                      const name = f.filename || `attachment-${i + 1}`;
+                      return (
+                        <Attachment
+                          key={`${name}-${i}`}
+                          name={name}
+                          isImage={isImg}
+                          previewUrl={queuedFileSrc(f)}
+                        />
+                      );
+                    })}
+                  </div>
+                )}
+                {item.text && (
+                  <div className="msg-bubble selectable">{renderTextWithMentions(item.text)}</div>
+                )}
+                <div className="msg-actions">
+                  <span className="msg-time">{positionLabel}</span>
+                </div>
+              </m.div>
+            );
+          })}
         </div>
       </div>
       <AnimatePresence>

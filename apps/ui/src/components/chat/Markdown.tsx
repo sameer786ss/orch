@@ -163,6 +163,9 @@ const COMPONENTS: Components = {
 };
 
 const PLUGINS = { code: orchCodePlugin as unknown as CodeHighlighterPlugin, math };
+const SHIKI_THEME: ["github-dark", "github-dark"] = ["github-dark", "github-dark"];
+const STREAMDOWN_CONTROLS = { code: { copy: true, download: false }, table: false } as const;
+const STREAMING_ANIMATED = { animation: "fadeIn", duration: 150, sep: "word" } as const;
 
 export const Markdown = memo(function Markdown({
   children,
@@ -177,14 +180,14 @@ export const Markdown = memo(function Markdown({
       <Streamdown
         plugins={PLUGINS}
         components={COMPONENTS}
-        mode="streaming"
+        mode={streaming ? "streaming" : "static"}
         isAnimating={streaming}
         lineNumbers={false}
         codeBlockMaxHeight={0}
         tableMaxHeight={0}
-        shikiTheme={["github-dark", "github-dark"]}
-        controls={{ code: { copy: true, download: false }, table: false }}
-        animated={streaming ? { animation: "fadeIn", duration: 150, sep: "word" } : false}
+        shikiTheme={SHIKI_THEME}
+        controls={STREAMDOWN_CONTROLS}
+        animated={streaming ? STREAMING_ANIMATED : false}
       >
         {children}
       </Streamdown>

@@ -219,7 +219,8 @@ class OrchRemoteApi(
         page: Int = 0,
         perPage: Int = 80,
     ): MastraMessagesPage {
-        val resp = http.get("$controllerBase/sessions/$userId/threads/$threadId/messages") {
+        val sessionId = "$userId:$threadId"
+        val resp = http.get("$controllerBase/sessions/$sessionId/threads/$threadId/messages") {
             parameter("page", page)
             parameter("perPage", perPage)
             parameter("orderBy[field]", "createdAt")
@@ -290,16 +291,16 @@ class OrchRemoteApi(
         if (resp.status.value !in 200..299) throw toApiErrorResponse(resp)
     }
 
-    suspend fun sendOrSteerMessage(
+    suspend fun sendOrFollowUpMessage(
         userId: String,
         threadId: String,
         content: String,
         files: List<MastraFilePayload>,
         workspaceUri: String,
-        steer: Boolean,
+        followUp: Boolean,
     ) {
         val sessionId = "$userId:$threadId"
-        val endpoint = if (steer) "steer" else "messages"
+        val endpoint = if (followUp) "follow-up" else "messages"
         val body = buildJsonObject {
             put("message", content)
             if (files.isNotEmpty()) {

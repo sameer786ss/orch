@@ -142,12 +142,15 @@ data class MastraMessagePart(
 data class MastraMessageContent(
     val format: Int = 2,
     val parts: List<MastraMessagePart> = emptyList(),
+    val content: String? = null,
+    val metadata: JsonObject? = null,
 )
 
 @Serializable
 data class MastraDBMessage(
     val id: String,
     val role: String,
+    val type: String? = null,
     val createdAt: String? = null,
     val threadId: String? = null,
     val resourceId: String? = null,

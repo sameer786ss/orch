@@ -58,7 +58,8 @@ data class CopyRow(
 @Immutable
 data class QueuedRow(
     override val key: String,
-    val text: String
+    val text: String,
+    val label: String = "Queued",
 ) : ChatRow
 
 @Immutable

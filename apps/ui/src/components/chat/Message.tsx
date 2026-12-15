@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MastraDBMessage, MastraMessagePart } from "@mastra/client-js";
 import * as m from "motion/react-m";
 import { Collapsible as CollapsiblePrimitive } from "radix-ui";
+import { extractUserMessageText, normalizeMastraMessage } from "../../lib/mastraMessages";
 import { MOTION_FAST } from "../../lib/motion";
 import { useChatStore } from "../../lib/store";
 import { inferToolDisplay, type ToolIcon } from "../../lib/toolDisplay";
@@ -412,11 +413,7 @@ function filePartSrc(part: RawFilePart): string | undefined {
 
 function UserMessage({ message, animate }: { message: MastraDBMessage; animate: boolean }) {
   const parts = message.content.parts ?? [];
-  const text = parts
-    .filter((p): p is Extract<MastraMessagePart, { type: "text" }> => p.type === "text")
-    .map((p) => p.text)
-    .join("\n")
-    .trim();
+  const text = extractUserMessageText(message);
   const files = parts.filter((p) => p.type === "file") as unknown as RawFilePart[];
 
   return (
@@ -538,15 +535,20 @@ export const Message = memo(function Message({
   turnError?: string | null;
   animate?: boolean;
 }) {
-  if (message.role === "user") return <UserMessage message={message} animate={animate} />;
-  return (
-    <AssistantMessage
-      message={message}
-      streaming={streaming}
-      stopped={stopped}
-      notice={notice}
-      turnError={turnError}
-      animate={animate}
-    />
-  );
+  const normalized = normalizeMastraMessage(message);
+  if (!normalized) return null;
+  if (normalized.role === "user") return <UserMessage message={normalized} animate={animate} />;
+  if (normalized.role === "assistant") {
+    return (
+      <AssistantMessage
+        message={normalized}
+        streaming={streaming}
+        stopped={stopped}
+        notice={notice}
+        turnError={turnError}
+        animate={animate}
+      />
+    );
+  }
+  return null;
 });
