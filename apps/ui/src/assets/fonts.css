@@ -2,12 +2,14 @@
   font-family: "Hubot Sans";
   src: url("./fonts/hubot-sans.woff2") format("woff2");
   font-weight: 200 900;
-  font-display: swap;
+  font-style: normal;
+  font-display: block;
 }
 
 @font-face {
   font-family: "Mona Sans";
   src: url("./fonts/mona-sans.woff2") format("woff2");
   font-weight: 200 900;
-  font-display: swap;
+  font-style: normal;
+  font-display: block;
 }

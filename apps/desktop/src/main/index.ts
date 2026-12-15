@@ -318,7 +318,14 @@ function registerRendererProtocol(): void {
     if (!existsSync(targetPath)) {
       return new Response("Not Found", { status: 404 });
     }
-    return net.fetch(pathToFileURL(targetPath).href);
+    const res = await net.fetch(pathToFileURL(targetPath).href);
+    const ext = extname(targetPath).toLowerCase();
+    if (ext === ".woff2" || ext === ".ttf") {
+      const headers = new Headers(res.headers);
+      headers.set("content-type", ext === ".woff2" ? "font/woff2" : "font/ttf");
+      return new Response(res.body, { status: res.status, headers });
+    }
+    return res;
   });
 }
 

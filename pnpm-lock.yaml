@@ -136,9 +136,6 @@ importers:
       '@xterm/addon-fit':
         specifier: ^0.10.0
         version: 0.10.0(@xterm/xterm@5.5.0)
-      '@xterm/addon-webgl':
-        specifier: ^0.18.0
-        version: 0.18.0(@xterm/xterm@5.5.0)
       '@xterm/xterm':
         specifier: ^5.5.0
         version: 5.5.0
@@ -193,9 +190,6 @@ importers:
       shiki:
         specifier: ^3.4.0
         version: 3.23.0
-      simple-icons:
-        specifier: ^16.40.0
-        version: 16.40.0
       streamdown:
         specifier: ^2.8.1
         version: 2.8.2(react-dom@19.1.1(react@19.1.1))(react@19.1.1)
@@ -361,9 +355,6 @@ importers:
       mime-types:
         specifier: ^3.0.1
         version: 3.0.2
-      parse-diff:
-        specifier: ^0.14.0
-        version: 0.14.0
       pino:
         specifier: ^10.4.0
         version: 10.4.0
@@ -386,15 +377,9 @@ importers:
       '@hono/zod-openapi':
         specifier: ^1.6.4
         version: 1.6.4(hono@5.0.2)(zod@4.6.7)
-      diff:
-        specifier: ^9.0.0
-        version: 9.0.0
       hono:
         specifier: ^5.0.1
         version: 5.0.2
-      parse-diff:
-        specifier: ^0.14.0
-        version: 0.14.0
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -411,9 +396,6 @@ importers:
 
   services/cloud:
     dependencies:
-      '@ai-sdk/openai-compatible':
-        specifier: ^3.0.105
-        version: 3.0.105(zod@4.6.7)
       '@composio/core':
         specifier: ^0.34.0
         version: 0.34.0(@aws-sdk/credential-provider-node@3.972.82)(@smithy/signature-v4@5.7.6)(google-auth-library@11.4.0)(ws@8.23.2)(zod@4.6.7)
@@ -441,9 +423,6 @@ importers:
       '@tavily/core':
         specifier: ^1.1.0
         version: 1.1.0(zod@4.6.7)
-      ai:
-        specifier: ^7.1.5
-        version: 7.1.5(zod@4.6.7)
       assemblyai:
         specifier: ^4.44.1
         version: 4.44.1
@@ -4004,11 +3983,6 @@ packages:
     peerDependencies:
       '@xterm/xterm': ^5.0.0
 
-  '@xterm/addon-webgl@0.18.0':
-    resolution: {integrity: sha512-xCnfMBTI+/HKPdRnSOHaJDRqEpq2Ugy8LEj9GiY4J3zJObo3joylIFaMvzBwbYRg8zLtkO0KQaStCeSfoaI2/w==}
-    peerDependencies:
-      '@xterm/xterm': ^5.0.0
-
   '@xterm/xterm@5.5.0':
     resolution: {integrity: sha512-hqJHYaQb5OptNunnyAnkHyM8aCjZ1MEIDTQu1iIbbTD/xops91NB5yq1ZK/dC2JDbVWtF23zUtl9JE2NqwT87A==}
 
@@ -6471,9 +6445,6 @@ packages:
   pako@1.0.11:
     resolution: {integrity: sha512-4hLB8Py4zZce5s4yd9XzopqwVv/yGNhV1Bl8NTmCq1763HeK2+EwVTv+leGeL13Dnh2wfbqowVPXCIO0z4taYw==}
 
-  parse-diff@0.14.0:
-    resolution: {integrity: sha512-ewM8zZPBcr31hfWC7zFWg/vb4kZok3WxfaeklQAWwDoRwfhfNCLOJIL4AaMxVbofK5UXLn7z86j19MsbPSNyzw==}
-
   parse-entities@4.0.2:
     resolution: {integrity: sha512-GG2AQYWoLgL877gQIKeRPGO1xF9+eG1ujIb5soS5gPvLQ1y2o8FL90w2QWNdf9I361Mpp7726c+lj3U0qK1uGw==}
 
@@ -7180,10 +7151,6 @@ packages:
     resolution: {integrity: sha512-bzyZ1e88w9O1iNJbKnOlvYTrWPDl46O1bG0D3XInv+9tkPrxrN8jUUTiFlDkkmKWgn1M6CfIA13SuGqOa9Korw==}
     engines: {node: '>=14'}
 
-  simple-icons@16.40.0:
-    resolution: {integrity: sha512-mR75mzXiX1woDbERaCYfDOn9/AuneWb0c4N+fLjqi5foLEz7HT4nYJfXZD1p8qwbFRVYvMAGHkc7ME4TnDCQyA==}
-    engines: {node: '>=0.12.18'}
-
   simple-update-notifier@2.0.0:
     resolution: {integrity: sha512-a2B9Y0KlNXl9u/vsW6sTIu9vGEpfKu2wRV6l1H3XEas/0gUIzGzBoP/IouTcUQbm9JWZLH3COxyn03TYlFax6w==}
     engines: {node: '>=10'}
@@ -7889,6 +7856,7 @@ snapshots:
       '@ai-sdk/provider-utils': 5.0.92(zod@4.6.7)
       '@vercel/oidc': 3.2.0
       zod: 4.6.7
+    optional: true
 
   '@ai-sdk/openai-compatible@3.0.105(zod@4.6.7)':
     dependencies:
@@ -11453,7 +11421,8 @@ snapshots:
 
   '@ungap/structured-clone@1.4.0': {}
 
-  '@vercel/oidc@3.2.0': {}
+  '@vercel/oidc@3.2.0':
+    optional: true
 
   '@vitejs/plugin-react@4.7.0(vite@7.3.8(@types/node@24.19.5)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.16)(yaml@2.9.1))':
     dependencies:
@@ -11528,10 +11497,6 @@ snapshots:
     dependencies:
       '@xterm/xterm': 5.5.0
 
-  '@xterm/addon-webgl@0.18.0(@xterm/xterm@5.5.0)':
-    dependencies:
-      '@xterm/xterm': 5.5.0
-
   '@xterm/xterm@5.5.0': {}
 
   abbrev@4.0.0: {}
@@ -11557,6 +11522,7 @@ snapshots:
       '@ai-sdk/provider': 4.0.40
       '@ai-sdk/provider-utils': 5.0.92(zod@4.6.7)
       zod: 4.6.7
+    optional: true
 
   ajv-formats@2.1.1(ajv@8.20.0):
     optionalDependencies:
@@ -14409,8 +14375,6 @@ snapshots:
 
   pako@1.0.11: {}
 
-  parse-diff@0.14.0: {}
-
   parse-entities@4.0.2:
     dependencies:
       '@types/unist': 2.0.11
@@ -15345,8 +15309,6 @@ snapshots:
   signal-exit@3.0.7: {}
 
   signal-exit@4.1.0: {}
-
-  simple-icons@16.40.0: {}
 
   simple-update-notifier@2.0.0:
     dependencies:
