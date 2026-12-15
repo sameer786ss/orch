@@ -33,11 +33,11 @@ import {
   AskUserParamsSchema,
   RunCommandParamsSchema,
   SubagentParamsSchema,
+  WebSearchToolParamsSchema,
   buildCoreToolDefinitions,
   buildSubagentTools,
   executeDirectExecutionTool,
   normalizeComposioToolsForOpenAi,
-  parseWebSearchArgs,
   type HarnessGatewayClient,
 } from "./tools.ts";
 import {
@@ -703,7 +703,7 @@ export class OrchHarness {
           });
         };
 
-        const streamRunner = openai.chat.completions.stream(
+        const stream = await openai.chat.completions.create(
           {
             model: currentThread.modelId,
             messages: openAiMessages,
@@ -715,17 +715,36 @@ export class OrchHarness {
           { signal },
         );
 
-        const handleStreamChunk = async (
-          chunk: OpenAI.Chat.Completions.ChatCompletionChunk,
-        ): Promise<void> => {
+        let assistantContent = "";
+        let usageReport: { prompt_tokens?: number; completion_tokens?: number } | null = null;
+        type AccumulatedToolCall = {
+          id: string;
+          hasExplicitId: boolean;
+          type: "function";
+          function: { name: string; arguments: string };
+        };
+        const toolCalls: AccumulatedToolCall[] = [];
+        const toolCallsByKey = new Map<string, AccumulatedToolCall>();
+
+        for await (const chunk of stream as unknown as AsyncIterable<OpenAI.Chat.Completions.ChatCompletionChunk>) {
+          if (chunk.usage) {
+            usageReport = chunk.usage;
+          }
+
           const delta = chunk.choices?.[0]?.delta as
             | {
                 content?: string | null;
                 reasoning_content?: string | null;
                 reasoning?: string | null;
+                tool_calls?: Array<{
+                  index?: number;
+                  id?: string;
+                  type?: string;
+                  function?: { name?: string; arguments?: string };
+                }>;
               }
             | undefined;
-          if (!delta) return;
+          if (!delta) continue;
 
           const reasoningDelta = delta.reasoning_content ?? delta.reasoning;
           if (typeof reasoningDelta === "string" && reasoningDelta.length > 0) {
@@ -764,6 +783,7 @@ export class OrchHarness {
 
           if (typeof delta.content === "string" && delta.content.length > 0) {
             await closeActiveThought();
+            assistantContent += delta.content;
             const resp = await ensureResponseBlock();
             resp.text += delta.content;
             await flushBlock(resp, false);
@@ -775,33 +795,46 @@ export class OrchHarness {
               delta: delta.content,
             });
           }
-        };
 
-        // Serialize chunk processing so DB checkpoints and block_started/block_delta events never overtake each other.
-        let chunkQueue = Promise.resolve();
-        let chunkError: unknown = null;
-        streamRunner.on("chunk", (chunk) => {
-          chunkQueue = chunkQueue.then(async () => {
-            try {
-              await handleStreamChunk(chunk);
-            } catch (err) {
-              chunkError ??= err;
+          if (Array.isArray(delta.tool_calls)) {
+            for (const tcDelta of delta.tool_calls) {
+              const idxKey =
+                typeof tcDelta.index === "number" && Number.isFinite(tcDelta.index)
+                  ? String(tcDelta.index)
+                  : tcDelta.id || String(toolCalls.length);
+              let entry = toolCallsByKey.get(idxKey);
+              if (!entry || (tcDelta.id && entry.hasExplicitId && tcDelta.id !== entry.id)) {
+                entry = {
+                  id: tcDelta.id || `call_${randomUUID()}`,
+                  hasExplicitId: Boolean(tcDelta.id),
+                  type: "function",
+                  function: { name: "", arguments: "" },
+                };
+                toolCalls.push(entry);
+                toolCallsByKey.set(idxKey, entry);
+              } else if (tcDelta.id && !entry.hasExplicitId) {
+                entry.id = tcDelta.id;
+                entry.hasExplicitId = true;
+              }
+              if (tcDelta.function?.name) {
+                if (!entry.function.name) {
+                  entry.function.name = tcDelta.function.name;
+                } else if (tcDelta.function.name !== entry.function.name && !tcDelta.id) {
+                  entry.function.name += tcDelta.function.name;
+                }
+              }
+              if (typeof tcDelta.function?.arguments === "string") {
+                entry.function.arguments += tcDelta.function.arguments;
+              }
             }
-          });
-        });
-
-        let completion: OpenAI.Chat.Completions.ChatCompletion;
-        try {
-          completion = await streamRunner.finalChatCompletion();
-        } finally {
-          await chunkQueue;
+          }
         }
-        if (chunkError) throw chunkError;
+
         await closeActiveThought();
 
-        if (completion.usage) {
-          const promptTokens = completion.usage.prompt_tokens ?? 0;
-          const completionTokens = completion.usage.completion_tokens ?? 0;
+        if (usageReport) {
+          const promptTokens = usageReport.prompt_tokens ?? 0;
+          const completionTokens = usageReport.completion_tokens ?? 0;
           if (promptTokens > 0) {
             await this.deps.storage.updateThread(userId, threadId, {
               lastPromptTokens: promptTokens,
@@ -818,8 +851,19 @@ export class OrchHarness {
             .catch((err) => this.deps.onError?.(err, "onTurnUsage"));
         }
 
-        const assistantMsg = completion.choices[0]?.message;
-        if (!assistantMsg) break;
+        const normalizedToolCalls = toolCalls.map(({ id, type, function: fn }) => ({
+          id,
+          type,
+          function: fn,
+        }));
+
+        if (!assistantContent && normalizedToolCalls.length === 0) break;
+
+        const assistantMsg: ChatCompletionMessageParam = {
+          role: "assistant",
+          content: assistantContent || null,
+          ...(normalizedToolCalls.length > 0 ? { tool_calls: normalizedToolCalls } : {}),
+        };
 
         await this.deps.storage.appendLlmMessage({
           id: `msg_${randomUUID()}`,
@@ -830,8 +874,7 @@ export class OrchHarness {
           createdAt: new Date().toISOString(),
         });
 
-        const toolCalls = assistantMsg.tool_calls ?? [];
-        if (toolCalls.length === 0) {
+        if (normalizedToolCalls.length === 0) {
           await closeResponseBlock();
           await closeWorkedBlock();
           break;
@@ -841,14 +884,20 @@ export class OrchHarness {
         const worked = await ensureWorkedBlock();
         const multimodalFollowups: ChatCompletionContentPart[] = [];
 
-        for (const tc of toolCalls) {
-          if (tc.type !== "function") continue;
+        for (const tc of normalizedToolCalls) {
           const toolName = tc.function.name;
           let parsedArgs: Record<string, unknown> = {};
+          let argsJsonError: string | null = null;
           try {
-            parsedArgs = tc.function.arguments ? JSON.parse(tc.function.arguments) : {};
-          } catch {
-            parsedArgs = {};
+            const decoded = tc.function.arguments ? JSON.parse(tc.function.arguments) : {};
+            if (decoded && typeof decoded === "object" && !Array.isArray(decoded)) {
+              parsedArgs = decoded as Record<string, unknown>;
+            } else {
+              argsJsonError = "Tool arguments must be a JSON object.";
+            }
+          } catch (err) {
+            argsJsonError =
+              err instanceof Error ? `Invalid tool JSON arguments: ${err.message}` : "Invalid tool JSON arguments.";
           }
 
           const startedAt = Date.now();
@@ -881,6 +930,9 @@ export class OrchHarness {
           let denied = false;
 
           try {
+            if (argsJsonError) {
+              throw new Error(argsJsonError);
+            }
             if (toolName === "run_command") {
               const cmdArgs = RunCommandParamsSchema.parse(parsedArgs);
               const allowedByPolicy = await this.deps.storage.hasMatchingCommandPolicy(
@@ -915,7 +967,7 @@ export class OrchHarness {
                 toolResultPayload = { error: "Command execution denied by user." };
               } else {
                 toolResultPayload = await exec.runCommand(cmdArgs.command, {
-                  cwd: cmdArgs.cwd ?? undefined,
+                  cwd: cmdArgs.cwd,
                 });
               }
             } else if (toolName === "ask_user") {
@@ -935,7 +987,7 @@ export class OrchHarness {
               toolResultPayload = { answer: resolution.answer ?? "" };
             } else if (toolName === "web_search") {
               toolResultPayload = await this.deps.gateway.webSearch(
-                parseWebSearchArgs(parsedArgs),
+                WebSearchToolParamsSchema.parse(parsedArgs),
                 signal,
               );
             } else if (toolName === "subagent") {
@@ -1307,10 +1359,10 @@ export class OrchHarness {
               cmdArgs.command,
             );
             result = allowed
-              ? await exec.runCommand(cmdArgs.command, { cwd: cmdArgs.cwd ?? undefined })
+              ? await exec.runCommand(cmdArgs.command, { cwd: cmdArgs.cwd })
               : { error: "run_command in subagent requires pre-approved workspace policy" };
           } else if (tc.function.name === "web_search") {
-            result = await this.deps.gateway.webSearch(parseWebSearchArgs(args), signal);
+            result = await this.deps.gateway.webSearch(WebSearchToolParamsSchema.parse(args), signal);
           } else {
             result = (await executeDirectExecutionTool(exec, tc.function.name, args, modelDef.vision))
               .output;

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { TimelineBlockDto } from "@orch/api-client";
 import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
 import { MOTION_FAST } from "../../lib/motion";
@@ -123,45 +124,76 @@ export function MessageList() {
     );
   }
 
+  type RenderTurn =
+    | { kind: "user"; key: string; block: Extract<TimelineBlockDto, { kind: "user" }> }
+    | { kind: "bot"; key: string; blocks: TimelineBlockDto[]; pending: boolean };
+
+  const turns: RenderTurn[] = [];
+  for (const block of blocks) {
+    if (block.kind === "user") {
+      turns.push({ kind: "user", key: block.id, block });
+      continue;
+    }
+    const prev = turns[turns.length - 1];
+    if (prev && prev.kind === "bot") {
+      prev.blocks.push(block);
+    } else {
+      turns.push({ kind: "bot", key: block.id, blocks: [block], pending: false });
+    }
+  }
+  if (showPendingThinking) {
+    const prev = turns[turns.length - 1];
+    if (prev && prev.kind === "bot") {
+      prev.pending = true;
+    } else {
+      turns.push({ kind: "bot", key: "pending-working", blocks: [], pending: true });
+    }
+  }
+
   return (
     <div className="chat-body">
       <div className="chat-scroll" ref={ref} onScroll={onScroll}>
         <div className="chat-inner" ref={innerRef}>
-          {blocks.map((block, idx) => {
-            const isLast = idx === blocks.length - 1;
-            switch (block.kind) {
-              case "user":
-                return <UserBlockView key={block.id} block={block} />;
-              case "worked":
-                return (
-                  <WorkedBlockView
-                    key={block.id}
-                    block={block}
-                    stopped={isLast && !running && stopped}
-                  />
-                );
-              case "response":
-                return <ResponseBlockView key={block.id} block={block} />;
-              case "compaction":
-                return <CompactionBlockView key={block.id} block={block} />;
+          {turns.map((turn) => {
+            if (turn.kind === "user") {
+              return <UserBlockView key={turn.key} block={turn.block} />;
             }
-          })}
-
-          {showPendingThinking && (
-            <m.div
-              key="pending-working"
-              className="msg-bot"
-              initial={{ opacity: 0, y: 4 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={MOTION_FAST}
-            >
-              <div className="work">
-                <div className="disclosure" data-live="true" role="status">
-                  <ShimmerText>Working</ShimmerText>
-                </div>
+            return (
+              <div key={turn.key} className="msg-bot">
+                {turn.blocks.map((block) => {
+                  switch (block.kind) {
+                    case "worked":
+                      return (
+                        <WorkedBlockView
+                          key={block.id}
+                          block={block}
+                          stopped={block.id === lastBlock?.id && !running && stopped}
+                        />
+                      );
+                    case "response":
+                      return <ResponseBlockView key={block.id} block={block} />;
+                    case "compaction":
+                      return <CompactionBlockView key={block.id} block={block} />;
+                    default:
+                      return null;
+                  }
+                })}
+                {turn.pending && (
+                  <m.div
+                    key="pending-working"
+                    className="work"
+                    initial={{ opacity: 0, y: 4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={MOTION_FAST}
+                  >
+                    <div className="disclosure" data-live="true" role="status">
+                      <ShimmerText>Working</ShimmerText>
+                    </div>
+                  </m.div>
+                )}
               </div>
-            </m.div>
-          )}
+            );
+          })}
 
           <AnimatePresence initial={false}>
             {pendingInteractions.map((interaction) => (

@@ -1228,9 +1228,10 @@ html[data-resizing="true"] :is(.prose, .msg-bubble, .dialog-copy),
   text-wrap: pretty;
 }
 .msg-bot { display: flex; flex-direction: column; gap: 12px; min-width: 0; contain: layout style; }
+.msg-response { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .msg-bot > .prose + .prose { margin-top: 2px; }
 .msg-actions { display: inline-flex; align-items: center; gap: 6px; height: var(--h-sm); }
-.msg-bot > .msg-actions { margin-top: -2px; }
+.msg-bot > .msg-actions, .msg-response > .msg-actions { margin-top: -2px; }
 .msg-user > .msg-actions { flex-direction: row-reverse; }
 .msg-actions .btn[data-icon] { --i: var(--icon-sm); width: var(--h-sm); height: var(--h-sm); margin-left: calc((var(--h-sm) - var(--icon-sm)) / -2); color: var(--fg-3); }
 .msg-user > .msg-actions .btn[data-icon] { margin-left: 0; margin-right: calc((var(--h-sm) - var(--icon-sm)) / -2); }

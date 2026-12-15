@@ -309,48 +309,44 @@ export const WorkedBlockView = memo(function WorkedBlockView({
   if (block.items.length === 0) {
     if (!live && !stopped) return null;
     return (
-      <div className="msg-bot">
-        <div className="work">
-          <div className="disclosure" data-live={live || undefined} role="status">
-            <span className="disclosure-label truncate">{label}</span>
-          </div>
+      <div className="work">
+        <div className="disclosure" data-live={live || undefined} role="status">
+          <span className="disclosure-label truncate">{label}</span>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="msg-bot">
-      <CollapsiblePrimitive.Root open={open} onOpenChange={setOpen} className="work">
-        <CollapsiblePrimitive.Trigger type="button" className="disclosure" data-live={live || undefined}>
-          <span className="disclosure-label truncate">{label}</span>
-          <Codicon name="chevron-right" className="chevron" />
-        </CollapsiblePrimitive.Trigger>
-        <AnimatePresence initial={false}>
-          {open && (
-            <CollapsiblePrimitive.Content forceMount asChild>
-              <m.div
-                initial={{ height: 0, opacity: 0 }}
-                animate={{ height: "auto", opacity: 1 }}
-                exit={{ height: 0, opacity: 0 }}
-                transition={MOTION_EXPAND}
-                style={{ overflow: "hidden" }}
-              >
-                <div ref={stepsScroll.ref} onScroll={stepsScroll.onScroll} className="steps">
-                  {block.items.map((item) =>
-                    item.type === "thought" ? (
-                      <ThinkingStep key={item.id} item={item} />
-                    ) : (
-                      <ToolStep key={item.id} item={item} />
-                    ),
-                  )}
-                </div>
-              </m.div>
-            </CollapsiblePrimitive.Content>
-          )}
-        </AnimatePresence>
-      </CollapsiblePrimitive.Root>
-    </div>
+    <CollapsiblePrimitive.Root open={open} onOpenChange={setOpen} className="work">
+      <CollapsiblePrimitive.Trigger type="button" className="disclosure" data-live={live || undefined}>
+        <span className="disclosure-label truncate">{label}</span>
+        <Codicon name="chevron-right" className="chevron" />
+      </CollapsiblePrimitive.Trigger>
+      <AnimatePresence initial={false}>
+        {open && (
+          <CollapsiblePrimitive.Content forceMount asChild>
+            <m.div
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: "auto", opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={MOTION_EXPAND}
+              style={{ overflow: "hidden" }}
+            >
+              <div ref={stepsScroll.ref} onScroll={stepsScroll.onScroll} className="steps">
+                {block.items.map((item) =>
+                  item.type === "thought" ? (
+                    <ThinkingStep key={item.id} item={item} />
+                  ) : (
+                    <ToolStep key={item.id} item={item} />
+                  ),
+                )}
+              </div>
+            </m.div>
+          </CollapsiblePrimitive.Content>
+        )}
+      </AnimatePresence>
+    </CollapsiblePrimitive.Root>
   );
 });
 
@@ -477,12 +473,11 @@ export const ResponseBlockView = memo(function ResponseBlockView({
 }: {
   block: Extract<TimelineBlockDto, { kind: "response" }>;
 }) {
-  if (!block.text.trim()) return null;
   const streaming = block.finishedAt == null;
 
   return (
     <m.div
-      className="msg-bot"
+      className="msg-response"
       data-streaming={streaming || undefined}
       initial={streaming ? { opacity: 0, y: 4 } : false}
       animate={{ opacity: 1, y: 0 }}

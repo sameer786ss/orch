@@ -4,7 +4,6 @@ import type {
   WebSearchArgsDto,
   WebSearchResponseDto,
 } from "@orch/protocol";
-import { zodFunction } from "openai/helpers/zod";
 import type { ChatCompletionTool } from "openai/resources/chat/completions";
 import { z } from "zod";
 
@@ -21,20 +20,8 @@ export interface HarnessGatewayClient {
 
 export const ViewFileParamsSchema = z.object({
   path: z.string().describe("Relative file path inside the workspace."),
-  startLine: z
-    .number()
-    .int()
-    .min(1)
-    .nullable()
-    .optional()
-    .describe("1-based start line for text files."),
-  endLine: z
-    .number()
-    .int()
-    .min(1)
-    .nullable()
-    .optional()
-    .describe("1-based inclusive end line for text files."),
+  startLine: z.number().int().min(1).optional().describe("1-based start line for text files."),
+  endLine: z.number().int().min(1).optional().describe("1-based inclusive end line for text files."),
 });
 
 export const WriteFileParamsSchema = z.object({
@@ -62,24 +49,20 @@ export const MultiReplaceFileContentParamsSchema = z.object({
 });
 
 export const ListDirParamsSchema = z.object({
-  path: z
-    .string()
-    .nullable()
-    .optional()
-    .describe("Directory path relative to workspace root (default '.')."),
-  depth: z.number().int().min(1).max(8).nullable().optional().describe("Max directory traversal depth."),
+  path: z.string().optional().describe("Directory path relative to workspace root (default '.')."),
+  depth: z.number().int().min(1).max(8).optional().describe("Max directory traversal depth."),
 });
 
 export const SearchParamsSchema = z.object({
   query: z.string().min(1).describe("Search text or regex pattern."),
-  path: z.string().nullable().optional().describe("Optional subdirectory or file to scope search."),
-  isRegex: z.boolean().nullable().optional().describe("Interpret query as regex when true."),
-  glob: z.string().nullable().optional().describe("Optional glob filter (e.g. '*.ts')."),
+  path: z.string().optional().describe("Optional subdirectory or file to scope search."),
+  isRegex: z.boolean().optional().describe("Interpret query as regex when true."),
+  glob: z.string().optional().describe("Optional glob filter (e.g. '*.ts')."),
 });
 
 export const RunCommandParamsSchema = z.object({
   command: z.string().min(1).describe("Shell command to run inside the workspace."),
-  cwd: z.string().nullable().optional().describe("Optional relative working directory."),
+  cwd: z.string().optional().describe("Optional relative working directory."),
 });
 
 export const CommandStatusParamsSchema = z.object({
@@ -89,7 +72,6 @@ export const CommandStatusParamsSchema = z.object({
     .int()
     .min(0)
     .max(30)
-    .nullable()
     .optional()
     .describe("Optional seconds to wait for completion (0-30)."),
 });
@@ -97,7 +79,7 @@ export const CommandStatusParamsSchema = z.object({
 export const SendCommandInputParamsSchema = z.object({
   commandId: z.string().min(1).describe("Running background command ID."),
   input: z.string().describe("Text to write to stdin (include '\\n' if pressing Enter)."),
-  eof: z.boolean().nullable().optional().describe("Close stdin after writing when true."),
+  eof: z.boolean().optional().describe("Close stdin after writing when true."),
 });
 
 export const KillCommandParamsSchema = z.object({
@@ -106,9 +88,9 @@ export const KillCommandParamsSchema = z.object({
 
 export const WebSearchToolParamsSchema = z.object({
   query: z.string().min(1).describe("Web search query."),
-  topic: z.enum(["general", "news", "finance"]).nullable().optional(),
-  includeDomains: z.array(z.string()).nullable().optional(),
-  excludeDomains: z.array(z.string()).nullable().optional(),
+  topic: z.enum(["general", "news", "finance"]).optional(),
+  includeDomains: z.array(z.string()).optional(),
+  excludeDomains: z.array(z.string()).optional(),
 });
 
 export const AskUserParamsSchema = z.object({
@@ -116,114 +98,100 @@ export const AskUserParamsSchema = z.object({
   options: z
     .array(z.string().min(1))
     .max(4)
-    .nullable()
     .optional()
     .describe("Optional short quick-reply options (up to 4)."),
   allowFreeText: z
     .boolean()
-    .nullable()
     .optional()
     .describe("Whether the user can type a custom reply (default true)."),
 });
-
-export function parseWebSearchArgs(args: Record<string, unknown>): WebSearchArgsDto {
-  const parsed = WebSearchToolParamsSchema.parse(args);
-  return {
-    query: parsed.query,
-    topic: parsed.topic ?? undefined,
-    includeDomains: parsed.includeDomains ?? undefined,
-    excludeDomains: parsed.excludeDomains ?? undefined,
-  };
-}
 
 export const SubagentParamsSchema = z.object({
   role: z.enum(["explore", "architect", "execute"]).describe("Focused subagent role."),
   task: z.string().min(1).describe("Self-contained subtask description."),
 });
 
-/**
- * Generates an OpenAI strict function-tool definition via `zodFunction`, while omitting
- * `$brand` / `$parseRaw` so `streamRunner.finalChatCompletion()` does not abort the turn with an
- * unhandled `ZodError` if an OpenAI-compatible model omits or mistypes a field; tool argument
- * validation runs per-tool inside `executeRunLoop` so the model receives structured error feedback.
- */
-function strictTool(options: {
+/** Builds a standard Draft-7 JSON Schema function tool compatible with OpenAI and OpenAI-compatible gateways. */
+function functionTool(options: {
   name: string;
   description: string;
-  parameters: z.ZodTypeAny;
+  parameters: z.ZodType;
 }): ChatCompletionTool {
-  const built = zodFunction(options);
+  const schema = z.toJSONSchema(options.parameters, {
+    target: "draft-7",
+    io: "input",
+  }) as Record<string, unknown>;
+  delete schema.$schema;
   return {
     type: "function",
     function: {
-      name: built.function.name,
-      description: built.function.description,
-      parameters: built.function.parameters,
-      strict: true,
+      name: options.name,
+      description: options.description,
+      parameters: schema,
     },
   };
 }
 
 export function buildCoreToolDefinitions(includeSubagent: boolean): ChatCompletionTool[] {
   const base: ChatCompletionTool[] = [
-    strictTool({
+    functionTool({
       name: "view_file",
       description:
         "Inspect a workspace file. Returns line-numbered text (with optional startLine/endLine) or multimodal image content for vision models.",
       parameters: ViewFileParamsSchema,
     }),
-    strictTool({
+    functionTool({
       name: "write_file",
       description: "Create a new file or overwrite an existing file in the workspace.",
       parameters: WriteFileParamsSchema,
     }),
-    strictTool({
+    functionTool({
       name: "replace_file_content",
       description: "Replace one exact unique substring inside a workspace file.",
       parameters: ReplaceFileContentParamsSchema,
     }),
-    strictTool({
+    functionTool({
       name: "multi_replace_file_content",
       description: "Atomically apply multiple non-overlapping exact replacements in a workspace file.",
       parameters: MultiReplaceFileContentParamsSchema,
     }),
-    strictTool({
+    functionTool({
       name: "list_dir",
       description: "List files and subdirectories inside the workspace.",
       parameters: ListDirParamsSchema,
     }),
-    strictTool({
+    functionTool({
       name: "search",
       description: "Search file contents using ripgrep across the workspace.",
       parameters: SearchParamsSchema,
     }),
-    strictTool({
+    functionTool({
       name: "run_command",
       description:
         "Execute a shell command in the workspace. Waits up to 30 seconds in foreground, then detaches and returns a commandId.",
       parameters: RunCommandParamsSchema,
     }),
-    strictTool({
+    functionTool({
       name: "command_status",
       description: "Check output and exit status of a detached background command.",
       parameters: CommandStatusParamsSchema,
     }),
-    strictTool({
+    functionTool({
       name: "send_command_input",
       description: "Send stdin text (or EOF) to a running background command.",
       parameters: SendCommandInputParamsSchema,
     }),
-    strictTool({
+    functionTool({
       name: "kill_command",
       description: "Terminate a running background command.",
       parameters: KillCommandParamsSchema,
     }),
-    strictTool({
+    functionTool({
       name: "web_search",
       description: "Search the web via Tavily (basic search, up to 5 URLs).",
       parameters: WebSearchToolParamsSchema,
     }),
-    strictTool({
+    functionTool({
       name: "ask_user",
       description:
         "Ask the user a clarifying question (optionally with quick-reply options) and pause until they respond.",
@@ -233,7 +201,7 @@ export function buildCoreToolDefinitions(includeSubagent: boolean): ChatCompleti
 
   if (includeSubagent) {
     base.push(
-      strictTool({
+      functionTool({
         name: "subagent",
         description:
           "Delegate a focused subtask to a subagent (explore: read-only search, architect: read-only design, execute: scoped implementation).",
@@ -298,8 +266,8 @@ export async function executeDirectExecutionTool(
     case "view_file": {
       const parsed = ViewFileParamsSchema.parse(args);
       const res = await exec.viewFile(parsed.path, {
-        startLine: parsed.startLine ?? undefined,
-        endLine: parsed.endLine ?? undefined,
+        startLine: parsed.startLine,
+        endLine: parsed.endLine,
         allowVision,
       });
       if (res.kind === "image") {
@@ -336,26 +304,26 @@ export async function executeDirectExecutionTool(
     }
     case "list_dir": {
       const parsed = ListDirParamsSchema.parse(args);
-      return { output: await exec.listDir(parsed.path ?? undefined, parsed.depth ?? undefined) };
+      return { output: await exec.listDir(parsed.path, parsed.depth) };
     }
     case "search": {
       const parsed = SearchParamsSchema.parse(args);
       return {
         output: await exec.search(parsed.query, {
-          path: parsed.path ?? undefined,
-          isRegex: parsed.isRegex ?? undefined,
-          glob: parsed.glob ?? undefined,
+          path: parsed.path,
+          isRegex: parsed.isRegex,
+          glob: parsed.glob,
         }),
       };
     }
     case "command_status": {
       const parsed = CommandStatusParamsSchema.parse(args);
-      return { output: await exec.getCommandStatus(parsed.commandId, parsed.waitSecs ?? undefined) };
+      return { output: await exec.getCommandStatus(parsed.commandId, parsed.waitSecs) };
     }
     case "send_command_input": {
       const parsed = SendCommandInputParamsSchema.parse(args);
       return {
-        output: await exec.sendCommandInput(parsed.commandId, parsed.input, parsed.eof ?? undefined),
+        output: await exec.sendCommandInput(parsed.commandId, parsed.input, parsed.eof),
       };
     }
     case "kill_command": {

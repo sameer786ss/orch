@@ -45,9 +45,8 @@ function removeThreadFromCache(threadId: string): void {
   );
 }
 
-function upsertBlock(blocks: TimelineBlockDto[], nextBlock: TimelineBlockDto | null | undefined): void {
-  if (!nextBlock || typeof nextBlock.id !== "string") return;
-  const idx = blocks.findIndex((b) => b && b.id === nextBlock.id);
+function upsertBlock(blocks: TimelineBlockDto[], nextBlock: TimelineBlockDto): void {
+  const idx = blocks.findIndex((b) => b.id === nextBlock.id);
   if (idx >= 0) {
     blocks[idx] = nextBlock;
   } else {
@@ -156,16 +155,15 @@ export const useChatStore = create(
         });
 
         set((s) => {
-          const cleanBlocks = (data.blocks ?? []).filter(Boolean);
           s.thread = data.thread;
           s.activeRun = data.activeRun;
-          s.blocks = cleanBlocks;
+          s.blocks = data.blocks;
           s.pendingInteractions = data.pendingInteractions;
           s.appliedSeq = data.snapshotSeq;
           s.promptTokens = data.thread.lastPromptTokens;
           s.selectedModelId = data.thread.modelId;
           s.thinkingLevel = data.thread.thinkingLevel;
-          s.compacting = cleanBlocks.some(
+          s.compacting = data.blocks.some(
             (b) => b.kind === "compaction" && b.status === "running",
           );
           s.loadingThread = false;

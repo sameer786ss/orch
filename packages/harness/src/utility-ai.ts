@@ -1,6 +1,5 @@
 import { UTILITY_MODEL_ID } from "@orch/protocol";
 import OpenAI from "openai";
-import { zodResponseFormat } from "openai/helpers/zod";
 import type { ChatCompletionMessageParam } from "openai/resources/chat/completions";
 import { z } from "zod";
 
@@ -21,6 +20,15 @@ const CompactionSummarySchema = z.object({
   nextSteps: z.string(),
 });
 
+function parseJsonObject<T>(raw: string, schema: z.ZodType<T>): T | null {
+  const cleaned = raw.trim().replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "").trim();
+  if (!cleaned) return null;
+  try {
+    return schema.parse(JSON.parse(cleaned));
+  } catch {
+    return null;
+  }
+}
 export interface UtilityUsageReport {
   promptTokens: number;
   completionTokens: number;
@@ -37,7 +45,7 @@ export async function generateThreadTitle(opts: {
     apiKey: opts.endpoint.apiKey,
   });
 
-  const completion = await client.chat.completions.parse({
+  const completion = await client.chat.completions.create({
     model: UTILITY_MODEL_ID,
     temperature: 0.2,
     max_tokens: 60,
@@ -45,14 +53,14 @@ export async function generateThreadTitle(opts: {
       {
         role: "system",
         content:
-          "Generate a concise 3-6 word chat thread title summarizing the user's request. No quotes or trailing punctuation.",
+          'Generate a concise 3-6 word chat thread title summarizing the user\'s request. Return JSON matching {"title":"..."} with no quotes or trailing punctuation inside the title.',
       },
       {
         role: "user",
         content: opts.userPrompt.slice(0, 1200),
       },
     ],
-    response_format: zodResponseFormat(ThreadTitleResultSchema, "thread_title"),
+    response_format: { type: "json_object" },
   });
 
   if (completion.usage && opts.onUsage) {
@@ -63,8 +71,9 @@ export async function generateThreadTitle(opts: {
     }).catch(() => undefined);
   }
 
-  const parsed = completion.choices[0]?.message?.parsed;
-  const raw = parsed?.title?.trim() || completion.choices[0]?.message?.content?.trim() || "";
+  const content = completion.choices[0]?.message?.content?.trim() || "";
+  const parsed = parseJsonObject(content, ThreadTitleResultSchema);
+  const raw = parsed?.title?.trim() || content;
   return raw.replace(/^["']|["']$/g, "").slice(0, 80) || "New conversation";
 }
 
@@ -107,7 +116,7 @@ export async function compactMessagesWithUtilityModel(opts: {
     `Conversation History to Compact:\n${transcript}`,
   ].join("");
 
-  const completion = await client.chat.completions.parse({
+  const completion = await client.chat.completions.create({
     model: UTILITY_MODEL_ID,
     temperature: 0,
     max_tokens: 4096,
@@ -115,11 +124,11 @@ export async function compactMessagesWithUtilityModel(opts: {
       {
         role: "system",
         content:
-          "Compact the coding session history accurately so the assistant can continue seamlessly without losing requirements, file paths, errors, or next steps.",
+          'Compact the coding session history accurately so the assistant can continue seamlessly without losing requirements, file paths, errors, or next steps. Return JSON matching {"goal":string,"completed":string,"filesTouched":string[],"keyDecisions":string,"nextSteps":string}.',
       },
       { role: "user", content: inputBlock },
     ],
-    response_format: zodResponseFormat(CompactionSummarySchema, "compaction_summary"),
+    response_format: { type: "json_object" },
   });
 
   if (completion.usage && opts.onUsage) {
@@ -130,7 +139,8 @@ export async function compactMessagesWithUtilityModel(opts: {
     }).catch(() => undefined);
   }
 
-  const p = completion.choices[0]?.message?.parsed;
+  const content = completion.choices[0]?.message?.content?.trim() || "";
+  const p = parseJsonObject(content, CompactionSummarySchema);
   const formatted = p
     ? [
         `Goal: ${p.goal}`,
@@ -139,7 +149,7 @@ export async function compactMessagesWithUtilityModel(opts: {
         `Key Decisions: ${p.keyDecisions}`,
         `Next Steps: ${p.nextSteps}`,
       ].join("\n")
-    : completion.choices[0]?.message?.content?.trim() || opts.previousSummary || "";
+    : content || opts.previousSummary || "";
 
   return {
     summary: formatted,
