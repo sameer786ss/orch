@@ -7,13 +7,8 @@ import com.orch.app.protocol.model.ThinkingLevel
 import com.orch.app.protocol.model.ViewerKind
 import com.orch.app.protocol.model.WebSearchTopic
 import kotlinx.serialization.ExperimentalSerializationApi
-import kotlinx.serialization.KSerializer
-import kotlinx.serialization.descriptors.SerialDescriptor
-import kotlinx.serialization.encoding.Decoder
-import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.modules.SerializersModule
 import kotlinx.serialization.modules.contextual
 
@@ -39,18 +34,6 @@ object OrchConstants {
     val BINARY_EXTENSIONS: Set<String> = setOf("zip", "tar", "gz", "bz2", "7z", "rar", "wasm", "ttf", "otf", "woff", "woff2", "db", "sqlite", "sqlite3", "bin", "exe", "dll", "so", "dylib", "docx", "xlsx", "pptx")
 }
 
-private object AnyJsonSerializer : KSerializer<Any> {
-    override val descriptor: SerialDescriptor = JsonElement.serializer().descriptor
-
-    override fun serialize(encoder: Encoder, value: Any) {
-        val element = value as? JsonElement ?: JsonPrimitive(value.toString())
-        encoder.encodeSerializableValue(JsonElement.serializer(), element)
-    }
-
-    override fun deserialize(decoder: Decoder): Any =
-        decoder.decodeSerializableValue(JsonElement.serializer())
-}
-
 val OrchJson = Json {
     ignoreUnknownKeys = true
     encodeDefaults = true
@@ -60,6 +43,6 @@ val OrchJson = Json {
         contextual(ViewerKind.serializer())
         contextual(HealthStatus.serializer())
         contextual(WebSearchTopic.serializer())
-        contextual(Any::class, AnyJsonSerializer)
+        contextual(JsonElement.serializer())
     }
 }

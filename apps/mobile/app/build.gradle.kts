@@ -124,7 +124,14 @@ openApiGenerate {
       "number" to "kotlin.Double",
       "decimal" to "kotlin.Double",
       "URI" to "kotlin.String",
-      "uri" to "kotlin.String"
+      "uri" to "kotlin.String",
+      "AnyType" to "JsonElement",
+      "object" to "JsonElement"
+    )
+  )
+  importMappings.putAll(
+    mapOf(
+      "JsonElement" to "kotlinx.serialization.json.JsonElement"
     )
   )
   schemaMappings.putAll(
