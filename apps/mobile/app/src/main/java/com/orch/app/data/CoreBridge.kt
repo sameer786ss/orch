@@ -36,7 +36,6 @@ import com.orch.app.protocol.model.ToolPolicy
 import com.orch.app.protocol.model.TranscribeTokenResponse
 import com.orch.app.protocol.model.UpdateThreadRequest
 import com.orch.app.protocol.model.WorkspaceRef
-import com.orch.app.protocol.model.WorkspaceWarmRequest
 import com.orch.app.protocol.runCatchingSuspend
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
@@ -92,7 +91,9 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.put
 import java.io.File
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
@@ -159,7 +160,7 @@ class OrchRemoteApi(
     suspend fun warmWorkspace(workspaceUri: String) {
         val resp = http.post("$cleanBaseUrl/v1/workspaces/warm") {
             contentType(ContentType.Application.Json)
-            setBody(WorkspaceWarmRequest(workspaceUri = workspaceUri))
+            setBody(buildJsonObject { put("workspaceUri", workspaceUri) })
         }
         if (resp.status.value !in 200..299) throw toApiErrorResponse(resp)
     }

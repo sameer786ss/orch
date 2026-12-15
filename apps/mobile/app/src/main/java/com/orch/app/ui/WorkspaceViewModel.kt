@@ -260,7 +260,7 @@ class WorkspaceViewModel(
     fun onFileWritten(path: String?) {
         val workspace = currentWorkspaceUri()
         core.invalidateFileCache(workspace)
-        artifactLoader.invalidate(workspace, path)
+        artifactLoader.invalidate(workspace, path ?: ".")
 
         val openSourceKey = when (val state = _artifactUi.value.state) {
             is ArtifactState.Ready -> state.sourceKey

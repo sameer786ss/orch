@@ -619,7 +619,7 @@ private fun toolIconGlyph(icon: ToolIcon): String = when (icon) {
     ToolIcon.GLOBE -> Codicons.Globe
     ToolIcon.BOOK -> Codicons.Book
     ToolIcon.CPU -> Codicons.Chip
-    ToolIcon.ZAPOFF -> Codicons.Flame
+    ToolIcon.ZAP_OFF -> Codicons.Flame
     ToolIcon.FOLDER -> Codicons.Folder
     ToolIcon.FILE -> Codicons.File
 }
