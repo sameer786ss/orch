@@ -477,12 +477,15 @@ export class OrchHarness {
     let currentWorkedBlock: Extract<TimelineBlockDto, { kind: "worked" }> | null = null;
     let currentResponseBlock: Extract<TimelineBlockDto, { kind: "response" }> | null = null;
 
+    const cloneBlock = <T extends TimelineBlockDto>(block: T): T => structuredClone(block);
+
     const flushBlock = async (block: TimelineBlockDto, force = false) => {
-      state.liveBlocks.set(block.id, block);
+      const snapshot = cloneBlock(block);
+      state.liveBlocks.set(block.id, snapshot);
       const now = Date.now();
       if (force || now - state.lastFlushAt >= CHECKPOINT_FLUSH_MS) {
         state.lastFlushAt = now;
-        await this.deps.storage.upsertBlock(block).catch(() => undefined);
+        await this.deps.storage.upsertBlock(snapshot).catch(() => undefined);
       }
     };
 
@@ -508,7 +511,7 @@ export class OrchHarness {
       this.deps.events.publishUser(userId, {
         type: "block_started",
         threadId,
-        block: currentWorkedBlock,
+        block: cloneBlock(currentWorkedBlock),
       });
       return currentWorkedBlock;
     };
@@ -525,7 +528,7 @@ export class OrchHarness {
       this.deps.events.publishUser(userId, {
         type: "block_finished",
         threadId,
-        block: currentWorkedBlock,
+        block: cloneBlock(currentWorkedBlock),
       });
       currentWorkedBlock = null;
     };
@@ -552,7 +555,7 @@ export class OrchHarness {
       this.deps.events.publishUser(userId, {
         type: "block_started",
         threadId,
-        block: currentResponseBlock,
+        block: cloneBlock(currentResponseBlock),
       });
       return currentResponseBlock;
     };
@@ -569,7 +572,7 @@ export class OrchHarness {
       this.deps.events.publishUser(userId, {
         type: "block_finished",
         threadId,
-        block: currentResponseBlock,
+        block: cloneBlock(currentResponseBlock),
       });
       currentResponseBlock = null;
     };
@@ -708,7 +711,9 @@ export class OrchHarness {
           { signal },
         );
 
-        streamRunner.on("chunk", (chunk) => {
+        const handleStreamChunk = async (
+          chunk: OpenAI.Chat.Completions.ChatCompletionChunk,
+        ): Promise<void> => {
           const delta = chunk.choices?.[0]?.delta as
             | {
                 content?: string | null;
@@ -720,59 +725,74 @@ export class OrchHarness {
 
           const reasoningDelta = delta.reasoning_content ?? delta.reasoning;
           if (typeof reasoningDelta === "string" && reasoningDelta.length > 0) {
-            void (async () => {
-              const worked = await ensureWorkedBlock();
-              if (!activeThoughtItem) {
-                activeThoughtItem = {
-                  type: "thought",
-                  id: `thm_${randomUUID()}`,
-                  text: reasoningDelta,
-                  startedAt: Date.now(),
-                  finishedAt: null,
-                  durationMs: null,
-                };
-                worked.items.push(activeThoughtItem);
-                await flushBlock(worked, true);
-                this.deps.events.publishUser(userId, {
-                  type: "worked_item_started",
-                  threadId,
-                  runId: run.id,
-                  blockId: worked.id,
-                  item: activeThoughtItem,
-                });
-              } else {
-                activeThoughtItem.text += reasoningDelta;
-                await flushBlock(worked, false);
-                this.deps.events.publishUser(userId, {
-                  type: "worked_item_delta",
-                  threadId,
-                  runId: run.id,
-                  blockId: worked.id,
-                  itemId: activeThoughtItem.id,
-                  delta: reasoningDelta,
-                });
-              }
-            })();
+            const worked = await ensureWorkedBlock();
+            if (!activeThoughtItem) {
+              activeThoughtItem = {
+                type: "thought",
+                id: `thm_${randomUUID()}`,
+                text: reasoningDelta,
+                startedAt: Date.now(),
+                finishedAt: null,
+                durationMs: null,
+              };
+              worked.items.push(activeThoughtItem);
+              await flushBlock(worked, true);
+              this.deps.events.publishUser(userId, {
+                type: "worked_item_started",
+                threadId,
+                runId: run.id,
+                blockId: worked.id,
+                item: { ...activeThoughtItem },
+              });
+            } else {
+              activeThoughtItem.text += reasoningDelta;
+              await flushBlock(worked, false);
+              this.deps.events.publishUser(userId, {
+                type: "worked_item_delta",
+                threadId,
+                runId: run.id,
+                blockId: worked.id,
+                itemId: activeThoughtItem.id,
+                delta: reasoningDelta,
+              });
+            }
           }
 
           if (typeof delta.content === "string" && delta.content.length > 0) {
-            void (async () => {
-              await closeActiveThought();
-              const resp = await ensureResponseBlock();
-              resp.text += delta.content;
-              await flushBlock(resp, false);
-              this.deps.events.publishUser(userId, {
-                type: "block_delta",
-                threadId,
-                runId: run.id,
-                blockId: resp.id,
-                delta: delta.content!,
-              });
-            })();
+            await closeActiveThought();
+            const resp = await ensureResponseBlock();
+            resp.text += delta.content;
+            await flushBlock(resp, false);
+            this.deps.events.publishUser(userId, {
+              type: "block_delta",
+              threadId,
+              runId: run.id,
+              blockId: resp.id,
+              delta: delta.content,
+            });
           }
+        };
+
+        // Serialize chunk processing so DB checkpoints and block_started/block_delta events never overtake each other.
+        let chunkQueue = Promise.resolve();
+        let chunkError: unknown = null;
+        streamRunner.on("chunk", (chunk) => {
+          chunkQueue = chunkQueue.then(async () => {
+            try {
+              await handleStreamChunk(chunk);
+            } catch (err) {
+              chunkError ??= err;
+            }
+          });
         });
 
-        const completion = await streamRunner.finalChatCompletion();
+        let completion: OpenAI.Chat.Completions.ChatCompletion;
+        try {
+          completion = await streamRunner.finalChatCompletion();
+        } finally {
+          await chunkQueue;
+        }
+        if (chunkError) throw chunkError;
         await closeActiveThought();
 
         if (completion.usage) {
