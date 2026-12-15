@@ -9,6 +9,7 @@ import { ShimmerBlock, ShimmerText } from "../ui/Shimmer";
 import { InlineInteractionCard } from "./InlinePrompts";
 import {
   CompactionBlockView,
+  CopyAction,
   ResponseBlockView,
   UserBlockView,
   WorkedBlockView,
@@ -154,10 +155,21 @@ export function MessageList() {
     <div className="chat-body">
       <div className="chat-scroll" ref={ref} onScroll={onScroll}>
         <div className="chat-inner" ref={innerRef}>
-          {turns.map((turn) => {
+          {turns.map((turn, turnIdx) => {
             if (turn.kind === "user") {
               return <UserBlockView key={turn.key} block={turn.block} />;
             }
+            const isLastTurn = turnIdx === turns.length - 1;
+            const turnRunning = isLastTurn && running;
+            const turnCopyText =
+              turn.blocks
+                .filter((b): b is Extract<TimelineBlockDto, { kind: "response" }> => b.kind === "response")
+                .map((b) => b.text.trim())
+                .filter(Boolean)
+                .join("\n\n") || undefined;
+            const hasNonCompaction = turn.blocks.some((b) => b.kind !== "compaction");
+            const lastBlockInTurn = turn.blocks[turn.blocks.length - 1];
+            const showTurnActions = !turnRunning && !turn.pending && (Boolean(turnCopyText) || hasNonCompaction);
             return (
               <div key={turn.key} className="msg-bot">
                 {turn.blocks.map((block) => {
@@ -190,6 +202,12 @@ export function MessageList() {
                       <ShimmerText>Working</ShimmerText>
                     </div>
                   </m.div>
+                )}
+                {showTurnActions && (
+                  <CopyAction
+                    text={turnCopyText}
+                    startedAt={lastBlockInTurn?.finishedAt ?? lastBlockInTurn?.startedAt}
+                  />
                 )}
               </div>
             );

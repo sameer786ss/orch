@@ -412,7 +412,7 @@ function formatMessageTime(ts?: number | null): string | null {
   return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
-function CopyAction({
+export function CopyAction({
   text,
   startedAt,
   label = "Copy response",
@@ -477,16 +477,12 @@ export const ResponseBlockView = memo(function ResponseBlockView({
 
   return (
     <m.div
-      className="msg-response"
       data-streaming={streaming || undefined}
       initial={streaming ? { opacity: 0, y: 4 } : false}
       animate={{ opacity: 1, y: 0 }}
       transition={MOTION_FAST}
     >
       <Markdown streaming={streaming}>{block.text}</Markdown>
-      {!streaming && (
-        <CopyAction text={block.text.trim() || undefined} startedAt={block.finishedAt ?? block.startedAt} />
-      )}
     </m.div>
   );
 });
