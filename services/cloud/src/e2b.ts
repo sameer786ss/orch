@@ -1,4 +1,18 @@
-import { Workspace } from "@mastra/core/workspace";
+import {
+  PermissionError,
+  Workspace,
+  type CopyOptions,
+  type FileContent,
+  type FileEntry,
+  type FileStat,
+  type FilesystemInfo,
+  type ListOptions,
+  type ProviderStatus,
+  type ReadOptions,
+  type RemoveOptions,
+  type WorkspaceFilesystem,
+  type WriteOptions,
+} from "@mastra/core/workspace";
 import { E2BSandbox } from "@mastra/e2b";
 import {
   OrchError,
@@ -10,6 +24,7 @@ import {
   sortDirEntries,
 } from "@orch/core";
 import {
+  CLOUD_SCRATCH_WORKSPACE,
   E2B_IDLE_PAUSE_SECS,
   MAX_ATTACHMENT_SOURCE_BYTES,
   MAX_DIR_ENTRIES,
@@ -44,30 +59,169 @@ function shellQuote(arg: string): string {
   return `'${arg.replace(/'/g, `'\\''`)}'`;
 }
 
-function confineWorkspacePath(relPath: string): string {
-  const raw = relPath.trim().replace(/\\/g, "/");
-  if (!raw || raw === "." || raw === "/") return WORKSPACE_ROOT;
-
-  let candidate = raw;
-  if (candidate === "~") {
+function normalizeConfinedPath(inputPath: string): string | null {
+  const raw = inputPath.trim().replace(/\\/g, "/");
+  if (!raw || raw === "." || raw === "/" || raw === "~") {
     return WORKSPACE_ROOT;
   }
-  if (candidate.startsWith("~/")) {
-    candidate = candidate.slice(2);
-  }
 
-  const isAbs = candidate.startsWith("/");
-  const resolved = isAbs
+  const candidate = raw.startsWith("~/") ? raw.slice(2) : raw;
+  const resolved = candidate.startsWith("/")
     ? path.posix.normalize(candidate)
     : path.posix.normalize(`${WORKSPACE_ROOT}/${candidate}`);
 
   if (resolved === WORKSPACE_ROOT || resolved.startsWith(`${WORKSPACE_ROOT}/`)) {
     return resolved;
   }
+  return null;
+}
 
+function confineWorkspacePath(relPath: string): string {
+  const resolved = normalizeConfinedPath(relPath);
+  if (resolved) return resolved;
   throw OrchError.badRequest(
     `Path "${relPath}" is outside workspace root (${WORKSPACE_ROOT}). Use a relative path or a path inside ${WORKSPACE_ROOT}.`,
   );
+}
+
+class RootedE2bFilesystem implements WorkspaceFilesystem {
+  readonly id: string;
+  readonly name: string;
+  readonly provider: string;
+  readonly basePath = WORKSPACE_ROOT;
+  readonly readOnly?: boolean;
+
+  constructor(private readonly inner: WorkspaceFilesystem) {
+    this.id = inner.id;
+    this.name = inner.name;
+    this.provider = inner.provider;
+    this.readOnly = inner.readOnly;
+  }
+
+  get status(): ProviderStatus {
+    return this.inner.status;
+  }
+  set status(value: ProviderStatus) {
+    this.inner.status = value;
+  }
+
+  get error(): string | undefined {
+    return this.inner.error;
+  }
+  set error(value: string | undefined) {
+    this.inner.error = value;
+  }
+
+  private resolveOrThrow(inputPath: string): string {
+    const resolved = normalizeConfinedPath(inputPath);
+    if (resolved) return resolved;
+    throw new PermissionError(
+      inputPath,
+      `access (path is outside the workspace; use a relative path or a path inside ${WORKSPACE_ROOT})`,
+    );
+  }
+
+  async getCommandCwd(): Promise<string> {
+    return WORKSPACE_ROOT;
+  }
+
+  resolveAbsolutePath(inputPath: string): string | undefined {
+    return normalizeConfinedPath(inputPath) ?? undefined;
+  }
+
+  getInstructions(): string {
+    return `E2B workspace filesystem at "${WORKSPACE_ROOT}". Relative paths resolve from this directory. File access is restricted to this directory.`;
+  }
+
+  init(): void | Promise<void> {
+    return this.inner.init?.();
+  }
+
+  destroy(): void | Promise<void> {
+    return this.inner.destroy?.();
+  }
+
+  isReady(): boolean | Promise<boolean> {
+    return this.inner.isReady?.() ?? this.status === "ready";
+  }
+
+  async getInfo(): Promise<FilesystemInfo> {
+    const info = await this.inner.getInfo?.();
+    return {
+      id: this.id,
+      name: this.name,
+      provider: this.provider,
+      readOnly: this.readOnly,
+      status: this.status,
+      error: this.error,
+      ...info,
+      metadata: {
+        ...info?.metadata,
+        basePath: WORKSPACE_ROOT,
+        contained: true,
+      },
+    };
+  }
+
+  readFile(filePath: string, options?: ReadOptions): Promise<string | Buffer> {
+    return this.inner.readFile(this.resolveOrThrow(filePath), options);
+  }
+
+  writeFile(
+    filePath: string,
+    content: FileContent,
+    options?: WriteOptions,
+  ): Promise<void> {
+    return this.inner.writeFile(this.resolveOrThrow(filePath), content, options);
+  }
+
+  appendFile(filePath: string, content: FileContent): Promise<void> {
+    return this.inner.appendFile(this.resolveOrThrow(filePath), content);
+  }
+
+  deleteFile(filePath: string, options?: RemoveOptions): Promise<void> {
+    return this.inner.deleteFile(this.resolveOrThrow(filePath), options);
+  }
+
+  copyFile(src: string, dest: string, options?: CopyOptions): Promise<void> {
+    return this.inner.copyFile(
+      this.resolveOrThrow(src),
+      this.resolveOrThrow(dest),
+      options,
+    );
+  }
+
+  moveFile(src: string, dest: string, options?: CopyOptions): Promise<void> {
+    return this.inner.moveFile(
+      this.resolveOrThrow(src),
+      this.resolveOrThrow(dest),
+      options,
+    );
+  }
+
+  mkdir(dirPath: string, options?: { recursive?: boolean }): Promise<void> {
+    return this.inner.mkdir(this.resolveOrThrow(dirPath), options);
+  }
+
+  rmdir(dirPath: string, options?: RemoveOptions): Promise<void> {
+    return this.inner.rmdir(this.resolveOrThrow(dirPath), options);
+  }
+
+  readdir(dirPath: string, options?: ListOptions): Promise<FileEntry[]> {
+    return this.inner.readdir(this.resolveOrThrow(dirPath), options);
+  }
+
+  exists(targetPath: string): Promise<boolean> {
+    return this.inner.exists(this.resolveOrThrow(targetPath));
+  }
+
+  async stat(targetPath: string): Promise<FileStat> {
+    const res = await this.inner.stat(this.resolveOrThrow(targetPath));
+    return {
+      ...res,
+      path: toRelRemotePath(res.path),
+    };
+  }
 }
 
 function extractCommandExitResult(
@@ -192,7 +346,11 @@ export class CloudE2bManager {
           });
         }
 
-        await this.initializeWorkspaceDir(sandbox, opts?.repoUrl ?? null);
+        await this.initializeWorkspaceDir(
+          sandbox,
+          opts?.repoUrl ?? null,
+          workspaceUri === CLOUD_SCRATCH_WORKSPACE,
+        );
 
         const now = Date.now();
         const lease: SandboxLease = {
@@ -234,19 +392,23 @@ export class CloudE2bManager {
       }
     }
 
+    const isScratch = opts.workspaceUri === CLOUD_SCRATCH_WORKSPACE;
     const mastraSandbox = new E2BSandbox({
       id: `e2b-${sandbox.sandboxId}`,
       sandboxId: sandbox.sandboxId,
       template: this.config.e2bTemplateId,
       apiKey: this.config.e2bApiKey,
       user: SANDBOX_USER,
+      workingDirectory: WORKSPACE_ROOT,
       timeout: E2B_IDLE_PAUSE_SECS * 1000,
       lifecycle: {
         onTimeout: "pause",
         autoResume: true,
       },
       instructions: ({ defaultInstructions }) =>
-        `${defaultInstructions}\nThe active repository directory is ${WORKSPACE_ROOT}.`,
+        isScratch
+          ? `${defaultInstructions}\nThe active working directory is ${WORKSPACE_ROOT}.`
+          : `${defaultInstructions}\nThe active project repository directory is ${WORKSPACE_ROOT}.`,
     });
 
     const writeHooks = createWorkspaceChangeHooks({
@@ -257,7 +419,7 @@ export class CloudE2bManager {
     const workspace = new Workspace({
       id: `ws-${sandbox.sandboxId}`,
       name: opts.workspaceUri,
-      filesystem: mastraSandbox.filesystem,
+      filesystem: new RootedE2bFilesystem(mastraSandbox.filesystem),
       sandbox: mastraSandbox,
       tools: {
         ...writeHooks,
@@ -277,11 +439,16 @@ export class CloudE2bManager {
   private async initializeWorkspaceDir(
     sandbox: Sandbox,
     repoUrl: string | null,
+    isScratch: boolean,
   ): Promise<void> {
     await sandbox.commands.run(
       `mkdir -p ${WORKSPACE_ROOT}`,
       { user: SANDBOX_USER, timeoutMs: 15_000 },
     );
+
+    if (isScratch && !repoUrl?.trim()) {
+      return;
+    }
 
     const hasGit = await sandbox.files
       .exists(`${WORKSPACE_ROOT}/.git`, { user: SANDBOX_USER })
