@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
+import { registerAuthResetHandler } from "./authReset";
 import { clearMediaUrlCache } from "./images";
 import { getActiveWorkspace } from "./projects";
 import { queryClient } from "./queryClient";
@@ -161,3 +162,5 @@ export const useArtifactsStore = create(
     },
   })),
 );
+
+registerAuthResetHandler(() => useArtifactsStore.getState().reset());

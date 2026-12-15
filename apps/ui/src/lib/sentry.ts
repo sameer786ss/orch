@@ -7,10 +7,12 @@ import {
   scrubSentryEvent,
   scrubSentrySpan,
 } from "@orch/protocol";
-import { runtime } from "./runtime";
+import type { AppRuntime } from "./runtime/types";
 import { initPlatformSentry } from "./sentryPlatform";
 
-export function initSentry(): void {
+export function initSentry(
+  runtime: Pick<AppRuntime, "sentryRelease" | "sentryPlatform" | "sentryRuntime">,
+): void {
   const dsn = (import.meta.env.SENTRY_DSN ?? "").trim();
   const traceTargets: Array<string | RegExp> = [DEFAULT_CLOUD_API_URL];
 

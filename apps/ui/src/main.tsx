@@ -10,7 +10,7 @@ import "./assets/codicon.css";
 import "./assets/fonts.css";
 import "./global.css";
 
-initSentry();
+initSentry(runtime);
 runtime.initWindowChrome();
 
 createRoot(document.getElementById("root")!, {

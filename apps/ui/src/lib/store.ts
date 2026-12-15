@@ -13,7 +13,8 @@ import {
 } from "@orch/protocol";
 import { create } from "zustand";
 import { useArtifactsStore } from "./artifacts";
-import { registerAuthResetHandler, useAuthStore } from "./auth";
+import { useAuthStore } from "./auth";
+import { registerAuthResetHandler } from "./authReset";
 import { attachmentsToMastraFiles, type PlatformAttachmentInput } from "./files";
 import { getOrchSessionClient, mastraClient } from "./mastraClient";
 import { ORCH_AGENT_CONTROLLER_ID } from "@orch/protocol";

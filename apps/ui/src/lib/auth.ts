@@ -1,28 +1,22 @@
 import type { AuthUserDto } from "@orch/api-client";
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
-import { useArtifactsStore } from "./artifacts";
+import { registerAuthResetHandler, runAuthResetHandlers } from "./authReset";
 import { queryClient, queryKeys } from "./queryClient";
 import { runtime } from "./runtime";
 import { setSentryUser } from "./sentry";
 import { api, errorMessage } from "./transport";
 import { toUserDisplay, type UserDisplay } from "./utils";
 
+export { registerAuthResetHandler };
+
 export type AuthStatus = "loading" | "signedOut" | "signedIn";
 
 let inflightFinalize: { userId: string; promise: Promise<void> } | null = null;
-const authResetHandlers = new Set<() => void>();
-
-export function registerAuthResetHandler(handler: () => void): void {
-  authResetHandlers.add(handler);
-}
 
 function resetAllUserStores(): void {
-  useArtifactsStore.getState().reset();
   queryClient.clear();
-  for (const handler of authResetHandlers) {
-    handler();
-  }
+  runAuthResetHandlers();
 }
 
 interface AuthState {
