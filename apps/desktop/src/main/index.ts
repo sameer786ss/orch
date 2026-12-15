@@ -291,7 +291,7 @@ function registerRendererProtocol(): void {
     ? RENDERER_DIST_DIR
     : `${RENDERER_DIST_DIR}${sep}`;
 
-  protocol.handle("orch", (request) => {
+  protocol.handle("orch", async (request) => {
     let parsed: URL;
     try {
       parsed = new URL(request.url);

@@ -77,6 +77,13 @@
           }
         ]
       },
+      "AgentMode": {
+        "type": "string",
+        "enum": [
+          "build",
+          "plan"
+        ]
+      },
       "HealthResponse": {
         "type": "object",
         "properties": {

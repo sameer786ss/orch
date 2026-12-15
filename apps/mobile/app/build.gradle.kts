@@ -1,4 +1,5 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmDefaultMode
+import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
 plugins {
   alias(libs.plugins.android.application)
@@ -80,7 +81,9 @@ android {
     buildConfig = true
   }
   sourceSets {
-    getByName("main").java.srcDir("${layout.buildDirectory.get().asFile}/generated/openapi/src/main/kotlin")
+    named("main") {
+      kotlin.directories.add("${layout.buildDirectory.get().asFile}/generated/openapi/src/main/kotlin")
+    }
   }
   dependenciesInfo {
     includeInApk = false
@@ -93,13 +96,20 @@ openApiGenerate {
   library.set("jvm-ktor")
   inputSpec.set("${rootProject.projectDir}/../../packages/protocol/openapi.json")
   outputDir.set("${layout.buildDirectory.get().asFile}/generated/openapi")
+  cleanupOutput.set(true)
   packageName.set("com.orch.app.protocol")
-  apiPackage.set("com.orch.app.protocol.api")
   modelPackage.set("com.orch.app.protocol.model")
   generateApiTests.set(false)
   generateModelTests.set(false)
   generateApiDocumentation.set(false)
   generateModelDocumentation.set(false)
+  globalProperties.set(
+    mapOf(
+      "models" to "",
+      "modelDocs" to "false",
+      "modelTests" to "false"
+    )
+  )
   configOptions.set(
     mapOf(
       "serializationLibrary" to "kotlinx_serialization",
@@ -113,12 +123,11 @@ openApiGenerate {
       "integer" to "kotlin.Long",
       "number" to "kotlin.Double",
       "decimal" to "kotlin.Double",
-      "UserEvent" to "com.orch.app.protocol.UserEvent",
-      "TerminalClientFrame" to "com.orch.app.protocol.TerminalClientFrame",
-      "TerminalServerFrame" to "com.orch.app.protocol.TerminalServerFrame"
+      "URI" to "kotlin.String",
+      "uri" to "kotlin.String"
     )
   )
-  importMappings.putAll(
+  schemaMappings.putAll(
     mapOf(
       "UserEvent" to "com.orch.app.protocol.UserEvent",
       "TerminalClientFrame" to "com.orch.app.protocol.TerminalClientFrame",
@@ -131,6 +140,10 @@ tasks.configureEach {
   if (name == "preBuild") {
     dependsOn("openApiGenerate")
   }
+}
+
+tasks.withType<KotlinCompile>().configureEach {
+  dependsOn("openApiGenerate")
 }
 
 

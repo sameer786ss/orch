@@ -16,14 +16,7 @@ import com.orch.app.protocol.TerminalClientFrame
 import com.orch.app.protocol.TerminalServerFrame
 import com.orch.app.protocol.ThreadInfo
 import com.orch.app.protocol.UserEvent
-import com.orch.app.protocol.api.AuthApi
-import com.orch.app.protocol.api.ComposioApi
-import com.orch.app.protocol.api.FilesApi
-import com.orch.app.protocol.api.ProjectsApi
-import com.orch.app.protocol.api.SystemApi
-import com.orch.app.protocol.api.VoiceApi
 import com.orch.app.protocol.bool
-import com.orch.app.protocol.infrastructure.HttpResponse as OpenApiHttpResponse
 import com.orch.app.protocol.model.AgentMode
 import com.orch.app.protocol.model.ApiError
 import com.orch.app.protocol.model.AuthExchangeRequest
@@ -115,12 +108,8 @@ class OrchRemoteApi(
     private val controllerBase: String
         get() = "$cleanBaseUrl/api/agent-controller/${OrchConstants.ORCH_AGENT_CONTROLLER_ID}"
 
-    private val systemApi by lazy { SystemApi(cleanBaseUrl, http) }
-    private val authApi by lazy { AuthApi(cleanBaseUrl, http) }
-    private val projectsApi by lazy { ProjectsApi(cleanBaseUrl, http) }
-    private val filesApi by lazy { FilesApi(cleanBaseUrl, http) }
-    private val composioApi by lazy { ComposioApi(cleanBaseUrl, http) }
-    private val voiceApi by lazy { VoiceApi(cleanBaseUrl, http) }
+    private fun encodePathSegment(segment: String): String =
+        URLEncoder.encode(segment, "UTF-8").replace("+", "%20")
 
     fun clearAuthCache() {
         http.clearAuthTokens()
@@ -136,63 +125,79 @@ class OrchRemoteApi(
         )
     }
 
-    private suspend inline fun <reified T : Any> OpenApiHttpResponse<T>.unwrapOrThrow(): T {
-        if (status !in 200..299) throw toApiErrorResponse(response)
-        return body()
-    }
-
     private suspend inline fun <reified T : Any> HttpResponse.decodeOrThrow(): T {
         if (status.value !in 200..299) throw toApiErrorResponse(this)
         return body()
     }
 
     suspend fun exchangeAuth(req: AuthExchangeRequest): AuthExchangeResponse =
-        authApi.exchangeAuth(req).unwrapOrThrow()
+        http.post("$cleanBaseUrl/v1/auth/exchange") {
+            contentType(ContentType.Application.Json)
+            setBody(req)
+        }.decodeOrThrow()
 
     suspend fun authMe(): AuthUser =
-        authApi.authMe().unwrapOrThrow()
+        http.get("$cleanBaseUrl/v1/auth/me").decodeOrThrow()
 
     suspend fun bootstrap(): BootstrapResponse =
-        systemApi.bootstrap().unwrapOrThrow()
+        http.get("$cleanBaseUrl/v1/bootstrap").decodeOrThrow()
 
     suspend fun budget(): BudgetStatus =
-        systemApi.budget().unwrapOrThrow()
+        http.get("$cleanBaseUrl/v1/budget").decodeOrThrow()
 
     suspend fun listProjects(): List<Project> =
-        projectsApi.listProjects().unwrapOrThrow()
+        http.get("$cleanBaseUrl/v1/projects").decodeOrThrow()
 
     suspend fun createProject(req: CreateProjectRequest): Project =
-        projectsApi.createProject(req).unwrapOrThrow()
+        http.post("$cleanBaseUrl/v1/projects") {
+            contentType(ContentType.Application.Json)
+            setBody(req)
+        }.decodeOrThrow()
 
     suspend fun deleteProject(id: String) {
-        projectsApi.deleteProject(id).unwrapOrThrow()
+        val resp = http.delete("$cleanBaseUrl/v1/projects/${encodePathSegment(id)}")
+        if (resp.status.value !in 200..299) throw toApiErrorResponse(resp)
     }
 
     suspend fun warmProject(id: String) {
-        projectsApi.warmProject(id).unwrapOrThrow()
+        val resp = http.post("$cleanBaseUrl/v1/projects/${encodePathSegment(id)}/warm")
+        if (resp.status.value !in 200..299) throw toApiErrorResponse(resp)
     }
 
     suspend fun composioToolkits(): ComposioToolkitsResponse =
-        composioApi.composioToolkits().unwrapOrThrow()
+        http.get("$cleanBaseUrl/v1/composio/toolkits").decodeOrThrow()
 
     suspend fun composioConnect(req: ComposioConnectRequest): ComposioConnectResponse =
-        composioApi.composioConnect(req).unwrapOrThrow()
+        http.post("$cleanBaseUrl/v1/composio/connect") {
+            contentType(ContentType.Application.Json)
+            setBody(req)
+        }.decodeOrThrow()
 
     suspend fun composioDisconnect(id: String) {
-        composioApi.composioDisconnect(id).unwrapOrThrow()
+        val resp = http.delete("$cleanBaseUrl/v1/composio/connections/${encodePathSegment(id)}")
+        if (resp.status.value !in 200..299) throw toApiErrorResponse(resp)
     }
 
     suspend fun listFiles(workspaceUri: String, dir: String? = null): FileListResponse =
-        filesApi.listFiles(workspaceUri = workspaceUri, dir = dir).unwrapOrThrow()
+        http.get("$cleanBaseUrl/v1/files") {
+            parameter("workspaceUri", workspaceUri)
+            if (dir != null) parameter("dir", dir)
+        }.decodeOrThrow()
 
     suspend fun searchFiles(workspaceUri: String, query: String): FileSearchResponse =
-        filesApi.searchFiles(workspaceUri = workspaceUri, q = query).unwrapOrThrow()
+        http.get("$cleanBaseUrl/v1/files/search") {
+            parameter("workspaceUri", workspaceUri)
+            parameter("query", query)
+        }.decodeOrThrow()
 
     suspend fun readFileContent(workspaceUri: String, path: String): FileContentResponse =
-        filesApi.readFileContent(workspaceUri = workspaceUri, path = path).unwrapOrThrow()
+        http.get("$cleanBaseUrl/v1/files/content") {
+            parameter("workspaceUri", workspaceUri)
+            parameter("path", path)
+        }.decodeOrThrow()
 
     suspend fun createTranscribeToken(): TranscribeTokenResponse =
-        voiceApi.createTranscribeToken().unwrapOrThrow()
+        http.post("$cleanBaseUrl/v1/transcribe/token").decodeOrThrow()
 
     suspend fun listThreads(
         userId: String,
@@ -503,7 +508,7 @@ class CoreBridge(val authManager: AuthManager) {
     }
 
     private suspend fun getWorkspaceFileIndex(workspace: String): List<DirEntry> =
-        fileIndexCache[workspace] ?: api.listFiles(workspace).entries.also {
+        fileIndexCache[workspace] ?: api.listFiles(workspace).propertyEntries.also {
             fileIndexCache[workspace] = it
         }
 
@@ -545,9 +550,9 @@ class CoreBridge(val authManager: AuthManager) {
     suspend fun fileTree(workspace: String, dir: String?): Pair<List<DirEntry>, Boolean> {
         val res = api.listFiles(workspace, dir)
         if (dir.isNullOrBlank()) {
-            fileIndexCache[workspace] = res.entries
+            fileIndexCache[workspace] = res.propertyEntries
         }
-        return res.entries to res.truncated
+        return res.propertyEntries to res.truncated
     }
 
     suspend fun fileBinaryToFile(workspace: String, path: String, destPath: String) {

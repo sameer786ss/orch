@@ -13,6 +13,7 @@ import com.orch.app.protocol.OrchConstants
 import com.orch.app.protocol.apiError
 import com.orch.app.protocol.model.CreateProjectRequest
 import com.orch.app.protocol.model.DirEntry
+import com.orch.app.protocol.model.FileSearchMatch
 import com.orch.app.protocol.ThreadInfo
 import com.orch.app.protocol.model.Project
 import com.orch.app.protocol.runCatchingSuspend
