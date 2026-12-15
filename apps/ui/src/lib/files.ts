@@ -1,14 +1,15 @@
 import {
   readRawFileBlob,
+  type AttachmentInputDto,
   type DirEntryDto,
   type FileContentResponseDto,
   type FileListResponseDto,
 } from "@orch/api-client";
 import { RASTER_EXTENSIONS } from "@orch/protocol";
 import { useQuery } from "@tanstack/react-query";
-import { getActiveWorkspacePath, useCurrentWorkspace } from "./projects";
 import { queryClient, queryKeys } from "./queryClient";
 import { api, errorMessage } from "./transport";
+import { getActiveWorkspacePath, useCurrentWorkspace } from "./workspaces";
 
 async function fetchWorkspaceFileIndex(workspaceUri: string): Promise<DirEntryDto[]> {
   return queryClient.fetchQuery({
@@ -111,12 +112,6 @@ export function revokeAttachmentPreviews(items: PlatformAttachmentInput[]): void
   }
 }
 
-export interface MastraFileAttachment {
-  data: string;
-  mediaType: string;
-  filename?: string;
-}
-
 async function fileToBase64(file: File): Promise<string> {
   const bytes = new Uint8Array(await file.arrayBuffer());
   let binary = "";
@@ -127,18 +122,19 @@ async function fileToBase64(file: File): Promise<string> {
   return btoa(binary);
 }
 
-export async function attachmentsToMastraFiles(
+export async function attachmentsToInputDtos(
   items: PlatformAttachmentInput[],
-): Promise<MastraFileAttachment[]> {
-  const out: MastraFileAttachment[] = [];
+): Promise<AttachmentInputDto[]> {
+  const out: AttachmentInputDto[] = [];
   for (const item of items) {
     if (!item.file) continue;
-    const mediaType = item.mime || item.file.type || "application/octet-stream";
+    const mime = item.mime || item.file.type || "application/octet-stream";
     const base64 = await fileToBase64(item.file);
     out.push({
-      data: `data:${mediaType};base64,${base64}`,
-      mediaType,
-      filename: item.name,
+      name: item.name,
+      mime,
+      dataUrl: `data:${mime};base64,${base64}`,
+      sizeBytes: item.sizeBytes,
     });
   }
   return out;

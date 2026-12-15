@@ -3,15 +3,18 @@ import {
   scrubSentryBreadcrumb,
   scrubSentryEvent,
   type DesktopAuthTokens,
+  type InteractionDto,
 } from "@orch/protocol";
 import * as Sentry from "@sentry/electron/main";
 import {
   BrowserWindow,
   Menu,
   MessageChannelMain,
+  Notification,
   app,
   dialog,
   ipcMain,
+  nativeImage,
   nativeTheme,
   net,
   protocol,
@@ -135,7 +138,137 @@ let utilityReadyPromise: Promise<UtilityProcess> | null = null;
 let connectorLoopbackServer: Server | null = null;
 let connectorLoopbackTimer: NodeJS.Timeout | null = null;
 let isQuitting = false;
+const activeNotifications = new Map<string, Notification>();
 const CONNECTOR_LOOPBACK_TIMEOUT_MS = 10 * 60 * 1000;
+
+function focusMainThread(threadId: string): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+  mainWindow.webContents.send("orch:open-thread", threadId);
+}
+
+function showLocalInteractionNotification(payload: {
+  threadId: string;
+  threadTitle: string;
+  workspaceLabel: string;
+  interaction: InteractionDto;
+}): void {
+  if (!Notification.isSupported()) return;
+  if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()) return;
+
+  const { interaction, threadId, workspaceLabel } = payload;
+  activeNotifications.get(interaction.id)?.close();
+
+  const iconPath = join(__dirname, "../../resources/icon.png");
+  const icon = existsSync(iconPath) ? nativeImage.createFromPath(iconPath) : undefined;
+
+  const isApproval = interaction.kind === "approval";
+  const title = isApproval
+    ? `Orch · Approve command (${workspaceLabel})`
+    : `Orch · Question (${workspaceLabel})`;
+  const body = isApproval ? interaction.command : interaction.question;
+
+  const useMacInlineReply =
+    process.platform === "darwin" && !isApproval && interaction.allowFreeText;
+
+  const actions: Electron.NotificationAction[] = isApproval
+    ? [
+        { type: "button", text: "Approve" },
+        { type: "button", text: "Deny" },
+      ]
+    : useMacInlineReply
+      ? []
+      : interaction.options.slice(0, 2).map((opt) => ({
+          type: "button",
+          text: opt.slice(0, 28),
+        }));
+
+  const notification = new Notification({
+    title,
+    body: body.slice(0, 240),
+    icon,
+    ...(actions.length > 0 ? { actions } : {}),
+    ...(useMacInlineReply
+      ? { hasReply: true, replyPlaceholder: "Reply to Orch..." }
+      : {}),
+  });
+
+  notification.on("action", (_ev, index) => {
+    activeNotifications.delete(interaction.id);
+    if (isApproval) {
+      backendProc?.postMessage({
+        type: "interaction-action",
+        interactionId: interaction.id,
+        decision: index === 0 ? "allow_once" : "deny",
+      });
+    } else {
+      const answer = interaction.options[index];
+      if (answer) {
+        backendProc?.postMessage({
+          type: "interaction-action",
+          interactionId: interaction.id,
+          answer,
+        });
+      } else {
+        focusMainThread(threadId);
+      }
+    }
+  });
+
+  notification.on("reply", (_ev, reply) => {
+    activeNotifications.delete(interaction.id);
+    if (!isApproval && reply.trim()) {
+      backendProc?.postMessage({
+        type: "interaction-action",
+        interactionId: interaction.id,
+        answer: reply.trim(),
+      });
+    }
+  });
+
+  notification.on("click", () => {
+    activeNotifications.delete(interaction.id);
+    focusMainThread(threadId);
+  });
+
+  notification.on("close", () => {
+    activeNotifications.delete(interaction.id);
+  });
+
+  activeNotifications.set(interaction.id, notification);
+  notification.show();
+}
+
+function showLocalRunNotification(payload: {
+  threadId: string;
+  threadTitle: string;
+  workspaceLabel: string;
+  status: string;
+  errorMessage?: string | null;
+}): void {
+  if (!Notification.isSupported()) return;
+  if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()) return;
+
+  const iconPath = join(__dirname, "../../resources/icon.png");
+  const icon = existsSync(iconPath) ? nativeImage.createFromPath(iconPath) : undefined;
+  const notification = new Notification({
+    title:
+      payload.status === "failed"
+        ? `Orch · Run failed (${payload.workspaceLabel})`
+        : `Orch · ${payload.threadTitle}`,
+    body:
+      payload.status === "failed"
+        ? payload.errorMessage || "Agent run failed."
+        : "Finished working on your request.",
+    icon,
+  });
+  notification.on("click", () => {
+    focusMainThread(payload.threadId);
+  });
+  notification.show();
+}
 
 const CONNECTOR_LOOPBACK_HTML =
   "<!doctype html><html><head><meta charset='utf-8'><title>Orch</title></head>" +
@@ -243,6 +376,20 @@ function ensureUtilityProcess(): Promise<UtilityProcess> {
           }
           Sentry.captureException(forwarded);
         });
+      } else if (data?.type === "local-notify-interaction") {
+        showLocalInteractionNotification(
+          data as unknown as Parameters<typeof showLocalInteractionNotification>[0],
+        );
+      } else if (data?.type === "local-dismiss-interaction") {
+        const id = (data as { interactionId?: string }).interactionId;
+        if (id) {
+          activeNotifications.get(id)?.close();
+          activeNotifications.delete(id);
+        }
+      } else if (data?.type === "local-notify-run") {
+        showLocalRunNotification(
+          data as unknown as Parameters<typeof showLocalRunNotification>[0],
+        );
       } else if (data?.type === "request-auth-refresh") {
         void vault.refresh(true).then((refreshed) => {
           const current = vault.getTokens();
@@ -278,7 +425,7 @@ function ensureUtilityProcess(): Promise<UtilityProcess> {
   proc.postMessage({
     type: "init",
     dbPath: join(app.getPath("userData"), "orch.sqlite"),
-    scratchDir: join(app.getPath("userData"), "scratch"),
+    defaultWorkspaceDir: join(app.getPath("userData"), "workspace"),
     cloudApiUrl: DEFAULT_CLOUD_API_URL,
     tokens: vault.getTokens(),
   });

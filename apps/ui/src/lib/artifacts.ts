@@ -2,14 +2,14 @@ import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import { registerAuthResetHandler } from "./authReset";
 import { clearMediaUrlCache } from "./images";
-import { getActiveWorkspace } from "./projects";
 import { addSentryBreadcrumb } from "./sentry";
 import { newId } from "./transport";
 import { getBasename, getExt, toRelativeWorkspacePath, type DocumentArtifactKind } from "./utils";
+import { getActiveWorkspace } from "./workspaces";
 
 function normalizeWorkspacePath(filePath: string): string {
   const current = getActiveWorkspace();
-  return toRelativeWorkspacePath(filePath, current?.path, current?.repoDir);
+  return toRelativeWorkspacePath(filePath, current?.workspaceUri, null);
 }
 
 export type ArtifactKind = "file" | "terminal" | DocumentArtifactKind;

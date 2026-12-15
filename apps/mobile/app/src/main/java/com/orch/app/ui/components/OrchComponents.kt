@@ -40,7 +40,6 @@ import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
@@ -97,6 +96,9 @@ import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchMotion
+import com.orch.app.ui.theme.OrchShimmerBlock
+import com.orch.app.ui.theme.OrchShimmerText
+import com.orch.app.ui.theme.OrchShapes
 import com.orch.app.ui.theme.OrchTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -477,25 +479,6 @@ fun OrchCard(
 }
 
 @Composable
-fun OrchIconBadge(
-    size: Dp = 40.dp,
-    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
-    shape: Shape = CircleShape,
-    content: @Composable () -> Unit
-) {
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .size(size)
-            .clip(shape)
-            .background(containerColor)
-            .border(OrchGlass.BadgeBorder, shape)
-    ) {
-        content()
-    }
-}
-
-@Composable
 fun OrchUserAvatar(
     photoUrl: String?,
     fallbackLabel: String?,
@@ -510,7 +493,7 @@ fun OrchUserAvatar(
             .size(size)
             .clip(CircleShape)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .border(OrchGlass.BadgeBorder, CircleShape)
+            .border(OrchGlass.CardBorder, CircleShape)
     ) {
         Text(
             text = initial,
@@ -570,10 +553,9 @@ fun OrchCircleIconButton(
         ) {
             Box(contentAlignment = Alignment.Center) {
                 if (loading) {
-                    CircularProgressIndicator(
+                    OrchShimmerBlock(
                         modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = fg
+                        shape = CircleShape
                     )
                 } else {
                     Codicon(
@@ -733,10 +715,10 @@ fun OrchPrimaryButton(
         modifier = modifier.heightIn(min = OrchDimens.ButtonHeight)
     ) {
         if (loading) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(18.dp),
-                strokeWidth = 2.dp,
-                color = MaterialTheme.colorScheme.onPrimary
+            OrchShimmerText(
+                text = text,
+                baseColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.55f),
+                highlightColor = MaterialTheme.colorScheme.onPrimary
             )
         } else {
             if (icon != null) {
@@ -876,12 +858,13 @@ fun OrchBanner(
 }
 
 @Composable
-fun OrchCenteredSpinner(modifier: Modifier = Modifier) {
+fun OrchCenteredShimmer(modifier: Modifier = Modifier) {
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        CircularProgressIndicator(
-            modifier = Modifier.size(28.dp),
-            strokeWidth = 2.5.dp,
-            color = MaterialTheme.colorScheme.primary
+        OrchShimmerBlock(
+            modifier = Modifier
+                .width(140.dp)
+                .height(14.dp),
+            shape = CircleShape
         )
     }
 }

@@ -57,6 +57,7 @@ markdown-renderer-m3 = { group = "com.mikepenz", name = "multiplatform-markdown-
 connectbot-termlib = { group = "org.connectbot", name = "termlib", version.ref = "termlib" }
 firebase-bom = { group = "com.google.firebase", name = "firebase-bom", version.ref = "firebaseBom" }
 firebase-auth = { group = "com.google.firebase", name = "firebase-auth" }
+firebase-messaging = { group = "com.google.firebase", name = "firebase-messaging" }
 sentry-bom = { group = "io.sentry", name = "sentry-bom", version.ref = "sentryBom" }
 sentry-android = { group = "io.sentry", name = "sentry-android" }
 sentry-okhttp = { group = "io.sentry", name = "sentry-okhttp" }

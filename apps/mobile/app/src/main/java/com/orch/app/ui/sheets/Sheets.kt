@@ -19,7 +19,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -45,20 +44,20 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.orch.app.BuildConfig
 import com.orch.app.protocol.model.ModelOption
-import com.orch.app.protocol.model.Project
 import com.orch.app.protocol.model.ThinkingLevel
+import com.orch.app.protocol.model.WorkspaceRef
 import com.orch.app.ui.BudgetUi
 import com.orch.app.ui.DEFAULT_WORKSPACE_NAME
 import com.orch.app.ui.FilesUi
+import com.orch.app.ui.isScratchWorkspace
 import com.orch.app.ui.components.OrchActionChip
 import com.orch.app.ui.components.OrchAlertDialog
 import com.orch.app.ui.components.OrchBanner
 import com.orch.app.ui.components.OrchBottomSheet
 import com.orch.app.ui.components.OrchCard
-import com.orch.app.ui.components.OrchCenteredSpinner
+import com.orch.app.ui.components.OrchCenteredShimmer
 import com.orch.app.ui.components.OrchDivider
 import com.orch.app.ui.components.OrchEmptyMessage
-import com.orch.app.ui.components.OrchIconBadge
 import com.orch.app.ui.components.OrchPrimaryButton
 import com.orch.app.ui.components.OrchSearchBar
 import com.orch.app.ui.components.OrchSecondaryButton
@@ -205,7 +204,7 @@ fun FilesPanelContent(
             ) {
                 val isEmpty = if (query.isNotBlank()) files.searchEntries.isEmpty() else files.treeEntries.isEmpty()
                 when {
-                    files.loading -> OrchCenteredSpinner()
+                    files.loading -> OrchCenteredShimmer()
                     files.error != null -> OrchEmptyMessage(
                         text = files.error,
                         isError = true,
@@ -304,26 +303,20 @@ fun FilesPanelContent(
 }
 
 @Composable
-fun ProjectPickerSheet(
-    projects: List<Project>,
-    activeProjectId: String?,
-    deletingProjectId: String? = null,
+fun WorkspacePickerSheet(
+    workspaces: List<WorkspaceRef>,
+    activeWorkspaceUri: String?,
     startsNewChat: Boolean = false,
-    onSelectProject: (String?) -> Unit,
-    onDeleteProject: ((String) -> Unit)? = null,
-    onNewProject: () -> Unit,
+    onSelectWorkspace: (String?) -> Unit,
+    onNewWorkspace: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    var pendingDeleteProject by remember { mutableStateOf<Project?>(null) }
+    val isDefaultSelected = isScratchWorkspace(activeWorkspaceUri)
 
     OrchBottomSheet(onDismiss = onDismiss) {
         OrchSheetHeader(
             title = "Workspace",
-            subtitle = if (projects.isNotEmpty() && onDeleteProject != null) {
-                "Switch workspace or hold a project to remove"
-            } else {
-                "Switch project or start a new one"
-            },
+            subtitle = "Switch workspace or start a new one",
             onClose = onDismiss
         )
         Column(
@@ -337,34 +330,25 @@ fun ProjectPickerSheet(
             }
             OrchSelectableRow(
                 title = DEFAULT_WORKSPACE_NAME,
-                subtitle = "Default workspace",
-                selected = activeProjectId == null,
-                enabled = deletingProjectId == null,
-                onClick = { onSelectProject(null) },
+                subtitle = "/home/user/workspace",
+                selected = isDefaultSelected,
+                onClick = { onSelectWorkspace(null) },
                 leading = {
                     Codicon(
                         glyph = Codicons.Folder,
                         contentDescription = null,
-                        tint = if (activeProjectId == null) OrchTheme.colors.glassHighlight else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = if (isDefaultSelected) OrchTheme.colors.glassHighlight else MaterialTheme.colorScheme.onSurfaceVariant,
                         size = 18.dp
                     )
                 }
             )
-            projects.forEach { project ->
-                val selected = project.id == activeProjectId
-                val deleting = project.id == deletingProjectId
+            workspaces.filterNot { isScratchWorkspace(it.workspaceUri) }.forEach { ws ->
+                val selected = ws.workspaceUri == activeWorkspaceUri
                 OrchSelectableRow(
-                    title = project.name,
-                    subtitle = project.repoUrl?.takeIf { it.isNotBlank() } ?: project.workspaceUri.takeIf { it.isNotBlank() },
+                    title = ws.label,
+                    subtitle = ws.repoUrl?.takeIf { it.isNotBlank() } ?: ws.workspaceUri,
                     selected = selected,
-                    enabled = deletingProjectId == null,
-                    onClick = { onSelectProject(project.id) },
-                    onLongClick = if (onDeleteProject != null) {
-                        { pendingDeleteProject = project }
-                    } else {
-                        null
-                    },
-                    onLongClickLabel = "Remove ${project.name}",
+                    onClick = { onSelectWorkspace(ws.workspaceUri) },
                     leading = {
                         Codicon(
                             glyph = Codicons.Folder,
@@ -373,45 +357,14 @@ fun ProjectPickerSheet(
                             size = 18.dp
                         )
                     },
-                    trailing = if (deleting) {
-                        {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.error
-                            )
-                        }
-                    } else {
-                        null
-                    }
                 )
             }
             Spacer(Modifier.height(4.dp))
             OrchPrimaryButton(
-                text = "New project",
-                onClick = onNewProject,
-                enabled = deletingProjectId == null,
+                text = "New workspace",
+                onClick = onNewWorkspace,
                 icon = Codicons.NewFolder,
                 modifier = Modifier.fillMaxWidth()
-            )
-        }
-    }
-
-    pendingDeleteProject?.let { project ->
-        OrchAlertDialog(
-            title = "Remove project?",
-            onDismiss = { pendingDeleteProject = null },
-            confirmLabel = "Remove",
-            confirmColor = MaterialTheme.colorScheme.error,
-            onConfirm = {
-                onDeleteProject?.invoke(project.id)
-                pendingDeleteProject = null
-            }
-        ) {
-            Text(
-                text = "This deletes all conversations in ${project.name} and removes its workspace folder from Orch.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }

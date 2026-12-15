@@ -1,7 +1,13 @@
 package com.orch.app
 
 import android.app.Application
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.os.Build
 import androidx.core.net.toUri
+import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
@@ -88,6 +94,8 @@ private fun scrubEvent(event: SentryEvent): SentryEvent {
 class OrchApplication : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
+        ensureFirebaseApp(this)
+        ensureNotificationChannels()
         val apiHost = BuildConfig.CLOUD_API_URL.toUri().host?.takeIf { it.isNotBlank() }
             ?: "api.orch.live"
         SentryAndroid.init(this) { options ->
@@ -124,6 +132,41 @@ class OrchApplication : Application(), SingletonImageLoader.Factory {
                 }
                 transaction
             }
+        }
+    }
+
+    private fun ensureNotificationChannels() {
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        val interactions = NotificationChannel(
+            "orch_interactions",
+            "Approvals & Questions",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Command approvals and agent questions requiring your input"
+            enableVibration(true)
+        }
+        val runs = NotificationChannel(
+            "orch_runs",
+            "Task Updates",
+            NotificationManager.IMPORTANCE_DEFAULT
+        ).apply {
+            description = "Completed and failed background tasks"
+        }
+        manager.createNotificationChannel(interactions)
+        manager.createNotificationChannel(runs)
+    }
+
+    companion object {
+        fun ensureFirebaseApp(context: Context) {
+            val appCtx = context.applicationContext
+            if (FirebaseApp.getApps(appCtx).isNotEmpty()) return
+            val options = FirebaseOptions.Builder()
+                .setApiKey(BuildConfig.FIREBASE_API_KEY)
+                .setApplicationId(BuildConfig.FIREBASE_APP_ID)
+                .setProjectId(BuildConfig.FIREBASE_PROJECT_ID)
+                .setGcmSenderId(BuildConfig.FIREBASE_MESSAGING_SENDER_ID)
+                .build()
+            FirebaseApp.initializeApp(appCtx, options)
         }
     }
 

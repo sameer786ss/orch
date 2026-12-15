@@ -7,10 +7,11 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
-    "./mastra": "./src/mastra.ts",
+    "./errors": "./src/errors.ts",
     "./routes": "./src/routes.ts",
     "./openapi": "./src/openapi.ts",
-    "./view": "./src/view.ts"
+    "./view": "./src/view.ts",
+    "./tool-display": "./src/tool-display.ts"
   },
   "scripts": {
     "gen": "tsx src/codegen/run.ts",
@@ -20,7 +21,7 @@
   },
   "dependencies": {
     "@hono/zod-openapi": "^1.6.4",
-    "hono": "^5.0.1",
+    "hono": "^5.0.2",
     "zod": "^4.6.7"
   },
   "devDependencies": {

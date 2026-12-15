@@ -43,10 +43,10 @@ import com.orch.app.ui.sheets.AttachmentSheet
 import com.orch.app.ui.sheets.FilesPanelContent
 import com.orch.app.ui.sheets.FilesSheet
 import com.orch.app.ui.sheets.ModelSheet
-import com.orch.app.ui.sheets.NewProjectSheet
-import com.orch.app.ui.sheets.ProjectPickerSheet
+import com.orch.app.ui.sheets.NewWorkspaceSheet
 import com.orch.app.ui.sheets.TerminalPanelContent
 import com.orch.app.ui.sheets.TerminalSheet
+import com.orch.app.ui.sheets.WorkspacePickerSheet
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchMotion
@@ -55,7 +55,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
-internal enum class Sheet { None, Attach, Projects, NewProject, Files, Terminal, Models, Account }
+internal enum class Sheet { None, Attach, Workspaces, NewWorkspace, Files, Terminal, Models, Account }
 
 @Composable
 internal fun DrawerHost(
@@ -73,23 +73,22 @@ internal fun DrawerHost(
     val budget by remember(vm) {
         vm.budget.map { it.budget }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = vm.budget.value.budget)
-    val activeSessionId by remember(vm) {
-        vm.chat.map { it.sessionId }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = vm.chat.value.sessionId)
+    val activeThreadId by remember(vm) {
+        vm.chat.map { it.threadId }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = vm.chat.value.threadId)
     val connectedCount by remember(vm) {
         vm.connectors.map { state -> state.items.count { it.connected } }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = vm.connectors.value.items.count { it.connected })
 
     SessionsDrawer(
-        projects = workspace.projects,
-        projectsFailed = workspace.projectsFailed,
+        workspacesFailed = workspace.workspacesFailed,
         sessions = workspace.sessions,
         loadFailed = workspace.sessionsFailed,
         onRetry = {
-            vm.workspaceController.refreshProjects()
+            vm.workspaceController.refreshWorkspaces()
             vm.sessionsController.refreshSessions()
         },
-        activeId = activeSessionId,
+        activeId = activeThreadId,
         userName = userName,
         userPhotoUrl = userPhotoUrl,
         budget = budget,
@@ -98,7 +97,7 @@ internal fun DrawerHost(
         onNewChat = onNewChat,
         onConnectors = onConnectors,
         onOpen = onOpen,
-        onDelete = vm.chatController::deleteSession,
+        onDelete = vm.chatController::deleteThread,
         onAccount = onAccount,
         drawerHazeState = drawerHazeState
     )
@@ -110,7 +109,7 @@ internal fun ChatPaneHost(
     isExpanded: Boolean,
     snackbarLift: Dp,
     onMenu: () -> Unit,
-    onPickProject: () -> Unit,
+    onPickWorkspace: () -> Unit,
     onOpenExplorer: () -> Unit,
     onOpenTerminal: () -> Unit,
     onAttach: () -> Unit,
@@ -133,8 +132,8 @@ internal fun ChatPaneHost(
         }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = emptyMap())
 
-    val title = remember(sessions, chat.sessionId) {
-        sessions.firstOrNull { it.id == chat.sessionId }?.title ?: "New chat"
+    val title = remember(sessions, chat.threadId) {
+        sessions.firstOrNull { it.id == chat.threadId }?.title ?: "New chat"
     }
 
     ChatScreen(
@@ -147,20 +146,18 @@ internal fun ChatPaneHost(
         snackbarLift = snackbarLift,
         showMenuButton = !isExpanded,
         onMenu = onMenu,
-        onPickProject = onPickProject,
+        onPickWorkspace = onPickWorkspace,
         onOpenExplorer = onOpenExplorer,
         onOpenTerminal = onOpenTerminal,
         onSend = vm.chatController::send,
         onStop = vm.chatController::stop,
         onAttach = onAttach,
         onPickModel = onPickModel,
-        onSwitchMode = vm.chatController::switchMode,
-        onApproveTool = vm.chatController::approveTool,
-        onRespondSuspension = vm.chatController::respondToolSuspension,
+        onApproveTool = vm.chatController::respondApproval,
+        onRespondQuestion = vm.chatController::respondQuestion,
         onRemoveAttachment = vm.chatController::removeAttachment,
         onOpenFile = vm.workspaceController::openFile,
-        onLoadEarlier = vm.chatController::loadEarlier,
-        onRetryLoad = { vm.chatController.openSession(chat.sessionId, force = true) },
+        onRetryLoad = { chat.threadId?.let { vm.chatController.openThread(it, force = true) } },
         onStartDictation = vm.chatController::startDictation,
         onPushDictationPcm = vm.chatController::pushDictationPcm,
         onStopDictation = vm.chatController::stopDictation,
@@ -264,43 +261,39 @@ internal fun SheetsHost(
 ) {
     when (sheet) {
         Sheet.None -> Unit
-        Sheet.Projects -> {
-            val projectsState by remember(vm) {
-                vm.workspace.map { it.projects to it.deletingProjectId }.distinctUntilChanged()
-            }.collectAsStateWithLifecycle(initialValue = vm.workspace.value.projects to vm.workspace.value.deletingProjectId)
-            val chatProjectState by remember(vm) {
-                vm.chat.map { it.project?.id to it.projectLocked }.distinctUntilChanged()
-            }.collectAsStateWithLifecycle(initialValue = vm.chat.value.project?.id to vm.chat.value.projectLocked)
-            ProjectPickerSheet(
-                projects = projectsState.first,
-                activeProjectId = chatProjectState.first,
-                deletingProjectId = projectsState.second,
-                startsNewChat = chatProjectState.second,
-                onSelectProject = { projectId ->
-                    if (projectId != chatProjectState.first) {
-                        vm.workspaceController.selectProject(projectId)
-                    }
+        Sheet.Workspaces -> {
+            val workspaces by remember(vm) {
+                vm.workspace.map { it.workspaces }.distinctUntilChanged()
+            }.collectAsStateWithLifecycle(initialValue = vm.workspace.value.workspaces)
+            val chatWs by remember(vm) {
+                vm.chat.map { it.workspaceUri to (it.threadId != null) }.distinctUntilChanged()
+            }.collectAsStateWithLifecycle(initialValue = vm.chat.value.workspaceUri to (vm.chat.value.threadId != null))
+            WorkspacePickerSheet(
+                workspaces = workspaces,
+                activeWorkspaceUri = chatWs.first,
+                startsNewChat = chatWs.second,
+                onSelectWorkspace = { workspaceUri ->
+                    vm.workspaceController.selectWorkspace(workspaceUri)
                     onSheetChange(Sheet.None)
                 },
-                onDeleteProject = vm.workspaceController::deleteProject,
-                onNewProject = {
-                    vm.workspaceController.clearProjectError()
-                    onSheetChange(Sheet.NewProject)
+                onNewWorkspace = {
+                    vm.workspaceController.clearWorkspaceError()
+                    onSheetChange(Sheet.NewWorkspace)
                 },
                 onDismiss = { onSheetChange(Sheet.None) }
             )
         }
-        Sheet.NewProject -> {
+        Sheet.NewWorkspace -> {
             val workspace by vm.workspace.collectAsStateWithLifecycle()
-            NewProjectSheet(
-                projectBusy = workspace.projectBusy,
-                projectError = workspace.projectError,
-                onCreateProject = { name, path, repoUrl ->
-                    vm.workspaceController.createProject(name, path, repoUrl) {
-                        if (sheet == Sheet.NewProject) onSheetChange(Sheet.None)
+            NewWorkspaceSheet(
+                workspaceBusy = workspace.workspaceBusy,
+                workspaceError = workspace.workspaceError,
+                onCreateWorkspace = { label, repoUrl, initGit ->
+                    vm.workspaceController.createWorkspace(label, repoUrl, initGit) {
+                        if (sheet == Sheet.NewWorkspace) onSheetChange(Sheet.None)
                     }
                 },
-                onClearError = vm.workspaceController::clearProjectError,
+                onClearError = vm.workspaceController::clearWorkspaceError,
                 onDismiss = { onSheetChange(Sheet.None) }
             )
         }

@@ -1,7 +1,7 @@
 import { useArtifactsStore } from "../../lib/artifacts";
 import { runtime } from "../../lib/runtime";
 import { IS_MAC } from "../../lib/utils";
-import { useCurrentWorkspace } from "../../lib/projects";
+import { useCurrentWorkspace } from "../../lib/workspaces";
 import { FinderLogo } from "../common/BrandIcons";
 import { useFileFinder } from "../panel/FileFinder";
 import { IconButton } from "../ui/Button";
@@ -11,8 +11,8 @@ import { useShell } from "./shellStore";
 import { UpdateBadge } from "./UpdateBadge";
 
 function Title() {
-  const { current } = useCurrentWorkspace();
-  return <div className="titlebar-title">{current?.name ?? "General Workspace"}</div>;
+  const { label } = useCurrentWorkspace();
+  return <div className="titlebar-title">{label}</div>;
 }
 
 function SidebarToggle() {

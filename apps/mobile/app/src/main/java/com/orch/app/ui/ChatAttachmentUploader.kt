@@ -5,8 +5,8 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Base64
 import android.webkit.MimeTypeMap
-import com.orch.app.protocol.MastraFilePayload
 import com.orch.app.protocol.apiError
+import com.orch.app.protocol.model.AttachmentInput
 import com.orch.app.protocol.model.ClientLimits
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -44,11 +44,11 @@ class ChatAttachmentUploader(
     suspend fun encodeAll(
         items: List<PendingAttachment>,
         activeLimits: ClientLimits,
-    ): List<MastraFilePayload> {
+    ): List<AttachmentInput> {
         if (items.isEmpty()) return emptyList()
         return withContext(Dispatchers.IO) {
             var totalBytes = 0L
-            val out = ArrayList<MastraFilePayload>(items.size)
+            val out = ArrayList<AttachmentInput>(items.size)
             val buffer = ByteArray(BUFFER_BYTES)
             for (item in items) {
                 val input = resolver.openInputStream(item.uri)
@@ -75,10 +75,11 @@ class ChatAttachmentUploader(
                     ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
                     ?: "application/octet-stream"
                 val base64 = Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP)
-                out += MastraFilePayload(
-                    data = "data:$mimeType;base64,$base64",
-                    mediaType = mimeType,
-                    filename = item.name,
+                out += AttachmentInput(
+                    name = item.name,
+                    mime = mimeType,
+                    dataUrl = "data:$mimeType;base64,$base64",
+                    sizeBytes = fileBytes,
                 )
             }
             out

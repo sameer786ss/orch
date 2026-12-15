@@ -2,22 +2,12 @@ package com.orch.app.data
 
 import com.orch.app.BuildConfig
 import com.orch.app.protocol.DictationEvent
-import com.orch.app.protocol.MastraCommandAck
-import com.orch.app.protocol.MastraFilePayload
-import com.orch.app.protocol.MastraMessagesPage
-import com.orch.app.protocol.MastraSessionState
-import com.orch.app.protocol.MastraThreadResponse
-import com.orch.app.protocol.MastraThreadsResponse
 import com.orch.app.protocol.OrchApiException
-import com.orch.app.protocol.OrchConstants
 import com.orch.app.protocol.OrchJson
 import com.orch.app.protocol.OrchNetwork
 import com.orch.app.protocol.TerminalClientFrame
 import com.orch.app.protocol.TerminalServerFrame
-import com.orch.app.protocol.ThreadInfo
 import com.orch.app.protocol.UserEvent
-import com.orch.app.protocol.bool
-import com.orch.app.protocol.model.AgentMode
 import com.orch.app.protocol.model.ApiError
 import com.orch.app.protocol.model.AuthExchangeRequest
 import com.orch.app.protocol.model.AuthExchangeResponse
@@ -27,17 +17,27 @@ import com.orch.app.protocol.model.BudgetStatus
 import com.orch.app.protocol.model.ComposioConnectRequest
 import com.orch.app.protocol.model.ComposioConnectResponse
 import com.orch.app.protocol.model.ComposioToolkitsResponse
-import com.orch.app.protocol.model.CreateProjectRequest
+import com.orch.app.protocol.model.CreateThreadRequest
 import com.orch.app.protocol.model.DirEntry
 import com.orch.app.protocol.model.FileContentResponse
 import com.orch.app.protocol.model.FileListResponse
 import com.orch.app.protocol.model.FileSearchMatch
 import com.orch.app.protocol.model.FileSearchResponse
-import com.orch.app.protocol.model.Project
-import com.orch.app.protocol.model.ThinkingLevel
+import com.orch.app.protocol.model.OkResponse
+import com.orch.app.protocol.model.PushRegisterRequest
+import com.orch.app.protocol.model.RegisterWorkspaceRequest
+import com.orch.app.protocol.model.RespondInteractionRequest
+import com.orch.app.protocol.model.SendPromptRequest
+import com.orch.app.protocol.model.StartRunResponse
+import com.orch.app.protocol.model.SteerRunRequest
+import com.orch.app.protocol.model.ThreadSnapshotResponse
+import com.orch.app.protocol.model.ThreadSummary
+import com.orch.app.protocol.model.ToolPolicy
 import com.orch.app.protocol.model.TranscribeTokenResponse
+import com.orch.app.protocol.model.UpdateThreadRequest
+import com.orch.app.protocol.model.WorkspaceRef
+import com.orch.app.protocol.model.WorkspaceWarmRequest
 import com.orch.app.protocol.runCatchingSuspend
-import com.orch.app.protocol.str
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.ResponseException
@@ -51,9 +51,9 @@ import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
+import io.ktor.client.request.patch
 import io.ktor.client.request.post
 import io.ktor.client.request.prepareGet
-import io.ktor.client.request.put
 import io.ktor.client.request.setBody
 import io.ktor.client.request.url
 import io.ktor.client.statement.HttpResponse
@@ -89,15 +89,19 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
 import java.io.File
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
+
+private fun JsonObject.str(key: String): String? =
+    (this[key] as? JsonPrimitive)?.contentOrNull
+
+private fun JsonObject.bool(key: String): Boolean? =
+    (this[key] as? JsonPrimitive)?.booleanOrNull
 
 class OrchRemoteApi(
     private val http: HttpClient,
@@ -105,8 +109,6 @@ class OrchRemoteApi(
     private val baseUrlProvider: () -> String = { BuildConfig.CLOUD_API_URL },
 ) {
     private val cleanBaseUrl: String get() = baseUrlProvider().trimEnd('/')
-    private val controllerBase: String
-        get() = "$cleanBaseUrl/api/agent-controller/${OrchConstants.ORCH_AGENT_CONTROLLER_ID}"
 
     private fun encodePathSegment(segment: String): String =
         URLEncoder.encode(segment, "UTF-8").replace("+", "%20")
@@ -145,36 +147,88 @@ class OrchRemoteApi(
     suspend fun budget(): BudgetStatus =
         http.get("$cleanBaseUrl/v1/budget").decodeOrThrow()
 
-    suspend fun listProjects(): List<Project> =
-        http.get("$cleanBaseUrl/v1/projects").decodeOrThrow()
+    suspend fun listWorkspaces(): List<WorkspaceRef> =
+        http.get("$cleanBaseUrl/v1/workspaces").decodeOrThrow()
 
-    suspend fun createProject(req: CreateProjectRequest): Project =
-        http.post("$cleanBaseUrl/v1/projects") {
+    suspend fun registerWorkspace(req: RegisterWorkspaceRequest): WorkspaceRef =
+        http.post("$cleanBaseUrl/v1/workspaces") {
             contentType(ContentType.Application.Json)
             setBody(req)
         }.decodeOrThrow()
 
-    suspend fun deleteProject(id: String) {
-        val resp = http.delete("$cleanBaseUrl/v1/projects/${encodePathSegment(id)}")
+    suspend fun warmWorkspace(workspaceUri: String) {
+        val resp = http.post("$cleanBaseUrl/v1/workspaces/warm") {
+            contentType(ContentType.Application.Json)
+            setBody(WorkspaceWarmRequest(workspaceUri = workspaceUri))
+        }
         if (resp.status.value !in 200..299) throw toApiErrorResponse(resp)
     }
 
-    suspend fun warmProject(id: String) {
-        val resp = http.post("$cleanBaseUrl/v1/projects/${encodePathSegment(id)}/warm")
-        if (resp.status.value !in 200..299) throw toApiErrorResponse(resp)
-    }
+    suspend fun listThreads(): List<ThreadSummary> =
+        http.get("$cleanBaseUrl/v1/threads").decodeOrThrow()
+
+    suspend fun createThread(req: CreateThreadRequest): ThreadSummary =
+        http.post("$cleanBaseUrl/v1/threads") {
+            contentType(ContentType.Application.Json)
+            setBody(req)
+        }.decodeOrThrow()
+
+    suspend fun getThread(id: String): ThreadSnapshotResponse =
+        http.get("$cleanBaseUrl/v1/threads/${encodePathSegment(id)}").decodeOrThrow()
+
+    suspend fun updateThread(id: String, req: UpdateThreadRequest): ThreadSummary =
+        http.patch("$cleanBaseUrl/v1/threads/${encodePathSegment(id)}") {
+            contentType(ContentType.Application.Json)
+            setBody(req)
+        }.decodeOrThrow()
+
+    suspend fun deleteThread(id: String): OkResponse =
+        http.delete("$cleanBaseUrl/v1/threads/${encodePathSegment(id)}").decodeOrThrow()
+
+    suspend fun startRun(threadId: String, req: SendPromptRequest): StartRunResponse =
+        http.post("$cleanBaseUrl/v1/threads/${encodePathSegment(threadId)}/runs") {
+            contentType(ContentType.Application.Json)
+            setBody(req)
+        }.decodeOrThrow()
+
+    suspend fun steerRun(threadId: String, req: SteerRunRequest): OkResponse =
+        http.post("$cleanBaseUrl/v1/threads/${encodePathSegment(threadId)}/steer") {
+            contentType(ContentType.Application.Json)
+            setBody(req)
+        }.decodeOrThrow()
+
+    suspend fun cancelRun(runId: String): OkResponse =
+        http.post("$cleanBaseUrl/v1/runs/${encodePathSegment(runId)}/cancel").decodeOrThrow()
+
+    suspend fun respondInteraction(interactionId: String, req: RespondInteractionRequest): OkResponse =
+        http.post("$cleanBaseUrl/v1/interactions/${encodePathSegment(interactionId)}/respond") {
+            contentType(ContentType.Application.Json)
+            setBody(req)
+        }.decodeOrThrow()
+
+    suspend fun listPolicies(): List<ToolPolicy> =
+        http.get("$cleanBaseUrl/v1/policies").decodeOrThrow()
+
+    suspend fun deletePolicy(id: String): OkResponse =
+        http.delete("$cleanBaseUrl/v1/policies/${encodePathSegment(id)}").decodeOrThrow()
+
+    suspend fun registerPush(req: PushRegisterRequest): OkResponse =
+        http.post("$cleanBaseUrl/v1/push/register") {
+            contentType(ContentType.Application.Json)
+            setBody(req)
+        }.decodeOrThrow()
 
     suspend fun composioToolkits(): ComposioToolkitsResponse =
-        http.get("$cleanBaseUrl/v1/composio/toolkits").decodeOrThrow()
+        http.get("$cleanBaseUrl/v1/gateway/composio/toolkits").decodeOrThrow()
 
     suspend fun composioConnect(req: ComposioConnectRequest): ComposioConnectResponse =
-        http.post("$cleanBaseUrl/v1/composio/connect") {
+        http.post("$cleanBaseUrl/v1/gateway/composio/connect") {
             contentType(ContentType.Application.Json)
             setBody(req)
         }.decodeOrThrow()
 
     suspend fun composioDisconnect(id: String) {
-        val resp = http.delete("$cleanBaseUrl/v1/composio/connections/${encodePathSegment(id)}")
+        val resp = http.delete("$cleanBaseUrl/v1/gateway/composio/connections/${encodePathSegment(id)}")
         if (resp.status.value !in 200..299) throw toApiErrorResponse(resp)
     }
 
@@ -197,189 +251,7 @@ class OrchRemoteApi(
         }.decodeOrThrow()
 
     suspend fun createTranscribeToken(): TranscribeTokenResponse =
-        http.post("$cleanBaseUrl/v1/transcribe/token").decodeOrThrow()
-
-    suspend fun listThreads(
-        userId: String,
-        workspaceUri: String? = null,
-        limit: Int = 100,
-    ): List<ThreadInfo> {
-        val resp = http.get("$controllerBase/sessions/$userId/threads") {
-            parameter("limit", limit)
-            if (!workspaceUri.isNullOrBlank()) {
-                parameter("tags", OrchJson.encodeToString(mapOf("workspaceUri" to workspaceUri)))
-            }
-        }
-        return resp.decodeOrThrow<MastraThreadsResponse>().threads
-    }
-
-    suspend fun listThreadMessages(
-        userId: String,
-        threadId: String,
-        page: Int = 0,
-        perPage: Int = 80,
-    ): MastraMessagesPage {
-        val sessionId = "$userId:$threadId"
-        val resp = http.get("$controllerBase/sessions/$sessionId/threads/$threadId/messages") {
-            parameter("page", page)
-            parameter("perPage", perPage)
-            parameter("orderBy[field]", "createdAt")
-            parameter("orderBy[direction]", "DESC")
-        }
-        return resp.decodeOrThrow()
-    }
-
-    suspend fun createControllerSession(
-        userId: String,
-        threadId: String,
-        workspaceUri: String,
-    ) {
-        val sessionId = "$userId:$threadId"
-        val body = buildJsonObject {
-            put("sessionId", sessionId)
-            put("resourceId", userId)
-            put("threadId", threadId)
-            put("tags", buildJsonObject { put("workspaceUri", workspaceUri) })
-        }
-        val resp = http.post("$controllerBase/sessions") {
-            contentType(ContentType.Application.Json)
-            setBody(body)
-        }
-        if (resp.status.value !in 200..299) throw toApiErrorResponse(resp)
-    }
-
-    suspend fun sessionState(userId: String, threadId: String): MastraSessionState {
-        val sessionId = "$userId:$threadId"
-        return http.get("$controllerBase/sessions/$sessionId") {
-            parameter("threadId", threadId)
-        }.decodeOrThrow()
-    }
-
-    suspend fun setSessionState(userId: String, threadId: String, updates: JsonObject) {
-        val sessionId = "$userId:$threadId"
-        val resp = http.put("$controllerBase/sessions/$sessionId/state") {
-            contentType(ContentType.Application.Json)
-            setBody(buildJsonObject { put("state", updates) })
-        }
-        if (resp.status.value !in 200..299) throw toApiErrorResponse(resp)
-    }
-
-    suspend fun switchMode(userId: String, threadId: String, modeId: AgentMode) {
-        val sessionId = "$userId:$threadId"
-        val resp = http.post("$controllerBase/sessions/$sessionId/mode") {
-            contentType(ContentType.Application.Json)
-            setBody(buildJsonObject { put("modeId", modeId.value) })
-        }
-        if (resp.status.value !in 200..299) throw toApiErrorResponse(resp)
-    }
-
-    suspend fun switchModel(
-        userId: String,
-        threadId: String,
-        modelId: String,
-        thinkingLevel: ThinkingLevel?,
-    ) {
-        val sessionId = "$userId:$threadId"
-        val body = buildJsonObject {
-            put("modelId", modelId)
-            if (thinkingLevel != null) put("thinkingLevel", thinkingLevel.value)
-        }
-        val resp = http.post("$controllerBase/sessions/$sessionId/model") {
-            contentType(ContentType.Application.Json)
-            setBody(body)
-        }
-        if (resp.status.value !in 200..299) throw toApiErrorResponse(resp)
-    }
-
-    suspend fun sendOrFollowUpMessage(
-        userId: String,
-        threadId: String,
-        content: String,
-        files: List<MastraFilePayload>,
-        workspaceUri: String,
-        followUp: Boolean,
-    ) {
-        val sessionId = "$userId:$threadId"
-        val endpoint = if (followUp) "follow-up" else "messages"
-        val body = buildJsonObject {
-            put("message", content)
-            if (files.isNotEmpty()) {
-                put("files", OrchJson.encodeToJsonElement(
-                    kotlinx.serialization.builtins.ListSerializer(MastraFilePayload.serializer()),
-                    files,
-                ))
-            }
-            put("requestContext", buildJsonObject { put("workspaceUri", workspaceUri) })
-        }
-        val resp = http.post("$controllerBase/sessions/$sessionId/$endpoint") {
-            contentType(ContentType.Application.Json)
-            setBody(body)
-        }
-        if (resp.status.value !in 200..299) throw toApiErrorResponse(resp)
-    }
-
-    suspend fun abortRun(userId: String, threadId: String) {
-        val sessionId = "$userId:$threadId"
-        val resp = http.post("$controllerBase/sessions/$sessionId/abort")
-        if (resp.status.value !in 200..299) throw toApiErrorResponse(resp)
-    }
-
-    suspend fun approveToolCall(
-        userId: String,
-        threadId: String,
-        toolCallId: String,
-        approved: Boolean,
-        alwaysAllowCategory: Boolean,
-    ): MastraCommandAck {
-        val sessionId = "$userId:$threadId"
-        val body = buildJsonObject {
-            put("toolCallId", toolCallId)
-            put("approved", approved)
-            if (alwaysAllowCategory) put("alwaysAllowCategory", true)
-        }
-        return http.post("$controllerBase/sessions/$sessionId/tool-approval") {
-            contentType(ContentType.Application.Json)
-            setBody(body)
-        }.decodeOrThrow()
-    }
-
-    suspend fun respondToolSuspension(
-        userId: String,
-        threadId: String,
-        toolCallId: String,
-        resumeData: JsonElement,
-    ): MastraCommandAck {
-        val sessionId = "$userId:$threadId"
-        val body = buildJsonObject {
-            put("toolCallId", toolCallId)
-            put("resumeData", resumeData)
-        }
-        return http.post("$controllerBase/sessions/$sessionId/tool-suspension") {
-            contentType(ContentType.Application.Json)
-            setBody(body)
-        }.decodeOrThrow()
-    }
-
-    suspend fun cloneThread(userId: String, sourceThreadId: String): MastraThreadResponse {
-        val sessionId = "$userId:$sourceThreadId"
-        val resp = http.post("$controllerBase/sessions/$sessionId/threads/clone") {
-            contentType(ContentType.Application.Json)
-            setBody(buildJsonObject { put("sourceThreadId", sourceThreadId) })
-        }
-        return resp.decodeOrThrow()
-    }
-
-    suspend fun deleteThread(userId: String, threadId: String) {
-        val sessionId = "$userId:$threadId"
-        val resp = http.delete("$controllerBase/sessions/$sessionId/threads/$threadId")
-        if (resp.status.value !in 200..299) throw toApiErrorResponse(resp)
-    }
-
-    fun streamSessionEvents(userId: String, threadId: String): Flow<JsonObject> =
-        streamSse(JsonObject.serializer()) {
-            url("$controllerBase/sessions/$userId:$threadId/stream")
-            parameter("displayState", "false")
-        }
+        http.post("$cleanBaseUrl/v1/gateway/transcribe/token").decodeOrThrow()
 
     private suspend fun streamBytesToChannel(
         requestBuilder: HttpRequestBuilder.() -> Unit,
@@ -431,14 +303,11 @@ class OrchRemoteApi(
         }
     }
 
-    fun streamUserEvents(
-        workspaceUri: String? = null,
-        lastEventId: String? = null,
-    ): Flow<UserEvent> = streamSse(UserEvent.serializer()) {
-        url("$cleanBaseUrl/v1/events")
-        if (workspaceUri != null) parameter("workspaceUri", workspaceUri)
-        if (!lastEventId.isNullOrBlank()) header(HttpHeaders.LastEventID, lastEventId)
-    }
+    fun streamUserEvents(lastEventId: String? = null): Flow<UserEvent> =
+        streamSse(UserEvent.serializer()) {
+            url("$cleanBaseUrl/v1/events")
+            if (!lastEventId.isNullOrBlank()) header(HttpHeaders.LastEventID, lastEventId)
+        }
 
     private fun wsBaseUrl(): String =
         cleanBaseUrl.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://")

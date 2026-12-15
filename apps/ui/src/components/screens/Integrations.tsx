@@ -16,6 +16,7 @@ import { errorMessage } from "../../lib/transport";
 import { ConnectorIcon } from "../common/ConnectorIcon";
 import { Button, IconButton } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
+import { ShimmerBlock } from "../ui/Shimmer";
 
 type Pending = { slug: string; kind: "connect" | "disconnect" };
 
@@ -61,15 +62,9 @@ function ConnectorCard({
       <div className="int-card-foot">
         <span className="int-status" data-state={own ? "pending" : connector.connected ? "connected" : "idle"}>
           {own === "connect" ? (
-            <>
-              <span className="spinner int-spinner" aria-hidden="true" />
-              <span className="shimmer-text">Authorizing…</span>
-            </>
+            <span className="shimmer-text">Authorizing…</span>
           ) : own === "disconnect" ? (
-            <>
-              <span className="spinner int-spinner" aria-hidden="true" />
-              <span className="shimmer-text">Disconnecting…</span>
-            </>
+            <span className="shimmer-text">Disconnecting…</span>
           ) : connector.connected ? (
             <>
               <Codicon name="check" />
@@ -296,7 +291,7 @@ export function Integrations() {
   if (isPending && !loaded) {
     return (
       <div className="center">
-        <span className="spinner" data-size="lg" role="status" aria-label="Loading integrations" />
+        <ShimmerBlock width={160} height={14} label="Loading integrations" />
       </div>
     );
   }

@@ -10,7 +10,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -64,6 +63,7 @@ import com.orch.app.R
 import com.orch.app.ui.components.OrchBanner
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchMotion
+import com.orch.app.ui.theme.OrchShimmerText
 import com.orch.app.ui.theme.OrchTheme
 import com.orch.app.ui.theme.obsidianAmbientBackdrop
 import com.orch.app.ui.theme.obsidianGlass
@@ -223,21 +223,10 @@ fun AuthScreen(
                             label = "signInContent"
                         ) { loading ->
                             if (loading) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        color = MaterialTheme.colorScheme.primary,
-                                        strokeWidth = 2.dp
-                                    )
-                                    Text(
-                                        text = "Signing in…",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
+                                OrchShimmerText(
+                                    text = "Signing in…",
+                                    style = MaterialTheme.typography.titleSmall
+                                )
                             } else {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,

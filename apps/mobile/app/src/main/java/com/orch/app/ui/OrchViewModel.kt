@@ -2,6 +2,7 @@ package com.orch.app.ui
 
 import android.app.Application
 import android.net.Uri
+import android.os.Build
 import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -15,7 +16,8 @@ import com.orch.app.data.OrchPreferences
 import com.orch.app.data.OrchSentry
 import com.orch.app.protocol.UserEvent
 import com.orch.app.protocol.model.BudgetStatus
-import com.orch.app.protocol.model.Project
+import com.orch.app.protocol.model.PushPlatform
+import com.orch.app.protocol.model.PushRegisterRequest
 import com.orch.app.protocol.runCatchingSuspend
 import com.orch.app.protocol.toApiError
 import com.orch.app.terminal.TerminalUi
@@ -29,7 +31,6 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import java.io.File
 
 data class BudgetUi(
     val budget: BudgetStatus? = null,
@@ -49,7 +50,7 @@ class OrchViewModel(
     private val _workspace = MutableStateFlow(WorkspaceUi())
     val workspace: StateFlow<WorkspaceUi> = _workspace.asStateFlow()
 
-    private val _chat = MutableStateFlow(ChatUi(sessionId = ChatStreamViewModel.newSessionId()))
+    private val _chat = MutableStateFlow(ChatUi())
 
     private val _budget = MutableStateFlow(BudgetUi())
     val budget: StateFlow<BudgetUi> = _budget.asStateFlow()
@@ -70,9 +71,8 @@ class OrchViewModel(
         reportError = ::report
     )
 
-    private var onProjectChangedForChat: ((Project?) -> Unit)? = null
-    private var onProjectDeletedForChat: ((String, Project?) -> Unit)? = null
-    private var onStartNewChat: ((String?) -> Unit)? = null
+    private var onWorkspaceSelectedForChat: ((String, String) -> Unit)? = null
+    private var onStartNewChat: ((String, String) -> Unit)? = null
 
     val workspaceController = WorkspaceViewModel(
         scope = viewModelScope,
@@ -81,17 +81,10 @@ class OrchViewModel(
         artifactLoader = artifactLoader,
         resolver = resolver,
         workspaceState = _workspace,
-        currentSessionId = { _chat.value.sessionId },
         currentWorkspaceUri = { _chat.value.workspaceUri },
-        isChatProjectLocked = { _chat.value.projectLocked },
-        onProjectChangedForChat = { project -> onProjectChangedForChat?.invoke(project) },
-        onProjectDeleted = { deletedId, deletedWorkspace, nextProject ->
-            if (deletedWorkspace != null) {
-                sessionsController.removeWorkspaceSessions(deletedWorkspace)
-            }
-            onProjectDeletedForChat?.invoke(deletedId, nextProject)
-        },
-        onStartNewChat = { projectId -> onStartNewChat?.invoke(projectId) },
+        isThreadStarted = { _chat.value.threadId != null },
+        onWorkspaceSelectedForChat = { uri, label -> onWorkspaceSelectedForChat?.invoke(uri, label) },
+        onStartNewChat = { uri, label -> onStartNewChat?.invoke(uri, label) },
         emitNotice = ::emitNotice,
         reportError = ::report
     )
@@ -100,24 +93,17 @@ class OrchViewModel(
         scope = viewModelScope,
         core = core,
         preferences = preferences,
-        artifactLoader = artifactLoader,
         resolver = resolver,
         workspaceState = _workspace,
         chatState = _chat,
         sessionsVm = sessionsController,
-        findProjectForWorkspace = { path, list -> workspaceController.findProjectForWorkspace(path, list) },
-        loadProjects = { workspaceController.loadProjects() },
-        onRefreshBudget = ::refreshBudget,
-        onFileWritten = { path -> workspaceController.onFileWritten(path) },
-        onWorkspaceChanged = { workspace -> workspaceController.onChatWorkspaceChanged(workspace) },
-        onSessionProjectResolved = { projectId -> workspaceController.syncActiveProject(projectId) },
+        onWorkspaceResolved = { uri, label -> workspaceController.syncActiveWorkspace(uri, label) },
         emitNotice = ::emitNotice,
         reportError = ::report
     )
 
     init {
-        onProjectChangedForChat = chatController::onActiveProjectChanged
-        onProjectDeletedForChat = chatController::onProjectDeleted
+        onWorkspaceSelectedForChat = chatController::onWorkspaceSelected
         onStartNewChat = chatController::newChat
 
         bootstrapAll()
@@ -156,8 +142,25 @@ class OrchViewModel(
             chatController.setLimits(boot.limits)
             _budget.value = BudgetUi(budget = boot.budget, loading = false)
             chatController.applyModels(boot.models, savedModelIdDeferred.await(), savedEffortDeferred.await())
-            workspaceController.applyProjects(boot.projects)
-            sessionsController.refreshSessions()
+            workspaceController.applyWorkspaces(boot.workspaces)
+            sessionsController.applyInitialThreads(boot.threads)
+
+            registerFcmPushToken()
+        }
+    }
+
+    fun registerFcmPushToken() {
+        viewModelScope.launch {
+            val token = authManager.getFcmToken() ?: return@launch
+            runCatchingSuspend {
+                core.api.registerPush(
+                    PushRegisterRequest(
+                        platform = PushPlatform.ANDROID_FCM,
+                        fcmToken = token,
+                        deviceLabel = Build.MODEL,
+                    )
+                )
+            }
         }
     }
 
@@ -181,13 +184,14 @@ class OrchViewModel(
                         message = "User event stream requested full resync",
                         level = SentryLevel.WARNING
                     )
-                    workspaceController.refreshProjects()
+                    workspaceController.refreshWorkspaces()
                     sessionsController.refreshSessions()
                     refreshBudget()
                     connectorsController.loadConnectors(force = true)
                     chatController.handleResyncRequired()
                 }
                 is UserEvent.Heartbeat -> Unit
+                else -> chatController.applyUserEvent(event)
             }
         }
     }

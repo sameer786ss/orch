@@ -1,5 +1,5 @@
-export const OM_OBSERVATION_TOKENS = 24_000;
-export const OM_REFLECTION_TOKENS = 40_000;
+export const COMPACTION_THRESHOLD_RATIO = 0.80;
+export const COMPACTION_THRESHOLD_PCT = 80;
 
 export const MAX_ATTACHMENT_SOURCE_BYTES = 10 * 1024 * 1024;
 export const MAX_ATTACHMENT_TOTAL_BYTES = 15 * 1024 * 1024;
@@ -7,20 +7,25 @@ export const MAX_ATTACHMENT_TOTAL_BYTES = 15 * 1024 * 1024;
 export const MAX_DIR_ENTRIES = 5_000;
 export const MAX_SEARCH_RESULTS = 200;
 export const MAX_TEXT_FILE_BYTES = 2 * 1024 * 1024;
+export const MAX_WEB_SEARCH_RESULTS = 5;
 
 export const STREAM_KEEPALIVE_SECS = 15;
+export const COMMAND_FOREGROUND_TIMEOUT_MS = 30_000;
 export const E2B_IDLE_PAUSE_SECS = 40;
 export const MONTHLY_BUDGET_USD = 20;
 
-export const CLOUD_SCRATCH_WORKSPACE = "cloud://scratch";
-export const LOCAL_SCRATCH_WORKSPACE = "local://scratch";
+export const CLOUD_DEFAULT_WORKSPACE = "cloud://default";
+export const LOCAL_DEFAULT_WORKSPACE = "local://default";
 export const CLOUD_WORKSPACE_PREFIX = "cloud://";
+export const DEFAULT_WORKSPACE_LABEL = "Default";
+
 export const DEFAULT_CLOUD_API_URL = "https://api.orch.live";
 export const DEFAULT_WEB_APP_URL = "https://orch.live";
+export const DEFAULT_APP_URL = "https://code.orch.live";
 
 export const NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1";
+export const GEMINI_OPENAI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai";
 export const UTILITY_MODEL_ID = "gemini-3.5-flash-lite";
-export const ORCH_AGENT_CONTROLLER_ID = "orch";
 
 export const THINKING_LEVELS = ["low", "medium", "high"] as const;
 export type CanonicalThinkingLevel = (typeof THINKING_LEVELS)[number];
@@ -36,6 +41,13 @@ export const RASTER_EXTENSIONS = [
   "ico",
   "tiff",
 ] as const;
+
+export const VISION_MIME_TYPES = new Set<string>([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+]);
 
 export const IMAGE_VIEWER_EXTENSIONS = [
   ...RASTER_EXTENSIONS,
@@ -142,6 +154,10 @@ export const MODEL_CATALOG: readonly StaticModelDefinition[] = [
 
 export const DEFAULT_MODEL_ID = MODEL_CATALOG[0]!.id;
 
+export function findModelDefinition(modelId?: string | null): StaticModelDefinition {
+  return MODEL_CATALOG.find((m) => m.id === modelId) ?? MODEL_CATALOG[0]!;
+}
+
 export function toModelOptionDtos() {
   return MODEL_CATALOG.map((m) => ({
     id: m.id,
@@ -159,7 +175,7 @@ export function getModelPricing(modelId?: string): {
   costInputPerM: number;
   costOutputPerM: number;
 } {
-  const model = MODEL_CATALOG.find((m) => m.id === modelId) ?? MODEL_CATALOG[0]!;
+  const model = findModelDefinition(modelId);
   return {
     costInputPerM: model.costInputPerM,
     costOutputPerM: model.costOutputPerM,

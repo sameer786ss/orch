@@ -1,26 +1,19 @@
-import { memo, useEffect, useState } from "react";
-import type { AgentControllerThreadInfo } from "@mastra/client-js";
+import { memo, useEffect, useMemo, useState } from "react";
+import type { ThreadSummaryDto } from "@orch/api-client";
 import { Progress as ProgressPrimitive } from "radix-ui";
 import { useAuthStore } from "../../lib/auth";
 import { refreshConnectors } from "../../lib/connectors";
-import {
-  useBudgetQuery,
-  useCurrentWorkspace,
-  useThreadsQuery,
-  useWorkspaceSelection,
-  type WorkspaceRef,
-} from "../../lib/projects";
 import { useChatStore } from "../../lib/store";
 import { formatRelativeTime, formatUsd } from "../../lib/utils";
+import { useBudgetQuery, useThreadsQuery } from "../../lib/workspaces";
 import { Avatar } from "../common/Avatar";
 import { Button, IconButton } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
 import { ConfirmDialog } from "../ui/Dialog";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/Menu";
+import { ShimmerText } from "../ui/Shimmer";
 import { Tooltip } from "../ui/Tooltip";
-import { useAccountDialog } from "../projects/AccountDialog";
-import { useNewProjectDialog } from "../projects/NewProjectDialog";
-import { ProjectIcon } from "../projects/ProjectMenu";
+import { useAccountDialog } from "./AccountDialog";
 import { useShell } from "./shellStore";
 
 const showChat = () => {
@@ -63,35 +56,42 @@ function useMinuteTick(active: boolean) {
   }, [active]);
 }
 
-const SessionRow = memo(function SessionRow({
-  session,
+function isThreadRunning(t: ThreadSummaryDto): boolean {
+  return t.activeRunStatus === "running" || t.activeRunStatus === "waiting_interaction";
+}
+
+const ThreadRow = memo(function ThreadRow({
+  thread,
   active,
   onRequestDelete,
 }: {
-  session: AgentControllerThreadInfo;
+  thread: ThreadSummaryDto;
   active: boolean;
-  onRequestDelete: (session: AgentControllerThreadInfo) => void;
+  onRequestDelete: (thread: ThreadSummaryDto) => void;
 }) {
-  const selectSession = useChatStore((s) => s.selectSession);
-  const branchSession = useChatStore((s) => s.branchSession);
-  const title = session.title || "New conversation";
+  const selectThread = useChatStore((s) => s.selectThread);
+  const title = thread.title || "New conversation";
+  const running = isThreadRunning(thread);
 
   return (
-    <div className="row" data-depth="1" data-active={active}>
+    <div className="row thread-row" data-active={active}>
       <button
         type="button"
-        className="row-main"
-        title={title}
+        className="row-main thread-row-main"
+        title={`${title} · ${thread.workspaceLabel}`}
         aria-current={active ? "page" : undefined}
         onClick={() => {
-          void selectSession(session.id, session.state === "active");
+          void selectThread(thread.id);
           showChat();
         }}
       >
-        <span className="row-label">{title}</span>
+        <span className="thread-row-title truncate">
+          {running ? <ShimmerText>{title}</ShimmerText> : title}
+        </span>
+        <span className="thread-row-ws truncate">{thread.workspaceLabel}</span>
       </button>
-      {session.updatedAt && (
-        <span className="row-meta">{formatRelativeTime(session.updatedAt)}</span>
+      {thread.updatedAt && (
+        <span className="row-meta">{formatRelativeTime(thread.updatedAt)}</span>
       )}
       <span className="row-actions">
         <Menu>
@@ -101,14 +101,7 @@ const SessionRow = memo(function SessionRow({
             </Button>
           </MenuTrigger>
           <MenuContent align="start" side="right">
-            <MenuItem onSelect={() => { void branchSession(session.id); showChat(); }}>
-              <Codicon name="copy" />
-              <span className="row-label">
-                Branch conversation
-                <span className="menu-hint">Fork into a new thread</span>
-              </span>
-            </MenuItem>
-            <MenuItem data-danger="" onSelect={() => onRequestDelete(session)}>
+            <MenuItem data-danger="" onSelect={() => onRequestDelete(thread)}>
               <Codicon name="trash" />
               <span className="row-label">
                 Delete conversation
@@ -122,99 +115,34 @@ const SessionRow = memo(function SessionRow({
   );
 });
 
-function ProjectRow({
-  project,
-  current,
-  locked,
-  onRequestRemove,
-}: {
-  project: WorkspaceRef;
-  current: boolean;
-  locked: boolean;
-  onRequestRemove: (project: WorkspaceRef) => void;
-}) {
-  const switchTo = useWorkspaceSelection((s) => s.select);
-  const busy = useWorkspaceSelection((s) => s.busy);
-
-  return (
-    <div className="row" data-current={current || undefined}>
-      <button
-        type="button"
-        className="row-main"
-        title={project.path}
-        disabled={locked && !current}
-        onClick={() => {
-          if (!current) switchTo(project.id);
-          showChat();
-        }}
-      >
-        <ProjectIcon project={project} open={current} />
-        <span className="row-label">{project.name}</span>
-      </button>
-      <span className="row-actions">
-        <Menu>
-          <MenuTrigger asChild>
-            <Button icon size="xs" aria-label={`${project.name} options`} disabled={busy}>
-              <Codicon name="ellipsis" />
-            </Button>
-          </MenuTrigger>
-          <MenuContent align="start" side="right">
-            <MenuItem data-danger="" onSelect={() => onRequestRemove(project)}>
-              <Codicon name="trash" />
-              <span className="row-label">
-                {__ORCH_IS_WEB__ ? "Delete project" : "Remove project"}
-                <span className="menu-hint">
-                  {__ORCH_IS_WEB__
-                    ? "Deletes cloud workspace and all project chats"
-                    : "Clears local chats; files stay on disk"}
-                </span>
-              </span>
-            </MenuItem>
-          </MenuContent>
-        </Menu>
-      </span>
-    </div>
-  );
-}
-
-function ConversationsAndProjects() {
-  const { projects: all, current, workspacePath } = useCurrentWorkspace();
-  const { data: sessions = [] } = useThreadsQuery(workspacePath);
-  const currentSessionId = useChatStore((s) => s.currentSessionId);
-  const deleteSession = useChatStore((s) => s.deleteSession);
+function ThreadList() {
+  const { data: threads = [] } = useThreadsQuery();
+  const currentThreadId = useChatStore((s) => s.currentThreadId);
+  const deleteThread = useChatStore((s) => s.deleteThread);
   const view = useShell((s) => s.view);
-  const busy = useWorkspaceSelection((s) => s.busy);
-  const error = useWorkspaceSelection((s) => s.error);
-  const dismissError = useWorkspaceSelection((s) => s.dismissError);
-  const selectGeneral = useWorkspaceSelection((s) => s.selectGeneral);
-  const removeProject = useWorkspaceSelection((s) => s.remove);
-  const openProjectDialog = useNewProjectDialog((s) => s.setOpen);
-  const [pendingSession, setPendingSession] = useState<AgentControllerThreadInfo | null>(null);
-  const [pendingProject, setPendingProject] = useState<WorkspaceRef | null>(null);
+  const sidebarOpen = useShell((s) => s.sidebarOpen);
+  const [query, setQuery] = useState("");
+  const [pendingDelete, setPendingDelete] = useState<ThreadSummaryDto | null>(null);
   const [deleting, setDeleting] = useState(false);
 
-  const sidebarOpen = useShell((s) => s.sidebarOpen);
-  const locked = busy;
-  const isGeneral = current === null;
   useMinuteTick(sidebarOpen);
 
-  const confirmDeleteSession = async () => {
-    if (!pendingSession) return;
-    setDeleting(true);
-    try {
-      await deleteSession(pendingSession.id);
-      setPendingSession(null);
-    } finally {
-      setDeleting(false);
-    }
-  };
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return threads;
+    return threads.filter(
+      (t) =>
+        t.title.toLowerCase().includes(q) ||
+        t.workspaceLabel.toLowerCase().includes(q),
+    );
+  }, [threads, query]);
 
-  const confirmRemoveProject = async () => {
-    if (!pendingProject) return;
+  const confirmDelete = async () => {
+    if (!pendingDelete) return;
     setDeleting(true);
     try {
-      await removeProject(pendingProject.id);
-      setPendingProject(null);
+      await deleteThread(pendingDelete.id);
+      setPendingDelete(null);
     } finally {
       setDeleting(false);
     }
@@ -222,111 +150,51 @@ function ConversationsAndProjects() {
 
   return (
     <>
-      <div className="side-scroll">
-        {error && (
-          <div className="alert" role="alert">
-            <span>{error}</span>
-            <IconButton label="Dismiss" size="xs" onClick={dismissError}>
-              <Codicon name="close" />
-            </IconButton>
-          </div>
-        )}
-
-        <div className="side-section">
-          <span>Conversations</span>
-        </div>
-        <nav className="side-list" aria-label="General conversations">
-          <div className="row" data-current={isGeneral || undefined}>
-            <button
-              type="button"
-              className="row-main"
-              title="General conversations (shared scratch workspace)"
-              disabled={locked && !isGeneral}
-              onClick={() => {
-                if (!isGeneral) void selectGeneral();
-                showChat();
-              }}
-            >
-              <Codicon name="comment" />
-              <span className="row-label">General</span>
-            </button>
-          </div>
-          {isGeneral && sessions.length === 0 && <p className="side-empty">No conversations yet</p>}
-          {isGeneral &&
-            sessions.map((session) => (
-              <SessionRow
-                key={session.id}
-                session={session}
-                active={view === "chat" && session.id === currentSessionId}
-                onRequestDelete={setPendingSession}
-              />
-            ))}
-        </nav>
-
-        <div className="side-section">
-          <span>Projects</span>
-          <IconButton
-            label="New project"
-            side="right"
-            size="xs"
-            disabled={locked}
-            onClick={() => openProjectDialog(true)}
-          >
-            <Codicon name="add" />
+      <div className="side-search">
+        <Codicon name="search" />
+        <input
+          type="search"
+          className="side-search-input"
+          placeholder="Search threads…"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          aria-label="Search threads"
+        />
+        {query && (
+          <IconButton size="xs" label="Clear search" onClick={() => setQuery("")}>
+            <Codicon name="close" />
           </IconButton>
+        )}
+      </div>
+      <div className="side-scroll">
+        <div className="side-section">
+          <span>Threads</span>
         </div>
-        <nav className="side-list" aria-label="Projects">
-          {all.length === 0 && <p className="side-empty">No projects yet</p>}
-          {all.map((project) => {
-            const isCurrent = project.id === current?.id;
-            return (
-              <div key={project.id}>
-                <ProjectRow
-                  project={project}
-                  current={isCurrent}
-                  locked={locked}
-                  onRequestRemove={setPendingProject}
-                />
-                {isCurrent && sessions.length === 0 && <p className="side-empty">No conversations yet</p>}
-                {isCurrent &&
-                  sessions.map((session) => (
-                    <SessionRow
-                      key={session.id}
-                      session={session}
-                      active={view === "chat" && session.id === currentSessionId}
-                      onRequestDelete={setPendingSession}
-                    />
-                  ))}
-              </div>
-            );
-          })}
+        <nav className="side-list" aria-label="Threads">
+          {filtered.length === 0 && (
+            <p className="side-empty">
+              {query.trim() ? "No matching threads" : "No conversations yet"}
+            </p>
+          )}
+          {filtered.map((thread) => (
+            <ThreadRow
+              key={thread.id}
+              thread={thread}
+              active={view === "chat" && thread.id === currentThreadId}
+              onRequestDelete={setPendingDelete}
+            />
+          ))}
         </nav>
       </div>
 
       <ConfirmDialog
-        open={pendingSession !== null}
-        onOpenChange={(next) => !next && setPendingSession(null)}
+        open={pendingDelete !== null}
+        onOpenChange={(next) => !next && setPendingDelete(null)}
         title="Delete conversation?"
         description="This permanently deletes this conversation and its history. This action can't be undone."
         confirmLabel="Delete"
         pending={deleting}
-        onConfirm={confirmDeleteSession}
-      />
-
-      <ConfirmDialog
-        open={pendingProject !== null}
-        onOpenChange={(next) => !next && setPendingProject(null)}
-        title={__ORCH_IS_WEB__ ? "Delete cloud project?" : "Remove local project?"}
-        description={
-          pendingProject
-            ? __ORCH_IS_WEB__
-              ? `This deletes ${pendingProject.name} from Orch across all devices, removes its cloud workspace, and permanently deletes all conversations for this project.`
-              : `This removes ${pendingProject.name} from Orch and clears its local conversation history. Your files on disk stay untouched.`
-            : ""
-        }
-        confirmLabel={__ORCH_IS_WEB__ ? "Delete project" : "Remove project"}
-        pending={deleting}
-        onConfirm={confirmRemoveProject}
+        onConfirm={confirmDelete}
       />
     </>
   );
@@ -427,7 +295,7 @@ export function Sidebar() {
             <span className="row-label">Integrations</span>
           </button>
         </nav>
-        <ConversationsAndProjects />
+        <ThreadList />
         <div className="side-foot">
           <Usage />
           <Account />

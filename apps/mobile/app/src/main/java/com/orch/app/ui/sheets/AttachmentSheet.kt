@@ -15,7 +15,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.orch.app.ui.components.OrchBottomSheet
-import com.orch.app.ui.components.OrchIconBadge
 import com.orch.app.ui.components.OrchSheetHeader
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
@@ -81,15 +80,14 @@ private fun AttachmentSourceTile(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.padding(14.dp)
         ) {
-            OrchIconBadge(
-                size = 38.dp,
-                containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                shape = MaterialTheme.shapes.small
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.size(32.dp)
             ) {
                 Codicon(
                     glyph = icon,
                     contentDescription = null,
-                    size = 18.dp,
+                    size = 20.dp,
                     tint = OrchTheme.colors.glassHighlight
                 )
             }

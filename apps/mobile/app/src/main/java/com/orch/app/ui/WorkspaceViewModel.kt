@@ -11,11 +11,11 @@ import com.orch.app.data.artifactDisplayName
 import com.orch.app.data.normalizeFilePath
 import com.orch.app.protocol.OrchConstants
 import com.orch.app.protocol.apiError
-import com.orch.app.protocol.model.CreateProjectRequest
 import com.orch.app.protocol.model.DirEntry
 import com.orch.app.protocol.model.FileSearchMatch
-import com.orch.app.protocol.ThreadInfo
-import com.orch.app.protocol.model.Project
+import com.orch.app.protocol.model.RegisterWorkspaceRequest
+import com.orch.app.protocol.model.ThreadSummary
+import com.orch.app.protocol.model.WorkspaceRef
 import com.orch.app.protocol.runCatchingSuspend
 import com.orch.app.protocol.toApiError
 import com.orch.app.terminal.SandboxTerminal
@@ -32,16 +32,15 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 
 data class WorkspaceUi(
-    val projects: List<Project> = emptyList(),
-    val projectsFailed: Boolean = false,
-    val activeProjectId: String? = null,
-    val deletingProjectId: String? = null,
-    val projectBusy: Boolean = false,
-    val projectError: String? = null,
-    val sessions: List<ThreadInfo> = emptyList(),
+    val workspaces: List<WorkspaceRef> = emptyList(),
+    val workspacesFailed: Boolean = false,
+    val activeWorkspaceUri: String = OrchConstants.CLOUD_DEFAULT_WORKSPACE,
+    val activeWorkspaceLabel: String = OrchConstants.DEFAULT_WORKSPACE_LABEL,
+    val workspaceBusy: Boolean = false,
+    val workspaceError: String? = null,
+    val sessions: List<ThreadSummary> = emptyList(),
     val sessionsFailed: Boolean = false,
 )
 
@@ -68,12 +67,10 @@ class WorkspaceViewModel(
     private val artifactLoader: ArtifactLoader,
     private val resolver: ContentResolver,
     private val workspaceState: MutableStateFlow<WorkspaceUi>,
-    private val currentSessionId: () -> String,
     private val currentWorkspaceUri: () -> String,
-    private val isChatProjectLocked: () -> Boolean,
-    private val onProjectChangedForChat: (Project?) -> Unit,
-    private val onProjectDeleted: (deletedProjectId: String, deletedWorkspaceUri: String?, nextProject: Project?) -> Unit,
-    private val onStartNewChat: (String?) -> Unit,
+    private val isThreadStarted: () -> Boolean,
+    private val onWorkspaceSelectedForChat: (workspaceUri: String, workspaceLabel: String) -> Unit,
+    private val onStartNewChat: (workspaceUri: String, workspaceLabel: String) -> Unit,
     private val emitNotice: (String) -> Unit,
     private val reportError: (Throwable) -> Unit
 ) {
@@ -89,73 +86,48 @@ class WorkspaceViewModel(
     private var filesJob: Job? = null
     private var fileRefreshJob: Job? = null
     private var artifactJob: Job? = null
-    private var projectsJob: Job? = null
-    private var generalSelected: Boolean = false
+    private var workspacesJob: Job? = null
 
-    suspend fun applyProjects(remote: List<Project>) {
-        val currentId = workspaceState.value.activeProjectId
-        val preferred = currentId ?: preferences.activeProjectId.first()
-        val next = resolveActiveProject(remote, preferred)
-        workspaceState.update { state ->
-            state.copy(
-                projects = remote,
-                projectsFailed = false,
-                activeProjectId = next?.id
+    suspend fun applyWorkspaces(remote: List<WorkspaceRef>) {
+        val savedUri = preferences.activeWorkspaceUri.first()
+        val matched = savedUri?.let { uri -> remote.firstOrNull { normalizeWorkspacePath(it.workspaceUri) == normalizeWorkspacePath(uri) } }
+        val activeUri = matched?.workspaceUri ?: OrchConstants.CLOUD_DEFAULT_WORKSPACE
+        val activeLabel = matched?.label ?: OrchConstants.DEFAULT_WORKSPACE_LABEL
+        workspaceState.update {
+            it.copy(
+                workspaces = remote,
+                workspacesFailed = false,
+                activeWorkspaceUri = activeUri,
+                activeWorkspaceLabel = activeLabel,
             )
         }
-        if (next != null && currentId == null) {
-            activateProject(next)
-        } else if (!isChatProjectLocked()) {
-            onProjectChangedForChat(next)
+        if (!isThreadStarted()) {
+            onWorkspaceSelectedForChat(activeUri, activeLabel)
         }
     }
 
-    fun refreshProjects() {
-        if (projectsJob?.isActive == true) return
-        projectsJob = scope.launch {
-            runCatchingSuspend { core.api.listProjects() }
-                .onSuccess { applyProjects(it) }
+    fun refreshWorkspaces() {
+        if (workspacesJob?.isActive == true) return
+        workspacesJob = scope.launch {
+            runCatchingSuspend { core.api.listWorkspaces() }
+                .onSuccess { applyWorkspaces(it) }
                 .onFailure { err ->
-                    OrchSentry.captureError(err, area = "workspace", action = "refresh_projects")
-                    workspaceState.update { it.copy(projectsFailed = it.projects.isEmpty()) }
+                    OrchSentry.captureError(err, area = "workspace", action = "refresh_workspaces")
+                    workspaceState.update { it.copy(workspacesFailed = it.workspaces.isEmpty()) }
                 }
         }
     }
 
-    suspend fun loadProjects(): List<Project>? {
-        val remote = runCatchingSuspend { core.api.listProjects() }.getOrNull() ?: return null
-        workspaceState.update { it.copy(projects = remote, projectsFailed = false) }
-        return remote
+    fun clearWorkspaceError() {
+        workspaceState.update { it.copy(workspaceError = null) }
     }
 
-    fun findProjectForWorkspace(
-        workspacePath: String?,
-        list: List<Project> = workspaceState.value.projects
-    ): Project? {
-        val target = normalizeWorkspacePath(workspacePath)
-        if (target.isEmpty()) return null
-        return list.firstOrNull { normalizeWorkspacePath(it.workspaceUri) == target }
-    }
-
-    private fun resolveActiveProject(
-        list: List<Project>,
-        preferredId: String?
-    ): Project? {
-        if (generalSelected) return null
-        return preferredId?.let { id -> list.firstOrNull { it.id == id } }
-    }
-
-    fun clearProjectError() {
-        workspaceState.update { it.copy(projectError = null) }
-    }
-
-    fun syncActiveProject(projectId: String?) {
-        val resolved = projectId?.let { id -> workspaceState.value.projects.firstOrNull { it.id == id } }
-        generalSelected = resolved == null
-        if (workspaceState.value.activeProjectId != resolved?.id) {
-            workspaceState.update { it.copy(activeProjectId = resolved?.id) }
-            scope.launch { preferences.setActiveProjectId(resolved?.id) }
-        }
+    fun syncActiveWorkspace(workspaceUri: String, workspaceLabel: String) {
+        val uri = workspaceUri.ifBlank { OrchConstants.CLOUD_DEFAULT_WORKSPACE }
+        val label = workspaceLabel.ifBlank { OrchConstants.DEFAULT_WORKSPACE_LABEL }
+        workspaceState.update { it.copy(activeWorkspaceUri = uri, activeWorkspaceLabel = label) }
+        onChatWorkspaceChanged(uri)
+        scope.launch { preferences.setActiveWorkspaceUri(if (isScratchWorkspace(uri)) null else uri) }
     }
 
     fun onChatWorkspaceChanged(workspace: String) {
@@ -170,181 +142,122 @@ class WorkspaceViewModel(
         }
     }
 
-    fun createProject(name: String, path: String?, repoUrl: String?, onSuccess: () -> Unit) {
-        val trimmedName = name.trim()
-        if (trimmedName.isEmpty() || workspaceState.value.projectBusy) return
-        workspaceState.update { it.copy(projectBusy = true, projectError = null) }
+    fun createWorkspace(label: String, repoUrl: String?, initGit: Boolean = false, onSuccess: () -> Unit) {
+        val trimmedLabel = label.trim()
+        if (trimmedLabel.isEmpty() || workspaceState.value.workspaceBusy) return
+        workspaceState.update { it.copy(workspaceBusy = true, workspaceError = null) }
         scope.launch {
             runCatchingSuspend {
-                core.api.createProject(
-                    CreateProjectRequest(
-                        name = trimmedName,
+                core.api.registerWorkspace(
+                    RegisterWorkspaceRequest(
+                        label = trimmedLabel,
                         repoUrl = repoUrl?.trim()?.takeIf { it.isNotEmpty() },
-                        workspaceUri = path?.trim()?.takeIf { it.isNotEmpty() }
+                        initGit = initGit,
                     )
                 )
             }.onSuccess { created ->
-                generalSelected = false
                 onChatWorkspaceChanged(created.workspaceUri)
                 workspaceState.update { state ->
-                    val withoutDup = state.projects.filterNot { it.id == created.id }
+                    val withoutDup = state.workspaces.filterNot { it.workspaceUri == created.workspaceUri }
                     state.copy(
-                        projects = listOf(created) + withoutDup,
-                        projectsFailed = false,
-                        activeProjectId = created.id,
-                        projectBusy = false,
-                        projectError = null
+                        workspaces = listOf(created) + withoutDup,
+                        workspacesFailed = false,
+                        activeWorkspaceUri = created.workspaceUri,
+                        activeWorkspaceLabel = created.label,
+                        workspaceBusy = false,
+                        workspaceError = null,
                     )
                 }
-                scope.launch { preferences.setActiveProjectId(created.id) }
-                scope.launch { runCatchingSuspend { core.api.warmProject(created.id) } }
-                onStartNewChat(created.id)
+                scope.launch { preferences.setActiveWorkspaceUri(created.workspaceUri) }
+                scope.launch { runCatchingSuspend { core.api.warmWorkspace(created.workspaceUri) } }
+                onStartNewChat(created.workspaceUri, created.label)
                 onSuccess()
             }.onFailure { error ->
-                OrchSentry.captureError(error, area = "workspace", action = "create_project")
+                OrchSentry.captureError(error, area = "workspace", action = "create_workspace")
                 workspaceState.update {
-                    it.copy(projectBusy = false, projectError = error.toApiError().message)
+                    it.copy(workspaceBusy = false, workspaceError = error.toApiError().message)
                 }
             }
         }
     }
 
-    fun selectProject(projectId: String?) {
-        if (projectId == null) {
-            generalSelected = true
-            workspaceState.update { it.copy(activeProjectId = null) }
-            onChatWorkspaceChanged(OrchConstants.CLOUD_SCRATCH_WORKSPACE)
-            if (isChatProjectLocked()) {
-                onStartNewChat(null)
-            } else {
-                onProjectChangedForChat(null)
-            }
-            scope.launch { preferences.setActiveProjectId(null) }
-            return
+    fun selectWorkspace(workspaceUri: String?) {
+        val target = workspaceUri?.takeIf { !isScratchWorkspace(it) }?.let { uri ->
+            workspaceState.value.workspaces.firstOrNull { normalizeWorkspacePath(it.workspaceUri) == normalizeWorkspacePath(uri) }
         }
-        val target = workspaceState.value.projects.firstOrNull { it.id == projectId } ?: return
-        generalSelected = false
-        workspaceState.update { it.copy(activeProjectId = target.id) }
-        activateProject(target)
-        scope.launch { preferences.setActiveProjectId(target.id) }
-    }
-
-    fun deleteProject(projectId: String) {
-        if (workspaceState.value.deletingProjectId != null) return
-        val deletedProject = workspaceState.value.projects.firstOrNull { it.id == projectId }
-        workspaceState.update { it.copy(deletingProjectId = projectId, projectError = null) }
-        scope.launch {
-            runCatchingSuspend { core.api.deleteProject(projectId) }
-                .onSuccess {
-                    val remaining = workspaceState.value.projects.filterNot { it.id == projectId }
-                    val nextActive = if (workspaceState.value.activeProjectId == projectId) {
-                        null
-                    } else {
-                        workspaceState.value.projects.firstOrNull { it.id == workspaceState.value.activeProjectId }
-                    }
-                    if (workspaceState.value.activeProjectId == projectId) {
-                        generalSelected = true
-                    }
-                    workspaceState.update { state ->
-                        state.copy(
-                            projects = remaining,
-                            deletingProjectId = null,
-                            activeProjectId = nextActive?.id
-                        )
-                    }
-                    scope.launch { preferences.setActiveProjectId(nextActive?.id) }
-                    onProjectDeleted(projectId, deletedProject?.workspaceUri, nextActive)
-                }
-                .onFailure { error ->
-                    workspaceState.update { it.copy(deletingProjectId = null) }
-                    reportError(error)
-                }
-        }
-    }
-
-    private fun activateProject(project: Project) {
-        onChatWorkspaceChanged(project.workspaceUri)
-        if (isChatProjectLocked()) {
-            onStartNewChat(project.id)
+        val nextUri = target?.workspaceUri ?: OrchConstants.CLOUD_DEFAULT_WORKSPACE
+        val nextLabel = target?.label ?: OrchConstants.DEFAULT_WORKSPACE_LABEL
+        workspaceState.update { it.copy(activeWorkspaceUri = nextUri, activeWorkspaceLabel = nextLabel) }
+        onChatWorkspaceChanged(nextUri)
+        scope.launch { preferences.setActiveWorkspaceUri(if (target == null) null else nextUri) }
+        scope.launch { runCatchingSuspend { core.api.warmWorkspace(nextUri) } }
+        if (isThreadStarted()) {
+            onStartNewChat(nextUri, nextLabel)
         } else {
-            onProjectChangedForChat(project)
+            onWorkspaceSelectedForChat(nextUri, nextLabel)
         }
-        scope.launch { runCatchingSuspend { core.api.warmProject(project.id) } }
     }
 
-    fun browseFiles(
-        path: String = _files.value.currentPath,
-        query: String = _files.value.query
-    ) {
+    fun warmCurrentWorkspace() {
+        val uri = currentWorkspaceUri()
+        scope.launch { runCatchingSuspend { core.api.warmWorkspace(uri) } }
+    }
+
+    fun browseFiles(dir: String = "", query: String = _files.value.query) {
         val workspace = currentWorkspaceUri()
-        val workspaceChanged = _files.value.workspace.isNotEmpty() && _files.value.workspace != workspace
-        val targetPath = if (workspaceChanged) "" else path
-        val targetQuery = if (workspaceChanged) "" else query
+        val cleanQuery = query.trim()
         filesJob?.cancel()
         _files.update {
             it.copy(
                 workspace = workspace,
-                currentPath = targetPath,
-                query = targetQuery,
+                currentPath = dir,
+                query = query,
                 loading = true,
-                error = null
+                error = null,
             )
         }
         filesJob = scope.launch {
-            if (targetQuery.isNotBlank()) {
-                runCatchingSuspend { core.files(workspace, targetQuery.trim(), FILE_LIST_LIMIT) }
-                    .onSuccess { hits ->
-                        if (_files.value.workspace != workspace) return@onSuccess
-                        _files.update { it.copy(searchEntries = hits, loading = false, error = null) }
-                    }
-                    .onFailure { err ->
-                        OrchSentry.captureError(
-                            err,
-                            area = "files",
-                            action = "search",
-                            extras = mapOf("workspace" to workspace)
-                        )
-                        if (_files.value.workspace != workspace) return@onFailure
-                        _files.update { it.copy(searchEntries = emptyList(), loading = false, error = err.toApiError().message) }
-                    }
-            } else {
-                runCatchingSuspend { core.fileTree(workspace, targetPath) }
-                    .onSuccess { (entries, truncated) ->
-                        if (_files.value.workspace != workspace) return@onSuccess
-                        _files.update {
-                            it.copy(
-                                treeEntries = entries,
-                                treeTruncated = truncated,
-                                searchEntries = emptyList(),
-                                loading = false,
-                                error = null
-                            )
-                        }
-                    }
-                    .onFailure { err ->
-                        OrchSentry.captureError(
-                            err,
-                            area = "files",
-                            action = "list_tree",
-                            extras = mapOf("workspace" to workspace, "path" to targetPath)
-                        )
-                        if (_files.value.workspace != workspace) return@onFailure
-                        _files.update {
-                            it.copy(treeEntries = emptyList(), treeTruncated = false, loading = false, error = err.toApiError().message)
-                        }
-                    }
+            runCatchingSuspend {
+                if (cleanQuery.isNotEmpty()) {
+                    val hits = core.files(workspace, cleanQuery, FILE_LIST_LIMIT)
+                    FilesUi(
+                        workspace = workspace,
+                        currentPath = dir,
+                        query = query,
+                        treeEntries = emptyList(),
+                        treeTruncated = false,
+                        searchEntries = hits,
+                        loading = false,
+                    )
+                } else {
+                    val (entries, truncated) = core.fileTree(workspace, dir.ifBlank { null })
+                    FilesUi(
+                        workspace = workspace,
+                        currentPath = dir,
+                        query = query,
+                        treeEntries = entries,
+                        treeTruncated = truncated,
+                        searchEntries = emptyList(),
+                        loading = false,
+                    )
+                }
+            }.onSuccess { next ->
+                _files.value = next
+            }.onFailure { err ->
+                OrchSentry.captureError(err, area = "files", action = "browse")
+                _files.update { it.copy(loading = false, error = err.toApiError().message) }
             }
         }
     }
 
     fun browseUp() {
         val current = _files.value.currentPath.trimEnd('/')
+        if (current.isEmpty()) return
         val parent = current.substringBeforeLast('/', "")
-        browseFiles(path = parent, query = "")
+        browseFiles(parent, "")
     }
 
     fun onFileWritten(path: String?) {
-        if (path.isNullOrBlank()) return
         val workspace = currentWorkspaceUri()
         core.invalidateFileCache(workspace)
         artifactLoader.invalidate(workspace, path)
@@ -357,7 +270,7 @@ class WorkspaceViewModel(
         if (
             openSourceKey != null &&
             !openSourceKey.startsWith("content://") &&
-            (path == "." || normalizeFilePath(path) == normalizeFilePath(openSourceKey))
+            (path == null || path == "." || normalizeFilePath(path) == normalizeFilePath(openSourceKey))
         ) {
             openFile(openSourceKey)
         }
@@ -453,7 +366,7 @@ class WorkspaceViewModel(
         filesJob?.cancel()
         fileRefreshJob?.cancel()
         artifactJob?.cancel()
-        projectsJob?.cancel()
+        workspacesJob?.cancel()
         terminal.shutdown()
         artifactLoader.clear()
     }
@@ -466,7 +379,7 @@ class WorkspaceViewModel(
 
 fun isScratchWorkspace(workspacePath: String?): Boolean {
     val trimmed = workspacePath?.trim().orEmpty()
-    return trimmed.isEmpty() || trimmed == OrchConstants.CLOUD_SCRATCH_WORKSPACE
+    return trimmed.isEmpty() || trimmed == OrchConstants.CLOUD_DEFAULT_WORKSPACE
 }
 
 fun normalizeWorkspacePath(workspacePath: String?): String {

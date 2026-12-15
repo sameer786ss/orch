@@ -8,10 +8,10 @@ import { runtime } from "./lib/runtime";
 import { Sentry } from "./lib/sentry";
 import { useUpdaterStore } from "./lib/updater";
 import { Button } from "./components/ui/Button";
+import { ShimmerBlock } from "./components/ui/Shimmer";
 import { TooltipProvider } from "./components/ui/Tooltip";
 import { FileFinder } from "./components/panel/FileFinder";
-import { AccountDialog } from "./components/projects/AccountDialog";
-import { NewProjectDialog } from "./components/projects/NewProjectDialog";
+import { AccountDialog } from "./components/shell/AccountDialog";
 import { TitleBar } from "./components/shell/TitleBar";
 
 const Frame = lazy(() => import("./components/shell/Frame").then((m) => ({ default: m.Frame })));
@@ -37,7 +37,7 @@ function Shell() {
 function Loading() {
   return (
     <div className="center">
-      <span className="spinner" data-size="lg" role="status" aria-label="Loading" />
+      <ShimmerBlock width={160} height={14} label="Loading Orch" />
     </div>
   );
 }
@@ -115,7 +115,6 @@ function Root() {
   return (
     <>
       {screen}
-      <NewProjectDialog />
       <AccountDialog />
     </>
   );

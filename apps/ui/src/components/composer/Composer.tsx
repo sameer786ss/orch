@@ -4,17 +4,18 @@ import * as m from "motion/react-m";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Placeholder from "@tiptap/extension-placeholder";
-import { getBasename } from "../../lib/utils";
-import { revokeAttachmentPreviews } from "../../lib/files";
-import { MOTION_FAST, MOTION_HOME_LOWER, MOTION_SMOOTH } from "../../lib/motion";
-import { useChatStore } from "../../lib/store";
+import { useArtifactsStore } from "../../lib/artifacts";
 import { useConnectorsQuery } from "../../lib/connectors";
+import { attachmentsToInputDtos, revokeAttachmentPreviews } from "../../lib/files";
+import { MOTION_FAST, MOTION_HOME_LOWER, MOTION_SMOOTH } from "../../lib/motion";
+import { isRunActive, useChatStore } from "../../lib/store";
+import { getBasename } from "../../lib/utils";
 import {
   useBootstrapQuery,
   useCurrentWorkspace,
   useThreadsQuery,
-  useWorkspaceSelection,
-} from "../../lib/projects";
+  warmWorkspace,
+} from "../../lib/workspaces";
 import { Attachment } from "../common/Attachment";
 import { FinderLogo } from "../common/BrandIcons";
 import { useFileFinder } from "../panel/FileFinder";
@@ -22,14 +23,12 @@ import { Button, IconButton } from "../ui/Button";
 import { Codicon, type CodiconName } from "../ui/Codicon";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/Menu";
 import { Tooltip } from "../ui/Tooltip";
-import { useArtifactsStore } from "../../lib/artifacts";
-import { ProjectMenu } from "../projects/ProjectMenu";
 import { ContextRing } from "./ContextRing";
-import { FileMention, extractPromptFromDoc } from "./MentionNode";
+import { extractPromptFromDoc, FileMention } from "./MentionNode";
 import { ModelMenu } from "./ModelMenu";
-import { ThinkingMenu } from "./ThinkingMenu";
 import { Suggestions } from "./Suggestions";
-import { DockedTasksBar } from "./ComposerPrompts";
+import { ThinkingMenu } from "./ThinkingMenu";
+import { WorkspacePicker } from "./WorkspacePicker";
 import { useComposerAttachments } from "./hooks/useComposerAttachments";
 import { useDictation } from "./hooks/useDictation";
 import { useSuggestions } from "./hooks/useSuggestions";
@@ -62,19 +61,20 @@ const STARTERS: { icon?: CodiconName; brand?: "finder"; title: string; prompt: s
 export function Composer({ home }: { home: boolean }) {
   const send = useChatStore((s) => s.send);
   const cancel = useChatStore((s) => s.cancel);
-  const streaming = useChatStore((s) => s.streaming);
+  const selectThread = useChatStore((s) => s.selectThread);
+  const activeRun = useChatStore((s) => s.activeRun);
+  const running = isRunActive(activeRun);
   const selectedModelId = useChatStore((s) => s.selectedModelId);
+  const promptTokens = useChatStore((s) => s.promptTokens);
+  const eventContextWindow = useChatStore((s) => s.contextWindow);
+  const compacting = useChatStore((s) => s.compacting);
+
   const { data: bootstrap } = useBootstrapQuery();
   const models = bootstrap?.models ?? [];
   const selectedModel = models.find((m) => m.id === selectedModelId) ?? models[0] ?? null;
-  const usage = useChatStore((s) => s.sessionTokens);
-  const omProgress = useChatStore((s) => s.omProgress);
-  const { current: currentProject, workspacePath } = useCurrentWorkspace();
-  const { data: sessions = [] } = useThreadsQuery(workspacePath);
-  const selectSession = useChatStore((s) => s.selectSession);
-  const modeId = useChatStore((s) => s.modeId);
-  const switchMode = useChatStore((s) => s.switchMode);
-  const tasks = useChatStore((s) => s.tasks);
+
+  const { workspacePath, label: workspaceLabel, isDefault } = useCurrentWorkspace();
+  const { data: threads = [] } = useThreadsQuery();
   const { data: connectors = [] } = useConnectorsQuery();
   const connectedCount = connectors.reduce((n, c) => n + (c.connected ? 1 : 0), 0);
   const setFinderOpen = useFileFinder((s) => s.setOpen);
@@ -83,11 +83,12 @@ export function Composer({ home }: { home: boolean }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [hasContent, setHasContent] = useState(false);
 
-  const { attachments, setAttachments, removeAttachment, clearAttachments, pickFiles } = useComposerAttachments({
-    modelSupportsImages: imagesSupported,
-    modelName: selectedModel?.name,
-    setNotice,
-  });
+  const { attachments, setAttachments, removeAttachment, clearAttachments, pickFiles } =
+    useComposerAttachments({
+      modelSupportsImages: imagesSupported,
+      modelName: selectedModel?.name,
+      setNotice,
+    });
 
   const rootRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<Editor | null>(null);
@@ -98,8 +99,8 @@ export function Composer({ home }: { home: boolean }) {
     onInsertMention: (path) => insertRef.current(path),
   });
   const dictation = useDictation({ editorRef, setNotice });
-  const live = useRef({ suggestions, dictation });
-  live.current = { suggestions, dictation };
+  const live = useRef({ suggestions, dictation, workspacePath });
+  live.current = { suggestions, dictation, workspacePath };
 
   const editor = useEditor({
     shouldRerenderOnTransaction: false,
@@ -141,7 +142,7 @@ export function Composer({ home }: { home: boolean }) {
       if (!transaction.docChanged) live.current.suggestions.checkToken(ed);
     },
     onFocus: () => {
-      useWorkspaceSelection.getState().warmActive();
+      void warmWorkspace(live.current.workspacePath);
     },
   });
   editorRef.current = editor;
@@ -160,7 +161,7 @@ export function Composer({ home }: { home: boolean }) {
         .run();
       suggestions.close();
     },
-    [editor, suggestions]
+    [editor, suggestions],
   );
   insertRef.current = insertMention;
 
@@ -171,7 +172,7 @@ export function Composer({ home }: { home: boolean }) {
       editor.commands.focus("end");
       setHasContent(true);
     },
-    [editor]
+    [editor],
   );
 
   const doSend = useCallback(async () => {
@@ -185,9 +186,11 @@ export function Composer({ home }: { home: boolean }) {
     clearAttachments(false);
     setNotice(null);
     suggestions.close();
-    if (await send(text, pending)) {
+    try {
+      const dtos = await attachmentsToInputDtos(pending);
+      await send({ text, attachments: dtos });
       revokeAttachmentPreviews(pending);
-    } else {
+    } catch {
       editor.commands.setContent(saved);
       setHasContent(true);
       setAttachments(pending);
@@ -196,10 +199,11 @@ export function Composer({ home }: { home: boolean }) {
   sendRef.current = doSend;
 
   const canSend = hasContent || attachments.length > 0;
-  const latestSession = sessions[0] ?? null;
+  const latestThread = threads[0] ?? null;
+  const contextWindow = eventContextWindow || selectedModel?.contextWindow;
   const workspaceMeta = [
-    currentProject ? (__ORCH_IS_WEB__ ? "Cloud workspace" : "Local workspace") : "Shared scratch",
-    sessions.length > 0 ? `${sessions.length} ${sessions.length === 1 ? "session" : "sessions"}` : null,
+    __ORCH_IS_WEB__ ? "Cloud sandbox" : "Local workspace",
+    threads.length > 0 ? `${threads.length} ${threads.length === 1 ? "thread" : "threads"}` : null,
     connectedCount > 0 ? `${connectedCount} ${connectedCount === 1 ? "integration" : "integrations"}` : null,
   ]
     .filter(Boolean)
@@ -211,191 +215,165 @@ export function Composer({ home }: { home: boolean }) {
       className="composer"
       data-recording={dictation.recording || undefined}
     >
+      <Suggestions
+        anchorRef={rootRef}
+        open={suggestions.isOpen}
+        query={suggestions.query}
+        fileHits={suggestions.fileHits}
+        loadingFiles={suggestions.loadingFiles}
+        activeIndex={suggestions.activeIndex}
+        onSelectFile={insertMention}
+        onHighlight={suggestions.setHighlighted}
+      />
+
       <AnimatePresence initial={false}>
-        {tasks.length > 0 && (
+        {attachments.length > 0 && (
           <m.div
-            key="docked-tasks"
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: "auto", opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
+            key="attachments"
+            initial={{ opacity: 0, y: -4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
             transition={MOTION_FAST}
-            style={{ overflow: "hidden" }}
+            className="composer-files"
+            onWheel={(e: WheelEvent<HTMLDivElement>) => {
+              if (e.deltaX === 0) e.currentTarget.scrollLeft += e.deltaY;
+            }}
           >
-            <DockedTasksBar tasks={tasks} />
+            {attachments.map((a) => (
+              <Attachment
+                key={a.path}
+                name={a.name}
+                isImage={a.isImage}
+                path={a.path}
+                previewUrl={a.previewUrl}
+                onOpen={a.file ? undefined : () => useArtifactsStore.getState().openFile(a.path)}
+                onRemove={() => removeAttachment(a.path)}
+              />
+            ))}
           </m.div>
         )}
       </AnimatePresence>
 
-      <Suggestions
-              anchorRef={rootRef}
-              open={suggestions.isOpen}
-              query={suggestions.query}
-              fileHits={suggestions.fileHits}
-              loadingFiles={suggestions.loadingFiles}
-              activeIndex={suggestions.activeIndex}
-              onSelectFile={insertMention}
-              onHighlight={suggestions.setHighlighted}
-            />
+      <AnimatePresence initial={false}>
+        {notice && (
+          <m.div
+            key="notice"
+            initial={{ opacity: 0, y: -4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={MOTION_FAST}
+            className="composer-notice"
+            role="status"
+          >
+            {notice}
+          </m.div>
+        )}
+      </AnimatePresence>
 
-            <AnimatePresence initial={false}>
-              {attachments.length > 0 && (
-                <m.div
-                  key="attachments"
-                  initial={{ opacity: 0, y: -4 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -4 }}
-                  transition={MOTION_FAST}
-                  className="composer-files"
-                  onWheel={(e: WheelEvent<HTMLDivElement>) => {
-                    if (e.deltaX === 0) e.currentTarget.scrollLeft += e.deltaY;
-                  }}
-                >
-                  {attachments.map((a) => (
-                    <Attachment
-                      key={a.path}
-                      name={a.name}
-                      isImage={a.isImage}
-                      path={a.path}
-                      previewUrl={a.previewUrl}
-                      onOpen={a.file ? undefined : () => useArtifactsStore.getState().openFile(a.path)}
-                      onRemove={() => removeAttachment(a.path)}
-                    />
-                  ))}
-                </m.div>
-              )}
-            </AnimatePresence>
+      <EditorContent editor={editor} />
 
-            <AnimatePresence initial={false}>
-              {notice && (
-                <m.div
-                  key="notice"
-                  initial={{ opacity: 0, y: -4 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -4 }}
-                  transition={MOTION_FAST}
-                  className="composer-notice"
-                  role="status"
-                >
-                  {notice}
-                </m.div>
-              )}
-            </AnimatePresence>
+      <div className="composer-row">
+        <Menu>
+          <Tooltip content="Attach files or images">
+            <MenuTrigger asChild>
+              <Button icon size="sm" className="composer-control" aria-label="Add attachment">
+                <Codicon name="add" />
+              </Button>
+            </MenuTrigger>
+          </Tooltip>
+          <MenuContent align="start" side="top">
+            <MenuItem
+              disabled={!imagesSupported}
+              onSelect={() => imagesSupported && void pickFiles(true)}
+            >
+              <Codicon name="file-media" />
+              <span className="row-label">
+                Image
+                <span className="menu-hint">Attach screenshots or mockups</span>
+              </span>
+            </MenuItem>
+            <MenuItem onSelect={() => void pickFiles(false)}>
+              <Codicon name="file-text" />
+              <span className="row-label">
+                File
+                <span className="menu-hint">Attach code, logs, or documents</span>
+              </span>
+            </MenuItem>
+          </MenuContent>
+        </Menu>
 
-            <EditorContent editor={editor} />
+        <ModelMenu />
+        <ThinkingMenu />
+        <span className="grow" />
 
-            <div className="composer-row">
-              <Menu>
-                <Tooltip content="Attach files or images">
-                  <MenuTrigger asChild>
-                    <Button icon size="sm" className="composer-control" aria-label="Add attachment">
-                      <Codicon name="add" />
-                    </Button>
-                  </MenuTrigger>
-                </Tooltip>
-                <MenuContent align="start" side="top">
-                  <MenuItem disabled={!imagesSupported} onSelect={() => imagesSupported && void pickFiles(true)}>
-                    <Codicon name="file-media" />
-                    <span className="row-label">
-                      Image
-                      <span className="menu-hint">Attach screenshots or mockups</span>
-                    </span>
-                  </MenuItem>
-                  <MenuItem onSelect={() => void pickFiles(false)}>
-                    <Codicon name="file-text" />
-                    <span className="row-label">
-                      File
-                      <span className="menu-hint">Attach code, logs, or documents</span>
-                    </span>
-                  </MenuItem>
-                </MenuContent>
-              </Menu>
+        {(home || promptTokens > 0 || compacting) && (
+          <ContextRing
+            contextWindow={contextWindow}
+            promptTokens={promptTokens}
+            compacting={compacting}
+          />
+        )}
 
-              <ModelMenu />
-              <ThinkingMenu />
-              <Tooltip content={modeId === "plan" ? "Switch to Build mode (full edits)" : "Switch to Plan mode (read-only)"}>
-                <Button
-                  size="sm"
-                  className="composer-control"
-                  aria-label="Agent mode"
-                  onClick={() => void switchMode(modeId === "plan" ? "build" : "plan")}
-                >
-                  <Codicon name={modeId === "plan" ? "list-tree" : "code"} />
-                  <span>{modeId === "plan" ? "Plan" : "Build"}</span>
-                </Button>
-              </Tooltip>
-              <span className="grow" />
+        <IconButton
+          size="sm"
+          label={dictation.recording ? "Stop dictation" : "Voice dictation"}
+          side="top"
+          className="composer-control composer-mic"
+          active={dictation.recording}
+          onClick={() => void dictation.toggleDictation()}
+        >
+          {dictation.recording ? <Codicon name="primitive-square" /> : <Codicon name="mic" />}
+        </IconButton>
 
-              {(home ||
-                usage.contextTokens > 0 ||
-                omProgress?.status === "observing" ||
-                omProgress?.status === "reflecting") && (
-                <ContextRing
-                  contextWindow={selectedModel?.contextWindow}
-                  usage={usage}
-                  omProgress={omProgress}
-                />
-              )}
-
+        <AnimatePresence initial={false}>
+          {running && (
+            <m.div
+              key="composer-stop"
+              initial={{ opacity: 0, scale: 0.85 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.85 }}
+              transition={MOTION_FAST}
+              style={{ display: "inline-flex" }}
+            >
               <IconButton
                 size="sm"
-                label={dictation.recording ? "Stop dictation" : "Voice dictation"}
+                label="Stop generating"
                 side="top"
-                className="composer-control composer-mic"
-                active={dictation.recording}
-                onClick={() => void dictation.toggleDictation()}
+                className="composer-stop"
+                onClick={() => void cancel()}
               >
-                {dictation.recording ? <Codicon name="primitive-square" /> : <Codicon name="mic" />}
+                <Codicon name="primitive-square" />
               </IconButton>
+            </m.div>
+          )}
+        </AnimatePresence>
 
-              <AnimatePresence initial={false}>
-                {streaming && (
-                  <m.div
-                    key="composer-stop"
-                    initial={{ opacity: 0, scale: 0.85 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={{ opacity: 0, scale: 0.85 }}
-                    transition={MOTION_FAST}
-                    style={{ display: "inline-flex" }}
-                  >
-                    <IconButton
-                      size="sm"
-                      label="Stop generating"
-                      side="top"
-                      className="composer-stop"
-                      onClick={cancel}
-                    >
-                      <Codicon name="primitive-square" />
-                    </IconButton>
-                  </m.div>
-                )}
-              </AnimatePresence>
-
-              <AnimatePresence initial={false}>
-                {(!streaming || canSend) && (
-                  <m.div
-                    key="composer-send"
-                    initial={{ opacity: 0, scale: 0.85 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={{ opacity: 0, scale: 0.85 }}
-                    transition={MOTION_FAST}
-                    style={{ display: "inline-flex" }}
-                  >
-                    <IconButton
-                      size="sm"
-                      label={streaming ? "Queue follow-up" : "Send"}
-                      tip={streaming ? "Queue follow-up" : "Send"}
-                      side="top"
-                      variant="primary"
-                      className="composer-send"
-                      disabled={!canSend}
-                      onClick={() => void doSend()}
-                    >
-                      <Codicon name="arrow-up" />
-                    </IconButton>
-                  </m.div>
-                )}
-          </AnimatePresence>
-        </div>
+        <AnimatePresence initial={false}>
+          {(!running || canSend) && (
+            <m.div
+              key="composer-send"
+              initial={{ opacity: 0, scale: 0.85 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.85 }}
+              transition={MOTION_FAST}
+              style={{ display: "inline-flex" }}
+            >
+              <IconButton
+                size="sm"
+                label={running ? "Steer agent" : "Send"}
+                tip={running ? "Steer running turn" : "Send"}
+                side="top"
+                variant="primary"
+                className="composer-send"
+                disabled={!canSend}
+                onClick={() => void doSend()}
+              >
+                <Codicon name="arrow-up" />
+              </IconButton>
+            </m.div>
+          )}
+        </AnimatePresence>
+      </div>
     </div>
   );
 
@@ -410,10 +388,10 @@ export function Composer({ home }: { home: boolean }) {
         >
           <img src="/icon.png" alt="Orch" className="home-logo" />
           <h1 className="home-title">
-            {currentProject ? `Build in ${currentProject.name}` : "What would you like to build?"}
+            {isDefault ? "What would you like to build?" : `Build in ${workspaceLabel}`}
           </h1>
           <div className="home-context">
-            <ProjectMenu />
+            <WorkspacePicker />
             <span className="home-meta">{workspaceMeta}</span>
           </div>
         </m.div>
@@ -462,15 +440,17 @@ export function Composer({ home }: { home: boolean }) {
               </button>
             </div>
 
-            {latestSession && (
+            {latestThread && (
               <button
                 type="button"
                 className="home-resume"
-                title={latestSession.title || "Resume latest conversation"}
-                onClick={() => void selectSession(latestSession.id, latestSession.state === "active")}
+                title={latestThread.title || "Resume latest conversation"}
+                onClick={() => void selectThread(latestThread.id)}
               >
                 <span className="home-resume-label">Resume</span>
-                <span className="home-resume-title truncate">{latestSession.title || "Recent session"}</span>
+                <span className="home-resume-title truncate">
+                  {latestThread.title || "Recent thread"}
+                </span>
                 <Codicon name="chevron-right" />
               </button>
             )}

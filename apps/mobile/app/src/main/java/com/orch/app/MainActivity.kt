@@ -1,14 +1,20 @@
 package com.orch.app
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.browser.auth.AuthTabColorSchemeParams
 import androidx.browser.auth.AuthTabIntent
+import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
@@ -40,6 +46,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.orch.app.data.AuthManager
 import com.orch.app.data.AuthUser
+import com.orch.app.notifications.OrchFirebaseMessagingService
 import com.orch.app.ui.OrchApp
 import com.orch.app.ui.auth.AuthScreen
 import com.orch.app.ui.theme.OrchDimens
@@ -55,7 +62,11 @@ import kotlinx.coroutines.flow.receiveAsFlow
 
 class MainActivity : ComponentActivity() {
     private val connectorCallbacks = Channel<Uri>(Channel.BUFFERED)
+    private val openThreadRequests = Channel<String>(Channel.BUFFERED)
     private lateinit var authManager: AuthManager
+
+    private val notificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
 
     private val authTabLauncher = AuthTabIntent.registerActivityResultLauncher(this) { result ->
         when (result.resultCode) {
@@ -108,6 +119,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         authManager = AuthManager.get(applicationContext)
+        requestNotificationPermissionIfNeeded()
+        handleIntentThread(intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
@@ -117,12 +130,36 @@ class MainActivity : ComponentActivity() {
                 AppRoot(
                     authManager = authManager,
                     connectorCallbacks = remember { connectorCallbacks.receiveAsFlow() },
+                    openThreadRequests = remember { openThreadRequests.receiveAsFlow() },
                     onStartSignIn = {
                         authManager.createSignInUri()?.let { launchAuthTab(it) }
                     },
                     onLaunchOAuth = { url -> launchConnectorTab(url) }
                 )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIntentThread(intent)
+    }
+
+    private fun handleIntentThread(intent: Intent?) {
+        val threadId = intent?.getStringExtra(OrchFirebaseMessagingService.EXTRA_THREAD_ID)
+            ?.takeIf { it.isNotBlank() }
+            ?: return
+        openThreadRequests.trySend(threadId)
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val granted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 }
@@ -145,6 +182,7 @@ private class UserViewModelScope : ViewModel(), ViewModelStoreOwner {
 private fun AppRoot(
     authManager: AuthManager,
     connectorCallbacks: Flow<Uri>,
+    openThreadRequests: Flow<String>,
     onStartSignIn: () -> Unit,
     onLaunchOAuth: (String) -> Unit
 ) {
@@ -212,6 +250,7 @@ private fun AppRoot(
                             userEmail = current.email,
                             userPhotoUrl = current.photoUrl,
                             connectorCallbacks = connectorCallbacks,
+                            openThreadRequests = openThreadRequests,
                             onLaunchOAuth = onLaunchOAuth
                         )
                     }

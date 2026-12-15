@@ -1,6 +1,7 @@
 import { useUpdaterStore } from "../../lib/updater";
 import { Button } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
+import { ShimmerText } from "../ui/Shimmer";
 import { Tooltip } from "../ui/Tooltip";
 
 export function UpdateBadge() {
@@ -17,8 +18,7 @@ export function UpdateBadge() {
     return (
       <Tooltip content={`Downloading v${version}`} side="bottom">
         <Button size="sm" disabled>
-          <span className="spinner" />
-          <span>{label}</span>
+          <ShimmerText>{label}</ShimmerText>
         </Button>
       </Tooltip>
     );

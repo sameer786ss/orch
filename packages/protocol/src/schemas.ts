@@ -28,9 +28,7 @@ export const OkResponseSchema = z
   .openapi("OkResponse");
 export type OkResponseDto = z.infer<typeof OkResponseSchema>;
 
-export const HealthStatusSchema = z
-  .enum(["ok", "draining"])
-  .openapi("HealthStatus");
+export const HealthStatusSchema = z.enum(["ok", "draining"]).openapi("HealthStatus");
 export type HealthStatus = z.infer<typeof HealthStatusSchema>;
 
 export const HealthResponseSchema = z
@@ -42,15 +40,8 @@ export const HealthResponseSchema = z
   .openapi("HealthResponse");
 export type HealthResponseDto = z.infer<typeof HealthResponseSchema>;
 
-export const ThinkingLevelSchema = z
-  .enum(THINKING_LEVELS)
-  .openapi("ThinkingLevel");
+export const ThinkingLevelSchema = z.enum(THINKING_LEVELS).openapi("ThinkingLevel");
 export type ThinkingLevel = z.infer<typeof ThinkingLevelSchema>;
-
-export const AgentModeSchema = z
-  .enum(["build", "plan"])
-  .openapi("AgentMode");
-export type AgentMode = z.infer<typeof AgentModeSchema>;
 
 export const AuthUserSchema = z
   .object({
@@ -137,27 +128,308 @@ export const BudgetStatusSchema = z
   .openapi("BudgetStatus");
 export type BudgetStatusDto = z.infer<typeof BudgetStatusSchema>;
 
-export const ProjectSchema = z
+export const WorkspaceRefSchema = z
+  .object({
+    workspaceUri: z.string(),
+    label: z.string(),
+    repoUrl: z.string().nullable().optional(),
+    lastUsedAt: z.string(),
+  })
+  .openapi("WorkspaceRef");
+export type WorkspaceRefDto = z.infer<typeof WorkspaceRefSchema>;
+
+export const RegisterWorkspaceRequestSchema = z
+  .object({
+    label: z.string().min(1).max(200),
+    workspaceUri: z.string().nullable().optional(),
+    repoUrl: z.string().nullable().optional(),
+    initGit: z.boolean().optional(),
+  })
+  .openapi("RegisterWorkspaceRequest");
+export type RegisterWorkspaceRequestDto = z.infer<typeof RegisterWorkspaceRequestSchema>;
+
+export const AttachmentInputSchema = z
+  .object({
+    name: z.string().min(1),
+    mime: z.string().min(1),
+    dataUrl: z.string().min(1),
+    sizeBytes: z.number().int().nonnegative().optional(),
+  })
+  .openapi("AttachmentInput");
+export type AttachmentInputDto = z.infer<typeof AttachmentInputSchema>;
+
+export const RunStatusSchema = z
+  .enum(["running", "waiting_interaction", "completed", "failed", "cancelled"])
+  .openapi("RunStatus");
+export type RunStatus = z.infer<typeof RunStatusSchema>;
+
+export const ToolIconSchema = z
+  .enum(["file", "folder", "terminal", "search", "globe", "book", "cpu", "zapOff"])
+  .openapi("ToolIcon");
+export type ToolIcon = z.infer<typeof ToolIconSchema>;
+
+export const ToolDisplaySchema = z
+  .object({
+    label: z.string(),
+    activeLabel: z.string(),
+    icon: ToolIconSchema,
+    filename: z.string().nullable().optional(),
+    fullPath: z.string().nullable().optional(),
+    lineRange: z.string().nullable().optional(),
+    targetText: z.string().nullable().optional(),
+    connector: z.string().nullable().optional(),
+    opensArtifact: z.boolean(),
+  })
+  .openapi("ToolDisplay");
+export type ToolDisplayDto = z.infer<typeof ToolDisplaySchema>;
+
+export const WorkedThoughtItemSchema = z
+  .object({
+    type: z.literal("thought"),
+    id: z.string(),
+    text: z.string(),
+    startedAt: z.number().int(),
+    finishedAt: z.number().int().nullable().optional(),
+    durationMs: z.number().int().nullable().optional(),
+  })
+  .openapi("WorkedThoughtItem");
+export type WorkedThoughtItemDto = z.infer<typeof WorkedThoughtItemSchema>;
+
+export const WorkedToolCallStatusSchema = z
+  .enum(["running", "waiting_approval", "completed", "error", "denied"])
+  .openapi("WorkedToolCallStatus");
+export type WorkedToolCallStatus = z.infer<typeof WorkedToolCallStatusSchema>;
+
+export const WorkedToolCallItemSchema = z
+  .object({
+    type: z.literal("tool_call"),
+    id: z.string(),
+    toolCallId: z.string(),
+    toolName: z.string(),
+    args: z.record(z.string(), z.unknown()).nullable().optional(),
+    display: ToolDisplaySchema,
+    status: WorkedToolCallStatusSchema,
+    result: z.unknown().nullable().optional(),
+    isError: z.boolean().optional(),
+    startedAt: z.number().int(),
+    finishedAt: z.number().int().nullable().optional(),
+    durationMs: z.number().int().nullable().optional(),
+  })
+  .openapi("WorkedToolCallItem");
+export type WorkedToolCallItemDto = z.infer<typeof WorkedToolCallItemSchema>;
+
+export const WorkedItemSchema = z
+  .discriminatedUnion("type", [WorkedThoughtItemSchema, WorkedToolCallItemSchema])
+  .openapi("WorkedItem");
+export type WorkedItemDto = z.infer<typeof WorkedItemSchema>;
+
+export const TimelineBlockSchema = z
+  .discriminatedUnion("kind", [
+    z.object({
+      kind: z.literal("user"),
+      id: z.string(),
+      threadId: z.string(),
+      runId: z.string(),
+      seq: z.number().int(),
+      text: z.string(),
+      attachments: z.array(AttachmentInputSchema).optional(),
+      startedAt: z.number().int(),
+      finishedAt: z.number().int().nullable().optional(),
+      durationMs: z.number().int().nullable().optional(),
+    }),
+    z.object({
+      kind: z.literal("response"),
+      id: z.string(),
+      threadId: z.string(),
+      runId: z.string(),
+      seq: z.number().int(),
+      text: z.string(),
+      startedAt: z.number().int(),
+      finishedAt: z.number().int().nullable().optional(),
+      durationMs: z.number().int().nullable().optional(),
+    }),
+    z.object({
+      kind: z.literal("worked"),
+      id: z.string(),
+      threadId: z.string(),
+      runId: z.string(),
+      seq: z.number().int(),
+      items: z.array(WorkedItemSchema),
+      startedAt: z.number().int(),
+      finishedAt: z.number().int().nullable().optional(),
+      durationMs: z.number().int().nullable().optional(),
+    }),
+    z.object({
+      kind: z.literal("compaction"),
+      id: z.string(),
+      threadId: z.string(),
+      runId: z.string(),
+      seq: z.number().int(),
+      status: z.enum(["running", "completed", "failed"]),
+      tokensBefore: z.number().int(),
+      tokensAfter: z.number().int().nullable().optional(),
+      contextWindow: z.number().int(),
+      thresholdPct: z.number().int(),
+      summary: z.string().nullable().optional(),
+      startedAt: z.number().int(),
+      finishedAt: z.number().int().nullable().optional(),
+      durationMs: z.number().int().nullable().optional(),
+    }),
+  ])
+  .openapi("TimelineBlock");
+export type TimelineBlockDto = z.infer<typeof TimelineBlockSchema>;
+
+export const ApprovalDecisionSchema = z
+  .enum(["allow_once", "always_allow_command", "always_allow_workspace", "deny"])
+  .openapi("ApprovalDecision");
+export type ApprovalDecision = z.infer<typeof ApprovalDecisionSchema>;
+
+export const InteractionStatusSchema = z
+  .enum(["pending", "resolved", "expired"])
+  .openapi("InteractionStatus");
+export type InteractionStatus = z.infer<typeof InteractionStatusSchema>;
+
+export const InteractionSchema = z
+  .discriminatedUnion("kind", [
+    z.object({
+      kind: z.literal("approval"),
+      id: z.string(),
+      runId: z.string(),
+      threadId: z.string(),
+      toolCallId: z.string(),
+      toolName: z.literal("run_command"),
+      command: z.string(),
+      cwd: z.string(),
+      status: InteractionStatusSchema,
+      decision: ApprovalDecisionSchema.nullable().optional(),
+      createdAt: z.string(),
+      resolvedAt: z.string().nullable().optional(),
+    }),
+    z.object({
+      kind: z.literal("question"),
+      id: z.string(),
+      runId: z.string(),
+      threadId: z.string(),
+      toolCallId: z.string(),
+      question: z.string(),
+      options: z.array(z.string()),
+      allowFreeText: z.boolean(),
+      status: InteractionStatusSchema,
+      answer: z.string().nullable().optional(),
+      createdAt: z.string(),
+      resolvedAt: z.string().nullable().optional(),
+    }),
+  ])
+  .openapi("Interaction");
+export type InteractionDto = z.infer<typeof InteractionSchema>;
+
+export const RespondInteractionRequestSchema = z
+  .object({
+    decision: ApprovalDecisionSchema.optional(),
+    answer: z.string().optional(),
+    actionToken: z.string().optional(),
+  })
+  .openapi("RespondInteractionRequest");
+export type RespondInteractionRequestDto = z.infer<typeof RespondInteractionRequestSchema>;
+
+export const ToolPolicySchema = z
   .object({
     id: z.string(),
-    name: z.string(),
+    scope: z.enum(["global", "workspace"]),
+    workspaceUri: z.string().nullable().optional(),
+    toolName: z.literal("run_command"),
+    pattern: z.string(),
+    decision: z.literal("allow"),
+    createdAt: z.string(),
+  })
+  .openapi("ToolPolicy");
+export type ToolPolicyDto = z.infer<typeof ToolPolicySchema>;
+
+export const ThreadSummarySchema = z
+  .object({
+    id: z.string(),
+    title: z.string(),
     workspaceUri: z.string(),
-    repoUrl: z.string().nullable().optional(),
+    workspaceLabel: z.string(),
+    modelId: z.string(),
+    thinkingLevel: ThinkingLevelSchema,
+    activeRunId: z.string().nullable().optional(),
+    activeRunStatus: RunStatusSchema.nullable().optional(),
+    lastPromptTokens: z.number().int(),
     createdAt: z.string(),
     updatedAt: z.string(),
   })
-  .openapi("Project");
-export type ProjectDto = z.infer<typeof ProjectSchema>;
+  .openapi("ThreadSummary");
+export type ThreadSummaryDto = z.infer<typeof ThreadSummarySchema>;
 
-export const CreateProjectRequestSchema = z
+export const RunInfoSchema = z
   .object({
-    name: z.string().min(1).max(200),
-    repoUrl: z.string().nullable().optional(),
-    workspaceUri: z.string().nullable().optional(),
-    initGit: z.boolean().optional(),
+    id: z.string(),
+    threadId: z.string(),
+    status: RunStatusSchema,
+    startedAt: z.string(),
+    finishedAt: z.string().nullable().optional(),
+    errorMessage: z.string().nullable().optional(),
   })
-  .openapi("CreateProjectRequest");
-export type CreateProjectRequestDto = z.infer<typeof CreateProjectRequestSchema>;
+  .openapi("RunInfo");
+export type RunInfoDto = z.infer<typeof RunInfoSchema>;
+
+export const ThreadSnapshotResponseSchema = z
+  .object({
+    thread: ThreadSummarySchema,
+    activeRun: RunInfoSchema.nullable(),
+    blocks: z.array(TimelineBlockSchema),
+    pendingInteractions: z.array(InteractionSchema),
+    snapshotSeq: z.number().int(),
+  })
+  .openapi("ThreadSnapshotResponse");
+export type ThreadSnapshotResponseDto = z.infer<typeof ThreadSnapshotResponseSchema>;
+
+export const CreateThreadRequestSchema = z
+  .object({
+    workspaceUri: z.string().nullable().optional(),
+    workspaceLabel: z.string().nullable().optional(),
+    modelId: z.string().optional(),
+    thinkingLevel: ThinkingLevelSchema.optional(),
+    title: z.string().optional(),
+  })
+  .openapi("CreateThreadRequest");
+export type CreateThreadRequestDto = z.infer<typeof CreateThreadRequestSchema>;
+
+export const UpdateThreadRequestSchema = z
+  .object({
+    title: z.string().min(1).max(200).optional(),
+    modelId: z.string().optional(),
+    thinkingLevel: ThinkingLevelSchema.optional(),
+  })
+  .openapi("UpdateThreadRequest");
+export type UpdateThreadRequestDto = z.infer<typeof UpdateThreadRequestSchema>;
+
+export const SendPromptRequestSchema = z
+  .object({
+    text: z.string().default(""),
+    attachments: z.array(AttachmentInputSchema).default([]),
+    modelId: z.string().optional(),
+    thinkingLevel: ThinkingLevelSchema.optional(),
+  })
+  .openapi("SendPromptRequest");
+export type SendPromptRequestDto = z.infer<typeof SendPromptRequestSchema>;
+
+export const SteerRunRequestSchema = z
+  .object({
+    text: z.string().min(1),
+    attachments: z.array(AttachmentInputSchema).default([]),
+  })
+  .openapi("SteerRunRequest");
+export type SteerRunRequestDto = z.infer<typeof SteerRunRequestSchema>;
+
+export const StartRunResponseSchema = z
+  .object({
+    run: RunInfoSchema,
+    userBlock: TimelineBlockSchema,
+  })
+  .openapi("StartRunResponse");
+export type StartRunResponseDto = z.infer<typeof StartRunResponseSchema>;
 
 export const BootstrapResponseSchema = z
   .object({
@@ -165,10 +437,41 @@ export const BootstrapResponseSchema = z
     models: z.array(ModelOptionSchema),
     limits: ClientLimitsSchema,
     budget: BudgetStatusSchema,
-    projects: z.array(ProjectSchema),
+    threads: z.array(ThreadSummarySchema),
+    workspaces: z.array(WorkspaceRefSchema),
+    vapidPublicKey: z.string().nullable().optional(),
   })
   .openapi("BootstrapResponse");
 export type BootstrapResponseDto = z.infer<typeof BootstrapResponseSchema>;
+
+export const PushPlatformSchema = z
+  .enum(["android_fcm", "web_push"])
+  .openapi("PushPlatform");
+export type PushPlatform = z.infer<typeof PushPlatformSchema>;
+
+export const PushSubscriptionKeysSchema = z
+  .object({
+    p256dh: z.string(),
+    auth: z.string(),
+  })
+  .openapi("PushSubscriptionKeys");
+
+export const WebPushSubscriptionSchema = z
+  .object({
+    endpoint: z.string().url(),
+    keys: PushSubscriptionKeysSchema,
+  })
+  .openapi("WebPushSubscription");
+
+export const PushRegisterRequestSchema = z
+  .object({
+    platform: PushPlatformSchema,
+    fcmToken: z.string().optional(),
+    webSubscription: WebPushSubscriptionSchema.optional(),
+    deviceLabel: z.string().optional(),
+  })
+  .openapi("PushRegisterRequest");
+export type PushRegisterRequestDto = z.infer<typeof PushRegisterRequestSchema>;
 
 export const ViewerKindSchema = z
   .enum(["text", "markdown", "image", "pdf", "video", "audio", "binary"])
@@ -310,37 +613,21 @@ export const ComposioToolkitsResponseSchema = z
   })
   .openapi("ComposioToolkitsResponse");
 
-export const ComposioSearchRequestSchema = z
+export const ComposioMetaToolsResponseSchema = z
   .object({
-    query: z.string().min(1),
-    toolkit: z.string().optional(),
-    limit: z.number().int().min(1).max(30).optional(),
+    sessionId: z.string(),
+    tools: z.array(z.record(z.string(), z.unknown())),
   })
-  .openapi("ComposioSearchRequest");
+  .openapi("ComposioMetaToolsResponse");
+export type ComposioMetaToolsResponseDto = z.infer<typeof ComposioMetaToolsResponseSchema>;
 
-export const ComposioToolSchema = z
+export const ComposioMetaExecuteRequestSchema = z
   .object({
-    slug: z.string(),
-    name: z.string(),
-    description: z.string(),
-    toolkit: z.string(),
-    parameters: z.record(z.string(), z.unknown()).optional(),
-  })
-  .openapi("ComposioTool");
-export type ComposioToolDto = z.infer<typeof ComposioToolSchema>;
-
-export const ComposioSearchResponseSchema = z
-  .object({
-    tools: z.array(ComposioToolSchema),
-  })
-  .openapi("ComposioSearchResponse");
-
-export const ComposioExecuteRequestSchema = z
-  .object({
-    slug: z.string().min(1),
+    sessionId: z.string().min(1),
+    toolName: z.string().min(1),
     arguments: z.record(z.string(), z.unknown()).default({}),
   })
-  .openapi("ComposioExecuteRequest");
+  .openapi("ComposioMetaExecuteRequest");
 
 export const ComposioExecuteResponseSchema = z
   .object({
@@ -368,6 +655,109 @@ export const ComposioConnectResponseSchema = z
 
 export const UserEventSchema = z
   .discriminatedUnion("type", [
+    z.object({
+      type: z.literal("thread_created"),
+      seq: z.number().int(),
+      thread: ThreadSummarySchema,
+    }),
+    z.object({
+      type: z.literal("thread_updated"),
+      seq: z.number().int(),
+      thread: ThreadSummarySchema,
+    }),
+    z.object({
+      type: z.literal("thread_deleted"),
+      seq: z.number().int(),
+      threadId: z.string(),
+    }),
+    z.object({
+      type: z.literal("run_started"),
+      seq: z.number().int(),
+      threadId: z.string(),
+      run: RunInfoSchema,
+    }),
+    z.object({
+      type: z.literal("run_finished"),
+      seq: z.number().int(),
+      threadId: z.string(),
+      run: RunInfoSchema,
+    }),
+    z.object({
+      type: z.literal("block_started"),
+      seq: z.number().int(),
+      threadId: z.string(),
+      block: TimelineBlockSchema,
+    }),
+    z.object({
+      type: z.literal("block_delta"),
+      seq: z.number().int(),
+      threadId: z.string(),
+      runId: z.string(),
+      blockId: z.string(),
+      delta: z.string(),
+    }),
+    z.object({
+      type: z.literal("block_finished"),
+      seq: z.number().int(),
+      threadId: z.string(),
+      block: TimelineBlockSchema,
+    }),
+    z.object({
+      type: z.literal("worked_item_started"),
+      seq: z.number().int(),
+      threadId: z.string(),
+      runId: z.string(),
+      blockId: z.string(),
+      item: WorkedItemSchema,
+    }),
+    z.object({
+      type: z.literal("worked_item_delta"),
+      seq: z.number().int(),
+      threadId: z.string(),
+      runId: z.string(),
+      blockId: z.string(),
+      itemId: z.string(),
+      delta: z.string(),
+    }),
+    z.object({
+      type: z.literal("worked_item_finished"),
+      seq: z.number().int(),
+      threadId: z.string(),
+      runId: z.string(),
+      blockId: z.string(),
+      item: WorkedItemSchema,
+    }),
+    z.object({
+      type: z.literal("interaction_required"),
+      seq: z.number().int(),
+      threadId: z.string(),
+      interaction: InteractionSchema,
+    }),
+    z.object({
+      type: z.literal("interaction_resolved"),
+      seq: z.number().int(),
+      threadId: z.string(),
+      interaction: InteractionSchema,
+    }),
+    z.object({
+      type: z.literal("usage_updated"),
+      seq: z.number().int(),
+      threadId: z.string(),
+      promptTokens: z.number().int(),
+      contextWindow: z.number().int(),
+    }),
+    z.object({
+      type: z.literal("compaction_started"),
+      seq: z.number().int(),
+      threadId: z.string(),
+      block: TimelineBlockSchema,
+    }),
+    z.object({
+      type: z.literal("compaction_finished"),
+      seq: z.number().int(),
+      threadId: z.string(),
+      block: TimelineBlockSchema,
+    }),
     z.object({
       type: z.literal("budget_updated"),
       seq: z.number().int(),

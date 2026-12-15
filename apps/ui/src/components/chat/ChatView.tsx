@@ -1,38 +1,36 @@
 import { useChatStore } from "../../lib/store";
 import { AuroraBackdrop } from "../common/Backdrops";
+import { Composer } from "../composer/Composer";
 import { IconButton } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
-import { Composer } from "../composer/Composer";
 import { MessageList } from "./MessageList";
 
 export function ChatView({ visible = true }: { visible?: boolean }) {
-  const hasMessages = useChatStore(
+  const hasThreadContent = useChatStore(
     (s) =>
-      s.messages.length > 0 ||
-      s.activeMessage !== null ||
-      s.queuedMessages.length > 0 ||
-      s.pendingApprovals.length > 0 ||
-      s.pendingSuspensions.length > 0 ||
-      s.tasks.length > 0,
+      s.blocks.length > 0 ||
+      s.pendingInteractions.length > 0 ||
+      s.loadingThread ||
+      s.currentThreadId !== null,
   );
-  const sessionId = useChatStore((s) => s.currentSessionId);
+  const threadId = useChatStore((s) => s.currentThreadId);
   const error = useChatStore((s) => s.error);
-  const dismissError = useChatStore((s) => s.dismissError);
+  const clearError = useChatStore((s) => s.clearError);
 
   return (
-    <div className="chat" data-home={!hasMessages || undefined}>
-      {!hasMessages && <AuroraBackdrop active={visible} />}
-      {hasMessages ? <MessageList key={sessionId} /> : null}
+    <div className="chat" data-home={!hasThreadContent || undefined}>
+      {!hasThreadContent && <AuroraBackdrop active={visible} />}
+      {hasThreadContent ? <MessageList key={threadId ?? "new"} /> : null}
       <div className="dock">
         {error && (
           <div className="alert" role="alert">
             <span>{error}</span>
-            <IconButton label="Dismiss" size="xs" onClick={dismissError}>
+            <IconButton label="Dismiss" size="xs" onClick={clearError}>
               <Codicon name="close" />
             </IconButton>
           </div>
         )}
-        <Composer home={!hasMessages} />
+        <Composer home={!hasThreadContent} />
       </div>
     </div>
   );

@@ -17,6 +17,8 @@ mac:
   icon: resources/icon.icns
   darkModeSupport: true
   minimumSystemVersion: "15.0.0"
+  extendInfo:
+    NSUserNotificationAlertStyle: alert
   artifactName: Orch-macOS-${arch}.${ext}
   target:
     - target: dmg

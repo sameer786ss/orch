@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { readBinaryFile } from "./files";
-import { useCurrentWorkspace } from "./projects";
+import { useCurrentWorkspace } from "./workspaces";
 
 const mediaUrlCache = new Map<string, string>();
 

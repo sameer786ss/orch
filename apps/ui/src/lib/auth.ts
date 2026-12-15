@@ -2,6 +2,7 @@ import type { AuthUserDto } from "@orch/api-client";
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import { registerAuthResetHandler, runAuthResetHandlers } from "./authReset";
+import { registerWebPush } from "./push";
 import { queryClient, queryKeys } from "./queryClient";
 import { runtime } from "./runtime";
 import { setSentryUser } from "./sentry";
@@ -43,8 +44,13 @@ async function finalizeAuthenticatedUser(
     throw new Error(errorMessage(error ?? "Failed to bootstrap account"));
   }
   queryClient.setQueryData(queryKeys.bootstrap, data);
-  queryClient.setQueryData(queryKeys.projects, data.projects);
+  queryClient.setQueryData(queryKeys.threads, data.threads);
+  queryClient.setQueryData(queryKeys.workspaces, data.workspaces);
   queryClient.setQueryData(queryKeys.budget, data.budget);
+
+  if (runtime.kind === "web" && data.vapidPublicKey) {
+    void registerWebPush(data.vapidPublicKey);
+  }
 
   const display = toUserDisplay(user);
   setSentryUser(display.id);

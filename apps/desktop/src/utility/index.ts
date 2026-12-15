@@ -1,34 +1,27 @@
-import { LocalFilesystem, LocalSandbox, Workspace } from "@mastra/core/workspace";
-import { LibSQLStore } from "@mastra/libsql";
 import { createOrchClient, toOrchHttpError } from "@orch/api-client";
-import {
-  OrchError,
-  OrchRuntime,
-  UserEventHub,
-  createOrchApp,
-  createOrchLogger,
-  createOrchPino,
-  createWorkspaceChangeHooks,
-} from "@orch/core";
-import {
-  getPowerShellConfig,
-  initLocalGitRepo,
-  listLocalWorkspaceFiles,
-  readLocalFileBytes,
-  readLocalFileContent,
-  searchLocalWorkspaceFiles,
-} from "@orch/core/local";
+import { LocalExecDriver, LocalExecRegistry, initLocalGitRepo } from "@orch/exec/local";
+import { OrchHarness, UserEventHub } from "@orch/harness";
+import { createOrchHttpApp, createOrchPino } from "@orch/http";
 import {
   DEFAULT_CLOUD_API_URL,
-  LOCAL_SCRATCH_WORKSPACE,
+  DEFAULT_WORKSPACE_LABEL,
+  LOCAL_DEFAULT_WORKSPACE,
+  OrchError,
   SKIP_DIRS,
   scrubSecretText,
+  type ApprovalDecision,
   type DesktopAuthTokens,
 } from "@orch/protocol";
+import {
+  composioConnectRoute,
+  composioDisconnectRoute,
+  composioToolkitsRoute,
+  transcribeTokenRoute,
+} from "@orch/protocol/routes";
+import { SqliteOrchStorage } from "@orch/storage/sqlite";
 import chokidar, { type FSWatcher } from "chokidar";
 import fixPath from "fix-path";
 import * as pty from "node-pty";
-import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -57,17 +50,12 @@ function reportUtilityError(
   }
 }
 
-process.on("uncaughtException", (err) => {
-  reportUtilityError(err, "uncaughtException");
-});
-
-process.on("unhandledRejection", (reason) => {
-  reportUtilityError(reason, "unhandledRejection");
-});
+process.on("uncaughtException", (err) => reportUtilityError(err, "uncaughtException"));
+process.on("unhandledRejection", (reason) => reportUtilityError(reason, "unhandledRejection"));
 
 interface InitConfig {
   dbPath: string;
-  scratchDir: string;
+  defaultWorkspaceDir: string;
   cloudApiUrl: string;
   tokens: DesktopAuthTokens | null;
 }
@@ -90,19 +78,21 @@ type PortInboundMessage =
   | { kind: "term-close"; termId: string };
 
 class LocalUtilityService {
-  private storage!: LibSQLStore;
-  private runtime!: OrchRuntime;
+  private storage!: SqliteOrchStorage;
   private events!: UserEventHub;
+  private harness!: OrchHarness;
   private cloudClient!: ReturnType<typeof createOrchClient>;
-  private app: Awaited<ReturnType<typeof createOrchApp>> | null = null;
+  private app: ReturnType<typeof createOrchHttpApp> | null = null;
   private activePort: UtilityPort | null = null;
-  private scratchDir!: string;
+  private defaultWorkspaceDir!: string;
   private cloudApiUrl = DEFAULT_CLOUD_API_URL;
   private tokens: DesktopAuthTokens | null = null;
   private draining = false;
   private initialized = false;
   private refreshSeq = 0;
-  private readonly workspaces = new Map<string, Workspace>();
+
+  private readonly execRegistry = new LocalExecRegistry();
+  private readonly drivers = new Map<string, LocalExecDriver>();
   private readonly pendingRefreshes = new Map<
     number,
     { resolve: (tokens: DesktopAuthTokens | null) => void; timer: NodeJS.Timeout }
@@ -124,7 +114,7 @@ class LocalUtilityService {
   >();
 
   async init(cfg: InitConfig): Promise<void> {
-    this.scratchDir = cfg.scratchDir;
+    this.defaultWorkspaceDir = cfg.defaultWorkspaceDir;
     this.cloudApiUrl = cfg.cloudApiUrl.replace(/\/+$/, "");
     this.tokens = cfg.tokens;
 
@@ -132,79 +122,74 @@ class LocalUtilityService {
     this.initialized = true;
 
     mkdirSync(path.dirname(cfg.dbPath), { recursive: true });
-    mkdirSync(this.scratchDir, { recursive: true });
+    mkdirSync(this.defaultWorkspaceDir, { recursive: true });
 
-    this.storage = new LibSQLStore({
-      id: "orch-desktop-libsql",
-      url: `file:${cfg.dbPath}`,
-    });
+    this.storage = new SqliteOrchStorage(cfg.dbPath);
+    await this.storage.init();
 
     this.cloudClient = createOrchClient({
       baseUrl: this.cloudApiUrl,
       getToken: () => this.requireFreshToken(),
     });
 
-    this.events = new UserEventHub();
-    const mastraLogger = createOrchLogger("orch-desktop");
+    this.events = new UserEventHub(this.storage);
 
-    this.runtime = new OrchRuntime({
+    const resolveDriver = (userId: string, workspaceUri: string): LocalExecDriver => {
+      const key = `${userId}::${workspaceUri}`;
+      let driver = this.drivers.get(key);
+      if (!driver) {
+        const rootDir = this.resolveCwd(workspaceUri);
+        driver = new LocalExecDriver({
+          rootDir,
+          workspaceUri,
+          registry: this.execRegistry,
+          onFileWritten: (relPath) => {
+            this.events.publishUser(userId, {
+              type: "workspace_files_changed",
+              workspaceUri,
+              paths: [relPath],
+            });
+          },
+        });
+        this.drivers.set(key, driver);
+      }
+      return driver;
+    };
+
+    const resolveGatewayEndpoint = async () => ({
+      baseUrl: `${this.cloudApiUrl}/v1/gateway`,
+      apiKey: await this.requireFreshToken(),
+    });
+
+    this.harness = new OrchHarness({
       storage: this.storage,
-      logger: mastraLogger,
       events: this.events,
-      defaultScratchWorkspace: LOCAL_SCRATCH_WORKSPACE,
-      getNvidiaApiConfig: async () => ({
-        baseUrl: `${this.cloudApiUrl}/v1/gateway`,
-        apiKey: await this.requireFreshToken(),
-      }),
-      resolveWorkspace: async ({ userId, workspaceUri }) => {
-        const cwd = this.resolveCwd(workspaceUri);
-        mkdirSync(cwd, { recursive: true });
-        const cacheKey = `${userId}::${cwd}`;
-        let workspace = this.workspaces.get(cacheKey);
-        if (!workspace) {
-          const filesystem = new LocalFilesystem({ basePath: cwd, contained: true });
-          const sandbox = new LocalSandbox({ workingDirectory: cwd, isolation: "none" });
-          const tools = createWorkspaceChangeHooks({
-            rootPath: cwd,
-            onFileWritten: (relPath) => {
-              this.events.publishUser(userId, {
-                type: "workspace_files_changed",
-                workspaceUri,
-                paths: [relPath],
-              });
-            },
-          });
-          workspace = new Workspace({
-            id: `local:${Buffer.from(cacheKey).toString("base64url").slice(0, 24)}`,
-            filesystem,
-            sandbox,
-            tools,
-          });
-          this.workspaces.set(cacheKey, workspace);
-        }
-        return { workspace, cwd };
-      },
-      toolProviders: {
+      defaultWorkspaceUri: LOCAL_DEFAULT_WORKSPACE,
+      resolveExecutionDriver: async ({ userId, workspaceUri }) =>
+        resolveDriver(userId, workspaceUri),
+      resolveMainLlmEndpoint: resolveGatewayEndpoint,
+      resolveUtilityLlmEndpoint: resolveGatewayEndpoint,
+      gateway: {
         webSearch: async (args, signal) => {
           const { data, error, response } = await this.cloudClient.POST(
-            "/v1/tools/web-search",
+            "/v1/gateway/web-search",
             { body: args, signal },
           );
           if (error || !data) throw this.wrapCloudError(error, response);
           return data;
         },
-        composioSearch: async (_userId, args, signal) => {
+        getComposioMetaTools: async (_userId, signal) => {
           const { data, error, response } = await this.cloudClient.POST(
-            "/v1/composio/search",
-            { body: args, signal },
+            "/v1/gateway/composio/meta-tools",
+            { signal },
           );
           if (error || !data) throw this.wrapCloudError(error, response);
-          return data.tools;
+          return data;
         },
-        composioExecute: async (_userId, args, signal) => {
+        executeComposioMetaTool: async (_userId, input, signal) => {
           const { data, error, response } = await this.cloudClient.POST(
-            "/v1/composio/execute",
-            { body: args, signal },
+            "/v1/gateway/composio/meta-execute",
+            { body: input, signal },
           );
           if (error || !data) throw this.wrapCloudError(error, response);
           return {
@@ -213,22 +198,135 @@ class LocalUtilityService {
             error: data.error ?? null,
           };
         },
+        listConnectedToolkits: async () => {
+          const { data, error, response } = await this.cloudClient.GET(
+            "/v1/gateway/composio/toolkits",
+          );
+          if (error || !data) throw this.wrapCloudError(error, response);
+          return data.toolkits.filter((t) => t.connected).map((t) => t.name);
+        },
       },
-      listConnectedToolkits: async () => {
-        const { data, error, response } = await this.cloudClient.GET(
-          "/v1/composio/toolkits",
-        );
-        if (error || !data) throw this.wrapCloudError(error, response);
-        return data.toolkits.filter((t) => t.connected).map((t) => t.name);
+      onInteractionCreated: async (_userId, thread, interaction) => {
+        process.parentPort.postMessage({
+          type: "local-notify-interaction",
+          threadId: thread.id,
+          threadTitle: thread.title,
+          workspaceLabel: thread.workspaceLabel,
+          interaction,
+        });
+      },
+      onInteractionResolved: async (_userId, interaction) => {
+        process.parentPort.postMessage({
+          type: "local-dismiss-interaction",
+          interactionId: interaction.id,
+        });
+      },
+      onRunFinished: async (_userId, thread, run) => {
+        if (run.status === "completed" || run.status === "failed") {
+          process.parentPort.postMessage({
+            type: "local-notify-run",
+            threadId: thread.id,
+            threadTitle: thread.title,
+            workspaceLabel: thread.workspaceLabel,
+            status: run.status,
+            errorMessage: run.errorMessage ?? null,
+          });
+        }
       },
       onError: (err, context) => {
-        reportUtilityError(err, `runtime:${context}`);
+        reportUtilityError(err, `harness:${context}`);
       },
     });
 
-    await this.runtime.init();
-    this.app = await this.createApp();
+    this.app = createOrchHttpApp({
+      harness: this.harness,
+      pino: utilityPino,
+      allowedOrigins: [],
+      isDraining: () => this.draining,
+      onUnhandledError: (err, context) => {
+        reportUtilityError(err, context ? `rpc:${context}` : "rpc:unhandled");
+      },
+      authenticate: async () => this.tokens?.user ?? null,
+      getBudget: async () => {
+        const { data, error, response } = await this.cloudClient.GET("/v1/budget");
+        if (error || !data) throw this.wrapCloudError(error, response);
+        return data;
+      },
+      workspace: {
+        registerWorkspace: async (_userId, body) => {
+          const workspaceUri = body.workspaceUri?.trim() || LOCAL_DEFAULT_WORKSPACE;
+          const resolved = this.resolveCwd(workspaceUri);
+          mkdirSync(resolved, { recursive: true });
+          if (body.initGit && !existsSync(path.join(resolved, ".git"))) {
+            await initLocalGitRepo(resolved);
+          }
+          const label =
+            workspaceUri === LOCAL_DEFAULT_WORKSPACE
+              ? DEFAULT_WORKSPACE_LABEL
+              : body.label.trim() || path.basename(resolved) || DEFAULT_WORKSPACE_LABEL;
+          return {
+            workspaceUri,
+            label,
+            repoUrl: body.repoUrl ?? null,
+            lastUsedAt: new Date().toISOString(),
+          };
+        },
+        resolveDriver: async (userId, workspaceUri) => resolveDriver(userId, workspaceUri),
+      },
+      mountAuthedRoutes: (hono) => {
+        hono.openapi(transcribeTokenRoute, async (c) => {
+          const { data, error, response } = await this.cloudClient.POST(
+            "/v1/gateway/transcribe/token",
+          );
+          if (error || !data) throw this.wrapCloudError(error, response);
+          return c.json(data, 200);
+        });
+        hono.openapi(composioToolkitsRoute, async (c) => {
+          const { data, error, response } = await this.cloudClient.GET(
+            "/v1/gateway/composio/toolkits",
+          );
+          if (error || !data) throw this.wrapCloudError(error, response);
+          return c.json(data, 200);
+        });
+        hono.openapi(composioConnectRoute, async (c) => {
+          const body = c.req.valid("json");
+          const { data, error, response } = await this.cloudClient.POST(
+            "/v1/gateway/composio/connect",
+            { body },
+          );
+          if (error || !data) throw this.wrapCloudError(error, response);
+          return c.json(data, 200);
+        });
+        hono.openapi(composioDisconnectRoute, async (c) => {
+          const { id } = c.req.valid("param");
+          const { data, error, response } = await this.cloudClient.DELETE(
+            "/v1/gateway/composio/connections/{id}",
+            { params: { path: { id } } },
+          );
+          if (error || !data) throw this.wrapCloudError(error, response);
+          return c.json(data, 200);
+        });
+      },
+      onUserEventsSubscribe: (userId, workspaceUri) =>
+        workspaceUri ? this.acquireWatcher(userId, workspaceUri) : () => undefined,
+    });
+
     process.parentPort.postMessage({ type: "utility-ready" });
+  }
+
+  async handleInteractionAction(msg: {
+    interactionId: string;
+    decision?: ApprovalDecision;
+    answer?: string;
+  }): Promise<void> {
+    const userId = this.tokens?.user?.id;
+    if (!userId) return;
+    await this.harness
+      .respondInteraction(userId, msg.interactionId, {
+        decision: msg.decision,
+        answer: msg.answer,
+      })
+      .catch((err) => reportUtilityError(err, "notification:interaction_action"));
   }
 
   attachPort(port: UtilityPort): void {
@@ -304,9 +402,7 @@ class LocalUtilityService {
       this.ptys.get(msg.termId)?.write(msg.data);
     } else if (msg.kind === "term-resize") {
       const term = this.ptys.get(msg.termId);
-      if (term) {
-        term.resize(Math.max(20, msg.cols), Math.max(10, msg.rows));
-      }
+      if (term) term.resize(Math.max(20, msg.cols), Math.max(10, msg.rows));
     } else if (msg.kind === "term-close") {
       const pending = this.ptyFlushTimers.get(msg.termId);
       if (pending) {
@@ -366,10 +462,7 @@ class LocalUtilityService {
       if (controller.signal.aborted) return;
 
       const hasBody =
-        res.body !== null &&
-        msg.method !== "HEAD" &&
-        res.status !== 204 &&
-        res.status !== 304;
+        res.body !== null && msg.method !== "HEAD" && res.status !== 204 && res.status !== 304;
 
       port.postMessage({
         kind: "http-response",
@@ -380,9 +473,7 @@ class LocalUtilityService {
         hasBody,
       });
 
-      if (!hasBody || !res.body) {
-        return;
-      }
+      if (!hasBody || !res.body) return;
 
       const reader = res.body.getReader();
       state.reader = reader;
@@ -395,11 +486,7 @@ class LocalUtilityService {
             value.byteOffset === 0 && value.byteLength === value.buffer.byteLength
               ? value
               : value.slice();
-          port.postMessage({
-            kind: "http-chunk",
-            id: msg.id,
-            chunk,
-          });
+          port.postMessage({ kind: "http-chunk", id: msg.id, chunk });
         }
       }
 
@@ -437,7 +524,7 @@ class LocalUtilityService {
       mkdirSync(cwd, { recursive: true });
       const shell =
         process.platform === "win32"
-          ? getPowerShellConfig().shell
+          ? "powershell.exe"
           : process.env.SHELL || (process.platform === "darwin" ? "/bin/zsh" : "/bin/bash");
       const shellArgs = process.platform === "win32" ? ["-NoLogo"] : ["-l"];
       const term = pty.spawn(shell, shellArgs, {
@@ -484,9 +571,7 @@ class LocalUtilityService {
           clearTimeout(pendingTerm.timer);
           flushTerm();
         }
-        if (this.ptys.get(termId) === term) {
-          this.ptys.delete(termId);
-        }
+        if (this.ptys.get(termId) === term) this.ptys.delete(termId);
         if (this.activePort === port) {
           port.postMessage({
             kind: "term-event",
@@ -538,8 +623,8 @@ class LocalUtilityService {
 
   private resolveCwd(workspaceUri: string): string {
     const trimmed = workspaceUri.trim();
-    if (!trimmed || trimmed === LOCAL_SCRATCH_WORKSPACE || trimmed === "scratch") {
-      return this.scratchDir;
+    if (!trimmed || trimmed === LOCAL_DEFAULT_WORKSPACE || trimmed === "default") {
+      return this.defaultWorkspaceDir;
     }
     if (trimmed.startsWith("file://")) {
       return fileURLToPath(trimmed);
@@ -552,13 +637,9 @@ class LocalUtilityService {
 
   private acquireWatcher(userId: string, workspaceUri: string): () => void {
     const trimmed = workspaceUri.trim();
-    if (!trimmed || trimmed === LOCAL_SCRATCH_WORKSPACE) {
-      return () => undefined;
-    }
+    if (!trimmed) return () => undefined;
     const cwd = this.resolveCwd(trimmed);
-    if (!existsSync(cwd)) {
-      return () => undefined;
-    }
+    if (!existsSync(cwd)) return () => undefined;
 
     const existing = this.watchers.get(trimmed);
     if (existing) {
@@ -616,9 +697,7 @@ class LocalUtilityService {
     const scheduleEmit = (changedPath: string) => {
       const rel = path.relative(cwd, changedPath).split(path.sep).join("/");
       if (!rel || rel.split("/").some((seg) => extraIgnored.has(seg))) return;
-      if (pending.size < 64) {
-        pending.add(rel);
-      }
+      if (pending.size < 64) pending.add(rel);
       if (state.timer) clearTimeout(state.timer);
       state.timer = setTimeout(() => {
         const paths = Array.from(pending.values());
@@ -636,7 +715,6 @@ class LocalUtilityService {
     state.watcher.on("add", scheduleEmit);
     state.watcher.on("change", scheduleEmit);
     state.watcher.on("unlink", scheduleEmit);
-
     state.watcher.on("error", (err) => {
       reportUtilityError(err, "watcher", { workspaceUri: trimmed });
     });
@@ -655,113 +733,6 @@ class LocalUtilityService {
     void entry.watcher.close().catch(() => undefined);
   }
 
-  private createApp() {
-    return createOrchApp({
-      runtime: this.runtime,
-      pino: utilityPino,
-      allowedOrigins: [],
-      isDraining: () => this.draining,
-      onUnhandledError: (err, context) => {
-        reportUtilityError(err, context ? `rpc:${context}` : "rpc:unhandled");
-      },
-      authenticate: async () => this.tokens?.user ?? null,
-      getBudget: async () => {
-        const { data, error, response } = await this.cloudClient.GET("/v1/budget");
-        if (error || !data) throw this.wrapCloudError(error, response);
-        return data;
-      },
-      workspace: {
-        createProject: async (_userId, body) => {
-          const resolved = body.workspaceUri
-            ? this.resolveCwd(body.workspaceUri)
-            : path.join(
-                this.scratchDir,
-                body.name.trim().replace(/[^a-zA-Z0-9._-]/g, "_") || randomUUID(),
-              );
-          mkdirSync(resolved, { recursive: true });
-          if (body.initGit && !existsSync(path.join(resolved, ".git"))) {
-            await initLocalGitRepo(resolved);
-          }
-          return {
-            id: randomUUID(),
-            name: body.name.trim(),
-            workspaceUri: resolved,
-            repoUrl: body.repoUrl ?? null,
-          };
-        },
-        listFiles: async (_userId, workspaceUri, dir) =>
-          listLocalWorkspaceFiles(this.resolveCwd(workspaceUri), dir),
-        readFileContent: async (_userId, workspaceUri, filePath) =>
-          readLocalFileContent(this.resolveCwd(workspaceUri), filePath),
-        readFileBytes: async (_userId, workspaceUri, filePath) =>
-          readLocalFileBytes(this.resolveCwd(workspaceUri), filePath),
-        searchFiles: async (_userId, workspaceUri, query) =>
-          searchLocalWorkspaceFiles(this.resolveCwd(workspaceUri), query),
-      },
-      integrations: {
-        webSearch: async (args, signal) => {
-          const { data, error, response } = await this.cloudClient.POST(
-            "/v1/tools/web-search",
-            { body: args, signal },
-          );
-          if (error || !data) throw this.wrapCloudError(error, response);
-          return data;
-        },
-        listToolkits: async () => {
-          const { data, error, response } = await this.cloudClient.GET(
-            "/v1/composio/toolkits",
-          );
-          if (error || !data) throw this.wrapCloudError(error, response);
-          return data.toolkits;
-        },
-        searchTools: async (_userId, query, toolkit, limit, signal) => {
-          const { data, error, response } = await this.cloudClient.POST(
-            "/v1/composio/search",
-            { body: { query, toolkit, limit }, signal },
-          );
-          if (error || !data) throw this.wrapCloudError(error, response);
-          return data.tools;
-        },
-        executeTool: async (_userId, slug, args, signal) => {
-          const { data, error, response } = await this.cloudClient.POST(
-            "/v1/composio/execute",
-            { body: { slug, arguments: args ?? {} }, signal },
-          );
-          if (error || !data) throw this.wrapCloudError(error, response);
-          return {
-            successful: data.successful,
-            data: data.data ?? null,
-            error: data.error ?? null,
-          };
-        },
-        connectToolkit: async (_userId, toolkit, callbackUrl) => {
-          const { data, error, response } = await this.cloudClient.POST(
-            "/v1/composio/connect",
-            { body: { toolkit, callbackUrl } },
-          );
-          if (error || !data) throw this.wrapCloudError(error, response);
-          return data;
-        },
-        disconnectConnection: async (_userId, id) => {
-          const { error, response } = await this.cloudClient.DELETE(
-            "/v1/composio/connections/{id}",
-            { params: { path: { id } } },
-          );
-          if (error) throw this.wrapCloudError(error, response);
-        },
-        createTranscribeToken: async () => {
-          const { data, error, response } = await this.cloudClient.POST(
-            "/v1/transcribe/token",
-          );
-          if (error || !data) throw this.wrapCloudError(error, response);
-          return data;
-        },
-      },
-      onUserEventsSubscribe: (userId, workspaceUri) =>
-        workspaceUri ? this.acquireWatcher(userId, workspaceUri) : () => undefined,
-    });
-  }
-
   async shutdown(): Promise<void> {
     this.draining = true;
     for (const pending of this.pendingRefreshes.values()) {
@@ -770,12 +741,14 @@ class LocalUtilityService {
     }
     this.pendingRefreshes.clear();
     this.cleanupPortResources();
+    this.execRegistry.killAll();
     for (const w of this.watchers.values()) {
       if (w.timer) clearTimeout(w.timer);
       await w.watcher.close().catch(() => undefined);
     }
     this.watchers.clear();
-    await this.runtime?.disposeAll().catch(() => undefined);
+    await this.harness?.disposeAll().catch(() => undefined);
+    await this.storage?.close().catch(() => undefined);
     if (this.activePort) {
       try {
         this.activePort.close();
@@ -794,6 +767,12 @@ process.parentPort.on("message", (event) => {
     | { type: "connect-port" }
     | { type: "auth-tokens"; tokens: DesktopAuthTokens | null }
     | { type: "auth-tokens-reply"; requestId?: number; tokens: DesktopAuthTokens | null }
+    | {
+        type: "interaction-action";
+        interactionId: string;
+        decision?: ApprovalDecision;
+        answer?: string;
+      }
     | { type: "shutdown" };
 
   if (data.type === "init") {
@@ -808,6 +787,8 @@ process.parentPort.on("message", (event) => {
     service.setTokens(data.tokens);
   } else if (data.type === "auth-tokens-reply") {
     service.handleRefreshReply(data.requestId, data.tokens);
+  } else if (data.type === "interaction-action") {
+    void service.handleInteractionAction(data);
   } else if (data.type === "shutdown") {
     void service.shutdown().finally(() => process.exit(0));
   }

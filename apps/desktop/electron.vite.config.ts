@@ -29,7 +29,14 @@ export default defineConfig(({ mode }) => {
     build: {
       sourcemap: "hidden",
       externalizeDeps: {
-        exclude: ["@orch/api-client", "@orch/core", "@orch/protocol"],
+        exclude: [
+          "@orch/api-client",
+          "@orch/exec",
+          "@orch/harness",
+          "@orch/http",
+          "@orch/protocol",
+          "@orch/storage",
+        ],
       },
       rollupOptions: {
         input: {

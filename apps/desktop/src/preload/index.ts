@@ -60,6 +60,11 @@ const api = {
     ipcRenderer.on("orch:window-state", handler);
     return () => ipcRenderer.removeListener("orch:window-state", handler);
   },
+  onOpenThread: (cb: (threadId: string) => void): (() => void) => {
+    const handler = (_event: unknown, threadId: string) => cb(threadId);
+    ipcRenderer.on("orch:open-thread", handler);
+    return () => ipcRenderer.removeListener("orch:open-thread", handler);
+  },
 };
 
 contextBridge.exposeInMainWorld("orchDesktop", api);

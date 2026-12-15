@@ -5,7 +5,7 @@ import {
   subscribeAttachmentDrop,
   type PlatformAttachmentInput,
 } from "../../../lib/files";
-import { useBootstrapQuery } from "../../../lib/projects";
+import { useBootstrapQuery } from "../../../lib/workspaces";
 import * as utils from "../../../lib/utils";
 
 export function useComposerAttachments({

@@ -76,8 +76,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import coil3.compose.AsyncImage
 import com.orch.app.protocol.DictationEvent
-import com.orch.app.protocol.MastraTaskItem
-import com.orch.app.protocol.model.AgentMode
 import com.orch.app.protocol.model.FileSearchMatch
 import com.orch.app.protocol.runCatchingSuspend
 import com.orch.app.ui.PendingAttachment
@@ -136,10 +134,7 @@ fun Composer(
     canSend: Boolean,
     attachments: List<PendingAttachment>,
     modelLabel: String,
-    modeId: AgentMode = AgentMode.BUILD,
-    onSwitchMode: ((AgentMode) -> Unit)? = null,
     contextRatio: Float,
-    cacheHitPercent: Int? = null,
     omCompacting: Boolean = false,
     onOpenUsage: (() -> Unit)? = null,
     onSend: (String) -> Boolean,
@@ -154,7 +149,6 @@ fun Composer(
     onSearchFiles: (suspend (String) -> List<FileSearchMatch>)? = null,
     onNotify: (String) -> Unit = {},
     onCapsuleHeightChanged: (Int) -> Unit = {},
-    tasks: List<MastraTaskItem> = emptyList(),
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -310,9 +304,6 @@ fun Composer(
                     .animateContentSize(animationSpec = OrchMotion.GentleSize)
                     .padding(horizontal = 6.dp, vertical = 6.dp)
             ) {
-                if (tasks.isNotEmpty()) {
-                    DockedTasksBar(tasks)
-                }
                 if (attachments.isNotEmpty()) {
                     AttachmentStrip(attachments, onRemoveAttachment)
                 }
@@ -389,32 +380,10 @@ fun Composer(
                             )
                         }
                     }
-                    if (onSwitchMode != null) {
-                        val isPlan = modeId == AgentMode.PLAN
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .heightIn(min = OrchDimens.TouchTarget)
-                                .clip(CircleShape)
-                                .clickable(role = Role.Button) {
-                                    onSwitchMode(if (isPlan) AgentMode.BUILD else AgentMode.PLAN)
-                                }
-                                .padding(horizontal = 8.dp, vertical = 6.dp)
-                                .testTag("composer_mode_button")
-                        ) {
-                            Text(
-                                text = if (isPlan) "Plan" else "Build",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (isPlan) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1
-                            )
-                        }
-                    }
                     if (contextRatio > 0f || omCompacting) {
                         val contextPercent = (contextRatio * 100f).toInt().coerceIn(0, 100)
                         val usageDescription = buildString {
                             append("Context window $contextPercent% used")
-                            if (cacheHitPercent != null) append(", $cacheHitPercent% cached")
                             if (omCompacting) append(", compacting memory")
                         }
                         Box(

@@ -4,7 +4,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { runtime } from "../../lib/runtime";
 import { errorMessage, newId } from "../../lib/transport";
-import { useCurrentWorkspace } from "../../lib/projects";
+import { useCurrentWorkspace } from "../../lib/workspaces";
 
 const TERMINAL_FONT_FAMILY =
   'ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, "Cascadia Mono", Consolas, "Liberation Mono", monospace';

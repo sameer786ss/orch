@@ -3,7 +3,7 @@
   "info": {
     "title": "Orch Cloud & Local API",
     "version": "1.1.0",
-    "description": "Orch protocol built on Mastra AgentController, @hono/zod-openapi, and Hono."
+    "description": "Unified Orch API for Cloud (Neon + E2B) and Local (SQLite + Local OS) built on @hono/zod-openapi and Hono."
   },
   "components": {
     "schemas": {
@@ -77,11 +77,594 @@
           }
         ]
       },
-      "AgentMode": {
+      "RunStatus": {
         "type": "string",
         "enum": [
-          "build",
-          "plan"
+          "running",
+          "waiting_interaction",
+          "completed",
+          "failed",
+          "cancelled"
+        ]
+      },
+      "ToolIcon": {
+        "type": "string",
+        "enum": [
+          "file",
+          "folder",
+          "terminal",
+          "search",
+          "globe",
+          "book",
+          "cpu",
+          "zapOff"
+        ]
+      },
+      "WorkedToolCallStatus": {
+        "type": "string",
+        "enum": [
+          "running",
+          "waiting_approval",
+          "completed",
+          "error",
+          "denied"
+        ]
+      },
+      "WorkedItem": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/WorkedThoughtItem"
+          },
+          {
+            "$ref": "#/components/schemas/WorkedToolCallItem"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "type",
+          "mapping": {
+            "thought": "#/components/schemas/WorkedThoughtItem",
+            "tool_call": "#/components/schemas/WorkedToolCallItem"
+          }
+        }
+      },
+      "WorkedThoughtItem": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "thought"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "startedAt": {
+            "type": "integer"
+          },
+          "finishedAt": {
+            "type": "integer",
+            "nullable": true
+          },
+          "durationMs": {
+            "type": "integer",
+            "nullable": true
+          }
+        },
+        "required": [
+          "type",
+          "id",
+          "text",
+          "startedAt"
+        ]
+      },
+      "WorkedToolCallItem": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "tool_call"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "toolCallId": {
+            "type": "string"
+          },
+          "toolName": {
+            "type": "string"
+          },
+          "args": {
+            "type": "object",
+            "nullable": true,
+            "additionalProperties": {
+              "nullable": true
+            }
+          },
+          "display": {
+            "$ref": "#/components/schemas/ToolDisplay"
+          },
+          "status": {
+            "$ref": "#/components/schemas/WorkedToolCallStatus"
+          },
+          "result": {
+            "nullable": true
+          },
+          "isError": {
+            "type": "boolean"
+          },
+          "startedAt": {
+            "type": "integer"
+          },
+          "finishedAt": {
+            "type": "integer",
+            "nullable": true
+          },
+          "durationMs": {
+            "type": "integer",
+            "nullable": true
+          }
+        },
+        "required": [
+          "type",
+          "id",
+          "toolCallId",
+          "toolName",
+          "display",
+          "status",
+          "startedAt"
+        ]
+      },
+      "ToolDisplay": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "activeLabel": {
+            "type": "string"
+          },
+          "icon": {
+            "$ref": "#/components/schemas/ToolIcon"
+          },
+          "filename": {
+            "type": "string",
+            "nullable": true
+          },
+          "fullPath": {
+            "type": "string",
+            "nullable": true
+          },
+          "lineRange": {
+            "type": "string",
+            "nullable": true
+          },
+          "targetText": {
+            "type": "string",
+            "nullable": true
+          },
+          "connector": {
+            "type": "string",
+            "nullable": true
+          },
+          "opensArtifact": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "label",
+          "activeLabel",
+          "icon",
+          "opensArtifact"
+        ]
+      },
+      "TimelineBlock": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "user"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "threadId": {
+                "type": "string"
+              },
+              "runId": {
+                "type": "string"
+              },
+              "seq": {
+                "type": "integer"
+              },
+              "text": {
+                "type": "string"
+              },
+              "attachments": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/AttachmentInput"
+                }
+              },
+              "startedAt": {
+                "type": "integer"
+              },
+              "finishedAt": {
+                "type": "integer",
+                "nullable": true
+              },
+              "durationMs": {
+                "type": "integer",
+                "nullable": true
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "threadId",
+              "runId",
+              "seq",
+              "text",
+              "startedAt"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "response"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "threadId": {
+                "type": "string"
+              },
+              "runId": {
+                "type": "string"
+              },
+              "seq": {
+                "type": "integer"
+              },
+              "text": {
+                "type": "string"
+              },
+              "startedAt": {
+                "type": "integer"
+              },
+              "finishedAt": {
+                "type": "integer",
+                "nullable": true
+              },
+              "durationMs": {
+                "type": "integer",
+                "nullable": true
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "threadId",
+              "runId",
+              "seq",
+              "text",
+              "startedAt"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "worked"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "threadId": {
+                "type": "string"
+              },
+              "runId": {
+                "type": "string"
+              },
+              "seq": {
+                "type": "integer"
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/WorkedItem"
+                }
+              },
+              "startedAt": {
+                "type": "integer"
+              },
+              "finishedAt": {
+                "type": "integer",
+                "nullable": true
+              },
+              "durationMs": {
+                "type": "integer",
+                "nullable": true
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "threadId",
+              "runId",
+              "seq",
+              "items",
+              "startedAt"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "compaction"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "threadId": {
+                "type": "string"
+              },
+              "runId": {
+                "type": "string"
+              },
+              "seq": {
+                "type": "integer"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "running",
+                  "completed",
+                  "failed"
+                ]
+              },
+              "tokensBefore": {
+                "type": "integer"
+              },
+              "tokensAfter": {
+                "type": "integer",
+                "nullable": true
+              },
+              "contextWindow": {
+                "type": "integer"
+              },
+              "thresholdPct": {
+                "type": "integer"
+              },
+              "summary": {
+                "type": "string",
+                "nullable": true
+              },
+              "startedAt": {
+                "type": "integer"
+              },
+              "finishedAt": {
+                "type": "integer",
+                "nullable": true
+              },
+              "durationMs": {
+                "type": "integer",
+                "nullable": true
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "threadId",
+              "runId",
+              "seq",
+              "status",
+              "tokensBefore",
+              "contextWindow",
+              "thresholdPct",
+              "startedAt"
+            ]
+          }
+        ]
+      },
+      "AttachmentInput": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "mime": {
+            "type": "string",
+            "minLength": 1
+          },
+          "dataUrl": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "name",
+          "mime",
+          "dataUrl"
+        ]
+      },
+      "ApprovalDecision": {
+        "type": "string",
+        "enum": [
+          "allow_once",
+          "always_allow_command",
+          "always_allow_workspace",
+          "deny"
+        ]
+      },
+      "InteractionStatus": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "resolved",
+          "expired"
+        ]
+      },
+      "Interaction": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "approval"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "runId": {
+                "type": "string"
+              },
+              "threadId": {
+                "type": "string"
+              },
+              "toolCallId": {
+                "type": "string"
+              },
+              "toolName": {
+                "type": "string",
+                "enum": [
+                  "run_command"
+                ]
+              },
+              "command": {
+                "type": "string"
+              },
+              "cwd": {
+                "type": "string"
+              },
+              "status": {
+                "$ref": "#/components/schemas/InteractionStatus"
+              },
+              "decision": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/ApprovalDecision"
+                  },
+                  {
+                    "nullable": true
+                  }
+                ]
+              },
+              "createdAt": {
+                "type": "string"
+              },
+              "resolvedAt": {
+                "type": "string",
+                "nullable": true
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "runId",
+              "threadId",
+              "toolCallId",
+              "toolName",
+              "command",
+              "cwd",
+              "status",
+              "createdAt"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "question"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "runId": {
+                "type": "string"
+              },
+              "threadId": {
+                "type": "string"
+              },
+              "toolCallId": {
+                "type": "string"
+              },
+              "question": {
+                "type": "string"
+              },
+              "options": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "allowFreeText": {
+                "type": "boolean"
+              },
+              "status": {
+                "$ref": "#/components/schemas/InteractionStatus"
+              },
+              "answer": {
+                "type": "string",
+                "nullable": true
+              },
+              "createdAt": {
+                "type": "string"
+              },
+              "resolvedAt": {
+                "type": "string",
+                "nullable": true
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "runId",
+              "threadId",
+              "toolCallId",
+              "question",
+              "options",
+              "allowFreeText",
+              "status",
+              "createdAt"
+            ]
+          }
+        ]
+      },
+      "PushPlatform": {
+        "type": "string",
+        "enum": [
+          "android_fcm",
+          "web_push"
         ]
       },
       "HealthResponse": {
@@ -255,11 +838,21 @@
           "budget": {
             "$ref": "#/components/schemas/BudgetStatus"
           },
-          "projects": {
+          "threads": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Project"
+              "$ref": "#/components/schemas/ThreadSummary"
             }
+          },
+          "workspaces": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceRef"
+            }
+          },
+          "vapidPublicKey": {
+            "type": "string",
+            "nullable": true
           }
         },
         "required": [
@@ -267,7 +860,8 @@
           "models",
           "limits",
           "budget",
-          "projects"
+          "threads",
+          "workspaces"
         ]
       },
       "ModelOption": {
@@ -369,21 +963,43 @@
           "exceeded"
         ]
       },
-      "Project": {
+      "ThreadSummary": {
         "type": "object",
         "properties": {
           "id": {
             "type": "string"
           },
-          "name": {
+          "title": {
             "type": "string"
           },
           "workspaceUri": {
             "type": "string"
           },
-          "repoUrl": {
+          "workspaceLabel": {
+            "type": "string"
+          },
+          "modelId": {
+            "type": "string"
+          },
+          "thinkingLevel": {
+            "$ref": "#/components/schemas/ThinkingLevel"
+          },
+          "activeRunId": {
             "type": "string",
             "nullable": true
+          },
+          "activeRunStatus": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RunStatus"
+              },
+              {
+                "nullable": true
+              }
+            ]
+          },
+          "lastPromptTokens": {
+            "type": "integer"
           },
           "createdAt": {
             "type": "string"
@@ -394,25 +1010,52 @@
         },
         "required": [
           "id",
-          "name",
+          "title",
           "workspaceUri",
+          "workspaceLabel",
+          "modelId",
+          "thinkingLevel",
+          "lastPromptTokens",
           "createdAt",
           "updatedAt"
         ]
       },
-      "CreateProjectRequest": {
+      "WorkspaceRef": {
         "type": "object",
         "properties": {
-          "name": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
+          "workspaceUri": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
           },
           "repoUrl": {
             "type": "string",
             "nullable": true
           },
+          "lastUsedAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceUri",
+          "label",
+          "lastUsedAt"
+        ]
+      },
+      "RegisterWorkspaceRequest": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
           "workspaceUri": {
+            "type": "string",
+            "nullable": true
+          },
+          "repoUrl": {
             "type": "string",
             "nullable": true
           },
@@ -421,7 +1064,225 @@
           }
         },
         "required": [
-          "name"
+          "label"
+        ]
+      },
+      "CreateThreadRequest": {
+        "type": "object",
+        "properties": {
+          "workspaceUri": {
+            "type": "string",
+            "nullable": true
+          },
+          "workspaceLabel": {
+            "type": "string",
+            "nullable": true
+          },
+          "modelId": {
+            "type": "string"
+          },
+          "thinkingLevel": {
+            "$ref": "#/components/schemas/ThinkingLevel"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "ThreadSnapshotResponse": {
+        "type": "object",
+        "properties": {
+          "thread": {
+            "$ref": "#/components/schemas/ThreadSummary"
+          },
+          "activeRun": {
+            "$ref": "#/components/schemas/RunInfo"
+          },
+          "blocks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TimelineBlock"
+            }
+          },
+          "pendingInteractions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Interaction"
+            }
+          },
+          "snapshotSeq": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "thread",
+          "activeRun",
+          "blocks",
+          "pendingInteractions",
+          "snapshotSeq"
+        ]
+      },
+      "RunInfo": {
+        "type": "object",
+        "nullable": true,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "threadId": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RunStatus"
+          },
+          "startedAt": {
+            "type": "string"
+          },
+          "finishedAt": {
+            "type": "string",
+            "nullable": true
+          },
+          "errorMessage": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "threadId",
+          "status",
+          "startedAt"
+        ]
+      },
+      "UpdateThreadRequest": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "modelId": {
+            "type": "string"
+          },
+          "thinkingLevel": {
+            "$ref": "#/components/schemas/ThinkingLevel"
+          }
+        }
+      },
+      "StartRunResponse": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "$ref": "#/components/schemas/RunInfo"
+          },
+          "userBlock": {
+            "$ref": "#/components/schemas/TimelineBlock"
+          }
+        },
+        "required": [
+          "run",
+          "userBlock"
+        ]
+      },
+      "SendPromptRequest": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "default": ""
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttachmentInput"
+            },
+            "default": []
+          },
+          "modelId": {
+            "type": "string"
+          },
+          "thinkingLevel": {
+            "$ref": "#/components/schemas/ThinkingLevel"
+          }
+        }
+      },
+      "SteerRunRequest": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttachmentInput"
+            },
+            "default": []
+          }
+        },
+        "required": [
+          "text"
+        ]
+      },
+      "RespondInteractionRequest": {
+        "type": "object",
+        "properties": {
+          "decision": {
+            "$ref": "#/components/schemas/ApprovalDecision"
+          },
+          "answer": {
+            "type": "string"
+          },
+          "actionToken": {
+            "type": "string"
+          }
+        }
+      },
+      "ToolPolicy": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "global",
+              "workspace"
+            ]
+          },
+          "workspaceUri": {
+            "type": "string",
+            "nullable": true
+          },
+          "toolName": {
+            "type": "string",
+            "enum": [
+              "run_command"
+            ]
+          },
+          "pattern": {
+            "type": "string"
+          },
+          "decision": {
+            "type": "string",
+            "enum": [
+              "allow"
+            ]
+          },
+          "createdAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "scope",
+          "toolName",
+          "pattern",
+          "decision",
+          "createdAt"
         ]
       },
       "FileListResponse": {
@@ -565,6 +1426,450 @@
               "type": {
                 "type": "string",
                 "enum": [
+                  "thread_created"
+                ]
+              },
+              "seq": {
+                "type": "integer"
+              },
+              "thread": {
+                "$ref": "#/components/schemas/ThreadSummary"
+              }
+            },
+            "required": [
+              "type",
+              "seq",
+              "thread"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "thread_updated"
+                ]
+              },
+              "seq": {
+                "type": "integer"
+              },
+              "thread": {
+                "$ref": "#/components/schemas/ThreadSummary"
+              }
+            },
+            "required": [
+              "type",
+              "seq",
+              "thread"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "thread_deleted"
+                ]
+              },
+              "seq": {
+                "type": "integer"
+              },
+              "threadId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "seq",
+              "threadId"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "run_started"
+                ]
+              },
+              "seq": {
+                "type": "integer"
+              },
+              "threadId": {
+                "type": "string"
+              },
+              "run": {
+                "$ref": "#/components/schemas/RunInfo"
+              }
+            },
+            "required": [
+              "type",
+              "seq",
+              "threadId",
+              "run"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "run_finished"
+                ]
+              },
+              "seq": {
+                "type": "integer"
+              },
+              "threadId": {
+                "type": "string"
+              },
+              "run": {
+                "$ref": "#/components/schemas/RunInfo"
+              }
+            },
+            "required": [
+              "type",
+              "seq",
+              "threadId",
+              "run"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "block_started"
+                ]
+              },
+              "seq": {
+                "type": "integer"
+              },
+              "threadId": {
+                "type": "string"
+              },
+              "block": {
+                "$ref": "#/components/schemas/TimelineBlock"
+              }
+            },
+            "required": [
+              "type",
+              "seq",
+              "threadId",
+              "block"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "block_delta"
+                ]
+              },
+              "seq": {
+                "type": "integer"
+              },
+              "threadId": {
+                "type": "string"
+              },
+              "runId": {
+                "type": "string"
+              },
+              "blockId": {
+                "type": "string"
+              },
+              "delta": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "seq",
+              "threadId",
+              "runId",
+              "blockId",
+              "delta"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "block_finished"
+                ]
+              },
+              "seq": {
+                "type": "integer"
+              },
+              "threadId": {
+                "type": "string"
+              },
+              "block": {
+                "$ref": "#/components/schemas/TimelineBlock"
+              }
+            },
+            "required": [
+              "type",
+              "seq",
+              "threadId",
+              "block"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "worked_item_started"
+                ]
+              },
+              "seq": {
+                "type": "integer"
+              },
+              "threadId": {
+                "type": "string"
+              },
+              "runId": {
+                "type": "string"
+              },
+              "blockId": {
+                "type": "string"
+              },
+              "item": {
+                "$ref": "#/components/schemas/WorkedItem"
+              }
+            },
+            "required": [
+              "type",
+              "seq",
+              "threadId",
+              "runId",
+              "blockId",
+              "item"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "worked_item_delta"
+                ]
+              },
+              "seq": {
+                "type": "integer"
+              },
+              "threadId": {
+                "type": "string"
+              },
+              "runId": {
+                "type": "string"
+              },
+              "blockId": {
+                "type": "string"
+              },
+              "itemId": {
+                "type": "string"
+              },
+              "delta": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "seq",
+              "threadId",
+              "runId",
+              "blockId",
+              "itemId",
+              "delta"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "worked_item_finished"
+                ]
+              },
+              "seq": {
+                "type": "integer"
+              },
+              "threadId": {
+                "type": "string"
+              },
+              "runId": {
+                "type": "string"
+              },
+              "blockId": {
+                "type": "string"
+              },
+              "item": {
+                "$ref": "#/components/schemas/WorkedItem"
+              }
+            },
+            "required": [
+              "type",
+              "seq",
+              "threadId",
+              "runId",
+              "blockId",
+              "item"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "interaction_required"
+                ]
+              },
+              "seq": {
+                "type": "integer"
+              },
+              "threadId": {
+                "type": "string"
+              },
+              "interaction": {
+                "$ref": "#/components/schemas/Interaction"
+              }
+            },
+            "required": [
+              "type",
+              "seq",
+              "threadId",
+              "interaction"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "interaction_resolved"
+                ]
+              },
+              "seq": {
+                "type": "integer"
+              },
+              "threadId": {
+                "type": "string"
+              },
+              "interaction": {
+                "$ref": "#/components/schemas/Interaction"
+              }
+            },
+            "required": [
+              "type",
+              "seq",
+              "threadId",
+              "interaction"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "usage_updated"
+                ]
+              },
+              "seq": {
+                "type": "integer"
+              },
+              "threadId": {
+                "type": "string"
+              },
+              "promptTokens": {
+                "type": "integer"
+              },
+              "contextWindow": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "type",
+              "seq",
+              "threadId",
+              "promptTokens",
+              "contextWindow"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "compaction_started"
+                ]
+              },
+              "seq": {
+                "type": "integer"
+              },
+              "threadId": {
+                "type": "string"
+              },
+              "block": {
+                "$ref": "#/components/schemas/TimelineBlock"
+              }
+            },
+            "required": [
+              "type",
+              "seq",
+              "threadId",
+              "block"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "compaction_finished"
+                ]
+              },
+              "seq": {
+                "type": "integer"
+              },
+              "threadId": {
+                "type": "string"
+              },
+              "block": {
+                "$ref": "#/components/schemas/TimelineBlock"
+              }
+            },
+            "required": [
+              "type",
+              "seq",
+              "threadId",
+              "block"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
                   "budget_updated"
                 ]
               },
@@ -646,6 +1951,57 @@
               "seq"
             ]
           }
+        ]
+      },
+      "PushRegisterRequest": {
+        "type": "object",
+        "properties": {
+          "platform": {
+            "$ref": "#/components/schemas/PushPlatform"
+          },
+          "fcmToken": {
+            "type": "string"
+          },
+          "webSubscription": {
+            "$ref": "#/components/schemas/WebPushSubscription"
+          },
+          "deviceLabel": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "platform"
+        ]
+      },
+      "WebPushSubscription": {
+        "type": "object",
+        "properties": {
+          "endpoint": {
+            "type": "string",
+            "format": "uri"
+          },
+          "keys": {
+            "$ref": "#/components/schemas/PushSubscriptionKeys"
+          }
+        },
+        "required": [
+          "endpoint",
+          "keys"
+        ]
+      },
+      "PushSubscriptionKeys": {
+        "type": "object",
+        "properties": {
+          "p256dh": {
+            "type": "string"
+          },
+          "auth": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "p256dh",
+          "auth"
         ]
       },
       "TranscribeTokenResponse": {
@@ -798,67 +2154,25 @@
           "connected"
         ]
       },
-      "ComposioSearchResponse": {
+      "ComposioMetaToolsResponse": {
         "type": "object",
         "properties": {
+          "sessionId": {
+            "type": "string"
+          },
           "tools": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/ComposioTool"
+              "type": "object",
+              "additionalProperties": {
+                "nullable": true
+              }
             }
           }
         },
         "required": [
+          "sessionId",
           "tools"
-        ]
-      },
-      "ComposioTool": {
-        "type": "object",
-        "properties": {
-          "slug": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "description": {
-            "type": "string"
-          },
-          "toolkit": {
-            "type": "string"
-          },
-          "parameters": {
-            "type": "object",
-            "additionalProperties": {
-              "nullable": true
-            }
-          }
-        },
-        "required": [
-          "slug",
-          "name",
-          "description",
-          "toolkit"
-        ]
-      },
-      "ComposioSearchRequest": {
-        "type": "object",
-        "properties": {
-          "query": {
-            "type": "string",
-            "minLength": 1
-          },
-          "toolkit": {
-            "type": "string"
-          },
-          "limit": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 30
-          }
-        },
-        "required": [
-          "query"
         ]
       },
       "ComposioExecuteResponse": {
@@ -879,10 +2193,14 @@
           "successful"
         ]
       },
-      "ComposioExecuteRequest": {
+      "ComposioMetaExecuteRequest": {
         "type": "object",
         "properties": {
-          "slug": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "toolName": {
             "type": "string",
             "minLength": 1
           },
@@ -895,7 +2213,8 @@
           }
         },
         "required": [
-          "slug"
+          "sessionId",
+          "toolName"
         ]
       },
       "ComposioConnectResponse": {
@@ -1218,7 +2537,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Models, limits, monthly budget, and cloud projects",
+            "description": "Models, limits, monthly budget, threads, workspaces, and Web Push key",
             "content": {
               "application/json": {
                 "schema": {
@@ -1280,21 +2599,21 @@
         }
       }
     },
-    "/v1/projects": {
+    "/v1/workspaces": {
       "get": {
-        "operationId": "listProjects",
+        "operationId": "listWorkspaces",
         "tags": [
-          "Projects"
+          "Workspaces"
         ],
         "responses": {
           "200": {
-            "description": "User projects",
+            "description": "Known user workspaces",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/Project"
+                    "$ref": "#/components/schemas/WorkspaceRef"
                   }
                 }
               }
@@ -1313,27 +2632,27 @@
         }
       },
       "post": {
-        "operationId": "createProject",
+        "operationId": "registerWorkspace",
         "tags": [
-          "Projects"
+          "Workspaces"
         ],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CreateProjectRequest"
+                "$ref": "#/components/schemas/RegisterWorkspaceRequest"
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "Created or reused project",
+            "description": "Registered or reused workspace",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Project"
+                  "$ref": "#/components/schemas/WorkspaceRef"
                 }
               }
             }
@@ -1361,11 +2680,140 @@
         }
       }
     },
-    "/v1/projects/{id}": {
-      "delete": {
-        "operationId": "deleteProject",
+    "/v1/workspaces/warm": {
+      "post": {
+        "operationId": "warmWorkspace",
         "tags": [
-          "Projects"
+          "Workspaces"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "workspaceUri": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "workspaceUri"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Workspace sandbox warm requested",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "API error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/threads": {
+      "get": {
+        "operationId": "listThreads",
+        "tags": [
+          "Threads"
+        ],
+        "responses": {
+          "200": {
+            "description": "User threads ordered by updatedAt desc",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ThreadSummary"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "API error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createThread",
+        "tags": [
+          "Threads"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateThreadRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Created thread",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "API error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "API error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/threads/{id}": {
+      "get": {
+        "operationId": "getThread",
+        "tags": [
+          "Threads"
         ],
         "parameters": [
           {
@@ -1379,7 +2827,113 @@
         ],
         "responses": {
           "200": {
-            "description": "Project deleted",
+            "description": "Canonical thread snapshot with live active run blocks and pending interactions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadSnapshotResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "API error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "API error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateThread",
+        "tags": [
+          "Threads"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateThreadRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated thread",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadSummary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "API error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "API error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteThread",
+        "tags": [
+          "Threads"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Thread deleted",
             "content": {
               "application/json": {
                 "schema": {
@@ -1411,11 +2965,161 @@
         }
       }
     },
-    "/v1/projects/{id}/warm": {
+    "/v1/threads/{id}/runs": {
       "post": {
-        "operationId": "warmProject",
+        "operationId": "startRun",
         "tags": [
-          "Projects"
+          "Runs"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendPromptRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Run started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StartRunResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "API error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "API error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "API error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "API error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/threads/{id}/steer": {
+      "post": {
+        "operationId": "steerRun",
+        "tags": [
+          "Runs"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SteerRunRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Steering message queued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "API error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "API error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "API error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/runs/{id}/cancel": {
+      "post": {
+        "operationId": "cancelRun",
+        "tags": [
+          "Runs"
         ],
         "parameters": [
           {
@@ -1428,8 +3132,161 @@
           }
         ],
         "responses": {
-          "202": {
-            "description": "Sandbox warm requested",
+          "200": {
+            "description": "Run cancelled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "API error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "API error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/interactions/{id}/respond": {
+      "post": {
+        "operationId": "respondInteraction",
+        "tags": [
+          "Interactions"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RespondInteractionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Interaction resolved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Interaction"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "API error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "API error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "API error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/policies": {
+      "get": {
+        "operationId": "listToolPolicies",
+        "tags": [
+          "Interactions"
+        ],
+        "responses": {
+          "200": {
+            "description": "Saved run_command approval policies",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ToolPolicy"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "API error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/policies/{id}": {
+      "delete": {
+        "operationId": "deleteToolPolicy",
+        "tags": [
+          "Interactions"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Tool policy deleted",
             "content": {
               "application/json": {
                 "schema": {
@@ -1701,11 +3558,61 @@
         }
       }
     },
-    "/v1/transcribe/token": {
+    "/v1/push/register": {
+      "post": {
+        "operationId": "registerPushEndpoint",
+        "tags": [
+          "Push"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushRegisterRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Registered Android FCM token or Web Push subscription",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "API error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "API error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/gateway/transcribe/token": {
       "post": {
         "operationId": "createTranscribeToken",
         "tags": [
-          "Voice"
+          "Gateway"
         ],
         "responses": {
           "200": {
@@ -1741,11 +3648,11 @@
         }
       }
     },
-    "/v1/tools/web-search": {
+    "/v1/gateway/web-search": {
       "post": {
         "operationId": "webSearch",
         "tags": [
-          "Tools"
+          "Gateway"
         ],
         "requestBody": {
           "required": true,
@@ -1759,7 +3666,7 @@
         },
         "responses": {
           "200": {
-            "description": "Tavily web search results",
+            "description": "Tavily basic web search results (max 5 URLs)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1791,11 +3698,11 @@
         }
       }
     },
-    "/v1/composio/toolkits": {
+    "/v1/gateway/composio/toolkits": {
       "get": {
         "operationId": "composioToolkits",
         "tags": [
-          "Composio"
+          "Gateway"
         ],
         "responses": {
           "200": {
@@ -1821,29 +3728,19 @@
         }
       }
     },
-    "/v1/composio/search": {
+    "/v1/gateway/composio/meta-tools": {
       "post": {
-        "operationId": "composioSearch",
+        "operationId": "composioMetaTools",
         "tags": [
-          "Composio"
+          "Gateway"
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ComposioSearchRequest"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
-            "description": "Matching Composio tools",
+            "description": "Composio Tool Router session and native meta-tools",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ComposioSearchResponse"
+                  "$ref": "#/components/schemas/ComposioMetaToolsResponse"
                 }
               }
             }
@@ -1861,25 +3758,25 @@
         }
       }
     },
-    "/v1/composio/execute": {
+    "/v1/gateway/composio/meta-execute": {
       "post": {
-        "operationId": "composioExecute",
+        "operationId": "composioMetaExecute",
         "tags": [
-          "Composio"
+          "Gateway"
         ],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ComposioExecuteRequest"
+                "$ref": "#/components/schemas/ComposioMetaExecuteRequest"
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "Composio tool execution response",
+            "description": "Composio meta-tool execution response",
             "content": {
               "application/json": {
                 "schema": {
@@ -1901,11 +3798,11 @@
         }
       }
     },
-    "/v1/composio/connect": {
+    "/v1/gateway/composio/connect": {
       "post": {
         "operationId": "composioConnect",
         "tags": [
-          "Composio"
+          "Gateway"
         ],
         "requestBody": {
           "required": true,
@@ -1941,11 +3838,11 @@
         }
       }
     },
-    "/v1/composio/connections/{id}": {
+    "/v1/gateway/composio/connections/{id}": {
       "delete": {
         "operationId": "composioDisconnect",
         "tags": [
-          "Composio"
+          "Gateway"
         ],
         "parameters": [
           {

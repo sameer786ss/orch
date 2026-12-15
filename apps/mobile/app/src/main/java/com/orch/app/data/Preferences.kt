@@ -10,7 +10,6 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.orch.app.protocol.model.ThinkingLevel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.io.IOException
 
@@ -30,9 +29,9 @@ class OrchPreferences(context: Context) {
             ThinkingLevel.entries.firstOrNull { it.value == raw }
         }
 
-    val activeProjectId: Flow<String?> = store.data
+    val activeWorkspaceUri: Flow<String?> = store.data
         .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
-        .map { it[ACTIVE_PROJECT_ID]?.takeIf { value -> value.isNotBlank() } }
+        .map { it[ACTIVE_WORKSPACE_URI]?.takeIf { value -> value.isNotBlank() } }
 
     suspend fun setModelId(id: String) {
         store.edit { it[MODEL] = id }
@@ -42,10 +41,10 @@ class OrchPreferences(context: Context) {
         store.edit { it[THINKING_EFFORT] = effort.value }
     }
 
-    suspend fun setActiveProjectId(projectId: String?) {
+    suspend fun setActiveWorkspaceUri(workspaceUri: String?) {
         store.edit { prefs ->
-            if (projectId.isNullOrBlank()) prefs.remove(ACTIVE_PROJECT_ID)
-            else prefs[ACTIVE_PROJECT_ID] = projectId
+            if (workspaceUri.isNullOrBlank()) prefs.remove(ACTIVE_WORKSPACE_URI)
+            else prefs[ACTIVE_WORKSPACE_URI] = workspaceUri
         }
     }
 
@@ -80,7 +79,7 @@ class OrchPreferences(context: Context) {
     private companion object {
         val MODEL = stringPreferencesKey("default_model")
         val THINKING_EFFORT = stringPreferencesKey("thinking_effort")
-        val ACTIVE_PROJECT_ID = stringPreferencesKey("active_project_id")
+        val ACTIVE_WORKSPACE_URI = stringPreferencesKey("active_workspace_uri")
         val PKCE_VERIFIER = stringPreferencesKey("pkce_code_verifier")
         val PKCE_STATE = stringPreferencesKey("pkce_state")
     }

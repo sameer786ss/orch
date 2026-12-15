@@ -3,6 +3,7 @@ import { useAuthStore } from "../../lib/auth";
 import { runtime } from "../../lib/runtime";
 import { GoogleLogo } from "../common/BrandIcons";
 import { Button } from "../ui/Button";
+import { ShimmerText } from "../ui/Shimmer";
 import { Screen } from "./Screen";
 
 function ExternalLink({ href, children }: { href: string; children: ReactNode }) {
@@ -30,8 +31,8 @@ export function SignIn() {
       subtitle={runtime.signInSubtitle}
     >
       <Button variant="primary" size="xl" disabled={signingIn} aria-busy={signingIn} onClick={() => void signIn()}>
-        {signingIn ? <span className="spinner" /> : <GoogleLogo />}
-        <span>{signingIn ? "Waiting for Google…" : "Continue with Google"}</span>
+        {!signingIn && <GoogleLogo />}
+        <span>{signingIn ? <ShimmerText>Waiting for Google…</ShimmerText> : "Continue with Google"}</span>
       </Button>
       {error && (
         <div className="alert" role="alert">

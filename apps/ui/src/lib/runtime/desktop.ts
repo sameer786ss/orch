@@ -1,11 +1,7 @@
 import { createOrchClient } from "@orch/api-client";
-import { LOCAL_SCRATCH_WORKSPACE } from "@orch/protocol";
+import { LOCAL_DEFAULT_WORKSPACE } from "@orch/protocol";
 import type { OrchDesktopBridge } from "../../vite-env";
-import {
-  errorMessage,
-  newId,
-  type TerminalEvent,
-} from "../cloudClient";
+import { errorMessage, newId, type TerminalEvent } from "../media";
 import { captureSentryError, captureSentryMessage } from "../sentry";
 import type { AppRuntime, UpdaterStatusSnapshot } from "./types";
 
@@ -240,7 +236,7 @@ export function createDesktopRuntime(): AppRuntime {
     supportsUpdater: true,
     showTrafficSpacer: isMac,
     showWindowBrand: !isMac,
-    defaultScratchPath: LOCAL_SCRATCH_WORKSPACE,
+    defaultScratchPath: LOCAL_DEFAULT_WORKSPACE,
     signInSubtitle:
       "Your AI software engineer on the desktop. Sign in to plan, build and ship.",
     sentryRelease: `orch@${__ORCH_APP_VERSION__}`,
@@ -293,6 +289,10 @@ export function createDesktopRuntime(): AppRuntime {
 
     onConnectorCallback(cb) {
       return getBridge().onConnectorCallback((query) => cb(new URLSearchParams(query)));
+    },
+
+    onOpenThread(cb) {
+      return getBridge().onOpenThread(cb);
     },
 
     getActiveToken: getTokenFromVault,

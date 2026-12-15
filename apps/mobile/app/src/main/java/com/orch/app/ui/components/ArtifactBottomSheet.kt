@@ -22,10 +22,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -57,6 +57,7 @@ import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.icons.FileIcon
 import com.orch.app.ui.theme.OrchDimens
+import com.orch.app.ui.theme.OrchShimmerBlock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
@@ -166,10 +167,9 @@ private fun ArtifactViewerContent(
                         enabled = !saving
                     ) {
                         if (saving) {
-                            CircularProgressIndicator(
+                            OrchShimmerBlock(
                                 modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.primary
+                                shape = CircleShape
                             )
                         } else {
                             Codicon(
@@ -189,7 +189,7 @@ private fun ArtifactViewerContent(
                 .background(MaterialTheme.colorScheme.background)
         ) {
             when (state) {
-                is ArtifactState.Loading -> OrchCenteredSpinner()
+                is ArtifactState.Loading -> OrchCenteredShimmer()
                 is ArtifactState.Failed -> OrchEmptyMessage(
                     text = state.message,
                     isError = true
@@ -343,7 +343,7 @@ private fun AndroidXPdfViewer(file: File) {
     }
 
     when (val current = loadState) {
-        PdfLoadState.Loading -> OrchCenteredSpinner()
+        PdfLoadState.Loading -> OrchCenteredShimmer()
         is PdfLoadState.Failed -> OrchEmptyMessage(current.message)
         is PdfLoadState.Ready -> PdfViewer(
             pdfDocument = current.document,
@@ -398,7 +398,7 @@ private fun CodeView(text: String, fileName: String) {
     }
     val ready = lines
     if (ready == null) {
-        OrchCenteredSpinner()
+        OrchCenteredShimmer()
         return
     }
     val style = MaterialTheme.typography.bodyMedium

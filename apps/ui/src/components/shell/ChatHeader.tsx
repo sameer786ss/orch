@@ -1,23 +1,24 @@
 import { useArtifactsStore } from "../../lib/artifacts";
-import { useCurrentWorkspace, useThreadsQuery } from "../../lib/projects";
-import { useChatStore } from "../../lib/store";
-import { ProjectIcon } from "../projects/ProjectMenu";
+import { isRunActive, useChatStore } from "../../lib/store";
+import { useCurrentWorkspace } from "../../lib/workspaces";
 import { IconButton } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
+import { ShimmerText } from "../ui/Shimmer";
 import { useShell } from "./shellStore";
 
 export function ChatHeader() {
   const view = useShell((s) => s.view);
   const setView = useShell((s) => s.setView);
-  const { current: project, workspacePath } = useCurrentWorkspace();
-  const { data: threads = [] } = useThreadsQuery(workspacePath);
-  const currentSessionId = useChatStore((s) => s.currentSessionId);
-  const session = threads.find((x) => x.id === currentSessionId)?.title;
-  const hasMessages = useChatStore((s) => s.messages.length > 0 || s.activeMessage !== null);
+  const { label: workspaceLabel, isDefault } = useCurrentWorkspace();
+  const thread = useChatStore((s) => s.thread);
+  const activeRun = useChatStore((s) => s.activeRun);
+  const hasBlocks = useChatStore(
+    (s) => s.blocks.length > 0 || s.pendingInteractions.length > 0 || s.currentThreadId !== null,
+  );
   const newChat = useChatStore((s) => s.newChat);
   const openTerminal = useArtifactsStore((s) => s.openTerminal);
 
-  if (view === "chat" && !hasMessages) return null;
+  if (view === "chat" && !hasBlocks) return null;
 
   if (view === "integrations") {
     return (
@@ -37,15 +38,21 @@ export function ChatHeader() {
     );
   }
 
+  const running = isRunActive(activeRun);
+  const title = thread?.title || "New conversation";
+  const wsTitle = thread?.workspaceLabel ?? workspaceLabel;
+
   return (
     <div className="bar">
       <div className="bar-crumbs">
         <span className="bar-ws">
-          {project ? <ProjectIcon project={project} /> : <Codicon name="comment" />}
-          <span>{project?.name ?? "General"}</span>
+          <Codicon name={isDefault ? "folder" : "folder-opened"} />
+          <span>{wsTitle}</span>
         </span>
         <span className="bar-sep" aria-hidden="true">/</span>
-        <span className="bar-title">{session || "Conversation"}</span>
+        <span className="bar-title">
+          {running ? <ShimmerText>{title}</ShimmerText> : title}
+        </span>
       </div>
       <div className="bar-actions">
         <IconButton size="sm" label="Open terminal" tip="Open terminal" onClick={openTerminal}>

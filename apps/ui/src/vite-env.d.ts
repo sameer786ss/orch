@@ -25,6 +25,7 @@ export interface OrchDesktopBridge {
   onConnectorCallback: (cb: (query: string) => void) => () => void;
   onUpdaterStatus: (cb: (payload: { status: string; version?: string; percent?: number; error?: string }) => void) => () => void;
   onWindowState: (cb: (payload: WindowStatePayload) => void) => () => void;
+  onOpenThread: (cb: (threadId: string) => void) => () => void;
 }
 
 declare global {

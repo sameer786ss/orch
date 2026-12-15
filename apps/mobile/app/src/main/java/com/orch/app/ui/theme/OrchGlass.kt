@@ -100,7 +100,6 @@ object OrchGlass {
     val CardBorder: BorderStroke = createSpecularBorder(topAlpha = 0.13f, bottomAlpha = 0.04f)
     val CardBorderHighlighted: BorderStroke = createSpecularBorder(topAlpha = 0.26f, bottomAlpha = 0.08f)
     val ChipSelectedBorder: BorderStroke = createSpecularBorder(topAlpha = 0.38f, bottomAlpha = 0.14f)
-    val BadgeBorder: BorderStroke = createSpecularBorder(topAlpha = 0.16f, bottomAlpha = 0.04f)
     val ButtonBorder: BorderStroke = createSpecularBorder(topAlpha = 0.18f, bottomAlpha = 0.05f)
     val SurfaceBorderStrong: BorderStroke = createSpecularBorder(topAlpha = 0.24f, bottomAlpha = 0.06f)
     val GlassBorderRegular: BorderStroke = createSpecularBorder(topAlpha = 0.28f, bottomAlpha = 0.06f)

@@ -5,7 +5,7 @@ import {
   openCloudDictation,
   stopCloudDictation,
   type DictationEvent,
-} from "./cloudClient";
+} from "./media";
 import { runtime } from "./runtime";
 
 export { errorMessage, newId, type DictationEvent };
@@ -13,7 +13,7 @@ export { errorMessage, newId, type DictationEvent };
 export const api = runtime.api;
 
 export async function startDictation(cb: (ev: DictationEvent) => void): Promise<void> {
-  const { data, error } = await api.POST("/v1/transcribe/token");
+  const { data, error } = await api.POST("/v1/gateway/transcribe/token");
   if (error || !data?.token) {
     throw new Error(errorMessage(error ?? "Failed to acquire voice transcription token"));
   }
@@ -25,13 +25,11 @@ export async function stopDictation(): Promise<void> {
 }
 
 export async function subscribeUserEvents(
-  workspaceUri: string | undefined,
   onEvent: (ev: UserEventDto) => void,
   signal?: AbortSignal,
   lastEventId?: string,
 ): Promise<void> {
   const gen = await streamUserEvents(api, {
-    workspaceUri,
     lastEventId,
     signal,
   });

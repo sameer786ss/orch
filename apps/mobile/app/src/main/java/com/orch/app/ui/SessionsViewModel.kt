@@ -2,7 +2,8 @@ package com.orch.app.ui
 
 import com.orch.app.data.CoreBridge
 import com.orch.app.data.OrchSentry
-import com.orch.app.protocol.ThreadInfo
+import com.orch.app.protocol.model.RunStatus
+import com.orch.app.protocol.model.ThreadSummary
 import com.orch.app.protocol.runCatchingSuspend
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -16,6 +17,9 @@ import java.util.concurrent.ConcurrentHashMap
 fun sessionUpdatedMillis(iso: String?): Long =
     iso?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() } ?: 0L
 
+fun ThreadSummary.isRunning(): Boolean =
+    activeRunStatus == RunStatus.RUNNING || activeRunStatus == RunStatus.WAITING_INTERACTION
+
 class SessionsViewModel(
     private val scope: CoroutineScope,
     private val core: CoreBridge,
@@ -26,6 +30,22 @@ class SessionsViewModel(
     private var refreshDebounceJob: Job? = null
     private var refreshJob: Job? = null
     private var listGeneration: Int = 0
+
+    fun applyInitialThreads(list: List<ThreadSummary>) {
+        val fresh = filterDeleting(list)
+        workspaceState.update { state ->
+            state.copy(sessions = fresh, sessionsFailed = false)
+        }
+    }
+
+    fun upsertThread(thread: ThreadSummary) {
+        if (thread.id in deleting) return
+        workspaceState.update { state ->
+            val updated = (state.sessions.filterNot { it.id == thread.id } + thread)
+                .sortedByDescending { sessionUpdatedMillis(it.updatedAt) }
+            state.copy(sessions = updated, sessionsFailed = false)
+        }
+    }
 
     fun scheduleRefreshSessions() {
         refreshDebounceJob?.cancel()
@@ -38,12 +58,10 @@ class SessionsViewModel(
     fun refreshSessions() {
         refreshDebounceJob?.cancel()
         refreshJob?.cancel()
-        val userId = core.currentUserId() ?: return
+        core.currentUserId() ?: return
         val generation = ++listGeneration
         refreshJob = scope.launch {
-            val res = runCatchingSuspend {
-                core.api.listThreads(userId = userId, limit = SESSIONS_PAGE_SIZE)
-            }
+            val res = runCatchingSuspend { core.api.listThreads() }
             if (generation != listGeneration) return@launch
             res.onSuccess { list ->
                 val fresh = filterDeleting(list)
@@ -64,22 +82,6 @@ class SessionsViewModel(
         }
     }
 
-    suspend fun loadSessions(): List<ThreadInfo>? {
-        refreshDebounceJob?.cancel()
-        val userId = core.currentUserId() ?: return null
-        val generation = ++listGeneration
-        val list = runCatchingSuspend {
-            core.api.listThreads(userId = userId, limit = SESSIONS_PAGE_SIZE)
-        }.getOrNull() ?: return null
-        val fresh = filterDeleting(list)
-        if (generation == listGeneration) {
-            workspaceState.update { state ->
-                state.copy(sessions = fresh, sessionsFailed = false)
-            }
-        }
-        return fresh
-    }
-
     fun markDeleting(id: String): Boolean = deleting.add(id)
 
     fun unmarkDeleting(id: String) {
@@ -92,67 +94,16 @@ class SessionsViewModel(
         }
     }
 
-    fun removeWorkspaceSessions(workspaceUri: String) {
-        val target = workspaceUri.trim().trimEnd('/')
-        if (target.isEmpty()) return
-        workspaceState.update { state ->
-            state.copy(
-                sessions = state.sessions.filterNot {
-                    it.workspaceUri.trim().trimEnd('/') == target
-                }
-            )
-        }
-    }
-
-    fun markIdle(sessionId: String) {
-        workspaceState.update { state ->
-            state.copy(
-                sessions = state.sessions.map { s ->
-                    if (s.id == sessionId && s.isActive) s.copy(state = "idle") else s
-                }
-            )
-        }
-    }
-
-    fun ensureLiveSession(sessionId: String, workspaceUri: String, nowMillis: Long) {
-        if (sessionId in deleting) return
-        val isoNow = Instant.ofEpochMilli(nowMillis).toString()
-        workspaceState.update { state ->
-            val exists = state.sessions.any { it.id == sessionId }
-            val updated = if (exists) {
-                state.sessions.map { s ->
-                    if (s.id == sessionId) {
-                        val nextUpdated = if (nowMillis >= sessionUpdatedMillis(s.updatedAt)) isoNow else s.updatedAt
-                        s.copy(state = "active", updatedAt = nextUpdated)
-                    } else {
-                        s
-                    }
-                }.sortedByDescending { sessionUpdatedMillis(it.updatedAt) }
-            } else {
-                listOf(
-                    ThreadInfo(
-                        id = sessionId,
-                        title = "New chat",
-                        tags = mapOf("workspaceUri" to workspaceUri),
-                        updatedAt = isoNow,
-                        state = "active",
-                    )
-                ) + state.sessions
-            }
-            state.copy(sessions = updated)
-        }
-    }
+    private fun filterDeleting(raw: List<ThreadSummary>): List<ThreadSummary> =
+        raw.filterNot { it.id in deleting }
+            .sortedByDescending { sessionUpdatedMillis(it.updatedAt) }
 
     fun shutdown() {
         refreshDebounceJob?.cancel()
         refreshJob?.cancel()
     }
 
-    private fun filterDeleting(items: List<ThreadInfo>): List<ThreadInfo> =
-        if (deleting.isEmpty()) items else items.filterNot { it.id in deleting }
-
-    companion object {
-        const val SESSIONS_PAGE_SIZE = 100
-        private const val REFRESH_DEBOUNCE_MS = 500L
+    private companion object {
+        const val REFRESH_DEBOUNCE_MS = 350L
     }
 }

@@ -2,9 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDebouncedCallback } from "use-debounce";
 import type { DirEntryDto, FileListResponseDto } from "@orch/api-client";
 import { listWorkspaceDir } from "../../../lib/files";
-import { useCurrentWorkspace } from "../../../lib/projects";
 import { queryClient } from "../../../lib/queryClient";
 import { errorMessage } from "../../../lib/transport";
+import { useCurrentWorkspace } from "../../../lib/workspaces";
 
 export const ROOT = "";
 

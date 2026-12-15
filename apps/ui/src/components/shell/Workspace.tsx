@@ -3,6 +3,7 @@ import { Group, Panel, Separator, useGroupRef, type Layout } from "react-resizab
 import { useArtifactsStore } from "../../lib/artifacts";
 import { ChatView } from "../chat/ChatView";
 import { ChatHeader } from "./ChatHeader";
+import { ShimmerBlock } from "../ui/Shimmer";
 import { useShell } from "./shellStore";
 
 const ArtifactPanel = lazy(() => import("../panel/ArtifactPanel").then((m) => ({ default: m.ArtifactPanel })));
@@ -10,7 +11,7 @@ const Integrations = lazy(() => import("../screens/Integrations").then((m) => ({
 
 const PANE_LOADING = (
   <div className="center">
-    <span className="spinner" />
+    <ShimmerBlock width={140} height={14} label="Loading view" />
   </div>
 );
 

@@ -82,7 +82,7 @@ export function syncSentryScopeContext(update: SentryOrchScopeUpdate): void {
   }
   if (update.workspaceId !== undefined) {
     currentOrchScope.workspace_id = update.workspaceId ?? "";
-    scope.setTag("orch.project_id", update.workspaceId ?? "scratch");
+    scope.setTag("orch.workspace_id", update.workspaceId ?? "default");
   }
   if (update.target !== undefined) {
     currentOrchScope.target = update.target;

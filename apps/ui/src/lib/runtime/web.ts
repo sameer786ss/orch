@@ -1,5 +1,5 @@
 import {
-  CLOUD_SCRATCH_WORKSPACE,
+  CLOUD_DEFAULT_WORKSPACE,
   DEFAULT_CLOUD_API_URL,
   DEFAULT_WEB_APP_URL,
 } from "@orch/protocol";
@@ -10,7 +10,7 @@ import {
   resizeCloudTerminal,
   webSessionCloudApi,
   writeCloudTerminal,
-} from "../cloudClient";
+} from "../media";
 import { captureSentryError } from "../sentry";
 import type { AppRuntime, RuntimeAppView } from "./types";
 
@@ -30,7 +30,7 @@ export function createWebRuntime(): AppRuntime {
     supportsUpdater: false,
     showTrafficSpacer: false,
     showWindowBrand: true,
-    defaultScratchPath: CLOUD_SCRATCH_WORKSPACE,
+    defaultScratchPath: CLOUD_DEFAULT_WORKSPACE,
     signInSubtitle:
       "Your AI software engineer in the cloud. Sign in to plan, build and ship.",
     sentryRelease: `orch@${__ORCH_APP_VERSION__}`,
@@ -71,6 +71,17 @@ export function createWebRuntime(): AppRuntime {
 
     onConnectorCallback() {
       return () => {};
+    },
+
+    onOpenThread(cb) {
+      if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return () => {};
+      const handler = (ev: MessageEvent) => {
+        if (ev.data?.type === "orch:open-thread" && typeof ev.data.threadId === "string") {
+          cb(ev.data.threadId);
+        }
+      };
+      navigator.serviceWorker.addEventListener("message", handler);
+      return () => navigator.serviceWorker.removeEventListener("message", handler);
     },
 
     async getActiveToken() {

@@ -1,5 +1,5 @@
 import type { AuthUserDto, OrchFetchClient } from "@orch/api-client";
-import type { TerminalEvent } from "../cloudClient";
+import type { TerminalEvent } from "../media";
 
 export type RuntimeAppView = "chat" | "integrations";
 
@@ -61,6 +61,7 @@ export interface AppRuntime {
   openConnectorRedirect: (url: string) => Promise<void>;
   pickDirectory: () => Promise<string | null>;
   onConnectorCallback: (cb: (params: URLSearchParams) => void) => () => void;
+  onOpenThread: (cb: (threadId: string) => void) => () => void;
   getActiveToken: () => Promise<string | null>;
   readonly apiBaseUrl: string;
   readonly fetch: typeof globalThis.fetch;

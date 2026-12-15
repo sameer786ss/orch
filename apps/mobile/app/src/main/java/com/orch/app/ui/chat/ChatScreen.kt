@@ -78,21 +78,17 @@ import com.orch.app.R
 import com.orch.app.chat.ApprovalRow
 import com.orch.app.chat.ChatRow
 import com.orch.app.chat.CopyRow
-import com.orch.app.chat.EarlierRow
-import com.orch.app.chat.QueuedRow
-import com.orch.app.chat.SuspensionRow
+import com.orch.app.chat.QuestionRow
 import com.orch.app.chat.UserRow
 import com.orch.app.protocol.DictationEvent
-import com.orch.app.protocol.model.AgentMode
+import com.orch.app.protocol.model.ApprovalDecision
 import com.orch.app.protocol.model.FileSearchMatch
 import com.orch.app.protocol.model.ModelOption
-import com.orch.app.protocol.model.Project
 import com.orch.app.ui.ChatUi
 import com.orch.app.ui.DEFAULT_WORKSPACE_NAME
 import com.orch.app.ui.PendingAttachment
-import com.orch.app.ui.SessionTokenUsage
 import com.orch.app.ui.components.OrchAlertDialog
-import com.orch.app.ui.components.OrchCenteredSpinner
+import com.orch.app.ui.components.OrchCenteredShimmer
 import com.orch.app.ui.components.OrchEmptyMessage
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
@@ -125,19 +121,17 @@ fun ChatScreen(
     snackbarLift: Dp = 0.dp,
     showMenuButton: Boolean = true,
     onMenu: () -> Unit,
-    onPickProject: () -> Unit,
+    onPickWorkspace: () -> Unit,
     onOpenExplorer: () -> Unit,
     onOpenTerminal: () -> Unit,
     onSend: (String) -> Boolean,
     onStop: () -> Unit,
     onAttach: () -> Unit,
     onPickModel: () -> Unit,
-    onSwitchMode: ((AgentMode) -> Unit)? = null,
-    onApproveTool: ((String, Boolean, Boolean) -> Unit)? = null,
-    onRespondSuspension: ((String, JsonElement) -> Unit)? = null,
+    onApproveTool: ((String, ApprovalDecision) -> Unit)? = null,
+    onRespondQuestion: ((String, String) -> Unit)? = null,
     onRemoveAttachment: (Uri) -> Unit,
     onOpenFile: (String) -> Unit,
-    onLoadEarlier: () -> Unit,
     onRetryLoad: () -> Unit,
     onStartDictation: suspend ((DictationEvent) -> Unit) -> Result<Unit>,
     onPushDictationPcm: (ByteArray) -> Unit,
@@ -173,9 +167,10 @@ fun ChatScreen(
     }
 
     val model = remember(models, selectedModelId) { models.firstOrNull { it.id == selectedModelId } }
-    val contextRatio = remember(chat.contextTokens, model) {
-        if (model != null && model.contextWindow > 0L) {
-            (chat.contextTokens.toFloat() / model.contextWindow.toFloat()).coerceIn(0f, 1f)
+    val effectiveContextWindow = if (chat.contextWindow > 0L) chat.contextWindow else model?.contextWindow ?: 0L
+    val contextRatio = remember(chat.promptTokens, effectiveContextWindow) {
+        if (effectiveContextWindow > 0L) {
+            (chat.promptTokens.toFloat() / effectiveContextWindow.toFloat()).coerceIn(0f, 1f)
         } else {
             0f
         }
@@ -184,7 +179,7 @@ fun ChatScreen(
         model?.name ?: "Model"
     }
 
-    var showUsageDialog by remember(chat.sessionId) { mutableStateOf(false) }
+    var showUsageDialog by remember(chat.threadId) { mutableStateOf(false) }
 
     Box(modifier = Modifier.fillMaxSize()) {
         MessageList(
@@ -197,19 +192,18 @@ fun ChatScreen(
             floatingBottomClearance = composerBottomClearance + 10.dp,
             snackbarLift = snackbarLift,
             onOpenFile = onOpenFile,
-            onLoadEarlier = onLoadEarlier,
             onRetryLoad = onRetryLoad,
             onApproveTool = onApproveTool,
-            onRespondSuspension = onRespondSuspension,
+            onRespondQuestion = onRespondQuestion,
         )
 
         TopBar(
             hazeState = hazeState,
             title = title,
-            project = chat.project,
+            workspaceLabel = chat.workspaceName,
             showMenuButton = showMenuButton,
             onMenu = onMenu,
-            onPickProject = onPickProject,
+            onPickWorkspace = onPickWorkspace,
             onOpenExplorer = onOpenExplorer,
             onOpenTerminal = onOpenTerminal,
             modifier = Modifier
@@ -223,7 +217,7 @@ fun ChatScreen(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
         ) {
-            key(chat.sessionId) {
+            key(chat.threadId ?: "new") {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier
@@ -243,11 +237,8 @@ fun ChatScreen(
                         canSend = chat.canSend && !chat.loading,
                         attachments = attachments,
                         modelLabel = modelLabel,
-                        modeId = chat.modeId,
-                        onSwitchMode = onSwitchMode,
                         contextRatio = contextRatio,
-                        cacheHitPercent = chat.usage.cacheHitPercent,
-                        omCompacting = chat.omProgress?.isCompacting == true,
+                        omCompacting = chat.compacting,
                         onOpenUsage = { showUsageDialog = true },
                         onSend = onSend,
                         onStop = onStop,
@@ -261,7 +252,6 @@ fun ChatScreen(
                         onSearchFiles = onSearchFiles,
                         onNotify = onNotify,
                         onCapsuleHeightChanged = { capsuleHeightPx = it },
-                        tasks = chat.tasks,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -271,9 +261,9 @@ fun ChatScreen(
 
     if (showUsageDialog) {
         TokenUsageDialog(
-            usage = chat.usage,
-            omProgress = chat.omProgress,
-            contextWindow = model?.contextWindow ?: 0L,
+            promptTokens = chat.promptTokens,
+            compacting = chat.compacting,
+            contextWindow = effectiveContextWindow,
             contextRatio = contextRatio,
             onDismiss = { showUsageDialog = false }
         )
@@ -284,10 +274,10 @@ fun ChatScreen(
 private fun TopBar(
     hazeState: HazeState,
     title: String,
-    project: Project?,
+    workspaceLabel: String,
     showMenuButton: Boolean,
     onMenu: () -> Unit,
-    onPickProject: () -> Unit,
+    onPickWorkspace: () -> Unit,
     onOpenExplorer: () -> Unit,
     onOpenTerminal: () -> Unit,
     modifier: Modifier = Modifier
@@ -322,7 +312,7 @@ private fun TopBar(
             if (showMenuButton) {
                 TopBarIconButton(
                     icon = Codicons.Menu,
-                    contentDescription = "Projects and chats",
+                    contentDescription = "Threads and workspaces",
                     onClick = onMenu,
                     modifier = Modifier.testTag("topbar_menu_button")
                 )
@@ -333,9 +323,9 @@ private fun TopBar(
                     .weight(1f)
                     .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .clickable(role = Role.Button, onClick = onPickProject)
+                    .clickable(role = Role.Button, onClick = onPickWorkspace)
                     .padding(horizontal = 6.dp, vertical = 4.dp)
-                    .testTag("topbar_project_picker"),
+                    .testTag("topbar_workspace_picker"),
                 verticalArrangement = Arrangement.Center
             ) {
                 Row(
@@ -343,7 +333,7 @@ private fun TopBar(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
-                        text = project?.name ?: DEFAULT_WORKSPACE_NAME,
+                        text = workspaceLabel,
                         style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -418,14 +408,10 @@ private fun gapAbove(above: ChatRow?, row: ChatRow): Dp = when {
     row is CopyRow -> CopyGap
     row is UserRow ||
         above is UserRow ||
-        row is QueuedRow ||
-        above is QueuedRow ||
         row is ApprovalRow ||
         above is ApprovalRow ||
-        row is SuspensionRow ||
-        above is SuspensionRow ||
-        row is EarlierRow ||
-        above is EarlierRow -> MessageGap
+        row is QuestionRow ||
+        above is QuestionRow -> MessageGap
     else -> BlockGap
 }
 
@@ -447,17 +433,14 @@ private fun MessageList(
     floatingBottomClearance: Dp,
     snackbarLift: Dp,
     onOpenFile: (String) -> Unit,
-    onLoadEarlier: () -> Unit,
     onRetryLoad: () -> Unit,
-    onApproveTool: ((String, Boolean, Boolean) -> Unit)? = null,
-    onRespondSuspension: ((String, JsonElement) -> Unit)? = null,
+    onApproveTool: ((String, ApprovalDecision) -> Unit)? = null,
+    onRespondQuestion: ((String, String) -> Unit)? = null,
 ) {
-    key(chat.sessionId) {
+    key(chat.threadId ?: "new") {
         val listState = rememberLazyListState()
         val scope = rememberCoroutineScope()
         val rows = chat.rows
-        val latestRows by rememberUpdatedState(rows)
-        val latestOnLoadEarlier by rememberUpdatedState(onLoadEarlier)
         var autoFollow by remember { mutableStateOf(true) }
 
         val scrollIntentConnection = remember(listState) {
@@ -473,19 +456,13 @@ private fun MessageList(
 
         LaunchedEffect(listState) {
             snapshotFlow {
-                Triple(
+                Pair(
                     listState.isScrollInProgress,
                     listState.canScrollForward,
-                    listState.firstVisibleItemIndex
                 )
-            }.distinctUntilChanged().collect { (scrolling, canForward, firstIdx) ->
+            }.distinctUntilChanged().collect { (scrolling, canForward) ->
                 if (!scrolling && !canForward) {
                     autoFollow = true
-                } else if (!autoFollow && !scrolling && firstIdx == 0 && !listState.canScrollBackward) {
-                    val topRow = latestRows.firstOrNull()
-                    if (topRow is EarlierRow && !topRow.loading && !topRow.failed) {
-                        latestOnLoadEarlier()
-                    }
                 }
             }
         }
@@ -590,9 +567,8 @@ private fun MessageList(
                                         row = row,
                                         connectorIcons = connectorIcons,
                                         onOpenFile = onOpenFile,
-                                        onLoadEarlier = onLoadEarlier,
                                         onApproveTool = onApproveTool,
-                                        onRespondSuspension = onRespondSuspension,
+                                        onRespondQuestion = onRespondQuestion,
                                     )
                                 }
                             }
@@ -661,7 +637,7 @@ private fun EmptyState(
                 .fillMaxSize()
                 .padding(top = topPadding, bottom = bottomPadding)
         ) {
-            OrchCenteredSpinner()
+            OrchCenteredShimmer()
         }
         chat.loadFailed -> Box(
             modifier = Modifier
@@ -675,8 +651,8 @@ private fun EmptyState(
             )
         }
         else -> {
-            val headline = if (chat.project != null) {
-                "What should we work on in ${chat.project.name}?"
+            val headline = if (chat.workspaceName != DEFAULT_WORKSPACE_NAME) {
+                "What should we work on in ${chat.workspaceName}?"
             } else {
                 "What should we work on?"
             }
@@ -717,21 +693,18 @@ private fun EmptyState(
 
 @Composable
 private fun TokenUsageDialog(
-    usage: SessionTokenUsage,
-    omProgress: com.orch.app.protocol.MastraOmProgress?,
+    promptTokens: Long,
+    compacting: Boolean,
     contextWindow: Long,
     contextRatio: Float,
     onDismiss: () -> Unit
 ) {
     val pct = (contextRatio * 100f).toInt().coerceIn(0, 100)
     val contextLabel = if (contextWindow > 0L) {
-        "${formatTokenCount(usage.contextTokens)} / ${formatTokenCount(contextWindow)} ($pct%)"
+        "${formatTokenCount(promptTokens)} / ${formatTokenCount(contextWindow)} ($pct%)"
     } else {
-        formatTokenCount(usage.contextTokens)
+        formatTokenCount(promptTokens)
     }
-    val cachedLabel = usage.cacheHitPercent?.let {
-        "${formatTokenCount(usage.cachedTokens)} ($it%)"
-    } ?: formatTokenCount(usage.cachedTokens)
 
     OrchAlertDialog(
         title = "Token usage",
@@ -743,7 +716,7 @@ private fun TokenUsageDialog(
             if (contextWindow > 0L) {
                 LinearProgressIndicator(
                     progress = { contextRatio },
-                    color = if (contextRatio > 0.85f) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                    color = if (contextRatio > 0.80f) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                     trackColor = MaterialTheme.colorScheme.surfaceContainerLowest,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -751,25 +724,10 @@ private fun TokenUsageDialog(
                         .clip(CircleShape)
                 )
             }
-            UsageMetricRow(label = "Input", value = formatTokenCount(usage.inputTokens))
-            UsageMetricRow(label = "Cached", value = cachedLabel)
-            UsageMetricRow(label = "Output", value = formatTokenCount(usage.outputTokens))
-            if (usage.reasoningTokens > 0L) {
-                UsageMetricRow(label = "Reasoning", value = formatTokenCount(usage.reasoningTokens))
-            }
-            if (omProgress != null) {
-                val memoryValue = when (omProgress.status) {
-                    "reflecting" -> "Reflecting…"
-                    "observing" -> "Compacting…"
-                    else -> buildString {
-                        append("${formatTokenCount(omProgress.observationTokens)} observed")
-                        if (omProgress.pendingTokens > 0L) {
-                            append(" · ${formatTokenCount(omProgress.pendingTokens)} pending")
-                        }
-                    }
-                }
-                UsageMetricRow(label = "Memory", value = memoryValue)
-            }
+            UsageMetricRow(
+                label = "Compaction",
+                value = if (compacting) "Compacting…" else "Auto at 80%"
+            )
         }
     }
 }

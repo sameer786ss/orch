@@ -14,7 +14,7 @@ export function connectorCategories(connector: ComposioToolkitDto): string[] {
 }
 
 export async function fetchConnectors(): Promise<ComposioToolkitDto[]> {
-  const res = await api.GET("/v1/composio/toolkits");
+  const res = await api.GET("/v1/gateway/composio/toolkits");
   if (res.error || !res.data) {
     const err = Object.assign(
       new Error(errorMessage(res.error ?? "Failed to load connectors")),
@@ -69,7 +69,7 @@ export function useConnectToolkitMutation() {
     mutationFn: async (toolkitSlug: string) => {
       addSentryBreadcrumb("connectors", `connect ${toolkitSlug}`);
       const callbackUrl = await runtime.prepareConnectorCallbackUrl();
-      const res = await api.POST("/v1/composio/connect", {
+      const res = await api.POST("/v1/gateway/composio/connect", {
         body: { toolkit: toolkitSlug, callbackUrl },
       });
       if (res.error || !res.data) {
@@ -96,7 +96,7 @@ export function useDisconnectToolkitMutation() {
   return useMutation({
     mutationFn: async (input: { slug: string; connectionId: string }) => {
       addSentryBreadcrumb("connectors", `disconnect ${input.slug}`);
-      const res = await api.DELETE("/v1/composio/connections/{id}", {
+      const res = await api.DELETE("/v1/gateway/composio/connections/{id}", {
         params: { path: { id: input.connectionId } },
       });
       if (res.error) {

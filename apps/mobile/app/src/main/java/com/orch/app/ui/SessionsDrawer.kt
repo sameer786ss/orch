@@ -21,7 +21,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import android.text.format.DateUtils
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -49,9 +48,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.orch.app.R
-import com.orch.app.protocol.ThreadInfo
 import com.orch.app.protocol.model.BudgetStatus
-import com.orch.app.protocol.model.Project
+import com.orch.app.protocol.model.ThreadSummary
+import com.orch.app.protocol.model.WorkspaceRef
 import com.orch.app.ui.components.OrchAlertDialog
 import com.orch.app.ui.components.OrchBanner
 import com.orch.app.ui.components.OrchDivider
@@ -71,12 +70,11 @@ import kotlinx.coroutines.delay
 
 @Composable
 fun SessionsDrawer(
-    projects: List<Project>,
-    projectsFailed: Boolean,
-    sessions: List<ThreadInfo>,
+    workspacesFailed: Boolean,
+    sessions: List<ThreadSummary>,
     loadFailed: Boolean,
     onRetry: () -> Unit,
-    activeId: String,
+    activeId: String?,
     userName: String?,
     userPhotoUrl: String? = null,
     budget: BudgetStatus? = null,
@@ -89,7 +87,7 @@ fun SessionsDrawer(
     onAccount: () -> Unit,
     drawerHazeState: HazeState? = null
 ) {
-    var pendingDeleteSession by remember { mutableStateOf<ThreadInfo?>(null) }
+    var pendingDeleteSession by remember { mutableStateOf<ThreadSummary?>(null) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
@@ -103,23 +101,13 @@ fun SessionsDrawer(
     val trimmedQuery = searchQuery.trim()
     val isSearching = trimmedQuery.isNotEmpty()
 
-    val workspaceNames = remember(projects) {
-        projects.associate { normalizeWorkspacePath(it.workspaceUri) to it.name }
-    }
-
-    fun workspaceNameFor(session: ThreadInfo): String {
-        if (isScratchWorkspace(session.workspaceUri)) return DEFAULT_WORKSPACE_NAME
-        val normalized = normalizeWorkspacePath(session.workspaceUri)
-        return workspaceNames[normalized] ?: DEFAULT_WORKSPACE_NAME
-    }
-
-    val filteredSessions = remember(sessions, workspaceNames, trimmedQuery) {
+    val filteredSessions = remember(sessions, trimmedQuery) {
         if (trimmedQuery.isEmpty()) {
             sessions
         } else {
             sessions.filter { session ->
-                val title = session.title.orEmpty().ifBlank { "New chat" }
-                val workspace = workspaceNameFor(session)
+                val title = session.title.ifBlank { "New chat" }
+                val workspace = session.workspaceLabel.ifBlank { DEFAULT_WORKSPACE_NAME }
                 title.contains(trimmedQuery, ignoreCase = true) ||
                     workspace.contains(trimmedQuery, ignoreCase = true)
             }
@@ -267,7 +255,7 @@ fun SessionsDrawer(
             verticalArrangement = Arrangement.spacedBy(3.dp),
             modifier = Modifier.weight(1f)
         ) {
-            if (projectsFailed || loadFailed) {
+            if (workspacesFailed || loadFailed) {
                 item(key = "load-failed") {
                     OrchBanner(
                         text = "Couldn't refresh everything",
@@ -325,7 +313,7 @@ fun SessionsDrawer(
                 items(filteredSessions, key = { it.id }) { session ->
                     SessionItem(
                         session = session,
-                        workspaceName = workspaceNameFor(session),
+                        workspaceName = session.workspaceLabel.ifBlank { DEFAULT_WORKSPACE_NAME },
                         nowMillis = nowMillis,
                         selected = !onConnectorsScreen && session.id == activeId,
                         onClick = { onOpen(session.id) },
@@ -420,7 +408,7 @@ fun SessionsDrawer(
 
 @Composable
 private fun SessionItem(
-    session: ThreadInfo,
+    session: ThreadSummary,
     workspaceName: String,
     nowMillis: Long,
     selected: Boolean,
@@ -464,8 +452,8 @@ private fun SessionItem(
             val titleStyle = MaterialTheme.typography.titleSmall.copy(
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
             )
-            val titleText = session.title.orEmpty().ifBlank { "New chat" }
-            if (session.isActive) {
+            val titleText = session.title.ifBlank { "New chat" }
+            if (session.isRunning()) {
                 OrchShimmerText(
                     text = titleText,
                     style = titleStyle

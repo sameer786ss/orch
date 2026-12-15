@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -50,20 +49,21 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.orch.app.chat.ApprovalRow
 import com.orch.app.chat.ChatRow
+import com.orch.app.chat.CompactionRow
 import com.orch.app.chat.CopyRow
-import com.orch.app.chat.EarlierRow
 import com.orch.app.chat.NoticeRow
 import com.orch.app.chat.PendingRow
-import com.orch.app.chat.QueuedRow
-import com.orch.app.chat.SuspensionRow
+import com.orch.app.chat.QuestionRow
 import com.orch.app.chat.TextRow
 import com.orch.app.chat.UserRow
 import com.orch.app.chat.WorkRow
-import com.orch.app.protocol.ChatItem
-import com.orch.app.protocol.MessageAttachment
-import com.orch.app.protocol.ToolCallStatus
-import com.orch.app.protocol.ToolDisplayInfo
-import com.orch.app.protocol.ToolIcon
+import com.orch.app.protocol.TimelineBlock
+import com.orch.app.protocol.WorkedItem
+import com.orch.app.protocol.model.ApprovalDecision
+import com.orch.app.protocol.model.AttachmentInput
+import com.orch.app.protocol.model.ToolDisplay
+import com.orch.app.protocol.model.ToolIcon
+import com.orch.app.protocol.model.WorkedToolCallStatus
 import com.orch.app.ui.components.OrchBanner
 import com.orch.app.ui.components.OrchCopyButton
 import com.orch.app.ui.icons.Codicon
@@ -76,31 +76,37 @@ import com.orch.app.ui.theme.OrchShimmerText
 import com.orch.app.ui.theme.OrchTheme
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import java.io.File
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
+
+private fun stringifyElement(el: JsonElement?): String = when (el) {
+    null -> ""
+    is JsonPrimitive -> el.contentOrNull ?: el.toString()
+    else -> el.toString()
+}
 
 @Composable
 fun ChatRowView(
     row: ChatRow,
     connectorIcons: Map<String, String> = emptyMap(),
     onOpenFile: (String) -> Unit,
-    onLoadEarlier: () -> Unit,
-    onApproveTool: ((String, Boolean, Boolean) -> Unit)? = null,
-    onRespondSuspension: ((String, JsonElement) -> Unit)? = null,
+    onApproveTool: ((String, ApprovalDecision) -> Unit)? = null,
+    onRespondQuestion: ((String, String) -> Unit)? = null,
 ) {
     when (row) {
         is UserRow -> UserBubble(row)
-        is QueuedRow -> QueuedBubble(row)
         is WorkRow -> WorkBlock(row, connectorIcons, onOpenFile)
         is TextRow -> ChatMarkdown(row.text, incremental = row.live)
+        is CompactionRow -> CompactionBanner(row.block)
         is PendingRow -> OrchShimmerText(row.label)
         is NoticeRow -> OrchBanner(text = row.text, isError = row.isError)
         is CopyRow -> CopyAction(row.text, ts = row.ts)
-        is EarlierRow -> EarlierButton(row.loading, row.failed, onLoadEarlier)
-        is ApprovalRow -> if (onApproveTool != null) InlineApprovalCard(row.approval, onApproveTool)
-        is SuspensionRow -> if (onRespondSuspension != null) InlineSuspensionCard(row.suspension, onRespondSuspension, onOpenFile)
+        is ApprovalRow -> if (onApproveTool != null) InlineApprovalCard(row.interaction, onApproveTool)
+        is QuestionRow -> if (onRespondQuestion != null) InlineQuestionCard(row.interaction, onRespondQuestion)
     }
 }
 
@@ -134,8 +140,8 @@ private fun UserBubble(
                     .fillMaxWidth()
                     .padding(bottom = if (row.text.isNotBlank()) 4.dp else 0.dp)
             ) {
-                row.attachments.forEachIndexed { index, attachment ->
-                    AttachmentChip(attachment, row.previewUris.getOrNull(index))
+                row.attachments.forEach { attachment ->
+                    AttachmentChip(attachment)
                 }
             }
         }
@@ -215,48 +221,13 @@ private fun UserBubble(
 }
 
 @Composable
-private fun QueuedBubble(row: QueuedRow) {
-    Column(
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-        horizontalAlignment = Alignment.End,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        if (row.text.isNotBlank()) {
-            val bubbleShape = MaterialTheme.shapes.large
-            Box(
-                modifier = Modifier
-                    .maxWidthFraction(0.85f, 460.dp)
-                    .clip(bubbleShape)
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f))
-                    .border(
-                        border = OrchGlass.CardBorder,
-                        shape = bubbleShape
-                    )
-                    .padding(horizontal = OrchDimens.CardPaddingH, vertical = OrchDimens.CardPaddingV)
-            ) {
-                Text(
-                    text = row.text,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f)
-                )
-            }
-        }
-        Text(
-            text = row.label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
-}
-
-@Composable
 private fun AttachmentChip(
-    attachment: MessageAttachment,
-    previewUri: String?,
+    attachment: AttachmentInput,
 ) {
-    val imageModel = previewUri ?: attachment.dataUri
+    val imageModel = attachment.dataUrl
+    val isImage = attachment.mime.startsWith("image/")
     val imageDescription = remember(attachment) {
-        listOfNotNull(attachment.name, attachment.mime?.takeIf { it.isNotBlank() }).joinToString(", ")
+        listOfNotNull(attachment.name, attachment.mime.takeIf { it.isNotBlank() }).joinToString(", ")
     }
     val imageTileModifier = Modifier
         .size(72.dp)
@@ -265,7 +236,7 @@ private fun AttachmentChip(
         .border(OrchGlass.CardBorder, MaterialTheme.shapes.medium)
 
     when {
-        attachment.isImage && imageModel != null -> AsyncImage(
+        isImage -> AsyncImage(
             model = imageModel,
             contentDescription = imageDescription,
             contentScale = ContentScale.Crop,
@@ -274,10 +245,10 @@ private fun AttachmentChip(
         else -> {
             val detailLabel = remember(attachment.mime) {
                 attachment.mime
-                    ?.substringAfter('/', "")
-                    ?.substringBefore(';')
-                    ?.trim()
-                    ?.takeIf { it.isNotEmpty() && it != "octet-stream" }
+                    .substringAfter('/', "")
+                    .substringBefore(';')
+                    .trim()
+                    .takeIf { it.isNotEmpty() && it != "octet-stream" }
                     ?.uppercase(Locale.US)
             }
             Row(
@@ -314,14 +285,24 @@ private fun AttachmentChip(
     }
 }
 
-private fun liveWorkStatus(items: List<ChatItem>): String {
+private fun liveWorkStatus(items: List<WorkedItem>): String {
     for (i in items.indices.reversed()) {
         val item = items[i]
-        if (item is ChatItem.ToolCall && item.status == ToolCallStatus.RUNNING) {
+        if (item is WorkedItem.ToolCall &&
+            (item.status == WorkedToolCallStatus.RUNNING || item.status == WorkedToolCallStatus.WAITING_APPROVAL)
+        ) {
             val target = (item.display.filename ?: item.display.targetText ?: "")
                 .replace(Whitespace, " ")
                 .trim()
-            return if (target.isNotEmpty()) "${item.display.activeLabel} $target" else item.display.activeLabel
+            val prefix = if (item.status == WorkedToolCallStatus.WAITING_APPROVAL) {
+                "Waiting approval: ${item.display.label}"
+            } else {
+                item.display.activeLabel
+            }
+            return if (target.isNotEmpty()) "$prefix $target" else prefix
+        }
+        if (item is WorkedItem.Thought && item.finishedAt == null) {
+            return "Thinking"
         }
     }
     return "Working"
@@ -421,9 +402,8 @@ private fun WorkBlock(
             ) {
                 row.items.forEach { item ->
                     when (item) {
-                        is ChatItem.Reasoning -> ThinkingBlock(item)
-                        is ChatItem.ToolCall -> ToolRow(item, connectorIcons, onOpenFile)
-                        else -> Unit
+                        is WorkedItem.Thought -> ThinkingBlock(item)
+                        is WorkedItem.ToolCall -> ToolRow(item, connectorIcons, onOpenFile)
                     }
                 }
             }
@@ -432,12 +412,45 @@ private fun WorkBlock(
 }
 
 @Composable
-private fun ThinkingBlock(item: ChatItem.Reasoning) {
-    var toggled by rememberSaveable(item.id, item.active) { mutableStateOf<Boolean?>(null) }
-    val open = toggled ?: item.active
-    val liveMs = rememberLiveDurationMs(item.active, item.durationMs)
-    val dur = formatDurationSeconds(liveMs, live = item.active)
-    val label = if (item.active) {
+private fun CompactionBanner(block: TimelineBlock.Compaction) {
+    val live = block.finishedAt == null
+    val elapsed = if (block.finishedAt != null) {
+        block.durationMs ?: (block.finishedAt - block.startedAt).coerceAtLeast(0L)
+    } else {
+        (System.currentTimeMillis() - block.startedAt).coerceAtLeast(0L)
+    }
+    val liveMs = rememberLiveDurationMs(live, elapsed)
+    val dur = formatDurationSeconds(liveMs, live = live)
+    val label = when {
+        block.status == "running" ->
+            if (dur != null) "Compacting context (${block.thresholdPct}%) · $dur"
+            else "Compacting context (${block.thresholdPct}%)"
+        block.status == "failed" -> "Context compaction failed"
+        else -> buildString {
+            append("Context compacted (${block.tokensBefore} -> ${block.tokensAfter ?: 0L})")
+            if (dur != null) append(" · $dur")
+        }
+    }
+    if (live) {
+        OrchShimmerText(text = label)
+    } else {
+        OrchBanner(text = label, isError = block.status == "failed")
+    }
+}
+
+@Composable
+private fun ThinkingBlock(item: WorkedItem.Thought) {
+    val active = item.finishedAt == null
+    val elapsed = if (item.finishedAt != null) {
+        item.durationMs ?: (item.finishedAt - item.startedAt).coerceAtLeast(0L)
+    } else {
+        (System.currentTimeMillis() - item.startedAt).coerceAtLeast(0L)
+    }
+    var toggled by rememberSaveable(item.id, active) { mutableStateOf<Boolean?>(null) }
+    val open = toggled ?: active
+    val liveMs = rememberLiveDurationMs(active, elapsed)
+    val dur = formatDurationSeconds(liveMs, live = active)
+    val label = if (active) {
         if (dur != null) "Thinking · $dur" else "Thinking"
     } else {
         if (dur != null) "Thought for $dur" else "Thought"
@@ -459,7 +472,7 @@ private fun ThinkingBlock(item: ChatItem.Reasoning) {
                 .clickable(role = Role.Button) { toggled = !open }
                 .padding(vertical = 4.dp)
         ) {
-            if (item.active) {
+            if (active) {
                 OrchShimmerText(label)
             } else {
                 Text(
@@ -492,10 +505,10 @@ private fun ThinkingBlock(item: ChatItem.Reasoning) {
                     .verticalScroll(rememberScrollState())
             ) {
                 ChatMarkdown(
-                    text = if (item.active) item.text.trimStart('\n') else item.text.trim(),
+                    text = if (active) item.text.trimStart('\n') else item.text.trim(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     compact = true,
-                    incremental = item.active
+                    incremental = active
                 )
             }
         }
@@ -504,14 +517,16 @@ private fun ThinkingBlock(item: ChatItem.Reasoning) {
 
 @Composable
 private fun ToolRow(
-    item: ChatItem.ToolCall,
+    item: WorkedItem.ToolCall,
     connectorIcons: Map<String, String>,
     onOpenFile: (String) -> Unit
 ) {
     var expanded by rememberSaveable(item.id) { mutableStateOf(false) }
-    val output = item.output?.trim().orEmpty()
+    val output = remember(item.result) { stringifyElement(item.result).trim() }
     val display = item.display
     val expandable = output.isNotEmpty()
+    val live = item.status == WorkedToolCallStatus.RUNNING || item.status == WorkedToolCallStatus.WAITING_APPROVAL
+    val isFailed = item.status == WorkedToolCallStatus.ERROR || item.status == WorkedToolCallStatus.DENIED
 
     val chevronRotation by animateFloatAsState(
         targetValue = if (expanded) 90f else 0f,
@@ -535,7 +550,7 @@ private fun ToolRow(
                 )
                 .padding(vertical = 4.dp)
         ) {
-            if (item.status == ToolCallStatus.RUNNING) {
+            if (live) {
                 OrchShimmerText(
                     text = display.activeLabel,
                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
@@ -548,7 +563,7 @@ private fun ToolRow(
                 )
             }
             ToolTarget(display, connectorIcons, onOpenFile, Modifier.weight(1f, fill = false))
-            if (item.status == ToolCallStatus.ERROR) {
+            if (isFailed) {
                 Codicon(
                     glyph = Codicons.Warning,
                     contentDescription = "Tool call failed",
@@ -604,14 +619,14 @@ private fun toolIconGlyph(icon: ToolIcon): String = when (icon) {
     ToolIcon.GLOBE -> Codicons.Globe
     ToolIcon.BOOK -> Codicons.Book
     ToolIcon.CPU -> Codicons.Chip
-    ToolIcon.ZAP_OFF -> Codicons.Flame
+    ToolIcon.ZAPOFF -> Codicons.Flame
     ToolIcon.FOLDER -> Codicons.Folder
     ToolIcon.FILE -> Codicons.File
 }
 
 @Composable
 private fun ToolTarget(
-    display: ToolDisplayInfo,
+    display: ToolDisplay,
     connectorIcons: Map<String, String>,
     onOpenFile: (String) -> Unit,
     modifier: Modifier
@@ -664,7 +679,7 @@ private fun ToolTarget(
 }
 
 @Composable
-private fun FileTag(display: ToolDisplayInfo, filename: String, onOpenFile: (String) -> Unit, modifier: Modifier) {
+private fun FileTag(display: ToolDisplay, filename: String, onOpenFile: (String) -> Unit, modifier: Modifier) {
     val path = display.fullPath
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -748,27 +763,6 @@ private fun CopyAction(
                 style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
             )
-        }
-    }
-}
-
-@Composable
-private fun EarlierButton(loading: Boolean, failed: Boolean, onLoad: () -> Unit) {
-    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        if (loading) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(20.dp),
-                strokeWidth = 2.dp,
-                color = MaterialTheme.colorScheme.primary
-            )
-        } else {
-            TextButton(onClick = onLoad) {
-                Text(
-                    text = if (failed) "Couldn't load. Tap to retry" else "Load earlier messages",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
         }
     }
 }

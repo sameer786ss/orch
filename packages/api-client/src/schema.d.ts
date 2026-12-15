@@ -148,23 +148,151 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/projects": {
+    "/v1/workspaces": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get: operations["listProjects"];
+        get: operations["listWorkspaces"];
         put?: never;
-        post: operations["createProject"];
+        post: operations["registerWorkspace"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/v1/projects/{id}": {
+    "/v1/workspaces/warm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["warmWorkspace"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/threads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listThreads"];
+        put?: never;
+        post: operations["createThread"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/threads/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getThread"];
+        put?: never;
+        post?: never;
+        delete: operations["deleteThread"];
+        options?: never;
+        head?: never;
+        patch: operations["updateThread"];
+        trace?: never;
+    };
+    "/v1/threads/{id}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["startRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/threads/{id}/steer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["steerRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["cancelRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/interactions/{id}/respond": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["respondInteraction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/policies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listToolPolicies"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/policies/{id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -174,23 +302,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete: operations["deleteProject"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/projects/{id}/warm": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["warmProject"];
-        delete?: never;
+        delete: operations["deleteToolPolicy"];
         options?: never;
         head?: never;
         patch?: never;
@@ -260,7 +372,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/transcribe/token": {
+    "/v1/push/register": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["registerPushEndpoint"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/gateway/transcribe/token": {
         parameters: {
             query?: never;
             header?: never;
@@ -276,7 +404,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/tools/web-search": {
+    "/v1/gateway/web-search": {
         parameters: {
             query?: never;
             header?: never;
@@ -292,7 +420,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/composio/toolkits": {
+    "/v1/gateway/composio/toolkits": {
         parameters: {
             query?: never;
             header?: never;
@@ -308,7 +436,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/composio/search": {
+    "/v1/gateway/composio/meta-tools": {
         parameters: {
             query?: never;
             header?: never;
@@ -317,14 +445,14 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["composioSearch"];
+        post: operations["composioMetaTools"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/v1/composio/execute": {
+    "/v1/gateway/composio/meta-execute": {
         parameters: {
             query?: never;
             header?: never;
@@ -333,14 +461,14 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["composioExecute"];
+        post: operations["composioMetaExecute"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/v1/composio/connect": {
+    "/v1/gateway/composio/connect": {
         parameters: {
             query?: never;
             header?: never;
@@ -356,7 +484,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/composio/connections/{id}": {
+    "/v1/gateway/composio/connections/{id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -408,7 +536,149 @@ export interface components {
             message: string;
         };
         /** @enum {string} */
-        AgentMode: "build" | "plan";
+        RunStatus: "running" | "waiting_interaction" | "completed" | "failed" | "cancelled";
+        /** @enum {string} */
+        ToolIcon: "file" | "folder" | "terminal" | "search" | "globe" | "book" | "cpu" | "zapOff";
+        /** @enum {string} */
+        WorkedToolCallStatus: "running" | "waiting_approval" | "completed" | "error" | "denied";
+        WorkedItem: components["schemas"]["WorkedThoughtItem"] | components["schemas"]["WorkedToolCallItem"];
+        WorkedThoughtItem: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "thought";
+            id: string;
+            text: string;
+            startedAt: number;
+            finishedAt?: number | null;
+            durationMs?: number | null;
+        };
+        WorkedToolCallItem: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "tool_call";
+            id: string;
+            toolCallId: string;
+            toolName: string;
+            args?: {
+                [key: string]: unknown;
+            } | null;
+            display: components["schemas"]["ToolDisplay"];
+            status: components["schemas"]["WorkedToolCallStatus"];
+            result?: unknown;
+            isError?: boolean;
+            startedAt: number;
+            finishedAt?: number | null;
+            durationMs?: number | null;
+        };
+        ToolDisplay: {
+            label: string;
+            activeLabel: string;
+            icon: components["schemas"]["ToolIcon"];
+            filename?: string | null;
+            fullPath?: string | null;
+            lineRange?: string | null;
+            targetText?: string | null;
+            connector?: string | null;
+            opensArtifact: boolean;
+        };
+        TimelineBlock: {
+            /** @enum {string} */
+            kind: "user";
+            id: string;
+            threadId: string;
+            runId: string;
+            seq: number;
+            text: string;
+            attachments?: components["schemas"]["AttachmentInput"][];
+            startedAt: number;
+            finishedAt?: number | null;
+            durationMs?: number | null;
+        } | {
+            /** @enum {string} */
+            kind: "response";
+            id: string;
+            threadId: string;
+            runId: string;
+            seq: number;
+            text: string;
+            startedAt: number;
+            finishedAt?: number | null;
+            durationMs?: number | null;
+        } | {
+            /** @enum {string} */
+            kind: "worked";
+            id: string;
+            threadId: string;
+            runId: string;
+            seq: number;
+            items: components["schemas"]["WorkedItem"][];
+            startedAt: number;
+            finishedAt?: number | null;
+            durationMs?: number | null;
+        } | {
+            /** @enum {string} */
+            kind: "compaction";
+            id: string;
+            threadId: string;
+            runId: string;
+            seq: number;
+            /** @enum {string} */
+            status: "running" | "completed" | "failed";
+            tokensBefore: number;
+            tokensAfter?: number | null;
+            contextWindow: number;
+            thresholdPct: number;
+            summary?: string | null;
+            startedAt: number;
+            finishedAt?: number | null;
+            durationMs?: number | null;
+        };
+        AttachmentInput: {
+            name: string;
+            mime: string;
+            dataUrl: string;
+            sizeBytes?: number;
+        };
+        /** @enum {string} */
+        ApprovalDecision: "allow_once" | "always_allow_command" | "always_allow_workspace" | "deny";
+        /** @enum {string} */
+        InteractionStatus: "pending" | "resolved" | "expired";
+        Interaction: {
+            /** @enum {string} */
+            kind: "approval";
+            id: string;
+            runId: string;
+            threadId: string;
+            toolCallId: string;
+            /** @enum {string} */
+            toolName: "run_command";
+            command: string;
+            cwd: string;
+            status: components["schemas"]["InteractionStatus"];
+            decision?: components["schemas"]["ApprovalDecision"] & unknown;
+            createdAt: string;
+            resolvedAt?: string | null;
+        } | {
+            /** @enum {string} */
+            kind: "question";
+            id: string;
+            runId: string;
+            threadId: string;
+            toolCallId: string;
+            question: string;
+            options: string[];
+            allowFreeText: boolean;
+            status: components["schemas"]["InteractionStatus"];
+            answer?: string | null;
+            createdAt: string;
+            resolvedAt?: string | null;
+        };
+        /** @enum {string} */
+        PushPlatform: "android_fcm" | "web_push";
         HealthResponse: {
             status: components["schemas"]["HealthStatus"];
             version: string;
@@ -454,7 +724,9 @@ export interface components {
             models: components["schemas"]["ModelOption"][];
             limits: components["schemas"]["ClientLimits"];
             budget: components["schemas"]["BudgetStatus"];
-            projects: components["schemas"]["Project"][];
+            threads: components["schemas"]["ThreadSummary"][];
+            workspaces: components["schemas"]["WorkspaceRef"][];
+            vapidPublicKey?: string | null;
         };
         ModelOption: {
             id: string;
@@ -480,19 +752,91 @@ export interface components {
             remainingUsd: number;
             exceeded: boolean;
         };
-        Project: {
+        ThreadSummary: {
             id: string;
-            name: string;
+            title: string;
             workspaceUri: string;
-            repoUrl?: string | null;
+            workspaceLabel: string;
+            modelId: string;
+            thinkingLevel: components["schemas"]["ThinkingLevel"];
+            activeRunId?: string | null;
+            activeRunStatus?: components["schemas"]["RunStatus"] & unknown;
+            lastPromptTokens: number;
             createdAt: string;
             updatedAt: string;
         };
-        CreateProjectRequest: {
-            name: string;
+        WorkspaceRef: {
+            workspaceUri: string;
+            label: string;
             repoUrl?: string | null;
+            lastUsedAt: string;
+        };
+        RegisterWorkspaceRequest: {
+            label: string;
             workspaceUri?: string | null;
+            repoUrl?: string | null;
             initGit?: boolean;
+        };
+        CreateThreadRequest: {
+            workspaceUri?: string | null;
+            workspaceLabel?: string | null;
+            modelId?: string;
+            thinkingLevel?: components["schemas"]["ThinkingLevel"];
+            title?: string;
+        };
+        ThreadSnapshotResponse: {
+            thread: components["schemas"]["ThreadSummary"];
+            activeRun: components["schemas"]["RunInfo"];
+            blocks: components["schemas"]["TimelineBlock"][];
+            pendingInteractions: components["schemas"]["Interaction"][];
+            snapshotSeq: number;
+        };
+        RunInfo: {
+            id: string;
+            threadId: string;
+            status: components["schemas"]["RunStatus"];
+            startedAt: string;
+            finishedAt?: string | null;
+            errorMessage?: string | null;
+        } | null;
+        UpdateThreadRequest: {
+            title?: string;
+            modelId?: string;
+            thinkingLevel?: components["schemas"]["ThinkingLevel"];
+        };
+        StartRunResponse: {
+            run: components["schemas"]["RunInfo"];
+            userBlock: components["schemas"]["TimelineBlock"];
+        };
+        SendPromptRequest: {
+            /** @default  */
+            text: string;
+            /** @default [] */
+            attachments: components["schemas"]["AttachmentInput"][];
+            modelId?: string;
+            thinkingLevel?: components["schemas"]["ThinkingLevel"];
+        };
+        SteerRunRequest: {
+            text: string;
+            /** @default [] */
+            attachments: components["schemas"]["AttachmentInput"][];
+        };
+        RespondInteractionRequest: {
+            decision?: components["schemas"]["ApprovalDecision"];
+            answer?: string;
+            actionToken?: string;
+        };
+        ToolPolicy: {
+            id: string;
+            /** @enum {string} */
+            scope: "global" | "workspace";
+            workspaceUri?: string | null;
+            /** @enum {string} */
+            toolName: "run_command";
+            pattern: string;
+            /** @enum {string} */
+            decision: "allow";
+            createdAt: string;
         };
         FileListResponse: {
             workspaceUri: string;
@@ -528,6 +872,109 @@ export interface components {
         };
         UserEvent: {
             /** @enum {string} */
+            type: "thread_created";
+            seq: number;
+            thread: components["schemas"]["ThreadSummary"];
+        } | {
+            /** @enum {string} */
+            type: "thread_updated";
+            seq: number;
+            thread: components["schemas"]["ThreadSummary"];
+        } | {
+            /** @enum {string} */
+            type: "thread_deleted";
+            seq: number;
+            threadId: string;
+        } | {
+            /** @enum {string} */
+            type: "run_started";
+            seq: number;
+            threadId: string;
+            run: components["schemas"]["RunInfo"];
+        } | {
+            /** @enum {string} */
+            type: "run_finished";
+            seq: number;
+            threadId: string;
+            run: components["schemas"]["RunInfo"];
+        } | {
+            /** @enum {string} */
+            type: "block_started";
+            seq: number;
+            threadId: string;
+            block: components["schemas"]["TimelineBlock"];
+        } | {
+            /** @enum {string} */
+            type: "block_delta";
+            seq: number;
+            threadId: string;
+            runId: string;
+            blockId: string;
+            delta: string;
+        } | {
+            /** @enum {string} */
+            type: "block_finished";
+            seq: number;
+            threadId: string;
+            block: components["schemas"]["TimelineBlock"];
+        } | {
+            /** @enum {string} */
+            type: "worked_item_started";
+            seq: number;
+            threadId: string;
+            runId: string;
+            blockId: string;
+            item: components["schemas"]["WorkedItem"];
+        } | {
+            /** @enum {string} */
+            type: "worked_item_delta";
+            seq: number;
+            threadId: string;
+            runId: string;
+            blockId: string;
+            itemId: string;
+            delta: string;
+        } | {
+            /** @enum {string} */
+            type: "worked_item_finished";
+            seq: number;
+            threadId: string;
+            runId: string;
+            blockId: string;
+            item: components["schemas"]["WorkedItem"];
+        } | {
+            /** @enum {string} */
+            type: "interaction_required";
+            seq: number;
+            threadId: string;
+            interaction: components["schemas"]["Interaction"];
+        } | {
+            /** @enum {string} */
+            type: "interaction_resolved";
+            seq: number;
+            threadId: string;
+            interaction: components["schemas"]["Interaction"];
+        } | {
+            /** @enum {string} */
+            type: "usage_updated";
+            seq: number;
+            threadId: string;
+            promptTokens: number;
+            contextWindow: number;
+        } | {
+            /** @enum {string} */
+            type: "compaction_started";
+            seq: number;
+            threadId: string;
+            block: components["schemas"]["TimelineBlock"];
+        } | {
+            /** @enum {string} */
+            type: "compaction_finished";
+            seq: number;
+            threadId: string;
+            block: components["schemas"]["TimelineBlock"];
+        } | {
+            /** @enum {string} */
             type: "budget_updated";
             seq: number;
             budget: components["schemas"]["BudgetStatus"];
@@ -545,6 +992,21 @@ export interface components {
             /** @enum {string} */
             type: "heartbeat";
             seq: number;
+        };
+        PushRegisterRequest: {
+            platform: components["schemas"]["PushPlatform"];
+            fcmToken?: string;
+            webSubscription?: components["schemas"]["WebPushSubscription"];
+            deviceLabel?: string;
+        };
+        WebPushSubscription: {
+            /** Format: uri */
+            endpoint: string;
+            keys: components["schemas"]["PushSubscriptionKeys"];
+        };
+        PushSubscriptionKeys: {
+            p256dh: string;
+            auth: string;
         };
         TranscribeTokenResponse: {
             token: string;
@@ -582,30 +1044,20 @@ export interface components {
             connected: boolean;
             connectionId?: string | null;
         };
-        ComposioSearchResponse: {
-            tools: components["schemas"]["ComposioTool"][];
-        };
-        ComposioTool: {
-            slug: string;
-            name: string;
-            description: string;
-            toolkit: string;
-            parameters?: {
+        ComposioMetaToolsResponse: {
+            sessionId: string;
+            tools: {
                 [key: string]: unknown;
-            };
-        };
-        ComposioSearchRequest: {
-            query: string;
-            toolkit?: string;
-            limit?: number;
+            }[];
         };
         ComposioExecuteResponse: {
             successful: boolean;
             data?: unknown;
             error?: string | null;
         };
-        ComposioExecuteRequest: {
-            slug: string;
+        ComposioMetaExecuteRequest: {
+            sessionId: string;
+            toolName: string;
             /** @default {} */
             arguments: {
                 [key: string]: unknown;
@@ -886,7 +1338,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Models, limits, monthly budget, and cloud projects */
+            /** @description Models, limits, monthly budget, threads, workspaces, and Web Push key */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -944,7 +1396,7 @@ export interface operations {
             };
         };
     };
-    listProjects: {
+    listWorkspaces: {
         parameters: {
             query?: never;
             header?: never;
@@ -953,13 +1405,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description User projects */
+            /** @description Known user workspaces */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Project"][];
+                    "application/json": components["schemas"]["WorkspaceRef"][];
                 };
             };
             /** @description API error */
@@ -973,7 +1425,7 @@ export interface operations {
             };
         };
     };
-    createProject: {
+    registerWorkspace: {
         parameters: {
             query?: never;
             header?: never;
@@ -982,17 +1434,17 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreateProjectRequest"];
+                "application/json": components["schemas"]["RegisterWorkspaceRequest"];
             };
         };
         responses: {
-            /** @description Created or reused project */
+            /** @description Registered or reused workspace */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Project"];
+                    "application/json": components["schemas"]["WorkspaceRef"];
                 };
             };
             /** @description API error */
@@ -1015,7 +1467,113 @@ export interface operations {
             };
         };
     };
-    deleteProject: {
+    warmWorkspace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    workspaceUri: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Workspace sandbox warm requested */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkResponse"];
+                };
+            };
+            /** @description API error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    listThreads: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description User threads ordered by updatedAt desc */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadSummary"][];
+                };
+            };
+            /** @description API error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    createThread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateThreadRequest"];
+            };
+        };
+        responses: {
+            /** @description Created thread */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadSummary"];
+                };
+            };
+            /** @description API error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description API error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    getThread: {
         parameters: {
             query?: never;
             header?: never;
@@ -1026,7 +1584,47 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Project deleted */
+            /** @description Canonical thread snapshot with live active run blocks and pending interactions */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadSnapshotResponse"];
+                };
+            };
+            /** @description API error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description API error */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    deleteThread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Thread deleted */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -1055,7 +1653,166 @@ export interface operations {
             };
         };
     };
-    warmProject: {
+    updateThread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateThreadRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated thread */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadSummary"];
+                };
+            };
+            /** @description API error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description API error */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    startRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendPromptRequest"];
+            };
+        };
+        responses: {
+            /** @description Run started */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StartRunResponse"];
+                };
+            };
+            /** @description API error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description API error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description API error */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description API error */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    steerRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SteerRunRequest"];
+            };
+        };
+        responses: {
+            /** @description Steering message queued */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkResponse"];
+                };
+            };
+            /** @description API error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description API error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description API error */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    cancelRun: {
         parameters: {
             query?: never;
             header?: never;
@@ -1066,8 +1823,130 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Sandbox warm requested */
-            202: {
+            /** @description Run cancelled */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkResponse"];
+                };
+            };
+            /** @description API error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description API error */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    respondInteraction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RespondInteractionRequest"];
+            };
+        };
+        responses: {
+            /** @description Interaction resolved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Interaction"];
+                };
+            };
+            /** @description API error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description API error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description API error */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    listToolPolicies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Saved run_command approval policies */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolPolicy"][];
+                };
+            };
+            /** @description API error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    deleteToolPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Tool policy deleted */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1260,6 +2139,48 @@ export interface operations {
             };
         };
     };
+    registerPushEndpoint: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PushRegisterRequest"];
+            };
+        };
+        responses: {
+            /** @description Registered Android FCM token or Web Push subscription */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkResponse"];
+                };
+            };
+            /** @description API error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description API error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     createTranscribeToken: {
         parameters: {
             query?: never;
@@ -1311,7 +2232,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Tavily web search results */
+            /** @description Tavily basic web search results (max 5 URLs) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -1369,26 +2290,22 @@ export interface operations {
             };
         };
     };
-    composioSearch: {
+    composioMetaTools: {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ComposioSearchRequest"];
-            };
-        };
+        requestBody?: never;
         responses: {
-            /** @description Matching Composio tools */
+            /** @description Composio Tool Router session and native meta-tools */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ComposioSearchResponse"];
+                    "application/json": components["schemas"]["ComposioMetaToolsResponse"];
                 };
             };
             /** @description API error */
@@ -1402,7 +2319,7 @@ export interface operations {
             };
         };
     };
-    composioExecute: {
+    composioMetaExecute: {
         parameters: {
             query?: never;
             header?: never;
@@ -1411,11 +2328,11 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ComposioExecuteRequest"];
+                "application/json": components["schemas"]["ComposioMetaExecuteRequest"];
             };
         };
         responses: {
-            /** @description Composio tool execution response */
+            /** @description Composio meta-tool execution response */
             200: {
                 headers: {
                     [name: string]: unknown;

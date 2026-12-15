@@ -70,6 +70,7 @@ fun OrchApp(
     userEmail: String?,
     userPhotoUrl: String?,
     connectorCallbacks: Flow<Uri>,
+    openThreadRequests: Flow<String>,
     onLaunchOAuth: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -114,6 +115,12 @@ fun OrchApp(
     LaunchedEffect(connectorCallbacks, vm) {
         connectorCallbacks.collect { uri -> vm.onOAuthRedirect(uri) }
     }
+    LaunchedEffect(openThreadRequests, vm) {
+        openThreadRequests.collect { threadId ->
+            vm.chatController.openThread(threadId, force = true)
+            screen = AppScreen.Chat
+        }
+    }
 
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) {
         vm.chatController.addAttachments(it)
@@ -140,7 +147,10 @@ fun OrchApp(
             onConnectorsScreen = screen == AppScreen.Connectors,
             drawerHazeState = if (isExpanded) null else drawerHazeState,
             onNewChat = {
-                vm.chatController.newChat(projectId = vm.workspace.value.activeProjectId)
+                vm.chatController.newChat(
+                    workspaceUri = vm.workspace.value.activeWorkspaceUri,
+                    workspaceLabel = vm.workspace.value.activeWorkspaceLabel,
+                )
                 screen = AppScreen.Chat
                 closeDrawerIfCompact()
             },
@@ -148,8 +158,8 @@ fun OrchApp(
                 screen = AppScreen.Connectors
                 closeDrawerIfCompact()
             },
-            onOpen = { sessionId ->
-                vm.chatController.openSession(sessionId)
+            onOpen = { threadId ->
+                vm.chatController.openThread(threadId)
                 screen = AppScreen.Chat
                 closeDrawerIfCompact()
             },
@@ -178,7 +188,7 @@ fun OrchApp(
                     isExpanded = isExpanded,
                     snackbarLift = snackbarLift,
                     onMenu = { scope.launch { drawerState.open() } },
-                    onPickProject = { sheet = Sheet.Projects },
+                    onPickWorkspace = { sheet = Sheet.Workspaces },
                     onOpenExplorer = {
                         if (isExpanded) {
                             val wasFiles = vm.artifactUi.value.state is ArtifactState.Hidden && sheet == Sheet.Files

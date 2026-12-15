@@ -1,5 +1,5 @@
 [Unit]
-Description=Orch Cloud Server (Node 24 + Hono + Mastra)
+Description=Orch Cloud Server (Node 24 + Hono)
 After=network-online.target
 Wants=network-online.target
 

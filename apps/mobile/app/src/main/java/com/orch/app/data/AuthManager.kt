@@ -5,11 +5,11 @@ import android.net.Uri
 import android.util.Base64
 import androidx.core.net.toUri
 import com.google.android.gms.tasks.Task
-import com.google.firebase.FirebaseApp
-import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.messaging.FirebaseMessaging
 import com.orch.app.BuildConfig
+import com.orch.app.OrchApplication
 import com.orch.app.protocol.OrchNetwork
 import com.orch.app.protocol.apiError
 import com.orch.app.protocol.model.AuthExchangeRequest
@@ -82,14 +82,7 @@ class AuthManager private constructor(context: Context) {
     private var onSessionResetListener: (() -> Unit)? = null
 
     init {
-        if (FirebaseApp.getApps(appContext).isEmpty()) {
-            val options = FirebaseOptions.Builder()
-                .setApiKey(BuildConfig.FIREBASE_API_KEY)
-                .setApplicationId(BuildConfig.FIREBASE_APP_ID)
-                .setProjectId(BuildConfig.FIREBASE_PROJECT_ID)
-                .build()
-            FirebaseApp.initializeApp(appContext, options)
-        }
+        OrchApplication.ensureFirebaseApp(appContext)
         firebaseAuth = FirebaseAuth.getInstance()
         val existing = firebaseAuth.currentUser
         if (existing != null) {
@@ -247,6 +240,9 @@ class AuthManager private constructor(context: Context) {
             profileSynced = true
         }
     }
+
+    suspend fun getFcmToken(): String? =
+        runCatching { awaitTask(FirebaseMessaging.getInstance().token) }.getOrNull()
 
     fun signOut() {
         clearPendingPkce()

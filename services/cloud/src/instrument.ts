@@ -1,39 +1,19 @@
-import {
-  scrubSentryBreadcrumb,
-  scrubSentryEvent,
-  scrubSentrySpan,
-} from "@orch/protocol";
+import { scrubSentryBreadcrumb, scrubSentryEvent, scrubSentrySpan } from "@orch/protocol";
 import * as Sentry from "@sentry/node";
 
-const dsn = process.env.SENTRY_DSN?.trim();
-
-if (dsn) {
-  Sentry.init({
-    dsn,
-    release: `orch@${process.env.ORCH_RELEASE?.trim() || "1.1.0"}`,
-    environment: process.env.NODE_ENV?.trim() || "production",
-    tracesSampleRate: 0.2,
-    attachStacktrace: true,
-    dataCollection: {
-      userInfo: false,
-      cookies: false,
-      httpHeaders: false,
-      httpBodies: [],
-    },
-    initialScope: {
-      tags: {
-        service: "orch-cloud",
-        runtime: "node",
-      },
-    },
-    beforeSend(event) {
-      return scrubSentryEvent(event);
-    },
-    beforeBreadcrumb(breadcrumb) {
-      return scrubSentryBreadcrumb(breadcrumb);
-    },
-    beforeSendSpan(span) {
-      return scrubSentrySpan(span);
-    },
-  });
-}
+Sentry.init({
+  dsn: process.env.SENTRY_DSN?.trim() || undefined,
+  release: `orch-cloud@1.1.0`,
+  environment: process.env.NODE_ENV || "production",
+  tracesSampleRate: 0.2,
+  attachStacktrace: true,
+  beforeSend(event) {
+    return scrubSentryEvent(event, "https://api.orch.live");
+  },
+  beforeBreadcrumb(breadcrumb) {
+    return scrubSentryBreadcrumb(breadcrumb, "https://api.orch.live");
+  },
+  beforeSendTransaction(transaction) {
+    return scrubSentrySpan(transaction as never, "https://api.orch.live") as never;
+  },
+});

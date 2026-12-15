@@ -42,9 +42,12 @@ android {
       ?: error("FIREBASE_PROJECT_ID is not set")
     val firebaseAppId = providers.environmentVariable("FIREBASE_APP_ID").orNull?.trim()?.takeIf { it.isNotEmpty() }
       ?: error("FIREBASE_APP_ID is not set")
+    val firebaseMessagingSenderId = providers.environmentVariable("FIREBASE_MESSAGING_SENDER_ID").orNull?.trim()?.takeIf { it.isNotEmpty() }
+      ?: error("FIREBASE_MESSAGING_SENDER_ID is not set")
     buildConfigField("String", "FIREBASE_API_KEY", "\"${firebaseApiKey.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
     buildConfigField("String", "FIREBASE_PROJECT_ID", "\"${firebaseProjectId.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
     buildConfigField("String", "FIREBASE_APP_ID", "\"${firebaseAppId.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
+    buildConfigField("String", "FIREBASE_MESSAGING_SENDER_ID", "\"${firebaseMessagingSenderId.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
 
     ndk {
       abiFilters += "arm64-v8a"
@@ -136,6 +139,9 @@ openApiGenerate {
   schemaMappings.putAll(
     mapOf(
       "UserEvent" to "com.orch.app.protocol.UserEvent",
+      "TimelineBlock" to "com.orch.app.protocol.TimelineBlock",
+      "WorkedItem" to "com.orch.app.protocol.WorkedItem",
+      "Interaction" to "com.orch.app.protocol.Interaction",
       "TerminalClientFrame" to "com.orch.app.protocol.TerminalClientFrame",
       "TerminalServerFrame" to "com.orch.app.protocol.TerminalServerFrame"
     )
@@ -190,6 +196,7 @@ dependencies {
   implementation(libs.connectbot.termlib)
   implementation(platform(libs.firebase.bom))
   implementation(libs.firebase.auth)
+  implementation(libs.firebase.messaging)
   implementation(libs.haze)
   implementation(libs.haze.blur)
   implementation(libs.haze.glass)

@@ -8,6 +8,7 @@ import { FileIcon } from "../common/FileIcon";
 import { useShell } from "../shell/shellStore";
 import { IconButton } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
+import { ShimmerBlock } from "../ui/Shimmer";
 import { Dialog } from "../ui/Dialog";
 import { useOverlayStore } from "../ui/overlay";
 import { useFileSearch } from "./hooks/useFileSearch";
@@ -148,7 +149,7 @@ function FinderBody({ onDone }: { onDone: () => void }) {
       <Command.List className="tree">
         {busy && (
           <div className="empty">
-            <span className="spinner" />
+            <ShimmerBlock width={140} height={14} label="Searching workspace files" />
           </div>
         )}
         {message && <div className="empty">{message}</div>}

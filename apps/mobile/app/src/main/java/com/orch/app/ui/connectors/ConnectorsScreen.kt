@@ -28,7 +28,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -72,6 +71,7 @@ import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchMotion
 import com.orch.app.ui.theme.OrchShimmerBlock
+import com.orch.app.ui.theme.OrchShimmerText
 import com.orch.app.ui.theme.OrchSuccess
 import com.orch.app.ui.theme.OrchTheme
 import com.orch.app.ui.theme.obsidianAmbientBackdrop
@@ -237,10 +237,9 @@ fun ConnectorsScreen(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier.size(OrchDimens.TouchTarget)
                     ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(19.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.primary
+                        OrchShimmerBlock(
+                            modifier = Modifier.size(20.dp),
+                            shape = CircleShape
                         )
                     }
                 } else {
@@ -626,10 +625,11 @@ private fun ConnectorActionButton(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
         ) {
             if (busy) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(16.dp),
-                    strokeWidth = 2.dp,
-                    color = contentColor
+                OrchShimmerText(
+                    text = if (connected) "Disconnecting…" else "Connecting…",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    baseColor = contentColor.copy(alpha = 0.55f),
+                    highlightColor = contentColor
                 )
             } else {
                 Text(

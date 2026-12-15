@@ -17,8 +17,10 @@ export const queryClient = new QueryClient({
 export const queryKeys = {
   bootstrap: ["bootstrap"] as const,
   budget: ["budget"] as const,
-  projects: ["projects"] as const,
-  threads: (workspaceUri: string) => ["threads", workspaceUri] as const,
+  threads: ["threads"] as const,
+  thread: (id: string) => ["thread", id] as const,
+  workspaces: ["workspaces"] as const,
+  policies: ["policies"] as const,
   connectors: ["connectors"] as const,
   fileIndex: (workspaceUri: string) => ["files", workspaceUri, "index"] as const,
   fileDir: (workspaceUri: string, dir: string) => ["files", workspaceUri, "dir", dir] as const,

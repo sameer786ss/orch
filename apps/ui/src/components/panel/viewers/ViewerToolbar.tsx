@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Toolbar as ToolbarPrimitive } from "radix-ui";
 import { IconButton } from "../../ui/Button";
 import { Codicon } from "../../ui/Codicon";
+import { ShimmerText } from "../../ui/Shimmer";
 import { Crumbs } from "../Crumbs";
 
 export function useZoom(min: number, max: number, step: number) {
@@ -146,8 +147,7 @@ export function ViewerState({ loading, error, label }: { loading: boolean; error
   if (!loading) return null;
   return (
     <div className="empty" role="status">
-      <span className="spinner" />
-      <span>{label}</span>
+      <ShimmerText>{label}</ShimmerText>
     </div>
   );
 }
