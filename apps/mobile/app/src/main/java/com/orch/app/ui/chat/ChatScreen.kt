@@ -247,6 +247,7 @@ fun ChatScreen(
                         onSwitchMode = onSwitchMode,
                         contextRatio = contextRatio,
                         cacheHitPercent = chat.usage.cacheHitPercent,
+                        omCompacting = chat.omProgress?.isCompacting == true,
                         onOpenUsage = { showUsageDialog = true },
                         onSend = onSend,
                         onStop = onStop,
@@ -271,6 +272,7 @@ fun ChatScreen(
     if (showUsageDialog) {
         TokenUsageDialog(
             usage = chat.usage,
+            omProgress = chat.omProgress,
             contextWindow = model?.contextWindow ?: 0L,
             contextRatio = contextRatio,
             onDismiss = { showUsageDialog = false }
@@ -716,6 +718,7 @@ private fun EmptyState(
 @Composable
 private fun TokenUsageDialog(
     usage: SessionTokenUsage,
+    omProgress: com.orch.app.protocol.MastraOmProgress?,
     contextWindow: Long,
     contextRatio: Float,
     onDismiss: () -> Unit
@@ -753,6 +756,19 @@ private fun TokenUsageDialog(
             UsageMetricRow(label = "Output", value = formatTokenCount(usage.outputTokens))
             if (usage.reasoningTokens > 0L) {
                 UsageMetricRow(label = "Reasoning", value = formatTokenCount(usage.reasoningTokens))
+            }
+            if (omProgress != null) {
+                val memoryValue = when (omProgress.status) {
+                    "reflecting" -> "Reflecting…"
+                    "observing" -> "Compacting…"
+                    else -> buildString {
+                        append("${formatTokenCount(omProgress.observationTokens)} observed")
+                        if (omProgress.pendingTokens > 0L) {
+                            append(" · ${formatTokenCount(omProgress.pendingTokens)} pending")
+                        }
+                    }
+                }
+                UsageMetricRow(label = "Memory", value = memoryValue)
             }
         }
     }

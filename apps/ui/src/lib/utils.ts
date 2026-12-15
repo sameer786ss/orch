@@ -131,8 +131,6 @@ export function createMentionRegex(): RegExp {
   return new RegExp(MENTION_PATTERN, "g");
 }
 
-export const AUTO_COMPACT_RATIO = 0.8;
-
 function trimTrailingZero(value: string): string {
   return value.endsWith(".0") ? value.slice(0, -2) : value;
 }
@@ -150,7 +148,6 @@ export function formatTokens(tokens: number): string {
 }
 
 export function formatWindow(tokens: number): string {
-  if (tokens >= 100_000) return formatTokens(Math.round(tokens / 10_000) * 10_000);
   return formatTokens(tokens);
 }
 

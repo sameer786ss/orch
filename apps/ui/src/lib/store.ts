@@ -69,6 +69,14 @@ export interface QueuedMessageItem {
   status: "sending" | "queued";
 }
 
+export interface OmProgressSnapshot {
+  status: "idle" | "observing" | "reflecting";
+  pendingTokens: number;
+  threshold: number;
+  observationTokens: number;
+  reflectionThreshold: number;
+}
+
 function readPref(key: string, fallback: string): string {
   try {
     return localStorage.getItem(key) || fallback;
@@ -144,6 +152,67 @@ function parsePendingSuspensions(raw: unknown): PendingSuspensionItem[] | null {
     });
   }
   return out;
+}
+
+function parseOmProgress(raw: unknown): OmProgressSnapshot | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const rec = raw as Record<string, unknown>;
+  const rawStatus = rec.status;
+  const status: OmProgressSnapshot["status"] =
+    rawStatus === "observing" || rawStatus === "reflecting" ? rawStatus : "idle";
+  const pendingTokens = typeof rec.pendingTokens === "number" ? rec.pendingTokens : 0;
+  const threshold = typeof rec.threshold === "number" ? rec.threshold : 0;
+  const observationTokens = typeof rec.observationTokens === "number" ? rec.observationTokens : 0;
+  const reflectionThreshold = typeof rec.reflectionThreshold === "number" ? rec.reflectionThreshold : 0;
+  if (status === "idle" && pendingTokens <= 0 && threshold <= 0 && observationTokens <= 0) {
+    return null;
+  }
+  return {
+    status,
+    pendingTokens,
+    threshold,
+    observationTokens,
+    reflectionThreshold,
+  };
+}
+
+function extractContextTokensFromState(
+  rawState: Record<string, unknown> | null,
+  omProgress: OmProgressSnapshot | null,
+): ChatState["sessionTokens"] | null {
+  const cu = rawState?.contextUsage;
+  if (cu && typeof cu === "object" && !Array.isArray(cu)) {
+    const rec = cu as Record<string, unknown>;
+    const inp = typeof rec.promptTokens === "number" ? rec.promptTokens : 0;
+    const out = typeof rec.completionTokens === "number" ? rec.completionTokens : 0;
+    const tot = typeof rec.totalTokens === "number" ? rec.totalTokens : inp + out;
+    const cached = typeof rec.cachedInputTokens === "number" ? rec.cachedInputTokens : 0;
+    if (inp > 0 || out > 0 || tot > 0) {
+      return {
+        contextTokens: tot > 0 ? tot : inp + out,
+        cachedTokens: cached,
+        inputTokens: inp,
+        outputTokens: out,
+      };
+    }
+  }
+  if (omProgress && omProgress.pendingTokens + omProgress.observationTokens > 0) {
+    return {
+      contextTokens: omProgress.pendingTokens + omProgress.observationTokens,
+    };
+  }
+  return null;
+}
+
+function extractThinkingFromState(rawState: Record<string, unknown> | null): string | undefined {
+  const settings = rawState?.settings;
+  if (settings && typeof settings === "object" && !Array.isArray(settings)) {
+    const tl = (settings as Record<string, unknown>).thinkingLevel;
+    if (typeof tl === "string" && tl) return tl;
+  }
+  return typeof rawState?.thinkingLevel === "string" && rawState.thinkingLevel
+    ? rawState.thinkingLevel
+    : undefined;
 }
 
 interface SyncedSessionMeta {
@@ -256,7 +325,13 @@ interface ChatState {
   turnError: string | null;
   selectedModelId: string;
   thinkingEffort: ThinkingLevel;
-  sessionTokens: { contextTokens: number; cachedTokens?: number; inputTokens?: number };
+  sessionTokens: {
+    contextTokens: number;
+    cachedTokens?: number;
+    inputTokens?: number;
+    outputTokens?: number;
+  };
+  omProgress: OmProgressSnapshot | null;
   error: string | null;
 }
 
@@ -298,6 +373,7 @@ const initialState = (): ChatState => ({
   selectedModelId: readPref(MODEL_PREF_KEY, DEFAULT_MODEL_ID),
   thinkingEffort: parseThinkingLevel(readPref(THINKING_PREF_KEY, DEFAULT_THINKING_LEVEL)),
   sessionTokens: { contextTokens: 0 },
+  omProgress: null,
   error: null,
 });
 
@@ -684,15 +760,110 @@ function handleControllerEvent(threadId: string, raw: AgentControllerEvent): voi
           thinkingEffort: parseThinkingLevel(raw.thinkingLevel),
         };
       case "usage_update": {
-        const usage = raw.total ?? raw.usage;
+        const u = raw.usage;
+        const inp = u?.promptTokens ?? 0;
+        const out = u?.completionTokens ?? 0;
+        const tot = u?.totalTokens ?? inp + out;
+        if (inp <= 0 && out <= 0 && tot <= 0) return {};
         return {
           sessionTokens: {
-            contextTokens: usage.totalTokens ?? (usage.promptTokens ?? 0) + (usage.completionTokens ?? 0),
-            cachedTokens: usage.cachedInputTokens ?? 0,
-            inputTokens: usage.promptTokens ?? 0,
+            contextTokens: tot > 0 ? tot : inp + out,
+            cachedTokens: u?.cachedInputTokens ?? 0,
+            inputTokens: inp,
+            outputTokens: out,
           },
         };
       }
+      case "om_status": {
+        const active = raw.windows?.active;
+        const msgTok = active?.messages?.tokens ?? 0;
+        const msgThresh = active?.messages?.threshold ?? 0;
+        const obsTok = active?.observations?.tokens ?? 0;
+        const obsThresh = active?.observations?.threshold ?? 0;
+        const prevStatus = prev.omProgress?.status;
+        const status: OmProgressSnapshot["status"] =
+          raw.windows?.buffered?.reflection?.status === "running"
+            ? "reflecting"
+            : raw.windows?.buffered?.observations?.status === "running"
+              ? "observing"
+              : prevStatus === "observing" || prevStatus === "reflecting"
+                ? prevStatus
+                : "idle";
+        return {
+          omProgress: {
+            status,
+            pendingTokens: msgTok,
+            threshold: msgThresh,
+            observationTokens: obsTok,
+            reflectionThreshold: obsThresh,
+          },
+        };
+      }
+      case "om_observation_start": {
+        const status: OmProgressSnapshot["status"] =
+          raw.operationType === "reflection" ? "reflecting" : "observing";
+        return {
+          omProgress: {
+            status,
+            pendingTokens: prev.omProgress?.pendingTokens ?? raw.tokensToObserve ?? 0,
+            threshold: prev.omProgress?.threshold ?? 0,
+            observationTokens: prev.omProgress?.observationTokens ?? 0,
+            reflectionThreshold: prev.omProgress?.reflectionThreshold ?? 0,
+          },
+        };
+      }
+      case "om_observation_end": {
+        const prevPending = prev.omProgress?.pendingTokens ?? raw.tokensObserved ?? 0;
+        const prevObs = prev.omProgress?.observationTokens ?? 0;
+        const nextObs = raw.observationTokens ?? prevObs;
+        const prevCtx = prev.sessionTokens.contextTokens;
+        const nextCtx =
+          prevCtx > 0
+            ? Math.max(nextObs, prevCtx - prevPending + (nextObs - prevObs))
+            : nextObs;
+        return {
+          omProgress: {
+            status: "idle",
+            pendingTokens: 0,
+            threshold: prev.omProgress?.threshold ?? 0,
+            observationTokens: nextObs,
+            reflectionThreshold: prev.omProgress?.reflectionThreshold ?? 0,
+          },
+          sessionTokens:
+            prevCtx > 0 || nextObs > 0 ? { contextTokens: nextCtx } : prev.sessionTokens,
+        };
+      }
+      case "om_reflection_start":
+        return {
+          omProgress: {
+            status: "reflecting",
+            pendingTokens: prev.omProgress?.pendingTokens ?? 0,
+            threshold: prev.omProgress?.threshold ?? 0,
+            observationTokens: prev.omProgress?.observationTokens ?? raw.tokensToReflect ?? 0,
+            reflectionThreshold: prev.omProgress?.reflectionThreshold ?? 0,
+          },
+        };
+      case "om_reflection_end": {
+        const prevObs = prev.omProgress?.observationTokens ?? 0;
+        const nextObs = raw.compressedTokens ?? prevObs;
+        const prevCtx = prev.sessionTokens.contextTokens;
+        const saved = Math.max(0, prevObs - nextObs);
+        const nextCtx = prevCtx > 0 ? Math.max(nextObs, prevCtx - saved) : nextObs;
+        return {
+          omProgress: {
+            status: "idle",
+            pendingTokens: prev.omProgress?.pendingTokens ?? 0,
+            threshold: prev.omProgress?.threshold ?? 0,
+            observationTokens: nextObs,
+            reflectionThreshold: prev.omProgress?.reflectionThreshold ?? 0,
+          },
+          sessionTokens:
+            prevCtx > 0 || nextObs > 0 ? { contextTokens: nextCtx } : prev.sessionTokens,
+        };
+      }
+      case "om_observation_failed":
+      case "om_reflection_failed":
+        return prev.omProgress ? { omProgress: { ...prev.omProgress, status: "idle" } } : {};
       case "thread_title_updated":
       case "om_thread_title_updated":
         void queryClient.invalidateQueries({ queryKey: queryKeys.threads(workspaceUri) });
@@ -701,7 +872,14 @@ function handleControllerEvent(threadId: string, raw: AgentControllerEvent): voi
         void queryClient.invalidateQueries({ queryKey: queryKeys.threads(workspaceUri) });
         if (raw.threadId === prev.currentSessionId) {
           clearPendingDeltas();
-          return { messages: [], activeMessage: null, queuedMessages: [], streaming: false };
+          return {
+            messages: [],
+            activeMessage: null,
+            queuedMessages: [],
+            streaming: false,
+            sessionTokens: { contextTokens: 0 },
+            omProgress: null,
+          };
         }
         return {};
       case "info":
@@ -748,6 +926,9 @@ async function ensureSubscribed(
         const running = sessionState ? Boolean(sessionState.running) : undefined;
         const approvals = parsePendingApprovals(rawState?.pendingApprovals);
         const suspensions = parsePendingSuspensions(rawState?.pendingSuspensions);
+        const hydratedOm = parseOmProgress(rawState?.omProgress);
+        const hydratedTokens = extractContextTokensFromState(rawState, hydratedOm);
+        const rawThinking = extractThinkingFromState(rawState);
         useChatStore.setState((prev) => {
           const keepActive =
             prev.activeMessage &&
@@ -760,6 +941,10 @@ async function ensureSubscribed(
             streaming: running ?? prev.streaming,
             pendingApprovals: approvals ?? prev.pendingApprovals,
             pendingSuspensions: suspensions ?? prev.pendingSuspensions,
+            selectedModelId: sessionState?.modelId || prev.selectedModelId,
+            thinkingEffort: rawThinking ? parseThinkingLevel(rawThinking) : prev.thinkingEffort,
+            omProgress: hydratedOm ?? prev.omProgress,
+            sessionTokens: hydratedTokens ?? prev.sessionTokens,
           };
         });
       });
@@ -800,6 +985,8 @@ export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
       stopped: false,
       notice: null,
       turnError: null,
+      sessionTokens: { contextTokens: 0 },
+      omProgress: null,
       error: null,
     });
 
@@ -837,11 +1024,12 @@ export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
               ? sessionState.modeId
               : get().modeId;
           const resolvedModel = sessionState.modelId || get().selectedModelId;
-          const rawThinking =
-            typeof rawState.thinkingLevel === "string" ? rawState.thinkingLevel : undefined;
+          const rawThinking = extractThinkingFromState(rawState);
           const resolvedThinking = rawThinking
             ? parseThinkingLevel(rawThinking)
             : get().thinkingEffort;
+          const hydratedOm = parseOmProgress(rawState.omProgress);
+          const hydratedTokens = extractContextTokensFromState(rawState, hydratedOm);
           syncedSessions.set(`${userId}:${id}`, {
             modeId: resolvedMode,
             modelId: resolvedModel,
@@ -856,6 +1044,8 @@ export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
             tasks: Array.isArray(sessionState.tasks) ? sessionState.tasks : prev.tasks,
             pendingApprovals: approvals ?? prev.pendingApprovals,
             pendingSuspensions: suspensions ?? prev.pendingSuspensions,
+            omProgress: hydratedOm ?? prev.omProgress,
+            sessionTokens: hydratedTokens ?? prev.sessionTokens,
           }));
         }
       }
@@ -924,6 +1114,7 @@ export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
       notice: null,
       turnError: null,
       sessionTokens: { contextTokens: 0 },
+      omProgress: null,
       error: null,
     });
   },

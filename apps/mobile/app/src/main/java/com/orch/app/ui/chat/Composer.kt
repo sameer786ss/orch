@@ -140,6 +140,7 @@ fun Composer(
     onSwitchMode: ((AgentMode) -> Unit)? = null,
     contextRatio: Float,
     cacheHitPercent: Int? = null,
+    omCompacting: Boolean = false,
     onOpenUsage: (() -> Unit)? = null,
     onSend: (String) -> Boolean,
     onStop: () -> Unit,
@@ -409,11 +410,12 @@ fun Composer(
                             )
                         }
                     }
-                    if (contextRatio > 0f) {
+                    if (contextRatio > 0f || omCompacting) {
                         val contextPercent = (contextRatio * 100f).toInt().coerceIn(0, 100)
                         val usageDescription = buildString {
                             append("Context window $contextPercent% used")
                             if (cacheHitPercent != null) append(", $cacheHitPercent% cached")
+                            if (omCompacting) append(", compacting memory")
                         }
                         Box(
                             contentAlignment = Alignment.Center,
@@ -435,10 +437,10 @@ fun Composer(
                                 progress = { contextRatio },
                                 modifier = Modifier.size(16.dp),
                                 strokeWidth = 2.dp,
-                                color = if (contextRatio > 0.85f) {
-                                    MaterialTheme.colorScheme.error
-                                } else {
-                                    OrchTheme.colors.glassHighlight.copy(alpha = 0.72f)
+                                color = when {
+                                    contextRatio > 0.85f -> MaterialTheme.colorScheme.error
+                                    omCompacting -> MaterialTheme.colorScheme.primary
+                                    else -> OrchTheme.colors.glassHighlight.copy(alpha = 0.72f)
                                 },
                                 trackColor = OrchTheme.colors.glassHighlight.copy(alpha = 0.14f)
                             )

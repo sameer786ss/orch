@@ -8,6 +8,7 @@ import com.orch.app.data.OrchPreferences
 import com.orch.app.protocol.ChatMessage
 import com.orch.app.protocol.DictationEvent
 import com.orch.app.protocol.MastraFilePayload
+import com.orch.app.protocol.MastraSessionState
 import com.orch.app.protocol.MessageAttachment
 import com.orch.app.protocol.OrchConstants
 import com.orch.app.protocol.apiError
@@ -57,7 +58,8 @@ class ChatStreamViewModel(
     private val buffer = ChatTurnBuffer(
         onFileWritten = onFileWritten,
         emitNotice = emitNotice,
-        onScheduleSessionsRefresh = sessionsVm::scheduleRefreshSessions
+        onScheduleSessionsRefresh = sessionsVm::scheduleRefreshSessions,
+        onModelChanged = ::applyRemoteModelChange,
     )
 
     private val _modelUi = MutableStateFlow(ModelUi())
@@ -104,6 +106,44 @@ class ChatStreamViewModel(
                     core.api.switchModel(userId, activeSessionId, model.id, nextEffort)
                 }
             }
+        }
+    }
+
+    private fun applyRemoteModelChange(modelId: String?, thinkingLevel: String?) {
+        _modelUi.update { cur ->
+            if (cur.models.isEmpty()) return@update cur
+            val nextModel = modelId?.let { id -> cur.models.firstOrNull { it.id == id } }
+                ?: cur.models.firstOrNull { it.id == cur.selectedModelId }
+                ?: return@update cur
+            val parsedEffort = thinkingLevel?.let { raw ->
+                ThinkingLevel.entries.firstOrNull { it.value == raw }
+            }
+            val nextEffort = resolveThinkingEffort(nextModel, parsedEffort ?: cur.thinkingEffort)
+            if (nextModel.id == cur.selectedModelId && nextEffort == cur.thinkingEffort) {
+                cur
+            } else {
+                cur.copy(selectedModelId = nextModel.id, thinkingEffort = nextEffort)
+            }
+        }
+    }
+
+    private fun applySessionStateSnapshot(sessionState: MastraSessionState?) {
+        if (sessionState == null) return
+        sessionState.modeId?.let { buffer.modeId = it }
+        sessionState.tasks.let { buffer.tasks = it }
+        applyRemoteModelChange(
+            modelId = sessionState.modelId,
+            thinkingLevel = sessionState.settings?.thinkingLevel ?: sessionState.thinkingLevel,
+        )
+        val hydratedOm = sessionState.omProgress?.meaningfulOrNull()
+        if (hydratedOm != null) {
+            buffer.omProgress = hydratedOm
+        }
+        val hydratedUsage = sessionState.contextUsage?.let(SessionTokenUsage::from)
+        if (hydratedUsage != null && (hydratedUsage.contextTokens > 0L || hydratedUsage.inputTokens > 0L || hydratedUsage.outputTokens > 0L)) {
+            buffer.sessionUsage = hydratedUsage
+        } else if (hydratedOm != null && hydratedOm.totalTokens > 0L && buffer.sessionUsage.contextTokens <= 0L) {
+            buffer.sessionUsage = SessionTokenUsage(contextTokens = hydratedOm.totalTokens)
         }
     }
 
@@ -207,12 +247,11 @@ class ChatStreamViewModel(
             }
             if (chatState.value.sessionId != id) return@launch
             val effectiveRunning = isRunning || (sessionState?.running == true)
-            sessionState?.modeId?.let { buffer.modeId = it }
-            sessionState?.tasks?.let { buffer.tasks = it }
             val restoredApprovals = sessionState?.pendingApprovals.orEmpty()
             val restoredSuspensions = sessionState?.pendingSuspensions.orEmpty()
             chatState.update { state -> state.copy(project = matchedProject, loading = false, loadFailed = false) }
             buffer.applyHistoryReset(page, effectiveRunning)
+            applySessionStateSnapshot(sessionState)
             buffer.pendingApprovals = restoredApprovals
             buffer.pendingSuspensions = restoredSuspensions
             publishNow()

@@ -511,7 +511,9 @@ export async function createOrchApp(
     "/api/agent-controller/:controllerId/sessions/:sessionId",
     async (c, next) => {
       await next();
-      await normalizeMastraSessionStateResponse(c);
+      await normalizeMastraSessionStateResponse(c, (threadId) =>
+        deps.runtime.getThreadContextUsage(threadId),
+      );
     },
   );
 

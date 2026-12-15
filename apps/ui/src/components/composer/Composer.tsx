@@ -68,6 +68,7 @@ export function Composer({ home }: { home: boolean }) {
   const models = bootstrap?.models ?? [];
   const selectedModel = models.find((m) => m.id === selectedModelId) ?? models[0] ?? null;
   const usage = useChatStore((s) => s.sessionTokens);
+  const omProgress = useChatStore((s) => s.omProgress);
   const { current: currentProject, workspacePath } = useCurrentWorkspace();
   const { data: sessions = [] } = useThreadsQuery(workspacePath);
   const selectSession = useChatStore((s) => s.selectSession);
@@ -324,8 +325,15 @@ export function Composer({ home }: { home: boolean }) {
               </Tooltip>
               <span className="grow" />
 
-              {(home || usage.contextTokens > 0) && (
-                <ContextRing contextWindow={selectedModel?.contextWindow} usage={usage} />
+              {(home ||
+                usage.contextTokens > 0 ||
+                omProgress?.status === "observing" ||
+                omProgress?.status === "reflecting") && (
+                <ContextRing
+                  contextWindow={selectedModel?.contextWindow}
+                  usage={usage}
+                  omProgress={omProgress}
+                />
               )}
 
               <IconButton

@@ -14,6 +14,7 @@ import com.orch.app.protocol.ChatMessage
 import com.orch.app.protocol.MastraDBMessage
 import com.orch.app.protocol.MastraMessagePart
 import com.orch.app.protocol.MastraMessagesPage
+import com.orch.app.protocol.MastraOmProgress
 import com.orch.app.protocol.MastraTaskItem
 import com.orch.app.protocol.MastraTokenUsagePayload
 import com.orch.app.protocol.MastraUpdateEventPayload
@@ -25,6 +26,7 @@ import com.orch.app.protocol.PendingSuspensionItem
 import com.orch.app.protocol.ToolCallStatus
 import com.orch.app.protocol.ToolDisplayInfo
 import com.orch.app.protocol.fallbackToolDisplay
+import com.orch.app.protocol.long
 import com.orch.app.protocol.model.AgentMode
 import com.orch.app.protocol.model.ModelOption
 import com.orch.app.protocol.model.Project
@@ -66,10 +68,13 @@ data class SessionTokenUsage(
     val reasoningTokens: Long = 0L
 ) {
     val cacheHitPercent: Int?
-        get() = if (contextTokens > 0L && cachedTokens > 0L) {
-            ((cachedTokens * 100.0) / contextTokens.toDouble()).roundToInt()
-        } else {
-            null
+        get() {
+            val base = if (inputTokens > 0L) inputTokens else contextTokens
+            return if (base > 0L && cachedTokens > 0L) {
+                ((cachedTokens * 100.0) / base.toDouble()).roundToInt().coerceIn(0, 100)
+            } else {
+                null
+            }
         }
 
     companion object {
@@ -103,7 +108,8 @@ data class ChatUi(
     val pendingApprovals: List<PendingApprovalItem> = emptyList(),
     val pendingSuspensions: List<PendingSuspensionItem> = emptyList(),
     val tasks: List<MastraTaskItem> = emptyList(),
-    val usage: SessionTokenUsage = SessionTokenUsage.ZERO
+    val usage: SessionTokenUsage = SessionTokenUsage.ZERO,
+    val omProgress: MastraOmProgress? = null,
 ) {
     val contextTokens: Long get() = usage.contextTokens
     val canSend: Boolean get() = !loadFailed
@@ -287,6 +293,7 @@ internal class ChatTurnBuffer(
     private val onFileWritten: (String?) -> Unit,
     private val emitNotice: (String) -> Unit,
     private val onScheduleSessionsRefresh: () -> Unit,
+    private val onModelChanged: (String?, String?) -> Unit = { _, _ -> },
 ) {
     val committedMessages = ArrayList<ChatMessage>()
     var optimisticUser: ChatMessage? = null
@@ -307,6 +314,7 @@ internal class ChatTurnBuffer(
     var nextPage: Int = 0
     var hasMore: Boolean = false
     var sessionUsage: SessionTokenUsage = SessionTokenUsage.ZERO
+    var omProgress: MastraOmProgress? = null
 
     var loadingEarlier = false
     var earlierFailed = false
@@ -329,6 +337,7 @@ internal class ChatTurnBuffer(
         nextPage = 0
         hasMore = false
         sessionUsage = SessionTokenUsage.ZERO
+        omProgress = null
         tasks = emptyList()
     }
 
@@ -610,6 +619,10 @@ internal class ChatTurnBuffer(
                 modeId = if (ev.str("modeId") == "plan") AgentMode.PLAN else AgentMode.BUILD
                 PublishUrgency.NOW
             }
+            "model_changed" -> {
+                onModelChanged(ev.str("modelId"), ev.str("thinkingLevel"))
+                PublishUrgency.NONE
+            }
             "task_updated" -> {
                 val listEl = ev["tasks"]
                 tasks = if (listEl != null) {
@@ -622,10 +635,96 @@ internal class ChatTurnBuffer(
                 PublishUrgency.NOW
             }
             "usage_update" -> {
-                val uEl = ev["total"] ?: ev["usage"] ?: return PublishUrgency.NONE
+                val uEl = ev["usage"] ?: return PublishUrgency.NONE
                 val u = OrchJson.decodeFromJsonElement(MastraTokenUsagePayload.serializer(), uEl)
-                sessionUsage = SessionTokenUsage.from(u)
+                val parsed = SessionTokenUsage.from(u)
+                if (parsed.contextTokens <= 0L && parsed.inputTokens <= 0L && parsed.outputTokens <= 0L) {
+                    return PublishUrgency.NONE
+                }
+                sessionUsage = parsed
                 PublishUrgency.SOON
+            }
+            "om_status" -> {
+                val windows = ev["windows"] as? JsonObject
+                val active = windows?.get("active") as? JsonObject
+                val messagesObj = active?.get("messages") as? JsonObject
+                val observationsObj = active?.get("observations") as? JsonObject
+                val buffered = windows?.get("buffered") as? JsonObject
+                val bufferedObs = buffered?.get("observations") as? JsonObject
+                val bufferedRef = buffered?.get("reflection") as? JsonObject
+                val status = when {
+                    bufferedRef?.str("status") == "running" -> "reflecting"
+                    bufferedObs?.str("status") == "running" -> "observing"
+                    omProgress?.status == "observing" || omProgress?.status == "reflecting" -> omProgress!!.status
+                    else -> "idle"
+                }
+                omProgress = MastraOmProgress(
+                    status = status,
+                    pendingTokens = messagesObj?.long("tokens") ?: 0L,
+                    threshold = messagesObj?.long("threshold") ?: 0L,
+                    observationTokens = observationsObj?.long("tokens") ?: 0L,
+                    reflectionThreshold = observationsObj?.long("threshold") ?: 0L,
+                )
+                PublishUrgency.SOON
+            }
+            "om_observation_start" -> {
+                val opStatus = if (ev.str("operationType") == "reflection") "reflecting" else "observing"
+                val cur = omProgress ?: MastraOmProgress()
+                omProgress = cur.copy(
+                    status = opStatus,
+                    pendingTokens = if (cur.pendingTokens > 0L) cur.pendingTokens else (ev.long("tokensToObserve") ?: 0L),
+                )
+                PublishUrgency.NOW
+            }
+            "om_observation_end" -> {
+                val cur = omProgress ?: MastraOmProgress()
+                val prevPending = if (cur.pendingTokens > 0L) cur.pendingTokens else (ev.long("tokensObserved") ?: 0L)
+                val prevObs = cur.observationTokens
+                val nextObs = ev.long("observationTokens") ?: prevObs
+                val prevCtx = sessionUsage.contextTokens
+                val nextCtx = if (prevCtx > 0L) {
+                    maxOf(nextObs, prevCtx - prevPending + (nextObs - prevObs))
+                } else {
+                    nextObs
+                }
+                omProgress = cur.copy(
+                    status = "idle",
+                    pendingTokens = 0L,
+                    observationTokens = nextObs,
+                )
+                if (prevCtx > 0L || nextObs > 0L) {
+                    sessionUsage = SessionTokenUsage(contextTokens = nextCtx)
+                }
+                PublishUrgency.NOW
+            }
+            "om_reflection_start" -> {
+                val cur = omProgress ?: MastraOmProgress()
+                omProgress = cur.copy(
+                    status = "reflecting",
+                    observationTokens = if (cur.observationTokens > 0L) cur.observationTokens else (ev.long("tokensToReflect") ?: 0L),
+                )
+                PublishUrgency.NOW
+            }
+            "om_reflection_end" -> {
+                val cur = omProgress ?: MastraOmProgress()
+                val prevObs = cur.observationTokens
+                val nextObs = ev.long("compressedTokens") ?: prevObs
+                val prevCtx = sessionUsage.contextTokens
+                val saved = maxOf(0L, prevObs - nextObs)
+                val nextCtx = if (prevCtx > 0L) maxOf(nextObs, prevCtx - saved) else nextObs
+                omProgress = cur.copy(
+                    status = "idle",
+                    observationTokens = nextObs,
+                )
+                if (prevCtx > 0L || nextObs > 0L) {
+                    sessionUsage = SessionTokenUsage(contextTokens = nextCtx)
+                }
+                PublishUrgency.NOW
+            }
+            "om_observation_failed", "om_reflection_failed" -> {
+                val cur = omProgress ?: return PublishUrgency.NONE
+                omProgress = cur.copy(status = "idle")
+                PublishUrgency.NOW
             }
             "thread_title_updated", "om_thread_title_updated" -> {
                 onScheduleSessionsRefresh()
@@ -770,6 +869,7 @@ internal class ChatTurnBuffer(
             pendingSuspensions = pendingSuspensions,
             tasks = tasks,
             usage = sessionUsage,
+            omProgress = omProgress,
             projectLocked = previous.projectLocked ||
                 committedMessages.isNotEmpty() ||
                 optimistic != null ||

@@ -13,6 +13,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.longOrNull
 
 sealed class DictationEvent {
     data class Partial(val text: String) : DictationEvent()
@@ -174,12 +175,38 @@ data class MastraTaskItem(
 )
 
 @Serializable
+data class MastraSessionSettings(
+    val thinkingLevel: String? = null,
+)
+
+@Serializable
+data class MastraOmProgress(
+    val status: String = "idle",
+    val pendingTokens: Long = 0L,
+    val threshold: Long = 0L,
+    val observationTokens: Long = 0L,
+    val reflectionThreshold: Long = 0L,
+) {
+    val isCompacting: Boolean
+        get() = status == "observing" || status == "reflecting"
+
+    val totalTokens: Long
+        get() = pendingTokens + observationTokens
+
+    fun meaningfulOrNull(): MastraOmProgress? =
+        takeIf { isCompacting || pendingTokens > 0L || threshold > 0L || observationTokens > 0L }
+}
+
+@Serializable
 data class MastraSessionState(
     val running: Boolean? = null,
     val isRunning: Boolean? = null,
     val modeId: AgentMode? = null,
     val modelId: String? = null,
     val thinkingLevel: String? = null,
+    val settings: MastraSessionSettings? = null,
+    val omProgress: MastraOmProgress? = null,
+    val contextUsage: MastraTokenUsagePayload? = null,
     val tasks: List<MastraTaskItem> = emptyList(),
     val pendingApprovals: List<PendingApprovalItem> = emptyList(),
     val pendingSuspensions: List<PendingSuspensionItem> = emptyList(),
@@ -339,3 +366,6 @@ fun JsonObject.str(key: String): String? =
 
 fun JsonObject.bool(key: String): Boolean? =
     (this[key] as? JsonPrimitive)?.booleanOrNull
+
+fun JsonObject.long(key: String): Long? =
+    (this[key] as? JsonPrimitive)?.longOrNull

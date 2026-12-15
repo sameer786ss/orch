@@ -1199,6 +1199,11 @@ html[data-resizing="true"] :is(.prose, .msg-bubble, .dialog-copy),
 .ring-fill { stroke: var(--accent-soft); stroke-linecap: round; }
 .ring[data-level="warn"] .ring-fill { stroke: var(--warn); }
 .ring[data-level="danger"] .ring-fill { stroke: var(--danger); }
+.ring[data-compacting="true"] .ring-fill { animation: ring-pulse 1.2s ease-in-out infinite; }
+@keyframes ring-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
 
 .suggest-anchor {
   z-index: 70;

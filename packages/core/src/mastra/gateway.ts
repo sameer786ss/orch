@@ -14,6 +14,7 @@ export function createNvidiaLanguageModel(
     name: "nvidia",
     baseURL: creds.baseUrl,
     apiKey: creds.apiKey,
+    includeUsage: true,
   });
   return provider.chatModel(modelId || DEFAULT_MODEL_ID);
 }
@@ -23,6 +24,7 @@ export function createGeminiOmLanguageModel(apiKey: string, modelId = UTILITY_MO
     name: "google",
     baseURL: "https://generativelanguage.googleapis.com/v1beta/openai",
     apiKey,
+    includeUsage: true,
   });
   return provider.chatModel(modelId);
 }

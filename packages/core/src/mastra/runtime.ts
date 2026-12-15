@@ -12,6 +12,7 @@ import {
   OM_OBSERVATION_TOKENS,
   OM_REFLECTION_TOKENS,
   ORCH_AGENT_CONTROLLER_ID,
+  UTILITY_MODEL_ID,
   type CanonicalThinkingLevel,
   type CreateProjectRequestDto,
   type ProjectDto,
@@ -113,6 +114,7 @@ export class OrchRuntime {
       options: {
         workingMemory: {
           enabled: true,
+          scope: "thread",
         },
         observationalMemory: {
           model: async ({ requestContext }) => {
@@ -127,9 +129,53 @@ export class OrchRuntime {
           },
           observation: {
             messageTokens: OM_OBSERVATION_TOKENS,
+            failurePolicy: "continue",
+            modelSettings: {
+              temperature: 0.3,
+              maxOutputTokens: 100_000,
+            },
+            providerOptions: {},
           },
           reflection: {
             observationTokens: OM_REFLECTION_TOKENS,
+            failurePolicy: "continue",
+            modelSettings: {
+              temperature: 0,
+              maxOutputTokens: 100_000,
+            },
+            providerOptions: {},
+          },
+          hooks: {
+            onObservationEnd: async ({ threadId, resourceId, usage }) => {
+              if (!deps.getGeminiOmApiKey?.() || !threadId || !resourceId || !usage) return;
+              const promptTokens = usage.inputTokens ?? 0;
+              const completionTokens = usage.outputTokens ?? 0;
+              const totalTokens = usage.totalTokens ?? promptTokens + completionTokens;
+              if (promptTokens <= 0 && completionTokens <= 0 && totalTokens <= 0) return;
+              await deps
+                .onTurnUsage?.(
+                  resourceId,
+                  threadId,
+                  { promptTokens, completionTokens, totalTokens },
+                  UTILITY_MODEL_ID,
+                )
+                .catch((err) => deps.onError?.(err, "onObservationUsage"));
+            },
+            onReflectionEnd: async ({ threadId, resourceId, usage }) => {
+              if (!deps.getGeminiOmApiKey?.() || !threadId || !resourceId || !usage) return;
+              const promptTokens = usage.inputTokens ?? 0;
+              const completionTokens = usage.outputTokens ?? 0;
+              const totalTokens = usage.totalTokens ?? promptTokens + completionTokens;
+              if (promptTokens <= 0 && completionTokens <= 0 && totalTokens <= 0) return;
+              await deps
+                .onTurnUsage?.(
+                  resourceId,
+                  threadId,
+                  { promptTokens, completionTokens, totalTokens },
+                  UTILITY_MODEL_ID,
+                )
+                .catch((err) => deps.onError?.(err, "onReflectionUsage"));
+            },
           },
         },
       },
@@ -341,12 +387,16 @@ export class OrchRuntime {
 
     this.controller.onSessionCreated(
       (session) => {
+        void this.controller.loadOMProgress(session).catch(() => undefined);
+
         session.subscribe((event) => {
           const userId = session.identity.getResourceId();
           const threadId = session.thread.getId();
           if (!userId || !threadId) return;
 
-          if (event.type === "thread_created" || event.type === "agent_start") {
+          if (event.type === "thread_changed") {
+            void this.controller.loadOMProgress(session).catch(() => undefined);
+          } else if (event.type === "thread_created" || event.type === "agent_start") {
             const stateUri = session.state.get().workspaceUri;
             const effectiveUri = stateUri || this.deps.defaultScratchWorkspace;
             if (event.type === "agent_start") {
@@ -383,9 +433,42 @@ export class OrchRuntime {
           } else if (event.type === "thread_deleted") {
             this.runningThreads.delete(event.threadId);
             this.runningThreadWorkspaces.delete(event.threadId);
+          } else if (event.type === "om_observation_end" || event.type === "om_reflection_end") {
+            void this.storage
+              .getStore("threadState")
+              .then((ts) => ts?.deleteState({ threadId, type: "context_usage" }))
+              .catch(() => undefined);
           } else if (event.type === "usage_update") {
+            const stepUsage = event.usage;
+            if (
+              stepUsage.promptTokens <= 0 &&
+              stepUsage.completionTokens <= 0 &&
+              stepUsage.totalTokens <= 0
+            ) {
+              return;
+            }
+            void this.storage
+              .getStore("threadState")
+              .then((ts) =>
+                ts?.setState({
+                  threadId,
+                  type: "context_usage",
+                  value: {
+                    promptTokens: stepUsage.promptTokens,
+                    completionTokens: stepUsage.completionTokens,
+                    totalTokens: stepUsage.totalTokens,
+                    ...(stepUsage.cachedInputTokens !== undefined
+                      ? { cachedInputTokens: stepUsage.cachedInputTokens }
+                      : {}),
+                    ...(stepUsage.reasoningTokens !== undefined
+                      ? { reasoningTokens: stepUsage.reasoningTokens }
+                      : {}),
+                  },
+                }),
+              )
+              .catch(() => undefined);
             void this.deps
-              .onTurnUsage?.(userId, threadId, event.usage, session.model.get())
+              .onTurnUsage?.(userId, threadId, stepUsage, session.model.get())
               .catch((err) => this.deps.onError?.(err, "onTurnUsage"));
           } else if (event.type === "error") {
             this.deps.onError?.(event.error, `session:${threadId}`);
@@ -412,6 +495,11 @@ export class OrchRuntime {
 
   isThreadRunning(threadId: string): boolean {
     return this.runningThreads.has(threadId);
+  }
+
+  async getThreadContextUsage(threadId: string): Promise<TokenUsage | undefined> {
+    const ts = await this.storage.getStore("threadState").catch(() => undefined);
+    return ts?.getState<TokenUsage>({ threadId, type: "context_usage" }).catch(() => undefined);
   }
 
   async assertBudget(userId: string): Promise<void> {

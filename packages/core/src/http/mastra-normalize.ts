@@ -124,7 +124,10 @@ export async function normalizeMastraMessagesResponse(c: Context): Promise<void>
   });
 }
 
-export async function normalizeMastraSessionStateResponse(c: Context): Promise<void> {
+export async function normalizeMastraSessionStateResponse(
+  c: Context,
+  getContextUsage?: (threadId: string) => Promise<unknown>,
+): Promise<void> {
   if (c.req.method !== "GET" || !c.res || !c.res.ok) return;
   const contentType = c.res.headers.get("content-type") ?? "";
   if (!contentType.includes("application/json")) return;
@@ -138,7 +141,13 @@ export async function normalizeMastraSessionStateResponse(c: Context): Promise<v
 
   if (!body || typeof body !== "object" || Array.isArray(body)) return;
   const record = body as Record<string, unknown>;
-  const normalized = normalizeSessionState(record);
+  let normalized = normalizeSessionState(record);
+  if (getContextUsage && typeof record.threadId === "string" && record.threadId) {
+    const contextUsage = await getContextUsage(record.threadId).catch(() => undefined);
+    if (contextUsage && typeof contextUsage === "object") {
+      normalized = { ...normalized, contextUsage };
+    }
+  }
   if (normalized === record) return;
   c.res = replaceJsonResponse(c.res, normalized);
 }
