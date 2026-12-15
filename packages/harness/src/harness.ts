@@ -33,11 +33,11 @@ import {
   AskUserParamsSchema,
   RunCommandParamsSchema,
   SubagentParamsSchema,
-  WebSearchToolParamsSchema,
   buildCoreToolDefinitions,
   buildSubagentTools,
   executeDirectExecutionTool,
   normalizeComposioToolsForOpenAi,
+  parseWebSearchArgs,
   type HarnessGatewayClient,
 } from "./tools.ts";
 import {
@@ -890,7 +890,9 @@ export class OrchHarness {
                 denied = true;
                 toolResultPayload = { error: "Command execution denied by user." };
               } else {
-                toolResultPayload = await exec.runCommand(cmdArgs.command, { cwd: cmdArgs.cwd });
+                toolResultPayload = await exec.runCommand(cmdArgs.command, {
+                  cwd: cmdArgs.cwd ?? undefined,
+                });
               }
             } else if (toolName === "ask_user") {
               const qArgs = AskUserParamsSchema.parse(parsedArgs);
@@ -908,8 +910,10 @@ export class OrchHarness {
               });
               toolResultPayload = { answer: resolution.answer ?? "" };
             } else if (toolName === "web_search") {
-              const wsArgs = WebSearchToolParamsSchema.parse(parsedArgs);
-              toolResultPayload = await this.deps.gateway.webSearch(wsArgs, signal);
+              toolResultPayload = await this.deps.gateway.webSearch(
+                parseWebSearchArgs(parsedArgs),
+                signal,
+              );
             } else if (toolName === "subagent") {
               const subArgs = SubagentParamsSchema.parse(parsedArgs);
               toolResultPayload = await this.runSubagent(
@@ -1279,10 +1283,10 @@ export class OrchHarness {
               cmdArgs.command,
             );
             result = allowed
-              ? await exec.runCommand(cmdArgs.command, { cwd: cmdArgs.cwd })
+              ? await exec.runCommand(cmdArgs.command, { cwd: cmdArgs.cwd ?? undefined })
               : { error: "run_command in subagent requires pre-approved workspace policy" };
           } else if (tc.function.name === "web_search") {
-            result = await this.deps.gateway.webSearch(WebSearchToolParamsSchema.parse(args), signal);
+            result = await this.deps.gateway.webSearch(parseWebSearchArgs(args), signal);
           } else {
             result = (await executeDirectExecutionTool(exec, tc.function.name, args, modelDef.vision))
               .output;

@@ -21,8 +21,20 @@ export interface HarnessGatewayClient {
 
 export const ViewFileParamsSchema = z.object({
   path: z.string().describe("Relative file path inside the workspace."),
-  startLine: z.number().int().min(1).optional().describe("1-based start line for text files."),
-  endLine: z.number().int().min(1).optional().describe("1-based inclusive end line for text files."),
+  startLine: z
+    .number()
+    .int()
+    .min(1)
+    .nullable()
+    .optional()
+    .describe("1-based start line for text files."),
+  endLine: z
+    .number()
+    .int()
+    .min(1)
+    .nullable()
+    .optional()
+    .describe("1-based inclusive end line for text files."),
 });
 
 export const WriteFileParamsSchema = z.object({
@@ -50,20 +62,24 @@ export const MultiReplaceFileContentParamsSchema = z.object({
 });
 
 export const ListDirParamsSchema = z.object({
-  path: z.string().optional().describe("Directory path relative to workspace root (default '.')."),
-  depth: z.number().int().min(1).max(8).optional().describe("Max directory traversal depth."),
+  path: z
+    .string()
+    .nullable()
+    .optional()
+    .describe("Directory path relative to workspace root (default '.')."),
+  depth: z.number().int().min(1).max(8).nullable().optional().describe("Max directory traversal depth."),
 });
 
 export const SearchParamsSchema = z.object({
   query: z.string().min(1).describe("Search text or regex pattern."),
-  path: z.string().optional().describe("Optional subdirectory or file to scope search."),
-  isRegex: z.boolean().optional().describe("Interpret query as regex when true."),
-  glob: z.string().optional().describe("Optional glob filter (e.g. '*.ts')."),
+  path: z.string().nullable().optional().describe("Optional subdirectory or file to scope search."),
+  isRegex: z.boolean().nullable().optional().describe("Interpret query as regex when true."),
+  glob: z.string().nullable().optional().describe("Optional glob filter (e.g. '*.ts')."),
 });
 
 export const RunCommandParamsSchema = z.object({
   command: z.string().min(1).describe("Shell command to run inside the workspace."),
-  cwd: z.string().optional().describe("Optional relative working directory."),
+  cwd: z.string().nullable().optional().describe("Optional relative working directory."),
 });
 
 export const CommandStatusParamsSchema = z.object({
@@ -73,6 +89,7 @@ export const CommandStatusParamsSchema = z.object({
     .int()
     .min(0)
     .max(30)
+    .nullable()
     .optional()
     .describe("Optional seconds to wait for completion (0-30)."),
 });
@@ -80,7 +97,7 @@ export const CommandStatusParamsSchema = z.object({
 export const SendCommandInputParamsSchema = z.object({
   commandId: z.string().min(1).describe("Running background command ID."),
   input: z.string().describe("Text to write to stdin (include '\\n' if pressing Enter)."),
-  eof: z.boolean().optional().describe("Close stdin after writing when true."),
+  eof: z.boolean().nullable().optional().describe("Close stdin after writing when true."),
 });
 
 export const KillCommandParamsSchema = z.object({
@@ -89,9 +106,9 @@ export const KillCommandParamsSchema = z.object({
 
 export const WebSearchToolParamsSchema = z.object({
   query: z.string().min(1).describe("Web search query."),
-  topic: z.enum(["general", "news", "finance"]).optional(),
-  includeDomains: z.array(z.string()).optional(),
-  excludeDomains: z.array(z.string()).optional(),
+  topic: z.enum(["general", "news", "finance"]).nullable().optional(),
+  includeDomains: z.array(z.string()).nullable().optional(),
+  excludeDomains: z.array(z.string()).nullable().optional(),
 });
 
 export const AskUserParamsSchema = z.object({
@@ -99,13 +116,25 @@ export const AskUserParamsSchema = z.object({
   options: z
     .array(z.string().min(1))
     .max(4)
+    .nullable()
     .optional()
     .describe("Optional short quick-reply options (up to 4)."),
   allowFreeText: z
     .boolean()
+    .nullable()
     .optional()
     .describe("Whether the user can type a custom reply (default true)."),
 });
+
+export function parseWebSearchArgs(args: Record<string, unknown>): WebSearchArgsDto {
+  const parsed = WebSearchToolParamsSchema.parse(args);
+  return {
+    query: parsed.query,
+    topic: parsed.topic ?? undefined,
+    includeDomains: parsed.includeDomains ?? undefined,
+    excludeDomains: parsed.excludeDomains ?? undefined,
+  };
+}
 
 export const SubagentParamsSchema = z.object({
   role: z.enum(["explore", "architect", "execute"]).describe("Focused subagent role."),
@@ -246,8 +275,8 @@ export async function executeDirectExecutionTool(
     case "view_file": {
       const parsed = ViewFileParamsSchema.parse(args);
       const res = await exec.viewFile(parsed.path, {
-        startLine: parsed.startLine,
-        endLine: parsed.endLine,
+        startLine: parsed.startLine ?? undefined,
+        endLine: parsed.endLine ?? undefined,
         allowVision,
       });
       if (res.kind === "image") {
@@ -284,26 +313,26 @@ export async function executeDirectExecutionTool(
     }
     case "list_dir": {
       const parsed = ListDirParamsSchema.parse(args);
-      return { output: await exec.listDir(parsed.path, parsed.depth) };
+      return { output: await exec.listDir(parsed.path ?? undefined, parsed.depth ?? undefined) };
     }
     case "search": {
       const parsed = SearchParamsSchema.parse(args);
       return {
         output: await exec.search(parsed.query, {
-          path: parsed.path,
-          isRegex: parsed.isRegex,
-          glob: parsed.glob,
+          path: parsed.path ?? undefined,
+          isRegex: parsed.isRegex ?? undefined,
+          glob: parsed.glob ?? undefined,
         }),
       };
     }
     case "command_status": {
       const parsed = CommandStatusParamsSchema.parse(args);
-      return { output: await exec.getCommandStatus(parsed.commandId, parsed.waitSecs) };
+      return { output: await exec.getCommandStatus(parsed.commandId, parsed.waitSecs ?? undefined) };
     }
     case "send_command_input": {
       const parsed = SendCommandInputParamsSchema.parse(args);
       return {
-        output: await exec.sendCommandInput(parsed.commandId, parsed.input, parsed.eof),
+        output: await exec.sendCommandInput(parsed.commandId, parsed.input, parsed.eof ?? undefined),
       };
     }
     case "kill_command": {
