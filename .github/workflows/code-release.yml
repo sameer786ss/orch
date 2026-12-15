@@ -41,7 +41,7 @@ jobs:
 
   build-mac-arm64:
     name: Build & Upload macOS (arm64)
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 45
     needs: [create-release]
     steps:
