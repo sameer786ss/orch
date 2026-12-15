@@ -35,6 +35,7 @@ interface SandboxLease {
   userId: string;
   workspaceUri: string;
   sandbox: Sandbox;
+  workspace?: Workspace;
   lastUsedAt: number;
   lastTimeoutBumpAt: number;
 }
@@ -222,6 +223,17 @@ export class CloudE2bManager {
     },
   ): Workspace {
     this.touchSandbox(sandbox);
+    let activeLease: SandboxLease | undefined;
+    for (const lease of this.leases.values()) {
+      if (lease.sandbox.sandboxId === sandbox.sandboxId && lease.workspaceUri === opts.workspaceUri) {
+        activeLease = lease;
+        if (lease.workspace) {
+          return lease.workspace;
+        }
+        break;
+      }
+    }
+
     const mastraSandbox = new E2BSandbox({
       id: `e2b-${sandbox.sandboxId}`,
       sandboxId: sandbox.sandboxId,
@@ -242,7 +254,7 @@ export class CloudE2bManager {
       onFileWritten: opts.onFileWritten,
     });
 
-    return new Workspace({
+    const workspace = new Workspace({
       id: `ws-${sandbox.sandboxId}`,
       name: opts.workspaceUri,
       filesystem: mastraSandbox.filesystem,
@@ -256,6 +268,10 @@ export class CloudE2bManager {
         },
       },
     });
+    if (activeLease) {
+      activeLease.workspace = workspace;
+    }
+    return workspace;
   }
 
   private async initializeWorkspaceDir(

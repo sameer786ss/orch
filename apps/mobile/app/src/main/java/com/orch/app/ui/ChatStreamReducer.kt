@@ -1,9 +1,13 @@
 package com.orch.app.ui
 
+import com.orch.app.chat.ApprovalRow
 import com.orch.app.chat.ChatRow
 import com.orch.app.chat.EarlierRow
+import com.orch.app.chat.PendingRow
 import com.orch.app.chat.QueuedRow
+import com.orch.app.chat.SuspensionRow
 import com.orch.app.chat.rowsOf
+import com.orch.app.chat.rowsOfAssistantTurn
 import com.orch.app.data.OrchSentry
 import com.orch.app.protocol.ChatItem
 import com.orch.app.protocol.ChatMessage
@@ -19,8 +23,8 @@ import com.orch.app.protocol.OrchJson
 import com.orch.app.protocol.PendingApprovalItem
 import com.orch.app.protocol.PendingSuspensionItem
 import com.orch.app.protocol.ToolCallStatus
-import com.orch.app.protocol.bool
-import com.orch.app.protocol.inferToolDisplay
+import com.orch.app.protocol.ToolDisplayInfo
+import com.orch.app.protocol.fallbackToolDisplay
 import com.orch.app.protocol.model.AgentMode
 import com.orch.app.protocol.model.ModelOption
 import com.orch.app.protocol.model.Project
@@ -158,127 +162,16 @@ internal data class QueuedFollowUp(
     val sending: Boolean = true,
 )
 
-private enum class NormalizedMastraRole {
-    USER,
-    ASSISTANT,
-    IGNORE,
-}
+private fun ChatMessage.hasRenderableContent(): Boolean =
+    !text.isNullOrBlank() || attachments.isNotEmpty() || items.isNotEmpty()
 
-private val INTERNAL_SIGNAL_TYPES = setOf(
-    "reactive",
-    "state",
-    "notification",
-    "system",
-    "reminder",
-    "task",
-    "working_memory",
-    "working-memory",
-    "observational_memory",
-    "observational-memory",
-)
-
-private val INTERNAL_SIGNAL_TAGS = setOf(
-    "system-reminder",
-    "current-task-list",
-    "working-memory",
-    "working_memory",
-    "observations",
-    "om-observations",
-    "state",
-    "notification",
-)
-
-private val INTERNAL_XML_PREFIX = Regex(
-    "^<(?:system-reminder|current-task-list|working[-_]memory|observations|om-observations|state|notification)(?:\\s|>|$)",
-    RegexOption.IGNORE_CASE,
-)
-
-private val USER_XML_ENVELOPE = Regex(
-    "^<user(?:\\s[^>]*)?>([\\s\\S]*?)</user>$",
-    RegexOption.IGNORE_CASE,
-)
-
-private fun JsonObject.lowerStr(key: String): String? =
-    str(key)?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
-
-private fun MastraDBMessage.metadataScopes(): List<JsonObject> {
-    val meta = content.metadata ?: return emptyList()
-    return buildList {
-        add(meta)
-        (meta["signal"] as? JsonObject)?.let(::add)
-        (meta["mastra"] as? JsonObject)?.let(::add)
-    }
-}
-
-private fun MastraDBMessage.hasInternalSignalMetadata(): Boolean {
-    if (type?.trim()?.lowercase() in INTERNAL_SIGNAL_TYPES) return true
-    for (scope in metadataScopes()) {
-        if (!scope.str("stateId").isNullOrBlank()) return true
-        val mode = scope.lowerStr("mode")
-        if (mode == "snapshot" || mode == "delta") return true
-        if (scope.lowerStr("type") in INTERNAL_SIGNAL_TYPES) return true
-        if (scope.lowerStr("signalType") in INTERNAL_SIGNAL_TYPES) return true
-        if (scope.lowerStr("kind") in INTERNAL_SIGNAL_TYPES) return true
-        if (scope.lowerStr("source") in INTERNAL_SIGNAL_TYPES) return true
-        if (scope.lowerStr("tagName") in INTERNAL_SIGNAL_TAGS) return true
-    }
-    return false
-}
-
-private fun MastraDBMessage.hasExplicitUserSignalMetadata(): Boolean {
-    for (scope in metadataScopes()) {
-        if (scope.lowerStr("tagName") == "user") return true
-        if (scope.lowerStr("type") == "user") return true
-        if (scope.lowerStr("signalType") == "user") return true
-        if (scope.lowerStr("kind") == "user") return true
-    }
-    return false
-}
-
-private fun MastraDBMessage.extractRawText(): String {
-    val fromParts = content.parts
-        .filter { it.type == "text" }
-        .mapNotNull { it.text }
-        .joinToString("\n")
-        .trim()
-    if (fromParts.isNotEmpty()) return fromParts
-    return content.content?.trim().orEmpty()
-}
-
-private fun unwrapSignalUserText(raw: String): String {
-    val trimmed = raw.trim()
-    val match = USER_XML_ENVELOPE.matchEntire(trimmed) ?: return raw
-    val inner = match.groupValues[1]
-    return if ("</user>" !in inner) inner.trim() else raw
-}
-
-private fun MastraDBMessage.classifyRole(): NormalizedMastraRole {
-    return when (role.trim().lowercase()) {
-        "assistant" -> NormalizedMastraRole.ASSISTANT
-        "user" -> {
-            if (hasInternalSignalMetadata()) return NormalizedMastraRole.IGNORE
-            val rawText = extractRawText()
-            if (rawText.isNotEmpty() && INTERNAL_XML_PREFIX.containsMatchIn(rawText)) {
-                return NormalizedMastraRole.IGNORE
-            }
-            NormalizedMastraRole.USER
-        }
-        "signal" -> {
-            if (hasInternalSignalMetadata()) return NormalizedMastraRole.IGNORE
-            val rawText = extractRawText()
-            if (rawText.isNotEmpty() && INTERNAL_XML_PREFIX.containsMatchIn(rawText)) {
-                return NormalizedMastraRole.IGNORE
-            }
-            if (hasExplicitUserSignalMetadata()) return NormalizedMastraRole.USER
-            if (rawText.isNotEmpty() && USER_XML_ENVELOPE.matches(rawText)) return NormalizedMastraRole.USER
-            if (rawText.isNotEmpty() || content.parts.any { it.type == "file" }) {
-                NormalizedMastraRole.USER
-            } else {
-                NormalizedMastraRole.IGNORE
-            }
-        }
-        else -> NormalizedMastraRole.IGNORE
-    }
+private fun mergePreservingContent(existing: ChatMessage, incoming: ChatMessage): ChatMessage {
+    if (incoming.hasRenderableContent() || !existing.hasRenderableContent()) return incoming
+    return incoming.copy(
+        text = existing.text,
+        attachments = existing.attachments,
+        items = existing.items,
+    )
 }
 
 fun MastraDBMessage.toChatMessage(
@@ -288,14 +181,18 @@ fun MastraDBMessage.toChatMessage(
     error: String? = null,
     stopped: Boolean = false,
 ): ChatMessage? {
-    val normalizedRole = classifyRole()
-    if (normalizedRole == NormalizedMastraRole.IGNORE) return null
+    val canonicalRole = role.trim().lowercase()
+    if (canonicalRole != "user" && canonicalRole != "assistant") return null
     val ts = parseIsoMillis(createdAt)
     val parts = content.parts
 
-    if (normalizedRole == NormalizedMastraRole.USER) {
-        val rawText = extractRawText()
-        val text = if (rawText.isNotEmpty()) unwrapSignalUserText(rawText).ifBlank { null } else null
+    if (canonicalRole == "user") {
+        val textFromParts = parts
+            .filter { it.type == "text" }
+            .mapNotNull { it.text }
+            .joinToString("\n")
+            .trim()
+        val text = textFromParts.ifBlank { content.content?.trim().orEmpty() }.ifBlank { null }
         val attachments = parts.mapIndexedNotNull { idx, p -> p.toAttachment(idx) }
         return ChatMessage(
             id = id,
@@ -351,7 +248,7 @@ fun MastraDBMessage.toChatMessage(
                     id = inv.toolCallId,
                     name = inv.toolName,
                     status = status,
-                    display = inferToolDisplay(inv.toolName, inv.args),
+                    display = inv.display ?: fallbackToolDisplay(inv.toolName),
                     output = output,
                 )
             }
@@ -392,7 +289,6 @@ internal class ChatTurnBuffer(
     private val onScheduleSessionsRefresh: () -> Unit,
 ) {
     val committedMessages = ArrayList<ChatMessage>()
-    var committedRows: List<ChatRow> = emptyList()
     var optimisticUser: ChatMessage? = null
     var optimisticPreviewUris: List<String?> = emptyList()
 
@@ -417,7 +313,6 @@ internal class ChatTurnBuffer(
 
     fun reset() {
         committedMessages.clear()
-        committedRows = emptyList()
         optimisticUser = null
         optimisticPreviewUris = emptyList()
         activeRawMessage = null
@@ -447,7 +342,6 @@ internal class ChatTurnBuffer(
                 committedMessages += mapped
             }
         }
-        committedRows = committedMessages.flatMap { rowsOf(it) }
         optimisticUser = null
         optimisticPreviewUris = emptyList()
         activeRawMessage = null
@@ -470,14 +364,13 @@ internal class ChatTurnBuffer(
             .filter { existingIds.add(it.id) }
         if (fresh.isNotEmpty()) {
             committedMessages.addAll(0, fresh)
-            committedRows = fresh.flatMap { rowsOf(it) } + committedRows
         }
         nextPage += 1
         hasMore = page.hasMore
     }
 
-    private fun popMatchedQueuedFollowUp(incomingText: String?) {
-        if (queuedFollowUps.isEmpty()) return
+    private fun popMatchedQueuedFollowUp(incomingText: String?): QueuedFollowUp? {
+        if (queuedFollowUps.isEmpty()) return null
         val trimmed = incomingText?.trim().orEmpty()
         var matchIdx = if (trimmed.isNotEmpty()) {
             queuedFollowUps.indexOfFirst { it.text.trim() == trimmed }
@@ -485,17 +378,17 @@ internal class ChatTurnBuffer(
             -1
         }
         if (matchIdx < 0) matchIdx = 0
+        val matched = queuedFollowUps[matchIdx]
         queuedFollowUps = queuedFollowUps.filterIndexed { idx, _ -> idx != matchIdx }
+        return matched
     }
 
     private fun upsertCommitted(chatMsg: ChatMessage) {
         val idx = committedMessages.indexOfFirst { it.id == chatMsg.id }
         if (idx >= 0) {
-            committedMessages[idx] = chatMsg
-            committedRows = committedMessages.flatMap { rowsOf(it) }
+            committedMessages[idx] = mergePreservingContent(committedMessages[idx], chatMsg)
         } else {
             committedMessages += chatMsg
-            committedRows = committedRows + rowsOf(chatMsg)
         }
     }
 
@@ -533,24 +426,31 @@ internal class ChatTurnBuffer(
             "message_start" -> {
                 val rawEl = ev["message"] ?: return PublishUrgency.NONE
                 val msg = OrchJson.decodeFromJsonElement(MastraDBMessage.serializer(), rawEl)
-                when (msg.classifyRole()) {
-                    NormalizedMastraRole.IGNORE -> PublishUrgency.NONE
-                    NormalizedMastraRole.USER -> {
+                when (msg.role.trim().lowercase()) {
+                    "user" -> {
                         if (activeRawMessage != null) {
                             finalizeActiveTurn(aborted = false, keepStreaming = true)
                         }
-                        val hadOptimistic = optimisticUser != null
+                        val prevOpt = optimisticUser
                         optimisticUser = null
                         optimisticPreviewUris = emptyList()
-                        val chatMsg = msg.toChatMessage() ?: return PublishUrgency.NONE
-                        if (!hadOptimistic) {
-                            popMatchedQueuedFollowUp(chatMsg.text)
+                        val rawChatMsg = msg.toChatMessage() ?: return PublishUrgency.NONE
+                        val reconciled = when {
+                            prevOpt != null -> mergePreservingContent(prevOpt, rawChatMsg)
+                            else -> {
+                                val matched = popMatchedQueuedFollowUp(rawChatMsg.text)
+                                if (!rawChatMsg.hasRenderableContent() && matched != null) {
+                                    rawChatMsg.copy(text = matched.text)
+                                } else {
+                                    rawChatMsg
+                                }
+                            }
                         }
-                        upsertCommitted(chatMsg)
+                        upsertCommitted(reconciled)
                         onScheduleSessionsRefresh()
                         PublishUrgency.NOW
                     }
-                    NormalizedMastraRole.ASSISTANT -> {
+                    "assistant" -> {
                         if (activeRawMessage != null && activeRawMessage?.id != msg.id) {
                             finalizeActiveTurn(aborted = false, keepStreaming = true)
                         }
@@ -564,6 +464,7 @@ internal class ChatTurnBuffer(
                         )
                         PublishUrgency.NOW
                     }
+                    else -> PublishUrgency.NONE
                 }
             }
             "message_update" -> {
@@ -619,8 +520,29 @@ internal class ChatTurnBuffer(
             }
             "message_end" -> {
                 val msgId = ev.str("id")
+                val endMsg = ev["message"]?.let {
+                    runCatching { OrchJson.decodeFromJsonElement(MastraDBMessage.serializer(), it) }.getOrNull()
+                }
                 if (activeRawMessage?.id == msgId) {
+                    if (endMsg != null) {
+                        val endChat = endMsg.toChatMessage(
+                            streaming = false,
+                            liveOutputs = emptyMap(),
+                            notice = activeNotice,
+                            error = activeError,
+                            stopped = activeTurnCancelled,
+                        )
+                        val prevChat = activeMessage
+                        if (endChat != null) {
+                            activeMessage = if (prevChat != null) mergePreservingContent(prevChat, endChat) else endChat
+                        }
+                        activeRawMessage = null
+                    }
                     finalizeActiveTurn(aborted = activeTurnCancelled, keepStreaming = true)
+                    PublishUrgency.NOW
+                } else if (endMsg != null) {
+                    val mapped = endMsg.toChatMessage(streaming = false) ?: return PublishUrgency.NONE
+                    upsertCommitted(mapped)
                     PublishUrgency.NOW
                 } else {
                     PublishUrgency.NONE
@@ -655,8 +577,18 @@ internal class ChatTurnBuffer(
                 val callId = ev.str("toolCallId") ?: return PublishUrgency.NONE
                 val toolName = ev.str("toolName") ?: return PublishUrgency.NONE
                 val args = ev["args"] as? JsonObject
+                val display = ev["display"]?.let {
+                    runCatching { OrchJson.decodeFromJsonElement(ToolDisplayInfo.serializer(), it) }.getOrNull()
+                }
+                val detail = ev.str("detail")
                 if (pendingApprovals.none { it.toolCallId == callId }) {
-                    pendingApprovals = pendingApprovals + PendingApprovalItem(callId, toolName, args)
+                    pendingApprovals = pendingApprovals + PendingApprovalItem(
+                        toolCallId = callId,
+                        toolName = toolName,
+                        args = args,
+                        display = display,
+                        detail = detail,
+                    )
                 }
                 PublishUrgency.NOW
             }
@@ -739,9 +671,7 @@ internal class ChatTurnBuffer(
         ) ?: activeMessage?.copy(streaming = false)
 
         if (msg != null) {
-            val idx = committedMessages.indexOfFirst { it.id == msg.id }
-            if (idx >= 0) committedMessages[idx] = msg else committedMessages += msg
-            committedRows = committedMessages.flatMap { rowsOf(it) }
+            upsertCommitted(msg)
         }
         activeRawMessage = null
         activeMessage = null
@@ -758,19 +688,63 @@ internal class ChatTurnBuffer(
     fun buildChatSnapshot(previous: ChatUi): ChatUi {
         val optimistic = optimisticUser
         val active = activeMessage
-        val combined = ArrayList<ChatRow>(
-            committedRows.size + (if (hasMore) 1 else 0) + (if (optimistic != null) 1 else 0) + queuedFollowUps.size + 4
-        )
+        val isStreaming = turnPhase != TurnPhase.IDLE
+
+        val allMessages = ArrayList<ChatMessage>(committedMessages.size + 2)
+        for (msg in committedMessages) {
+            allMessages += if (active != null && msg.id == active.id) active else msg
+        }
+        if (optimistic != null) {
+            allMessages += optimistic
+        }
+        if (active != null && committedMessages.none { it.id == active.id }) {
+            allMessages += active
+        }
+
+        val combined = ArrayList<ChatRow>(allMessages.size * 2 + queuedFollowUps.size + pendingApprovals.size + pendingSuspensions.size + 4)
         if (hasMore) {
             combined += EarlierRow(loading = loadingEarlier, failed = earlierFailed)
         }
-        combined.addAll(committedRows)
-        if (optimistic != null) {
-            combined += rowsOf(optimistic, previewUris = optimisticPreviewUris, rowPrefix = "opt:${optimistic.id}")
+
+        val pendingAssistantGroup = ArrayList<ChatMessage>()
+        var lastWasUser = false
+
+        fun flushAssistantGroup(isLastGroup: Boolean) {
+            if (pendingAssistantGroup.isEmpty()) return
+            val containsActive = active != null && pendingAssistantGroup.any { it.id == active.id }
+            val turnStreaming = isStreaming && (containsActive || isLastGroup)
+            val awaitingNextStep = turnStreaming && !containsActive
+            combined += rowsOfAssistantTurn(
+                messages = pendingAssistantGroup.toList(),
+                streaming = turnStreaming,
+                awaitingNextStep = awaitingNextStep,
+                cancelled = isLastGroup && !turnStreaming && activeTurnCancelled,
+                rowPrefix = pendingAssistantGroup.first().id,
+            )
+            pendingAssistantGroup.clear()
         }
-        if (active != null && committedMessages.none { it.id == active.id }) {
-            combined += rowsOf(active, cancelled = activeTurnCancelled, rowPrefix = active.id)
+
+        for (msg in allMessages) {
+            if (msg.isUser) {
+                flushAssistantGroup(isLastGroup = false)
+                val isOpt = optimistic != null && msg.id == optimistic.id
+                combined += rowsOf(
+                    message = msg,
+                    previewUris = if (isOpt) optimisticPreviewUris else emptyList(),
+                    rowPrefix = if (isOpt) "opt:${msg.id}" else msg.id,
+                )
+                lastWasUser = true
+            } else {
+                pendingAssistantGroup += msg
+                lastWasUser = false
+            }
         }
+        flushAssistantGroup(isLastGroup = true)
+
+        if (isStreaming && (allMessages.isEmpty() || lastWasUser)) {
+            combined += PendingRow(key = "pending:turn", label = activeNotice ?: "Working")
+        }
+
         queuedFollowUps.forEachIndexed { idx, item ->
             val label = when {
                 queuedFollowUps.size > 1 && item.sending -> "Sending #${idx + 1}…"
@@ -780,15 +754,28 @@ internal class ChatTurnBuffer(
             }
             combined += QueuedRow(key = "q:${item.id}", text = item.text, label = label)
         }
+
+        pendingApprovals.forEach { approval ->
+            combined += ApprovalRow(key = "approval:${approval.toolCallId}", approval = approval)
+        }
+        pendingSuspensions.forEach { suspension ->
+            combined += SuspensionRow(key = "suspension:${suspension.toolCallId}", suspension = suspension)
+        }
+
         return previous.copy(
             rows = combined,
-            streaming = turnPhase != TurnPhase.IDLE,
+            streaming = isStreaming,
             modeId = modeId,
             pendingApprovals = pendingApprovals,
             pendingSuspensions = pendingSuspensions,
             tasks = tasks,
             usage = sessionUsage,
-            projectLocked = previous.projectLocked || committedMessages.isNotEmpty() || optimistic != null || active != null,
+            projectLocked = previous.projectLocked ||
+                committedMessages.isNotEmpty() ||
+                optimistic != null ||
+                active != null ||
+                pendingApprovals.isNotEmpty() ||
+                pendingSuspensions.isNotEmpty(),
         )
     }
 }

@@ -209,10 +209,14 @@ class ChatStreamViewModel(
             val effectiveRunning = isRunning || (sessionState?.running == true)
             sessionState?.modeId?.let { buffer.modeId = it }
             sessionState?.tasks?.let { buffer.tasks = it }
+            val restoredApprovals = sessionState?.pendingApprovals.orEmpty()
+            val restoredSuspensions = sessionState?.pendingSuspensions.orEmpty()
             chatState.update { state -> state.copy(project = matchedProject, loading = false, loadFailed = false) }
             buffer.applyHistoryReset(page, effectiveRunning)
+            buffer.pendingApprovals = restoredApprovals
+            buffer.pendingSuspensions = restoredSuspensions
             publishNow()
-            if (effectiveRunning) {
+            if (effectiveRunning || restoredApprovals.isNotEmpty() || restoredSuspensions.isNotEmpty()) {
                 followCurrentSession(userId, id, workspaceUri)
             }
         }

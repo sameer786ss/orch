@@ -135,6 +135,37 @@ export class OrchRuntime {
       },
     });
 
+    const resolveDynamicWorkspace = async ({
+      requestContext,
+    }: {
+      requestContext?: RequestContext;
+    }): Promise<Workspace> => {
+      const userId = resolveRequestUserId(requestContext);
+      const ctrl = requestContext?.get("controller") as
+        | {
+            getState?: () => OrchControllerState;
+            thread?: { metadata?: Record<string, unknown> };
+          }
+        | undefined;
+      const explicitUri = requestContext?.get("workspaceUri");
+      const threadUri = ctrl?.thread?.metadata?.workspaceUri;
+      const workspaceUri =
+        typeof explicitUri === "string" && explicitUri.trim()
+          ? explicitUri
+          : ctrl?.getState?.().workspaceUri ||
+            (typeof threadUri === "string" && threadUri.trim()
+              ? threadUri
+              : deps.defaultScratchWorkspace);
+
+      const project = await this.getProjectByWorkspaceUri(userId, workspaceUri);
+      const handle = await deps.resolveWorkspace({
+        userId,
+        workspaceUri,
+        knownSandboxId: project?.sandboxId ?? null,
+      });
+      return handle.workspace;
+    };
+
     const codingAgent = createCodingAgent({
       id: "orch-coding-agent",
       name: "Orch",
@@ -173,6 +204,7 @@ export class OrchRuntime {
           providerOptions: buildReasoningProviderOptions(thinking),
         };
       },
+      workspace: resolveDynamicWorkspace,
       tools: orchTools,
       memory,
     });
@@ -278,32 +310,7 @@ export class OrchRuntime {
         }
         return createNvidiaLanguageModel(modelId || DEFAULT_MODEL_ID, this.cachedNvidiaCreds);
       },
-      workspace: async ({ requestContext }) => {
-        const userId = resolveRequestUserId(requestContext);
-        const ctrl = requestContext.get("controller") as
-          | {
-              getState?: () => OrchControllerState;
-              thread?: { metadata?: Record<string, unknown> };
-            }
-          | undefined;
-        const explicitUri = requestContext.get("workspaceUri");
-        const threadUri = ctrl?.thread?.metadata?.workspaceUri;
-        const workspaceUri =
-          typeof explicitUri === "string" && explicitUri.trim()
-            ? explicitUri
-            : ctrl?.getState?.().workspaceUri ||
-              (typeof threadUri === "string" && threadUri.trim()
-                ? threadUri
-                : deps.defaultScratchWorkspace);
-
-        const project = await this.getProjectByWorkspaceUri(userId, workspaceUri);
-        const handle = await deps.resolveWorkspace({
-          userId,
-          workspaceUri,
-          knownSandboxId: project?.sandboxId ?? null,
-        });
-        return handle.workspace;
-      },
+      workspace: resolveDynamicWorkspace,
       toolCategoryResolver: (toolName) => {
         switch (toolName) {
           case "mastra_workspace_read_file":
@@ -340,19 +347,28 @@ export class OrchRuntime {
           if (!userId || !threadId) return;
 
           if (event.type === "thread_created" || event.type === "agent_start") {
-            const workspaceUri =
-              session.state.get().workspaceUri || this.deps.defaultScratchWorkspace;
+            const stateUri = session.state.get().workspaceUri;
+            const effectiveUri = stateUri || this.deps.defaultScratchWorkspace;
             if (event.type === "agent_start") {
               this.runningThreads.add(threadId);
-              this.runningThreadWorkspaces.set(threadId, `${userId}::${workspaceUri}`);
+              this.runningThreadWorkspaces.set(threadId, `${userId}::${effectiveUri}`);
             }
-            void session.thread
-              .setSettingOn({
+            void (async () => {
+              let targetUri = effectiveUri;
+              if (targetUri === this.deps.defaultScratchWorkspace) {
+                const mem = await this.storage.getStore("memory").catch(() => null);
+                const thread = await mem?.getThreadById({ threadId }).catch(() => null);
+                const metaUri = thread?.metadata?.workspaceUri;
+                if (typeof metaUri === "string" && metaUri.trim()) {
+                  targetUri = metaUri.trim();
+                }
+              }
+              await session.thread.setSettingOn({
                 threadId,
                 key: "workspaceUri",
-                value: workspaceUri,
-              })
-              .catch(() => undefined);
+                value: targetUri,
+              });
+            })().catch(() => undefined);
           } else if (event.type === "tool_approval_required") {
             this.runningThreadWorkspaces.delete(threadId);
           } else if (event.type === "tool_start" || event.type === "message_start") {

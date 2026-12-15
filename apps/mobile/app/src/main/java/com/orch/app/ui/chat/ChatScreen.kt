@@ -75,10 +75,12 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.orch.app.R
+import com.orch.app.chat.ApprovalRow
 import com.orch.app.chat.ChatRow
 import com.orch.app.chat.CopyRow
 import com.orch.app.chat.EarlierRow
 import com.orch.app.chat.QueuedRow
+import com.orch.app.chat.SuspensionRow
 import com.orch.app.chat.UserRow
 import com.orch.app.protocol.DictationEvent
 import com.orch.app.protocol.model.AgentMode
@@ -196,7 +198,9 @@ fun ChatScreen(
             snackbarLift = snackbarLift,
             onOpenFile = onOpenFile,
             onLoadEarlier = onLoadEarlier,
-            onRetryLoad = onRetryLoad
+            onRetryLoad = onRetryLoad,
+            onApproveTool = onApproveTool,
+            onRespondSuspension = onRespondSuspension,
         )
 
         TopBar(
@@ -227,8 +231,6 @@ fun ChatScreen(
                         .navigationBarsPadding()
                         .imePadding()
                 ) {
-                    val activeApproval = chat.pendingApprovals.firstOrNull()
-                    val activeSuspension = if (activeApproval == null) chat.pendingSuspensions.firstOrNull() else null
                     Composer(
                         hazeState = hazeState,
                         placeholder = when {
@@ -259,13 +261,6 @@ fun ChatScreen(
                         onNotify = onNotify,
                         onCapsuleHeightChanged = { capsuleHeightPx = it },
                         tasks = chat.tasks,
-                        pendingApproval = activeApproval,
-                        pendingApprovalCount = chat.pendingApprovals.size,
-                        pendingSuspension = activeSuspension,
-                        pendingSuspensionCount = chat.pendingSuspensions.size,
-                        onApproveTool = onApproveTool,
-                        onRespondSuspension = onRespondSuspension,
-                        onOpenFile = onOpenFile,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -419,7 +414,16 @@ private fun TopBarIconButton(
 private fun gapAbove(above: ChatRow?, row: ChatRow): Dp = when {
     above == null -> 0.dp
     row is CopyRow -> CopyGap
-    row is UserRow || above is UserRow || row is QueuedRow || above is QueuedRow || row is EarlierRow || above is EarlierRow -> MessageGap
+    row is UserRow ||
+        above is UserRow ||
+        row is QueuedRow ||
+        above is QueuedRow ||
+        row is ApprovalRow ||
+        above is ApprovalRow ||
+        row is SuspensionRow ||
+        above is SuspensionRow ||
+        row is EarlierRow ||
+        above is EarlierRow -> MessageGap
     else -> BlockGap
 }
 
@@ -442,7 +446,9 @@ private fun MessageList(
     snackbarLift: Dp,
     onOpenFile: (String) -> Unit,
     onLoadEarlier: () -> Unit,
-    onRetryLoad: () -> Unit
+    onRetryLoad: () -> Unit,
+    onApproveTool: ((String, Boolean, Boolean) -> Unit)? = null,
+    onRespondSuspension: ((String, JsonElement) -> Unit)? = null,
 ) {
     key(chat.sessionId) {
         val listState = rememberLazyListState()
@@ -582,7 +588,9 @@ private fun MessageList(
                                         row = row,
                                         connectorIcons = connectorIcons,
                                         onOpenFile = onOpenFile,
-                                        onLoadEarlier = onLoadEarlier
+                                        onLoadEarlier = onLoadEarlier,
+                                        onApproveTool = onApproveTool,
+                                        onRespondSuspension = onRespondSuspension,
                                     )
                                 }
                             }

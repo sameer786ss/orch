@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { MastraDBMessage } from "@mastra/client-js";
 import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
 import { MOTION_FAST } from "../../lib/motion";
@@ -6,7 +7,8 @@ import { useChatStore } from "../../lib/store";
 import { Attachment } from "../common/Attachment";
 import { Button } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
-import { Message } from "./Message";
+import { InlineApprovalCard, InlineSuspensionCard } from "./InlinePrompts";
+import { AssistantTurn, UserMessage, WorkRun } from "./Message";
 import { renderTextWithMentions } from "./Markdown";
 
 const NEAR_BOTTOM_PX = 100;
@@ -18,6 +20,10 @@ interface RawQueuedFilePart {
   mimeType?: string;
   filename?: string;
 }
+
+type DisplayEntry =
+  | { kind: "user"; id: string; message: MastraDBMessage }
+  | { kind: "assistant-turn"; id: string; messages: MastraDBMessage[]; containsActive: boolean };
 
 function queuedFileSrc(part: RawQueuedFilePart): string | undefined {
   if (!part.data) return undefined;
@@ -33,6 +39,8 @@ export function MessageList() {
   const messages = useChatStore((s) => s.messages);
   const activeMessage = useChatStore((s) => s.activeMessage);
   const queuedMessages = useChatStore((s) => s.queuedMessages);
+  const pendingApprovals = useChatStore((s) => s.pendingApprovals);
+  const pendingSuspensions = useChatStore((s) => s.pendingSuspensions);
   const streaming = useChatStore((s) => s.streaming);
   const stopped = useChatStore((s) => s.stopped);
   const notice = useChatStore((s) => s.notice);
@@ -41,6 +49,8 @@ export function MessageList() {
   const loadingEarlier = useChatStore((s) => s.loadingEarlierMessages);
   const loadEarlier = useChatStore((s) => s.loadEarlierMessages);
 
+  const activeId = activeMessage?.id ?? null;
+
   const displayMessages = useMemo(() => {
     if (!activeMessage) return messages;
     if (messages.some((msg) => msg.id === activeMessage.id)) {
@@ -48,6 +58,36 @@ export function MessageList() {
     }
     return [...messages, activeMessage];
   }, [messages, activeMessage]);
+
+  const displayEntries = useMemo<DisplayEntry[]>(() => {
+    const entries: DisplayEntry[] = [];
+    for (const msg of displayMessages) {
+      if (msg.role === "user") {
+        entries.push({ kind: "user", id: msg.id, message: msg });
+        continue;
+      }
+      if (msg.role !== "assistant") continue;
+      const isActive = activeId !== null && msg.id === activeId;
+      const prev = entries[entries.length - 1];
+      if (prev && prev.kind === "assistant-turn") {
+        prev.messages.push(msg);
+        if (isActive) prev.containsActive = true;
+      } else {
+        entries.push({
+          kind: "assistant-turn",
+          id: msg.id,
+          messages: [msg],
+          containsActive: isActive,
+        });
+      }
+    }
+    return entries;
+  }, [displayMessages, activeId]);
+
+  const lastEntry = displayEntries[displayEntries.length - 1] ?? null;
+  const showPendingTurn =
+    (streaming || Boolean(notice) || Boolean(turnError) || stopped) &&
+    (!lastEntry || lastEntry.kind === "user");
 
   const ref = useRef<HTMLDivElement>(null);
   const innerRef = useRef<HTMLDivElement>(null);
@@ -144,9 +184,16 @@ export function MessageList() {
     } else if (streaming) {
       setShowJump(true);
     }
-  }, [currentSessionId, messages, activeMessage?.id, queuedMessages.length, streaming, pinToBottom]);
-
-  const activeId = activeMessage?.id ?? null;
+  }, [
+    currentSessionId,
+    messages,
+    activeMessage?.id,
+    queuedMessages.length,
+    pendingApprovals.length,
+    pendingSuspensions.length,
+    streaming,
+    pinToBottom,
+  ]);
 
   return (
     <div className="chat-body">
@@ -171,66 +218,115 @@ export function MessageList() {
               </Button>
             </div>
           )}
-          {displayMessages.map((message, idx) => {
-            const isActive = activeId !== null && message.id === activeId;
-            const isLast = idx === displayMessages.length - 1;
-            const showTurnState = isActive || (isLast && activeId === null);
+          {displayEntries.map((entry, idx) => {
+            const isLast = idx === displayEntries.length - 1;
+            if (entry.kind === "user") {
+              return (
+                <UserMessage
+                  key={entry.id}
+                  message={entry.message}
+                  animate={isLast && entry.id.startsWith("opt-")}
+                />
+              );
+            }
+            const turnStreaming = streaming && (entry.containsActive || isLast);
+            const showTurnMeta = entry.containsActive || isLast;
             return (
-              <Message
-                key={message.id}
-                message={message}
-                streaming={showTurnState && streaming}
-                stopped={showTurnState && stopped}
-                notice={showTurnState ? notice : null}
-                turnError={showTurnState ? turnError : null}
-                animate={isActive}
+              <AssistantTurn
+                key={entry.id}
+                messages={entry.messages}
+                streaming={turnStreaming}
+                awaitingNextStep={turnStreaming && !entry.containsActive}
+                stopped={showTurnMeta && !turnStreaming && stopped}
+                notice={showTurnMeta ? notice : null}
+                turnError={showTurnMeta ? turnError : null}
+                animate={entry.containsActive}
               />
             );
           })}
-          {queuedMessages.map((item, idx) => {
-            const files = item.parts.filter((p) => p.type === "file") as unknown as RawQueuedFilePart[];
-            const positionLabel =
-              queuedMessages.length > 1
-                ? item.status === "sending"
-                  ? `Sending #${idx + 1}…`
-                  : `Queued #${idx + 1}`
-                : item.status === "sending"
-                  ? "Sending…"
-                  : "Queued";
-            return (
+          <AnimatePresence initial={false}>
+            {showPendingTurn && (
               <m.div
-                key={item.id}
-                className="msg-user"
-                initial={{ opacity: 0, y: 5 }}
+                key="pending-assistant-turn"
+                className="msg-bot"
+                data-streaming={streaming || undefined}
+                initial={{ opacity: 0, y: 4 }}
                 animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -2 }}
                 transition={MOTION_FAST}
               >
-                {files.length > 0 && (
-                  <div className="msg-files">
-                    {files.map((f, i) => {
-                      const mime = f.mediaType ?? f.mimeType ?? "";
-                      const isImg = mime.startsWith("image/");
-                      const name = f.filename || `attachment-${i + 1}`;
-                      return (
-                        <Attachment
-                          key={`${name}-${i}`}
-                          name={name}
-                          isImage={isImg}
-                          previewUrl={queuedFileSrc(f)}
-                        />
-                      );
-                    })}
+                {(streaming || stopped) && (
+                  <WorkRun active={streaming} stopped={!streaming && stopped} items={[]} />
+                )}
+                {notice && (
+                  <div className="alert" data-tone="warn" role="status">
+                    <span>{notice}</span>
                   </div>
                 )}
-                {item.text && (
-                  <div className="msg-bubble selectable">{renderTextWithMentions(item.text)}</div>
+                {turnError && (
+                  <div className="alert" role="alert">
+                    <Codicon name="warning" aria-hidden="true" />
+                    <span>{turnError}</span>
+                  </div>
                 )}
-                <div className="msg-actions">
-                  <span className="msg-time">{positionLabel}</span>
-                </div>
               </m.div>
-            );
-          })}
+            )}
+          </AnimatePresence>
+          <AnimatePresence initial={false}>
+            {queuedMessages.map((item, idx) => {
+              const files = item.parts.filter((p) => p.type === "file") as unknown as RawQueuedFilePart[];
+              const positionLabel =
+                queuedMessages.length > 1
+                  ? item.status === "sending"
+                    ? `Sending #${idx + 1}…`
+                    : `Queued #${idx + 1}`
+                  : item.status === "sending"
+                    ? "Sending…"
+                    : "Queued";
+              return (
+                <m.div
+                  key={item.id}
+                  className="msg-user"
+                  initial={{ opacity: 0, y: 5 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={MOTION_FAST}
+                >
+                  {files.length > 0 && (
+                    <div className="msg-files">
+                      {files.map((f, i) => {
+                        const mime = f.mediaType ?? f.mimeType ?? "";
+                        const isImg = mime.startsWith("image/");
+                        const name = f.filename || `attachment-${i + 1}`;
+                        return (
+                          <Attachment
+                            key={`${name}-${i}`}
+                            name={name}
+                            isImage={isImg}
+                            previewUrl={queuedFileSrc(f)}
+                          />
+                        );
+                      })}
+                    </div>
+                  )}
+                  {item.text && (
+                    <div className="msg-bubble selectable">{renderTextWithMentions(item.text)}</div>
+                  )}
+                  <div className="msg-actions">
+                    <span className="msg-time">{positionLabel}</span>
+                  </div>
+                </m.div>
+              );
+            })}
+          </AnimatePresence>
+          <AnimatePresence initial={false}>
+            {pendingApprovals.map((approval) => (
+              <InlineApprovalCard key={`approval:${approval.toolCallId}`} approval={approval} />
+            ))}
+            {pendingSuspensions.map((suspension) => (
+              <InlineSuspensionCard key={`suspension:${suspension.toolCallId}`} suspension={suspension} />
+            ))}
+          </AnimatePresence>
         </div>
       </div>
       <AnimatePresence>

@@ -55,6 +55,11 @@ import type pino from "pino";
 import type { z } from "zod";
 import { OrchError } from "../errors.ts";
 import type { OrchRuntime } from "../mastra/runtime.ts";
+import {
+  normalizeMastraEventsResponse,
+  normalizeMastraMessagesResponse,
+  normalizeMastraSessionStateResponse,
+} from "./mastra-normalize.ts";
 
 export interface OrchAppBindings {
   Variables: {
@@ -477,6 +482,46 @@ export async function createOrchApp(
     }
     throw OrchError.forbidden("Memory request must be scoped to authenticated user");
   });
+
+  app.use(
+    "/api/agent-controller/:controllerId/sessions/:sessionId/threads/:threadId/messages",
+    async (c, next) => {
+      await next();
+      await normalizeMastraMessagesResponse(c);
+    },
+  );
+
+  app.use(
+    "/api/agent-controller/:controllerId/sessions/:sessionId/stream",
+    async (c, next) => {
+      await next();
+      normalizeMastraEventsResponse(c);
+    },
+  );
+
+  app.use(
+    "/api/agent-controller/:controllerId/sessions/:sessionId/events",
+    async (c, next) => {
+      await next();
+      normalizeMastraEventsResponse(c);
+    },
+  );
+
+  app.use(
+    "/api/agent-controller/:controllerId/sessions/:sessionId",
+    async (c, next) => {
+      await next();
+      await normalizeMastraSessionStateResponse(c);
+    },
+  );
+
+  app.use(
+    "/api/agent-controller/:controllerId/sessions/:sessionId/state",
+    async (c, next) => {
+      await next();
+      await normalizeMastraSessionStateResponse(c);
+    },
+  );
 
   await mastraServer.registerRoutes();
 

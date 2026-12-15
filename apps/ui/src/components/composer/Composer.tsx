@@ -29,11 +29,7 @@ import { FileMention, extractPromptFromDoc } from "./MentionNode";
 import { ModelMenu } from "./ModelMenu";
 import { ThinkingMenu } from "./ThinkingMenu";
 import { Suggestions } from "./Suggestions";
-import {
-  ComposerApprovalView,
-  ComposerSuspensionView,
-  DockedTasksBar,
-} from "./ComposerPrompts";
+import { DockedTasksBar } from "./ComposerPrompts";
 import { useComposerAttachments } from "./hooks/useComposerAttachments";
 import { useDictation } from "./hooks/useDictation";
 import { useSuggestions } from "./hooks/useSuggestions";
@@ -78,11 +74,6 @@ export function Composer({ home }: { home: boolean }) {
   const modeId = useChatStore((s) => s.modeId);
   const switchMode = useChatStore((s) => s.switchMode);
   const tasks = useChatStore((s) => s.tasks);
-  const pendingApprovals = useChatStore((s) => s.pendingApprovals);
-  const pendingSuspensions = useChatStore((s) => s.pendingSuspensions);
-  const activeApproval = pendingApprovals[0] ?? null;
-  const activeSuspension = activeApproval ? null : (pendingSuspensions[0] ?? null);
-  const hasTakeover = Boolean(activeApproval || activeSuspension);
   const { data: connectors = [] } = useConnectorsQuery();
   const connectedCount = connectors.reduce((n, c) => n + (c.connected ? 1 : 0), 0);
   const setFinderOpen = useFileFinder((s) => s.setOpen);
@@ -218,165 +209,185 @@ export function Composer({ home }: { home: boolean }) {
       ref={rootRef}
       className="composer"
       data-recording={dictation.recording || undefined}
-      data-takeover={hasTakeover || undefined}
     >
-      {tasks.length > 0 && <DockedTasksBar tasks={tasks} />}
+      <AnimatePresence initial={false}>
+        {tasks.length > 0 && (
+          <m.div
+            key="docked-tasks"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={MOTION_FAST}
+            style={{ overflow: "hidden" }}
+          >
+            <DockedTasksBar tasks={tasks} />
+          </m.div>
+        )}
+      </AnimatePresence>
 
-      {activeApproval ? (
-        <ComposerApprovalView
-          approval={activeApproval}
-          queueCount={pendingApprovals.length}
-        />
-      ) : activeSuspension ? (
-        <ComposerSuspensionView
-          suspension={activeSuspension}
-          queueCount={pendingSuspensions.length}
-        />
-      ) : (
-        <>
-          <Suggestions
-            anchorRef={rootRef}
-            open={suggestions.isOpen}
-            query={suggestions.query}
-            fileHits={suggestions.fileHits}
-            loadingFiles={suggestions.loadingFiles}
-            activeIndex={suggestions.activeIndex}
-            onSelectFile={insertMention}
-            onHighlight={suggestions.setHighlighted}
-          />
+      <Suggestions
+              anchorRef={rootRef}
+              open={suggestions.isOpen}
+              query={suggestions.query}
+              fileHits={suggestions.fileHits}
+              loadingFiles={suggestions.loadingFiles}
+              activeIndex={suggestions.activeIndex}
+              onSelectFile={insertMention}
+              onHighlight={suggestions.setHighlighted}
+            />
 
-          <AnimatePresence initial={false}>
-            {attachments.length > 0 && (
-              <m.div
-                key="attachments"
-                initial={{ opacity: 0, y: -4 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={MOTION_FAST}
-                className="composer-files"
-                onWheel={(e: WheelEvent<HTMLDivElement>) => {
-                  if (e.deltaX === 0) e.currentTarget.scrollLeft += e.deltaY;
-                }}
-              >
-                {attachments.map((a) => (
-                  <Attachment
-                    key={a.path}
-                    name={a.name}
-                    isImage={a.isImage}
-                    path={a.path}
-                    previewUrl={a.previewUrl}
-                    onOpen={a.file ? undefined : () => useArtifactsStore.getState().openFile(a.path)}
-                    onRemove={() => removeAttachment(a.path)}
-                  />
-                ))}
-              </m.div>
-            )}
-          </AnimatePresence>
+            <AnimatePresence initial={false}>
+              {attachments.length > 0 && (
+                <m.div
+                  key="attachments"
+                  initial={{ opacity: 0, y: -4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={MOTION_FAST}
+                  className="composer-files"
+                  onWheel={(e: WheelEvent<HTMLDivElement>) => {
+                    if (e.deltaX === 0) e.currentTarget.scrollLeft += e.deltaY;
+                  }}
+                >
+                  {attachments.map((a) => (
+                    <Attachment
+                      key={a.path}
+                      name={a.name}
+                      isImage={a.isImage}
+                      path={a.path}
+                      previewUrl={a.previewUrl}
+                      onOpen={a.file ? undefined : () => useArtifactsStore.getState().openFile(a.path)}
+                      onRemove={() => removeAttachment(a.path)}
+                    />
+                  ))}
+                </m.div>
+              )}
+            </AnimatePresence>
 
-          <AnimatePresence initial={false}>
-            {notice && (
-              <m.div
-                key="notice"
-                initial={{ opacity: 0, y: -4 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={MOTION_FAST}
-                className="composer-notice"
-                role="status"
-              >
-                {notice}
-              </m.div>
-            )}
-          </AnimatePresence>
+            <AnimatePresence initial={false}>
+              {notice && (
+                <m.div
+                  key="notice"
+                  initial={{ opacity: 0, y: -4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={MOTION_FAST}
+                  className="composer-notice"
+                  role="status"
+                >
+                  {notice}
+                </m.div>
+              )}
+            </AnimatePresence>
 
-          <EditorContent editor={editor} />
+            <EditorContent editor={editor} />
 
-          <div className="composer-row">
-            <Menu>
-              <Tooltip content="Attach files or images">
-                <MenuTrigger asChild>
-                  <Button icon size="sm" className="composer-control" aria-label="Add attachment">
-                    <Codicon name="add" />
-                  </Button>
-                </MenuTrigger>
+            <div className="composer-row">
+              <Menu>
+                <Tooltip content="Attach files or images">
+                  <MenuTrigger asChild>
+                    <Button icon size="sm" className="composer-control" aria-label="Add attachment">
+                      <Codicon name="add" />
+                    </Button>
+                  </MenuTrigger>
+                </Tooltip>
+                <MenuContent align="start" side="top">
+                  <MenuItem disabled={!imagesSupported} onSelect={() => imagesSupported && void pickFiles(true)}>
+                    <Codicon name="file-media" />
+                    <span className="row-label">
+                      Image
+                      <span className="menu-hint">Attach screenshots or mockups</span>
+                    </span>
+                  </MenuItem>
+                  <MenuItem onSelect={() => void pickFiles(false)}>
+                    <Codicon name="file-text" />
+                    <span className="row-label">
+                      File
+                      <span className="menu-hint">Attach code, logs, or documents</span>
+                    </span>
+                  </MenuItem>
+                </MenuContent>
+              </Menu>
+
+              <ModelMenu />
+              <ThinkingMenu />
+              <Tooltip content={modeId === "plan" ? "Switch to Build mode (full edits)" : "Switch to Plan mode (read-only)"}>
+                <Button
+                  size="sm"
+                  className="composer-control"
+                  aria-label="Agent mode"
+                  onClick={() => void switchMode(modeId === "plan" ? "build" : "plan")}
+                >
+                  <Codicon name={modeId === "plan" ? "list-tree" : "code"} />
+                  <span>{modeId === "plan" ? "Plan" : "Build"}</span>
+                </Button>
               </Tooltip>
-              <MenuContent align="start" side="top">
-                <MenuItem disabled={!imagesSupported} onSelect={() => imagesSupported && void pickFiles(true)}>
-                  <Codicon name="file-media" />
-                  <span className="row-label">
-                    Image
-                    <span className="menu-hint">Attach screenshots or mockups</span>
-                  </span>
-                </MenuItem>
-                <MenuItem onSelect={() => void pickFiles(false)}>
-                  <Codicon name="file-text" />
-                  <span className="row-label">
-                    File
-                    <span className="menu-hint">Attach code, logs, or documents</span>
-                  </span>
-                </MenuItem>
-              </MenuContent>
-            </Menu>
+              <span className="grow" />
 
-            <ModelMenu />
-            <ThinkingMenu />
-            <Tooltip content={modeId === "plan" ? "Switch to Build mode (full edits)" : "Switch to Plan mode (read-only)"}>
-              <Button
-                size="sm"
-                className="composer-control"
-                aria-label="Agent mode"
-                onClick={() => void switchMode(modeId === "plan" ? "build" : "plan")}
-              >
-                <Codicon name={modeId === "plan" ? "list-tree" : "code"} />
-                <span>{modeId === "plan" ? "Plan" : "Build"}</span>
-              </Button>
-            </Tooltip>
-            <span className="grow" />
+              {(home || usage.contextTokens > 0) && (
+                <ContextRing contextWindow={selectedModel?.contextWindow} usage={usage} />
+              )}
 
-            {(home || usage.contextTokens > 0) && (
-              <ContextRing contextWindow={selectedModel?.contextWindow} usage={usage} />
-            )}
-
-            <IconButton
-              size="sm"
-              label={dictation.recording ? "Stop dictation" : "Voice dictation"}
-              side="top"
-              className="composer-control composer-mic"
-              active={dictation.recording}
-              onClick={() => void dictation.toggleDictation()}
-            >
-              {dictation.recording ? <Codicon name="primitive-square" /> : <Codicon name="mic" />}
-            </IconButton>
-
-            {streaming && (
               <IconButton
                 size="sm"
-                label="Stop generating"
+                label={dictation.recording ? "Stop dictation" : "Voice dictation"}
                 side="top"
-                className="composer-stop"
-                onClick={cancel}
+                className="composer-control composer-mic"
+                active={dictation.recording}
+                onClick={() => void dictation.toggleDictation()}
               >
-                <Codicon name="primitive-square" />
+                {dictation.recording ? <Codicon name="primitive-square" /> : <Codicon name="mic" />}
               </IconButton>
-            )}
 
-            {(!streaming || canSend) && (
-              <IconButton
-                size="sm"
-                label={streaming ? "Steer" : "Send"}
-                tip={streaming ? "Steer" : "Send"}
-                side="top"
-                variant="primary"
-                className="composer-send"
-                disabled={!canSend}
-                onClick={() => void doSend()}
-              >
-                <Codicon name="arrow-up" />
-              </IconButton>
-            )}
-          </div>
-        </>
-      )}
+              <AnimatePresence initial={false}>
+                {streaming && (
+                  <m.div
+                    key="composer-stop"
+                    initial={{ opacity: 0, scale: 0.85 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.85 }}
+                    transition={MOTION_FAST}
+                    style={{ display: "inline-flex" }}
+                  >
+                    <IconButton
+                      size="sm"
+                      label="Stop generating"
+                      side="top"
+                      className="composer-stop"
+                      onClick={cancel}
+                    >
+                      <Codicon name="primitive-square" />
+                    </IconButton>
+                  </m.div>
+                )}
+              </AnimatePresence>
+
+              <AnimatePresence initial={false}>
+                {(!streaming || canSend) && (
+                  <m.div
+                    key="composer-send"
+                    initial={{ opacity: 0, scale: 0.85 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.85 }}
+                    transition={MOTION_FAST}
+                    style={{ display: "inline-flex" }}
+                  >
+                    <IconButton
+                      size="sm"
+                      label={streaming ? "Queue follow-up" : "Send"}
+                      tip={streaming ? "Queue follow-up" : "Send"}
+                      side="top"
+                      variant="primary"
+                      className="composer-send"
+                      disabled={!canSend}
+                      onClick={() => void doSend()}
+                    >
+                      <Codicon name="arrow-up" />
+                    </IconButton>
+                  </m.div>
+                )}
+          </AnimatePresence>
+        </div>
     </div>
   );
 

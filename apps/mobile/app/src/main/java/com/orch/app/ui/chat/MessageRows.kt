@@ -48,12 +48,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.orch.app.chat.ApprovalRow
 import com.orch.app.chat.ChatRow
 import com.orch.app.chat.CopyRow
 import com.orch.app.chat.EarlierRow
 import com.orch.app.chat.NoticeRow
 import com.orch.app.chat.PendingRow
 import com.orch.app.chat.QueuedRow
+import com.orch.app.chat.SuspensionRow
 import com.orch.app.chat.TextRow
 import com.orch.app.chat.UserRow
 import com.orch.app.chat.WorkRow
@@ -73,6 +75,7 @@ import com.orch.app.ui.theme.OrchMotion
 import com.orch.app.ui.theme.OrchShimmerText
 import com.orch.app.ui.theme.OrchTheme
 import kotlinx.coroutines.delay
+import kotlinx.serialization.json.JsonElement
 import java.io.File
 import java.text.DateFormat
 import java.util.Date
@@ -83,7 +86,9 @@ fun ChatRowView(
     row: ChatRow,
     connectorIcons: Map<String, String> = emptyMap(),
     onOpenFile: (String) -> Unit,
-    onLoadEarlier: () -> Unit
+    onLoadEarlier: () -> Unit,
+    onApproveTool: ((String, Boolean, Boolean) -> Unit)? = null,
+    onRespondSuspension: ((String, JsonElement) -> Unit)? = null,
 ) {
     when (row) {
         is UserRow -> UserBubble(row)
@@ -94,6 +99,8 @@ fun ChatRowView(
         is NoticeRow -> OrchBanner(text = row.text, isError = row.isError)
         is CopyRow -> CopyAction(row.text, ts = row.ts)
         is EarlierRow -> EarlierButton(row.loading, row.failed, onLoadEarlier)
+        is ApprovalRow -> if (onApproveTool != null) InlineApprovalCard(row.approval, onApproveTool)
+        is SuspensionRow -> if (onRespondSuspension != null) InlineSuspensionCard(row.suspension, onRespondSuspension, onOpenFile)
     }
 }
 

@@ -103,13 +103,13 @@ function Tabs() {
 
 function DocumentViewer({ tab, active }: { tab: ArtifactTab; active: boolean }) {
   const path = tab.path ?? "";
-  const version = useArtifactsStore((s) => s.fileVersions[path] ?? 0);
+  const version = useArtifactsStore((s) => (path ? s.fileVersions[path] ?? 0 : 0));
   const key = `${path}:${version}`;
   if (tab.kind === "pdf") return <PdfViewer key={key} path={path} active={active} />;
   if (tab.kind === "docx") return <DocxViewer key={key} path={path} />;
   if (tab.kind === "xlsx") return <XlsxViewer key={key} path={path} />;
   if (tab.kind === "pptx") return <PptxViewer key={key} path={path} active={active} />;
-  return <FileViewer path={path} />;
+  return <FileViewer path={path} inlineContent={tab.inlineContent} label={tab.label} />;
 }
 
 function TabBody({ tab, active }: { tab: ArtifactTab; active: boolean }) {
@@ -119,7 +119,7 @@ function TabBody({ tab, active }: { tab: ArtifactTab; active: boolean }) {
   }
   if (!rendered && !active) return null;
 
-  const ext = tab.path ? getExt(tab.path) || "none" : "terminal";
+  const ext = tab.path ? getExt(tab.path) || "none" : tab.inlineContent ? "md" : "terminal";
 
   return (
     <div className="panel-tab" hidden={!active}>
@@ -145,7 +145,7 @@ function TabBody({ tab, active }: { tab: ArtifactTab; active: boolean }) {
             <TerminalView id={tab.id} />
           </Suspense>
         ) : (
-          tab.path && (
+          (tab.path || tab.inlineContent) && (
             <Suspense fallback={LOADING}>
               <DocumentViewer tab={tab} active={active} />
             </Suspense>

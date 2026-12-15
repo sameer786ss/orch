@@ -407,6 +407,8 @@ export interface components {
             type: "error";
             message: string;
         };
+        /** @enum {string} */
+        AgentMode: "build" | "plan";
         HealthResponse: {
             status: components["schemas"]["HealthStatus"];
             version: string;

@@ -7,6 +7,7 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
+    "./mastra": "./src/mastra.ts",
     "./routes": "./src/routes.ts",
     "./openapi": "./src/openapi.ts",
     "./view": "./src/view.ts"

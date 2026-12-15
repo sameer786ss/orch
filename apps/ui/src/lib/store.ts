@@ -10,6 +10,16 @@ import {
   DEFAULT_MODEL_ID,
   DEFAULT_THINKING_LEVEL,
   THINKING_LEVELS,
+  extractUserMessageText,
+  formatApprovalDetail,
+  hasRenderableMessageParts,
+  inferToolDisplay,
+  isWorkspaceWriteTool,
+  mergeMessagePreservingContent,
+  normalizeMastraMessage,
+  normalizeMastraMessages,
+  upsertMastraMessage,
+  type ToolDisplayInfo,
 } from "@orch/protocol";
 import { create } from "zustand";
 import { useArtifactsStore } from "./artifacts";
@@ -17,12 +27,6 @@ import { useAuthStore } from "./auth";
 import { registerAuthResetHandler } from "./authReset";
 import { attachmentsToMastraFiles, type PlatformAttachmentInput } from "./files";
 import { getOrchSessionClient } from "./mastraClient";
-import {
-  extractUserMessageText,
-  normalizeMastraMessage,
-  normalizeMastraMessages,
-  upsertMastraMessage,
-} from "./mastraMessages";
 import { getActiveWorkspacePath } from "./projects";
 import { queryClient, queryKeys } from "./queryClient";
 import {
@@ -47,6 +51,8 @@ export interface PendingApprovalItem {
   toolCallId: string;
   toolName: string;
   args?: Record<string, unknown>;
+  display?: ToolDisplayInfo;
+  detail?: string | null;
 }
 
 export interface PendingSuspensionItem {
@@ -62,14 +68,6 @@ export interface QueuedMessageItem {
   createdAt: number;
   status: "sending" | "queued";
 }
-
-const WRITE_TOOL_NAMES = new Set([
-  "mastra_workspace_write_file",
-  "mastra_workspace_edit_file",
-  "mastra_workspace_apply_patch",
-  "mastra_workspace_ast_edit",
-  "mastra_workspace_delete",
-]);
 
 function readPref(key: string, fallback: string): string {
   try {
@@ -90,6 +88,62 @@ function parseThinkingLevel(raw: string | null | undefined): ThinkingLevel {
   return raw && (THINKING_LEVELS as readonly string[]).includes(raw)
     ? (raw as ThinkingLevel)
     : DEFAULT_THINKING_LEVEL;
+}
+
+function extractClonedThreadId(raw: unknown): string | null {
+  if (!raw || typeof raw !== "object") return null;
+  const rec = raw as Record<string, unknown>;
+  if (typeof rec.id === "string" && rec.id.trim()) return rec.id;
+  if (typeof rec.threadId === "string" && rec.threadId.trim()) return rec.threadId;
+  if (rec.thread && typeof rec.thread === "object") {
+    const t = rec.thread as Record<string, unknown>;
+    if (typeof t.id === "string" && t.id.trim()) return t.id;
+  }
+  return null;
+}
+
+function parsePendingApprovals(raw: unknown): PendingApprovalItem[] | null {
+  if (!Array.isArray(raw)) return null;
+  const out: PendingApprovalItem[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    if (typeof rec.toolCallId !== "string" || typeof rec.toolName !== "string") continue;
+    const args =
+      rec.args && typeof rec.args === "object" && !Array.isArray(rec.args)
+        ? (rec.args as Record<string, unknown>)
+        : undefined;
+    const display =
+      rec.display && typeof rec.display === "object" && !Array.isArray(rec.display)
+        ? (rec.display as ToolDisplayInfo)
+        : inferToolDisplay(rec.toolName, args);
+    const detail =
+      typeof rec.detail === "string" ? rec.detail : formatApprovalDetail(args);
+    out.push({
+      toolCallId: rec.toolCallId,
+      toolName: rec.toolName,
+      args,
+      display,
+      detail,
+    });
+  }
+  return out;
+}
+
+function parsePendingSuspensions(raw: unknown): PendingSuspensionItem[] | null {
+  if (!Array.isArray(raw)) return null;
+  const out: PendingSuspensionItem[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    if (typeof rec.toolCallId !== "string" || typeof rec.toolName !== "string") continue;
+    out.push({
+      toolCallId: rec.toolCallId,
+      toolName: rec.toolName,
+      suspendPayload: rec.suspendPayload,
+    });
+  }
+  return out;
 }
 
 interface SyncedSessionMeta {
@@ -164,8 +218,10 @@ function extractWireErrorMessage(err: unknown): string {
 function popMatchedQueuedMessage(
   queue: readonly QueuedMessageItem[],
   incoming: MastraDBMessage,
-): QueuedMessageItem[] {
-  if (queue.length === 0) return queue as QueuedMessageItem[];
+): { remaining: QueuedMessageItem[]; matched: QueuedMessageItem | null } {
+  if (queue.length === 0) {
+    return { remaining: queue as QueuedMessageItem[], matched: null };
+  }
   const incomingText = extractUserMessageText(incoming);
   let matchIdx = -1;
   if (incomingText) {
@@ -174,7 +230,10 @@ function popMatchedQueuedMessage(
   if (matchIdx < 0) {
     matchIdx = 0;
   }
-  return queue.filter((_, idx) => idx !== matchIdx);
+  return {
+    remaining: queue.filter((_, idx) => idx !== matchIdx),
+    matched: queue[matchIdx] ?? null,
+  };
 }
 
 interface ChatState {
@@ -270,7 +329,7 @@ function applyMessageUpdate(
   msg: MastraDBMessage,
   event: Extract<Extract<AgentControllerEvent, { type: "message_update" }>["event"], { type: string }>,
 ): MastraDBMessage {
-  const parts = [...(msg.content.parts ?? [])];
+  const parts = [...(msg.content?.parts ?? [])];
   if (event.type === "text-delta") {
     const last = parts[parts.length - 1];
     if (last && last.type === "text") {
@@ -298,6 +357,7 @@ function applyMessageUpdate(
     ...msg,
     content: {
       ...msg.content,
+      format: msg.content?.format ?? 2,
       parts,
     },
   };
@@ -365,7 +425,7 @@ function flushPendingDeltas(): void {
           }
           if (
             (inv.state === "result" || inv.state === "output-error") &&
-            WRITE_TOOL_NAMES.has(inv.toolName)
+            isWorkspaceWriteTool(inv.toolName)
           ) {
             shouldInvalidateFiles = true;
           }
@@ -488,15 +548,29 @@ function handleControllerEvent(threadId: string, raw: AgentControllerEvent): voi
           let nextQueued = prev.queuedMessages;
 
           if (optIdx >= 0) {
+            const optMsg = baseMessages[optIdx];
+            const reconciled = mergeMessagePreservingContent(optMsg, normalized);
             const withoutDup = baseMessages.filter(
-              (m, i) => i === optIdx || m.id !== normalized.id,
+              (m, i) => i === optIdx || m.id !== reconciled.id,
             );
             nextMessages = withoutDup.map((m) =>
-              m.id === baseMessages[optIdx].id ? normalized : m,
+              m.id === optMsg.id ? reconciled : m,
             );
           } else {
-            nextMessages = upsertMastraMessage(baseMessages, normalized);
-            nextQueued = popMatchedQueuedMessage(prev.queuedMessages, normalized);
+            const popped = popMatchedQueuedMessage(prev.queuedMessages, normalized);
+            nextQueued = popped.remaining;
+            let reconciled = normalized;
+            if (!hasRenderableMessageParts(normalized) && popped.matched && popped.matched.parts.length > 0) {
+              reconciled = {
+                ...normalized,
+                content: {
+                  ...normalized.content,
+                  format: normalized.content?.format ?? 2,
+                  parts: popped.matched.parts,
+                },
+              };
+            }
+            nextMessages = upsertMastraMessage(baseMessages, reconciled);
           }
 
           void queryClient.invalidateQueries({ queryKey: queryKeys.threads(workspaceUri) });
@@ -519,14 +593,25 @@ function handleControllerEvent(threadId: string, raw: AgentControllerEvent): voi
         }
         return {};
       }
-      case "message_end":
+      case "message_end": {
+        const rawEndMsg = (raw as { message?: MastraDBMessage }).message;
+        const normalizedEnd = rawEndMsg ? normalizeMastraMessage(rawEndMsg) : null;
         if (prev.activeMessage && prev.activeMessage.id === raw.id) {
+          const finalMsg = normalizedEnd
+            ? mergeMessagePreservingContent(prev.activeMessage, normalizedEnd)
+            : prev.activeMessage;
           return {
-            messages: upsertMastraMessage(prev.messages, prev.activeMessage),
+            messages: upsertMastraMessage(prev.messages, finalMsg),
             activeMessage: null,
           };
         }
+        if (normalizedEnd) {
+          return {
+            messages: upsertMastraMessage(prev.messages, normalizedEnd),
+          };
+        }
         return {};
+      }
       case "tool_start":
         return { activeStartedAt: { ...prev.activeStartedAt, [raw.toolCallId]: Date.now() } };
       case "tool_end": {
@@ -538,21 +623,32 @@ function handleControllerEvent(threadId: string, raw: AgentControllerEvent): voi
           pendingSuspensions: prev.pendingSuspensions.filter((s) => s.toolCallId !== raw.toolCallId),
         };
       }
-      case "tool_approval_required":
+      case "tool_approval_required": {
         if (prev.pendingApprovals.some((a) => a.toolCallId === raw.toolCallId)) return {};
+        const enriched = raw as typeof raw & {
+          display?: ToolDisplayInfo;
+          detail?: string | null;
+        };
+        const args =
+          raw.args && typeof raw.args === "object" && !Array.isArray(raw.args)
+            ? (raw.args as Record<string, unknown>)
+            : undefined;
         return {
           pendingApprovals: [
             ...prev.pendingApprovals,
             {
               toolCallId: raw.toolCallId,
               toolName: raw.toolName,
-              args:
-                raw.args && typeof raw.args === "object"
-                  ? (raw.args as Record<string, unknown>)
-                  : undefined,
+              args,
+              display: enriched.display ?? inferToolDisplay(raw.toolName, args),
+              detail:
+                typeof enriched.detail === "string"
+                  ? enriched.detail
+                  : formatApprovalDetail(args),
             },
           ],
         };
+      }
       case "tool_suspended":
         if (prev.pendingSuspensions.some((s) => s.toolCallId === raw.toolCallId)) return {};
         return {
@@ -648,7 +744,10 @@ async function ensureSubscribed(
         if (useChatStore.getState().currentSessionId !== threadId) return;
         const normalized = normalizeMastraMessages([...res.messages].reverse());
         const normalizedIds = new Set(normalized.map((m) => m.id));
+        const rawState = sessionState as Record<string, unknown> | null;
         const running = sessionState ? Boolean(sessionState.running) : undefined;
+        const approvals = parsePendingApprovals(rawState?.pendingApprovals);
+        const suspensions = parsePendingSuspensions(rawState?.pendingSuspensions);
         useChatStore.setState((prev) => {
           const keepActive =
             prev.activeMessage &&
@@ -659,6 +758,8 @@ async function ensureSubscribed(
             activeMessage: keepActive ? prev.activeMessage : null,
             hasMoreMessages: res.hasMore,
             streaming: running ?? prev.streaming,
+            pendingApprovals: approvals ?? prev.pendingApprovals,
+            pendingSuspensions: suspensions ?? prev.pendingSuspensions,
           };
         });
       });
@@ -722,18 +823,39 @@ export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
           : await ensureSessionCreated(userId, id, workspaceUri);
         const sessionState = await sc.state({ threadId: id }).catch(() => null);
         if (sessionState && get().currentSessionId === id) {
+          const rawState = sessionState as Record<string, unknown>;
           const running = Boolean(sessionState.running);
-          if (running && !isRunningHint) {
+          const approvals = parsePendingApprovals(rawState.pendingApprovals);
+          const suspensions = parsePendingSuspensions(rawState.pendingSuspensions);
+          const hasPendingInteraction =
+            (approvals && approvals.length > 0) || (suspensions && suspensions.length > 0);
+          if ((running || hasPendingInteraction) && !isRunningHint) {
             void ensureSubscribed(userId, id, workspaceUri);
           }
+          const resolvedMode: AgentMode =
+            sessionState.modeId === "plan" || sessionState.modeId === "build"
+              ? sessionState.modeId
+              : get().modeId;
+          const resolvedModel = sessionState.modelId || get().selectedModelId;
+          const rawThinking =
+            typeof rawState.thinkingLevel === "string" ? rawState.thinkingLevel : undefined;
+          const resolvedThinking = rawThinking
+            ? parseThinkingLevel(rawThinking)
+            : get().thinkingEffort;
+          syncedSessions.set(`${userId}:${id}`, {
+            modeId: resolvedMode,
+            modelId: resolvedModel,
+            thinkingEffort: resolvedThinking,
+            workspaceUri,
+          });
           set((prev) => ({
             streaming: running,
-            modeId:
-              sessionState.modeId === "plan" || sessionState.modeId === "build"
-                ? sessionState.modeId
-                : prev.modeId,
-            selectedModelId: sessionState.modelId || prev.selectedModelId,
+            modeId: resolvedMode,
+            selectedModelId: resolvedModel,
+            thinkingEffort: resolvedThinking,
             tasks: Array.isArray(sessionState.tasks) ? sessionState.tasks : prev.tasks,
+            pendingApprovals: approvals ?? prev.pendingApprovals,
+            pendingSuspensions: suspensions ?? prev.pendingSuspensions,
           }));
         }
       }
@@ -810,11 +932,35 @@ export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
     const userId = requireUserId();
     const workspaceUri = getActiveWorkspacePath();
     try {
-      const sc = await ensureSessionCreated(userId, sourceThreadId, workspaceUri);
-      const cloned = await sc.cloneThread({ sourceThreadId });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.threads(workspaceUri) });
-      await get().selectSession(cloned.id);
+      // Use a dedicated session handle for cloning so the source thread's session
+      // is never rebound away from sourceThreadId.
+      const branchOpSessionId = `branch-${newId()}`;
+      const branchClient = getOrchSessionClient(userId, branchOpSessionId);
+      await branchClient.create({
+        resourceId: userId,
+        tags: { workspaceUri },
+      });
+      await branchClient.setState({ workspaceUri });
+
+      const clonedRaw = await branchClient.cloneThread({
+        sourceThreadId,
+        metadata: { workspaceUri },
+      } as Parameters<typeof branchClient.cloneThread>[0]);
+
+      const clonedThreadId = extractClonedThreadId(clonedRaw);
+      if (!clonedThreadId) {
+        throw new Error("Server did not return a branched thread ID");
+      }
+
+      // Bind the cloned thread to its own session with workspaceUri tags & state so
+      // listThreads({ tags: { workspaceUri } }) and dynamic workspace resolution always match.
+      const clonedClient = await ensureSessionCreated(userId, clonedThreadId, workspaceUri);
+      await clonedClient.setState({ workspaceUri }).catch(() => undefined);
+
+      await queryClient.invalidateQueries({ queryKey: queryKeys.threads(workspaceUri) });
+      await get().selectSession(clonedThreadId);
     } catch (err) {
+      captureSentryError(err, { area: "chat", action: "branch_session" });
       set({ error: errorMessage(err) });
     }
   },
@@ -908,8 +1054,18 @@ export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
       const key = `${userId}:${currentSessionId}`;
       const prevMeta = syncedSessions.get(key) ?? {};
       const syncOps: Promise<unknown>[] = [];
-      if (prevMeta.workspaceUri !== workspaceUri) {
-        syncOps.push(sc.setState({ workspaceUri, thinkingLevel: thinkingEffort }));
+      if (
+        prevMeta.workspaceUri !== workspaceUri ||
+        prevMeta.thinkingEffort !== thinkingEffort ||
+        prevMeta.modelId !== selectedModelId
+      ) {
+        syncOps.push(
+          sc.setState({
+            workspaceUri,
+            thinkingLevel: thinkingEffort,
+            currentModelId: selectedModelId,
+          }),
+        );
       }
       if (prevMeta.modeId !== modeId) {
         syncOps.push(sc.switchMode(modeId));
@@ -964,9 +1120,38 @@ export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
     const userId = useAuthStore.getState().user?.id;
     const { currentSessionId } = get();
     if (!userId) return;
-    void getOrchSessionClient(userId, currentSessionId)
+    flushPendingDeltas();
+    const sc = getOrchSessionClient(userId, currentSessionId);
+    void sc
       .abort()
-      .catch((err) => captureSentryError(err, { area: "chat", action: "abort" }));
+      .then(async () => {
+        const sessionState = await sc.state({ threadId: currentSessionId }).catch(() => null);
+        if (sessionState && !sessionState.running && get().currentSessionId === currentSessionId) {
+          set((prev) => ({
+            streaming: false,
+            stopped: true,
+            messages: prev.activeMessage
+              ? upsertMastraMessage(prev.messages, prev.activeMessage)
+              : prev.messages,
+            activeMessage: null,
+            queuedMessages: [],
+          }));
+        }
+      })
+      .catch((err) => {
+        captureSentryError(err, { area: "chat", action: "abort" });
+        if (get().currentSessionId === currentSessionId) {
+          set((prev) => ({
+            streaming: false,
+            stopped: true,
+            messages: prev.activeMessage
+              ? upsertMastraMessage(prev.messages, prev.activeMessage)
+              : prev.messages,
+            activeMessage: null,
+            queuedMessages: [],
+          }));
+        }
+      });
   },
 
   approveTool: async (toolCallId, approved, alwaysAllowCategory) => {
@@ -1008,21 +1193,56 @@ export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
 
   setSelectedModel: (id) => {
     writePref(MODEL_PREF_KEY, id);
+    const prevThinking = get().thinkingEffort;
     set({ selectedModelId: id });
+    const userId = useAuthStore.getState().user?.id;
+    const { currentSessionId } = get();
+    const key = userId ? `${userId}:${currentSessionId}` : null;
+    if (!userId || !key || !createdSessions.has(key)) return;
+    const sc = getOrchSessionClient(userId, currentSessionId);
+    void Promise.all([
+      sc.setState({ currentModelId: id }),
+      sc.switchModel(id, { thinkingLevel: prevThinking }),
+    ])
+      .then(() => {
+        const cur = syncedSessions.get(key) ?? {};
+        syncedSessions.set(key, { ...cur, modelId: id, thinkingEffort: prevThinking });
+      })
+      .catch(() => undefined);
   },
 
   setThinkingEffort: (effort) => {
     writePref(THINKING_PREF_KEY, effort);
+    const modelId = get().selectedModelId;
     set({ thinkingEffort: effort });
+    const userId = useAuthStore.getState().user?.id;
+    const { currentSessionId } = get();
+    const key = userId ? `${userId}:${currentSessionId}` : null;
+    if (!userId || !key || !createdSessions.has(key)) return;
+    const sc = getOrchSessionClient(userId, currentSessionId);
+    void Promise.all([
+      sc.setState({ thinkingLevel: effort }),
+      sc.switchModel(modelId, { thinkingLevel: effort }),
+    ])
+      .then(() => {
+        const cur = syncedSessions.get(key) ?? {};
+        syncedSessions.set(key, { ...cur, modelId, thinkingEffort: effort });
+      })
+      .catch(() => undefined);
   },
 
   switchMode: async (modeId) => {
     set({ modeId });
     const userId = useAuthStore.getState().user?.id;
     const { currentSessionId } = get();
-    if (!userId || !createdSessions.has(`${userId}:${currentSessionId}`)) return;
+    const key = userId ? `${userId}:${currentSessionId}` : null;
+    if (!userId || !key || !createdSessions.has(key)) return;
     await getOrchSessionClient(userId, currentSessionId)
       .switchMode(modeId)
+      .then(() => {
+        const cur = syncedSessions.get(key) ?? {};
+        syncedSessions.set(key, { ...cur, modeId });
+      })
       .catch(() => undefined);
   },
 

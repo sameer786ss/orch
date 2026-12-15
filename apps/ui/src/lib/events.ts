@@ -8,6 +8,8 @@ import { runtime } from "./runtime";
 import { addSentryBreadcrumb, captureSentryError } from "./sentry";
 import { subscribeUserEvents } from "./transport";
 
+const FILE_INVALIDATE_DEBOUNCE_MS = 500;
+
 export function useCloudEvents() {
   const authStatus = useAuthStore((s) => s.status);
   const { workspacePath } = useCurrentWorkspace();
@@ -18,6 +20,17 @@ export function useCloudEvents() {
     const ac = new AbortController();
     let lastEventId: string | undefined;
     let consecutiveFailures = 0;
+    const pendingInvalidations = new Map<string, ReturnType<typeof setTimeout>>();
+
+    const scheduleFilesInvalidation = (workspaceUri: string) => {
+      const existing = pendingInvalidations.get(workspaceUri);
+      if (existing) clearTimeout(existing);
+      const timer = setTimeout(() => {
+        pendingInvalidations.delete(workspaceUri);
+        void queryClient.invalidateQueries({ queryKey: ["files", workspaceUri] });
+      }, FILE_INVALIDATE_DEBOUNCE_MS);
+      pendingInvalidations.set(workspaceUri, timer);
+    };
 
     const handleEvent = (ev: UserEventDto) => {
       consecutiveFailures = 0;
@@ -27,10 +40,8 @@ export function useCloudEvents() {
       if (ev.type === "budget_updated") {
         queryClient.setQueryData(queryKeys.budget, ev.budget);
       } else if (ev.type === "workspace_files_changed") {
-        for (const p of ev.paths) {
-          useArtifactsStore.getState().fileWritten(p, ev.workspaceUri);
-        }
-        void queryClient.invalidateQueries({ queryKey: ["files", ev.workspaceUri] });
+        useArtifactsStore.getState().filesWritten(ev.paths);
+        scheduleFilesInvalidation(ev.workspaceUri);
       } else if (ev.type === "resync_required") {
         addSentryBreadcrumb("sse.user_events", "User event stream requested full resync", {
           target: runtime.target,
@@ -71,6 +82,10 @@ export function useCloudEvents() {
 
     return () => {
       ac.abort();
+      for (const timer of pendingInvalidations.values()) {
+        clearTimeout(timer);
+      }
+      pendingInvalidations.clear();
     };
   }, [authStatus, workspacePath]);
 }

@@ -77,11 +77,8 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import coil3.compose.AsyncImage
 import com.orch.app.protocol.DictationEvent
 import com.orch.app.protocol.MastraTaskItem
-import com.orch.app.protocol.PendingApprovalItem
-import com.orch.app.protocol.PendingSuspensionItem
 import com.orch.app.protocol.model.AgentMode
 import com.orch.app.protocol.model.FileSearchMatch
-import kotlinx.serialization.json.JsonElement
 import com.orch.app.protocol.runCatchingSuspend
 import com.orch.app.ui.PendingAttachment
 import com.orch.app.ui.components.OrchCircleIconButton
@@ -157,13 +154,6 @@ fun Composer(
     onNotify: (String) -> Unit = {},
     onCapsuleHeightChanged: (Int) -> Unit = {},
     tasks: List<MastraTaskItem> = emptyList(),
-    pendingApproval: PendingApprovalItem? = null,
-    pendingApprovalCount: Int = 0,
-    pendingSuspension: PendingSuspensionItem? = null,
-    pendingSuspensionCount: Int = 0,
-    onApproveTool: ((String, Boolean, Boolean) -> Unit)? = null,
-    onRespondSuspension: ((String, JsonElement) -> Unit)? = null,
-    onOpenFile: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -233,7 +223,6 @@ fun Composer(
         }
     }
 
-    val hasTakeover = pendingApproval != null || pendingSuspension != null
     val capsuleShape = RoundedCornerShape(OrchDimens.ComposerCapsuleRadius)
 
     Column(
@@ -242,7 +231,7 @@ fun Composer(
             .padding(horizontal = OrchDimens.ScreenPadding)
     ) {
         AnimatedVisibility(
-            visible = !hasTakeover && activeMention != null && mentionSuggestions.isNotEmpty(),
+            visible = activeMention != null && mentionSuggestions.isNotEmpty(),
             enter = OrchMotion.DisclosureEnter,
             exit = OrchMotion.DisclosureExit
         ) {
@@ -314,8 +303,8 @@ fun Composer(
                     .obsidianGlass(
                         hazeState = hazeState,
                         shape = capsuleShape,
-                        tintAlpha = if (micActive || hasTakeover) 0.16f else 0.12f,
-                        strongBorder = micActive || hasTakeover
+                        tintAlpha = if (micActive) 0.16f else 0.12f,
+                        strongBorder = micActive
                     )
                     .animateContentSize(animationSpec = OrchMotion.GentleSize)
                     .padding(horizontal = 6.dp, vertical = 6.dp)
@@ -323,20 +312,6 @@ fun Composer(
                 if (tasks.isNotEmpty()) {
                     DockedTasksBar(tasks)
                 }
-                if (pendingApproval != null && onApproveTool != null) {
-                    ComposerApprovalContent(
-                        approval = pendingApproval,
-                        queueCount = pendingApprovalCount.coerceAtLeast(1),
-                        onApprove = onApproveTool,
-                    )
-                } else if (pendingSuspension != null && onRespondSuspension != null) {
-                    ComposerSuspensionContent(
-                        suspension = pendingSuspension,
-                        queueCount = pendingSuspensionCount.coerceAtLeast(1),
-                        onRespond = onRespondSuspension,
-                        onOpenFile = { path -> onOpenFile?.invoke(path) },
-                    )
-                } else {
                 if (attachments.isNotEmpty()) {
                     AttachmentStrip(attachments, onRemoveAttachment)
                 }
@@ -529,7 +504,6 @@ fun Composer(
                             }
                         }
                     }
-                }
                 }
             }
         }

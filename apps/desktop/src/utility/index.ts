@@ -112,6 +112,7 @@ class LocalUtilityService {
     { controller: AbortController; reader?: ReadableStreamDefaultReader<Uint8Array> }
   >();
   private readonly ptys = new Map<string, pty.IPty>();
+  private readonly ptyFlushTimers = new Map<string, { buf: string; timer: NodeJS.Timeout }>();
   private readonly watchers = new Map<
     string,
     {
@@ -272,6 +273,11 @@ class LocalUtilityService {
     }
     this.activeRequests.clear();
 
+    for (const pending of this.ptyFlushTimers.values()) {
+      clearTimeout(pending.timer);
+    }
+    this.ptyFlushTimers.clear();
+
     for (const term of this.ptys.values()) {
       try {
         term.kill();
@@ -302,6 +308,11 @@ class LocalUtilityService {
         term.resize(Math.max(20, msg.cols), Math.max(10, msg.rows));
       }
     } else if (msg.kind === "term-close") {
+      const pending = this.ptyFlushTimers.get(msg.termId);
+      if (pending) {
+        clearTimeout(pending.timer);
+        this.ptyFlushTimers.delete(msg.termId);
+      }
       const term = this.ptys.get(msg.termId);
       if (term) {
         this.ptys.delete(msg.termId);
@@ -380,10 +391,14 @@ class LocalUtilityService {
         const { done, value } = await reader.read();
         if (done || controller.signal.aborted) break;
         if (value && value.byteLength > 0) {
+          const chunk =
+            value.byteOffset === 0 && value.byteLength === value.buffer.byteLength
+              ? value
+              : value.slice();
           port.postMessage({
             kind: "http-chunk",
             id: msg.id,
-            chunk: Uint8Array.from(value),
+            chunk,
           });
         }
       }
@@ -434,17 +449,41 @@ class LocalUtilityService {
       });
       this.ptys.set(termId, term);
 
-      term.onData((data) => {
-        if (this.activePort === port) {
+      const flushTerm = () => {
+        const entry = this.ptyFlushTimers.get(termId);
+        if (!entry) return;
+        this.ptyFlushTimers.delete(termId);
+        if (entry.buf && this.activePort === port) {
           port.postMessage({
             kind: "term-event",
             termId,
-            event: { type: "data", data },
+            event: { type: "data", data: entry.buf },
           });
         }
+      };
+
+      term.onData((data) => {
+        if (this.activePort !== port) return;
+        const existingBuf = this.ptyFlushTimers.get(termId);
+        if (existingBuf) {
+          existingBuf.buf += data;
+          if (existingBuf.buf.length >= 16_384) {
+            clearTimeout(existingBuf.timer);
+            flushTerm();
+          }
+          return;
+        }
+        const timer = setTimeout(flushTerm, 16);
+        timer.unref();
+        this.ptyFlushTimers.set(termId, { buf: data, timer });
       });
 
       term.onExit((ev) => {
+        const pendingTerm = this.ptyFlushTimers.get(termId);
+        if (pendingTerm) {
+          clearTimeout(pendingTerm.timer);
+          flushTerm();
+        }
         if (this.ptys.get(termId) === term) {
           this.ptys.delete(termId);
         }
@@ -527,6 +566,32 @@ class LocalUtilityService {
       return () => this.releaseWatcher(trimmed);
     }
 
+    const extraIgnored = new Set([
+      ...SKIP_DIRS,
+      ".git",
+      "node_modules",
+      ".pnpm-store",
+      "dist",
+      "build",
+      "out",
+      "target",
+      ".gradle",
+      ".next",
+      ".nuxt",
+      ".turbo",
+      ".cache",
+      ".parcel-cache",
+      ".vite",
+      "coverage",
+      "__pycache__",
+      ".venv",
+      "venv",
+      "vendor",
+      "Pods",
+      "DerivedData",
+      ".idea",
+    ]);
+
     const pending = new Set<string>();
     const state: {
       refCount: number;
@@ -537,28 +602,40 @@ class LocalUtilityService {
       refCount: 1,
       watcher: chokidar.watch(cwd, {
         ignoreInitial: true,
+        followSymlinks: false,
+        usePolling: false,
+        ignorePermissionErrors: true,
+        depth: 6,
         ignored: (filePath: string) =>
-          filePath.split(/[/\\]/).some((seg) => SKIP_DIRS.has(seg)),
+          filePath.split(/[/\\]/).some((seg) => extraIgnored.has(seg)),
       }),
       pending,
       timer: null,
     };
 
-    state.watcher.on("all", (_evName, changedPath) => {
+    const scheduleEmit = (changedPath: string) => {
       const rel = path.relative(cwd, changedPath).split(path.sep).join("/");
-      pending.add(rel || ".");
+      if (!rel || rel.split("/").some((seg) => extraIgnored.has(seg))) return;
+      if (pending.size < 64) {
+        pending.add(rel);
+      }
       if (state.timer) clearTimeout(state.timer);
       state.timer = setTimeout(() => {
         const paths = Array.from(pending.values());
         pending.clear();
+        if (paths.length === 0) return;
         this.events.publishUser(userId, {
           type: "workspace_files_changed",
           workspaceUri: trimmed,
           paths,
         });
-      }, 250);
+      }, 650);
       state.timer.unref();
-    });
+    };
+
+    state.watcher.on("add", scheduleEmit);
+    state.watcher.on("change", scheduleEmit);
+    state.watcher.on("unlink", scheduleEmit);
 
     state.watcher.on("error", (err) => {
       reportUtilityError(err, "watcher", { workspaceUri: trimmed });

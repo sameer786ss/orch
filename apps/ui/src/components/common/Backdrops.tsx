@@ -9,10 +9,10 @@ const SHADER_GL_ATTRS: WebGLContextAttributes = {
   stencil: false,
   preserveDrawingBuffer: false,
   failIfMajorPerformanceCaveat: true,
-  powerPreference: "high-performance",
+  powerPreference: "default",
 };
 
-const SHADER_MAX_PIXELS = 1280 * 720;
+const SHADER_MAX_PIXELS = __ORCH_IS_WEB__ ? 1280 * 720 : 960 * 540;
 const SHADER_STYLE = { width: "100%", height: "100%", display: "block" } as const;
 
 let webgl2Supported: boolean | null = null;

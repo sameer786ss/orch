@@ -156,20 +156,48 @@ async function loadFile(path: string): Promise<LoadedFile> {
   return { path, kind, content: file.content ?? "", truncated: file.truncated };
 }
 
-export function FileViewer({ path }: { path: string }) {
-  const version = useArtifactsStore((s) => s.fileVersions[path] ?? 0);
+function isWorkspaceRelativePath(path: string): boolean {
+  if (!path || path === ".") return false;
+  if (path.startsWith("/") || path.startsWith("~") || /^[a-zA-Z]:[\\/]/.test(path)) {
+    return false;
+  }
+  return true;
+}
+
+export function FileViewer({
+  path,
+  inlineContent,
+  label,
+}: {
+  path: string;
+  inlineContent?: string;
+  label?: string;
+}) {
+  const version = useArtifactsStore((s) => (path ? s.fileVersions[path] ?? 0 : 0));
   const [mode, setMode] = useState<"preview" | "code">("preview");
   const [file, setFile] = useState<LoadedFile | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [reload, setReload] = useState(0);
-  const current = file?.path === path ? file : null;
+  const displayPath = path || label || "Plan.md";
+  const canReadFromWorkspace = isWorkspaceRelativePath(path);
+  const current =
+    inlineContent !== undefined && !canReadFromWorkspace
+      ? { path: displayPath, kind: "markdown" as FileKind, content: inlineContent, truncated: false }
+      : file?.path === path
+        ? file
+        : null;
   const content = current?.content ?? "";
   const { copied, copy } = useCopy(content);
 
-  useEffect(() => setMode("preview"), [path]);
+  useEffect(() => setMode("preview"), [path, label]);
 
   useEffect(() => {
+    if (!canReadFromWorkspace) {
+      setLoading(false);
+      setError(inlineContent === undefined ? "File path is outside the active workspace." : null);
+      return;
+    }
     let cancelled = false;
     setLoading(true);
     setError(null);
@@ -181,15 +209,20 @@ export function FileViewer({ path }: { path: string }) {
       },
       (e) => {
         if (cancelled) return;
-        setFile(null);
-        setError(errorMessage(e));
+        if (inlineContent !== undefined) {
+          setFile({ path, kind: "markdown", content: inlineContent, truncated: false });
+          setError(null);
+        } else {
+          setFile(null);
+          setError(errorMessage(e));
+        }
         setLoading(false);
       },
     );
     return () => {
       cancelled = true;
     };
-  }, [path, version, reload]);
+  }, [path, version, reload, canReadFromWorkspace, inlineContent]);
 
   const kind = current?.kind;
   const isMarkdown = kind === "markdown";
@@ -198,7 +231,7 @@ export function FileViewer({ path }: { path: string }) {
   return (
     <>
       <div className="toolbar">
-        <Crumbs path={path} />
+        <Crumbs path={displayPath} />
         {current?.truncated && <span className="badge">Truncated</span>}
         {isText && (
           <div className="toolbar-group">
@@ -211,9 +244,11 @@ export function FileViewer({ path }: { path: string }) {
                 {mode === "preview" ? <Codicon name="code" /> : <Codicon name="eye" />}
               </IconButton>
             )}
-            <IconButton label="Reload" size="xs" disabled={loading} onClick={() => setReload((t) => t + 1)}>
-              <Codicon name="refresh" />
-            </IconButton>
+            {canReadFromWorkspace && (
+              <IconButton label="Reload" size="xs" disabled={loading} onClick={() => setReload((t) => t + 1)}>
+                <Codicon name="refresh" />
+              </IconButton>
+            )}
             <IconButton label={copied ? "Copied" : "Copy contents"} size="xs" disabled={!content} onClick={copy}>
               {copied ? <Codicon name="check" /> : <Codicon name="copy" />}
             </IconButton>
@@ -240,7 +275,7 @@ export function FileViewer({ path }: { path: string }) {
           <Markdown>{content}</Markdown>
         </div>
       ) : (
-        <SourceView key={path} path={path} content={content} />
+        <SourceView key={displayPath} path={displayPath} content={content} />
       )}
     </>
   );

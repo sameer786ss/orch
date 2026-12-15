@@ -1,11 +1,16 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MastraDBMessage, MastraMessagePart } from "@mastra/client-js";
+import {
+  extractUserMessageText,
+  inferToolDisplay,
+  type ToolDisplayInfo,
+  type ToolIcon,
+} from "@orch/protocol";
+import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
 import { Collapsible as CollapsiblePrimitive } from "radix-ui";
-import { extractUserMessageText, normalizeMastraMessage } from "../../lib/mastraMessages";
-import { MOTION_FAST } from "../../lib/motion";
+import { MOTION_EXPAND, MOTION_FAST } from "../../lib/motion";
 import { useChatStore } from "../../lib/store";
-import { inferToolDisplay, type ToolIcon } from "../../lib/toolDisplay";
 import { formatDurationSeconds, useCopy, useLiveDurationMs } from "../../lib/utils";
 import { Attachment } from "../common/Attachment";
 import { ChromeLogo } from "../common/BrandIcons";
@@ -118,13 +123,17 @@ function buildAssistantSegments(
   return segments;
 }
 
+function resolveToolDisplay(inv: ToolPart["toolInvocation"]): ToolDisplayInfo {
+  const precomputed = (inv as { display?: ToolDisplayInfo }).display;
+  if (precomputed) return precomputed;
+  return inferToolDisplay(inv.toolName, (inv.args ?? {}) as Record<string, unknown>);
+}
+
 function liveStatus(items: StepItem[]): string {
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i];
     if (item.kind === "tool" && toolStatus(item.part.toolInvocation) === "running") {
-      const inv = item.part.toolInvocation;
-      const args = (inv.args ?? {}) as Record<string, unknown>;
-      const info = inferToolDisplay(inv.toolName, args);
+      const info = resolveToolDisplay(item.part.toolInvocation);
       const target = (info.filename ?? info.targetText ?? "").replace(/\s+/g, " ").trim();
       return target ? `${info.activeLabel} ${target}` : info.activeLabel;
     }
@@ -187,7 +196,7 @@ function useLiveAutoScroll<T extends HTMLElement>(active: boolean, open: boolean
   return { ref, onScroll };
 }
 
-function ToolTarget({ toolName, info }: { toolName: string; info: ReturnType<typeof inferToolDisplay> }) {
+function ToolTarget({ toolName, info }: { toolName: string; info: ToolDisplayInfo }) {
   if (!info.connector && info.filename) {
     return (
       <FileChip
@@ -220,11 +229,7 @@ const ToolStep = memo(function ToolStep({ part }: { part: ToolPart }) {
   const [open, setOpen] = useState(false);
   const inv = part.toolInvocation;
   const status = toolStatus(inv);
-  const args = (inv.args ?? {}) as Record<string, unknown>;
-  const display = useMemo(
-    () => inferToolDisplay(inv.toolName, args),
-    [inv.toolName, args],
-  );
+  const display = useMemo(() => resolveToolDisplay(inv), [inv]);
   const liveOutput = useChatStore((s) => s.activeToolOutputs[inv.toolCallId]);
   const rawOutput = liveOutput ?? (inv.errorText || stringifyToolResult(inv.result));
   const output = rawOutput.trim();
@@ -263,13 +268,24 @@ const ToolStep = memo(function ToolStep({ part }: { part: ToolPart }) {
           <Codicon name="chevron-right" className="step-chevron chevron" />
         </div>
       </CollapsiblePrimitive.Trigger>
-      <CollapsiblePrimitive.Content className="step-body">
-        {hasOutput && (
-          <pre ref={outputScroll.ref} onScroll={outputScroll.onScroll} className="step-output selectable">
-            {output}
-          </pre>
+      <AnimatePresence initial={false}>
+        {open && (
+          <CollapsiblePrimitive.Content forceMount asChild>
+            <m.div
+              className="step-body"
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: "auto", opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={MOTION_EXPAND}
+              style={{ overflow: "hidden" }}
+            >
+              <pre ref={outputScroll.ref} onScroll={outputScroll.onScroll} className="step-output selectable">
+                {output}
+              </pre>
+            </m.div>
+          </CollapsiblePrimitive.Content>
         )}
-      </CollapsiblePrimitive.Content>
+      </AnimatePresence>
     </CollapsiblePrimitive.Root>
   );
 });
@@ -298,14 +314,28 @@ const ThinkingStep = memo(function ThinkingStep({
         <span className="disclosure-label">{label}</span>
         <Codicon name="chevron-right" className="chevron" />
       </CollapsiblePrimitive.Trigger>
-      <CollapsiblePrimitive.Content ref={scroll.ref} onScroll={scroll.onScroll} className="thinking">
-        <Markdown>{item.text.trim()}</Markdown>
-      </CollapsiblePrimitive.Content>
+      <AnimatePresence initial={false}>
+        {open && (
+          <CollapsiblePrimitive.Content forceMount asChild>
+            <m.div
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: "auto", opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={MOTION_EXPAND}
+              style={{ overflow: "hidden" }}
+            >
+              <div ref={scroll.ref} onScroll={scroll.onScroll} className="thinking">
+                <Markdown>{item.text.trim()}</Markdown>
+              </div>
+            </m.div>
+          </CollapsiblePrimitive.Content>
+        )}
+      </AnimatePresence>
     </CollapsiblePrimitive.Root>
   );
 });
 
-const WorkRun = memo(function WorkRun({
+export const WorkRun = memo(function WorkRun({
   active,
   stopped,
   items,
@@ -320,10 +350,11 @@ const WorkRun = memo(function WorkRun({
   const liveMs = useLiveDurationMs(active, null);
   const dur = formatDurationSeconds(liveMs, active);
   const stepSummary = !active && items.length > 0 ? `${items.length} ${items.length === 1 ? "step" : "steps"}` : null;
+  const statusBase = active ? liveStatus(items) : null;
   const baseLabel = active
     ? dur
-      ? `${liveStatus(items)} · ${dur}`
-      : liveStatus(items)
+      ? `${statusBase} · ${dur}`
+      : statusBase!
     : stopped
       ? dur
         ? `Stopped · ${dur}`
@@ -350,15 +381,29 @@ const WorkRun = memo(function WorkRun({
         <span className="disclosure-label truncate">{label}</span>
         <Codicon name="chevron-right" className="chevron" />
       </CollapsiblePrimitive.Trigger>
-      <CollapsiblePrimitive.Content ref={stepsScroll.ref} onScroll={stepsScroll.onScroll} className="steps">
-        {items.map((item) =>
-          item.kind === "reasoning" ? (
-            <ThinkingStep key={item.id} item={item} />
-          ) : (
-            <ToolStep key={item.id} part={item.part} />
-          ),
+      <AnimatePresence initial={false}>
+        {open && (
+          <CollapsiblePrimitive.Content forceMount asChild>
+            <m.div
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: "auto", opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={MOTION_EXPAND}
+              style={{ overflow: "hidden" }}
+            >
+              <div ref={stepsScroll.ref} onScroll={stepsScroll.onScroll} className="steps">
+                {items.map((item) =>
+                  item.kind === "reasoning" ? (
+                    <ThinkingStep key={item.id} item={item} />
+                  ) : (
+                    <ToolStep key={item.id} part={item.part} />
+                  ),
+                )}
+              </div>
+            </m.div>
+          </CollapsiblePrimitive.Content>
         )}
-      </CollapsiblePrimitive.Content>
+      </AnimatePresence>
     </CollapsiblePrimitive.Root>
   );
 });
@@ -411,8 +456,14 @@ function filePartSrc(part: RawFilePart): string | undefined {
   return `data:${mime};base64,${part.data}`;
 }
 
-function UserMessage({ message, animate }: { message: MastraDBMessage; animate: boolean }) {
-  const parts = message.content.parts ?? [];
+export const UserMessage = memo(function UserMessage({
+  message,
+  animate,
+}: {
+  message: MastraDBMessage;
+  animate: boolean;
+}) {
+  const parts = message.content?.parts ?? [];
   const text = extractUserMessageText(message);
   const files = parts.filter((p) => p.type === "file") as unknown as RawFilePart[];
 
@@ -444,27 +495,41 @@ function UserMessage({ message, animate }: { message: MastraDBMessage; animate: 
       <CopyAction text={text || undefined} createdAt={message.createdAt} label="Copy prompt" />
     </m.div>
   );
-}
+});
 
-function AssistantMessage({
-  message,
+export const AssistantTurn = memo(function AssistantTurn({
+  messages,
   streaming = false,
+  awaitingNextStep = false,
   stopped = false,
   notice = null,
   turnError = null,
-  animate,
+  animate = false,
 }: {
-  message: MastraDBMessage;
+  messages: MastraDBMessage[];
   streaming?: boolean;
+  awaitingNextStep?: boolean;
   stopped?: boolean;
   notice?: string | null;
   turnError?: string | null;
-  animate: boolean;
+  animate?: boolean;
 }) {
+  const combinedParts = useMemo(() => {
+    const out: MastraMessagePart[] = [];
+    for (const msg of messages) {
+      const parts = msg.content?.parts ?? [];
+      for (const part of parts) {
+        out.push(part);
+      }
+    }
+    return out;
+  }, [messages]);
+
   const segments = useMemo(
-    () => buildAssistantSegments(message.content.parts ?? [], streaming, stopped),
-    [message.content.parts, streaming, stopped],
+    () => buildAssistantSegments(combinedParts, streaming, stopped),
+    [combinedParts, streaming, stopped],
   );
+
   const fullText = useMemo(
     () =>
       segments
@@ -472,9 +537,11 @@ function AssistantMessage({
         .join("\n\n"),
     [segments],
   );
+
+  const lastMessage = messages[messages.length - 1];
   const lastSegment = segments[segments.length - 1];
   const runActive = lastSegment?.kind === "work" && lastSegment.active;
-  const pending = !notice && streaming && !runActive && segments.length === 0;
+  const pending = !notice && streaming && !runActive && (segments.length === 0 || awaitingNextStep);
 
   return (
     <m.div
@@ -484,7 +551,7 @@ function AssistantMessage({
       animate={{ opacity: 1, y: 0 }}
       transition={MOTION_FAST}
     >
-      {segments.map((segment) =>
+      {segments.map((segment, segIdx) =>
         segment.kind === "work" ? (
           <WorkRun
             key={segment.id}
@@ -498,7 +565,7 @@ function AssistantMessage({
             <span>{segment.message}</span>
           </div>
         ) : (
-          <Markdown key={segment.id} streaming={streaming}>
+          <Markdown key={segment.id} streaming={streaming && segIdx === segments.length - 1}>
             {segment.text}
           </Markdown>
         ),
@@ -515,10 +582,10 @@ function AssistantMessage({
           <span>{turnError}</span>
         </div>
       )}
-      {!streaming && <CopyAction text={fullText || undefined} createdAt={message.createdAt} />}
+      {!streaming && <CopyAction text={fullText || undefined} createdAt={lastMessage?.createdAt} />}
     </m.div>
   );
-}
+});
 
 export const Message = memo(function Message({
   message,
@@ -535,13 +602,11 @@ export const Message = memo(function Message({
   turnError?: string | null;
   animate?: boolean;
 }) {
-  const normalized = normalizeMastraMessage(message);
-  if (!normalized) return null;
-  if (normalized.role === "user") return <UserMessage message={normalized} animate={animate} />;
-  if (normalized.role === "assistant") {
+  if (message.role === "user") return <UserMessage message={message} animate={animate} />;
+  if (message.role === "assistant") {
     return (
-      <AssistantMessage
-        message={normalized}
+      <AssistantTurn
+        messages={[message]}
         streaming={streaming}
         stopped={stopped}
         notice={notice}
