@@ -13,11 +13,13 @@ const NEAR_BOTTOM_PX = 100;
 export function MessageList() {
   const currentSessionId = useChatStore((s) => s.currentSessionId);
   const messages = useChatStore((s) => s.messages);
-  const optimisticUser = useChatStore((s) => s.optimisticUser);
-  const activeTurn = useChatStore((s) => s.activeTurn);
+  const activeMessage = useChatStore((s) => s.activeMessage);
+  const activeRev = useChatStore((s) => s.activeRev);
   const queuedSteers = useChatStore((s) => s.queuedSteers);
-  const renderKeys = useChatStore((s) => s.renderKeys);
   const streaming = useChatStore((s) => s.streaming);
+  const stopped = useChatStore((s) => s.stopped);
+  const notice = useChatStore((s) => s.notice);
+  const turnError = useChatStore((s) => s.turnError);
   const hasMore = useChatStore((s) => s.hasMoreMessages);
   const loadingEarlier = useChatStore((s) => s.loadingEarlierMessages);
   const loadEarlier = useChatStore((s) => s.loadEarlierMessages);
@@ -31,7 +33,6 @@ export function MessageList() {
   const lastCommittedCount = useRef(0);
   const prevHeight = useRef(0);
   const prevScrollTop = useRef(0);
-  const lastOptimisticId = useRef<string | null>(null);
   const lastSteerCount = useRef(0);
 
   const pinToBottom = useCallback(() => {
@@ -78,8 +79,6 @@ export function MessageList() {
     };
   }, []);
 
-  const activeRev = activeTurn?.rev ?? -1;
-
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -88,7 +87,6 @@ export function MessageList() {
       lastCommittedCount.current = 0;
       prevHeight.current = 0;
       prevScrollTop.current = 0;
-      lastOptimisticId.current = null;
       lastSteerCount.current = 0;
       pinned.current = true;
     }
@@ -106,18 +104,12 @@ export function MessageList() {
     prevHeight.current = 0;
     prevScrollTop.current = 0;
 
-    const optId = optimisticUser?.id ?? null;
-    const hadOptimistic = lastOptimisticId.current !== null;
-    const newOptimistic = optId !== null && optId !== lastOptimisticId.current;
-    lastOptimisticId.current = optId;
-
     const newSteer = queuedSteers.length > lastSteerCount.current;
     lastSteerCount.current = queuedSteers.length;
 
     const userJustSent =
-      newOptimistic ||
-      newSteer ||
-      (!hadOptimistic && delta > 0 && messages[messages.length - 1]?.role === "user");
+      newSteer || (delta > 0 && messages[messages.length - 1]?.role === "user");
+
     if (userJustSent && streaming) {
       pinToBottom();
       return;
@@ -127,13 +119,7 @@ export function MessageList() {
     } else if (streaming) {
       setShowJump(true);
     }
-  }, [currentSessionId, messages, optimisticUser, activeRev, queuedSteers.length, streaming, pinToBottom]);
-
-  const rendered = [
-    ...messages.map((message) => ({ message, live: false })),
-    ...(optimisticUser ? [{ message: optimisticUser, live: true }] : []),
-    ...(activeTurn ? [{ message: activeTurn.message, live: true }] : []),
-  ];
+  }, [currentSessionId, messages, activeRev, queuedSteers.length, streaming, pinToBottom]);
 
   return (
     <div className="chat-body">
@@ -158,9 +144,30 @@ export function MessageList() {
               </Button>
             </div>
           )}
-          {rendered.map(({ message, live }) => (
-            <Message key={renderKeys[message.id] ?? message.id} message={message} animate={live} />
-          ))}
+          {messages.map((message, idx) => {
+            const isLast = !activeMessage && idx === messages.length - 1;
+            return (
+              <Message
+                key={message.id}
+                message={message}
+                streaming={isLast && streaming && !activeMessage}
+                stopped={isLast && stopped}
+                notice={isLast && !activeMessage ? notice : null}
+                turnError={isLast && !activeMessage ? turnError : null}
+              />
+            );
+          })}
+          {activeMessage && (
+            <Message
+              key={`live-${activeMessage.id}-${activeRev}`}
+              message={activeMessage}
+              streaming={streaming}
+              stopped={stopped}
+              notice={notice}
+              turnError={turnError}
+              animate
+            />
+          )}
           {queuedSteers.map((steerText, idx) => (
             <m.div
               key={`queued-${idx}-${steerText.slice(0, 24)}`}

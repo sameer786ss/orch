@@ -1,5 +1,5 @@
 import { memo } from "react";
-import { useUploadImageUrl, useWorkspaceImageUrl } from "../../lib/images";
+import { useWorkspaceImageUrl } from "../../lib/images";
 import { Codicon } from "../ui/Codicon";
 import { FileIcon } from "./FileIcon";
 
@@ -7,7 +7,6 @@ interface AttachmentProps {
   name: string;
   isImage: boolean;
   path?: string;
-  uploadKey?: string;
   previewUrl?: string;
   onOpen?: () => void;
   onRemove?: () => void;
@@ -17,16 +16,14 @@ export const Attachment = memo(function Attachment({
   name,
   isImage,
   path,
-  uploadKey,
   previewUrl,
   onOpen,
   onRemove,
 }: AttachmentProps) {
-  const uploadSrc = useUploadImageUrl(isImage && uploadKey ? uploadKey : null);
   const workspaceSrc = useWorkspaceImageUrl(
-    isImage && !uploadSrc && !previewUrl && path && !path.startsWith("web:") ? path : null,
+    isImage && !previewUrl && path && !path.startsWith("web:") ? path : null,
   );
-  const src = previewUrl ?? uploadSrc ?? workspaceSrc;
+  const src = previewUrl ?? workspaceSrc;
 
   return (
     <div

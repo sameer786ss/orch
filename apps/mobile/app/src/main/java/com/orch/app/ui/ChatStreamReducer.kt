@@ -4,38 +4,52 @@ import com.orch.app.chat.ChatRow
 import com.orch.app.chat.EarlierRow
 import com.orch.app.chat.QueuedRow
 import com.orch.app.chat.rowsOf
-import com.orch.app.data.ArtifactLoader
 import com.orch.app.data.OrchSentry
-import com.orch.app.protocol.ChatMessageViewDto
-import com.orch.app.protocol.ItemDeltaType
-import com.orch.app.protocol.MessageItemView
-import com.orch.app.protocol.MessageRole
-import com.orch.app.protocol.ModelOptionDto
+import com.orch.app.protocol.ChatItem
+import com.orch.app.protocol.ChatMessage
+import com.orch.app.protocol.MastraDBMessage
+import com.orch.app.protocol.MastraMessagePart
+import com.orch.app.protocol.MastraMessagesPage
+import com.orch.app.protocol.MastraTaskItem
+import com.orch.app.protocol.MastraTokenUsagePayload
+import com.orch.app.protocol.MastraUpdateEventPayload
+import com.orch.app.protocol.MessageAttachment
 import com.orch.app.protocol.OrchConstants
-import com.orch.app.protocol.ProjectDto
-import com.orch.app.protocol.SessionHistoryResponseDto
-import com.orch.app.protocol.SessionSummaryDto
-import com.orch.app.protocol.ThinkingLevel
-import com.orch.app.protocol.TurnUsageDto
-import com.orch.app.protocol.UiStreamEvent
+import com.orch.app.protocol.OrchJson
+import com.orch.app.protocol.PendingApprovalItem
+import com.orch.app.protocol.PendingSuspensionItem
+import com.orch.app.protocol.ToolCallStatus
+import com.orch.app.protocol.bool
+import com.orch.app.protocol.inferToolDisplay
+import com.orch.app.protocol.model.AgentMode
+import com.orch.app.protocol.model.ModelOption
+import com.orch.app.protocol.model.Project
+import com.orch.app.protocol.model.ThinkingLevel
+import com.orch.app.protocol.parseIsoMillis
+import com.orch.app.protocol.str
 import io.sentry.SentryLevel
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlin.math.roundToInt
 
 const val DEFAULT_WORKSPACE_NAME = "General"
 
-val ModelOptionDto.defaultThinkingEffort: ThinkingLevel
+val ModelOption.defaultThinkingEffort: ThinkingLevel
     get() = thinkingLevels.firstOrNull { it == OrchConstants.DEFAULT_THINKING_LEVEL }
         ?: thinkingLevels.firstOrNull()
         ?: OrchConstants.DEFAULT_THINKING_LEVEL
 
-fun resolveThinkingEffort(model: ModelOptionDto, preferred: ThinkingLevel?): ThinkingLevel {
+fun resolveThinkingEffort(model: ModelOption, preferred: ThinkingLevel?): ThinkingLevel {
     if (model.thinkingLevels.isEmpty()) return OrchConstants.DEFAULT_THINKING_LEVEL
     if (preferred != null && preferred in model.thinkingLevels) return preferred
     return model.defaultThinkingEffort
 }
 
 data class ModelUi(
-    val models: List<ModelOptionDto> = emptyList(),
+    val models: List<ModelOption> = emptyList(),
     val selectedModelId: String = "",
     val thinkingEffort: ThinkingLevel = OrchConstants.DEFAULT_THINKING_LEVEL
 )
@@ -57,21 +71,19 @@ data class SessionTokenUsage(
     companion object {
         val ZERO = SessionTokenUsage()
 
-        fun from(usage: TurnUsageDto): SessionTokenUsage = SessionTokenUsage(
-            contextTokens = usage.contextTokens,
-            inputTokens = usage.inputTokens,
-            outputTokens = usage.outputTokens,
-            cachedTokens = usage.cachedTokens,
-            reasoningTokens = usage.reasoningTokens
-        )
-
-        fun from(summary: SessionSummaryDto): SessionTokenUsage = SessionTokenUsage(
-            contextTokens = summary.latestContextTokens,
-            inputTokens = summary.totalInputTokens,
-            outputTokens = summary.totalOutputTokens,
-            cachedTokens = 0L,
-            reasoningTokens = 0L
-        )
+        fun from(usage: MastraTokenUsagePayload): SessionTokenUsage {
+            val inp = if (usage.promptTokens > 0L) usage.promptTokens else usage.input
+            val out = if (usage.completionTokens > 0L) usage.completionTokens else usage.output
+            val cached = usage.cachedInputTokens ?: usage.cacheRead ?: 0L
+            val ctx = usage.contextTokens ?: usage.totalTokens ?: (inp + out)
+            return SessionTokenUsage(
+                contextTokens = ctx,
+                inputTokens = inp,
+                outputTokens = out,
+                cachedTokens = cached,
+                reasoningTokens = usage.reasoningTokens ?: 0L,
+            )
+        }
     }
 }
 
@@ -81,8 +93,12 @@ data class ChatUi(
     val streaming: Boolean = false,
     val loading: Boolean = false,
     val loadFailed: Boolean = false,
-    val project: ProjectDto? = null,
+    val project: Project? = null,
     val projectLocked: Boolean = false,
+    val modeId: AgentMode = AgentMode.BUILD,
+    val pendingApprovals: List<PendingApprovalItem> = emptyList(),
+    val pendingSuspensions: List<PendingSuspensionItem> = emptyList(),
+    val tasks: List<MastraTaskItem> = emptyList(),
     val usage: SessionTokenUsage = SessionTokenUsage.ZERO
 ) {
     val contextTokens: Long get() = usage.contextTokens
@@ -104,23 +120,158 @@ internal enum class PublishUrgency {
     NOW
 }
 
+private val FILE_WRITE_TOOL_NAMES = setOf(
+    "mastra_workspace_write_file",
+    "mastra_workspace_edit_file",
+    "mastra_workspace_apply_patch",
+    "mastra_workspace_ast_edit",
+    "mastra_workspace_delete",
+)
+
+private fun stringifyResult(el: JsonElement?): String? = when (el) {
+    null -> null
+    is JsonPrimitive -> el.contentOrNull
+    else -> el.toString()
+}
+
+private fun MastraMessagePart.toAttachment(index: Int): MessageAttachment? {
+    if (type != "file") return null
+    val mime = mediaType ?: mimeType ?: "application/octet-stream"
+    val isImg = mime.startsWith("image/")
+    val src = data?.let { d ->
+        when {
+            d.startsWith("data:") || d.startsWith("http") || d.startsWith("content:") -> d
+            else -> "data:$mime;base64,$d"
+        }
+    }
+    return MessageAttachment(
+        name = filename ?: "Attachment ${index + 1}",
+        mime = mime,
+        isImage = isImg,
+        dataUri = src,
+    )
+}
+
+fun MastraDBMessage.toChatMessage(
+    streaming: Boolean = false,
+    liveOutputs: Map<String, String> = emptyMap(),
+    notice: String? = null,
+    error: String? = null,
+    stopped: Boolean = false,
+): ChatMessage {
+    val isUser = role == "user"
+    val ts = parseIsoMillis(createdAt)
+    val parts = content.parts
+
+    if (isUser) {
+        val text = parts.filter { it.type == "text" }.mapNotNull { it.text }.joinToString("\n").ifBlank { null }
+        val attachments = parts.mapIndexedNotNull { idx, p -> p.toAttachment(idx) }
+        return ChatMessage(
+            id = id,
+            isUser = true,
+            tsMillis = ts,
+            text = text,
+            attachments = attachments,
+        )
+    }
+
+    val items = ArrayList<ChatItem>()
+    var hasWork = false
+    var workIndex = 0
+    var extractedError = error
+
+    fun ensureWork() {
+        if (!hasWork) {
+            hasWork = true
+            items += ChatItem.Work(id = "$id:w:${workIndex++}", active = streaming, stopped = stopped)
+        }
+    }
+
+    parts.forEachIndexed { idx, part ->
+        when (part.type) {
+            "reasoning" -> {
+                val txt = part.reasoning.orEmpty()
+                if (txt.isNotBlank() || streaming) {
+                    ensureWork()
+                    items += ChatItem.Reasoning(
+                        id = "$id:r:$idx",
+                        text = txt,
+                        active = streaming && idx == parts.lastIndex,
+                    )
+                }
+            }
+            "tool-invocation" -> {
+                val inv = part.toolInvocation ?: return@forEachIndexed
+                ensureWork()
+                val status = when {
+                    inv.state == "output-error" || inv.isError == true -> ToolCallStatus.ERROR
+                    inv.state == "result" || inv.state == "output-denied" -> ToolCallStatus.COMPLETED
+                    else -> ToolCallStatus.RUNNING
+                }
+                val live = liveOutputs[inv.toolCallId]
+                val output = live ?: inv.errorText ?: stringifyResult(inv.result)
+                items += ChatItem.ToolCall(
+                    id = inv.toolCallId,
+                    name = inv.toolName,
+                    status = status,
+                    display = inferToolDisplay(inv.toolName, inv.args),
+                    output = output,
+                )
+            }
+            "text" -> {
+                val txt = part.text.orEmpty()
+                if (txt.isNotBlank()) {
+                    if (hasWork) {
+                        val lastW = items.indexOfLast { it is ChatItem.Work }
+                        if (lastW >= 0) {
+                            val w = items[lastW] as ChatItem.Work
+                            items[lastW] = w.copy(active = false)
+                        }
+                        hasWork = false
+                    }
+                    items += ChatItem.Text(id = "$id:t:$idx", text = txt)
+                }
+            }
+            "error" -> {
+                extractedError = part.error?.message ?: "Agent error"
+            }
+        }
+    }
+
+    return ChatMessage(
+        id = id,
+        isUser = false,
+        tsMillis = ts,
+        items = items,
+        streaming = streaming,
+        notice = notice,
+        error = extractedError,
+    )
+}
+
 internal class ChatTurnBuffer(
-    private val artifactLoader: ArtifactLoader,
     private val onFileWritten: (String?) -> Unit,
     private val emitNotice: (String) -> Unit,
     private val onScheduleSessionsRefresh: () -> Unit,
 ) {
-    val committedMessages = ArrayList<ChatMessageViewDto>()
+    val committedMessages = ArrayList<ChatMessage>()
     var committedRows: List<ChatRow> = emptyList()
-    var optimisticUser: ChatMessageViewDto? = null
+    var optimisticUser: ChatMessage? = null
     var optimisticPreviewUris: List<String?> = emptyList()
 
-    var activeMessage: ChatMessageViewDto? = null
-    var activeTurnUsage: TurnUsageDto? = null
+    private var activeRawMessage: MastraDBMessage? = null
+    private val liveToolOutputs = HashMap<String, String>()
+    var activeMessage: ChatMessage? = null
     var activeTurnCancelled = false
+    var activeNotice: String? = null
+    var activeError: String? = null
     var queuedSteers: List<String> = emptyList()
+    var modeId: AgentMode = AgentMode.BUILD
+    var pendingApprovals: List<PendingApprovalItem> = emptyList()
+    var pendingSuspensions: List<PendingSuspensionItem> = emptyList()
+    var tasks: List<MastraTaskItem> = emptyList()
     var turnPhase: TurnPhase = TurnPhase.IDLE
-    var nextBefore: Long? = null
+    var nextPage: Int = 0
     var hasMore: Boolean = false
     var sessionUsage: SessionTokenUsage = SessionTokenUsage.ZERO
 
@@ -132,303 +283,312 @@ internal class ChatTurnBuffer(
         committedRows = emptyList()
         optimisticUser = null
         optimisticPreviewUris = emptyList()
+        activeRawMessage = null
+        liveToolOutputs.clear()
         activeMessage = null
-        activeTurnUsage = null
         activeTurnCancelled = false
+        activeNotice = null
+        activeError = null
         queuedSteers = emptyList()
+        modeId = AgentMode.BUILD
+        pendingApprovals = emptyList()
+        pendingSuspensions = emptyList()
         turnPhase = TurnPhase.IDLE
-        nextBefore = null
+        nextPage = 0
         hasMore = false
         sessionUsage = SessionTokenUsage.ZERO
+        tasks = emptyList()
     }
 
-    fun applyHistoryReset(hist: SessionHistoryResponseDto) {
-        artifactLoader.putDiffs(hist.diffs)
+    fun applyHistoryReset(page: MastraMessagesPage, isRunning: Boolean) {
         committedMessages.clear()
-        committedMessages.addAll(hist.messages)
+        val ordered = page.messages.reversed()
+        ordered.mapTo(committedMessages) { it.toChatMessage(streaming = false) }
         committedRows = committedMessages.flatMap { rowsOf(it) }
         optimisticUser = null
         optimisticPreviewUris = emptyList()
+        activeRawMessage = null
+        liveToolOutputs.clear()
         activeMessage = null
-        activeTurnUsage = null
         activeTurnCancelled = false
+        activeNotice = null
+        activeError = null
         queuedSteers = emptyList()
-        turnPhase = if (hist.isRunning) TurnPhase.STREAMING else TurnPhase.IDLE
-        nextBefore = hist.nextBefore
-        hasMore = hist.hasMore
-        hist.latestUsage?.let { sessionUsage = SessionTokenUsage.from(it) }
+        turnPhase = if (isRunning) TurnPhase.STREAMING else TurnPhase.IDLE
+        nextPage = 1
+        hasMore = page.hasMore
     }
 
-    fun prependHistory(hist: SessionHistoryResponseDto) {
-        if (hist.messages.isNotEmpty()) {
-            val existingIds = committedMessages.mapTo(HashSet()) { it.id }
-            val fresh = hist.messages.filter { existingIds.add(it.id) }
-            if (fresh.isNotEmpty()) {
-                committedMessages.addAll(0, fresh)
-                committedRows = fresh.flatMap { rowsOf(it) } + committedRows
-            }
-        }
-        hasMore = hist.hasMore
-        nextBefore = hist.nextBefore
-    }
-
-    fun commitOptimisticUserIfPresent() {
-        val pendingUser = optimisticUser ?: return
+    fun prependHistory(page: MastraMessagesPage) {
         val existingIds = committedMessages.mapTo(HashSet()) { it.id }
-        if (existingIds.add(pendingUser.id)) {
-            committedMessages.add(pendingUser)
-            committedRows = committedRows + rowsOf(pendingUser, previewUris = optimisticPreviewUris)
+        val fresh = page.messages.reversed()
+            .filter { existingIds.add(it.id) }
+            .map { it.toChatMessage(streaming = false) }
+        if (fresh.isNotEmpty()) {
+            committedMessages.addAll(0, fresh)
+            committedRows = fresh.flatMap { rowsOf(it) } + committedRows
         }
-        optimisticUser = null
-        optimisticPreviewUris = emptyList()
+        nextPage += 1
+        hasMore = page.hasMore
     }
 
-    private fun ensureActiveMessage(): ChatMessageViewDto {
-        activeMessage?.let { return it }
-        val created = ChatMessageViewDto(
-            id = "bot-${System.currentTimeMillis()}",
-            role = MessageRole.ASSISTANT,
-            ts = System.currentTimeMillis(),
-            streaming = true
-        )
-        activeMessage = created
-        return created
-    }
-
-    fun reduce(ev: UiStreamEvent): PublishUrgency = when (ev) {
-        is UiStreamEvent.TurnSync -> {
-            artifactLoader.putDiffs(ev.diffs)
-            val incoming = ev.messages
-            if (incoming.isNotEmpty()) {
-                val anchorIdx = incoming.firstOrNull()?.let { first ->
-                    committedMessages.indexOfFirst { it.id == first.id }
-                } ?: -1
-                if (anchorIdx > 0) {
-                    val prefix = committedMessages.subList(0, anchorIdx).toList()
-                    committedMessages.clear()
-                    committedMessages.addAll(prefix)
-                    committedMessages.addAll(incoming)
-                } else {
-                    committedMessages.clear()
-                    committedMessages.addAll(incoming)
-                }
-                committedRows = committedMessages.flatMap { rowsOf(it) }
-                val pending = optimisticUser
-                if (pending != null && incoming.takeLast(2).any { it.role == MessageRole.USER && (it.text ?: "") == (pending.text ?: "") }) {
+    fun reduceControllerEvent(ev: JsonObject): PublishUrgency {
+        return when (ev.str("type")) {
+            "agent_start" -> {
+                turnPhase = TurnPhase.STREAMING
+                activeTurnCancelled = false
+                activeNotice = null
+                activeError = null
+                PublishUrgency.NOW
+            }
+            "agent_end" -> {
+                val reason = ev.str("reason")
+                val aborted = reason == "aborted"
+                activeTurnCancelled = aborted
+                finalizeActiveTurn(aborted, keepSuspensions = reason == "suspended")
+                onScheduleSessionsRefresh()
+                PublishUrgency.NOW
+            }
+            "message_start" -> {
+                val rawEl = ev["message"] ?: return PublishUrgency.NONE
+                val msg = OrchJson.decodeFromJsonElement(MastraDBMessage.serializer(), rawEl)
+                if (msg.role == "user") {
                     optimisticUser = null
                     optimisticPreviewUris = emptyList()
-                }
-            }
-            activeMessage = ev.activeTurn
-            queuedSteers = ev.steering
-            turnPhase = if (ev.isRunning) TurnPhase.STREAMING else TurnPhase.IDLE
-            PublishUrgency.NOW
-        }
-
-        is UiStreamEvent.TurnStart -> {
-            val hadAssistantActivity = activeMessage?.items?.any { item ->
-                item !is MessageItemView.Work
-            } == true || !activeMessage?.notice.isNullOrBlank() || !activeMessage?.error.isNullOrBlank()
-            if (hadAssistantActivity) {
-                finalizeActiveTurn(aborted = false)
-            }
-            turnPhase = TurnPhase.STREAMING
-            activeTurnCancelled = false
-            activeTurnUsage = null
-            activeMessage = ChatMessageViewDto(
-                id = ev.messageId,
-                role = MessageRole.ASSISTANT,
-                ts = ev.ts,
-                items = listOf(MessageItemView.Work(id = ev.workId, active = true, stopped = false)),
-                streaming = true
-            )
-            PublishUrgency.NOW
-        }
-
-        is UiStreamEvent.UserCommitted -> {
-            val hadAssistantActivity = activeMessage?.items?.any { item ->
-                item !is MessageItemView.Work
-            } == true || !activeMessage?.notice.isNullOrBlank() || !activeMessage?.error.isNullOrBlank()
-            if (hadAssistantActivity) {
-                finalizeActiveTurn(aborted = false)
-            }
-            if (optimisticUser != null) {
-                commitOptimisticUserIfPresent()
-            } else {
-                ev.message?.let { serverMsg ->
-                    if (committedMessages.none { it.id == serverMsg.id }) {
-                        committedMessages.add(serverMsg)
-                        committedRows = committedRows + rowsOf(serverMsg)
+                    queuedSteers = emptyList()
+                    val chatMsg = msg.toChatMessage()
+                    if (committedMessages.none { it.id == chatMsg.id }) {
+                        committedMessages += chatMsg
+                        committedRows = committedRows + rowsOf(chatMsg)
                     }
-                }
-            }
-            PublishUrgency.NOW
-        }
-
-        is UiStreamEvent.QueueUpdated -> {
-            queuedSteers = ev.steering
-            PublishUrgency.NOW
-        }
-
-        is UiStreamEvent.ItemDelta -> {
-            turnPhase = TurnPhase.STREAMING
-            val base = ensureActiveMessage()
-            val nextItems = base.items.mapTo(ArrayList(base.items.size + 1)) { item ->
-                if (ev.itemType == ItemDeltaType.TEXT) {
-                    when (item) {
-                        is MessageItemView.Work -> item.copy(active = false)
-                        is MessageItemView.Reasoning -> item.copy(active = false)
-                        else -> item
-                    }
+                    onScheduleSessionsRefresh()
+                    PublishUrgency.NOW
                 } else {
-                    item
+                    if (activeRawMessage != null && activeRawMessage?.id != msg.id) {
+                        finalizeActiveTurn(aborted = false)
+                    }
+                    turnPhase = TurnPhase.STREAMING
+                    activeRawMessage = msg
+                    activeMessage = msg.toChatMessage(
+                        streaming = true,
+                        liveOutputs = liveToolOutputs,
+                        notice = activeNotice,
+                        error = activeError,
+                    )
+                    PublishUrgency.NOW
                 }
             }
-            val idx = nextItems.indexOfFirst { item ->
-                when (item) {
-                    is MessageItemView.Reasoning -> ev.itemType == ItemDeltaType.REASONING && item.id == ev.itemId
-                    is MessageItemView.Text -> ev.itemType == ItemDeltaType.TEXT && item.id == ev.itemId
-                    else -> false
+            "message_update" -> {
+                val msgId = ev.str("id") ?: return PublishUrgency.NONE
+                val sub = ev["event"] ?: return PublishUrgency.NONE
+                val payload = OrchJson.decodeFromJsonElement(MastraUpdateEventPayload.serializer(), sub)
+                val target = activeRawMessage?.takeIf { it.id == msgId } ?: return PublishUrgency.NONE
+                val nextParts = target.content.parts.toMutableList()
+                when (payload.type) {
+                    "text-delta" -> {
+                        val delta = payload.delta.orEmpty()
+                        val last = nextParts.lastOrNull()
+                        if (last != null && last.type == "text") {
+                            nextParts[nextParts.lastIndex] = last.copy(text = (last.text ?: "") + delta)
+                        } else {
+                            nextParts += MastraMessagePart(type = "text", text = delta)
+                        }
+                    }
+                    "reasoning-delta" -> {
+                        val idx = payload.index ?: 0
+                        val delta = payload.delta.orEmpty()
+                        while (nextParts.size <= idx) nextParts += MastraMessagePart(type = "reasoning", reasoning = "")
+                        val cur = nextParts[idx]
+                        nextParts[idx] = if (cur.type == "reasoning") {
+                            cur.copy(reasoning = (cur.reasoning ?: "") + delta)
+                        } else {
+                            MastraMessagePart(type = "reasoning", reasoning = delta)
+                        }
+                    }
+                    "part" -> {
+                        val idx = payload.index ?: return PublishUrgency.NONE
+                        val part = payload.part ?: return PublishUrgency.NONE
+                        while (nextParts.size <= idx) nextParts += MastraMessagePart(type = "step-start")
+                        nextParts[idx] = part
+                        val inv = part.toolInvocation
+                        if (inv != null &&
+                            (inv.state == "result" || inv.state == "output-error") &&
+                            inv.toolName in FILE_WRITE_TOOL_NAMES
+                        ) {
+                            onFileWritten(inv.args?.str("path"))
+                        }
+                    }
+                }
+                val updated = target.copy(content = target.content.copy(parts = nextParts))
+                activeRawMessage = updated
+                activeMessage = updated.toChatMessage(
+                    streaming = true,
+                    liveOutputs = liveToolOutputs,
+                    notice = activeNotice,
+                    error = activeError,
+                )
+                PublishUrgency.SOON
+            }
+            "message_end" -> {
+                val msgId = ev.str("id")
+                if (activeRawMessage?.id == msgId) {
+                    finalizeActiveTurn(aborted = activeTurnCancelled)
+                    PublishUrgency.NOW
+                } else {
+                    PublishUrgency.NONE
                 }
             }
-            if (idx >= 0) {
-                nextItems[idx] = when (val existing = nextItems[idx]) {
-                    is MessageItemView.Reasoning -> existing.copy(text = existing.text + ev.delta, active = true)
-                    is MessageItemView.Text -> existing.copy(text = existing.text + ev.delta)
-                    else -> existing
+            "tool_update" -> {
+                val callId = ev.str("toolCallId") ?: return PublishUrgency.NONE
+                val partial = stringifyResult(ev["partialResult"]) ?: return PublishUrgency.NONE
+                liveToolOutputs[callId] = partial
+                activeRawMessage?.let {
+                    activeMessage = it.toChatMessage(true, liveToolOutputs, activeNotice, activeError)
                 }
-            } else {
-                nextItems += when (ev.itemType) {
-                    ItemDeltaType.REASONING -> MessageItemView.Reasoning(id = ev.itemId, text = ev.delta, active = true)
-                    ItemDeltaType.TEXT -> MessageItemView.Text(id = ev.itemId, text = ev.delta)
+                PublishUrgency.SOON
+            }
+            "shell_output" -> {
+                val callId = ev.str("toolCallId") ?: return PublishUrgency.NONE
+                val chunk = ev.str("output") ?: return PublishUrgency.NONE
+                liveToolOutputs[callId] = "${liveToolOutputs[callId].orEmpty()}$chunk"
+                activeRawMessage?.let {
+                    activeMessage = it.toChatMessage(true, liveToolOutputs, activeNotice, activeError)
                 }
+                PublishUrgency.SOON
             }
-            activeMessage = base.copy(items = nextItems)
-            PublishUrgency.SOON
-        }
-
-        is UiStreamEvent.ItemUpsert -> {
-            turnPhase = TurnPhase.STREAMING
-            val base = ensureActiveMessage()
-            val nextItems = base.items.toMutableList()
-            if (ev.workActive == true && nextItems.none { it is MessageItemView.Work && it.active }) {
-                nextItems += MessageItemView.Work(id = "work-${nextItems.size}", active = true, stopped = false)
+            "tool_end" -> {
+                val callId = ev.str("toolCallId") ?: return PublishUrgency.NONE
+                liveToolOutputs.remove(callId)
+                pendingApprovals = pendingApprovals.filterNot { it.toolCallId == callId }
+                pendingSuspensions = pendingSuspensions.filterNot { it.toolCallId == callId }
+                PublishUrgency.NOW
             }
-            val idx = nextItems.indexOfFirst { it.id == ev.item.id }
-            if (idx >= 0) {
-                nextItems[idx] = ev.item
-            } else {
-                nextItems += ev.item
+            "tool_approval_required" -> {
+                val callId = ev.str("toolCallId") ?: return PublishUrgency.NONE
+                val toolName = ev.str("toolName") ?: return PublishUrgency.NONE
+                val args = ev["args"] as? JsonObject
+                if (pendingApprovals.none { it.toolCallId == callId }) {
+                    pendingApprovals = pendingApprovals + PendingApprovalItem(callId, toolName, args)
+                }
+                PublishUrgency.NOW
             }
-            activeMessage = base.copy(
-                items = nextItems,
-                notice = ev.notice ?: base.notice,
-                error = ev.error ?: base.error
-            )
-            PublishUrgency.SOON
-        }
-
-        is UiStreamEvent.DiffReady -> {
-            artifactLoader.putDiff(ev.toolCallId, ev.diff)
-            PublishUrgency.NONE
-        }
-
-        is UiStreamEvent.FileWritten -> {
-            onFileWritten(ev.path)
-            PublishUrgency.NONE
-        }
-
-        is UiStreamEvent.UsageUpdated -> {
-            activeTurnUsage = ev.usage
-            sessionUsage = SessionTokenUsage.from(ev.usage)
-            PublishUrgency.SOON
-        }
-
-        is UiStreamEvent.TurnNotice -> {
-            activeMessage = ensureActiveMessage().copy(notice = ev.notice)
-            PublishUrgency.SOON
-        }
-
-        is UiStreamEvent.TurnError -> {
-            OrchSentry.captureMessage(
-                message = ev.message,
-                area = "chat",
-                action = "turn_error",
-                level = SentryLevel.ERROR
-            )
-            emitNotice(ev.message)
-            val base = ensureActiveMessage()
-            if (base.error == null) {
-                activeMessage = base.copy(error = ev.message)
+            "tool_suspended" -> {
+                val callId = ev.str("toolCallId") ?: return PublishUrgency.NONE
+                val toolName = ev.str("toolName") ?: return PublishUrgency.NONE
+                val suspendPayload = ev["suspendPayload"]
+                if (pendingSuspensions.none { it.toolCallId == callId }) {
+                    pendingSuspensions = pendingSuspensions + PendingSuspensionItem(callId, toolName, suspendPayload)
+                }
+                PublishUrgency.NOW
             }
-            PublishUrgency.NOW
-        }
-
-        is UiStreamEvent.TurnDone -> {
-            finalizeActiveTurn(aborted = ev.aborted)
-            PublishUrgency.NOW
+            "tool_suspension_cancelled" -> {
+                val callId = ev.str("toolCallId") ?: return PublishUrgency.NONE
+                pendingSuspensions = pendingSuspensions.filterNot { it.toolCallId == callId }
+                PublishUrgency.NOW
+            }
+            "mode_changed" -> {
+                modeId = if (ev.str("modeId") == "plan") AgentMode.PLAN else AgentMode.BUILD
+                PublishUrgency.NOW
+            }
+            "task_updated" -> {
+                val listEl = ev["tasks"]
+                tasks = if (listEl != null) {
+                    runCatching {
+                        OrchJson.decodeFromJsonElement(ListSerializer(MastraTaskItem.serializer()), listEl)
+                    }.getOrDefault(emptyList())
+                } else {
+                    emptyList()
+                }
+                PublishUrgency.NOW
+            }
+            "usage_update" -> {
+                val uEl = ev["total"] ?: ev["usage"] ?: return PublishUrgency.NONE
+                val u = OrchJson.decodeFromJsonElement(MastraTokenUsagePayload.serializer(), uEl)
+                sessionUsage = SessionTokenUsage.from(u)
+                PublishUrgency.SOON
+            }
+            "thread_title_updated", "om_thread_title_updated" -> {
+                onScheduleSessionsRefresh()
+                PublishUrgency.NONE
+            }
+            "info" -> {
+                val msg = ev.str("message")
+                activeNotice = msg
+                if (!msg.isNullOrBlank()) emitNotice(msg)
+                PublishUrgency.NOW
+            }
+            "error" -> {
+                val errObj = ev["error"] as? JsonObject
+                val msg = errObj?.str("message") ?: ev.str("message") ?: "Execution failed"
+                OrchSentry.captureMessage(
+                    message = msg,
+                    area = "chat",
+                    action = "turn_error",
+                    level = SentryLevel.ERROR,
+                )
+                activeError = msg
+                activeRawMessage?.let {
+                    activeMessage = it.toChatMessage(true, liveToolOutputs, activeNotice, activeError)
+                }
+                PublishUrgency.NOW
+            }
+            else -> PublishUrgency.NONE
         }
     }
 
-    fun finalizeActiveTurn(aborted: Boolean) {
-        commitOptimisticUserIfPresent()
-        val msg = activeMessage
+    fun finalizeActiveTurn(aborted: Boolean, keepSuspensions: Boolean = false) {
+        val raw = activeRawMessage
+        val msg = raw?.toChatMessage(
+            streaming = false,
+            liveOutputs = emptyMap(),
+            notice = activeNotice,
+            error = activeError,
+            stopped = aborted,
+        ) ?: activeMessage?.copy(streaming = false)
+
         if (msg != null) {
-            val closedItems = msg.items.map { item ->
-                when (item) {
-                    is MessageItemView.Work -> if (item.active) item.copy(active = false, stopped = aborted) else item
-                    is MessageItemView.Reasoning -> if (item.active) item.copy(active = false) else item
-                    else -> item
-                }
-            }
-            val finished = msg.copy(items = closedItems, streaming = false)
-            if (finished.items.isNotEmpty() || !finished.error.isNullOrBlank() || !finished.notice.isNullOrBlank()) {
-                val existingIds = committedMessages.mapTo(HashSet()) { it.id }
-                if (existingIds.add(finished.id)) {
-                    committedMessages.add(finished)
-                    committedRows = committedRows + rowsOf(finished, cancelled = aborted || activeTurnCancelled)
-                }
-            }
+            val idx = committedMessages.indexOfFirst { it.id == msg.id }
+            if (idx >= 0) committedMessages[idx] = msg else committedMessages += msg
+            committedRows = committedMessages.flatMap { rowsOf(it) }
         }
+        activeRawMessage = null
         activeMessage = null
-        activeTurnCancelled = false
-        queuedSteers = emptyList()
+        liveToolOutputs.clear()
+        pendingApprovals = emptyList()
+        if (!keepSuspensions) {
+            pendingSuspensions = emptyList()
+        }
         turnPhase = TurnPhase.IDLE
-        onScheduleSessionsRefresh()
     }
 
     fun buildChatSnapshot(previous: ChatUi): ChatUi {
-        val currentMsg = activeMessage
-        val isPendingLocal = turnPhase == TurnPhase.UPLOADING || turnPhase == TurnPhase.SENDING
-        val rows = buildList(committedRows.size + 8) {
-            if (hasMore) add(EarlierRow(loadingEarlier, earlierFailed))
-            addAll(committedRows)
-            optimisticUser?.let { addAll(rowsOf(it, previewUris = optimisticPreviewUris)) }
-            when {
-                currentMsg != null -> addAll(rowsOf(currentMsg, cancelled = activeTurnCancelled))
-                isPendingLocal -> addAll(
-                    rowsOf(
-                        ChatMessageViewDto(
-                            id = "pending-assistant",
-                            role = MessageRole.ASSISTANT,
-                            ts = System.currentTimeMillis(),
-                            streaming = true
-                        )
-                    )
-                )
-            }
-            queuedSteers.forEachIndexed { idx, steerText ->
-                add(QueuedRow(key = "queued:$idx", text = steerText))
-            }
+        val optimistic = optimisticUser
+        val active = activeMessage
+        val combined = ArrayList<ChatRow>(
+            committedRows.size + (if (hasMore) 1 else 0) + (if (optimistic != null) 1 else 0) + queuedSteers.size + 4
+        )
+        if (hasMore) {
+            combined += EarlierRow(loading = loadingEarlier, failed = earlierFailed)
         }
-        val isStreaming = (currentMsg?.streaming == true) || isPendingLocal
-        val hasUser = optimisticUser != null || committedMessages.any { it.role == MessageRole.USER }
-        val usage = activeTurnUsage?.let(SessionTokenUsage::from) ?: sessionUsage
+        combined.addAll(committedRows)
+        if (optimistic != null) {
+            combined += rowsOf(optimistic, previewUris = optimisticPreviewUris, rowPrefix = "opt:${optimistic.id}")
+        }
+        if (active != null) {
+            combined += rowsOf(active, cancelled = activeTurnCancelled, rowPrefix = "live:${active.id}")
+        }
+        queuedSteers.forEachIndexed { idx, s ->
+            combined += QueuedRow(key = "q:$idx", text = s)
+        }
         return previous.copy(
-            rows = rows,
-            streaming = isStreaming,
-            projectLocked = hasUser,
-            usage = usage
+            rows = combined,
+            streaming = turnPhase != TurnPhase.IDLE,
+            modeId = modeId,
+            pendingApprovals = pendingApprovals,
+            pendingSuspensions = pendingSuspensions,
+            tasks = tasks,
+            usage = sessionUsage,
+            projectLocked = previous.projectLocked || committedMessages.isNotEmpty() || optimistic != null || active != null,
         )
     }
 }

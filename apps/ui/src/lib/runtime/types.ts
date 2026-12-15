@@ -62,6 +62,8 @@ export interface AppRuntime {
   pickDirectory: () => Promise<string | null>;
   onConnectorCallback: (cb: (params: URLSearchParams) => void) => () => void;
   getActiveToken: () => Promise<string | null>;
+  readonly apiBaseUrl: string;
+  readonly fetch: typeof globalThis.fetch;
   readonly api: OrchFetchClient;
   openTerminal: (
     termId: string,

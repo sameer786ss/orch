@@ -1,9 +1,8 @@
-export const COMPACTION_TRIGGER_PERCENT = 80;
-export const AUTO_COMPACT_RATIO = COMPACTION_TRIGGER_PERCENT / 100;
-export const COMPACTION_KEEP_RECENT_TOKENS = 24_000;
+export const OM_OBSERVATION_TOKENS = 24_000;
+export const OM_REFLECTION_TOKENS = 40_000;
 
-export const MAX_ATTACHMENT_SOURCE_BYTES = 20 * 1024 * 1024;
-export const MAX_ATTACHMENT_TOTAL_BYTES = 25 * 1024 * 1024;
+export const MAX_ATTACHMENT_SOURCE_BYTES = 10 * 1024 * 1024;
+export const MAX_ATTACHMENT_TOTAL_BYTES = 15 * 1024 * 1024;
 
 export const MAX_DIR_ENTRIES = 5_000;
 export const MAX_SEARCH_RESULTS = 200;
@@ -21,6 +20,7 @@ export const DEFAULT_WEB_APP_URL = "https://orch.live";
 
 export const NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1";
 export const UTILITY_MODEL_ID = "gemini-3.5-flash-lite";
+export const ORCH_AGENT_CONTROLLER_ID = "orch";
 
 export const THINKING_LEVELS = ["low", "medium", "high"] as const;
 export type CanonicalThinkingLevel = (typeof THINKING_LEVELS)[number];

@@ -1,102 +1,63 @@
 import {
-  uploadBinaryFile,
-  type AttachmentRefDto,
-  type AttachmentViewDto,
-  type BudgetStatusDto,
-  type ChatMessageViewDto,
-  type ClientLimitsDto,
-  type FileDiffDocumentDto,
-  type ModelOptionDto,
-  type SessionSummaryDto,
-  type ThinkingLevel,
-  type UiStreamEventDto,
-} from "@orch/api-client";
+  isKnownAgentControllerEvent,
+  type AgentControllerEvent,
+  type AgentControllerSubscription,
+  type MastraDBMessage,
+  type MastraMessagePart,
+} from "@mastra/client-js";
+import type { AgentMode, ThinkingLevel } from "@orch/api-client";
 import {
   DEFAULT_MODEL_ID,
   DEFAULT_THINKING_LEVEL,
   THINKING_LEVELS,
-  applyUiStreamEvent,
-  toModelOptionDtos,
 } from "@orch/protocol";
 import { create } from "zustand";
-import { immer } from "zustand/middleware/immer";
 import { useArtifactsStore } from "./artifacts";
 import { registerAuthResetHandler, useAuthStore } from "./auth";
-import { registerDiffFetcher, seedDiffCache } from "./diffs";
-import type { PlatformAttachmentInput } from "./files";
-import { runtime } from "./runtime";
+import { attachmentsToMastraFiles, type PlatformAttachmentInput } from "./files";
+import { getOrchSessionClient, mastraClient } from "./mastraClient";
+import { ORCH_AGENT_CONTROLLER_ID } from "@orch/protocol";
+import { getActiveWorkspacePath } from "./projects";
+import { queryClient, queryKeys } from "./queryClient";
 import {
   addSentryBreadcrumb,
   captureSentryError,
   captureSentryMessage,
   syncSentryScopeContext,
 } from "./sentry";
-import { api, attachSessionStream, errorMessage, newId } from "./transport";
-import { useWorkspaceStore } from "./workspaces";
+import { errorMessage, newId } from "./transport";
 
 const MODEL_PREF_KEY = "orch.chat.model";
 const THINKING_PREF_KEY = "orch.chat.thinking";
 
-function parseThinkingLevel(raw: string | null | undefined): ThinkingLevel {
-  return raw && (THINKING_LEVELS as readonly string[]).includes(raw)
-    ? (raw as ThinkingLevel)
-    : DEFAULT_THINKING_LEVEL;
+export interface TaskItemSnapshot {
+  id: string;
+  content: string;
+  status: "pending" | "in_progress" | "completed";
+  activeForm: string;
 }
 
-interface ActiveTurnState {
-  message: ChatMessageViewDto;
-  rev: number;
+export interface PendingApprovalItem {
+  toolCallId: string;
+  toolName: string;
+  args?: Record<string, unknown>;
 }
 
-interface ChatState {
-  sessions: SessionSummaryDto[];
-  sessionsNextCursor: string | null;
-  loadingMoreSessions: boolean;
-  currentSessionId: string;
-  messages: ChatMessageViewDto[];
-  optimisticUser: ChatMessageViewDto | null;
-  activeTurn: ActiveTurnState | null;
-  queuedSteers: string[];
-  renderKeys: Record<string, string>;
-  hasMoreMessages: boolean;
-  nextBeforeSeq: number | null;
-  loadingEarlierMessages: boolean;
-  streaming: boolean;
-  models: ModelOptionDto[];
-  selectedModel: ModelOptionDto | null;
-  thinkingEffort: ThinkingLevel;
-  limits: ClientLimitsDto | null;
-  budget: BudgetStatusDto | null;
-  sessionTokens: { contextTokens: number; cachedTokens?: number; inputTokens?: number };
-  error: string | null;
+export interface PendingSuspensionItem {
+  toolCallId: string;
+  toolName: string;
+  suspendPayload?: unknown;
 }
 
-interface ChatActions {
-  initialize: () => Promise<void>;
-  refreshSessions: () => Promise<void>;
-  loadMoreSessions: () => Promise<void>;
-  selectSession: (sessionId: string) => Promise<void>;
-  deleteSession: (sessionId: string) => Promise<void>;
-  loadEarlierMessages: () => Promise<void>;
-  newChat: () => void;
-  setSelectedModel: (modelId: string) => void;
-  setThinkingEffort: (effort: ThinkingLevel) => void;
-  send: (text: string, attachments: PlatformAttachmentInput[]) => Promise<boolean>;
-  cancel: () => Promise<void>;
-  applySessionSummary: (summary: SessionSummaryDto) => void;
-  removeSessionFromList: (sessionId: string) => void;
-  applyBudgetDto: (budget: BudgetStatusDto) => void;
-  dismissError: () => void;
-  reset: () => void;
-}
+const WRITE_TOOL_NAMES = new Set([
+  "mastra_workspace_write_file",
+  "mastra_workspace_edit_file",
+  "mastra_workspace_apply_patch",
+  "mastra_workspace_ast_edit",
+  "mastra_workspace_delete",
+]);
 
-let activeStreamAbort: AbortController | null = null;
-
-function defaultModels(): ModelOptionDto[] {
-  return toModelOptionDtos();
-}
-
-function readSavedPref(key: string, fallback: string): string {
+function readPref(key: string, fallback: string): string {
   try {
     return localStorage.getItem(key) || fallback;
   } catch {
@@ -104,818 +65,763 @@ function readSavedPref(key: string, fallback: string): string {
   }
 }
 
-function hasTurnContent(msg: ChatMessageViewDto): boolean {
-  if (msg.notice || msg.error) return true;
-  return msg.items.some((item) => item.type !== "work");
-}
-
-function commitActiveTurnToMessages(
-  draft: {
-    messages: ChatMessageViewDto[];
-    renderKeys: Record<string, string>;
-    activeTurn: ActiveTurnState | null;
-  },
-  aborted: boolean,
-): void {
-  if (!draft.activeTurn) return;
-  const msg = draft.activeTurn.message;
-  applyUiStreamEvent(msg, { type: "turn_done", aborted });
-  draft.messages.push(msg);
-  draft.renderKeys[msg.id] = msg.id;
-  draft.activeTurn = null;
-}
-
-function beginOptimisticTurn(
-  draft: {
-    messages: ChatMessageViewDto[];
-    renderKeys: Record<string, string>;
-    optimisticUser: ChatMessageViewDto | null;
-    activeTurn: ActiveTurnState | null;
-    queuedSteers: string[];
-    streaming: boolean;
-  },
-  optimisticId: string,
-  text: string,
-  attachments: AttachmentViewDto[],
-  flushExisting: boolean,
-): void {
-  if (flushExisting) {
-    draft.queuedSteers = [];
-    if (draft.optimisticUser) {
-      draft.messages.push(draft.optimisticUser);
-      draft.optimisticUser = null;
-    }
-    commitActiveTurnToMessages(draft, false);
-  }
-  draft.streaming = true;
-  draft.optimisticUser = {
-    id: optimisticId,
-    role: "user",
-    ts: Date.now(),
-    text,
-    attachments,
-    items: [],
-  };
-  draft.activeTurn = {
-    rev: 1,
-    message: {
-      id: `bot-${newId()}`,
-      role: "assistant",
-      ts: Date.now(),
-      attachments: [],
-      items: [
-        {
-          type: "work",
-          id: `work-${newId()}`,
-          active: true,
-          stopped: false,
-        },
-      ],
-      streaming: true,
-    },
-  };
-}
-
-async function persistSessionModelUpdate(
-  sessionId: string,
-  sessions: SessionSummaryDto[],
-  model?: string,
-  thinkingLevel?: ThinkingLevel,
-): Promise<void> {
-  if (!sessions.some((s) => s.id === sessionId)) return;
-  const { error, response } = await api.PATCH("/v1/sessions/{id}/model", {
-    params: { path: { id: sessionId } },
-    body: { model, thinkingLevel },
-  });
-  if (error) {
-    captureSentryError(error, {
-      area: "chat",
-      action: "update_session_model",
-      status: response.status,
-      extra: { sessionId, model, thinkingLevel },
-    });
-    useChatStore.setState((s) => {
-      s.error = errorMessage(error);
-    });
+function writePref(key: string, val: string): void {
+  try {
+    localStorage.setItem(key, val);
+  } catch {
   }
 }
 
-export const useChatStore = create(
-  immer<ChatState & ChatActions>((set, get) => ({
-    sessions: [],
-    sessionsNextCursor: null,
-    loadingMoreSessions: false,
-    currentSessionId: newId(),
-    messages: [],
-    optimisticUser: null,
-    activeTurn: null,
-    queuedSteers: [],
-    renderKeys: {},
-    hasMoreMessages: false,
-    nextBeforeSeq: null,
-    loadingEarlierMessages: false,
-    streaming: false,
-    models: defaultModels(),
-    selectedModel: defaultModels()[0] ?? null,
-    thinkingEffort: parseThinkingLevel(readSavedPref(THINKING_PREF_KEY, DEFAULT_THINKING_LEVEL)),
-    limits: null,
-    budget: null,
-    sessionTokens: { contextTokens: 0, cachedTokens: 0, inputTokens: 0 },
-    error: null,
+function parseThinkingLevel(raw: string | null | undefined): ThinkingLevel {
+  return raw && (THINKING_LEVELS as readonly string[]).includes(raw)
+    ? (raw as ThinkingLevel)
+    : DEFAULT_THINKING_LEVEL;
+}
 
-    initialize: async () => {
-      try {
-        const cachedBoot = useAuthStore.getState().consumeInitialBootstrap();
-        const boot =
-          cachedBoot ??
-          (await (async () => {
-            const { data, error } = await api.GET("/v1/bootstrap");
-            if (error || !data) {
-              throw new Error(errorMessage(error ?? "Failed to bootstrap"));
-            }
-            return data;
-          })());
+interface SyncedSessionMeta {
+  modeId?: AgentMode;
+  modelId?: string;
+  thinkingEffort?: ThinkingLevel;
+  workspaceUri?: string;
+}
 
-        const savedModelId = readSavedPref(MODEL_PREF_KEY, DEFAULT_MODEL_ID);
-        const selected =
-          boot.models.find((m) => m.id === savedModelId) ?? boot.models[0] ?? null;
+let activeSubscription: AgentControllerSubscription | null = null;
+let subscribedKey: string | null = null;
+const createdSessions = new Set<string>();
+const syncedSessions = new Map<string, SyncedSessionMeta>();
 
-        set((s) => {
-          s.models = boot.models;
-          s.selectedModel = selected;
-          s.limits = boot.limits;
-          s.budget = boot.budget;
-        });
-        syncSentryScopeContext({
-          model: selected?.id ?? null,
-          thinkingEffort: get().thinkingEffort,
-        });
-      } catch (e) {
-        captureSentryError(e, {
-          area: "chat",
-          action: "bootstrap",
-          extra: { target: runtime.target },
-        });
-        set((s) => {
-          s.error = errorMessage(e);
-        });
-      }
-
-      activeStreamAbort?.abort();
-      activeStreamAbort = null;
-      const nextSessionId = newId();
-      set((s) => {
-        s.currentSessionId = nextSessionId;
-        s.messages = [];
-        s.optimisticUser = null;
-        s.activeTurn = null;
-        s.queuedSteers = [];
-        s.hasMoreMessages = false;
-        s.nextBeforeSeq = null;
-        s.streaming = false;
-        s.sessionTokens = { contextTokens: 0, cachedTokens: 0, inputTokens: 0 };
-      });
-      syncSentryScopeContext({ sessionId: nextSessionId, contextTokens: 0 });
-      await get().refreshSessions();
-    },
-
-    refreshSessions: async () => {
-      const workspaceUri = useWorkspaceStore.getState().activePath();
-      try {
-        const { data: page, error } = await api.GET("/v1/sessions", {
-          params: { query: { workspaceUri, limit: 40 } },
-        });
-        if (error || !page) {
-          throw new Error(errorMessage(error ?? "Failed to load sessions"));
-        }
-
-        set((s) => {
-          s.sessions = page.sessions;
-          s.sessionsNextCursor = page.nextCursor ?? null;
-        });
-      } catch (err) {
-        captureSentryError(err, {
-          area: "chat",
-          action: "refresh_sessions",
-          level: "warning",
-          extra: { target: runtime.target },
-        });
-      }
-    },
-
-    loadMoreSessions: async () => {
-      const { sessionsNextCursor, loadingMoreSessions } = get();
-      if (!sessionsNextCursor || loadingMoreSessions) return;
-      const workspaceUri = useWorkspaceStore.getState().activePath();
-
-      set((s) => {
-        s.loadingMoreSessions = true;
-      });
-      try {
-        const { data: page, error, response } = await api.GET("/v1/sessions", {
-          params: {
-            query: { workspaceUri, limit: 40, cursor: sessionsNextCursor },
-          },
-        });
-        if (error || !page) {
-          throw Object.assign(new Error(errorMessage(error ?? "Failed to load more sessions")), {
-            status: response.status,
-          });
-        }
-
-        set((s) => {
-          s.sessions = [...s.sessions, ...page.sessions];
-          s.sessionsNextCursor = page.nextCursor ?? null;
-          s.loadingMoreSessions = false;
-        });
-      } catch (err) {
-        captureSentryError(err, {
-          area: "chat",
-          action: "load_more_sessions",
-          extra: { target: runtime.target },
-        });
-        set((s) => {
-          s.loadingMoreSessions = false;
-        });
-      }
-    },
-
-    selectSession: async (sessionId: string) => {
-      activeStreamAbort?.abort();
-      activeStreamAbort = null;
-      useArtifactsStore.getState().dropWorkspaceTabs();
-
-      set((s) => {
-        s.currentSessionId = sessionId;
-        s.messages = [];
-        s.optimisticUser = null;
-        s.activeTurn = null;
-        s.queuedSteers = [];
-        s.streaming = false;
-        s.error = null;
-      });
-
-      syncSentryScopeContext({ sessionId, target: runtime.target });
-      addSentryBreadcrumb("chat", `select session ${sessionId}`, { target: runtime.target });
-
-      try {
-        const { data: hist, error, response } = await api.GET("/v1/sessions/{id}/history", {
-          params: { path: { id: sessionId }, query: { limit: 200 } },
-        });
-        if (error || !hist) {
-          throw Object.assign(new Error(errorMessage(error ?? "Failed to load conversation")), {
-            status: response.status,
-          });
-        }
-
-        const latestUsage = hist.latestUsage ?? {
-          contextTokens: 0,
-          cachedTokens: 0,
-          inputTokens: 0,
-        };
-        seedDiffCache(hist.diffs ?? {});
-        set((s) => {
-          s.messages = hist.messages ?? [];
-          s.hasMoreMessages = hist.hasMore;
-          s.nextBeforeSeq = hist.nextBefore ?? null;
-          s.sessionTokens = {
-            contextTokens: latestUsage.contextTokens,
-            cachedTokens: latestUsage.cachedTokens,
-            inputTokens: latestUsage.inputTokens,
-          };
-          s.streaming = hist.isRunning;
-        });
-        syncSentryScopeContext({ contextTokens: latestUsage.contextTokens });
-
-        if (hist.isRunning) {
-          const ac = new AbortController();
-          activeStreamAbort = ac;
-          let sawTurnDone = false;
-          void attachSessionStream(
-            sessionId,
-            (ev) => {
-              if (ev.type === "turn_done") sawTurnDone = true;
-              applyUiEvent(sessionId, ev);
-            },
-            ac.signal,
-            false,
-          )
-            .then(async () => {
-              if (ac.signal.aborted || sawTurnDone || get().currentSessionId !== sessionId) return;
-              const { data: latest } = await api.GET("/v1/sessions/{id}/history", {
-                params: { path: { id: sessionId }, query: { limit: 200 } },
-              });
-              if (!latest || ac.signal.aborted || get().currentSessionId !== sessionId) return;
-              seedDiffCache(latest.diffs ?? {});
-              set((s) => {
-                s.messages = latest.messages ?? [];
-                s.hasMoreMessages = latest.hasMore;
-                s.nextBeforeSeq = latest.nextBefore ?? null;
-                if (latest.latestUsage) {
-                  s.sessionTokens = {
-                    contextTokens: latest.latestUsage.contextTokens,
-                    cachedTokens: latest.latestUsage.cachedTokens,
-                    inputTokens: latest.latestUsage.inputTokens,
-                  };
-                }
-                s.optimisticUser = null;
-                s.activeTurn = null;
-                s.queuedSteers = [];
-                s.streaming = latest.isRunning;
-              });
-            })
-            .catch((err) => {
-              if (!ac.signal.aborted) {
-                captureSentryError(err, {
-                  area: "chat",
-                  action: "attach_session_stream",
-                  extra: { target: runtime.target, sessionId },
-                });
-              }
-            });
-        }
-      } catch (e) {
-        captureSentryError(e, {
-          area: "chat",
-          action: "select_session",
-          extra: { target: runtime.target, sessionId },
-        });
-        set((s) => {
-          s.error = errorMessage(e);
-        });
-      }
-    },
-
-    loadEarlierMessages: async () => {
-      const { currentSessionId, nextBeforeSeq, loadingEarlierMessages } = get();
-      if (loadingEarlierMessages || nextBeforeSeq === null) return;
-      set((s) => {
-        s.loadingEarlierMessages = true;
-      });
-      try {
-        const { data: hist, error, response } = await api.GET("/v1/sessions/{id}/history", {
-          params: {
-            path: { id: currentSessionId },
-            query: { limit: 200, before: nextBeforeSeq },
-          },
-        });
-        if (error || !hist) {
-          throw Object.assign(new Error(errorMessage(error ?? "Failed to load earlier messages")), {
-            status: response.status,
-          });
-        }
-
-        seedDiffCache(hist.diffs ?? {});
-        set((s) => {
-          s.messages = [...(hist.messages ?? []), ...s.messages];
-          s.hasMoreMessages = hist.hasMore;
-          s.nextBeforeSeq = hist.nextBefore ?? null;
-          s.loadingEarlierMessages = false;
-        });
-      } catch (err) {
-        captureSentryError(err, {
-          area: "chat",
-          action: "load_earlier_messages",
-          extra: { target: runtime.target, sessionId: currentSessionId },
-        });
-        set((s) => {
-          s.loadingEarlierMessages = false;
-        });
-      }
-    },
-
-    deleteSession: async (sessionId: string) => {
-      const { error } = await api.DELETE("/v1/sessions/{id}", {
-        params: { path: { id: sessionId } },
-      });
-      if (error) throw new Error(errorMessage(error));
-      set((s) => {
-        s.sessions = s.sessions.filter((x) => x.id !== sessionId);
-        if (s.currentSessionId === sessionId) {
-          s.currentSessionId = newId();
-          s.messages = [];
-          s.optimisticUser = null;
-          s.activeTurn = null;
-          s.queuedSteers = [];
-          s.streaming = false;
-        }
-      });
-    },
-
-    newChat: () => {
-      activeStreamAbort?.abort();
-      activeStreamAbort = null;
-      const nextSessionId = newId();
-      set((s) => {
-        s.currentSessionId = nextSessionId;
-        s.messages = [];
-        s.optimisticUser = null;
-        s.activeTurn = null;
-        s.queuedSteers = [];
-        s.hasMoreMessages = false;
-        s.nextBeforeSeq = null;
-        s.streaming = false;
-        s.error = null;
-        s.sessionTokens = { contextTokens: 0, cachedTokens: 0, inputTokens: 0 };
-      });
-      syncSentryScopeContext({ sessionId: nextSessionId, contextTokens: 0 });
-    },
-
-    setSelectedModel: (modelId: string) => {
-      const { models, currentSessionId, sessions, thinkingEffort } = get();
-      const found = models.find((m) => m.id === modelId);
-      if (!found) return;
-      try {
-        localStorage.setItem(MODEL_PREF_KEY, modelId);
-      } catch {
-        // ignore storage restrictions
-      }
-      set((s) => {
-        s.selectedModel = found;
-      });
-      syncSentryScopeContext({ model: found.id });
-      void persistSessionModelUpdate(currentSessionId, sessions, found.id, thinkingEffort);
-    },
-
-    setThinkingEffort: (effort: ThinkingLevel) => {
-      const normalized = parseThinkingLevel(effort);
-      const { currentSessionId, sessions, selectedModel } = get();
-      try {
-        localStorage.setItem(THINKING_PREF_KEY, normalized);
-      } catch {
-        // ignore storage restrictions
-      }
-      set((s) => {
-        s.thinkingEffort = normalized;
-      });
-      syncSentryScopeContext({ thinkingEffort: normalized });
-      void persistSessionModelUpdate(currentSessionId, sessions, selectedModel?.id, normalized);
-    },
-
-    send: async (rawText: string, attachments: PlatformAttachmentInput[]) => {
-      const text = rawText.trim();
-      if (!text && attachments.length === 0) return false;
-
-      const workspaceUri = useWorkspaceStore.getState().activePath();
-      const { currentSessionId, selectedModel, thinkingEffort, streaming } = get();
-
-      set((s) => {
-        s.error = null;
-      });
-
-      let startedLocalTurn = false;
-      try {
-        const uploadedAttachments: AttachmentRefDto[] = [];
-        const userAttViews: AttachmentViewDto[] = [];
-        for (const att of attachments) {
-          if (!att.file) continue;
-          const ref = await uploadBinaryFile(api, {
-            workspaceUri,
-            sessionId: currentSessionId,
-            name: att.name,
-            width: att.width,
-            height: att.height,
-            mime: att.mime || "application/octet-stream",
-            body: att.file,
-          });
-          uploadedAttachments.push(ref);
-          userAttViews.push({
-            name: ref.name,
-            uploadKey: ref.uploadKey,
-            mime: ref.mime,
-            isImage: att.isImage,
-          });
-        }
-
-        const optimisticId = `opt-${newId()}`;
-        const promptText = streaming ? text || "Continue" : text;
-
-        const { data: sendRes, error: sendErr } = await api.POST("/v1/chat/send", {
-          body: {
-            sessionId: currentSessionId,
-            workspaceUri,
-            text: promptText,
-            clientMessageId: optimisticId,
-            attachments: uploadedAttachments,
-            model: selectedModel?.id,
-            thinkingLevel: thinkingEffort,
-          },
-        });
-        if (sendErr) {
-          throw new Error(errorMessage(sendErr));
-        }
-        if (sendRes?.disposition === "queued" || sendRes?.disposition === "handled") {
-          return true;
-        }
-
-        if (streaming) {
-          activeStreamAbort?.abort();
-          activeStreamAbort = null;
-        }
-        startedLocalTurn = true;
-        set((s) => beginOptimisticTurn(s, optimisticId, promptText, userAttViews, streaming));
-
-        const ac = new AbortController();
-        activeStreamAbort = ac;
-        let sawTurnDone = false;
-
-        await attachSessionStream(
-          currentSessionId,
-          (ev) => {
-            if (ev.type === "turn_done") sawTurnDone = true;
-            applyUiEvent(currentSessionId, ev);
-          },
-          ac.signal,
-          false,
-        );
-        if (
-          !ac.signal.aborted &&
-          !sawTurnDone &&
-          get().currentSessionId === currentSessionId
-        ) {
-          await get().selectSession(currentSessionId);
-        }
-        return true;
-      } catch (e) {
-        captureSentryError(e, {
-          area: "chat",
-          action: "send_turn",
-          extra: {
-            target: runtime.target,
-            sessionId: currentSessionId,
-            model: selectedModel?.id,
-            thinkingEffort,
-            attachments: attachments.length,
-          },
-        });
-        const msg = errorMessage(e);
-        set((s) => {
-          if (startedLocalTurn) {
-            s.streaming = false;
-            s.queuedSteers = [];
-            if (s.optimisticUser) {
-              s.messages.push(s.optimisticUser);
-              s.optimisticUser = null;
-            }
-            if (s.activeTurn) {
-              s.activeTurn.message.streaming = false;
-              s.activeTurn.message.error = msg;
-              s.messages.push(s.activeTurn.message);
-              s.activeTurn = null;
-            } else {
-              s.error = msg;
-            }
-          } else {
-            s.error = msg;
-          }
-        });
-        return false;
-      }
-    },
-
-    cancel: async () => {
-      const { currentSessionId } = get();
-      activeStreamAbort?.abort();
-      activeStreamAbort = null;
-      await api
-        .POST("/v1/chat/abort", { body: { sessionId: currentSessionId } })
-        .catch(() => undefined);
-      set((s) => {
-        s.streaming = false;
-        s.queuedSteers = [];
-        if (s.optimisticUser) {
-          s.messages.push(s.optimisticUser);
-          s.optimisticUser = null;
-        }
-        commitActiveTurnToMessages(s, true);
-      });
-    },
-
-    applySessionSummary: (summary: SessionSummaryDto) => {
-      const activeUri = useWorkspaceStore.getState().activePath();
-      if (summary.workspaceUri !== activeUri) return;
-      set((s) => {
-        const idx = s.sessions.findIndex((x) => x.id === summary.id);
-        if (idx >= 0) {
-          s.sessions[idx] = summary;
-        } else {
-          s.sessions.unshift(summary);
-        }
-        s.sessions.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-      });
-    },
-
-    removeSessionFromList: (sessionId: string) => {
-      set((s) => {
-        s.sessions = s.sessions.filter((x) => x.id !== sessionId);
-      });
-    },
-
-    applyBudgetDto: (dto: BudgetStatusDto) => {
-      set((s) => {
-        s.budget = dto;
-      });
-    },
-
-    dismissError: () => {
-      set((s) => {
-        s.error = null;
-      });
-    },
-
-    reset: () => {
-      activeStreamAbort?.abort();
-      activeStreamAbort = null;
-      set((s) => {
-        s.sessions = [];
-        s.sessionsNextCursor = null;
-        s.loadingMoreSessions = false;
-        s.currentSessionId = newId();
-        s.messages = [];
-        s.optimisticUser = null;
-        s.activeTurn = null;
-        s.queuedSteers = [];
-        s.renderKeys = {};
-        s.hasMoreMessages = false;
-        s.nextBeforeSeq = null;
-        s.loadingEarlierMessages = false;
-        s.streaming = false;
-        s.limits = null;
-        s.budget = null;
-        s.sessionTokens = { contextTokens: 0, cachedTokens: 0, inputTokens: 0 };
-        s.error = null;
-      });
-    },
-  })),
-);
-
-registerAuthResetHandler(() => useChatStore.getState().reset());
-
-registerDiffFetcher(async (toolCallId) => {
-  const sessionId = useChatStore.getState().currentSessionId;
-  const { data, error } = await api.GET("/v1/sessions/{id}/diffs/{toolCallId}", {
-    params: { path: { id: sessionId, toolCallId } },
-  });
-  if (error || !data) {
-    throw new Error(errorMessage(error ?? "Failed to load diff"));
+function closeActiveSubscription(): void {
+  if (activeSubscription) {
+    activeSubscription.unsubscribe();
+    activeSubscription = null;
   }
-  return data as FileDiffDocumentDto;
+  subscribedKey = null;
+}
+
+function resetModuleSessionState(): void {
+  closeActiveSubscription();
+  createdSessions.clear();
+  syncedSessions.clear();
+}
+
+function extractWireErrorMessage(err: unknown): string {
+  if (typeof err === "string" && err) return err;
+  if (err && typeof err === "object" && "message" in err) {
+    const m = (err as { message?: unknown }).message;
+    if (typeof m === "string" && m) return m;
+  }
+  return errorMessage(err);
+}
+
+interface ChatState {
+  currentSessionId: string;
+  modeId: AgentMode;
+  messages: MastraDBMessage[];
+  activeMessage: MastraDBMessage | null;
+  activeRev: number;
+  activeToolOutputs: Record<string, string>;
+  activeStartedAt: Record<string, number>;
+  queuedSteers: string[];
+  pendingApprovals: PendingApprovalItem[];
+  pendingSuspensions: PendingSuspensionItem[];
+  tasks: TaskItemSnapshot[];
+  hasMoreMessages: boolean;
+  nextPage: number;
+  loadingEarlierMessages: boolean;
+  streaming: boolean;
+  stopped: boolean;
+  notice: string | null;
+  turnError: string | null;
+  selectedModelId: string;
+  thinkingEffort: ThinkingLevel;
+  sessionTokens: { contextTokens: number; cachedTokens?: number; inputTokens?: number };
+  error: string | null;
+}
+
+interface ChatActions {
+  selectSession: (id: string, isRunningHint?: boolean) => Promise<void>;
+  loadEarlierMessages: () => Promise<void>;
+  newChat: () => void;
+  branchSession: (threadId: string) => Promise<void>;
+  deleteSession: (threadId: string) => Promise<void>;
+  send: (text: string, attachments?: PlatformAttachmentInput[]) => Promise<boolean>;
+  cancel: () => void;
+  approveTool: (toolCallId: string, approved: boolean, alwaysAllowCategory?: boolean) => Promise<void>;
+  respondToolSuspension: (toolCallId: string, resumeData: unknown) => Promise<void>;
+  setSelectedModel: (id: string) => void;
+  setThinkingEffort: (effort: ThinkingLevel) => void;
+  switchMode: (modeId: AgentMode) => Promise<void>;
+  dismissError: () => void;
+  reset: () => void;
+}
+
+const initialState = (): ChatState => ({
+  currentSessionId: newId(),
+  modeId: "build",
+  messages: [],
+  activeMessage: null,
+  activeRev: 0,
+  activeToolOutputs: {},
+  activeStartedAt: {},
+  queuedSteers: [],
+  pendingApprovals: [],
+  pendingSuspensions: [],
+  tasks: [],
+  hasMoreMessages: false,
+  nextPage: 0,
+  loadingEarlierMessages: false,
+  streaming: false,
+  stopped: false,
+  notice: null,
+  turnError: null,
+  selectedModelId: readPref(MODEL_PREF_KEY, DEFAULT_MODEL_ID),
+  thinkingEffort: parseThinkingLevel(readPref(THINKING_PREF_KEY, DEFAULT_THINKING_LEVEL)),
+  sessionTokens: { contextTokens: 0 },
+  error: null,
 });
 
-function applyUiEvent(sessionId: string, uEv: UiStreamEventDto): void {
-  const state = useChatStore.getState();
-  if (state.currentSessionId !== sessionId) return;
+function requireUserId(): string {
+  const uid = useAuthStore.getState().user?.id;
+  if (!uid) throw new Error("Not authenticated");
+  return uid;
+}
 
-  useChatStore.setState((draft) => {
-    switch (uEv.type) {
-      case "turn_sync": {
-        seedDiffCache(uEv.diffs ?? {});
-        if (uEv.messages && uEv.messages.length > 0) {
-          const incoming = uEv.messages;
-          const anchorIdx = draft.messages.findIndex((m) => m.id === incoming[0]!.id);
-          draft.messages =
-            anchorIdx > 0
-              ? [...draft.messages.slice(0, anchorIdx), ...incoming]
-              : incoming;
-          if (
-            draft.optimisticUser &&
-            incoming
-              .slice(-2)
-              .some(
-                (m) =>
-                  m.role === "user" &&
-                  (m.text ?? "") === (draft.optimisticUser?.text ?? ""),
-              )
-          ) {
-            draft.optimisticUser = null;
+async function ensureSessionCreated(
+  userId: string,
+  threadId: string,
+  workspaceUri: string,
+) {
+  const key = `${userId}:${threadId}`;
+  const sc = getOrchSessionClient(userId, threadId);
+  if (!createdSessions.has(key)) {
+    await sc.create({
+      resourceId: userId,
+      threadId,
+      tags: { workspaceUri },
+    });
+    createdSessions.add(key);
+  }
+  return sc;
+}
+
+function applyMessageUpdate(
+  msg: MastraDBMessage,
+  event: Extract<Extract<AgentControllerEvent, { type: "message_update" }>["event"], { type: string }>,
+): MastraDBMessage {
+  const parts = [...(msg.content.parts ?? [])];
+  if (event.type === "text-delta") {
+    const last = parts[parts.length - 1];
+    if (last && last.type === "text") {
+      parts[parts.length - 1] = { ...last, text: `${last.text}${event.delta}` };
+    } else {
+      parts.push({ type: "text", text: event.delta } as MastraMessagePart);
+    }
+  } else if (event.type === "reasoning-delta") {
+    while (parts.length <= event.index) {
+      parts.push({ type: "reasoning", reasoning: "" } as MastraMessagePart);
+    }
+    const target = parts[event.index] as { type: string; reasoning?: string };
+    parts[event.index] = (
+      target.type === "reasoning"
+        ? { ...target, reasoning: `${target.reasoning ?? ""}${event.delta}` }
+        : { type: "reasoning", reasoning: event.delta }
+    ) as MastraMessagePart;
+  } else if (event.type === "part") {
+    while (parts.length <= event.index) {
+      parts.push({ type: "step-start" } as MastraMessagePart);
+    }
+    parts[event.index] = event.part;
+  }
+  return {
+    ...msg,
+    content: {
+      ...msg.content,
+      parts,
+    },
+  };
+}
+
+function handleControllerEvent(threadId: string, raw: AgentControllerEvent): void {
+  if (!isKnownAgentControllerEvent(raw)) return;
+  const state = useChatStore.getState();
+  if (state.currentSessionId !== threadId) return;
+  const workspaceUri = getActiveWorkspacePath();
+
+  useChatStore.setState((prev) => {
+    switch (raw.type) {
+      case "agent_start":
+        return {
+          streaming: true,
+          stopped: false,
+          notice: null,
+          turnError: null,
+          activeStartedAt: { ...prev.activeStartedAt, turn: Date.now() },
+        };
+      case "agent_end":
+        void queryClient.invalidateQueries({ queryKey: queryKeys.threads(workspaceUri) });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.budget });
+        return {
+          streaming: false,
+          stopped: raw.reason === "aborted",
+          messages: prev.activeMessage ? [...prev.messages, prev.activeMessage] : prev.messages,
+          activeMessage: null,
+          activeRev: prev.activeMessage ? prev.activeRev + 1 : prev.activeRev,
+        };
+      case "message_start":
+        if (raw.message.role === "user") {
+          const optIdx = prev.messages.findIndex((m) => m.id.startsWith("opt-"));
+          const nextMessages =
+            optIdx >= 0
+              ? prev.messages.map((m, i) => (i === optIdx ? raw.message : m))
+              : prev.messages.some((m) => m.id === raw.message.id)
+                ? prev.messages
+                : [...prev.messages, raw.message];
+          void queryClient.invalidateQueries({ queryKey: queryKeys.threads(workspaceUri) });
+          return { messages: nextMessages, queuedSteers: [] };
+        }
+        if (raw.message.role === "assistant") {
+          const nextMessages =
+            prev.activeMessage && prev.activeMessage.id !== raw.message.id
+              ? [...prev.messages, prev.activeMessage]
+              : prev.messages;
+          return {
+            messages: nextMessages,
+            activeMessage: raw.message,
+            activeRev: prev.activeRev + 1,
+          };
+        }
+        return {};
+      case "message_update": {
+        let nextActive = prev.activeMessage;
+        let nextMessages = prev.messages;
+        let nextRev = prev.activeRev;
+        if (prev.activeMessage && prev.activeMessage.id === raw.id) {
+          nextActive = applyMessageUpdate(prev.activeMessage, raw.event);
+          nextRev += 1;
+        } else {
+          const idx = prev.messages.findIndex((m) => m.id === raw.id);
+          if (idx >= 0) {
+            nextMessages = prev.messages.map((m, i) =>
+              i === idx ? applyMessageUpdate(m, raw.event) : m,
+            );
           }
         }
-        draft.activeTurn = uEv.activeTurn
-          ? { rev: (draft.activeTurn?.rev ?? 0) + 1, message: uEv.activeTurn }
-          : null;
-        draft.queuedSteers = uEv.steering ?? [];
-        draft.streaming = uEv.isRunning;
-        break;
-      }
-      case "turn_start": {
-        draft.streaming = true;
-        if (!draft.activeTurn) {
-          draft.activeTurn = {
-            rev: 1,
-            message: {
-              id: uEv.messageId,
-              role: "assistant",
-              ts: uEv.ts,
-              attachments: [],
-              items: [
-                { type: "work", id: uEv.workId, active: true, stopped: false },
-              ],
-              streaming: true,
-            },
-          };
-        } else if (!hasTurnContent(draft.activeTurn.message)) {
-          draft.activeTurn.message.id = uEv.messageId;
-          draft.activeTurn.message.ts = uEv.ts;
-          draft.activeTurn.message.items = [
-            { type: "work", id: uEv.workId, active: true, stopped: false },
-          ];
-        } else {
-          commitActiveTurnToMessages(draft, false);
-          draft.activeTurn = {
-            rev: 1,
-            message: {
-              id: uEv.messageId,
-              role: "assistant",
-              ts: uEv.ts,
-              attachments: [],
-              items: [
-                { type: "work", id: uEv.workId, active: true, stopped: false },
-              ],
-              streaming: true,
-            },
-          };
+        let nextStarted = prev.activeStartedAt;
+        if (raw.event.type === "part" && raw.event.part.type === "tool-invocation") {
+          const inv = raw.event.part.toolInvocation;
+          if (inv.toolCallId && !prev.activeStartedAt[inv.toolCallId]) {
+            nextStarted = { ...prev.activeStartedAt, [inv.toolCallId]: Date.now() };
+          }
+          if (
+            (inv.state === "result" || inv.state === "output-error") &&
+            WRITE_TOOL_NAMES.has(inv.toolName)
+          ) {
+            void queryClient.invalidateQueries({ queryKey: ["files", workspaceUri] });
+          }
         }
-        break;
-      }
-      case "user_committed": {
-        if (draft.activeTurn && hasTurnContent(draft.activeTurn.message)) {
-          commitActiveTurnToMessages(draft, false);
-        }
-        if (draft.optimisticUser) {
-          draft.messages.push(draft.optimisticUser);
-          draft.optimisticUser = null;
-        } else if (
-          uEv.message &&
-          !draft.messages.some((m) => m.id === uEv.message!.id)
-        ) {
-          draft.messages.push(uEv.message);
-        }
-        break;
-      }
-      case "queue_updated": {
-        draft.queuedSteers = uEv.steering ?? [];
-        break;
-      }
-      case "diff_ready": {
-        seedDiffCache({ [uEv.toolCallId]: uEv.diff });
-        break;
-      }
-      case "file_written": {
-        useArtifactsStore.getState().fileWritten(uEv.path);
-        break;
-      }
-      case "usage_updated": {
-        draft.sessionTokens = {
-          contextTokens: uEv.usage.contextTokens,
-          cachedTokens: uEv.usage.cachedTokens,
-          inputTokens: uEv.usage.inputTokens,
+        return {
+          activeMessage: nextActive,
+          messages: nextMessages,
+          activeRev: nextRev,
+          activeStartedAt: nextStarted,
         };
-        syncSentryScopeContext({ contextTokens: uEv.usage.contextTokens });
-        break;
       }
-      case "turn_done": {
-        draft.streaming = false;
-        draft.queuedSteers = [];
-        if (draft.optimisticUser) {
-          draft.messages.push(draft.optimisticUser);
-          draft.optimisticUser = null;
-        }
-        commitActiveTurnToMessages(draft, uEv.aborted);
-        break;
-      }
-      default: {
-        if (uEv.type === "turn_error") {
-          captureSentryMessage(uEv.message, {
-            area: "chat",
-            action: "turn_error",
-            level: "error",
-            extra: { sessionId },
-          });
-        }
-        if (!draft.activeTurn) {
-          draft.activeTurn = {
-            rev: 1,
-            message: {
-              id: `bot-${newId()}`,
-              role: "assistant",
-              ts: Date.now(),
-              attachments: [],
-              items: [
-                {
-                  type: "work",
-                  id: `work-${newId()}`,
-                  active: true,
-                  stopped: false,
-                },
-              ],
-              streaming: true,
-            },
+      case "message_end":
+        if (prev.activeMessage && prev.activeMessage.id === raw.id) {
+          return {
+            messages: [...prev.messages, prev.activeMessage],
+            activeMessage: null,
+            activeRev: prev.activeRev + 1,
           };
         }
-        draft.activeTurn.rev += 1;
-        applyUiStreamEvent(draft.activeTurn.message, uEv);
-        break;
+        return {};
+      case "tool_start":
+        return { activeStartedAt: { ...prev.activeStartedAt, [raw.toolCallId]: Date.now() } };
+      case "tool_update":
+        if (typeof raw.partialResult === "string") {
+          return { activeToolOutputs: { ...prev.activeToolOutputs, [raw.toolCallId]: raw.partialResult } };
+        }
+        return {};
+      case "shell_output":
+        return {
+          activeToolOutputs: {
+            ...prev.activeToolOutputs,
+            [raw.toolCallId]: `${prev.activeToolOutputs[raw.toolCallId] ?? ""}${raw.output}`,
+          },
+        };
+      case "tool_end": {
+        const nextOutputs = { ...prev.activeToolOutputs };
+        delete nextOutputs[raw.toolCallId];
+        return {
+          activeToolOutputs: nextOutputs,
+          pendingApprovals: prev.pendingApprovals.filter((a) => a.toolCallId !== raw.toolCallId),
+          pendingSuspensions: prev.pendingSuspensions.filter((s) => s.toolCallId !== raw.toolCallId),
+        };
       }
+      case "tool_approval_required":
+        if (prev.pendingApprovals.some((a) => a.toolCallId === raw.toolCallId)) return {};
+        return {
+          pendingApprovals: [
+            ...prev.pendingApprovals,
+            {
+              toolCallId: raw.toolCallId,
+              toolName: raw.toolName,
+              args:
+                raw.args && typeof raw.args === "object"
+                  ? (raw.args as Record<string, unknown>)
+                  : undefined,
+            },
+          ],
+        };
+      case "tool_suspended":
+        if (prev.pendingSuspensions.some((s) => s.toolCallId === raw.toolCallId)) return {};
+        return {
+          pendingSuspensions: [
+            ...prev.pendingSuspensions,
+            {
+              toolCallId: raw.toolCallId,
+              toolName: raw.toolName,
+              suspendPayload: raw.suspendPayload,
+            },
+          ],
+        };
+      case "tool_suspension_cancelled":
+        return {
+          pendingSuspensions: prev.pendingSuspensions.filter((s) => s.toolCallId !== raw.toolCallId),
+        };
+      case "task_updated":
+        return {
+          tasks: Array.isArray(raw.tasks)
+            ? raw.tasks.map((t) => ({
+                id: t.id,
+                content: t.content,
+                status: t.status,
+                activeForm: t.activeForm,
+              }))
+            : [],
+        };
+      case "mode_changed":
+        return { modeId: raw.modeId === "plan" ? "plan" : "build" };
+      case "model_changed":
+        return {
+          selectedModelId: raw.modelId,
+          thinkingEffort: parseThinkingLevel(raw.thinkingLevel),
+        };
+      case "usage_update": {
+        const usage = raw.total ?? raw.usage;
+        return {
+          sessionTokens: {
+            contextTokens: usage.totalTokens ?? (usage.promptTokens ?? 0) + (usage.completionTokens ?? 0),
+            cachedTokens: usage.cachedInputTokens ?? 0,
+            inputTokens: usage.promptTokens ?? 0,
+          },
+        };
+      }
+      case "thread_title_updated":
+      case "om_thread_title_updated":
+        void queryClient.invalidateQueries({ queryKey: queryKeys.threads(workspaceUri) });
+        return {};
+      case "thread_deleted":
+        void queryClient.invalidateQueries({ queryKey: queryKeys.threads(workspaceUri) });
+        if (raw.threadId === prev.currentSessionId) {
+          return { messages: [], activeMessage: null, streaming: false };
+        }
+        return {};
+      case "info":
+        return { notice: raw.message };
+      case "error": {
+        const msg = extractWireErrorMessage(raw.error);
+        return { turnError: msg, error: msg };
+      }
+      default:
+        return {};
     }
   });
 }
+
+async function ensureSubscribed(
+  userId: string,
+  threadId: string,
+  workspaceUri: string,
+): Promise<ReturnType<typeof getOrchSessionClient>> {
+  const key = `${userId}:${threadId}`;
+  const sc = await ensureSessionCreated(userId, threadId, workspaceUri);
+  if (activeSubscription && subscribedKey === key) {
+    return sc;
+  }
+  closeActiveSubscription();
+  const sub = await sc.subscribe({
+    displayState: false,
+    reconnect: true,
+    onEvent: (ev) => handleControllerEvent(threadId, ev),
+    onReconnect: () => {
+      void sc.listMessages(threadId, {
+        perPage: 80,
+        page: 0,
+        orderBy: { field: "createdAt", direction: "DESC" },
+      }).then((res) => {
+        if (useChatStore.getState().currentSessionId !== threadId) return;
+        useChatStore.setState({
+          messages: [...res.messages].reverse(),
+          hasMoreMessages: res.hasMore,
+        });
+      });
+    },
+    onError: (err) => {
+      if (useChatStore.getState().currentSessionId !== threadId) return;
+      captureSentryError(err, { area: "chat", action: "subscribe_stream" });
+    },
+  });
+  activeSubscription = sub;
+  subscribedKey = key;
+  return sc;
+}
+
+export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
+  ...initialState(),
+
+  selectSession: async (id, isRunningHint = false) => {
+    const userId = requireUserId();
+    const workspaceUri = getActiveWorkspacePath();
+    closeActiveSubscription();
+    addSentryBreadcrumb("chat", "select session", { id });
+    syncSentryScopeContext({ sessionId: id, workspace: workspaceUri });
+
+    set({
+      currentSessionId: id,
+      messages: [],
+      activeMessage: null,
+      activeRev: 0,
+      activeToolOutputs: {},
+      activeStartedAt: {},
+      queuedSteers: [],
+      pendingApprovals: [],
+      pendingSuspensions: [],
+      tasks: [],
+      hasMoreMessages: false,
+      nextPage: 0,
+      streaming: isRunningHint,
+      stopped: false,
+      notice: null,
+      turnError: null,
+      error: null,
+    });
+
+    try {
+      const res = await mastraClient
+        .getAgentController(ORCH_AGENT_CONTROLLER_ID)
+        .session(userId)
+        .listMessages(id, {
+          perPage: 80,
+          page: 0,
+          orderBy: { field: "createdAt", direction: "DESC" },
+        });
+
+      if (get().currentSessionId !== id) return;
+      set({
+        messages: [...res.messages].reverse(),
+        hasMoreMessages: res.hasMore,
+        nextPage: 1,
+      });
+
+      if (isRunningHint || res.messages.length > 0) {
+        const sc = isRunningHint
+          ? await ensureSubscribed(userId, id, workspaceUri)
+          : await ensureSessionCreated(userId, id, workspaceUri);
+        const sessionState = await sc.state({ threadId: id }).catch(() => null);
+        if (sessionState && get().currentSessionId === id) {
+          const running = Boolean(sessionState.running);
+          if (running && !isRunningHint) {
+            void ensureSubscribed(userId, id, workspaceUri);
+          }
+          set((prev) => ({
+            streaming: running,
+            modeId:
+              sessionState.modeId === "plan" || sessionState.modeId === "build"
+                ? sessionState.modeId
+                : prev.modeId,
+            selectedModelId: sessionState.modelId || prev.selectedModelId,
+            tasks: Array.isArray(sessionState.tasks) ? sessionState.tasks : prev.tasks,
+          }));
+        }
+      }
+    } catch (err) {
+      captureSentryError(err, { area: "chat", action: "select_session" });
+      set({
+        streaming: false,
+        error: errorMessage(err),
+      });
+    }
+  },
+
+  loadEarlierMessages: async () => {
+    const { currentSessionId, hasMoreMessages, loadingEarlierMessages, nextPage } = get();
+    if (!hasMoreMessages || loadingEarlierMessages) return;
+    const userId = requireUserId();
+    set({ loadingEarlierMessages: true });
+    try {
+      const res = await mastraClient
+        .getAgentController(ORCH_AGENT_CONTROLLER_ID)
+        .session(userId)
+        .listMessages(currentSessionId, {
+          perPage: 80,
+          page: nextPage,
+          orderBy: { field: "createdAt", direction: "DESC" },
+        });
+      set((prev) => {
+        const older = [...res.messages].reverse();
+        const seen = new Set(prev.messages.map((m) => m.id));
+        return {
+          messages: [...older.filter((m) => !seen.has(m.id)), ...prev.messages],
+          hasMoreMessages: res.hasMore,
+          nextPage: nextPage + 1,
+          loadingEarlierMessages: false,
+        };
+      });
+    } catch (err) {
+      set({
+        loadingEarlierMessages: false,
+        error: errorMessage(err),
+      });
+    }
+  },
+
+  newChat: () => {
+    closeActiveSubscription();
+    useArtifactsStore.getState().dropWorkspaceTabs();
+    const id = newId();
+    addSentryBreadcrumb("chat", "new session", { id });
+    set({
+      currentSessionId: id,
+      messages: [],
+      activeMessage: null,
+      activeRev: 0,
+      activeToolOutputs: {},
+      activeStartedAt: {},
+      queuedSteers: [],
+      pendingApprovals: [],
+      pendingSuspensions: [],
+      tasks: [],
+      hasMoreMessages: false,
+      nextPage: 0,
+      streaming: false,
+      stopped: false,
+      notice: null,
+      turnError: null,
+      sessionTokens: { contextTokens: 0 },
+      error: null,
+    });
+  },
+
+  branchSession: async (sourceThreadId) => {
+    const userId = requireUserId();
+    const workspaceUri = getActiveWorkspacePath();
+    try {
+      const sc = await ensureSessionCreated(userId, sourceThreadId, workspaceUri);
+      const cloned = await sc.cloneThread({ sourceThreadId });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.threads(workspaceUri) });
+      await get().selectSession(cloned.id);
+    } catch (err) {
+      set({ error: errorMessage(err) });
+    }
+  },
+
+  deleteSession: async (threadId) => {
+    const userId = requireUserId();
+    const workspaceUri = getActiveWorkspacePath();
+    try {
+      const sc = await ensureSessionCreated(userId, threadId, workspaceUri);
+      await sc.deleteThread(threadId);
+      createdSessions.delete(`${userId}:${threadId}`);
+      syncedSessions.delete(`${userId}:${threadId}`);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.threads(workspaceUri) });
+      if (get().currentSessionId === threadId) {
+        get().newChat();
+      }
+    } catch (err) {
+      captureSentryError(err, { area: "chat", action: "delete_session" });
+      set({ error: errorMessage(err) });
+    }
+  },
+
+  send: async (text, attachments = []) => {
+    const userId = requireUserId();
+    const workspaceUri = getActiveWorkspacePath();
+    const {
+      currentSessionId,
+      modeId,
+      selectedModelId,
+      thinkingEffort,
+      streaming,
+    } = get();
+
+    const optimisticId = `opt-${newId()}`;
+    const optimisticParts: MastraMessagePart[] = [];
+    if (text) {
+      optimisticParts.push({ type: "text", text } as MastraMessagePart);
+    }
+    for (const att of attachments) {
+      if (att.isImage && att.previewUrl) {
+        optimisticParts.push({
+          type: "file",
+          data: att.previewUrl,
+          mediaType: att.mime,
+          filename: att.name,
+        } as unknown as MastraMessagePart);
+      }
+    }
+
+    if (streaming) {
+      set((prev) => ({
+        queuedSteers: [...prev.queuedSteers, text],
+        error: null,
+      }));
+    } else {
+      const optMsg: MastraDBMessage = {
+        id: optimisticId,
+        role: "user",
+        createdAt: new Date(),
+        threadId: currentSessionId,
+        resourceId: userId,
+        content: {
+          format: 2,
+          parts: optimisticParts,
+        },
+      };
+      set((prev) => ({
+        messages: [...prev.messages, optMsg],
+        streaming: true,
+        stopped: false,
+        notice: null,
+        turnError: null,
+        error: null,
+      }));
+    }
+
+    try {
+      const [files, sc] = await Promise.all([
+        attachmentsToMastraFiles(attachments),
+        ensureSubscribed(userId, currentSessionId, workspaceUri),
+      ]);
+
+      const key = `${userId}:${currentSessionId}`;
+      const prev = syncedSessions.get(key) ?? {};
+      const syncOps: Promise<unknown>[] = [];
+      if (prev.workspaceUri !== workspaceUri) {
+        syncOps.push(sc.setState({ workspaceUri, thinkingLevel: thinkingEffort }));
+      }
+      if (prev.modeId !== modeId) {
+        syncOps.push(sc.switchMode(modeId));
+      }
+      if (prev.modelId !== selectedModelId || prev.thinkingEffort !== thinkingEffort) {
+        syncOps.push(sc.switchModel(selectedModelId, { thinkingLevel: thinkingEffort }));
+      }
+      if (syncOps.length > 0) {
+        await Promise.all(syncOps);
+        syncedSessions.set(key, {
+          modeId,
+          modelId: selectedModelId,
+          thinkingEffort,
+          workspaceUri,
+        });
+      }
+
+      const payload = files.length > 0 ? { content: text, files } : text;
+      const reqOpts = { requestContext: { workspaceUri } };
+      if (streaming) {
+        await sc.steer(payload, reqOpts);
+      } else {
+        await sc.sendMessage(payload, reqOpts);
+      }
+      return true;
+    } catch (err) {
+      captureSentryMessage(errorMessage(err), { area: "chat", action: "send" });
+      set((prev) => ({
+        messages: !streaming
+          ? prev.messages.filter((m) => m.id !== optimisticId)
+          : prev.messages,
+        streaming: !streaming ? false : prev.streaming,
+        queuedSteers: streaming ? prev.queuedSteers.slice(0, -1) : prev.queuedSteers,
+        error: errorMessage(err),
+      }));
+      return false;
+    }
+  },
+
+  cancel: () => {
+    const userId = useAuthStore.getState().user?.id;
+    const { currentSessionId } = get();
+    if (!userId) return;
+    void getOrchSessionClient(userId, currentSessionId)
+      .abort()
+      .catch((err) => captureSentryError(err, { area: "chat", action: "abort" }));
+  },
+
+  approveTool: async (toolCallId, approved, alwaysAllowCategory) => {
+    const userId = requireUserId();
+    const workspaceUri = getActiveWorkspacePath();
+    const { currentSessionId } = get();
+    try {
+      const sc = await ensureSubscribed(userId, currentSessionId, workspaceUri);
+      await sc.approveTool(
+        toolCallId,
+        approved,
+        { alwaysAllowCategory },
+      );
+      set((prev) => ({
+        pendingApprovals: prev.pendingApprovals.filter((a) => a.toolCallId !== toolCallId),
+      }));
+    } catch (err) {
+      set({ error: errorMessage(err) });
+    }
+  },
+
+  respondToolSuspension: async (toolCallId, resumeData) => {
+    const userId = requireUserId();
+    const workspaceUri = getActiveWorkspacePath();
+    const { currentSessionId } = get();
+    try {
+      const sc = await ensureSubscribed(userId, currentSessionId, workspaceUri);
+      await sc.respondToToolSuspension(
+        toolCallId,
+        resumeData,
+      );
+      set((prev) => ({
+        pendingSuspensions: prev.pendingSuspensions.filter((s) => s.toolCallId !== toolCallId),
+      }));
+    } catch (err) {
+      set({ error: errorMessage(err) });
+    }
+  },
+
+  setSelectedModel: (id) => {
+    writePref(MODEL_PREF_KEY, id);
+    set({ selectedModelId: id });
+  },
+
+  setThinkingEffort: (effort) => {
+    writePref(THINKING_PREF_KEY, effort);
+    set({ thinkingEffort: effort });
+  },
+
+  switchMode: async (modeId) => {
+    set({ modeId });
+    const userId = useAuthStore.getState().user?.id;
+    const { currentSessionId } = get();
+    if (!userId || !createdSessions.has(`${userId}:${currentSessionId}`)) return;
+    await getOrchSessionClient(userId, currentSessionId)
+      .switchMode(modeId)
+      .catch(() => undefined);
+  },
+
+  dismissError: () => {
+    set({ error: null });
+  },
+
+  reset: () => {
+    resetModuleSessionState();
+    set(initialState());
+  },
+}));
+
+registerAuthResetHandler(() => useChatStore.getState().reset());

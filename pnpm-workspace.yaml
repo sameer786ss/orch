@@ -11,6 +11,7 @@ allowBuilds:
   "esbuild": true
   "node-pty": true
   "protobufjs": true
+  "sd-notify": true
 
 overrides:
   react: "19.1.1"

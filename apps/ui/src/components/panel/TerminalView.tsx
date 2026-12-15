@@ -4,7 +4,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { runtime } from "../../lib/runtime";
 import { errorMessage, newId } from "../../lib/transport";
-import { useWorkspaceStore } from "../../lib/workspaces";
+import { useCurrentWorkspace } from "../../lib/projects";
 
 const TERMINAL_FONT_FAMILY =
   'ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, "Cascadia Mono", Consolas, "Liberation Mono", monospace';
@@ -35,9 +35,7 @@ const THEME = {
 
 export function TerminalView({ id }: { id: string }) {
   const ref = useRef<HTMLDivElement>(null);
-  const currentProject = useWorkspaceStore((s) => s.current);
-  const scratchPath = useWorkspaceStore((s) => s.scratchPath);
-  const workspace = currentProject?.path ?? scratchPath;
+  const { workspacePath: workspace } = useCurrentWorkspace();
 
   useEffect(() => {
     const container = ref.current;

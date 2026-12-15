@@ -56,7 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import coil3.compose.AsyncImage
-import com.orch.app.protocol.ComposioToolkitDto
+import com.orch.app.protocol.model.ComposioToolkit
 import com.orch.app.ui.ConnectorItemUi
 import com.orch.app.ui.ConnectorsUi
 import com.orch.app.ui.components.OrchActionChip
@@ -84,7 +84,7 @@ private data class CategoryFilterUi(
 
 private val CATEGORY_SPLIT_REGEX = Regex("[-_]+")
 
-private fun connectorCategories(def: ComposioToolkitDto): List<String> =
+private fun connectorCategories(def: ComposioToolkit): List<String> =
     def.categories
         .orEmpty()
         .map { it.trim() }

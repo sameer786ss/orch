@@ -28,6 +28,11 @@ jobs:
           node-version: "24"
           cache: "pnpm"
 
+      - name: Install native systemd headers for sd-notify
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libsystemd-dev
+
       - name: Install cloud workspace dependencies
         run: pnpm install --frozen-lockfile --filter @orch/cloud...
 

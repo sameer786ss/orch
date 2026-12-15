@@ -3,8 +3,9 @@ package com.orch.app.ui
 import com.orch.app.BuildConfig
 import com.orch.app.data.CoreBridge
 import com.orch.app.data.OrchSentry
-import com.orch.app.protocol.ComposioConnectRequestDto
-import com.orch.app.protocol.ComposioToolkitDto
+import com.orch.app.protocol.apiError
+import com.orch.app.protocol.model.ComposioConnectRequest
+import com.orch.app.protocol.model.ComposioToolkit
 import com.orch.app.protocol.runCatchingSuspend
 import com.orch.app.protocol.toApiError
 import kotlinx.coroutines.CoroutineScope
@@ -16,7 +17,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class ConnectorItemUi(
-    val definition: ComposioToolkitDto,
+    val definition: ComposioToolkit,
     val accountId: String? = definition.connectionId,
     val connected: Boolean = definition.connected,
     val busy: Boolean = false
@@ -76,7 +77,7 @@ class ConnectorsViewModel(
         scope.launch {
             runCatchingSuspend {
                 core.api.composioConnect(
-                    ComposioConnectRequestDto(
+                    ComposioConnectRequest(
                         toolkit = slug,
                         callbackUrl = "${BuildConfig.ORCH_WEB_BASE_URL}/oauth/composio"
                     )

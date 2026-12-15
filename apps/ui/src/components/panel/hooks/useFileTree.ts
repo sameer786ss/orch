@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDebouncedCallback } from "use-debounce";
 import type { DirEntryDto, FileListResponseDto } from "@orch/api-client";
-import { useArtifactsStore } from "../../../lib/artifacts";
 import { listWorkspaceDir } from "../../../lib/files";
+import { useCurrentWorkspace } from "../../../lib/projects";
+import { queryClient } from "../../../lib/queryClient";
 import { errorMessage } from "../../../lib/transport";
-import { useWorkspaceStore } from "../../../lib/workspaces";
 
 export const ROOT = "";
 
@@ -16,7 +16,6 @@ export interface TreeRow {
 
 interface TreeCache {
   workspacePath: string;
-  treeVersion: number;
   listings: Record<string, FileListResponseDto>;
   expanded: ReadonlySet<string>;
 }
@@ -30,15 +29,16 @@ function without(set: ReadonlySet<string>, ...paths: string[]): Set<string> {
 }
 
 export function useFileTree() {
-  const treeVersion = useArtifactsStore((s) => s.treeVersion);
-  const workspacePath = useWorkspaceStore((s) => s.current?.path ?? s.scratchPath);
+  const { workspacePath } = useCurrentWorkspace();
   const initialHit =
-    treeCache && treeCache.workspacePath === workspacePath && treeCache.treeVersion === treeVersion
-      ? treeCache
-      : null;
+    treeCache && treeCache.workspacePath === workspacePath ? treeCache : null;
 
-  const [listings, setListings] = useState<Record<string, FileListResponseDto>>(() => initialHit?.listings ?? {});
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => initialHit?.expanded ?? new Set());
+  const [listings, setListings] = useState<Record<string, FileListResponseDto>>(
+    () => initialHit?.listings ?? {},
+  );
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(
+    () => initialHit?.expanded ?? new Set(),
+  );
   const [error, setError] = useState<string | null>(null);
 
   const listingsRef = useRef(listings);
@@ -75,28 +75,38 @@ export function useFileTree() {
     setError(rootError);
     if (gone.length) setExpanded(nextExpanded);
     if (!rootError) {
-      treeCache = { workspacePath, treeVersion, listings: next, expanded: nextExpanded };
+      treeCache = { workspacePath, listings: next, expanded: nextExpanded };
     }
-  }, [workspacePath, treeVersion]);
+  }, [workspacePath]);
 
   const refreshSoon = useDebouncedCallback(refresh, 300);
 
   useEffect(() => {
     if (firstRun.current) {
       firstRun.current = false;
-      if (initialHit) return;
-      void refresh();
-      return;
-    }
-    if (treeCache && treeCache.workspacePath !== workspacePath) {
+      if (!initialHit) void refresh();
+    } else if (treeCache && treeCache.workspacePath !== workspacePath) {
       setListings({});
       setExpanded(new Set());
       void refresh();
-      return;
     }
-    refreshSoon();
-    return () => refreshSoon.cancel();
-  }, [workspacePath, treeVersion, refresh, refreshSoon, initialHit]);
+
+    const unsub = queryClient.getQueryCache().subscribe((event) => {
+      if (
+        event.type === "updated" &&
+        event.action.type === "invalidate" &&
+        Array.isArray(event.query.queryKey) &&
+        event.query.queryKey[0] === "files" &&
+        event.query.queryKey[1] === workspacePath
+      ) {
+        refreshSoon();
+      }
+    });
+    return () => {
+      refreshSoon.cancel();
+      unsub();
+    };
+  }, [workspacePath, refresh, refreshSoon, initialHit]);
 
   const expand = useCallback(
     async (path: string) => {
@@ -116,7 +126,7 @@ export function useFileTree() {
         setListings((prev) => {
           const nextListings = { ...prev, [path]: listing };
           if (workspacePath) {
-            treeCache = { workspacePath, treeVersion, listings: nextListings, expanded: expandedRef.current };
+            treeCache = { workspacePath, listings: nextListings, expanded: expandedRef.current };
           }
           return nextListings;
         });
@@ -126,7 +136,7 @@ export function useFileTree() {
         setError(errorMessage(e));
       }
     },
-    [workspacePath, treeVersion]
+    [workspacePath],
   );
 
   const collapse = useCallback(
@@ -139,13 +149,14 @@ export function useFileTree() {
         return next;
       });
     },
-    [workspacePath]
+    [workspacePath],
   );
 
-  const rows = useMemo(() => {
+  const rows = useMemo<TreeRow[]>(() => {
     const out: TreeRow[] = [];
     const walk = (dir: string, depth: number) => {
-      for (const entry of listings[dir]?.entries ?? []) {
+      const entries = listings[dir]?.entries ?? [];
+      for (const entry of entries) {
         out.push({ entry, depth, parent: dir });
         if (entry.isDir && expanded.has(entry.path)) walk(entry.path, depth + 1);
       }
@@ -154,8 +165,14 @@ export function useFileTree() {
     return out;
   }, [listings, expanded]);
 
-  const truncated = Object.values(listings).some((l) => l.truncated);
-  const loading = !listings[ROOT] && !error;
-
-  return { rows, expanded, error, loading, truncated, expand, collapse };
+  return {
+    rows,
+    expanded,
+    truncated: Boolean(listings[ROOT]?.truncated),
+    error,
+    loading: !listings[ROOT] && !error && Boolean(workspacePath),
+    refresh,
+    expand,
+    collapse,
+  };
 }

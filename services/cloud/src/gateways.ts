@@ -1,25 +1,20 @@
 import { Composio } from "@composio/core";
-import { contentText, createModels, type Model, type Models } from "@earendil-works/pi-ai";
-import { googleProvider } from "@earendil-works/pi-ai/providers/google";
 import { OrchError, type UserEventHub } from "@orch/core";
 import {
-  DictationClientFrameSchema,
   NVIDIA_BASE_URL,
-  UTILITY_MODEL_ID,
   type ComposioToolDto,
   type ComposioToolkitDto,
+  type TranscribeTokenResponseDto,
   type WebSearchArgsDto,
   type WebSearchResponseDto,
 } from "@orch/protocol";
 import * as Sentry from "@sentry/node";
 import { tavily } from "@tavily/core";
+import { AssemblyAI } from "assemblyai";
 import { createParser } from "eventsource-parser";
-import WebSocket from "ws";
 import type { BudgetService } from "./budget.ts";
 import type { CloudConfig } from "./config.ts";
 
-const MAX_PENDING_AUDIO_CHUNKS = 64;
-const WS_HEARTBEAT_MS = 25_000;
 const TOOLKIT_CATALOG_TTL_MS = 15 * 60_000;
 const TOOLKIT_PAGE_LIMIT = 1000;
 const MAX_CATALOG_PAGES = 20;
@@ -35,8 +30,7 @@ interface CatalogToolkitEntry {
 export class CloudGateways {
   private readonly tavilyClient: ReturnType<typeof tavily>;
   private readonly composioClient: Composio;
-  private readonly utilityModels: Models;
-  private readonly titleModel: Model<"google-generative-ai">;
+  private readonly assemblyAiClient: AssemblyAI;
   private geminiCursor = 0;
   private toolkitCatalogCache: { expiresAt: number; items: CatalogToolkitEntry[] } | null = null;
   private toolkitCatalogInflight: Promise<CatalogToolkitEntry[]> | null = null;
@@ -48,20 +42,12 @@ export class CloudGateways {
   ) {
     this.tavilyClient = tavily({ apiKey: config.tavilyApiKey });
     this.composioClient = new Composio({ apiKey: config.composioApiKey });
-
-    const models = createModels();
-    models.setProvider(googleProvider());
-    this.utilityModels = models;
-    const resolvedTitleModel = models.getModel("google", UTILITY_MODEL_ID) as
-      | Model<"google-generative-ai">
-      | undefined;
-    if (!resolvedTitleModel) {
-      throw new Error(`Utility title model not found in pi-ai registry: ${UTILITY_MODEL_ID}`);
-    }
-    this.titleModel = resolvedTitleModel;
+    this.assemblyAiClient = new AssemblyAI({ apiKey: config.assemblyAiApiKey });
   }
 
-  // ---- Tavily Web Search ----
+  nextGeminiKey(): string {
+    return this.config.geminiApiKeys[this.geminiCursor++ % this.config.geminiApiKeys.length]!;
+  }
 
   async webSearch(args: WebSearchArgsDto, signal?: AbortSignal): Promise<WebSearchResponseDto> {
     if (signal?.aborted) {
@@ -91,8 +77,6 @@ export class CloudGateways {
       })),
     };
   }
-
-  // ---- Composio SaaS Connectors ----
 
   private async loadToolkitCatalog(): Promise<CatalogToolkitEntry[]> {
     const now = Date.now();
@@ -214,7 +198,6 @@ export class CloudGateways {
       }
     }
 
-    // Preserve any active user connection whose toolkit is not in the public catalog listing.
     for (const [slug, connectionId] of activeBySlug) {
       if (matchedSlugs.has(slug)) continue;
       connected.push({
@@ -264,12 +247,7 @@ export class CloudGateways {
     const session = await this.composioClient.sessions.create(userId, {
       manageConnections: false,
     });
-    const res = await session.execute(
-      slug,
-      args,
-      undefined,
-      signal ? { signal } : undefined,
-    );
+    const res = await session.execute(slug, args);
     return {
       successful: res.resultType === "completed",
       data: res.data ?? null,
@@ -318,46 +296,6 @@ export class CloudGateways {
     await this.composioClient.connectedAccounts.delete(connectionId);
   }
 
-  // ---- Gemini Utility Titles via @earendil-works/pi-ai ----
-
-  async generateTitle(promptText: string): Promise<string> {
-    const cleanPrompt = promptText.trim().slice(0, 600);
-    if (!cleanPrompt) {
-      throw OrchError.badRequest("Prompt must not be empty");
-    }
-
-    const key =
-      this.config.geminiApiKeys[
-        this.geminiCursor++ % this.config.geminiApiKeys.length
-      ]!;
-    const result = await this.utilityModels.completeSimple(
-      this.titleModel,
-      {
-        messages: [
-          {
-            role: "user",
-            content: `Reply ONLY with a concise 2 to 5 word title (no quotes, no punctuation) summarizing this coding request:\n\n${cleanPrompt}`,
-            timestamp: Date.now(),
-          },
-        ],
-      },
-      {
-        apiKey: key,
-        maxTokens: 48,
-        temperature: 0.2,
-        reasoning: "low",
-        signal: AbortSignal.timeout(8_000),
-      },
-    );
-    const raw = contentText(result.content).trim().replace(/^["']|["']$/g, "");
-    if (!raw) {
-      throw OrchError.internal("Utility title model returned empty response");
-    }
-    return raw.slice(0, 80);
-  }
-
-  // ---- OpenAI-Compatible NVIDIA Proxy for Electron Desktop ----
-
   private recordProxyUsage(userId: string, modelId: string | undefined, rawData: string): void {
     const jsonStr = rawData.trim();
     if (!jsonStr || jsonStr === "[DONE]") return;
@@ -385,7 +323,6 @@ export class CloudGateways {
           });
         });
     } catch {
-      // Non-JSON SSE comment/heartbeat frame
     }
   }
 
@@ -448,7 +385,6 @@ export class CloudGateways {
       });
     }
 
-    // Single pass-through inspector so client abort cancels upstream immediately without tee buffering
     const decoder = new TextDecoder("utf-8", { fatal: false });
     const parser = createParser({
       onEvent: (ev) => {
@@ -478,140 +414,11 @@ export class CloudGateways {
     });
   }
 
-  connectAssemblyAiBridge(clientWs: WebSocket): void {
-    const url =
-      "wss://streaming.assemblyai.com/v3/ws?speech_model=universal-streaming-english&sample_rate=16000&encoding=pcm_s16le&format_turns=true&inactivity_timeout=20&end_of_turn_confidence_threshold=0.6&min_end_of_turn_silence_when_confident=400&max_turn_silence=1200";
-    const upstream = new WebSocket(url, {
-      headers: { Authorization: this.config.assemblyAiApiKey },
+  async createTranscribeToken(): Promise<TranscribeTokenResponseDto> {
+    const expiresInSecs = 60;
+    const token = await this.assemblyAiClient.streaming.createTemporaryToken({
+      expires_in_seconds: expiresInSecs,
     });
-
-    const pendingChunks: Array<Buffer | string> = [];
-    let upstreamReady = false;
-    let alive = true;
-
-    const heartbeat = setInterval(() => {
-      if (!alive) {
-        clientWs.terminate();
-        return;
-      }
-      alive = false;
-      if (clientWs.readyState === WebSocket.OPEN) {
-        clientWs.ping();
-      }
-    }, WS_HEARTBEAT_MS);
-    heartbeat.unref();
-
-    clientWs.on("pong", () => {
-      alive = true;
-    });
-
-    const cleanup = () => {
-      clearInterval(heartbeat);
-      pendingChunks.length = 0;
-    };
-
-    upstream.on("open", () => {
-      upstreamReady = true;
-      for (const item of pendingChunks.splice(0)) {
-        upstream.send(item);
-      }
-    });
-
-    upstream.on("message", (data, isBinary) => {
-      if (clientWs.readyState !== WebSocket.OPEN || isBinary) return;
-      try {
-        const msg = JSON.parse(data.toString()) as {
-          type?: string;
-          transcript?: string;
-          end_of_turn?: boolean;
-          turn_is_formatted?: boolean;
-          error?: string;
-        };
-        if (msg.error) {
-          Sentry.captureMessage(`AssemblyAI upstream error: ${String(msg.error)}`, {
-            level: "error",
-            tags: { "orch.area": "dictation", "orch.action": "assemblyai_message_error" },
-          });
-          clientWs.send(JSON.stringify({ type: "error", message: String(msg.error) }));
-          return;
-        }
-        if (msg.type === "Termination") {
-          clientWs.send(JSON.stringify({ type: "stopped" }));
-          return;
-        }
-        const text = msg.transcript?.trim() ?? "";
-        if (!text) return;
-        clientWs.send(
-          JSON.stringify({
-            type: msg.end_of_turn && msg.turn_is_formatted !== false ? "final" : "partial",
-            text,
-          }),
-        );
-      } catch {
-        // Ignore malformed upstream JSON frames
-      }
-    });
-
-    upstream.on("close", (code, reason) => {
-      cleanup();
-      if (clientWs.readyState === WebSocket.OPEN) {
-        clientWs.close(code === 1005 ? 1000 : code, reason.toString());
-      }
-    });
-
-    upstream.on("error", (err) => {
-      cleanup();
-      Sentry.withScope((scope) => {
-        scope.setTag("orch.area", "dictation");
-        scope.setTag("orch.action", "assemblyai_ws_error");
-        Sentry.captureException(err);
-      });
-      if (clientWs.readyState === WebSocket.OPEN) {
-        clientWs.close(1011, "Transcription upstream error");
-      }
-    });
-
-    clientWs.on("message", (data, isBinary) => {
-      let payload: Buffer | string;
-      if (isBinary) {
-        payload = data as Buffer;
-      } else {
-        let parsed: unknown;
-        try {
-          parsed = JSON.parse(data.toString());
-        } catch {
-          clientWs.close(1003, "Invalid dictation control frame");
-          return;
-        }
-        const valid = DictationClientFrameSchema.safeParse(parsed);
-        if (!valid.success) {
-          clientWs.close(1003, "Invalid dictation control frame");
-          return;
-        }
-        payload = JSON.stringify(valid.data);
-      }
-
-      if (upstreamReady && upstream.readyState === WebSocket.OPEN) {
-        upstream.send(payload);
-      } else {
-        if (pendingChunks.length >= MAX_PENDING_AUDIO_CHUNKS) {
-          cleanup();
-          upstream.close();
-          clientWs.close(1008, "Transcription upstream connect timeout");
-          return;
-        }
-        pendingChunks.push(payload);
-      }
-    });
-
-    clientWs.on("close", () => {
-      cleanup();
-      if (upstream.readyState === WebSocket.OPEN) {
-        upstream.send(JSON.stringify({ type: "Terminate" }));
-        upstream.close();
-      } else if (upstream.readyState === WebSocket.CONNECTING) {
-        upstream.terminate();
-      }
-    });
+    return { token, expiresInSecs };
   }
 }

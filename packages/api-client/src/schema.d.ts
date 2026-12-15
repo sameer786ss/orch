@@ -196,150 +196,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/sessions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["listSessions"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/sessions/{id}/history": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["sessionHistory"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/sessions/{id}/diffs/{toolCallId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["sessionDiff"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/sessions/{id}/model": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch: operations["updateSessionModel"];
-        trace?: never;
-    };
-    "/v1/sessions/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete: operations["deleteSession"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/chat/send": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["sendChat"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/chat/{id}/stream": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["attachChatViewStream"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/chat/abort": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["abortChat"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/uploads": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["downloadUpload"];
-        put?: never;
-        post: operations["uploadFile"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/files": {
         parameters: {
             query?: never;
@@ -398,6 +254,22 @@ export interface paths {
         get: operations["streamUserEvents"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/transcribe/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["createTranscribeToken"];
         delete?: never;
         options?: never;
         head?: never;
@@ -500,22 +372,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/utility/title": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["utilityTitle"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/gateway/chat/completions": {
         parameters: {
             query?: never;
@@ -536,26 +392,6 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        DictationEvent: {
-            /** @enum {string} */
-            type: "partial";
-            text: string;
-        } | {
-            /** @enum {string} */
-            type: "final";
-            text: string;
-        } | {
-            /** @enum {string} */
-            type: "stopped";
-        } | {
-            /** @enum {string} */
-            type: "error";
-            message: string;
-        };
-        DictationClientFrame: {
-            /** @enum {string} */
-            type: "Terminate";
-        };
         TerminalClientFrame: {
             /** @enum {string} */
             type: "resize";
@@ -656,250 +492,6 @@ export interface components {
             workspaceUri?: string | null;
             initGit?: boolean;
         };
-        SessionPageResponse: {
-            sessions: components["schemas"]["SessionSummary"][];
-            nextCursor?: string | null;
-        };
-        SessionSummary: {
-            id: string;
-            workspaceUri: string;
-            title: string;
-            model: string;
-            thinkingLevel: components["schemas"]["ThinkingLevel"];
-            totalInputTokens: number;
-            totalOutputTokens: number;
-            latestContextTokens: number;
-            totalCostUsd: number;
-            isRunning: boolean;
-            createdAt: string;
-            updatedAt: string;
-            lastMessagePreview?: string | null;
-        };
-        SessionHistoryResponse: {
-            sessionId: string;
-            cwd: string;
-            messages: components["schemas"]["ChatMessageView"][];
-            latestUsage?: components["schemas"]["TurnUsage"];
-            diffs: {
-                [key: string]: components["schemas"]["FileDiffDocument"];
-            };
-            hasMore: boolean;
-            nextBefore?: number | null;
-            isRunning: boolean;
-        };
-        ChatMessageView: {
-            id: string;
-            role: components["schemas"]["MessageRole"];
-            ts: number;
-            text?: string | null;
-            attachments: components["schemas"]["AttachmentView"][];
-            items: components["schemas"]["MessageItemView"][];
-            streaming?: boolean;
-            notice?: string | null;
-            error?: string | null;
-        };
-        /** @enum {string} */
-        MessageRole: "user" | "assistant";
-        AttachmentView: {
-            name: string;
-            path?: string | null;
-            uploadKey?: string | null;
-            mime?: string | null;
-            isImage: boolean;
-        };
-        MessageItemView: {
-            /** @enum {string} */
-            type: "work";
-            id: string;
-            active: boolean;
-            stopped: boolean;
-            durationMs?: number | null;
-        } | {
-            /** @enum {string} */
-            type: "reasoning";
-            id: string;
-            text: string;
-            active: boolean;
-            durationMs?: number | null;
-        } | {
-            /** @enum {string} */
-            type: "toolCall";
-            id: string;
-            name: string;
-            status: components["schemas"]["ToolCallStatus"];
-            display: components["schemas"]["ToolDisplayInfo"];
-            output?: string | null;
-            diff?: components["schemas"]["ToolDiffSummary"];
-            durationMs?: number | null;
-        } | {
-            /** @enum {string} */
-            type: "text";
-            id: string;
-            text: string;
-        } | {
-            /** @enum {string} */
-            type: "compacted";
-            id: string;
-            ts: number;
-            originalMessageCount: number;
-        };
-        /** @enum {string} */
-        ToolCallStatus: "running" | "completed" | "error";
-        ToolDisplayInfo: {
-            label: string;
-            activeLabel: string;
-            icon: components["schemas"]["ToolIcon"];
-            filename?: string | null;
-            fullPath?: string | null;
-            lineRange?: string | null;
-            addedLines?: number | null;
-            removedLines?: number | null;
-            targetText?: string | null;
-            connector?: string | null;
-            opensArtifact: boolean;
-        };
-        /** @enum {string} */
-        ToolIcon: "file" | "folder" | "terminal" | "search" | "globe" | "book" | "cpu" | "zapOff";
-        ToolDiffSummary: {
-            id: string;
-            path: string;
-            kind: components["schemas"]["DiffChangeKind"];
-            added: number;
-            removed: number;
-            firstChangedLine?: number | null;
-        } | null;
-        /** @enum {string} */
-        DiffChangeKind: "modified" | "created" | "deleted" | "renamed";
-        TurnUsage: {
-            contextTokens: number;
-            cachedTokens: number;
-            inputTokens: number;
-            outputTokens: number;
-            reasoningTokens: number;
-        } | null;
-        FileDiffDocument: {
-            path: string;
-            kind: components["schemas"]["DiffChangeKind"];
-            added: number;
-            removed: number;
-            truncated: boolean;
-            hunks: components["schemas"]["DiffHunk"][];
-        };
-        DiffHunk: {
-            header: string;
-            oldStart: number;
-            oldLines: number;
-            newStart: number;
-            newLines: number;
-            lines: components["schemas"]["DiffLine"][];
-        };
-        DiffLine: {
-            kind: components["schemas"]["DiffLineKind"];
-            oldLine?: number | null;
-            newLine?: number | null;
-            text: string;
-        };
-        /** @enum {string} */
-        DiffLineKind: "context" | "add" | "remove";
-        UpdateSessionModelRequest: {
-            model?: string;
-            thinkingLevel?: components["schemas"]["ThinkingLevel"];
-        };
-        ChatActionResponse: {
-            sessionId: string;
-            accepted: boolean;
-            disposition?: components["schemas"]["PromptDisposition"];
-        };
-        /** @enum {string} */
-        PromptDisposition: "started" | "queued" | "handled";
-        ChatSendRequest: {
-            sessionId: string;
-            workspaceUri: string;
-            text: string;
-            /** @default [] */
-            attachments: components["schemas"]["AttachmentRef"][];
-            model?: string;
-            thinkingLevel?: components["schemas"]["ThinkingLevel"];
-            clientMessageId?: string;
-        };
-        AttachmentRef: {
-            uploadKey: string;
-            name: string;
-            mime: string;
-            sizeBytes: number;
-            width?: number | null;
-            height?: number | null;
-        };
-        UiStreamEvent: {
-            /** @enum {string} */
-            type: "turn_sync";
-            messages: components["schemas"]["ChatMessageView"][];
-            diffs: {
-                [key: string]: components["schemas"]["FileDiffDocument"];
-            };
-            activeTurn?: components["schemas"]["ChatMessageView"];
-            steering: string[];
-            followUp: string[];
-            isRunning: boolean;
-        } | {
-            /** @enum {string} */
-            type: "turn_start";
-            messageId: string;
-            workId: string;
-            ts: number;
-        } | {
-            /** @enum {string} */
-            type: "user_committed";
-            message?: components["schemas"]["ChatMessageView"];
-        } | {
-            /** @enum {string} */
-            type: "queue_updated";
-            steering: string[];
-            followUp: string[];
-        } | {
-            /** @enum {string} */
-            type: "item_delta";
-            itemId: string;
-            itemType: components["schemas"]["ItemDeltaType"];
-            delta: string;
-        } | {
-            /** @enum {string} */
-            type: "item_upsert";
-            item: components["schemas"]["MessageItemView"];
-            workActive?: boolean | null;
-            notice?: string | null;
-            error?: string | null;
-        } | {
-            /** @enum {string} */
-            type: "diff_ready";
-            toolCallId: string;
-            diff: components["schemas"]["FileDiffDocument"];
-        } | {
-            /** @enum {string} */
-            type: "file_written";
-            path: string;
-        } | {
-            /** @enum {string} */
-            type: "usage_updated";
-            usage: components["schemas"]["TurnUsage"];
-        } | {
-            /** @enum {string} */
-            type: "turn_notice";
-            notice?: string | null;
-        } | {
-            /** @enum {string} */
-            type: "turn_error";
-            message: string;
-        } | {
-            /** @enum {string} */
-            type: "turn_done";
-            aborted: boolean;
-        };
-        /** @enum {string} */
-        ItemDeltaType: "text" | "reasoning";
-        ChatSessionActionRequest: {
-            sessionId: string;
-        };
         FileListResponse: {
             workspaceUri: string;
             entries: components["schemas"]["DirEntry"][];
@@ -934,16 +526,6 @@ export interface components {
         };
         UserEvent: {
             /** @enum {string} */
-            type: "session_updated";
-            seq: number;
-            session: components["schemas"]["SessionSummary"];
-        } | {
-            /** @enum {string} */
-            type: "session_deleted";
-            seq: number;
-            sessionId: string;
-        } | {
-            /** @enum {string} */
             type: "budget_updated";
             seq: number;
             budget: components["schemas"]["BudgetStatus"];
@@ -961,6 +543,10 @@ export interface components {
             /** @enum {string} */
             type: "heartbeat";
             seq: number;
+        };
+        TranscribeTokenResponse: {
+            token: string;
+            expiresInSecs: number;
         };
         WebSearchResponse: {
             query: string;
@@ -1032,12 +618,6 @@ export interface components {
             toolkit: string;
             /** Format: uri */
             callbackUrl?: string;
-        };
-        UtilityTitleResponse: {
-            title: string;
-        };
-        UtilityTitleRequest: {
-            prompt: string;
         };
     };
     responses: never;
@@ -1513,449 +1093,6 @@ export interface operations {
             };
         };
     };
-    listSessions: {
-        parameters: {
-            query?: {
-                workspaceUri?: string;
-                limit?: number;
-                cursor?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Paginated session summaries */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SessionPageResponse"];
-                };
-            };
-            /** @description API error */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-        };
-    };
-    sessionHistory: {
-        parameters: {
-            query?: {
-                limit?: number;
-                before?: number | null;
-            };
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Server-reduced conversation history */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SessionHistoryResponse"];
-                };
-            };
-            /** @description API error */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description API error */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-        };
-    };
-    sessionDiff: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-                toolCallId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Parsed structured file diff for a tool call */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FileDiffDocument"];
-                };
-            };
-            /** @description API error */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description API error */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-        };
-    };
-    updateSessionModel: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateSessionModelRequest"];
-            };
-        };
-        responses: {
-            /** @description Updated session summary */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SessionSummary"];
-                };
-            };
-            /** @description API error */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description API error */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description API error */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-        };
-    };
-    deleteSession: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Session deleted */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["OkResponse"];
-                };
-            };
-            /** @description API error */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description API error */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-        };
-    };
-    sendChat: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ChatSendRequest"];
-            };
-        };
-        responses: {
-            /** @description Prompt accepted */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChatActionResponse"];
-                };
-            };
-            /** @description API error */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description API error */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description API error */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-        };
-    };
-    attachChatViewStream: {
-        parameters: {
-            query?: {
-                includeHistory?: boolean | null;
-            };
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Attach to live SSE stream of normalized UiStreamEvent frames */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/event-stream": components["schemas"]["UiStreamEvent"];
-                };
-            };
-            /** @description API error */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description API error */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-        };
-    };
-    abortChat: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ChatSessionActionRequest"];
-            };
-        };
-        responses: {
-            /** @description Abort requested */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChatActionResponse"];
-                };
-            };
-            /** @description API error */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-        };
-    };
-    downloadUpload: {
-        parameters: {
-            query: {
-                workspaceUri: string;
-                key: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Raw binary uploaded file bytes */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/octet-stream": string;
-                };
-            };
-            /** @description API error */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description API error */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description API error */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-        };
-    };
-    uploadFile: {
-        parameters: {
-            query: {
-                workspaceUri: string;
-                sessionId: string;
-                name?: string;
-                width?: number;
-                height?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/octet-stream": string;
-            };
-        };
-        responses: {
-            /** @description Stored upload metadata */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AttachmentRef"];
-                };
-            };
-            /** @description API error */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description API error */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description API error */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-        };
-    };
     listFiles: {
         parameters: {
             query: {
@@ -2112,6 +1249,44 @@ export interface operations {
             };
             /** @description API error */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    createTranscribeToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Short-lived AssemblyAI streaming token */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TranscribeTokenResponse"];
+                };
+            };
+            /** @description API error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description API error */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2309,39 +1484,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OkResponse"];
-                };
-            };
-            /** @description API error */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-        };
-    };
-    utilityTitle: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UtilityTitleRequest"];
-            };
-        };
-        responses: {
-            /** @description Generated short session title */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["UtilityTitleResponse"];
                 };
             };
             /** @description API error */

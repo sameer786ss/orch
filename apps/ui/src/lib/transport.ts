@@ -1,9 +1,4 @@
-import {
-  streamChatEvents,
-  streamUserEvents,
-  type UiStreamEventDto,
-  type UserEventDto,
-} from "@orch/api-client";
+import { streamUserEvents, type UserEventDto } from "@orch/api-client";
 import {
   errorMessage,
   newId,
@@ -18,28 +13,15 @@ export { errorMessage, newId, type DictationEvent };
 export const api = runtime.api;
 
 export async function startDictation(cb: (ev: DictationEvent) => void): Promise<void> {
-  const token = await runtime.getActiveToken();
-  await openCloudDictation(token, cb);
+  const { data, error } = await api.POST("/v1/transcribe/token");
+  if (error || !data?.token) {
+    throw new Error(errorMessage(error ?? "Failed to acquire voice transcription token"));
+  }
+  await openCloudDictation(data.token, cb);
 }
 
 export async function stopDictation(): Promise<void> {
   await stopCloudDictation();
-}
-
-export async function attachSessionStream(
-  sessionId: string,
-  onEvent: (ev: UiStreamEventDto) => void,
-  signal?: AbortSignal,
-  includeHistory = true,
-): Promise<void> {
-  const gen = await streamChatEvents(api, {
-    sessionId,
-    includeHistory,
-    signal,
-  });
-  for await (const ev of gen) {
-    onEvent(ev);
-  }
 }
 
 export async function subscribeUserEvents(

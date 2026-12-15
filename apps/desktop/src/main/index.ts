@@ -34,6 +34,14 @@ const ORCH_APP_ORIGIN = `orch://${ORCH_APP_HOST}`;
 const RENDERER_DIST_DIR = resolve(__dirname, "../renderer");
 const RELEASES_LATEST_URL = "https://github.com/sameer786ss/orch/releases/latest";
 const WINDOWS_LATEST_YML_URL = `${RELEASES_LATEST_URL}/download/latest.yml`;
+const UPDATER_FETCH_TIMEOUT_MS = 10_000;
+const TRANSIENT_NET_ERROR_RE =
+  /ERR_CONNECTION_TIMED_OUT|ERR_INTERNET_DISCONNECTED|ERR_NAME_NOT_RESOLVED|ERR_NETWORK_CHANGED|ERR_CONNECTION_RESET|ERR_CONNECTION_REFUSED|ERR_CONNECTION_CLOSED|ERR_TIMED_OUT|ETIMEDOUT|ECONNRESET|ENOTFOUND|TimeoutError|AbortError/i;
+
+function isTransientNetworkError(err: unknown): boolean {
+  const msg = err instanceof Error ? `${err.name} ${err.message}` : String(err ?? "");
+  return TRANSIENT_NET_ERROR_RE.test(msg);
+}
 
 function isNewerSemver(remote: string, current: string): boolean {
   const parse = (raw: string) => {
@@ -71,10 +79,6 @@ Sentry.init({
   },
 });
 
-// Must run after Sentry.init(): @sentry/electron calls
-// protocol.registerSchemesAsPrivileged for its own IPC scheme and proxies
-// subsequent calls to merge schemes; calling it before Sentry.init() causes
-// Sentry to overwrite `orch` and drop its secure/standard privileges.
 protocol.registerSchemesAsPrivileged([
   {
     scheme: "orch",
@@ -274,11 +278,7 @@ function ensureUtilityProcess(): Promise<UtilityProcess> {
   proc.postMessage({
     type: "init",
     dbPath: join(app.getPath("userData"), "orch.sqlite"),
-    uploadsDir: join(app.getPath("userData"), "uploads"),
     scratchDir: join(app.getPath("userData"), "scratch"),
-    migrationsDir: app.isPackaged
-      ? join(process.resourcesPath, "drizzle/sqlite")
-      : join(app.getAppPath(), "../../packages/core/drizzle/sqlite"),
     cloudApiUrl: DEFAULT_CLOUD_API_URL,
     tokens: vault.getTokens(),
   });
@@ -541,6 +541,7 @@ if (!gotLock) {
         if (process.platform === "darwin") {
           const res = await net.fetch(WINDOWS_LATEST_YML_URL, {
             headers: { "cache-control": "no-cache" },
+            signal: AbortSignal.timeout(UPDATER_FETCH_TIMEOUT_MS),
           });
           if (res.status === 404) {
             return { status: "up-to-date" };
@@ -565,6 +566,9 @@ if (!gotLock) {
         }
         return { status: "up-to-date" };
       } catch (err) {
+        if (isTransientNetworkError(err)) {
+          return { status: "idle" };
+        }
         captureDesktopError(err, "updater", "check");
         return {
           status: "error",
@@ -609,6 +613,10 @@ if (!gotLock) {
         });
       });
       autoUpdater.on("error", (err) => {
+        if (isTransientNetworkError(err)) {
+          mainWindow?.webContents.send("orch:updater-status", { status: "idle" });
+          return;
+        }
         captureDesktopError(err, "updater", "auto_updater");
         mainWindow?.webContents.send("orch:updater-status", {
           status: "error",

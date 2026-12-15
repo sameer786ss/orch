@@ -3,8 +3,6 @@ import type { UserEventDto } from "@orch/protocol";
 const MAX_BUFFER_PER_USER = 256;
 
 export type UserEventPayload =
-  | Omit<Extract<UserEventDto, { type: "session_updated" }>, "seq">
-  | Omit<Extract<UserEventDto, { type: "session_deleted" }>, "seq">
   | Omit<Extract<UserEventDto, { type: "budget_updated" }>, "seq">
   | Omit<Extract<UserEventDto, { type: "workspace_files_changed" }>, "seq">
   | Omit<Extract<UserEventDto, { type: "resync_required" }>, "seq">
@@ -56,7 +54,6 @@ export class UserEventHub {
         try {
           listener(full);
         } catch {
-          // Ignore subscriber errors
         }
       }
     }
@@ -71,7 +68,6 @@ export class UserEventHub {
       return { events: [], resyncRequired: false };
     }
     if (lastSeq > this.seqCounter) {
-      // Server restarted since the client's Last-Event-ID was issued
       return { events: [], resyncRequired: true };
     }
     const buf = this.userHistory.get(userId);

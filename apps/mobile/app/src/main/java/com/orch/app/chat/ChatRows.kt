@@ -1,10 +1,9 @@
 package com.orch.app.chat
 
 import androidx.compose.runtime.Immutable
-import com.orch.app.protocol.AttachmentViewDto
-import com.orch.app.protocol.ChatMessageViewDto
-import com.orch.app.protocol.MessageItemView
-import com.orch.app.protocol.MessageRole
+import com.orch.app.protocol.ChatItem
+import com.orch.app.protocol.ChatMessage
+import com.orch.app.protocol.MessageAttachment
 
 @Immutable
 sealed interface ChatRow {
@@ -15,7 +14,7 @@ sealed interface ChatRow {
 data class UserRow(
     override val key: String,
     val text: String,
-    val attachments: List<AttachmentViewDto>,
+    val attachments: List<MessageAttachment>,
     val previewUris: List<String?> = emptyList(),
     val ts: Long? = null
 ) : ChatRow
@@ -23,7 +22,7 @@ data class UserRow(
 @Immutable
 data class WorkRow(
     override val key: String,
-    val items: List<MessageItemView>,
+    val items: List<ChatItem>,
     val stopped: Boolean,
     val live: Boolean,
     val durationMs: Long? = null
@@ -34,12 +33,6 @@ data class TextRow(
     override val key: String,
     val text: String,
     val live: Boolean = false
-) : ChatRow
-
-@Immutable
-data class CompactionRow(
-    override val key: String,
-    val originalMessageCount: Int
 ) : ChatRow
 
 @Immutable
@@ -74,26 +67,25 @@ data class EarlierRow(val loading: Boolean, val failed: Boolean) : ChatRow {
 }
 
 fun rowsOf(
-    message: ChatMessageViewDto,
+    message: ChatMessage,
     cancelled: Boolean = false,
     previewUris: List<String?> = emptyList(),
     rowPrefix: String = message.id
 ): List<ChatRow> {
-    val timestamp = message.ts.takeIf { it > 0L }
-    if (message.role == MessageRole.USER) {
+    val timestamp = message.tsMillis.takeIf { it > 0L }
+    if (message.isUser) {
         return listOf(UserRow(rowPrefix, message.text.orEmpty(), message.attachments, previewUris, timestamp))
     }
 
-    val isStreaming = message.streaming == true
+    val isStreaming = message.streaming
     val rows = ArrayList<ChatRow>()
     val items = message.items
     var openWorkId: String? = null
-    var openWorkItems = ArrayList<MessageItemView>()
+    var openWorkItems = ArrayList<ChatItem>()
     var openWorkStopped = false
     var openWorkActive = false
     var openWorkDurationMs: Long? = null
     var workOrdinal = 0
-    var compactionOrdinal = 0
     var textOrdinal = 0
 
     fun flushWork() {
@@ -117,7 +109,7 @@ fun rowsOf(
     var index = 0
     while (index < items.size) {
         when (val item = items[index]) {
-            is MessageItemView.Work -> {
+            is ChatItem.Work -> {
                 flushWork()
                 openWorkId = item.id
                 openWorkStopped = item.stopped
@@ -125,27 +117,15 @@ fun rowsOf(
                 openWorkDurationMs = item.durationMs
                 index++
             }
-            is MessageItemView.Reasoning -> {
+            is ChatItem.Reasoning, is ChatItem.ToolCall -> {
                 openWorkItems += item
                 index++
             }
-            is MessageItemView.ToolCall -> {
-                openWorkItems += item
-                index++
-            }
-            is MessageItemView.Compacted -> {
-                flushWork()
-                rows += CompactionRow(
-                    key = "$rowPrefix:k:${compactionOrdinal++}",
-                    originalMessageCount = item.originalMessageCount.toInt()
-                )
-                index++
-            }
-            is MessageItemView.Text -> {
+            is ChatItem.Text -> {
                 flushWork()
                 var end = index + 1
-                while (end < items.size && items[end] is MessageItemView.Text) end++
-                val run = items.subList(index, end).filterIsInstance<MessageItemView.Text>()
+                while (end < items.size && items[end] is ChatItem.Text) end++
+                val run = items.subList(index, end).filterIsInstance<ChatItem.Text>()
                 val live = isStreaming && end == items.size
                 val text = if (live) {
                     run.joinToString("\n\n") { it.text.trimStart('\n') }

@@ -10,10 +10,9 @@ import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.orch.app.BuildConfig
-import com.orch.app.protocol.AuthExchangeRequestDto
-import com.orch.app.protocol.OrchClient
 import com.orch.app.protocol.OrchNetwork
 import com.orch.app.protocol.apiError
+import com.orch.app.protocol.model.AuthExchangeRequest
 import com.orch.app.protocol.runCatchingSuspend
 import com.orch.app.protocol.toApiError
 import kotlinx.coroutines.CoroutineScope
@@ -55,7 +54,7 @@ class AuthManager private constructor(context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val profileMutex = Mutex()
     private val preferences = OrchPreferences(appContext)
-    private val authedClient = OrchClient(
+    private val authedClient = OrchRemoteApi(
         http = OrchNetwork.authenticatedKtor(
             baseUrl = BuildConfig.CLOUD_API_URL,
             tokenLoader = { forceRefresh -> getValidToken(forceRefresh) },
@@ -179,7 +178,7 @@ class AuthManager private constructor(context: Context) {
             runCatchingSuspend {
                 val exchanged = withContext(Dispatchers.IO) {
                     authedClient.exchangeAuth(
-                        AuthExchangeRequestDto(code = code, codeVerifier = attempt.codeVerifier)
+                        AuthExchangeRequest(code = code, codeVerifier = attempt.codeVerifier)
                     )
                 }
                 val result = awaitTask(firebaseAuth.signInWithCustomToken(exchanged.customToken))

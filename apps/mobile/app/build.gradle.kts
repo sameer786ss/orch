@@ -4,6 +4,7 @@ plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.kotlin.serialization)
+  alias(libs.plugins.openapi.generator)
 }
 
 kotlin {
@@ -78,9 +79,57 @@ android {
     compose = true
     buildConfig = true
   }
+  sourceSets {
+    getByName("main").java.srcDir("${layout.buildDirectory.get().asFile}/generated/openapi/src/main/kotlin")
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
+  }
+}
+
+openApiGenerate {
+  generatorName.set("kotlin")
+  library.set("jvm-ktor")
+  inputSpec.set("${rootProject.projectDir}/../../packages/protocol/openapi.json")
+  outputDir.set("${layout.buildDirectory.get().asFile}/generated/openapi")
+  packageName.set("com.orch.app.protocol")
+  apiPackage.set("com.orch.app.protocol.api")
+  modelPackage.set("com.orch.app.protocol.model")
+  generateApiTests.set(false)
+  generateModelTests.set(false)
+  generateApiDocumentation.set(false)
+  generateModelDocumentation.set(false)
+  configOptions.set(
+    mapOf(
+      "serializationLibrary" to "kotlinx_serialization",
+      "enumPropertyNaming" to "UPPERCASE",
+      "omitGradleWrapper" to "true",
+      "dateLibrary" to "string"
+    )
+  )
+  typeMappings.putAll(
+    mapOf(
+      "integer" to "kotlin.Long",
+      "number" to "kotlin.Double",
+      "decimal" to "kotlin.Double",
+      "UserEvent" to "com.orch.app.protocol.UserEvent",
+      "TerminalClientFrame" to "com.orch.app.protocol.TerminalClientFrame",
+      "TerminalServerFrame" to "com.orch.app.protocol.TerminalServerFrame"
+    )
+  )
+  importMappings.putAll(
+    mapOf(
+      "UserEvent" to "com.orch.app.protocol.UserEvent",
+      "TerminalClientFrame" to "com.orch.app.protocol.TerminalClientFrame",
+      "TerminalServerFrame" to "com.orch.app.protocol.TerminalServerFrame"
+    )
+  )
+}
+
+tasks.configureEach {
+  if (name == "preBuild") {
+    dependsOn("openApiGenerate")
   }
 }
 
@@ -119,7 +168,6 @@ dependencies {
   implementation(libs.coil.network.okhttp)
   implementation(libs.telephoto.zoomable.image.coil3)
   implementation(libs.markdown.renderer.m3)
-  implementation(libs.highlights)
   implementation(libs.connectbot.termlib)
   implementation(platform(libs.firebase.bom))
   implementation(libs.firebase.auth)

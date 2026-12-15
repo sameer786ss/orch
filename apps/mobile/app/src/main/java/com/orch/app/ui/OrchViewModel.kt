@@ -13,8 +13,9 @@ import com.orch.app.data.AuthManager
 import com.orch.app.data.CoreBridge
 import com.orch.app.data.OrchPreferences
 import com.orch.app.data.OrchSentry
-import com.orch.app.protocol.BudgetStatusDto
 import com.orch.app.protocol.UserEvent
+import com.orch.app.protocol.model.BudgetStatus
+import com.orch.app.protocol.model.Project
 import com.orch.app.protocol.runCatchingSuspend
 import com.orch.app.protocol.toApiError
 import com.orch.app.terminal.TerminalUi
@@ -31,7 +32,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 data class BudgetUi(
-    val budget: BudgetStatusDto? = null,
+    val budget: BudgetStatus? = null,
     val loading: Boolean = true,
     val error: String? = null
 )
@@ -44,7 +45,6 @@ class OrchViewModel(
     private val preferences = OrchPreferences(application)
     private val resolver = application.contentResolver
     private val artifactLoader = ArtifactLoader(core, application.cacheDir, resolver)
-    private val uploadDir = File(application.cacheDir, "uploads")
 
     private val _workspace = MutableStateFlow(WorkspaceUi())
     val workspace: StateFlow<WorkspaceUi> = _workspace.asStateFlow()
@@ -70,8 +70,8 @@ class OrchViewModel(
         reportError = ::report
     )
 
-    private var onProjectChangedForChat: ((com.orch.app.protocol.ProjectDto?) -> Unit)? = null
-    private var onProjectDeletedForChat: ((String, com.orch.app.protocol.ProjectDto?) -> Unit)? = null
+    private var onProjectChangedForChat: ((Project?) -> Unit)? = null
+    private var onProjectDeletedForChat: ((String, Project?) -> Unit)? = null
     private var onStartNewChat: ((String?) -> Unit)? = null
 
     val workspaceController = WorkspaceViewModel(
@@ -91,7 +91,6 @@ class OrchViewModel(
             }
             onProjectDeletedForChat?.invoke(deletedId, nextProject)
         },
-        onMergeWorkspaceSessions = { items -> sessionsController.mergeWorkspaceSessions(items) },
         onStartNewChat = { projectId -> onStartNewChat?.invoke(projectId) },
         emitNotice = ::emitNotice,
         reportError = ::report
@@ -103,7 +102,6 @@ class OrchViewModel(
         preferences = preferences,
         artifactLoader = artifactLoader,
         resolver = resolver,
-        uploadDir = uploadDir,
         workspaceState = _workspace,
         chatState = _chat,
         sessionsVm = sessionsController,
@@ -167,15 +165,6 @@ class OrchViewModel(
         if (event is UserEvent.Heartbeat) return
         viewModelScope.launch {
             when (event) {
-                is UserEvent.SessionUpdated -> {
-                    sessionsController.onSessionUpdated(event)
-                    sessionsController.scheduleRefreshSessions()
-                    chatController.handleSessionUpdated(event)
-                }
-                is UserEvent.SessionDeleted -> {
-                    sessionsController.onSessionDeleted(event)
-                    chatController.handleSessionDeleted(event)
-                }
                 is UserEvent.BudgetUpdated -> {
                     _budget.value = BudgetUi(budget = event.budget, loading = false)
                 }

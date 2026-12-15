@@ -1,21 +1,23 @@
+import { LocalFilesystem, LocalSandbox, Workspace } from "@mastra/core/workspace";
+import { LibSQLStore } from "@mastra/libsql";
 import { createOrchClient, toOrchHttpError } from "@orch/api-client";
 import {
-  LocalFsUploadStore,
   OrchError,
-  OrchHost,
+  OrchRuntime,
   UserEventHub,
-  createNodeSqliteDrizzle,
   createOrchApp,
-  createSqliteRepository,
+  createOrchLogger,
+  createOrchPino,
+  createWorkspaceChangeHooks,
+} from "@orch/core";
+import {
   getPowerShellConfig,
   initLocalGitRepo,
   listLocalWorkspaceFiles,
-  migrateSqlite,
   readLocalFileBytes,
   readLocalFileContent,
   searchLocalWorkspaceFiles,
-  type OrchRepository,
-} from "@orch/core";
+} from "@orch/core/local";
 import {
   DEFAULT_CLOUD_API_URL,
   LOCAL_SCRATCH_WORKSPACE,
@@ -29,17 +31,18 @@ import * as pty from "node-pty";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 
 fixPath();
+
+const utilityPino = createOrchPino("orch-desktop");
 
 function reportUtilityError(
   err: unknown,
   context: string,
   extra?: Record<string, unknown>,
 ): void {
-  console.error(`[orch-utility] ${context}:`, err);
+  utilityPino.error({ err, context, extra }, "utility error");
   const errorObj = err instanceof Error ? err : new Error(String(err));
   try {
     process.parentPort.postMessage({
@@ -64,9 +67,7 @@ process.on("unhandledRejection", (reason) => {
 
 interface InitConfig {
   dbPath: string;
-  uploadsDir: string;
   scratchDir: string;
-  migrationsDir: string;
   cloudApiUrl: string;
   tokens: DesktopAuthTokens | null;
 }
@@ -89,13 +90,11 @@ type PortInboundMessage =
   | { kind: "term-close"; termId: string };
 
 class LocalUtilityService {
-  private repo!: OrchRepository;
-  private host!: OrchHost;
+  private storage!: LibSQLStore;
+  private runtime!: OrchRuntime;
   private events!: UserEventHub;
-  private uploads!: LocalFsUploadStore;
   private cloudClient!: ReturnType<typeof createOrchClient>;
-  private db!: DatabaseSync;
-  private app: ReturnType<typeof createOrchApp> | null = null;
+  private app: Awaited<ReturnType<typeof createOrchApp>> | null = null;
   private activePort: UtilityPort | null = null;
   private scratchDir!: string;
   private cloudApiUrl = DEFAULT_CLOUD_API_URL;
@@ -103,6 +102,7 @@ class LocalUtilityService {
   private draining = false;
   private initialized = false;
   private refreshSeq = 0;
+  private readonly workspaces = new Map<string, Workspace>();
   private readonly pendingRefreshes = new Map<
     number,
     { resolve: (tokens: DesktopAuthTokens | null) => void; timer: NodeJS.Timeout }
@@ -131,16 +131,12 @@ class LocalUtilityService {
     this.initialized = true;
 
     mkdirSync(path.dirname(cfg.dbPath), { recursive: true });
-    mkdirSync(cfg.uploadsDir, { recursive: true });
     mkdirSync(this.scratchDir, { recursive: true });
 
-    this.db = new DatabaseSync(cfg.dbPath);
-    this.db.exec("PRAGMA journal_mode = WAL;");
-    this.db.exec("PRAGMA synchronous = NORMAL;");
-    this.db.exec("PRAGMA foreign_keys = ON;");
-    this.db.exec("PRAGMA busy_timeout = 5000;");
-    const orm = createNodeSqliteDrizzle(this.db);
-    await migrateSqlite(orm, this.db, cfg.migrationsDir);
+    this.storage = new LibSQLStore({
+      id: "orch-desktop-libsql",
+      url: `file:${cfg.dbPath}`,
+    });
 
     this.cloudClient = createOrchClient({
       baseUrl: this.cloudApiUrl,
@@ -148,27 +144,46 @@ class LocalUtilityService {
     });
 
     this.events = new UserEventHub();
-    this.uploads = new LocalFsUploadStore(cfg.uploadsDir);
-    this.repo = createSqliteRepository(
-      orm,
-      (sessionId) => this.host?.isRunning(sessionId) ?? false,
-    );
+    const mastraLogger = createOrchLogger("orch-desktop");
 
-    this.host = new OrchHost({
-      repo: this.repo,
+    this.runtime = new OrchRuntime({
+      storage: this.storage,
+      logger: mastraLogger,
       events: this.events,
-      uploads: this.uploads,
-      agentDir: path.join(path.dirname(cfg.dbPath), "pi-agent"),
+      defaultScratchWorkspace: LOCAL_SCRATCH_WORKSPACE,
       getNvidiaApiConfig: async () => ({
         baseUrl: `${this.cloudApiUrl}/v1/gateway`,
         apiKey: await this.requireFreshToken(),
       }),
-      resolveWorkspace: async (_userId, workspaceUri) => {
+      resolveWorkspace: async ({ userId, workspaceUri }) => {
         const cwd = this.resolveCwd(workspaceUri);
         mkdirSync(cwd, { recursive: true });
-        return { cwd, isRemote: false };
+        const cacheKey = `${userId}::${cwd}`;
+        let workspace = this.workspaces.get(cacheKey);
+        if (!workspace) {
+          const filesystem = new LocalFilesystem({ basePath: cwd, contained: true });
+          const sandbox = new LocalSandbox({ workingDirectory: cwd, isolation: "none" });
+          const tools = createWorkspaceChangeHooks({
+            rootPath: cwd,
+            onFileWritten: (relPath) => {
+              this.events.publishUser(userId, {
+                type: "workspace_files_changed",
+                workspaceUri,
+                paths: [relPath],
+              });
+            },
+          });
+          workspace = new Workspace({
+            id: `local:${Buffer.from(cacheKey).toString("base64url").slice(0, 24)}`,
+            filesystem,
+            sandbox,
+            tools,
+          });
+          this.workspaces.set(cacheKey, workspace);
+        }
+        return { workspace, cwd };
       },
-      getCustomToolDeps: () => ({
+      toolProviders: {
         webSearch: async (args, signal) => {
           const { data, error, response } = await this.cloudClient.POST(
             "/v1/tools/web-search",
@@ -177,37 +192,41 @@ class LocalUtilityService {
           if (error || !data) throw this.wrapCloudError(error, response);
           return data;
         },
-        composioSearch: async (args, signal) => {
+        composioSearch: async (_userId, args, signal) => {
           const { data, error, response } = await this.cloudClient.POST(
             "/v1/composio/search",
             { body: args, signal },
           );
           if (error || !data) throw this.wrapCloudError(error, response);
-          return data;
+          return data.tools;
         },
-        composioExecute: async (args, signal) => {
+        composioExecute: async (_userId, args, signal) => {
           const { data, error, response } = await this.cloudClient.POST(
             "/v1/composio/execute",
             { body: args, signal },
           );
           if (error || !data) throw this.wrapCloudError(error, response);
-          return data;
+          return {
+            successful: data.successful,
+            data: data.data ?? null,
+            error: data.error ?? null,
+          };
         },
-      }),
-      generateSessionTitle: async (_userId, promptText) => {
-        const { data, error, response } = await this.cloudClient.POST(
-          "/v1/utility/title",
-          { body: { prompt: promptText } },
+      },
+      listConnectedToolkits: async () => {
+        const { data, error, response } = await this.cloudClient.GET(
+          "/v1/composio/toolkits",
         );
         if (error || !data) throw this.wrapCloudError(error, response);
-        return data.title;
+        return data.toolkits.filter((t) => t.connected).map((t) => t.name);
       },
       onError: (err, context) => {
-        reportUtilityError(err, `host:${context}`);
+        reportUtilityError(err, `runtime:${context}`);
       },
     });
 
-    this.app = this.createApp();
+    await this.runtime.init();
+    this.app = await this.createApp();
     process.parentPort.postMessage({ type: "utility-ready" });
   }
 
@@ -561,10 +580,8 @@ class LocalUtilityService {
 
   private createApp() {
     return createOrchApp({
-      repo: this.repo,
-      host: this.host,
-      events: this.events,
-      uploads: this.uploads,
+      runtime: this.runtime,
+      pino: utilityPino,
       allowedOrigins: [],
       isDraining: () => this.draining,
       onUnhandledError: (err, context) => {
@@ -655,13 +672,12 @@ class LocalUtilityService {
           );
           if (error) throw this.wrapCloudError(error, response);
         },
-        generateTitle: async (_userId, prompt) => {
+        createTranscribeToken: async () => {
           const { data, error, response } = await this.cloudClient.POST(
-            "/v1/utility/title",
-            { body: { prompt } },
+            "/v1/transcribe/token",
           );
           if (error || !data) throw this.wrapCloudError(error, response);
-          return data.title;
+          return data;
         },
       },
       onUserEventsSubscribe: (userId, workspaceUri) =>
@@ -682,7 +698,7 @@ class LocalUtilityService {
       await w.watcher.close().catch(() => undefined);
     }
     this.watchers.clear();
-    await this.host?.disposeAll().catch(() => undefined);
+    await this.runtime?.disposeAll().catch(() => undefined);
     if (this.activePort) {
       try {
         this.activePort.close();
@@ -690,7 +706,6 @@ class LocalUtilityService {
       }
       this.activePort = null;
     }
-    this.db?.close();
   }
 }
 

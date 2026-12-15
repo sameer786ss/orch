@@ -44,9 +44,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.orch.app.BuildConfig
-import com.orch.app.protocol.ModelOptionDto
-import com.orch.app.protocol.ProjectDto
-import com.orch.app.protocol.ThinkingLevel
+import com.orch.app.protocol.model.ModelOption
+import com.orch.app.protocol.model.Project
+import com.orch.app.protocol.model.ThinkingLevel
 import com.orch.app.ui.BudgetUi
 import com.orch.app.ui.DEFAULT_WORKSPACE_NAME
 import com.orch.app.ui.FilesUi
@@ -305,7 +305,7 @@ fun FilesPanelContent(
 
 @Composable
 fun ProjectPickerSheet(
-    projects: List<ProjectDto>,
+    projects: List<Project>,
     activeProjectId: String?,
     deletingProjectId: String? = null,
     startsNewChat: Boolean = false,
@@ -314,7 +314,7 @@ fun ProjectPickerSheet(
     onNewProject: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    var pendingDeleteProject by remember { mutableStateOf<ProjectDto?>(null) }
+    var pendingDeleteProject by remember { mutableStateOf<Project?>(null) }
 
     OrchBottomSheet(onDismiss = onDismiss) {
         OrchSheetHeader(
@@ -420,7 +420,7 @@ fun ProjectPickerSheet(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ModelSheet(
-    models: List<ModelOptionDto>,
+    models: List<ModelOption>,
     selectedId: String,
     thinkingEffort: ThinkingLevel,
     onSelectModel: (String) -> Unit,
@@ -487,7 +487,7 @@ fun ModelSheet(
                     ) {
                         selectedModel.thinkingLevels.forEach { effort ->
                             OrchActionChip(
-                                label = effort.wireName.replaceFirstChar { it.titlecase(Locale.US) },
+                                label = effort.value.replaceFirstChar { it.titlecase(Locale.US) },
                                 selected = effort == thinkingEffort,
                                 onClick = { onSelectThinkingEffort(effort) }
                             )

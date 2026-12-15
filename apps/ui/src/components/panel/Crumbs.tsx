@@ -1,11 +1,12 @@
 import { Fragment } from "react";
 import { splitPathParts } from "../../lib/utils";
-import { useWorkspaceStore } from "../../lib/workspaces";
+import { useCurrentWorkspace } from "../../lib/projects";
 import { FileIcon } from "../common/FileIcon";
 import { Codicon } from "../ui/Codicon";
 
 export function Crumbs({ path }: { path: string }) {
-  const project = useWorkspaceStore((s) => s.current?.name);
+  const { current } = useCurrentWorkspace();
+  const project = current?.name;
   const parts = splitPathParts(path);
   const trail = project ? [project, ...parts] : parts;
 

@@ -1,11 +1,17 @@
 import { memo, useEffect, useState } from "react";
+import type { AgentControllerThreadInfo } from "@mastra/client-js";
 import { Progress as ProgressPrimitive } from "radix-ui";
-import type { SessionSummaryDto } from "@orch/protocol";
 import { useAuthStore } from "../../lib/auth";
-import { useConnectorsStore } from "../../lib/connectors";
+import { refreshConnectors } from "../../lib/connectors";
+import {
+  useBudgetQuery,
+  useCurrentWorkspace,
+  useThreadsQuery,
+  useWorkspaceSelection,
+  type WorkspaceRef,
+} from "../../lib/projects";
 import { useChatStore } from "../../lib/store";
 import { formatRelativeTime, formatUsd } from "../../lib/utils";
-import { useWorkspaceStore, type WorkspaceRef } from "../../lib/workspaces";
 import { Avatar } from "../common/Avatar";
 import { Button, IconButton } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
@@ -62,11 +68,12 @@ const SessionRow = memo(function SessionRow({
   active,
   onRequestDelete,
 }: {
-  session: SessionSummaryDto;
+  session: AgentControllerThreadInfo;
   active: boolean;
-  onRequestDelete: (session: SessionSummaryDto) => void;
+  onRequestDelete: (session: AgentControllerThreadInfo) => void;
 }) {
   const selectSession = useChatStore((s) => s.selectSession);
+  const branchSession = useChatStore((s) => s.branchSession);
   const title = session.title || "New conversation";
 
   return (
@@ -77,13 +84,15 @@ const SessionRow = memo(function SessionRow({
         title={title}
         aria-current={active ? "page" : undefined}
         onClick={() => {
-          void selectSession(session.id);
+          void selectSession(session.id, session.state === "active");
           showChat();
         }}
       >
         <span className="row-label">{title}</span>
       </button>
-      <span className="row-meta">{formatRelativeTime(session.updatedAt)}</span>
+      {session.updatedAt && (
+        <span className="row-meta">{formatRelativeTime(session.updatedAt)}</span>
+      )}
       <span className="row-actions">
         <Menu>
           <MenuTrigger asChild>
@@ -92,6 +101,13 @@ const SessionRow = memo(function SessionRow({
             </Button>
           </MenuTrigger>
           <MenuContent align="start" side="right">
+            <MenuItem onSelect={() => { void branchSession(session.id); showChat(); }}>
+              <Codicon name="copy" />
+              <span className="row-label">
+                Branch conversation
+                <span className="menu-hint">Fork into a new thread</span>
+              </span>
+            </MenuItem>
             <MenuItem data-danger="" onSelect={() => onRequestDelete(session)}>
               <Codicon name="trash" />
               <span className="row-label">
@@ -117,8 +133,8 @@ function ProjectRow({
   locked: boolean;
   onRequestRemove: (project: WorkspaceRef) => void;
 }) {
-  const switchTo = useWorkspaceStore((s) => s.select);
-  const busy = useWorkspaceStore((s) => s.busy);
+  const switchTo = useWorkspaceSelection((s) => s.select);
+  const busy = useWorkspaceSelection((s) => s.busy);
 
   return (
     <div className="row" data-current={current || undefined}>
@@ -128,7 +144,7 @@ function ProjectRow({
         title={project.path}
         disabled={locked && !current}
         onClick={() => {
-          if (!current) void switchTo(project.id);
+          if (!current) switchTo(project.id);
           showChat();
         }}
       >
@@ -162,22 +178,18 @@ function ProjectRow({
 }
 
 function ConversationsAndProjects() {
-  const sessions = useChatStore((s) => s.sessions);
-  const sessionsNextCursor = useChatStore((s) => s.sessionsNextCursor);
-  const loadingMoreSessions = useChatStore((s) => s.loadingMoreSessions);
-  const loadMoreSessions = useChatStore((s) => s.loadMoreSessions);
+  const { projects: all, current, workspacePath } = useCurrentWorkspace();
+  const { data: sessions = [] } = useThreadsQuery(workspacePath);
   const currentSessionId = useChatStore((s) => s.currentSessionId);
   const deleteSession = useChatStore((s) => s.deleteSession);
   const view = useShell((s) => s.view);
-  const current = useWorkspaceStore((s) => s.current);
-  const all = useWorkspaceStore((s) => s.projects);
-  const busy = useWorkspaceStore((s) => s.busy);
-  const error = useWorkspaceStore((s) => s.error);
-  const dismissError = useWorkspaceStore((s) => s.dismissError);
-  const selectGeneral = useWorkspaceStore((s) => s.selectGeneral);
-  const removeProject = useWorkspaceStore((s) => s.remove);
+  const busy = useWorkspaceSelection((s) => s.busy);
+  const error = useWorkspaceSelection((s) => s.error);
+  const dismissError = useWorkspaceSelection((s) => s.dismissError);
+  const selectGeneral = useWorkspaceSelection((s) => s.selectGeneral);
+  const removeProject = useWorkspaceSelection((s) => s.remove);
   const openProjectDialog = useNewProjectDialog((s) => s.setOpen);
-  const [pendingSession, setPendingSession] = useState<SessionSummaryDto | null>(null);
+  const [pendingSession, setPendingSession] = useState<AgentControllerThreadInfo | null>(null);
   const [pendingProject, setPendingProject] = useState<WorkspaceRef | null>(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -249,18 +261,6 @@ function ConversationsAndProjects() {
                 onRequestDelete={setPendingSession}
               />
             ))}
-          {isGeneral && sessionsNextCursor && (
-            <div className="chat-more">
-              <Button
-                variant="subtle"
-                size="sm"
-                disabled={loadingMoreSessions}
-                onClick={() => void loadMoreSessions()}
-              >
-                {loadingMoreSessions ? "Loading…" : "Load more"}
-              </Button>
-            </div>
-          )}
         </nav>
 
         <div className="side-section">
@@ -297,18 +297,6 @@ function ConversationsAndProjects() {
                       onRequestDelete={setPendingSession}
                     />
                   ))}
-                {isCurrent && sessionsNextCursor && (
-                  <div className="chat-more">
-                    <Button
-                      variant="subtle"
-                      size="sm"
-                      disabled={loadingMoreSessions}
-                      onClick={() => void loadMoreSessions()}
-                    >
-                      {loadingMoreSessions ? "Loading…" : "Load more"}
-                    </Button>
-                  </div>
-                )}
               </div>
             );
           })}
@@ -345,7 +333,7 @@ function ConversationsAndProjects() {
 }
 
 function Usage() {
-  const budget = useChatStore((s) => s.budget);
+  const { data: budget } = useBudgetQuery();
   if (!budget) return null;
   const pct = budget.limitUsd > 0 ? Math.min(100, Math.max(0, (budget.spentUsd / budget.limitUsd) * 100)) : 0;
   const level = pct >= 90 ? "danger" : pct >= 75 ? "warn" : undefined;
@@ -399,7 +387,7 @@ export function Sidebar() {
   const newChat = useChatStore((s) => s.newChat);
 
   useEffect(() => {
-    void useConnectorsStore.getState().refresh();
+    void refreshConnectors();
   }, []);
 
   return (

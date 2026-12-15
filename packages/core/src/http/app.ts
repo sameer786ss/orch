@@ -1,4 +1,6 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
+import { MASTRA_RESOURCE_ID_KEY } from "@mastra/core/request-context";
+import { MastraServer, type HonoApp } from "@mastra/hono";
 import {
   CLOUD_SCRATCH_WORKSPACE,
   ERROR_CODES,
@@ -19,6 +21,7 @@ import {
   type FileContentResponseDto,
   type FileSearchMatchDto,
   type ProjectDto,
+  type TranscribeTokenResponseDto,
   type WebSearchArgsDto,
   type WebSearchResponseDto,
 } from "@orch/protocol";
@@ -27,9 +30,6 @@ import {
   authMeRoute,
   bootstrapRoute,
   budgetRoute,
-  chatAbortRoute,
-  chatSendRoute,
-  chatStreamGetRoute,
   composioConnectRoute,
   composioDisconnectRoute,
   composioExecuteRoute,
@@ -37,32 +37,24 @@ import {
   composioToolkitsRoute,
   createProjectRoute,
   deleteProjectRoute,
-  deleteSessionRoute,
-  downloadUploadRoute,
   eventsStreamRoute,
   healthRoute,
   listFilesRoute,
   listProjectsRoute,
-  listSessionsRoute,
   readFileContentRoute,
   searchFilesRoute,
-  sessionDiffRoute,
-  sessionHistoryRoute,
-  updateSessionModelRoute,
-  uploadFileRoute,
-  utilityTitleRoute,
+  transcribeTokenRoute,
   warmProjectRoute,
   webSearchRoute,
 } from "@orch/protocol/routes";
 import type { Context } from "hono";
 import { cors } from "hono/cors";
+import { pinoLogger } from "hono-pino";
 import { streamSSE } from "hono/streaming";
+import type pino from "pino";
 import type { z } from "zod";
-import type { UserEventHub } from "../agent/events.ts";
-import type { OrchHost } from "../agent/host.ts";
-import type { OrchRepository } from "../db/repo.ts";
 import { OrchError } from "../errors.ts";
-import type { OrchUploadStore } from "../workspace/uploads.ts";
+import type { OrchRuntime } from "../mastra/runtime.ts";
 
 export interface OrchAppBindings {
   Variables: {
@@ -95,14 +87,14 @@ export interface OrchAppIntegrations {
     callbackUrl?: string,
   ): Promise<ComposioConnectResult>;
   disconnectConnection(userId: string, id: string): Promise<void>;
-  generateTitle(userId: string, prompt: string): Promise<string>;
+  createTranscribeToken?(userId: string): Promise<TranscribeTokenResponseDto>;
 }
 
 export interface OrchAppWorkspaceService {
   createProject(
     userId: string,
     body: CreateProjectRequestDto,
-  ): Promise<Omit<ProjectDto, "createdAt" | "updatedAt">>;
+  ): Promise<{ id: string; name: string; workspaceUri: string; repoUrl?: string | null }>;
   warmProject?(userId: string, project: ProjectDto): Promise<void>;
   listFiles(
     userId: string,
@@ -127,17 +119,14 @@ export interface OrchAppWorkspaceService {
 }
 
 export interface OrchAppDeps {
-  repo: OrchRepository;
-  host: OrchHost;
-  events: UserEventHub;
-  uploads: OrchUploadStore;
+  runtime: OrchRuntime;
+  pino?: pino.Logger;
   workspace: OrchAppWorkspaceService;
   integrations: OrchAppIntegrations;
   allowedOrigins: readonly string[];
   isDraining: () => boolean;
   authenticate: (c: Context<OrchAppBindings>) => Promise<AuthUserDto | null>;
   isPublicPath?: (path: string) => boolean;
-  onRequest?: (info: { method: string; path: string; status: number; durationMs: number }) => void;
   onUnhandledError?: (err: unknown, context?: string) => void;
   getBudget: (userId: string) => Promise<BudgetStatusDto>;
   onUserEventsSubscribe?: (userId: string, workspaceUri?: string) => () => void;
@@ -228,34 +217,15 @@ function createSseResponse(
   }) as never;
 }
 
-function subscribeSessionViewSse(
-  host: OrchHost,
-  sessionId: string,
-  writeEvent: (event: string, data: unknown) => void,
-  finish: () => void,
-): () => void {
-  return host.subscribeSessionViewEvents(sessionId, (event) => {
-    writeEvent(event.type, event);
-    if (event.type === "turn_done") {
-      finish();
-    }
-  });
-}
-
-export function createOrchApp(deps: OrchAppDeps): OpenAPIHono<OrchAppBindings> {
+export async function createOrchApp(
+  deps: OrchAppDeps,
+): Promise<OpenAPIHono<OrchAppBindings>> {
   const app = new OpenAPIHono<OrchAppBindings>();
   const originAllowSet = new Set(deps.allowedOrigins);
 
-  app.use("*", async (c, next) => {
-    const start = Date.now();
-    await next();
-    deps.onRequest?.({
-      method: c.req.method,
-      path: c.req.path,
-      status: c.res.status,
-      durationMs: Date.now() - start,
-    });
-  });
+  if (deps.pino) {
+    app.use("*", pinoLogger({ pino: deps.pino }));
+  }
 
   app.use(
     "*",
@@ -288,11 +258,17 @@ export function createOrchApp(deps: OrchAppDeps): OpenAPIHono<OrchAppBindings> {
     }
     deps.onUnhandledError?.(err, ctx);
     const message = err instanceof Error ? err.message : "Internal server error";
-    return c.json(
-      { error: message, code: ERROR_CODES.INTERNAL_ERROR },
-      500,
-    );
+    return c.json({ error: message, code: ERROR_CODES.INTERNAL_ERROR }, 500);
   });
+
+  const mastraServer = new MastraServer({
+    app: app as unknown as HonoApp,
+    mastra: deps.runtime.mastra,
+    prefix: "/api",
+    openapiPath: "/openapi.json",
+  });
+
+  mastraServer.registerContextMiddleware();
 
   app.openapi(healthRoute, (c) => {
     return c.json(
@@ -311,7 +287,7 @@ export function createOrchApp(deps: OrchAppDeps): OpenAPIHono<OrchAppBindings> {
 
   deps.mountPublicRoutes?.(app);
 
-  app.use("/v1/*", async (c, next) => {
+  const authGuard = async (c: Context<OrchAppBindings>, next: () => Promise<void>) => {
     if (deps.isPublicPath?.(c.req.path)) {
       return next();
     }
@@ -320,8 +296,189 @@ export function createOrchApp(deps: OrchAppDeps): OpenAPIHono<OrchAppBindings> {
       throw OrchError.unauthenticated("Unauthorized");
     }
     c.set("user", user);
+    const rc = (c as unknown as { get: (k: string) => unknown }).get("requestContext") as
+      | { set: (k: string, v: unknown) => void }
+      | undefined;
+    if (rc) {
+      rc.set(MASTRA_RESOURCE_ID_KEY, user.id);
+      rc.set("orchUserId", user.id);
+    }
+    return next();
+  };
+
+  app.use("/v1/*", authGuard);
+  app.use("/api/*", authGuard);
+
+  const isOwnedSession = (sessionId: string, userId: string): boolean =>
+    sessionId === userId || sessionId.startsWith(`${userId}:`);
+
+  const assertOwnedThread = async (threadId: string, userId: string) => {
+    const mem = await deps.runtime.storage.getStore("memory");
+    const thread = await mem?.getThreadById({ threadId });
+    if (!thread) {
+      throw OrchError.notFound(`Thread not found: ${threadId}`);
+    }
+    if (thread.resourceId !== userId) {
+      throw OrchError.forbidden("Thread does not belong to current user");
+    }
+    return thread;
+  };
+
+  app.use("/api/agent-controller/:controllerId/active-runs", () => {
+    throw OrchError.forbidden("Global active runs endpoint is not permitted");
+  });
+
+  app.use("/api/agent-controller/:controllerId/sessions/:sessionId/*", async (c, next) => {
+    const user = c.get("user");
+    const sessionId = c.req.param("sessionId");
+    if (!isOwnedSession(sessionId, user.id)) {
+      throw OrchError.forbidden("Session does not belong to current user");
+    }
+    const threadId = c.req.param("threadId");
+    if (threadId) {
+      await assertOwnedThread(threadId, user.id);
+    }
+    if (
+      c.req.method === "POST" &&
+      (c.req.path.endsWith("/messages") ||
+        c.req.path.endsWith("/steer") ||
+        c.req.path.endsWith("/follow-up"))
+    ) {
+      await deps.runtime.assertBudget(user.id);
+    }
+    if (
+      c.req.method === "POST" &&
+      (c.req.path.endsWith("/thread") || c.req.path.endsWith("/threads/clone"))
+    ) {
+      try {
+        const body = (await c.req.raw.clone().json()) as {
+          threadId?: string;
+          sourceThreadId?: string;
+        };
+        if (body.threadId) await assertOwnedThread(body.threadId, user.id);
+        if (body.sourceThreadId) await assertOwnedThread(body.sourceThreadId, user.id);
+      } catch (err) {
+        if (err instanceof OrchError) throw err;
+      }
+    }
     return next();
   });
+
+  app.use("/api/agent-controller/:controllerId/sessions/:sessionId", async (c, next) => {
+    const user = c.get("user");
+    const sessionId = c.req.param("sessionId");
+    if (!isOwnedSession(sessionId, user.id)) {
+      throw OrchError.forbidden("Session does not belong to current user");
+    }
+    return next();
+  });
+
+  app.post("/api/agent-controller/:controllerId/sessions", async (c, next) => {
+    const user = c.get("user");
+    try {
+      const body = (await c.req.raw.clone().json()) as {
+        resourceId?: string;
+        sessionId?: string;
+        threadId?: string;
+      };
+      if (body.resourceId && body.resourceId !== user.id) {
+        throw OrchError.forbidden("resourceId must match authenticated user");
+      }
+      if (body.sessionId && !isOwnedSession(body.sessionId, user.id)) {
+        throw OrchError.forbidden("sessionId must be scoped to authenticated user");
+      }
+      if (body.threadId) {
+        const mem = await deps.runtime.storage.getStore("memory");
+        const existing = await mem?.getThreadById({ threadId: body.threadId });
+        if (existing && existing.resourceId !== user.id) {
+          throw OrchError.forbidden("Thread does not belong to current user");
+        }
+      }
+    } catch (err) {
+      if (err instanceof OrchError) throw err;
+    }
+    return next();
+  });
+
+  app.use("/api/memory/threads/:threadId/*", async (c, next) => {
+    const user = c.get("user");
+    await assertOwnedThread(c.req.param("threadId"), user.id);
+    return next();
+  });
+
+  app.use("/api/memory/threads/:threadId", async (c, next) => {
+    const user = c.get("user");
+    await assertOwnedThread(c.req.param("threadId"), user.id);
+    return next();
+  });
+
+  app.use("/api/memory/threads", async (c, next) => {
+    const user = c.get("user");
+    if (c.req.method === "GET") {
+      const rid = c.req.query("resourceId");
+      if (rid !== user.id) {
+        throw OrchError.forbidden("resourceId query parameter must match authenticated user");
+      }
+    } else if (c.req.method === "POST") {
+      const body = (await c.req.raw.clone().json().catch(() => ({}))) as {
+        resourceId?: string;
+      };
+      if (body.resourceId !== user.id) {
+        throw OrchError.forbidden("resourceId must match authenticated user");
+      }
+    }
+    return next();
+  });
+
+  app.use("/api/memory/*", async (c, next) => {
+    const user = c.get("user");
+    if (c.req.path === "/api/memory/status" || c.req.path === "/api/memory/config") {
+      return next();
+    }
+    if (c.req.path.startsWith("/api/memory/threads")) {
+      return next();
+    }
+    const queryResourceId = c.req.query("resourceId");
+    const queryThreadId = c.req.query("threadId");
+    if (queryResourceId && queryResourceId !== user.id) {
+      throw OrchError.forbidden("resourceId must match authenticated user");
+    }
+    if (queryThreadId) {
+      await assertOwnedThread(queryThreadId, user.id);
+      return next();
+    }
+    if (c.req.method !== "GET") {
+      const body = (await c.req.raw.clone().json().catch(() => ({}))) as {
+        resourceId?: string;
+        threadId?: string;
+        messages?: Array<{ threadId?: string; resourceId?: string }>;
+      };
+      if (body.resourceId && body.resourceId !== user.id) {
+        throw OrchError.forbidden("resourceId must match authenticated user");
+      }
+      if (body.threadId) {
+        await assertOwnedThread(body.threadId, user.id);
+        return next();
+      }
+      if (Array.isArray(body.messages) && body.messages.length > 0) {
+        for (const msg of body.messages) {
+          if (msg.resourceId && msg.resourceId !== user.id) {
+            throw OrchError.forbidden("message resourceId must match authenticated user");
+          }
+          if (msg.threadId) {
+            await assertOwnedThread(msg.threadId, user.id);
+          }
+        }
+        return next();
+      }
+    }
+    if (queryResourceId === user.id) {
+      return next();
+    }
+    throw OrchError.forbidden("Memory request must be scoped to authenticated user");
+  });
+
+  await mastraServer.registerRoutes();
 
   deps.mountAuthedRoutes?.(app);
 
@@ -333,7 +490,7 @@ export function createOrchApp(deps: OrchAppDeps): OpenAPIHono<OrchAppBindings> {
     const user = c.get("user");
     const [budget, projects] = await Promise.all([
       deps.getBudget(user.id),
-      deps.repo.listProjects(user.id),
+      deps.runtime.listProjects(user.id),
     ]);
     return c.json(
       {
@@ -359,7 +516,7 @@ export function createOrchApp(deps: OrchAppDeps): OpenAPIHono<OrchAppBindings> {
 
   app.openapi(listProjectsRoute, async (c) => {
     const user = c.get("user");
-    const list = await deps.repo.listProjects(user.id);
+    const list = await deps.runtime.listProjects(user.id);
     return c.json(
       list.filter((p) => !isScratchWorkspace(p.workspaceUri)),
       200,
@@ -369,15 +526,15 @@ export function createOrchApp(deps: OrchAppDeps): OpenAPIHono<OrchAppBindings> {
   app.openapi(createProjectRoute, async (c) => {
     const user = c.get("user");
     const body = c.req.valid("json");
-    const created = await deps.workspace.createProject(user.id, body);
-    const project = await deps.repo.upsertProject(user.id, created);
+    const meta = await deps.workspace.createProject(user.id, body);
+    const project = await deps.runtime.createProject(user.id, body, meta);
     return c.json(project, 200);
   });
 
   app.openapi(deleteProjectRoute, async (c) => {
     const user = c.get("user");
     const { id } = c.req.valid("param");
-    const ok = await deps.repo.deleteProject(user.id, id);
+    const ok = await deps.runtime.deleteProject(user.id, id);
     if (!ok) {
       throw OrchError.notFound(`Project not found: ${id}`);
     }
@@ -387,7 +544,7 @@ export function createOrchApp(deps: OrchAppDeps): OpenAPIHono<OrchAppBindings> {
   app.openapi(warmProjectRoute, async (c) => {
     const user = c.get("user");
     const { id } = c.req.valid("param");
-    const project = await deps.repo.getProject(user.id, id);
+    const project = await deps.runtime.getProject(user.id, id);
     if (!project) {
       throw OrchError.notFound(`Project not found: ${id}`);
     }
@@ -395,143 +552,6 @@ export function createOrchApp(deps: OrchAppDeps): OpenAPIHono<OrchAppBindings> {
       void deps.workspace.warmProject(user.id, project).catch(() => undefined);
     }
     return c.json({ ok: true as const }, 202);
-  });
-
-  app.openapi(listSessionsRoute, async (c) => {
-    const user = c.get("user");
-    const query = c.req.valid("query");
-    const page = await deps.host.listSessions(user.id, {
-      workspaceUri: query.workspaceUri,
-      limit: query.limit,
-      cursor: query.cursor,
-    });
-    return c.json(page, 200);
-  });
-
-  app.openapi(sessionHistoryRoute, async (c) => {
-    const user = c.get("user");
-    const { id } = c.req.valid("param");
-    const query = c.req.valid("query");
-    const history = await deps.host.getSessionHistory(
-      user.id,
-      id,
-      query.limit ?? 200,
-      query.before,
-    );
-    return c.json(history as never, 200);
-  });
-
-  app.openapi(sessionDiffRoute, async (c) => {
-    const user = c.get("user");
-    const { id, toolCallId } = c.req.valid("param");
-    const diff = await deps.host.getSessionDiff(user.id, id, toolCallId);
-    return c.json(diff, 200);
-  });
-
-  app.openapi(updateSessionModelRoute, async (c) => {
-    const user = c.get("user");
-    const { id } = c.req.valid("param");
-    const body = c.req.valid("json");
-    const updated = await deps.host.updateSessionModel(user.id, id, body);
-    return c.json(updated, 200);
-  });
-
-  app.openapi(deleteSessionRoute, async (c) => {
-    const user = c.get("user");
-    const { id } = c.req.valid("param");
-    const ok = await deps.host.deleteSession(user.id, id);
-    if (!ok) {
-      throw OrchError.notFound(`Session not found: ${id}`);
-    }
-    return c.json({ ok: true as const }, 200);
-  });
-
-  app.openapi(chatSendRoute, async (c) => {
-    if (deps.isDraining()) {
-      throw OrchError.unavailable("Server is restarting, please retry");
-    }
-    const user = c.get("user");
-    const body = c.req.valid("json");
-    const res = await deps.host.sendChat(user.id, body);
-    return c.json(res, 202);
-  });
-
-  app.openapi(chatStreamGetRoute, async (c) => {
-    const user = c.get("user");
-    const { id } = c.req.valid("param");
-    const query = c.req.valid("query");
-    const includeHistory = query.includeHistory ?? true;
-    const sessionRecord = await deps.repo.getSession(user.id, id);
-    if (!sessionRecord) {
-      throw OrchError.notFound(`Session not found: ${id}`);
-    }
-    return createSseResponse(
-      c,
-      (writeEvent, finish) => ({
-        unsubscribe: subscribeSessionViewSse(deps.host, id, writeEvent, finish),
-        onReady: async () => {
-          const sync = await deps.host.getTurnSyncEvent(user.id, id, includeHistory);
-          writeEvent("turn_sync", sync);
-          if (!sync.isRunning) {
-            writeEvent("turn_done", { type: "turn_done", aborted: false });
-            finish();
-          }
-        },
-      }),
-      (err) => deps.onUnhandledError?.(err, `${c.req.method} ${c.req.path}`),
-    );
-  });
-
-  app.openapi(chatAbortRoute, async (c) => {
-    const user = c.get("user");
-    const body = c.req.valid("json");
-    const res = await deps.host.abortChat(user.id, body.sessionId);
-    return c.json(res, 200);
-  });
-
-  app.openapi(uploadFileRoute, async (c) => {
-    if (deps.isDraining()) {
-      throw OrchError.unavailable("Server is restarting, please retry");
-    }
-    const user = c.get("user");
-    const query = c.req.valid("query");
-    const contentType = c.req.header("content-type") || "application/octet-stream";
-    const buf = Buffer.from(await c.req.arrayBuffer());
-    if (buf.byteLength > MAX_ATTACHMENT_SOURCE_BYTES) {
-      throw OrchError.payloadTooLarge(
-        `Upload exceeds max size of ${MAX_ATTACHMENT_SOURCE_BYTES} bytes`,
-      );
-    }
-    const ref = await deps.uploads.save(
-      user.id,
-      query.workspaceUri,
-      query.sessionId,
-      {
-        bytes: buf,
-        mime: contentType,
-        name: query.name,
-        width: query.width,
-        height: query.height,
-      },
-    );
-    return c.json(ref, 200);
-  });
-
-  app.openapi(downloadUploadRoute, async (c) => {
-    const user = c.get("user");
-    const query = c.req.valid("query");
-    const downloaded = await deps.uploads.read(
-      user.id,
-      query.workspaceUri,
-      query.key,
-    );
-    return new Response(new Uint8Array(downloaded.bytes), {
-      status: 200,
-      headers: {
-        "Content-Type": downloaded.mime,
-        "Cache-Control": "private, max-age=31536000, immutable",
-      },
-    }) as never;
   });
 
   app.openapi(listFilesRoute, async (c) => {
@@ -595,7 +615,7 @@ export function createOrchApp(deps: OrchAppDeps): OpenAPIHono<OrchAppBindings> {
     const lastSeq = lastEventIdHeader ? Number.parseInt(lastEventIdHeader, 10) : 0;
 
     return createSseResponse(c, (writeEvent) => {
-      const unsubUser = deps.events.subscribeUser(user.id, (ev) => {
+      const unsubUser = deps.runtime.events.subscribeUser(user.id, (ev) => {
         writeEvent(ev.type, ev, String(ev.seq));
       });
       const unsubExtra = deps.onUserEventsSubscribe?.(user.id, query.workspaceUri);
@@ -606,9 +626,12 @@ export function createOrchApp(deps: OrchAppDeps): OpenAPIHono<OrchAppBindings> {
         },
         onReady: async () => {
           if (Number.isFinite(lastSeq) && lastSeq > 0) {
-            const { events, resyncRequired } = deps.events.replaySince(user.id, lastSeq);
+            const { events, resyncRequired } = deps.runtime.events.replaySince(
+              user.id,
+              lastSeq,
+            );
             if (resyncRequired) {
-              const seq = deps.events.nextSeq();
+              const seq = deps.runtime.events.nextSeq();
               writeEvent("resync_required", { type: "resync_required", seq }, String(seq));
             } else {
               for (const ev of events) {
@@ -619,6 +642,15 @@ export function createOrchApp(deps: OrchAppDeps): OpenAPIHono<OrchAppBindings> {
         },
       };
     });
+  });
+
+  app.openapi(transcribeTokenRoute, async (c) => {
+    if (!deps.integrations.createTranscribeToken) {
+      throw OrchError.unavailable("Transcription token issuance is only available on Cloud");
+    }
+    const user = c.get("user");
+    const token = await deps.integrations.createTranscribeToken(user.id);
+    return c.json(token, 200);
   });
 
   app.openapi(webSearchRoute, async (c) => {
@@ -674,13 +706,6 @@ export function createOrchApp(deps: OrchAppDeps): OpenAPIHono<OrchAppBindings> {
     const { id } = c.req.valid("param");
     await deps.integrations.disconnectConnection(user.id, id);
     return c.json({ ok: true as const }, 200);
-  });
-
-  app.openapi(utilityTitleRoute, async (c) => {
-    const user = c.get("user");
-    const body = c.req.valid("json");
-    const title = await deps.integrations.generateTitle(user.id, body.prompt);
-    return c.json({ title }, 200);
   });
 
   return app;

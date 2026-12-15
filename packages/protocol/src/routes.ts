@@ -1,7 +1,6 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import {
   ApiErrorSchema,
-  AttachmentRefSchema,
   AuthExchangeRequestSchema,
   AuthExchangeResponseSchema,
   AuthHandoffRequestSchema,
@@ -10,9 +9,6 @@ import {
   AuthUserSchema,
   BootstrapResponseSchema,
   BudgetStatusSchema,
-  ChatActionResponseSchema,
-  ChatSendRequestSchema,
-  ChatSessionActionRequestSchema,
   ComposioConnectRequestSchema,
   ComposioConnectResponseSchema,
   ComposioExecuteRequestSchema,
@@ -22,20 +18,13 @@ import {
   ComposioToolkitsResponseSchema,
   CreateProjectRequestSchema,
   FileContentResponseSchema,
-  FileDiffDocumentSchema,
   FileListResponseSchema,
   FileSearchResponseSchema,
   HealthResponseSchema,
   OkResponseSchema,
   ProjectSchema,
-  SessionHistoryResponseSchema,
-  SessionPageResponseSchema,
-  SessionSummarySchema,
-  UiStreamEventSchema,
-  UpdateSessionModelRequestSchema,
+  TranscribeTokenResponseSchema,
   UserEventSchema,
-  UtilityTitleRequestSchema,
-  UtilityTitleResponseSchema,
   WebSearchArgsSchema,
   WebSearchResponseSchema,
 } from "./schemas.ts";
@@ -262,232 +251,6 @@ export const warmProjectRoute = createRoute({
   },
 });
 
-export const listSessionsRoute = createRoute({
-  operationId: "listSessions",
-  method: "get",
-  path: "/v1/sessions",
-  tags: ["Sessions"],
-  request: {
-    query: z.object({
-      workspaceUri: z.string().optional(),
-      limit: z.coerce.number().int().min(1).max(200).optional(),
-      cursor: z.string().optional(),
-    }),
-  },
-  responses: {
-    200: {
-      description: "Paginated session summaries",
-      content: { "application/json": { schema: SessionPageResponseSchema } },
-    },
-    401: jsonError,
-  },
-});
-
-export const sessionHistoryRoute = createRoute({
-  operationId: "sessionHistory",
-  method: "get",
-  path: "/v1/sessions/{id}/history",
-  tags: ["Sessions"],
-  request: {
-    params: z.object({ id: z.string() }),
-    query: z.object({
-      limit: z.coerce.number().int().min(1).max(1000).optional(),
-      before: z.coerce.number().int().optional(),
-    }),
-  },
-  responses: {
-    200: {
-      description: "Server-reduced conversation history",
-      content: { "application/json": { schema: SessionHistoryResponseSchema } },
-    },
-    401: jsonError,
-    404: jsonError,
-  },
-});
-
-export const sessionDiffRoute = createRoute({
-  operationId: "sessionDiff",
-  method: "get",
-  path: "/v1/sessions/{id}/diffs/{toolCallId}",
-  tags: ["Sessions"],
-  request: {
-    params: z.object({ id: z.string(), toolCallId: z.string() }),
-  },
-  responses: {
-    200: {
-      description: "Parsed structured file diff for a tool call",
-      content: { "application/json": { schema: FileDiffDocumentSchema } },
-    },
-    401: jsonError,
-    404: jsonError,
-  },
-});
-
-export const updateSessionModelRoute = createRoute({
-  operationId: "updateSessionModel",
-  method: "patch",
-  path: "/v1/sessions/{id}/model",
-  tags: ["Sessions"],
-  request: {
-    params: z.object({ id: z.string() }),
-    body: {
-      required: true,
-      content: { "application/json": { schema: UpdateSessionModelRequestSchema } },
-    },
-  },
-  responses: {
-    200: {
-      description: "Updated session summary",
-      content: { "application/json": { schema: SessionSummarySchema } },
-    },
-    400: jsonError,
-    401: jsonError,
-    404: jsonError,
-  },
-});
-
-export const deleteSessionRoute = createRoute({
-  operationId: "deleteSession",
-  method: "delete",
-  path: "/v1/sessions/{id}",
-  tags: ["Sessions"],
-  request: {
-    params: z.object({ id: z.string() }),
-  },
-  responses: {
-    200: {
-      description: "Session deleted",
-      content: { "application/json": { schema: OkResponseSchema } },
-    },
-    401: jsonError,
-    404: jsonError,
-  },
-});
-
-export const chatSendRoute = createRoute({
-  operationId: "sendChat",
-  method: "post",
-  path: "/v1/chat/send",
-  tags: ["Chat"],
-  request: {
-    body: {
-      required: true,
-      content: { "application/json": { schema: ChatSendRequestSchema } },
-    },
-  },
-  responses: {
-    202: {
-      description: "Prompt accepted",
-      content: { "application/json": { schema: ChatActionResponseSchema } },
-    },
-    400: jsonError,
-    401: jsonError,
-    429: jsonError,
-  },
-});
-
-export const chatStreamGetRoute = createRoute({
-  operationId: "attachChatViewStream",
-  method: "get",
-  path: "/v1/chat/{id}/stream",
-  tags: ["Chat"],
-  request: {
-    params: z.object({ id: z.string() }),
-    query: z.object({
-      includeHistory: z.coerce.boolean().optional(),
-    }),
-  },
-  responses: {
-    200: {
-      description: "Attach to live SSE stream of normalized UiStreamEvent frames",
-      content: {
-        "text/event-stream": { schema: UiStreamEventSchema },
-      },
-    },
-    401: jsonError,
-    404: jsonError,
-  },
-});
-
-export const chatAbortRoute = createRoute({
-  operationId: "abortChat",
-  method: "post",
-  path: "/v1/chat/abort",
-  tags: ["Chat"],
-  request: {
-    body: {
-      required: true,
-      content: { "application/json": { schema: ChatSessionActionRequestSchema } },
-    },
-  },
-  responses: {
-    200: {
-      description: "Abort requested",
-      content: { "application/json": { schema: ChatActionResponseSchema } },
-    },
-    401: jsonError,
-  },
-});
-
-export const uploadFileRoute = createRoute({
-  operationId: "uploadFile",
-  method: "post",
-  path: "/v1/uploads",
-  tags: ["Uploads"],
-  request: {
-    query: z.object({
-      workspaceUri: z.string(),
-      sessionId: z.string().min(1),
-      name: z.string().optional(),
-      width: z.coerce.number().int().positive().optional(),
-      height: z.coerce.number().int().positive().optional(),
-    }),
-    body: {
-      required: true,
-      content: {
-        "application/octet-stream": {
-          schema: z.string().openapi({ format: "binary" }),
-        },
-      },
-    },
-  },
-  responses: {
-    200: {
-      description: "Stored upload metadata",
-      content: { "application/json": { schema: AttachmentRefSchema } },
-    },
-    400: jsonError,
-    401: jsonError,
-    413: jsonError,
-  },
-});
-
-export const downloadUploadRoute = createRoute({
-  operationId: "downloadUpload",
-  method: "get",
-  path: "/v1/uploads",
-  tags: ["Uploads"],
-  request: {
-    query: z.object({
-      workspaceUri: z.string(),
-      key: z.string().min(1),
-    }),
-  },
-  responses: {
-    200: {
-      description: "Raw binary uploaded file bytes",
-      content: {
-        "application/octet-stream": {
-          schema: z.string().openapi({ format: "binary" }),
-        },
-      },
-    },
-    400: jsonError,
-    401: jsonError,
-    404: jsonError,
-  },
-});
-
 export const listFilesRoute = createRoute({
   operationId: "listFiles",
   method: "get",
@@ -576,6 +339,21 @@ export const eventsStreamRoute = createRoute({
       },
     },
     401: jsonError,
+  },
+});
+
+export const transcribeTokenRoute = createRoute({
+  operationId: "createTranscribeToken",
+  method: "post",
+  path: "/v1/transcribe/token",
+  tags: ["Voice"],
+  responses: {
+    200: {
+      description: "Short-lived AssemblyAI streaming token",
+      content: { "application/json": { schema: TranscribeTokenResponseSchema } },
+    },
+    401: jsonError,
+    502: jsonError,
   },
 });
 
@@ -691,26 +469,6 @@ export const composioDisconnectRoute = createRoute({
   },
 });
 
-export const utilityTitleRoute = createRoute({
-  operationId: "utilityTitle",
-  method: "post",
-  path: "/v1/utility/title",
-  tags: ["Utility"],
-  request: {
-    body: {
-      required: true,
-      content: { "application/json": { schema: UtilityTitleRequestSchema } },
-    },
-  },
-  responses: {
-    200: {
-      description: "Generated short session title",
-      content: { "application/json": { schema: UtilityTitleResponseSchema } },
-    },
-    401: jsonError,
-  },
-});
-
 export const gatewayChatCompletionsRoute = createRoute({
   operationId: "gatewayChatCompletions",
   method: "post",
@@ -753,26 +511,16 @@ export const ALL_OPENAPI_ROUTES = [
   createProjectRoute,
   deleteProjectRoute,
   warmProjectRoute,
-  listSessionsRoute,
-  sessionHistoryRoute,
-  sessionDiffRoute,
-  updateSessionModelRoute,
-  deleteSessionRoute,
-  chatSendRoute,
-  chatStreamGetRoute,
-  chatAbortRoute,
-  uploadFileRoute,
-  downloadUploadRoute,
   listFilesRoute,
   readFileContentRoute,
   searchFilesRoute,
   eventsStreamRoute,
+  transcribeTokenRoute,
   webSearchRoute,
   composioToolkitsRoute,
   composioSearchRoute,
   composioExecuteRoute,
   composioConnectRoute,
   composioDisconnectRoute,
-  utilityTitleRoute,
   gatewayChatCompletionsRoute,
 ] as const;

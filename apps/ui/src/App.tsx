@@ -2,13 +2,11 @@ import { lazy, Suspense, useEffect, type ReactNode } from "react";
 import { domAnimation, LazyMotion, MotionConfig } from "motion/react";
 import { ErrorBoundary, type FallbackProps } from "react-error-boundary";
 import { useAuthStore } from "./lib/auth";
-import { useConnectorsStore } from "./lib/connectors";
+import { handleConnectorsOAuthCallback } from "./lib/connectors";
 import { useCloudEvents } from "./lib/events";
 import { runtime } from "./lib/runtime";
 import { Sentry } from "./lib/sentry";
-import { useChatStore } from "./lib/store";
 import { useUpdaterStore } from "./lib/updater";
-import { useWorkspaceStore } from "./lib/workspaces";
 import { Button } from "./components/ui/Button";
 import { TooltipProvider } from "./components/ui/Tooltip";
 import { FileFinder } from "./components/panel/FileFinder";
@@ -23,7 +21,7 @@ function Shell() {
   useCloudEvents();
   useEffect(() => {
     return runtime.onConnectorCallback((params) => {
-      void useConnectorsStore.getState().handleOAuthCallback(params);
+      void handleConnectorsOAuthCallback(params);
     });
   }, []);
   return (
@@ -76,9 +74,7 @@ function Root() {
   const authError = useAuthStore((s) => s.error);
   const initializeAuth = useAuthStore((s) => s.initialize);
   const signInWithGoogle = useAuthStore((s) => s.signInWithGoogle);
-  const initializeChat = useChatStore((s) => s.initialize);
   const startUpdater = useUpdaterStore((s) => s.start);
-  const workspaceStatus = useWorkspaceStore((s) => s.status);
   const autoRedirectWebSignIn =
     runtime.kind === "web" && authStatus === "signedOut" && !authError;
 
@@ -98,10 +94,6 @@ function Root() {
     }
   }, [authStatus, startUpdater]);
 
-  useEffect(() => {
-    if (workspaceStatus === "ready") void initializeChat();
-  }, [workspaceStatus, initializeChat]);
-
   let screen: ReactNode;
   if (authStatus === "loading" || autoRedirectWebSignIn) screen = <Window><Loading /></Window>;
   else if (authStatus === "signedOut") {
@@ -112,8 +104,6 @@ function Root() {
         </Suspense>
       </Window>
     );
-  } else if (workspaceStatus === "loading" || workspaceStatus === "idle") {
-    screen = <Window><Loading /></Window>;
   } else {
     screen = (
       <Window shell>

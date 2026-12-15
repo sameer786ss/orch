@@ -3,16 +3,14 @@ package com.orch.app.ui
 import android.content.ContentResolver
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.Base64
 import android.webkit.MimeTypeMap
-import com.orch.app.data.ArtifactLoader
-import com.orch.app.data.CoreBridge
-import com.orch.app.protocol.AttachmentRefDto
-import com.orch.app.protocol.ClientLimitsDto
+import com.orch.app.protocol.MastraFilePayload
 import com.orch.app.protocol.apiError
+import com.orch.app.protocol.model.ClientLimits
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.util.UUID
+import java.io.ByteArrayOutputStream
 
 data class PendingAttachment(
     val uri: Uri,
@@ -22,12 +20,9 @@ data class PendingAttachment(
 )
 
 class ChatAttachmentUploader(
-    private val core: CoreBridge,
-    private val artifactLoader: ArtifactLoader,
     private val resolver: ContentResolver,
-    private val uploadDir: File
 ) {
-    fun describe(uri: Uri, activeLimits: ClientLimitsDto): PendingAttachment? = runCatching {
+    fun describe(uri: Uri, activeLimits: ClientLimits): PendingAttachment? = runCatching {
         var name = uri.lastPathSegment ?: "file"
         var size = -1L
         resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
@@ -46,57 +41,51 @@ class ChatAttachmentUploader(
         PendingAttachment(uri, name, size.coerceAtLeast(0), isImage)
     }.getOrNull()
 
-    suspend fun upload(
-        workspaceUri: String,
-        sessionId: String,
+    suspend fun encodeAll(
         items: List<PendingAttachment>,
-        activeLimits: ClientLimitsDto,
-    ): List<AttachmentRefDto> {
+        activeLimits: ClientLimits,
+    ): List<MastraFilePayload> {
         if (items.isEmpty()) return emptyList()
         return withContext(Dispatchers.IO) {
-            uploadDir.mkdirs()
             var totalBytes = 0L
-            val out = ArrayList<AttachmentRefDto>(items.size)
-            val buffer = ByteArray(UPLOAD_BUFFER_BYTES)
+            val out = ArrayList<MastraFilePayload>(items.size)
+            val buffer = ByteArray(BUFFER_BYTES)
             for (item in items) {
-                val tempFile = File(uploadDir, "up-${UUID.randomUUID()}.bin")
-                try {
-                    val input = resolver.openInputStream(item.uri)
-                        ?: throw apiError(-1, "Unable to read ${item.name}.")
-                    var fileBytes = 0L
-                    input.use { src ->
-                        tempFile.outputStream().use { dst ->
-                            while (true) {
-                                val read = src.read(buffer)
-                                if (read <= 0) break
-                                fileBytes += read
-                                if (fileBytes > activeLimits.maxAttachmentFileBytes) {
-                                    throw apiError(413, "${item.name} exceeds the file size limit.")
-                                }
-                                totalBytes += read
-                                if (totalBytes > activeLimits.maxAttachmentTotalBytes) {
-                                    throw apiError(413, "Attachments exceed the total size limit.")
-                                }
-                                dst.write(buffer, 0, read)
-                            }
+                val input = resolver.openInputStream(item.uri)
+                    ?: throw apiError(-1, "Unable to read ${item.name}.")
+                val bos = ByteArrayOutputStream()
+                var fileBytes = 0L
+                input.use { src ->
+                    while (true) {
+                        val read = src.read(buffer)
+                        if (read <= 0) break
+                        fileBytes += read
+                        if (fileBytes > activeLimits.maxAttachmentFileBytes) {
+                            throw apiError(413, "${item.name} exceeds the file size limit.")
                         }
+                        totalBytes += read
+                        if (totalBytes > activeLimits.maxAttachmentTotalBytes) {
+                            throw apiError(413, "Attachments exceed the total size limit.")
+                        }
+                        bos.write(buffer, 0, read)
                     }
-                    val ext = item.name.substringAfterLast('.', "").lowercase()
-                    val mimeType = resolver.getType(item.uri)?.takeIf { it.isNotBlank() }
-                        ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
-                        ?: "application/octet-stream"
-                    val ref = core.uploadFile(workspaceUri, sessionId, tempFile.absolutePath, mimeType, item.name)
-                    artifactLoader.cacheUploadFile(workspaceUri, ref.uploadKey, tempFile)
-                    out += ref
-                } finally {
-                    runCatching { tempFile.delete() }
                 }
+                val ext = item.name.substringAfterLast('.', "").lowercase()
+                val mimeType = resolver.getType(item.uri)?.takeIf { it.isNotBlank() }
+                    ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+                    ?: "application/octet-stream"
+                val base64 = Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP)
+                out += MastraFilePayload(
+                    data = "data:$mimeType;base64,$base64",
+                    mediaType = mimeType,
+                    filename = item.name,
+                )
             }
             out
         }
     }
 
     private companion object {
-        const val UPLOAD_BUFFER_BYTES = 64 * 1024
+        const val BUFFER_BYTES = 64 * 1024
     }
 }

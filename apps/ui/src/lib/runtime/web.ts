@@ -1,4 +1,8 @@
-import { CLOUD_SCRATCH_WORKSPACE, DEFAULT_WEB_APP_URL } from "@orch/protocol";
+import {
+  CLOUD_SCRATCH_WORKSPACE,
+  DEFAULT_CLOUD_API_URL,
+  DEFAULT_WEB_APP_URL,
+} from "@orch/protocol";
 import {
   closeCloudTerminal,
   errorMessage,
@@ -16,6 +20,8 @@ export function createWebRuntime(): AppRuntime {
   return {
     kind: "web",
     target: "cloud",
+    apiBaseUrl: DEFAULT_CLOUD_API_URL,
+    fetch: (input, init) => globalThis.fetch(input, init),
     api: webSessionCloudApi,
     isMac:
       typeof navigator !== "undefined" &&

@@ -9,9 +9,11 @@ export function ChatView({ visible = true }: { visible?: boolean }) {
   const hasMessages = useChatStore(
     (s) =>
       s.messages.length > 0 ||
-      s.optimisticUser !== null ||
-      s.activeTurn !== null ||
-      s.queuedSteers.length > 0,
+      s.activeMessage !== null ||
+      s.queuedSteers.length > 0 ||
+      s.pendingApprovals.length > 0 ||
+      s.pendingSuspensions.length > 0 ||
+      s.tasks.length > 0,
   );
   const sessionId = useChatStore((s) => s.currentSessionId);
   const error = useChatStore((s) => s.error);

@@ -2,33 +2,26 @@ package com.orch.app.data
 
 import android.content.ContentResolver
 import android.net.Uri
-import android.util.LruCache
 import android.webkit.MimeTypeMap
 import androidx.core.net.toUri
-import com.orch.app.protocol.FileDiffDocumentDto
 import com.orch.app.protocol.OrchConstants
-import com.orch.app.protocol.ToolDiffSummaryDto
-import com.orch.app.protocol.ViewerKind
 import com.orch.app.protocol.apiError
+import com.orch.app.protocol.model.ViewerKind
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.InputStream
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 sealed interface ArtifactContent {
     data class Image(val file: File) : ArtifactContent
     data class Pdf(val file: File) : ArtifactContent
     data class Text(val text: String, val truncated: Boolean, val markdown: Boolean) : ArtifactContent
-    data class Diff(val document: FileDiffDocumentDto, val summary: ToolDiffSummaryDto) : ArtifactContent
     data object DownloadOnly : ArtifactContent
 }
 
@@ -52,30 +45,11 @@ class ArtifactLoader(
     private val resolver: ContentResolver? = null
 ) {
     private val root = File(cacheDir, "artifacts")
-    private val uploadRoot = File(cacheDir, "uploads")
     private val fsLock = Any()
     private val initialized = AtomicBoolean(false)
     private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val inflightUploads = ConcurrentHashMap<String, Deferred<File?>>()
-    private val diffCache = LruCache<String, FileDiffDocumentDto>(MAX_DIFF_CACHE)
-
-    fun putDiff(toolCallId: String, doc: FileDiffDocumentDto) {
-        synchronized(diffCache) {
-            diffCache.put(toolCallId, doc)
-        }
-    }
-
-    fun putDiffs(diffs: Map<String, FileDiffDocumentDto>) {
-        if (diffs.isEmpty()) return
-        synchronized(diffCache) {
-            diffs.forEach { (id, doc) -> diffCache.put(id, doc) }
-        }
-    }
 
     fun clear() {
-        inflightUploads.values.forEach { it.cancel() }
-        inflightUploads.clear()
-        synchronized(diffCache) { diffCache.evictAll() }
         cleanupScope.launch {
             synchronized(fsLock) {
                 root.deleteRecursively()
@@ -86,9 +60,6 @@ class ArtifactLoader(
     }
 
     fun shutdown() {
-        inflightUploads.values.forEach { it.cancel() }
-        inflightUploads.clear()
-        synchronized(diffCache) { diffCache.evictAll() }
         cleanupScope.cancel()
     }
 
@@ -115,108 +86,13 @@ class ArtifactLoader(
         if (initialized.compareAndSet(false, true)) {
             synchronized(fsLock) {
                 if (!root.exists()) root.mkdirs()
-                if (!uploadRoot.exists()) uploadRoot.mkdirs()
             }
         }
     }
-
-    fun cacheUploadFile(workspace: String, uploadKey: String, source: File) {
-        ensureRoot()
-        val dest = uploadFile(workspace, uploadKey)
-        if (dest.isFile && dest.length() > 0L) return
-        cleanupScope.launch {
-            runCatching {
-                val partial = File(dest.parentFile, "${dest.name}.${UUID.randomUUID()}.part")
-                source.inputStream().use { input ->
-                    partial.outputStream().use { output -> input.copyTo(output) }
-                }
-                if (!partial.renameTo(dest)) {
-                    partial.delete()
-                }
-            }
-        }
-    }
-
-    suspend fun loadUploadFile(workspace: String, uploadKey: String): File? = withContext(Dispatchers.IO) {
-        ensureRoot()
-        val dest = uploadFile(workspace, uploadKey)
-        if (dest.isFile && dest.length() > 0L) return@withContext dest
-
-        val cacheKey = "$workspace|$uploadKey"
-        var created: Deferred<File?>? = null
-        val job = inflightUploads.computeIfAbsent(cacheKey) {
-            val deferred = cleanupScope.async {
-                val partial = File(dest.parentFile, "${dest.name}.${UUID.randomUUID()}.part")
-                try {
-                    core.downloadUploadToFile(workspace, uploadKey, partial.absolutePath)
-                    if (!partial.isFile || partial.length() == 0L) {
-                        partial.delete()
-                        null
-                    } else if (!partial.renameTo(dest)) {
-                        partial.delete()
-                        if (dest.isFile && dest.length() > 0L) dest else null
-                    } else {
-                        dest
-                    }
-                } catch (t: Throwable) {
-                    OrchSentry.captureError(
-                        t,
-                        area = "artifact",
-                        action = "download_upload",
-                        extras = mapOf("workspace" to workspace)
-                    )
-                    partial.delete()
-                    null
-                }
-            }
-            created = deferred
-            deferred
-        }
-        created?.invokeOnCompletion {
-            inflightUploads.remove(cacheKey, job)
-        }
-        job.await()
-    }
-
-    private fun uploadFile(workspace: String, uploadKey: String): File {
-        val folder = UUID.nameUUIDFromBytes("$workspace|$uploadKey".toByteArray()).toString()
-        val name = artifactDisplayName("upload://$uploadKey")
-        val safe = name.replace(UNSAFE, "_").trim('.').take(100).ifEmpty { "file" }
-        return synchronized(fsLock) {
-            File(File(uploadRoot, folder).apply { mkdirs() }, safe)
-        }
-    }
-
-    suspend fun loadDiffDocument(sessionId: String, toolCallId: String): FileDiffDocumentDto =
-        withContext(Dispatchers.IO) {
-            synchronized(diffCache) { diffCache.get(toolCallId) }?.let { return@withContext it }
-            val loaded = core.api.sessionDiff(id = sessionId, toolCallId = toolCallId)
-            putDiff(toolCallId, loaded)
-            loaded
-        }
-
-    suspend fun loadDiff(sessionId: String, summary: ToolDiffSummaryDto): ArtifactState.Ready =
-        withContext(Dispatchers.IO) {
-            val document = loadDiffDocument(sessionId, summary.id)
-            val baseName = artifactDisplayName(summary.path)
-            ArtifactState.Ready(
-                name = "$baseName (diff)",
-                path = summary.path,
-                mime = "text/x-diff",
-                sizeBytes = null,
-                content = ArtifactContent.Diff(document = document, summary = summary),
-                sourceKey = "diff://${summary.id}"
-            )
-        }
 
     suspend fun load(workspace: String, path: String): ArtifactState.Ready = withContext(Dispatchers.IO) {
         ensureRoot()
         val name = artifactDisplayName(path)
-        if (path.startsWith("upload://")) {
-            val uploadKey = path.removePrefix("upload://")
-            val file = loadUploadFile(workspace, uploadKey) ?: throw apiError(404, "Unable to load $name.")
-            return@withContext readyFromLocalFile(file, name, name, path)
-        }
         if (path.startsWith("content://")) {
             val rawUri = path.substringBefore("#name=").toUri()
             val file = copyContentUri(rawUri, path, name)
@@ -409,10 +285,6 @@ class ArtifactLoader(
         withContext(Dispatchers.IO) {
             ensureRoot()
             when {
-                path.startsWith("upload://") -> {
-                    val uploadKey = path.removePrefix("upload://")
-                    loadUploadFile(workspace, uploadKey) ?: throw apiError(404, "Unable to download $name.")
-                }
                 path.startsWith("content://") -> {
                     val rawUri = path.substringBefore("#name=")
                     copyContentUri(rawUri.toUri(), path, name)
@@ -453,21 +325,14 @@ class ArtifactLoader(
 
     private companion object {
         const val MAX_TEXT_PREVIEW_BYTES = 512 * 1024
-        const val MAX_DIFF_CACHE = 128
         val UNSAFE = Regex("[^A-Za-z0-9._-]")
     }
 }
-
-private val UPLOAD_UUID_PREFIX = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}-")
 
 fun normalizeFilePath(path: String): String =
     path.trim().removePrefix("./").trimStart('/')
 
 fun artifactDisplayName(path: String): String = when {
-    path.startsWith("upload://") -> {
-        val raw = path.removePrefix("upload://").substringAfterLast('/')
-        raw.replace(UPLOAD_UUID_PREFIX, "").ifBlank { "file" }
-    }
     path.startsWith("content://") -> Uri.decode(path.substringAfter("#name=", "file")).ifBlank { "file" }
     else -> path.trimEnd('/').substringAfterLast('/').ifEmpty { "file" }
 }

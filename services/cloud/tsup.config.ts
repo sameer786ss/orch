@@ -1,22 +1,19 @@
-import { cpSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { defineConfig } from "tsup";
 
-const piEntryPath = fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent"));
-const piDistDir = dirname(piEntryPath);
-const piReq = createRequire(piEntryPath);
-const imageResizeWorkerEntry = join(piDistDir, "utils/image-resize-worker.js");
-const photonWasmPath = join(
-  dirname(piReq.resolve("@silvia-odwyer/photon-node")),
-  "photon_rs_bg.wasm",
-);
+const req = createRequire(import.meta.url);
+let sdNotifyDir: string | null = null;
+try {
+  sdNotifyDir = dirname(req.resolve("sd-notify/package.json"));
+} catch {
+  sdNotifyDir = null;
+}
 
 export default defineConfig({
   entry: {
     main: "src/main.ts",
-    "image-resize-worker": imageResizeWorkerEntry,
   },
   format: ["esm"],
   target: "node24",
@@ -28,8 +25,8 @@ export default defineConfig({
   splitting: false,
   shims: true,
   sourcemap: "hidden",
-  external: ["kerberos"],
-  noExternal: [/^(?!kerberos$).+/],
+  external: ["kerberos", "sd-notify"],
+  noExternal: [/^(?!(kerberos|sd-notify)$).+/],
   banner: {
     js: 'import { createRequire as __orchCreateRequire } from "node:module"; const require = __orchCreateRequire(import.meta.url);',
   },
@@ -42,10 +39,11 @@ export default defineConfig({
     };
   },
   onSuccess: async () => {
-    cpSync("../../packages/core/drizzle/pg", "dist/drizzle/pg", {
-      recursive: true,
-    });
-    cpSync(photonWasmPath, "dist/photon_rs_bg.wasm");
+    if (sdNotifyDir) {
+      const dest = join("dist", "node_modules", "sd-notify");
+      mkdirSync(dest, { recursive: true });
+      cpSync(sdNotifyDir, dest, { recursive: true, dereference: true });
+    }
     writeFileSync("dist/package.json", JSON.stringify({ type: "module" }) + "\n");
   },
 });

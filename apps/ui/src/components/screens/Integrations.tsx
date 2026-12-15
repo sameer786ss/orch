@@ -2,7 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ComposioToolkitDto } from "@orch/api-client";
 import * as m from "motion/react-m";
 import { Tabs as TabsPrimitive } from "radix-ui";
-import { connectorCategories, useConnectorsStore } from "../../lib/connectors";
+import {
+  connectorCategories,
+  handleConnectorsOAuthCallback,
+  refreshConnectors,
+  useConnectToolkitMutation,
+  useConnectorsQuery,
+  useDisconnectToolkitMutation,
+} from "../../lib/connectors";
 import { MOTION_FAST } from "../../lib/motion";
 import { runtime } from "../../lib/runtime";
 import { errorMessage } from "../../lib/transport";
@@ -88,14 +95,16 @@ function ConnectorCard({
 }
 
 export function Integrations() {
-  const connectors = useConnectorsStore((s) => s.connectors);
-  const loaded = useConnectorsStore((s) => s.loaded);
-  const error = useConnectorsStore((s) => s.error);
-  const refresh = useConnectorsStore((s) => s.refresh);
-  const handleOAuthCallback = useConnectorsStore((s) => s.handleOAuthCallback);
-  const connectAction = useConnectorsStore((s) => s.connect);
-  const disconnectAction = useConnectorsStore((s) => s.disconnect);
-  const setError = useConnectorsStore((s) => s.setError);
+  const {
+    data: connectors = [],
+    isPending,
+    isSuccess: loaded,
+    error: queryError,
+  } = useConnectorsQuery();
+  const connectMutation = useConnectToolkitMutation();
+  const disconnectMutation = useDisconnectToolkitMutation();
+  const [actionError, setError] = useState<string | null>(null);
+  const error = actionError ?? (queryError ? errorMessage(queryError) : null);
   const [pending, setPending] = useState<Pending | null>(null);
   const [filter, setFilter] = useState("all");
   const [query, setQuery] = useState("");
@@ -106,11 +115,13 @@ export function Integrations() {
   useEffect(() => {
     const oauthParams = runtime.navigation.consumeConnectorOAuthParams();
     if (oauthParams) {
-      void handleOAuthCallback(oauthParams);
+      void handleConnectorsOAuthCallback(oauthParams).then((msg) => {
+        if (msg) setError(msg);
+      });
     } else {
-      void refresh();
+      void refreshConnectors();
     }
-  }, [handleOAuthCallback, refresh]);
+  }, []);
 
   useEffect(() => {
     setVisibleLimit(CATALOG_PAGE_SIZE);
@@ -122,7 +133,7 @@ export function Integrations() {
     const onFocus = () => {
       window.clearTimeout(focusTimer);
       focusTimer = window.setTimeout(() => {
-        void refresh().finally(() => {
+        void refreshConnectors().finally(() => {
           setPending((cur) => (cur?.kind === "connect" ? null : cur));
         });
       }, 300);
@@ -134,7 +145,7 @@ export function Integrations() {
       window.clearTimeout(focusTimer);
       window.clearTimeout(timeout);
     };
-  }, [pending, refresh]);
+  }, [pending]);
 
   useEffect(() => {
     if (pending?.kind === "connect" && (error || connectors.some((c) => c.slug === pending.slug && c.connected))) {
@@ -147,28 +158,30 @@ export function Integrations() {
       setPending({ slug, kind: "connect" });
       setError(null);
       try {
-        await connectAction(slug);
+        await connectMutation.mutateAsync(slug);
       } catch (e) {
         setError(errorMessage(e));
         setPending(null);
       }
     },
-    [connectAction, setError],
+    [connectMutation],
   );
 
   const disconnect = useCallback(
     async (slug: string) => {
+      const connectionId = connectors.find((c) => c.slug === slug)?.connectionId;
+      if (!connectionId) return;
       setPending({ slug, kind: "disconnect" });
       setError(null);
       try {
-        await disconnectAction(slug);
+        await disconnectMutation.mutateAsync({ slug, connectionId });
       } catch (e) {
         setError(errorMessage(e));
       } finally {
         setPending(null);
       }
     },
-    [disconnectAction, setError],
+    [connectors, disconnectMutation],
   );
 
   const connectedCount = useMemo(() => connectors.filter((c) => c.connected).length, [connectors]);
@@ -280,7 +293,7 @@ export function Integrations() {
   const pagedAvailable = useMemo(() => availableList.slice(0, visibleLimit), [availableList, visibleLimit]);
   const remainingCount = availableList.length - pagedAvailable.length;
 
-  if (!loaded) {
+  if (isPending && !loaded) {
     return (
       <div className="center">
         <span className="spinner" data-size="lg" role="status" aria-label="Loading integrations" />

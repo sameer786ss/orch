@@ -1,13 +1,12 @@
 import "./instrument.ts";
 import { getRequestListener } from "@hono/node-server";
+import { PostgresStore } from "@mastra/pg";
 import {
   OrchError,
-  OrchHost,
+  OrchRuntime,
   UserEventHub,
-  createPgRepository,
-  migratePg,
-  type OrchRepository,
-  type OrchUploadStore,
+  createOrchLogger,
+  createOrchPino,
 } from "@orch/core";
 import {
   CLOUD_SCRATCH_WORKSPACE,
@@ -15,49 +14,26 @@ import {
   TerminalClientFrameSchema,
 } from "@orch/protocol";
 import * as Sentry from "@sentry/node";
-import { drizzle } from "drizzle-orm/postgres-js";
-import { execFile } from "node:child_process";
+import { drizzle } from "drizzle-orm/node-postgres";
+import type { Context } from "hono";
+import { getCookie } from "hono/cookie";
 import { createServer } from "node:http";
-import os from "node:os";
-import path from "node:path";
-import pino from "pino";
-import postgres from "postgres";
+import { Pool } from "pg";
+import sdNotify from "sd-notify";
 import { WebSocket, WebSocketServer } from "ws";
-import { CloudAuthService } from "./auth.ts";
+import { CloudAuthService, SESSION_COOKIE_NAME } from "./auth.ts";
 import { BudgetService } from "./budget.ts";
 import { loadCloudConfig } from "./config.ts";
+import { ensureCloudAuthTables } from "./db.ts";
 import {
   CloudE2bManager,
   SANDBOX_USER,
   WORKSPACE_ROOT,
-  resolveRemoteUploadKeyPath,
 } from "./e2b.ts";
 import { CloudGateways } from "./gateways.ts";
 import { createCloudApp } from "./routes.ts";
 
 const WS_HEARTBEAT_MS = 25_000;
-
-function sdNotify(args: string[]): void {
-  if (!process.env.NOTIFY_SOCKET) return;
-  execFile("systemd-notify", args, (err) => {
-    if (err) {
-      // Non-fatal if running outside systemd
-    }
-  });
-}
-
-function startSystemdWatchdog(): NodeJS.Timeout | null {
-  const rawUsec = process.env.WATCHDOG_USEC;
-  if (!process.env.NOTIFY_SOCKET || !rawUsec) return null;
-  const usec = Number.parseInt(rawUsec, 10);
-  if (!Number.isFinite(usec) || usec <= 0) return null;
-  const intervalMs = Math.max(5_000, Math.floor(usec / 2_000));
-  const timer = setInterval(() => {
-    sdNotify(["WATCHDOG=1"]);
-  }, intervalMs);
-  timer.unref();
-  return timer;
-}
 
 function httpStatusLine(status: number): string {
   switch (status) {
@@ -79,46 +55,41 @@ function httpStatusLine(status: number): string {
 }
 
 async function main() {
-  const logger = pino({
-    level: process.env.LOG_LEVEL || "info",
-  });
+  const pinoLogger = createOrchPino("orch-cloud");
+  const mastraLogger = createOrchLogger("orch-cloud");
   const config = loadCloudConfig();
 
-  const sql = postgres(config.databaseUrl, {
+  const pool = new Pool({
+    connectionString: config.databaseUrl,
     max: 15,
-    idle_timeout: 20,
-    max_lifetime: 1800,
-    connect_timeout: 10,
-    prepare: true,
+    idleTimeoutMillis: 20_000,
+    connectionTimeoutMillis: 10_000,
   });
-  const db = drizzle(sql);
-  const pgMigrationsDir = path.resolve(
-    import.meta.dirname,
-    import.meta.filename.endsWith(".ts")
-      ? "../../../packages/core/drizzle/pg"
-      : "drizzle/pg",
-  );
-  await migratePg(db, pgMigrationsDir);
+  const storage = new PostgresStore({
+    id: "orch-cloud-pg",
+    pool,
+  });
+  await storage.init();
+  await ensureCloudAuthTables(pool);
 
-  let hostRef: OrchHost | null = null;
-  const repo: OrchRepository = createPgRepository(
-    db,
-    (sessionId) => hostRef?.isRunning(sessionId) ?? false,
-  );
-
+  const authDb = drizzle(pool);
   const events = new UserEventHub();
-  const auth = new CloudAuthService(config, db);
-  const budget = new BudgetService(db);
+  const auth = new CloudAuthService(config, authDb);
+  const budget = new BudgetService(authDb);
+  const gateways = new CloudGateways(config, budget, events);
+
   const activeTerminals = new Map<string, number>();
   const terminalKey = (userId: string, workspaceUri: string) =>
     `${userId}::${workspaceUri}`;
 
   const e2b = new CloudE2bManager(config);
-  e2b.setActiveCheck(
-    (userId, workspaceUri) =>
-      (hostRef?.isWorkspaceRunning(userId, workspaceUri) ?? false) ||
-      (activeTerminals.get(terminalKey(userId, workspaceUri)) ?? 0) > 0,
-  );
+  let runtimeRef: OrchRuntime | null = null;
+
+  e2b.setActiveCheck((userId, workspaceUri) => {
+    const termActive = (activeTerminals.get(terminalKey(userId, workspaceUri)) ?? 0) > 0;
+    if (termActive) return true;
+    return runtimeRef?.isWorkspaceActiveSync(userId, workspaceUri) ?? false;
+  });
   e2b.startSweep();
 
   const resolveUserSandbox = async (
@@ -126,116 +97,91 @@ async function main() {
     workspaceUri: string,
     knownSandboxId?: string | null,
   ) => {
-    const [project, dbSandboxId] = await Promise.all([
-      repo.getProjectByWorkspaceUri(userId, workspaceUri),
-      knownSandboxId !== undefined
-        ? Promise.resolve(knownSandboxId)
-        : repo.getWorkspaceSandboxId(userId, workspaceUri),
-    ]);
+    const project = await runtimeRef?.getProjectByWorkspaceUri(userId, workspaceUri);
+    const prevSandboxId =
+      knownSandboxId !== undefined ? knownSandboxId : project?.sandboxId ?? null;
     const sandbox = await e2b.ensureSandbox(userId, workspaceUri, {
       repoUrl: project?.repoUrl ?? null,
-      knownSandboxId: dbSandboxId,
+      knownSandboxId: prevSandboxId,
     });
-    if (sandbox.sandboxId && sandbox.sandboxId !== dbSandboxId) {
-      await repo.setWorkspaceSandboxId(userId, workspaceUri, sandbox.sandboxId);
+    if (sandbox.sandboxId && sandbox.sandboxId !== prevSandboxId) {
+      await runtimeRef?.setWorkspaceSandboxId(userId, workspaceUri, sandbox.sandboxId);
     }
     return sandbox;
   };
 
-  const uploads: OrchUploadStore = {
-    save: async (userId, workspaceUri, sessionId, input) => {
-      const sandbox = await resolveUserSandbox(userId, workspaceUri);
-      return e2b.saveUpload(sandbox, sessionId, input);
-    },
-    read: async (userId, workspaceUri, key) => {
-      const sandbox = await resolveUserSandbox(userId, workspaceUri);
-      return e2b.readUpload(sandbox, key);
-    },
-    resolveAgentPath: async (_userId, _workspaceUri, key) =>
-      resolveRemoteUploadKeyPath(key).fullPath,
-    deleteSession: async (userId, workspaceUri, sessionId) => {
-      const known = await repo.getWorkspaceSandboxId(userId, workspaceUri);
-      if (!known) return;
-      const sandbox = await resolveUserSandbox(userId, workspaceUri, known).catch(
-        () => null,
-      );
-      if (sandbox) {
-        await e2b.deleteSessionUploads(sandbox, sessionId);
-      }
-    },
-  };
-
-  const gateways = new CloudGateways(config, budget, events);
-
-  const host = new OrchHost({
-    repo,
+  const runtime = new OrchRuntime({
+    storage,
+    logger: mastraLogger,
     events,
-    uploads,
-    agentDir: path.join(os.tmpdir(), "orch-pi-agent"),
+    defaultScratchWorkspace: CLOUD_SCRATCH_WORKSPACE,
     getNvidiaApiConfig: async () => ({
       baseUrl: NVIDIA_BASE_URL,
       apiKey: config.nvidiaApiKey,
     }),
-    resolveWorkspace: async (userId, workspaceUri, knownSandboxId) => {
+    getGeminiOmApiKey: () => gateways.nextGeminiKey(),
+    resolveWorkspace: async ({ userId, workspaceUri, knownSandboxId }) => {
       const sandbox = await resolveUserSandbox(userId, workspaceUri, knownSandboxId);
-      return {
-        cwd: WORKSPACE_ROOT,
-        isRemote: true,
-        sandboxId: sandbox.sandboxId,
-        tools: e2b.createPiTools(sandbox),
-      };
+      const workspace = e2b.createMastraWorkspace(sandbox, {
+        workspaceUri,
+        onFileWritten: (relPath) => {
+          events.publishUser(userId, {
+            type: "workspace_files_changed",
+            workspaceUri,
+            paths: [relPath],
+          });
+        },
+      });
+      return { workspace, cwd: WORKSPACE_ROOT };
     },
-    getCustomToolDeps: (userId) => ({
+    toolProviders: {
       webSearch: (args, signal) => gateways.webSearch(args, signal),
-      composioSearch: (args, signal) =>
+      composioSearch: (userId, args, signal) =>
         gateways.searchTools(userId, args.query, args.toolkit, args.limit, signal),
-      composioExecute: (args, signal) =>
+      composioExecute: (userId, args, signal) =>
         gateways.executeTool(userId, args.slug, args.arguments, signal),
-    }),
+    },
+    listConnectedToolkits: async (userId) => {
+      const toolkits = await gateways.listToolkits(userId);
+      return toolkits.filter((t) => t.connected).map((t) => t.name);
+    },
     checkBudgetBeforeRun: async (userId) => {
       await budget.assertAvailable(userId);
     },
-    onTurnUsage: async (userId, _sessionId, usage, modelId) => {
+    onTurnUsage: async (userId, _threadId, usage, modelId) => {
       const updated = await budget.recordUsage(userId, {
-        input: usage.input,
-        output: usage.output,
-        costTotal: budget.computeCostUsd(usage, modelId),
+        input: usage.promptTokens,
+        output: usage.completionTokens,
         modelId,
       });
       events.publishUser(userId, { type: "budget_updated", budget: updated });
     },
-    generateSessionTitle: async (_userId, promptText) =>
-      gateways.generateTitle(promptText),
     onError: (err, context) => {
-      logger.error({ err, context }, "orch-host error");
+      pinoLogger.error({ err, context }, "orch runtime error");
       Sentry.withScope((scope) => {
-        scope.setTag("orch.area", "host");
+        scope.setTag("orch.area", "runtime");
         scope.setTag("orch.context", context);
         Sentry.captureException(err);
       });
     },
   });
-  hostRef = host;
+  runtimeRef = runtime;
+  await runtime.init();
 
   let draining = false;
 
-  const app = createCloudApp({
-    config,
+  const app = await createCloudApp({
     auth,
-    repo,
     budget,
     e2b,
-    uploads,
     resolveUserSandbox,
     gateways,
-    host,
-    events,
+    runtime,
     isDraining: () => draining,
-    logger,
+    pino: pinoLogger,
   });
 
   const server = createServer(getRequestListener(app.fetch));
-  // Tune Node HTTP server for Caddy reverse proxy + long-lived SSE/WS streams
   server.keepAliveTimeout = 65_000;
   server.headersTimeout = 66_000;
   server.requestTimeout = 0;
@@ -272,25 +218,38 @@ async function main() {
         bearerIdx >= 0 && subprotocols[bearerIdx + 1]
           ? subprotocols[bearerIdx + 1]!
           : undefined;
-      const user = await auth.authenticateRequest({
-        authorization: subprotocolToken
-          ? `Bearer ${subprotocolToken}`
-          : req.headers.authorization,
-        cookie: req.headers.cookie,
-      });
+      const authHeader = subprotocolToken
+        ? `Bearer ${subprotocolToken}`
+        : req.headers.authorization;
 
-      if (url.pathname === "/v1/transcribe/ws") {
-        wss.handleUpgrade(req, socket, head, (ws) => {
-          gateways.connectAssemblyAiBridge(ws);
-        });
-        return;
-      }
+      const user = authHeader
+        ? await auth.verifyBearerToken(authHeader)
+        : await auth.authenticateCookieValue(
+            getCookie(
+              {
+                req: {
+                  raw: new Request("http://localhost", {
+                    headers: { cookie: req.headers.cookie || "" },
+                  }),
+                  header: (name: string) =>
+                    name.toLowerCase() === "cookie" ? req.headers.cookie : undefined,
+                },
+              } as unknown as Context,
+              SESSION_COOKIE_NAME,
+            ),
+          );
 
       if (url.pathname === "/v1/terminal/ws") {
         const workspaceUri =
           url.searchParams.get("workspaceUri")?.trim() || CLOUD_SCRATCH_WORKSPACE;
-        const cols = Math.max(20, Number.parseInt(url.searchParams.get("cols") || "80", 10) || 80);
-        const rows = Math.max(10, Number.parseInt(url.searchParams.get("rows") || "24", 10) || 24);
+        const cols = Math.max(
+          20,
+          Number.parseInt(url.searchParams.get("cols") || "80", 10) || 80,
+        );
+        const rows = Math.max(
+          10,
+          Number.parseInt(url.searchParams.get("rows") || "24", 10) || 24,
+        );
 
         const sandbox = await resolveUserSandbox(user.id, workspaceUri);
 
@@ -347,7 +306,7 @@ async function main() {
                   ws.send(
                     JSON.stringify({
                       type: "exit",
-                      exitCode: res.exitCode ?? 0,
+                      code: res.exitCode ?? 0,
                     }),
                   );
                   ws.close(1000, "PTY exited");
@@ -386,7 +345,7 @@ async function main() {
             });
           } catch (err) {
             releaseTerminal();
-            logger.error({ err }, "failed to create E2B PTY");
+            pinoLogger.error({ err }, "failed to create E2B PTY");
             Sentry.withScope((scope) => {
               scope.setUser({ id: user.id });
               scope.setTag("orch.area", "terminal");
@@ -406,7 +365,7 @@ async function main() {
     } catch (err) {
       const status = err instanceof OrchError ? err.status : 500;
       if (status >= 500) {
-        logger.error({ err }, "websocket upgrade error");
+        pinoLogger.error({ err }, "websocket upgrade error");
         Sentry.withScope((scope) => {
           scope.setTag("orch.area", "websocket");
           scope.setTag("orch.action", "upgrade");
@@ -419,23 +378,33 @@ async function main() {
     }
   });
 
-  const watchdogTimer = startSystemdWatchdog();
+  if (process.env.NOTIFY_SOCKET) {
+    const intervalMs = sdNotify.watchdogInterval();
+    if (intervalMs > 0) {
+      sdNotify.startWatchdogMode(Math.max(5_000, Math.floor(intervalMs / 2)));
+    }
+  }
 
   server.listen(config.port, "0.0.0.0", () => {
-    logger.info({ port: config.port, node: process.version }, "orch-cloud listening");
-    sdNotify(["--ready"]);
+    pinoLogger.info({ port: config.port, node: process.version }, "orch-cloud listening");
+    if (process.env.NOTIFY_SOCKET) {
+      sdNotify.ready();
+    }
   });
 
   const shutdown = async (sig: string) => {
     if (draining) return;
     draining = true;
-    sdNotify(["STOPPING=1"]);
-    if (watchdogTimer) clearInterval(watchdogTimer);
-    logger.info({ signal: sig }, "draining orch-cloud");
-    await host.disposeAll().catch(() => undefined);
+    if (process.env.NOTIFY_SOCKET) {
+      sdNotify.stopWatchdogMode();
+      sdNotify.stopping(process.pid);
+    }
+    pinoLogger.info({ signal: sig }, "draining orch-cloud");
+    await runtime.disposeAll().catch(() => undefined);
     await e2b.pauseAllActive().catch(() => undefined);
     server.close();
-    await sql.end({ timeout: 5 }).catch(() => undefined);
+    await storage.close().catch(() => undefined);
+    await pool.end().catch(() => undefined);
     await Sentry.flush(2000).catch(() => undefined);
     process.exit(0);
   };
@@ -445,7 +414,8 @@ async function main() {
 }
 
 main().catch(async (err) => {
-  console.error("Fatal startup error:", err);
+  const logger = createOrchPino("orch-cloud");
+  logger.fatal({ err }, "fatal startup error");
   Sentry.withScope((scope) => {
     scope.setLevel("fatal");
     scope.setTag("orch.area", "startup");

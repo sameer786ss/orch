@@ -293,9 +293,11 @@ export function SignInClient() {
     setBusy(true)
     setErrorMessage(null)
     clearRecaptcha()
+    const mountNode = document.createElement('div')
+    container.replaceChildren(mountNode)
     try {
       addWebBreadcrumb('auth', 'Sending phone link SMS code', { platform, countryIso })
-      const verifier = createPhoneRecaptcha(container)
+      const verifier = createPhoneRecaptcha(mountNode)
       recaptchaRef.current = verifier
       const result = await sendPhoneLinkCode(pendingUser, normalized, verifier)
       setConfirmation(result)

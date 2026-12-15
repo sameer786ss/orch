@@ -1,25 +1,10 @@
 import type { ComposioToolkitDto } from "@orch/api-client";
-import { create } from "zustand";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { useAuthStore } from "./auth";
+import { queryClient, queryKeys } from "./queryClient";
 import { runtime } from "./runtime";
 import { addSentryBreadcrumb, captureSentryError, captureSentryMessage } from "./sentry";
 import { api, errorMessage } from "./transport";
-
-interface ConnectorsState {
-  connectors: ComposioToolkitDto[];
-  loading: boolean;
-  loaded: boolean;
-  error: string | null;
-}
-
-interface ConnectorsActions {
-  load: () => Promise<void>;
-  refresh: () => Promise<void>;
-  handleOAuthCallback: (params: URLSearchParams) => Promise<void>;
-  connect: (toolkitSlug: string) => Promise<boolean>;
-  disconnect: (toolkitSlug: string) => Promise<void>;
-  setError: (error: string | null) => void;
-  reset: () => void;
-}
 
 export function connectorCategories(connector: ComposioToolkitDto): string[] {
   const categories = (connector.categories ?? [])
@@ -28,114 +13,103 @@ export function connectorCategories(connector: ComposioToolkitDto): string[] {
   return categories.length > 0 ? categories : ["Other"];
 }
 
-export const useConnectorsStore = create<ConnectorsState & ConnectorsActions>()((set, get) => ({
-  connectors: [],
-  loading: false,
-  loaded: false,
-  error: null,
+export async function fetchConnectors(): Promise<ComposioToolkitDto[]> {
+  const res = await api.GET("/v1/composio/toolkits");
+  if (res.error || !res.data) {
+    const err = Object.assign(
+      new Error(errorMessage(res.error ?? "Failed to load connectors")),
+      { status: res.response.status },
+    );
+    captureSentryError(err, { area: "connectors", action: "refresh" });
+    throw err;
+  }
+  return res.data.toolkits;
+}
 
-  setError: (error) => set({ error }),
+export function refreshConnectors(): Promise<void> {
+  return queryClient.invalidateQueries({ queryKey: queryKeys.connectors });
+}
 
-  reset: () =>
-    set({
-      connectors: [],
-      loading: false,
-      loaded: false,
-      error: null,
-    }),
+export async function handleConnectorsOAuthCallback(
+  params: URLSearchParams,
+): Promise<string | null> {
+  const status = params.get("status")?.trim().toLowerCase() ?? "";
+  const detail =
+    params.get("message")?.trim() ||
+    params.get("error_description")?.trim() ||
+    params.get("error")?.trim() ||
+    "";
+  addSentryBreadcrumb("connectors", "handle oauth callback", { status });
+  await queryClient.refetchQueries({ queryKey: queryKeys.connectors });
+  if (status === "failed" || status === "error" || detail) {
+    const msg = detail || "Connector authorization was not completed.";
+    captureSentryMessage(msg, {
+      area: "connectors",
+      action: "oauth_callback",
+      level: "error",
+      extra: { status },
+    });
+    return msg;
+  }
+  return null;
+}
 
-  load: async () => {
-    if (get().loading) return;
-    await get().refresh();
-  },
+export function useConnectorsQuery(opts?: { enabled?: boolean }) {
+  const authStatus = useAuthStore((s) => s.status);
+  return useQuery({
+    queryKey: queryKeys.connectors,
+    queryFn: fetchConnectors,
+    enabled: authStatus === "signedIn" && (opts?.enabled ?? true),
+    staleTime: 60_000,
+  });
+}
 
-  refresh: async () => {
-    set({ loading: true, error: null });
-    try {
-      const res = await api.GET("/v1/composio/toolkits");
+export function useConnectToolkitMutation() {
+  return useMutation({
+    mutationFn: async (toolkitSlug: string) => {
+      addSentryBreadcrumb("connectors", `connect ${toolkitSlug}`);
+      const callbackUrl = await runtime.prepareConnectorCallbackUrl();
+      const res = await api.POST("/v1/composio/connect", {
+        body: { toolkit: toolkitSlug, callbackUrl },
+      });
       if (res.error || !res.data) {
-        const err = Object.assign(
-          new Error(errorMessage(res.error ?? "Failed to load connectors")),
-          { status: res.response.status },
-        );
+        const err = new Error(errorMessage(res.error ?? "Failed to start OAuth"));
+        captureSentryError(err, {
+          area: "connectors",
+          action: "connect_toolkit",
+          status: res.response.status,
+          extra: { toolkitSlug },
+        });
         throw err;
       }
-      set({
-        connectors: res.data.toolkits,
-        loading: false,
-        loaded: true,
+      if (res.data.redirectUrl) {
+        await runtime.openConnectorRedirect(res.data.redirectUrl);
+        return true;
+      }
+      await refreshConnectors();
+      return false;
+    },
+  });
+}
+
+export function useDisconnectToolkitMutation() {
+  return useMutation({
+    mutationFn: async (input: { slug: string; connectionId: string }) => {
+      addSentryBreadcrumb("connectors", `disconnect ${input.slug}`);
+      const res = await api.DELETE("/v1/composio/connections/{id}", {
+        params: { path: { id: input.connectionId } },
       });
-    } catch (e) {
-      captureSentryError(e, { area: "connectors", action: "refresh" });
-      set({ loading: false, error: errorMessage(e) });
-    }
-  },
-
-  handleOAuthCallback: async (params: URLSearchParams) => {
-    const status = params.get("status")?.trim().toLowerCase() ?? "";
-    const detail =
-      params.get("message")?.trim() ||
-      params.get("error_description")?.trim() ||
-      params.get("error")?.trim() ||
-      "";
-    addSentryBreadcrumb("connectors", "handle oauth callback", { status });
-    await get().refresh();
-    if (status === "failed" || status === "error" || detail) {
-      const msg = detail || "Connector authorization was not completed.";
-      captureSentryMessage(msg, {
-        area: "connectors",
-        action: "oauth_callback",
-        level: "error",
-        extra: { status },
-      });
-      set({ error: msg });
-    }
-  },
-
-  connect: async (toolkitSlug: string) => {
-    addSentryBreadcrumb("connectors", `connect ${toolkitSlug}`);
-    const callbackUrl = await runtime.prepareConnectorCallbackUrl();
-    const res = await api.POST("/v1/composio/connect", {
-      body: { toolkit: toolkitSlug, callbackUrl },
-    });
-    if (res.error || !res.data) {
-      const err = new Error(errorMessage(res.error ?? "Failed to start OAuth"));
-      captureSentryError(err, {
-        area: "connectors",
-        action: "connect_toolkit",
-        status: res.response.status,
-        extra: { toolkitSlug },
-      });
-      throw err;
-    }
-
-    if (res.data.redirectUrl) {
-      await runtime.openConnectorRedirect(res.data.redirectUrl);
-      return true;
-    }
-    await get().refresh();
-    return false;
-  },
-
-  disconnect: async (toolkitSlug: string) => {
-    const conn = get().connectors.find((c) => c.slug === toolkitSlug);
-    const connId = conn?.connectionId;
-    if (!connId) return;
-
-    addSentryBreadcrumb("connectors", `disconnect ${toolkitSlug}`);
-    const res = await api.DELETE("/v1/composio/connections/{id}", {
-      params: { path: { id: connId } },
-    });
-    if (res.error) {
-      const err = new Error(errorMessage(res.error));
-      captureSentryError(err, {
-        area: "connectors",
-        action: "disconnect_toolkit",
-        status: res.response.status,
-        extra: { toolkitSlug },
-      });
-      throw err;
-    }
-    await get().refresh();
-  },
-}));
+      if (res.error) {
+        const err = new Error(errorMessage(res.error));
+        captureSentryError(err, {
+          area: "connectors",
+          action: "disconnect_toolkit",
+          status: res.response.status,
+          extra: { toolkitSlug: input.slug },
+        });
+        throw err;
+      }
+      await refreshConnectors();
+    },
+  });
+}

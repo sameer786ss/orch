@@ -53,7 +53,7 @@ export function loadCloudConfig(): CloudConfig {
     tavilyApiKey: requiredEnv("TAVILY_API_KEY"),
     assemblyAiApiKey: requiredEnv("ASSEMBLYAI_API_KEY"),
     e2bApiKey: requiredEnv("E2B_API_KEY"),
-    e2bTemplateId: process.env.E2B_TEMPLATE_ID?.trim() || "base",
+    e2bTemplateId: process.env.E2B_TEMPLATE_ID?.trim() || "claude",
     composioApiKey: requiredEnv("COMPOSIO_API_KEY"),
     geminiApiKeys,
     sentryDsn: requiredEnv("SENTRY_DSN"),

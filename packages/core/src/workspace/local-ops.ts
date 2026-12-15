@@ -10,10 +10,12 @@ import {
   SKIP_DIRS,
   classifyViewerKind,
 } from "@orch/protocol";
+import { rgPath as bundledRgPath } from "@vscode/ripgrep";
+import fg from "fast-glob";
+import ignore from "ignore";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { OrchError } from "../errors.ts";
@@ -21,216 +23,262 @@ import {
   detectMimeType,
   isBinaryBuffer,
   isTextMimeType,
+  parseRipgrepJson,
   sortDirEntries,
 } from "./shared.ts";
 
 const execFileAsync = promisify(execFile);
 
-export async function initLocalGitRepo(rootDir: string): Promise<void> {
-  await execFileAsync("git", ["init", "-q"], { cwd: rootDir });
+function resolvedRipgrepPath(): string {
+  return bundledRgPath.replace(/\bapp\.asar([/\\])/, "app.asar.unpacked$1");
 }
 
-export function expandUserPath(rawPath: string): string {
-  const trimmed = rawPath.trim();
-  if (trimmed === "~") return os.homedir();
-  if (trimmed.startsWith("~/") || trimmed.startsWith("~\\")) {
-    return path.join(os.homedir(), trimmed.slice(2));
-  }
-  return path.resolve(trimmed);
+function normalizeRel(p: string): string {
+  return p.split(path.sep).join("/").replace(/^\.\//, "");
 }
 
-export async function resolveConfinedPath(
+export function resolveLocalWorkspacePath(
   rootDir: string,
-  relativePath = ".",
-): Promise<{ root: string; fullPath: string; relPath: string }> {
-  const root = await fs.realpath(rootDir);
-  const cleaned = relativePath.trim() || ".";
-  const candidate = path.resolve(root, cleaned);
-  if (candidate !== root && !candidate.startsWith(root + path.sep)) {
-    throw OrchError.badRequest(`Path escapes workspace root: ${relativePath}`);
+  relPath = ".",
+): { rootReal: string; fullPath: string; relPath: string } {
+  const rootReal = path.resolve(rootDir);
+  const cleaned = relPath.replace(/\\/g, "/").replace(/^\/+/, "");
+  const fullPath = path.resolve(rootReal, cleaned || ".");
+  if (fullPath !== rootReal && !fullPath.startsWith(rootReal + path.sep)) {
+    throw OrchError.badRequest(`Path escapes workspace root: ${relPath}`);
   }
-  let resolved = candidate;
-  if (existsSync(candidate)) {
-    resolved = await fs.realpath(candidate);
-    if (resolved !== root && !resolved.startsWith(root + path.sep)) {
-      throw OrchError.badRequest(`Symlink escapes workspace root: ${relativePath}`);
-    }
+  const rel = normalizeRel(path.relative(rootReal, fullPath)) || ".";
+  return { rootReal, fullPath, relPath: rel };
+}
+
+async function assertNoSymlinkEscape(rootReal: string, fullPath: string): Promise<void> {
+  let realRoot = rootReal;
+  try {
+    realRoot = await fs.realpath(rootReal);
+  } catch {
   }
-  const rel = path.relative(root, resolved).split(path.sep).join("/") || ".";
-  return { root, fullPath: resolved, relPath: rel };
+  const checkTarget = existsSync(fullPath) ? fullPath : path.dirname(fullPath);
+  const targetReal = await fs.realpath(checkTarget).catch(() => checkTarget);
+  if (targetReal !== realRoot && !targetReal.startsWith(realRoot + path.sep)) {
+    throw OrchError.badRequest("Symlink target escapes workspace root");
+  }
+}
+
+async function createIgnoreFilter(rootReal: string) {
+  const ig = ignore();
+  for (const dir of SKIP_DIRS) {
+    ig.add(dir);
+    ig.add(`${dir}/`);
+  }
+  const gitignorePath = path.join(rootReal, ".gitignore");
+  try {
+    const raw = await fs.readFile(gitignorePath, "utf8");
+    ig.add(raw);
+  } catch {
+  }
+  return ig;
 }
 
 export async function listLocalWorkspaceFiles(
   rootDir: string,
-  dir?: string,
+  subDir?: string,
+  maxEntries = MAX_DIR_ENTRIES,
 ): Promise<{ entries: DirEntryDto[]; truncated: boolean }> {
-  const { root, fullPath } = await resolveConfinedPath(rootDir, dir || ".");
+  const { rootReal, fullPath } = resolveLocalWorkspacePath(rootDir, subDir ?? ".");
+  if (!existsSync(fullPath)) {
+    return { entries: [], truncated: false };
+  }
+  await assertNoSymlinkEscape(rootReal, fullPath);
+
+  const ig = await createIgnoreFilter(rootReal);
+  const ignorePatterns = Array.from(SKIP_DIRS).map((d) => `**/${d}/**`);
+
+  const rawEntries = await fg("**/*", {
+    cwd: fullPath,
+    dot: true,
+    onlyFiles: false,
+    markDirectories: false,
+    followSymbolicLinks: false,
+    stats: true,
+    ignore: ignorePatterns,
+  });
+
   const entries: DirEntryDto[] = [];
   let truncated = false;
 
-  if (dir && dir !== "." && dir !== "/") {
-    const items = await fs.readdir(fullPath, { withFileTypes: true });
-    for (const item of items) {
-      if (item.isDirectory() && SKIP_DIRS.has(item.name)) continue;
-      if (entries.length >= MAX_DIR_ENTRIES) {
-        truncated = true;
-        break;
-      }
-      const itemPath = path.join(fullPath, item.name);
-      const st = await fs.lstat(itemPath).catch(() => null);
-      if (!st || st.isSymbolicLink()) continue;
-      entries.push({
-        name: item.name,
-        path: path.relative(root, itemPath).split(path.sep).join("/"),
-        isDir: item.isDirectory(),
-        sizeBytes: item.isDirectory() ? null : st.size,
-        modifiedAt: st.mtime.toISOString(),
-      });
+  for (const item of rawEntries) {
+    const absItem = path.join(fullPath, item.path);
+    const relFromRoot = normalizeRel(path.relative(rootReal, absItem));
+    const isDir = item.dirent.isDirectory();
+    if (!relFromRoot || ig.ignores(isDir ? `${relFromRoot}/` : relFromRoot)) {
+      continue;
     }
-    return { entries: sortDirEntries(entries), truncated };
-  }
-
-  const queue: string[] = [root];
-  while (queue.length > 0 && !truncated) {
-    const current = queue.shift()!;
-    const items = await fs.readdir(current, { withFileTypes: true }).catch(() => []);
-    for (const item of items) {
-      if (item.isDirectory() && SKIP_DIRS.has(item.name)) continue;
-      const itemPath = path.join(current, item.name);
-      const st = await fs.lstat(itemPath).catch(() => null);
-      if (!st || st.isSymbolicLink()) continue;
-      const rel = path.relative(root, itemPath).split(path.sep).join("/");
-      entries.push({
-        name: item.name,
-        path: rel,
-        isDir: item.isDirectory(),
-        sizeBytes: item.isDirectory() ? null : st.size,
-        modifiedAt: st.mtime.toISOString(),
-      });
-      if (entries.length >= MAX_DIR_ENTRIES) {
-        truncated = true;
-        break;
-      }
-      if (item.isDirectory()) {
-        queue.push(itemPath);
-      }
+    entries.push({
+      name: item.name,
+      path: relFromRoot,
+      isDir,
+      sizeBytes: isDir ? null : item.stats?.size ?? null,
+      modifiedAt: item.stats?.mtime ? item.stats.mtime.toISOString() : null,
+    });
+    if (entries.length >= maxEntries) {
+      truncated = true;
+      break;
     }
   }
 
   return { entries: sortDirEntries(entries), truncated };
 }
 
-export async function readLocalFileContent(
-  rootDir: string,
-  filePath: string,
-): Promise<FileContentResponseDto> {
-  const { fullPath, relPath } = await resolveConfinedPath(rootDir, filePath);
-  const fh = await fs.open(fullPath, "r").catch(() => null);
-  if (!fh) {
-    throw OrchError.notFound(`File not found: ${filePath}`);
-  }
-  try {
-    const st = await fh.stat();
-    if (!st.isFile()) {
-      throw OrchError.notFound(`File not found: ${filePath}`);
-    }
-    const maxRead = Math.min(st.size, MAX_TEXT_FILE_BYTES + 1);
-    const buf = Buffer.allocUnsafe(maxRead);
-    let offset = 0;
-    while (offset < maxRead) {
-      const { bytesRead } = await fh.read(buf, offset, maxRead - offset, offset);
-      if (bytesRead <= 0) break;
-      offset += bytesRead;
-    }
-    const raw = buf.subarray(0, offset);
-    const mimeType = detectMimeType(fullPath, raw);
-    const binary = isBinaryBuffer(raw) || !isTextMimeType(mimeType);
-
-    if (binary) {
-      return {
-        path: relPath,
-        mime: mimeType,
-        isBinary: true,
-        viewerKind: classifyViewerKind(relPath, mimeType, true),
-        content: null,
-        truncated: false,
-        sizeBytes: st.size,
-      };
-    }
-
-    const truncated = st.size > MAX_TEXT_FILE_BYTES;
-    const textSlice = truncated ? raw.subarray(0, MAX_TEXT_FILE_BYTES) : raw;
-    return {
-      path: relPath,
-      mime: mimeType,
-      isBinary: false,
-      viewerKind: classifyViewerKind(relPath, mimeType, false),
-      content: textSlice.toString("utf8"),
-      truncated,
-      sizeBytes: st.size,
-    };
-  } finally {
-    await fh.close();
-  }
-}
-
 export async function readLocalFileBytes(
   rootDir: string,
-  filePath: string,
+  relPath: string,
 ): Promise<{ bytes: Buffer; mime: string }> {
-  const { fullPath } = await resolveConfinedPath(rootDir, filePath);
+  const { rootReal, fullPath } = resolveLocalWorkspacePath(rootDir, relPath);
   const st = await fs.stat(fullPath).catch(() => null);
   if (!st || !st.isFile()) {
-    throw OrchError.notFound(`File not found: ${filePath}`);
+    throw OrchError.notFound(`File not found: ${relPath}`);
   }
+  await assertNoSymlinkEscape(rootReal, fullPath);
   const bytes = await fs.readFile(fullPath);
   return { bytes, mime: detectMimeType(fullPath, bytes) };
+}
+
+export async function readLocalFileContent(
+  rootDir: string,
+  relPath: string,
+): Promise<FileContentResponseDto> {
+  const { rootReal, fullPath, relPath: normRel } = resolveLocalWorkspacePath(rootDir, relPath);
+  const st = await fs.stat(fullPath).catch(() => null);
+  if (!st || !st.isFile()) {
+    throw OrchError.notFound(`File not found: ${relPath}`);
+  }
+  await assertNoSymlinkEscape(rootReal, fullPath);
+
+  const handle = await fs.open(fullPath, "r");
+  let bytes: Buffer;
+  let truncated = false;
+  try {
+    const readLen = Math.min(st.size, MAX_TEXT_FILE_BYTES);
+    bytes = Buffer.allocUnsafe(readLen);
+    let offset = 0;
+    while (offset < readLen) {
+      const { bytesRead } = await handle.read(bytes, offset, readLen - offset, offset);
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    bytes = bytes.subarray(0, offset);
+    truncated = st.size > MAX_TEXT_FILE_BYTES;
+  } finally {
+    await handle.close();
+  }
+
+  const mime = detectMimeType(fullPath, bytes);
+  const binary = isBinaryBuffer(bytes) || (!isTextMimeType(mime) && st.size > 0);
+  const viewerKind = classifyViewerKind(normRel, mime, binary);
+
+  return {
+    path: normRel,
+    mime,
+    isBinary: binary,
+    viewerKind,
+    content: binary ? null : bytes.toString("utf8"),
+    truncated,
+    sizeBytes: st.size,
+  };
 }
 
 export async function searchLocalWorkspaceFiles(
   rootDir: string,
   query: string,
+  maxResults = MAX_SEARCH_RESULTS,
 ): Promise<{ matches: FileSearchMatchDto[]; truncated: boolean }> {
-  const q = query.trim();
-  if (!q) return { matches: [], truncated: false };
-  const { root } = await resolveConfinedPath(rootDir, ".");
-  const needle = q.toLowerCase();
+  const needle = query.trim();
+  if (!needle) {
+    return { matches: [], truncated: false };
+  }
+  const { rootReal } = resolveLocalWorkspacePath(rootDir, ".");
+  if (!existsSync(rootReal)) {
+    return { matches: [], truncated: false };
+  }
+  await assertNoSymlinkEscape(rootReal, rootReal);
+
   const matches: FileSearchMatchDto[] = [];
-  const queue: string[] = [root];
+  let truncated = false;
+  const ig = await createIgnoreFilter(rootReal);
+  const lowerNeedle = needle.toLowerCase();
 
-  while (queue.length > 0) {
-    const current = queue.shift()!;
-    const items = await fs.readdir(current, { withFileTypes: true }).catch(() => []);
-    for (const item of items) {
-      if (item.isDirectory() && SKIP_DIRS.has(item.name)) continue;
-      const itemPath = path.join(current, item.name);
-      const st = await fs.lstat(itemPath).catch(() => null);
-      if (!st || st.isSymbolicLink()) continue;
-      if (st.isDirectory()) {
-        queue.push(itemPath);
-        continue;
-      }
-      if (st.size > MAX_TEXT_FILE_BYTES) continue;
-      const buf = await fs.readFile(itemPath).catch(() => null);
-      if (!buf || isBinaryBuffer(buf)) continue;
+  const allFiles = await fg("**/*", {
+    cwd: rootReal,
+    dot: true,
+    onlyFiles: true,
+    followSymbolicLinks: false,
+    ignore: Array.from(SKIP_DIRS).map((d) => `**/${d}/**`),
+  });
 
-      const relPath = path.relative(root, itemPath).split(path.sep).join("/");
-      const lines = buf.toString("utf8").split(/\r?\n/);
-      let fileMatches = 0;
-      for (let i = 0; i < lines.length; i++) {
-        if (!lines[i]!.toLowerCase().includes(needle)) continue;
-        matches.push({
-          path: relPath,
-          line: i + 1,
-          text: lines[i]!.trimEnd().slice(0, 300),
-        });
-        fileMatches += 1;
-        if (matches.length >= MAX_SEARCH_RESULTS) {
-          return { matches, truncated: true };
-        }
-        if (fileMatches >= 5) break;
+  for (const rel of allFiles) {
+    const norm = normalizeRel(rel);
+    if (ig.ignores(norm)) continue;
+    if (norm.toLowerCase().includes(lowerNeedle)) {
+      matches.push({ path: norm, line: null, text: null });
+      if (matches.length >= maxResults) {
+        return { matches, truncated: true };
       }
     }
   }
-  return { matches, truncated: false };
+
+  const rgArgs = [
+    "--json",
+    "--ignore-case",
+    "--fixed-strings",
+    "--no-follow",
+    "--max-count",
+    "5",
+    "--max-filesize",
+    "512K",
+    ...Array.from(SKIP_DIRS).flatMap((d) => ["--glob", `!${d}`]),
+    "--",
+    needle,
+    ".",
+  ];
+
+  const remaining = maxResults - matches.length;
+  const rgOut = await execFileAsync(resolvedRipgrepPath(), rgArgs, {
+    cwd: rootReal,
+    maxBuffer: 8 * 1024 * 1024,
+  })
+    .then((res) => res.stdout)
+    .catch((err: unknown) => {
+      const code = (err as { code?: number })?.code;
+      const stdout = (err as { stdout?: string })?.stdout ?? "";
+      if (code === 1) return "";
+      if (stdout) return stdout;
+      throw err;
+    });
+
+  if (rgOut) {
+    const parsed = parseRipgrepJson(rgOut, remaining);
+    for (const m of parsed.matches) {
+      if (!ig.ignores(m.path)) {
+        matches.push(m);
+        if (matches.length >= maxResults) {
+          truncated = true;
+          break;
+        }
+      }
+    }
+    if (parsed.truncated) truncated = true;
+  }
+
+  return { matches, truncated };
+}
+
+export function getPowerShellConfig(): { shell: string; argsPrefix: string[] } {
+  if (process.platform === "win32") {
+    return { shell: "powershell.exe", argsPrefix: ["-NoProfile", "-Command"] };
+  }
+  return { shell: "pwsh", argsPrefix: ["-NoProfile", "-Command"] };
+}
+
+export async function initLocalGitRepo(dir: string): Promise<void> {
+  await execFileAsync("git", ["init"], { cwd: dir });
 }

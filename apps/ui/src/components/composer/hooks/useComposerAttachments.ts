@@ -5,7 +5,7 @@ import {
   subscribeAttachmentDrop,
   type PlatformAttachmentInput,
 } from "../../../lib/files";
-import { useChatStore } from "../../../lib/store";
+import { useBootstrapQuery } from "../../../lib/projects";
 import * as utils from "../../../lib/utils";
 
 export function useComposerAttachments({
@@ -17,7 +17,8 @@ export function useComposerAttachments({
   modelName: string | undefined;
   setNotice: (notice: string | null) => void;
 }) {
-  const limits = useChatStore((s) => s.limits);
+  const { data: bootstrap } = useBootstrapQuery();
+  const limits = bootstrap?.limits ?? null;
   const imageExts = useMemo(() => new Set(limits?.imageExtensions ?? []), [limits]);
   const [attachments, setAttachments] = useState<PlatformAttachmentInput[]>([]);
   const attachmentsRef = useRef(attachments);

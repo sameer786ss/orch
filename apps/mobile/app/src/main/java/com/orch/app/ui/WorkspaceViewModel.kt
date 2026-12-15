@@ -2,7 +2,6 @@ package com.orch.app.ui
 
 import android.content.ContentResolver
 import android.net.Uri
-import com.orch.app.data.ArtifactContent
 import com.orch.app.data.ArtifactLoader
 import com.orch.app.data.ArtifactState
 import com.orch.app.data.CoreBridge
@@ -10,20 +9,16 @@ import com.orch.app.data.OrchPreferences
 import com.orch.app.data.OrchSentry
 import com.orch.app.data.artifactDisplayName
 import com.orch.app.data.normalizeFilePath
-import com.orch.app.protocol.CreateProjectRequestDto
-import com.orch.app.protocol.DirEntryDto
-import com.orch.app.protocol.FileDiffDocumentDto
-import com.orch.app.protocol.FileSearchMatchDto
 import com.orch.app.protocol.OrchConstants
-import com.orch.app.protocol.ProjectDto
-import com.orch.app.protocol.SessionSummaryDto
-import com.orch.app.protocol.ToolDiffSummaryDto
 import com.orch.app.protocol.apiError
+import com.orch.app.protocol.model.CreateProjectRequest
+import com.orch.app.protocol.model.DirEntry
+import com.orch.app.protocol.ThreadInfo
+import com.orch.app.protocol.model.Project
 import com.orch.app.protocol.runCatchingSuspend
 import com.orch.app.protocol.toApiError
 import com.orch.app.terminal.SandboxTerminal
 import com.orch.app.terminal.TerminalUi
-import com.orch.app.ui.components.formatUnifiedPatch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -39,16 +34,14 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 data class WorkspaceUi(
-    val projects: List<ProjectDto> = emptyList(),
+    val projects: List<Project> = emptyList(),
     val projectsFailed: Boolean = false,
     val activeProjectId: String? = null,
     val deletingProjectId: String? = null,
     val projectBusy: Boolean = false,
     val projectError: String? = null,
-    val sessions: List<SessionSummaryDto> = emptyList(),
+    val sessions: List<ThreadInfo> = emptyList(),
     val sessionsFailed: Boolean = false,
-    val sessionsNextCursor: String? = null,
-    val loadingMoreSessions: Boolean = false
 )
 
 data class ArtifactUi(
@@ -60,9 +53,9 @@ data class FilesUi(
     val workspace: String = "",
     val currentPath: String = "",
     val query: String = "",
-    val treeEntries: List<DirEntryDto> = emptyList(),
+    val treeEntries: List<DirEntry> = emptyList(),
     val treeTruncated: Boolean = false,
-    val searchEntries: List<FileSearchMatchDto> = emptyList(),
+    val searchEntries: List<FileSearchMatch> = emptyList(),
     val loading: Boolean = true,
     val error: String? = null
 )
@@ -77,9 +70,8 @@ class WorkspaceViewModel(
     private val currentSessionId: () -> String,
     private val currentWorkspaceUri: () -> String,
     private val isChatProjectLocked: () -> Boolean,
-    private val onProjectChangedForChat: (ProjectDto?) -> Unit,
-    private val onProjectDeleted: (deletedProjectId: String, deletedWorkspaceUri: String?, nextProject: ProjectDto?) -> Unit,
-    private val onMergeWorkspaceSessions: (List<SessionSummaryDto>) -> Unit,
+    private val onProjectChangedForChat: (Project?) -> Unit,
+    private val onProjectDeleted: (deletedProjectId: String, deletedWorkspaceUri: String?, nextProject: Project?) -> Unit,
     private val onStartNewChat: (String?) -> Unit,
     private val emitNotice: (String) -> Unit,
     private val reportError: (Throwable) -> Unit
@@ -99,7 +91,7 @@ class WorkspaceViewModel(
     private var projectsJob: Job? = null
     private var generalSelected: Boolean = false
 
-    suspend fun applyProjects(remote: List<ProjectDto>) {
+    suspend fun applyProjects(remote: List<Project>) {
         val currentId = workspaceState.value.activeProjectId
         val preferred = currentId ?: preferences.activeProjectId.first()
         val next = resolveActiveProject(remote, preferred)
@@ -129,7 +121,7 @@ class WorkspaceViewModel(
         }
     }
 
-    suspend fun loadProjects(): List<ProjectDto>? {
+    suspend fun loadProjects(): List<Project>? {
         val remote = runCatchingSuspend { core.api.listProjects() }.getOrNull() ?: return null
         workspaceState.update { it.copy(projects = remote, projectsFailed = false) }
         return remote
@@ -137,17 +129,17 @@ class WorkspaceViewModel(
 
     fun findProjectForWorkspace(
         workspacePath: String?,
-        list: List<ProjectDto> = workspaceState.value.projects
-    ): ProjectDto? {
+        list: List<Project> = workspaceState.value.projects
+    ): Project? {
         val target = normalizeWorkspacePath(workspacePath)
         if (target.isEmpty()) return null
         return list.firstOrNull { normalizeWorkspacePath(it.workspaceUri) == target }
     }
 
     private fun resolveActiveProject(
-        list: List<ProjectDto>,
+        list: List<Project>,
         preferredId: String?
-    ): ProjectDto? {
+    ): Project? {
         if (generalSelected) return null
         return preferredId?.let { id -> list.firstOrNull { it.id == id } }
     }
@@ -184,7 +176,7 @@ class WorkspaceViewModel(
         scope.launch {
             runCatchingSuspend {
                 core.api.createProject(
-                    CreateProjectRequestDto(
+                    CreateProjectRequest(
                         name = trimmedName,
                         repoUrl = repoUrl?.trim()?.takeIf { it.isNotEmpty() },
                         workspaceUri = path?.trim()?.takeIf { it.isNotEmpty() }
@@ -227,7 +219,6 @@ class WorkspaceViewModel(
                 onProjectChangedForChat(null)
             }
             scope.launch { preferences.setActiveProjectId(null) }
-            refreshWorkspaceSessions(OrchConstants.CLOUD_SCRATCH_WORKSPACE)
             return
         }
         val target = workspaceState.value.projects.firstOrNull { it.id == projectId } ?: return
@@ -235,16 +226,6 @@ class WorkspaceViewModel(
         workspaceState.update { it.copy(activeProjectId = target.id) }
         activateProject(target)
         scope.launch { preferences.setActiveProjectId(target.id) }
-        refreshWorkspaceSessions(target.workspaceUri)
-    }
-
-    private fun refreshWorkspaceSessions(workspace: String) {
-        scope.launch {
-            val page = runCatchingSuspend {
-                core.api.listSessions(workspaceUri = workspace, limit = SessionsViewModel.SESSIONS_PAGE_SIZE, cursor = null)
-            }.getOrNull() ?: return@launch
-            onMergeWorkspaceSessions(page.sessions)
-        }
     }
 
     fun deleteProject(projectId: String) {
@@ -280,7 +261,7 @@ class WorkspaceViewModel(
         }
     }
 
-    private fun activateProject(project: ProjectDto) {
+    private fun activateProject(project: Project) {
         onChatWorkspaceChanged(project.workspaceUri)
         if (isChatProjectLocked()) {
             onStartNewChat(project.id)
@@ -374,9 +355,7 @@ class WorkspaceViewModel(
         }
         if (
             openSourceKey != null &&
-            !openSourceKey.startsWith("upload://") &&
             !openSourceKey.startsWith("content://") &&
-            !openSourceKey.startsWith("diff://") &&
             (path == "." || normalizeFilePath(path) == normalizeFilePath(openSourceKey))
         ) {
             openFile(openSourceKey)
@@ -396,7 +375,7 @@ class WorkspaceViewModel(
 
     fun openFile(path: String) {
         val workspace = currentWorkspaceUri()
-        val isLocalUri = path.startsWith("upload://") || path.startsWith("content://")
+        val isLocalUri = path.startsWith("content://")
         val name = artifactDisplayName(path)
         val subtitle = if (isLocalUri) name else path
         artifactJob?.cancel()
@@ -414,29 +393,6 @@ class WorkspaceViewModel(
                     extras = mapOf("workspace" to workspace, "path" to path)
                 )
                 ArtifactState.Failed(name, subtitle, failure.toApiError().message)
-            }
-            _artifactUi.update { it.copy(state = state) }
-        }
-    }
-
-    fun openDiff(summary: ToolDiffSummaryDto) {
-        val name = "${artifactDisplayName(summary.path)} (diff)"
-        val sessionId = currentSessionId()
-        artifactJob?.cancel()
-        _artifactUi.update { it.copy(state = ArtifactState.Loading(name, summary.path)) }
-        artifactJob = scope.launch {
-            val state = try {
-                artifactLoader.loadDiff(sessionId, summary)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Throwable) {
-                OrchSentry.captureError(
-                    failure,
-                    area = "artifact",
-                    action = "open_diff",
-                    extras = mapOf("sessionId" to sessionId, "path" to summary.path)
-                )
-                ArtifactState.Failed(name, summary.path, failure.toApiError().message)
             }
             _artifactUi.update { it.copy(state = state) }
         }
@@ -460,14 +416,8 @@ class WorkspaceViewModel(
                 withContext(Dispatchers.IO) {
                     val output = resolver.openOutputStream(destination, "wt")
                         ?: throw apiError(-1, "Unable to write the file.")
-                    val content = state.content
-                    if (content is ArtifactContent.Diff) {
-                        val patchBytes = formatUnifiedPatch(content.document).toByteArray(Charsets.UTF_8)
-                        output.use { sink -> sink.write(patchBytes) }
-                    } else {
-                        val file = artifactLoader.download(workspace, path, name)
-                        output.use { sink -> file.inputStream().use { it.copyTo(sink) } }
-                    }
+                    val file = artifactLoader.download(workspace, path, name)
+                    output.use { sink -> file.inputStream().use { it.copyTo(sink) } }
                 }
                 "Saved $name"
             } catch (cancelled: CancellationException) {
@@ -487,17 +437,11 @@ class WorkspaceViewModel(
         }
     }
 
-    suspend fun searchWorkspaceFiles(query: String): List<FileSearchMatchDto> {
+    suspend fun searchWorkspaceFiles(query: String): List<FileSearchMatch> {
         val workspace = currentWorkspaceUri()
         return runCatchingSuspend { core.searchFileNames(workspace, query.trim(), 20) }
             .getOrDefault(emptyList())
     }
-
-    suspend fun loadUploadFile(workspaceUri: String, uploadKey: String): File? =
-        artifactLoader.loadUploadFile(workspaceUri, uploadKey)
-
-    suspend fun loadDiffDocument(toolCallId: String): FileDiffDocumentDto =
-        artifactLoader.loadDiffDocument(currentSessionId(), toolCallId)
 
     fun connectTerminal(workspace: String, cols: Int, rows: Int) = terminal.connect(workspace, cols, rows)
     fun sendTerminalInput(data: String) = terminal.sendInput(data)

@@ -81,11 +81,10 @@ import com.orch.app.chat.EarlierRow
 import com.orch.app.chat.QueuedRow
 import com.orch.app.chat.UserRow
 import com.orch.app.protocol.DictationEvent
-import com.orch.app.protocol.FileDiffDocumentDto
-import com.orch.app.protocol.FileSearchMatchDto
-import com.orch.app.protocol.ModelOptionDto
-import com.orch.app.protocol.ProjectDto
-import com.orch.app.protocol.ToolDiffSummaryDto
+import com.orch.app.protocol.model.AgentMode
+import com.orch.app.protocol.model.FileSearchMatch
+import com.orch.app.protocol.model.ModelOption
+import com.orch.app.protocol.model.Project
 import com.orch.app.ui.ChatUi
 import com.orch.app.ui.DEFAULT_WORKSPACE_NAME
 import com.orch.app.ui.PendingAttachment
@@ -105,6 +104,7 @@ import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonElement
 import java.io.File
 import java.util.Locale
 
@@ -117,7 +117,7 @@ fun ChatScreen(
     title: String,
     chat: ChatUi,
     attachments: List<PendingAttachment>,
-    models: List<ModelOptionDto>,
+    models: List<ModelOption>,
     selectedModelId: String,
     connectorIcons: Map<String, String> = emptyMap(),
     snackbarLift: Dp = 0.dp,
@@ -130,18 +130,18 @@ fun ChatScreen(
     onStop: () -> Unit,
     onAttach: () -> Unit,
     onPickModel: () -> Unit,
+    onSwitchMode: ((AgentMode) -> Unit)? = null,
+    onApproveTool: ((String, Boolean, Boolean) -> Unit)? = null,
+    onRespondSuspension: ((String, JsonElement) -> Unit)? = null,
     onRemoveAttachment: (Uri) -> Unit,
     onOpenFile: (String) -> Unit,
-    onOpenDiff: (ToolDiffSummaryDto) -> Unit,
     onLoadEarlier: () -> Unit,
     onRetryLoad: () -> Unit,
-    loadUpload: suspend (String, String) -> File?,
-    loadDiff: suspend (String) -> FileDiffDocumentDto,
     onStartDictation: suspend ((DictationEvent) -> Unit) -> Result<Unit>,
     onPushDictationPcm: (ByteArray) -> Unit,
     onStopDictation: () -> Unit,
     onCancelDictation: () -> Unit,
-    onSearchFiles: (suspend (String) -> List<FileSearchMatchDto>)? = null,
+    onSearchFiles: (suspend (String) -> List<FileSearchMatch>)? = null,
     onNotify: (String) -> Unit = {},
     onComposerClearanceChanged: (Dp) -> Unit = {}
 ) {
@@ -194,10 +194,7 @@ fun ChatScreen(
             emptyBottomPadding = composerBottomClearance + 24.dp,
             floatingBottomClearance = composerBottomClearance + 10.dp,
             snackbarLift = snackbarLift,
-            loadUpload = loadUpload,
-            loadDiff = loadDiff,
             onOpenFile = onOpenFile,
-            onOpenDiff = onOpenDiff,
             onLoadEarlier = onLoadEarlier,
             onRetryLoad = onRetryLoad
         )
@@ -223,38 +220,55 @@ fun ChatScreen(
                 .fillMaxWidth()
         ) {
             key(chat.sessionId) {
-                Composer(
-                    hazeState = hazeState,
-                    placeholder = when {
-                        chat.loading -> "Loading chat…"
-                        chat.loadFailed -> "This chat could not be loaded"
-                        else -> "Ask anything"
-                    },
-                    streaming = chat.streaming,
-                    loading = chat.loading,
-                    canSend = chat.canSend && !chat.loading,
-                    attachments = attachments,
-                    modelLabel = modelLabel,
-                    contextRatio = contextRatio,
-                    cacheHitPercent = chat.usage.cacheHitPercent,
-                    onOpenUsage = { showUsageDialog = true },
-                    onSend = onSend,
-                    onStop = onStop,
-                    onAttach = onAttach,
-                    onPickModel = onPickModel,
-                    onRemoveAttachment = onRemoveAttachment,
-                    onStartDictation = onStartDictation,
-                    onPushDictationPcm = onPushDictationPcm,
-                    onStopDictation = onStopDictation,
-                    onCancelDictation = onCancelDictation,
-                    onSearchFiles = onSearchFiles,
-                    onNotify = onNotify,
-                    onCapsuleHeightChanged = { capsuleHeightPx = it },
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier
                         .widthIn(max = OrchDimens.ContentMaxWidth + OrchDimens.ScreenPadding * 2)
                         .navigationBarsPadding()
                         .imePadding()
-                )
+                ) {
+                    val activeApproval = chat.pendingApprovals.firstOrNull()
+                    val activeSuspension = if (activeApproval == null) chat.pendingSuspensions.firstOrNull() else null
+                    Composer(
+                        hazeState = hazeState,
+                        placeholder = when {
+                            chat.loading -> "Loading chat…"
+                            chat.loadFailed -> "This chat could not be loaded"
+                            else -> "Ask anything"
+                        },
+                        streaming = chat.streaming,
+                        loading = chat.loading,
+                        canSend = chat.canSend && !chat.loading,
+                        attachments = attachments,
+                        modelLabel = modelLabel,
+                        modeId = chat.modeId,
+                        onSwitchMode = onSwitchMode,
+                        contextRatio = contextRatio,
+                        cacheHitPercent = chat.usage.cacheHitPercent,
+                        onOpenUsage = { showUsageDialog = true },
+                        onSend = onSend,
+                        onStop = onStop,
+                        onAttach = onAttach,
+                        onPickModel = onPickModel,
+                        onRemoveAttachment = onRemoveAttachment,
+                        onStartDictation = onStartDictation,
+                        onPushDictationPcm = onPushDictationPcm,
+                        onStopDictation = onStopDictation,
+                        onCancelDictation = onCancelDictation,
+                        onSearchFiles = onSearchFiles,
+                        onNotify = onNotify,
+                        onCapsuleHeightChanged = { capsuleHeightPx = it },
+                        tasks = chat.tasks,
+                        pendingApproval = activeApproval,
+                        pendingApprovalCount = chat.pendingApprovals.size,
+                        pendingSuspension = activeSuspension,
+                        pendingSuspensionCount = chat.pendingSuspensions.size,
+                        onApproveTool = onApproveTool,
+                        onRespondSuspension = onRespondSuspension,
+                        onOpenFile = onOpenFile,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         }
     }
@@ -273,7 +287,7 @@ fun ChatScreen(
 private fun TopBar(
     hazeState: HazeState,
     title: String,
-    project: ProjectDto?,
+    project: Project?,
     showMenuButton: Boolean,
     onMenu: () -> Unit,
     onPickProject: () -> Unit,
@@ -426,10 +440,7 @@ private fun MessageList(
     emptyBottomPadding: Dp,
     floatingBottomClearance: Dp,
     snackbarLift: Dp,
-    loadUpload: suspend (String, String) -> File?,
-    loadDiff: suspend (String) -> FileDiffDocumentDto,
     onOpenFile: (String) -> Unit,
-    onOpenDiff: (ToolDiffSummaryDto) -> Unit,
     onLoadEarlier: () -> Unit,
     onRetryLoad: () -> Unit
 ) {
@@ -569,12 +580,8 @@ private fun MessageList(
                                 ) {
                                     ChatRowView(
                                         row = row,
-                                        workspaceUri = chat.workspaceUri,
                                         connectorIcons = connectorIcons,
-                                        loadUpload = loadUpload,
-                                        loadDiff = loadDiff,
                                         onOpenFile = onOpenFile,
-                                        onOpenDiff = onOpenDiff,
                                         onLoadEarlier = onLoadEarlier
                                     )
                                 }

@@ -66,10 +66,6 @@ fun Throwable.toApiError(): OrchApiException {
 }
 
 object OrchNetwork {
-    /**
-     * Base OkHttp client for bounded HTTP requests (Coil image loading, APK downloads).
-     * Shares connection pool and dispatcher with [streamOkHttp].
-     */
     val okHttp: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .eventListener(SentryOkHttpEventListener())
@@ -87,10 +83,6 @@ object OrchNetwork {
             .build()
     }
 
-    /**
-     * Streaming OkHttp derivative (shares connection pool with [okHttp]) with infinite read timeout
-     * so long-lived SSE and WebSocket connections are never killed during idle periods.
-     */
     val streamOkHttp: OkHttpClient by lazy {
         okHttp.newBuilder()
             .readTimeout(0, TimeUnit.MILLISECONDS)
@@ -126,6 +118,15 @@ object OrchNetwork {
                         !path.startsWith("/v1/auth/exchange")
                 }
             }
+        }
+    }
+
+    fun publicWsKtor(): HttpClient = HttpClient(OkHttp) {
+        engine { preconfigured = streamOkHttp }
+        install(WebSockets)
+        install(HttpTimeout) {
+            connectTimeoutMillis = 15_000L
+            socketTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
         }
     }
 }

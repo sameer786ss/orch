@@ -2,15 +2,15 @@ import type { UserEventDto } from "@orch/api-client";
 import { useEffect } from "react";
 import { useArtifactsStore } from "./artifacts";
 import { useAuthStore } from "./auth";
+import { useCurrentWorkspace } from "./projects";
+import { queryClient, queryKeys } from "./queryClient";
 import { runtime } from "./runtime";
 import { addSentryBreadcrumb, captureSentryError } from "./sentry";
-import { useChatStore } from "./store";
 import { subscribeUserEvents } from "./transport";
-import { useWorkspaceStore } from "./workspaces";
 
 export function useCloudEvents() {
   const authStatus = useAuthStore((s) => s.status);
-  const workspacePath = useWorkspaceStore((s) => s.activePath());
+  const { workspacePath } = useCurrentWorkspace();
 
   useEffect(() => {
     if (authStatus !== "signedIn") return;
@@ -24,22 +24,20 @@ export function useCloudEvents() {
       if (ev.seq > 0) {
         lastEventId = String(ev.seq);
       }
-      if (ev.type === "session_updated") {
-        useChatStore.getState().applySessionSummary(ev.session);
-      } else if (ev.type === "session_deleted") {
-        useChatStore.getState().removeSessionFromList(ev.sessionId);
-      } else if (ev.type === "budget_updated") {
-        useChatStore.getState().applyBudgetDto(ev.budget);
+      if (ev.type === "budget_updated") {
+        queryClient.setQueryData(queryKeys.budget, ev.budget);
       } else if (ev.type === "workspace_files_changed") {
         for (const p of ev.paths) {
-          useArtifactsStore.getState().fileWritten(p);
+          useArtifactsStore.getState().fileWritten(p, ev.workspaceUri);
         }
+        void queryClient.invalidateQueries({ queryKey: ["files", ev.workspaceUri] });
       } else if (ev.type === "resync_required") {
         addSentryBreadcrumb("sse.user_events", "User event stream requested full resync", {
           target: runtime.target,
         }, "warning");
         lastEventId = undefined;
-        void useChatStore.getState().refreshSessions();
+        void queryClient.invalidateQueries({ queryKey: ["threads"] });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.budget });
       }
     };
 

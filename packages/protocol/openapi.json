@@ -1,102 +1,12 @@
 {
-  "openapi": "3.1.0",
+  "openapi": "3.0.3",
   "info": {
     "title": "Orch Cloud & Local API",
     "version": "1.1.0",
-    "description": "Clean-slate TypeScript protocol built directly on @earendil-works/pi-coding-agent and Hono."
+    "description": "Orch protocol built on Mastra AgentController, @hono/zod-openapi, and Hono."
   },
   "components": {
     "schemas": {
-      "DictationEvent": {
-        "oneOf": [
-          {
-            "type": "object",
-            "properties": {
-              "type": {
-                "type": "string",
-                "enum": [
-                  "partial"
-                ]
-              },
-              "text": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "type",
-              "text"
-            ]
-          },
-          {
-            "type": "object",
-            "properties": {
-              "type": {
-                "type": "string",
-                "enum": [
-                  "final"
-                ]
-              },
-              "text": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "type",
-              "text"
-            ]
-          },
-          {
-            "type": "object",
-            "properties": {
-              "type": {
-                "type": "string",
-                "enum": [
-                  "stopped"
-                ]
-              }
-            },
-            "required": [
-              "type"
-            ]
-          },
-          {
-            "type": "object",
-            "properties": {
-              "type": {
-                "type": "string",
-                "enum": [
-                  "error"
-                ]
-              },
-              "message": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "type",
-              "message"
-            ]
-          }
-        ]
-      },
-      "DictationClientFrame": {
-        "oneOf": [
-          {
-            "type": "object",
-            "properties": {
-              "type": {
-                "type": "string",
-                "enum": [
-                  "Terminate"
-                ]
-              }
-            },
-            "required": [
-              "type"
-            ]
-          }
-        ]
-      },
       "TerminalClientFrame": {
         "oneOf": [
           {
@@ -213,7 +123,9 @@
           "code": {
             "type": "string"
           },
-          "details": {}
+          "details": {
+            "nullable": true
+          }
         },
         "required": [
           "error",
@@ -255,28 +167,20 @@
             "type": "string"
           },
           "email": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string",
+            "nullable": true
           },
           "displayName": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string",
+            "nullable": true
           },
           "photoUrl": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string",
+            "nullable": true
           },
           "phoneNumber": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string",
+            "nullable": true
           }
         },
         "required": [
@@ -471,10 +375,8 @@
             "type": "string"
           },
           "repoUrl": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string",
+            "nullable": true
           },
           "createdAt": {
             "type": "string"
@@ -500,16 +402,12 @@
             "maxLength": 200
           },
           "repoUrl": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string",
+            "nullable": true
           },
           "workspaceUri": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string",
+            "nullable": true
           },
           "initGit": {
             "type": "boolean"
@@ -517,1081 +415,6 @@
         },
         "required": [
           "name"
-        ]
-      },
-      "SessionPageResponse": {
-        "type": "object",
-        "properties": {
-          "sessions": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/SessionSummary"
-            }
-          },
-          "nextCursor": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "sessions"
-        ]
-      },
-      "SessionSummary": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "workspaceUri": {
-            "type": "string"
-          },
-          "title": {
-            "type": "string"
-          },
-          "model": {
-            "type": "string"
-          },
-          "thinkingLevel": {
-            "$ref": "#/components/schemas/ThinkingLevel"
-          },
-          "totalInputTokens": {
-            "type": "integer"
-          },
-          "totalOutputTokens": {
-            "type": "integer"
-          },
-          "latestContextTokens": {
-            "type": "integer"
-          },
-          "totalCostUsd": {
-            "type": "number"
-          },
-          "isRunning": {
-            "type": "boolean"
-          },
-          "createdAt": {
-            "type": "string"
-          },
-          "updatedAt": {
-            "type": "string"
-          },
-          "lastMessagePreview": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "id",
-          "workspaceUri",
-          "title",
-          "model",
-          "thinkingLevel",
-          "totalInputTokens",
-          "totalOutputTokens",
-          "latestContextTokens",
-          "totalCostUsd",
-          "isRunning",
-          "createdAt",
-          "updatedAt"
-        ]
-      },
-      "SessionHistoryResponse": {
-        "type": "object",
-        "properties": {
-          "sessionId": {
-            "type": "string"
-          },
-          "cwd": {
-            "type": "string"
-          },
-          "messages": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ChatMessageView"
-            }
-          },
-          "latestUsage": {
-            "$ref": "#/components/schemas/TurnUsage"
-          },
-          "diffs": {
-            "type": "object",
-            "additionalProperties": {
-              "$ref": "#/components/schemas/FileDiffDocument"
-            }
-          },
-          "hasMore": {
-            "type": "boolean"
-          },
-          "nextBefore": {
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "isRunning": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "sessionId",
-          "cwd",
-          "messages",
-          "diffs",
-          "hasMore",
-          "isRunning"
-        ]
-      },
-      "ChatMessageView": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "role": {
-            "$ref": "#/components/schemas/MessageRole"
-          },
-          "ts": {
-            "type": "integer"
-          },
-          "text": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "attachments": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/AttachmentView"
-            }
-          },
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/MessageItemView"
-            }
-          },
-          "streaming": {
-            "type": "boolean"
-          },
-          "notice": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "error": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "id",
-          "role",
-          "ts",
-          "attachments",
-          "items"
-        ]
-      },
-      "MessageRole": {
-        "type": "string",
-        "enum": [
-          "user",
-          "assistant"
-        ]
-      },
-      "AttachmentView": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string"
-          },
-          "path": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "uploadKey": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "mime": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "isImage": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "name",
-          "isImage"
-        ]
-      },
-      "MessageItemView": {
-        "oneOf": [
-          {
-            "type": "object",
-            "properties": {
-              "type": {
-                "type": "string",
-                "enum": [
-                  "work"
-                ]
-              },
-              "id": {
-                "type": "string"
-              },
-              "active": {
-                "type": "boolean"
-              },
-              "stopped": {
-                "type": "boolean"
-              },
-              "durationMs": {
-                "type": [
-                  "integer",
-                  "null"
-                ]
-              }
-            },
-            "required": [
-              "type",
-              "id",
-              "active",
-              "stopped"
-            ]
-          },
-          {
-            "type": "object",
-            "properties": {
-              "type": {
-                "type": "string",
-                "enum": [
-                  "reasoning"
-                ]
-              },
-              "id": {
-                "type": "string"
-              },
-              "text": {
-                "type": "string"
-              },
-              "active": {
-                "type": "boolean"
-              },
-              "durationMs": {
-                "type": [
-                  "integer",
-                  "null"
-                ]
-              }
-            },
-            "required": [
-              "type",
-              "id",
-              "text",
-              "active"
-            ]
-          },
-          {
-            "type": "object",
-            "properties": {
-              "type": {
-                "type": "string",
-                "enum": [
-                  "toolCall"
-                ]
-              },
-              "id": {
-                "type": "string"
-              },
-              "name": {
-                "type": "string"
-              },
-              "status": {
-                "$ref": "#/components/schemas/ToolCallStatus"
-              },
-              "display": {
-                "$ref": "#/components/schemas/ToolDisplayInfo"
-              },
-              "output": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "diff": {
-                "$ref": "#/components/schemas/ToolDiffSummary"
-              },
-              "durationMs": {
-                "type": [
-                  "integer",
-                  "null"
-                ]
-              }
-            },
-            "required": [
-              "type",
-              "id",
-              "name",
-              "status",
-              "display"
-            ]
-          },
-          {
-            "type": "object",
-            "properties": {
-              "type": {
-                "type": "string",
-                "enum": [
-                  "text"
-                ]
-              },
-              "id": {
-                "type": "string"
-              },
-              "text": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "type",
-              "id",
-              "text"
-            ]
-          },
-          {
-            "type": "object",
-            "properties": {
-              "type": {
-                "type": "string",
-                "enum": [
-                  "compacted"
-                ]
-              },
-              "id": {
-                "type": "string"
-              },
-              "ts": {
-                "type": "integer"
-              },
-              "originalMessageCount": {
-                "type": "integer"
-              }
-            },
-            "required": [
-              "type",
-              "id",
-              "ts",
-              "originalMessageCount"
-            ]
-          }
-        ]
-      },
-      "ToolCallStatus": {
-        "type": "string",
-        "enum": [
-          "running",
-          "completed",
-          "error"
-        ]
-      },
-      "ToolDisplayInfo": {
-        "type": "object",
-        "properties": {
-          "label": {
-            "type": "string"
-          },
-          "activeLabel": {
-            "type": "string"
-          },
-          "icon": {
-            "$ref": "#/components/schemas/ToolIcon"
-          },
-          "filename": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "fullPath": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "lineRange": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "addedLines": {
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "removedLines": {
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "targetText": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "connector": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "opensArtifact": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "label",
-          "activeLabel",
-          "icon",
-          "opensArtifact"
-        ]
-      },
-      "ToolIcon": {
-        "type": "string",
-        "enum": [
-          "file",
-          "folder",
-          "terminal",
-          "search",
-          "globe",
-          "book",
-          "cpu",
-          "zapOff"
-        ]
-      },
-      "ToolDiffSummary": {
-        "type": [
-          "object",
-          "null"
-        ],
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "path": {
-            "type": "string"
-          },
-          "kind": {
-            "$ref": "#/components/schemas/DiffChangeKind"
-          },
-          "added": {
-            "type": "integer"
-          },
-          "removed": {
-            "type": "integer"
-          },
-          "firstChangedLine": {
-            "type": [
-              "integer",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "id",
-          "path",
-          "kind",
-          "added",
-          "removed"
-        ]
-      },
-      "DiffChangeKind": {
-        "type": "string",
-        "enum": [
-          "modified",
-          "created",
-          "deleted",
-          "renamed"
-        ]
-      },
-      "TurnUsage": {
-        "type": [
-          "object",
-          "null"
-        ],
-        "properties": {
-          "contextTokens": {
-            "type": "integer"
-          },
-          "cachedTokens": {
-            "type": "integer"
-          },
-          "inputTokens": {
-            "type": "integer"
-          },
-          "outputTokens": {
-            "type": "integer"
-          },
-          "reasoningTokens": {
-            "type": "integer"
-          }
-        },
-        "required": [
-          "contextTokens",
-          "cachedTokens",
-          "inputTokens",
-          "outputTokens",
-          "reasoningTokens"
-        ]
-      },
-      "FileDiffDocument": {
-        "type": "object",
-        "properties": {
-          "path": {
-            "type": "string"
-          },
-          "kind": {
-            "$ref": "#/components/schemas/DiffChangeKind"
-          },
-          "added": {
-            "type": "integer"
-          },
-          "removed": {
-            "type": "integer"
-          },
-          "truncated": {
-            "type": "boolean"
-          },
-          "hunks": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/DiffHunk"
-            }
-          }
-        },
-        "required": [
-          "path",
-          "kind",
-          "added",
-          "removed",
-          "truncated",
-          "hunks"
-        ]
-      },
-      "DiffHunk": {
-        "type": "object",
-        "properties": {
-          "header": {
-            "type": "string"
-          },
-          "oldStart": {
-            "type": "integer"
-          },
-          "oldLines": {
-            "type": "integer"
-          },
-          "newStart": {
-            "type": "integer"
-          },
-          "newLines": {
-            "type": "integer"
-          },
-          "lines": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/DiffLine"
-            }
-          }
-        },
-        "required": [
-          "header",
-          "oldStart",
-          "oldLines",
-          "newStart",
-          "newLines",
-          "lines"
-        ]
-      },
-      "DiffLine": {
-        "type": "object",
-        "properties": {
-          "kind": {
-            "$ref": "#/components/schemas/DiffLineKind"
-          },
-          "oldLine": {
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "newLine": {
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "text": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "kind",
-          "text"
-        ]
-      },
-      "DiffLineKind": {
-        "type": "string",
-        "enum": [
-          "context",
-          "add",
-          "remove"
-        ]
-      },
-      "UpdateSessionModelRequest": {
-        "type": "object",
-        "properties": {
-          "model": {
-            "type": "string",
-            "minLength": 1
-          },
-          "thinkingLevel": {
-            "$ref": "#/components/schemas/ThinkingLevel"
-          }
-        }
-      },
-      "ChatActionResponse": {
-        "type": "object",
-        "properties": {
-          "sessionId": {
-            "type": "string"
-          },
-          "accepted": {
-            "type": "boolean"
-          },
-          "disposition": {
-            "$ref": "#/components/schemas/PromptDisposition"
-          }
-        },
-        "required": [
-          "sessionId",
-          "accepted"
-        ]
-      },
-      "PromptDisposition": {
-        "type": "string",
-        "enum": [
-          "started",
-          "queued",
-          "handled"
-        ]
-      },
-      "ChatSendRequest": {
-        "type": "object",
-        "properties": {
-          "sessionId": {
-            "type": "string",
-            "minLength": 1
-          },
-          "workspaceUri": {
-            "type": "string",
-            "minLength": 1
-          },
-          "text": {
-            "type": "string"
-          },
-          "attachments": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/AttachmentRef"
-            },
-            "default": []
-          },
-          "model": {
-            "type": "string"
-          },
-          "thinkingLevel": {
-            "$ref": "#/components/schemas/ThinkingLevel"
-          },
-          "clientMessageId": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "sessionId",
-          "workspaceUri",
-          "text"
-        ]
-      },
-      "AttachmentRef": {
-        "type": "object",
-        "properties": {
-          "uploadKey": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "mime": {
-            "type": "string"
-          },
-          "sizeBytes": {
-            "type": "integer"
-          },
-          "width": {
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "height": {
-            "type": [
-              "integer",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "uploadKey",
-          "name",
-          "mime",
-          "sizeBytes"
-        ]
-      },
-      "UiStreamEvent": {
-        "oneOf": [
-          {
-            "type": "object",
-            "properties": {
-              "type": {
-                "type": "string",
-                "enum": [
-                  "turn_sync"
-                ]
-              },
-              "messages": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/ChatMessageView"
-                }
-              },
-              "diffs": {
-                "type": "object",
-                "additionalProperties": {
-                  "$ref": "#/components/schemas/FileDiffDocument"
-                }
-              },
-              "activeTurn": {
-                "$ref": "#/components/schemas/ChatMessageView"
-              },
-              "steering": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "followUp": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "isRunning": {
-                "type": "boolean"
-              }
-            },
-            "required": [
-              "type",
-              "messages",
-              "diffs",
-              "steering",
-              "followUp",
-              "isRunning"
-            ]
-          },
-          {
-            "type": "object",
-            "properties": {
-              "type": {
-                "type": "string",
-                "enum": [
-                  "turn_start"
-                ]
-              },
-              "messageId": {
-                "type": "string"
-              },
-              "workId": {
-                "type": "string"
-              },
-              "ts": {
-                "type": "integer"
-              }
-            },
-            "required": [
-              "type",
-              "messageId",
-              "workId",
-              "ts"
-            ]
-          },
-          {
-            "type": "object",
-            "properties": {
-              "type": {
-                "type": "string",
-                "enum": [
-                  "user_committed"
-                ]
-              },
-              "message": {
-                "$ref": "#/components/schemas/ChatMessageView"
-              }
-            },
-            "required": [
-              "type"
-            ]
-          },
-          {
-            "type": "object",
-            "properties": {
-              "type": {
-                "type": "string",
-                "enum": [
-                  "queue_updated"
-                ]
-              },
-              "steering": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "followUp": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              }
-            },
-            "required": [
-              "type",
-              "steering",
-              "followUp"
-            ]
-          },
-          {
-            "type": "object",
-            "properties": {
-              "type": {
-                "type": "string",
-                "enum": [
-                  "item_delta"
-                ]
-              },
-              "itemId": {
-                "type": "string"
-              },
-              "itemType": {
-                "$ref": "#/components/schemas/ItemDeltaType"
-              },
-              "delta": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "type",
-              "itemId",
-              "itemType",
-              "delta"
-            ]
-          },
-          {
-            "type": "object",
-            "properties": {
-              "type": {
-                "type": "string",
-                "enum": [
-                  "item_upsert"
-                ]
-              },
-              "item": {
-                "$ref": "#/components/schemas/MessageItemView"
-              },
-              "workActive": {
-                "type": [
-                  "boolean",
-                  "null"
-                ]
-              },
-              "notice": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "error": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            },
-            "required": [
-              "type",
-              "item"
-            ]
-          },
-          {
-            "type": "object",
-            "properties": {
-              "type": {
-                "type": "string",
-                "enum": [
-                  "diff_ready"
-                ]
-              },
-              "toolCallId": {
-                "type": "string"
-              },
-              "diff": {
-                "$ref": "#/components/schemas/FileDiffDocument"
-              }
-            },
-            "required": [
-              "type",
-              "toolCallId",
-              "diff"
-            ]
-          },
-          {
-            "type": "object",
-            "properties": {
-              "type": {
-                "type": "string",
-                "enum": [
-                  "file_written"
-                ]
-              },
-              "path": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "type",
-              "path"
-            ]
-          },
-          {
-            "type": "object",
-            "properties": {
-              "type": {
-                "type": "string",
-                "enum": [
-                  "usage_updated"
-                ]
-              },
-              "usage": {
-                "$ref": "#/components/schemas/TurnUsage"
-              }
-            },
-            "required": [
-              "type",
-              "usage"
-            ]
-          },
-          {
-            "type": "object",
-            "properties": {
-              "type": {
-                "type": "string",
-                "enum": [
-                  "turn_notice"
-                ]
-              },
-              "notice": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            },
-            "required": [
-              "type"
-            ]
-          },
-          {
-            "type": "object",
-            "properties": {
-              "type": {
-                "type": "string",
-                "enum": [
-                  "turn_error"
-                ]
-              },
-              "message": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "type",
-              "message"
-            ]
-          },
-          {
-            "type": "object",
-            "properties": {
-              "type": {
-                "type": "string",
-                "enum": [
-                  "turn_done"
-                ]
-              },
-              "aborted": {
-                "type": "boolean"
-              }
-            },
-            "required": [
-              "type",
-              "aborted"
-            ]
-          }
-        ]
-      },
-      "ItemDeltaType": {
-        "type": "string",
-        "enum": [
-          "text",
-          "reasoning"
-        ]
-      },
-      "ChatSessionActionRequest": {
-        "type": "object",
-        "properties": {
-          "sessionId": {
-            "type": "string",
-            "minLength": 1
-          }
-        },
-        "required": [
-          "sessionId"
         ]
       },
       "FileListResponse": {
@@ -1629,16 +452,12 @@
             "type": "boolean"
           },
           "sizeBytes": {
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": "integer",
+            "nullable": true
           },
           "modifiedAt": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string",
+            "nullable": true
           }
         },
         "required": [
@@ -1663,10 +482,8 @@
             "$ref": "#/components/schemas/ViewerKind"
           },
           "content": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string",
+            "nullable": true
           },
           "truncated": {
             "type": "boolean"
@@ -1721,16 +538,12 @@
             "type": "string"
           },
           "line": {
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": "integer",
+            "nullable": true
           },
           "text": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string",
+            "nullable": true
           }
         },
         "required": [
@@ -1739,50 +552,6 @@
       },
       "UserEvent": {
         "oneOf": [
-          {
-            "type": "object",
-            "properties": {
-              "type": {
-                "type": "string",
-                "enum": [
-                  "session_updated"
-                ]
-              },
-              "seq": {
-                "type": "integer"
-              },
-              "session": {
-                "$ref": "#/components/schemas/SessionSummary"
-              }
-            },
-            "required": [
-              "type",
-              "seq",
-              "session"
-            ]
-          },
-          {
-            "type": "object",
-            "properties": {
-              "type": {
-                "type": "string",
-                "enum": [
-                  "session_deleted"
-                ]
-              },
-              "seq": {
-                "type": "integer"
-              },
-              "sessionId": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "type",
-              "seq",
-              "sessionId"
-            ]
-          },
           {
             "type": "object",
             "properties": {
@@ -1872,6 +641,21 @@
           }
         ]
       },
+      "TranscribeTokenResponse": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string"
+          },
+          "expiresInSecs": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "token",
+          "expiresInSecs"
+        ]
+      },
       "WebSearchResponse": {
         "type": "object",
         "properties": {
@@ -1879,10 +663,8 @@
             "type": "string"
           },
           "answer": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string",
+            "nullable": true
           },
           "results": {
             "type": "array",
@@ -1912,10 +694,8 @@
             "type": "number"
           },
           "publishedDate": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string",
+            "nullable": true
           }
         },
         "required": [
@@ -1987,10 +767,8 @@
             "type": "string"
           },
           "logo": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string",
+            "nullable": true
           },
           "categories": {
             "type": "array",
@@ -2002,10 +780,8 @@
             "type": "boolean"
           },
           "connectionId": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string",
+            "nullable": true
           }
         },
         "required": [
@@ -2046,7 +822,9 @@
           },
           "parameters": {
             "type": "object",
-            "additionalProperties": {}
+            "additionalProperties": {
+              "nullable": true
+            }
           }
         },
         "required": [
@@ -2082,12 +860,12 @@
           "successful": {
             "type": "boolean"
           },
-          "data": {},
+          "data": {
+            "nullable": true
+          },
           "error": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string",
+            "nullable": true
           }
         },
         "required": [
@@ -2103,7 +881,9 @@
           },
           "arguments": {
             "type": "object",
-            "additionalProperties": {},
+            "additionalProperties": {
+              "nullable": true
+            },
             "default": {}
           }
         },
@@ -2115,10 +895,8 @@
         "type": "object",
         "properties": {
           "redirectUrl": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string",
+            "nullable": true
           },
           "connectionId": {
             "type": "string"
@@ -2146,30 +924,6 @@
         },
         "required": [
           "toolkit"
-        ]
-      },
-      "UtilityTitleResponse": {
-        "type": "object",
-        "properties": {
-          "title": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "title"
-        ]
-      },
-      "UtilityTitleRequest": {
-        "type": "object",
-        "properties": {
-          "prompt": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 4000
-          }
-        },
-        "required": [
-          "prompt"
         ]
       }
     },
@@ -2700,648 +1454,6 @@
         }
       }
     },
-    "/v1/sessions": {
-      "get": {
-        "operationId": "listSessions",
-        "tags": [
-          "Sessions"
-        ],
-        "parameters": [
-          {
-            "schema": {
-              "type": "string"
-            },
-            "required": false,
-            "name": "workspaceUri",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 200
-            },
-            "required": false,
-            "name": "limit",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string"
-            },
-            "required": false,
-            "name": "cursor",
-            "in": "query"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Paginated session summaries",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SessionPageResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "API error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/sessions/{id}/history": {
-      "get": {
-        "operationId": "sessionHistory",
-        "tags": [
-          "Sessions"
-        ],
-        "parameters": [
-          {
-            "schema": {
-              "type": "string"
-            },
-            "required": true,
-            "name": "id",
-            "in": "path"
-          },
-          {
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 1000
-            },
-            "required": false,
-            "name": "limit",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": [
-                "integer",
-                "null"
-              ]
-            },
-            "required": false,
-            "name": "before",
-            "in": "query"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Server-reduced conversation history",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SessionHistoryResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "API error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "API error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/sessions/{id}/diffs/{toolCallId}": {
-      "get": {
-        "operationId": "sessionDiff",
-        "tags": [
-          "Sessions"
-        ],
-        "parameters": [
-          {
-            "schema": {
-              "type": "string"
-            },
-            "required": true,
-            "name": "id",
-            "in": "path"
-          },
-          {
-            "schema": {
-              "type": "string"
-            },
-            "required": true,
-            "name": "toolCallId",
-            "in": "path"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Parsed structured file diff for a tool call",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/FileDiffDocument"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "API error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "API error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/sessions/{id}/model": {
-      "patch": {
-        "operationId": "updateSessionModel",
-        "tags": [
-          "Sessions"
-        ],
-        "parameters": [
-          {
-            "schema": {
-              "type": "string"
-            },
-            "required": true,
-            "name": "id",
-            "in": "path"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateSessionModelRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Updated session summary",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SessionSummary"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "API error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "API error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "API error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/sessions/{id}": {
-      "delete": {
-        "operationId": "deleteSession",
-        "tags": [
-          "Sessions"
-        ],
-        "parameters": [
-          {
-            "schema": {
-              "type": "string"
-            },
-            "required": true,
-            "name": "id",
-            "in": "path"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Session deleted",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OkResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "API error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "API error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/chat/send": {
-      "post": {
-        "operationId": "sendChat",
-        "tags": [
-          "Chat"
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ChatSendRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "202": {
-            "description": "Prompt accepted",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ChatActionResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "API error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "API error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "API error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/chat/{id}/stream": {
-      "get": {
-        "operationId": "attachChatViewStream",
-        "tags": [
-          "Chat"
-        ],
-        "parameters": [
-          {
-            "schema": {
-              "type": "string"
-            },
-            "required": true,
-            "name": "id",
-            "in": "path"
-          },
-          {
-            "schema": {
-              "type": [
-                "boolean",
-                "null"
-              ]
-            },
-            "required": false,
-            "name": "includeHistory",
-            "in": "query"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Attach to live SSE stream of normalized UiStreamEvent frames",
-            "content": {
-              "text/event-stream": {
-                "schema": {
-                  "$ref": "#/components/schemas/UiStreamEvent"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "API error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "API error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/chat/abort": {
-      "post": {
-        "operationId": "abortChat",
-        "tags": [
-          "Chat"
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ChatSessionActionRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Abort requested",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ChatActionResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "API error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/uploads": {
-      "post": {
-        "operationId": "uploadFile",
-        "tags": [
-          "Uploads"
-        ],
-        "parameters": [
-          {
-            "schema": {
-              "type": "string"
-            },
-            "required": true,
-            "name": "workspaceUri",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            },
-            "required": true,
-            "name": "sessionId",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string"
-            },
-            "required": false,
-            "name": "name",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "integer",
-              "exclusiveMinimum": 0
-            },
-            "required": false,
-            "name": "width",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "integer",
-              "exclusiveMinimum": 0
-            },
-            "required": false,
-            "name": "height",
-            "in": "query"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/octet-stream": {
-              "schema": {
-                "type": "string",
-                "format": "binary"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Stored upload metadata",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AttachmentRef"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "API error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "API error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "API error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      },
-      "get": {
-        "operationId": "downloadUpload",
-        "tags": [
-          "Uploads"
-        ],
-        "parameters": [
-          {
-            "schema": {
-              "type": "string"
-            },
-            "required": true,
-            "name": "workspaceUri",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            },
-            "required": true,
-            "name": "key",
-            "in": "query"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Raw binary uploaded file bytes",
-            "content": {
-              "application/octet-stream": {
-                "schema": {
-                  "type": "string",
-                  "format": "binary"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "API error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "API error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "API error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/v1/files": {
       "get": {
         "operationId": "listFiles",
@@ -3425,10 +1537,8 @@
           },
           {
             "schema": {
-              "type": [
-                "boolean",
-                "null"
-              ]
+              "type": "boolean",
+              "nullable": true
             },
             "required": false,
             "name": "raw",
@@ -3572,6 +1682,46 @@
             }
           },
           "401": {
+            "description": "API error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/transcribe/token": {
+      "post": {
+        "operationId": "createTranscribeToken",
+        "tags": [
+          "Voice"
+        ],
+        "responses": {
+          "200": {
+            "description": "Short-lived AssemblyAI streaming token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TranscribeTokenResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "API error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
             "description": "API error",
             "content": {
               "application/json": {
@@ -3824,46 +1974,6 @@
         }
       }
     },
-    "/v1/utility/title": {
-      "post": {
-        "operationId": "utilityTitle",
-        "tags": [
-          "Utility"
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UtilityTitleRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Generated short session title",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UtilityTitleResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "API error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/v1/gateway/chat/completions": {
       "post": {
         "operationId": "gatewayChatCompletions",
@@ -3876,7 +1986,9 @@
             "application/json": {
               "schema": {
                 "type": "object",
-                "additionalProperties": {}
+                "additionalProperties": {
+                  "nullable": true
+                }
               }
             }
           }
@@ -3888,7 +2000,9 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "additionalProperties": {}
+                  "additionalProperties": {
+                    "nullable": true
+                  }
                 }
               },
               "text/event-stream": {
@@ -3941,6 +2055,5 @@
         }
       }
     }
-  },
-  "webhooks": {}
+  }
 }

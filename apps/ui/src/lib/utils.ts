@@ -183,3 +183,37 @@ export function useCopy(text: string, resetMs = 2000) {
 
   return { copied, copy };
 }
+
+export function formatDurationSeconds(
+  ms?: number | null,
+  live = false,
+): string | null {
+  if (ms == null || ms < 0) return null;
+  if (ms < 1000) return live ? null : "<1s";
+  const totalSec = Math.round(ms / 1000);
+  const hours = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  if (hours > 0) return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
+  if (mins > 0) return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
+  return `${secs}s`;
+}
+
+export function useLiveDurationMs(
+  active: boolean,
+  durationMs?: number | null,
+): number | null {
+  const [elapsed, setElapsed] = useState<number | null>(durationMs ?? null);
+  useEffect(() => {
+    if (!active) {
+      setElapsed(durationMs ?? null);
+      return;
+    }
+    const base = Math.max(0, durationMs ?? 0);
+    const start = Date.now() - base;
+    setElapsed(base);
+    const id = window.setInterval(() => setElapsed(Date.now() - start), 500);
+    return () => window.clearInterval(id);
+  }, [active, durationMs]);
+  return active ? elapsed : (durationMs ?? null);
+}

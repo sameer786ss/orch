@@ -1,13 +1,12 @@
-import type { AuthUserDto, BootstrapResponseDto } from "@orch/api-client";
+import type { AuthUserDto } from "@orch/api-client";
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import { useArtifactsStore } from "./artifacts";
-import { useConnectorsStore } from "./connectors";
+import { queryClient, queryKeys } from "./queryClient";
 import { runtime } from "./runtime";
 import { setSentryUser } from "./sentry";
 import { api, errorMessage } from "./transport";
 import { toUserDisplay, type UserDisplay } from "./utils";
-import { useWorkspaceStore } from "./workspaces";
 
 export type AuthStatus = "loading" | "signedOut" | "signedIn";
 
@@ -19,9 +18,8 @@ export function registerAuthResetHandler(handler: () => void): void {
 }
 
 function resetAllUserStores(): void {
-  useWorkspaceStore.getState().reset();
-  useConnectorsStore.getState().reset();
   useArtifactsStore.getState().reset();
+  queryClient.clear();
   for (const handler of authResetHandlers) {
     handler();
   }
@@ -32,7 +30,6 @@ interface AuthState {
   user: UserDisplay | null;
   signingIn: boolean;
   error: string | null;
-  initialBootstrap: BootstrapResponseDto | null;
 }
 
 interface AuthActions {
@@ -41,7 +38,6 @@ interface AuthActions {
   signOut: () => Promise<void>;
   handleSessionRevoked: () => void;
   getAccessToken: () => Promise<string | null>;
-  consumeInitialBootstrap: () => BootstrapResponseDto | null;
 }
 
 async function finalizeAuthenticatedUser(
@@ -52,6 +48,10 @@ async function finalizeAuthenticatedUser(
   if (error || !data) {
     throw new Error(errorMessage(error ?? "Failed to bootstrap account"));
   }
+  queryClient.setQueryData(queryKeys.bootstrap, data);
+  queryClient.setQueryData(queryKeys.projects, data.projects);
+  queryClient.setQueryData(queryKeys.budget, data.budget);
+
   const display = toUserDisplay(user);
   setSentryUser(display.id);
   set((s) => {
@@ -59,9 +59,7 @@ async function finalizeAuthenticatedUser(
     s.user = display;
     s.signingIn = false;
     s.error = null;
-    s.initialBootstrap = data;
   });
-  await useWorkspaceStore.getState().initialize(data.projects);
 }
 
 function ensureAuthenticatedUser(
@@ -96,7 +94,6 @@ export const useAuthStore = create(
     user: null,
     signingIn: false,
     error: null,
-    initialBootstrap: null,
 
     handleSessionRevoked: () => {
       runtime.auth.clearCachedSession();
@@ -106,7 +103,6 @@ export const useAuthStore = create(
         s.status = "signedOut";
         s.user = null;
         s.signingIn = false;
-        s.initialBootstrap = null;
       });
     },
 
@@ -171,20 +167,9 @@ export const useAuthStore = create(
         s.user = null;
         s.signingIn = false;
         s.error = null;
-        s.initialBootstrap = null;
       });
     },
 
     getAccessToken: () => runtime.auth.getAccessToken(),
-
-    consumeInitialBootstrap: () => {
-      const boot = get().initialBootstrap;
-      if (boot) {
-        set((s) => {
-          s.initialBootstrap = null;
-        });
-      }
-      return boot;
-    },
   })),
 );

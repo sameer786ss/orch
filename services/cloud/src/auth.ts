@@ -1,11 +1,14 @@
-import { OrchError, pgAuthHandoffs, pgVerifiedUsers } from "@orch/core";
+import { OrchError } from "@orch/core";
 import { ERROR_CODES, type AuthExchangeResponseDto, type AuthUserDto } from "@orch/protocol";
 import { eq, lt } from "drizzle-orm";
-import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
+import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { getApps, initializeApp } from "firebase-admin/app";
 import { getAuth, type DecodedIdToken } from "firebase-admin/auth";
+import type { Context } from "hono";
+import { getCookie } from "hono/cookie";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { CloudConfig } from "./config.ts";
+import { pgAuthHandoffs, pgVerifiedUsers } from "./db.ts";
 
 export interface VerifiedUser extends AuthUserDto {
   id: string;
@@ -14,47 +17,25 @@ export interface VerifiedUser extends AuthUserDto {
 export const SESSION_COOKIE_NAME = "__session";
 export const SESSION_COOKIE_DOMAIN = ".orch.live";
 const SESSION_COOKIE_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
+export const SESSION_COOKIE_MAX_AGE_SECS = Math.floor(SESSION_COOKIE_MAX_AGE_MS / 1000);
 const E164_RE = /^\+[1-9]\d{7,14}$/;
 const HANDOFF_TTL_MS = 5 * 60 * 1000;
 const MAX_VERIFIED_UID_CACHE = 4096;
 
-export function extractSessionCookie(cookieHeader: string | undefined): string | null {
-  if (!cookieHeader) return null;
-  for (const part of cookieHeader.split(";")) {
-    const idx = part.indexOf("=");
-    if (idx <= 0) continue;
-    const name = part.slice(0, idx).trim();
-    if (name !== SESSION_COOKIE_NAME) continue;
-    const rawVal = part.slice(idx + 1).trim();
-    if (!rawVal) return null;
-    try {
-      return decodeURIComponent(rawVal);
-    } catch {
-      return rawVal;
-    }
-  }
-  return null;
-}
-
-export function buildSessionSetCookie(value: string, maxAgeSecs: number): string {
-  const parts = [
-    `${SESSION_COOKIE_NAME}=${encodeURIComponent(value)}`,
-    `Domain=${SESSION_COOKIE_DOMAIN}`,
-    "Path=/",
-    `Max-Age=${maxAgeSecs}`,
-    "HttpOnly",
-    "Secure",
-    "SameSite=Lax",
-  ];
-  return parts.join("; ");
-}
+export const SESSION_COOKIE_OPTIONS = {
+  domain: SESSION_COOKIE_DOMAIN,
+  path: "/",
+  httpOnly: true,
+  secure: true,
+  sameSite: "Lax" as const,
+};
 
 export class CloudAuthService {
   private readonly verifiedUidCache = new Set<string>();
 
   constructor(
     private readonly config: CloudConfig,
-    private readonly db: PostgresJsDatabase<Record<string, never>>,
+    private readonly db: NodePgDatabase<Record<string, never>>,
   ) {
     if (getApps().length === 0) {
       initializeApp({ projectId: config.vertexProjectId });
@@ -166,28 +147,25 @@ export class CloudAuthService {
     return this.finalizeDecoded(decoded);
   }
 
-  async authenticateRequest(headers: {
-    authorization?: string;
-    cookie?: string;
-  }): Promise<VerifiedUser> {
-    const authHeader = headers.authorization?.trim() || "";
-    if (authHeader) {
-      return this.verifyBearerToken(authHeader);
-    }
-
-    const sessionCookie = extractSessionCookie(headers.cookie);
+  async authenticateCookieValue(sessionCookie: string | undefined): Promise<VerifiedUser> {
     if (!sessionCookie) {
       throw OrchError.unauthenticated("Authentication required");
     }
-
     let decoded: DecodedIdToken;
     try {
       decoded = await this.auth.verifySessionCookie(sessionCookie, true);
     } catch {
       throw OrchError.unauthenticated("Invalid or expired session");
     }
-
     return this.finalizeDecoded(decoded);
+  }
+
+  async authenticateHonoContext(c: Context): Promise<VerifiedUser> {
+    const authHeader = c.req.header("authorization")?.trim() || "";
+    if (authHeader) {
+      return this.verifyBearerToken(authHeader);
+    }
+    return this.authenticateCookieValue(getCookie(c, SESSION_COOKIE_NAME));
   }
 
   async createWebSessionCookie(rawBearerHeader: string): Promise<{
@@ -218,7 +196,7 @@ export class CloudAuthService {
 
     return {
       cookieValue,
-      maxAgeSecs: Math.floor(SESSION_COOKIE_MAX_AGE_MS / 1000),
+      maxAgeSecs: SESSION_COOKIE_MAX_AGE_SECS,
       user,
     };
   }

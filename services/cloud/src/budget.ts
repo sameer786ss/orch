@@ -1,7 +1,8 @@
-import { OrchError, pgBudgetUsage } from "@orch/core";
+import { OrchError } from "@orch/core";
 import { ERROR_CODES, MONTHLY_BUDGET_USD, computeTurnCostUsd, type BudgetStatusDto, type Usage } from "@orch/protocol";
 import { and, eq, sql } from "drizzle-orm";
-import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
+import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+import { pgBudgetUsage } from "./db.ts";
 
 export function currentMonthStartUtc(now = new Date()): string {
   const y = now.getUTCFullYear();
@@ -11,7 +12,7 @@ export function currentMonthStartUtc(now = new Date()): string {
 
 export class BudgetService {
   constructor(
-    private readonly db: PostgresJsDatabase<Record<string, never>>,
+    private readonly db: NodePgDatabase<Record<string, never>>,
   ) {}
 
   async getStatus(userId: string): Promise<BudgetStatusDto> {

@@ -118,9 +118,8 @@ fun ArtifactPanelContent(
         is ArtifactState.Ready -> state.sizeBytes?.let { "${state.path}  ·  ${formatByteSize(it)}" } ?: state.path
         ArtifactState.Hidden -> ""
     }
-    val canDownload = ready != null && ready.content !is ArtifactContent.Diff
+    val canDownload = ready != null
     val copyText = (ready?.content as? ArtifactContent.Text)?.text
-        ?: (ready?.content as? ArtifactContent.Diff)?.let { formatUnifiedPatch(it.document) }
 
     ArtifactViewerContent(
         state = state,
@@ -199,7 +198,6 @@ private fun ArtifactViewerContent(
                     is ArtifactContent.Image -> ImageViewer(content.file, name)
                     is ArtifactContent.Pdf -> AndroidXPdfViewer(content.file)
                     is ArtifactContent.Text -> TextViewer(content, name, state.sourceKey)
-                    is ArtifactContent.Diff -> DiffArtifactView(content.document, content.summary, onOpenFile)
                     ArtifactContent.DownloadOnly -> DownloadPanel(
                         fileName = name,
                         title = name,

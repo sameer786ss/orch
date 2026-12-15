@@ -49,9 +49,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.orch.app.R
-import com.orch.app.protocol.BudgetStatusDto
-import com.orch.app.protocol.ProjectDto
-import com.orch.app.protocol.SessionSummaryDto
+import com.orch.app.protocol.ThreadInfo
+import com.orch.app.protocol.model.BudgetStatus
+import com.orch.app.protocol.model.Project
 import com.orch.app.ui.components.OrchAlertDialog
 import com.orch.app.ui.components.OrchBanner
 import com.orch.app.ui.components.OrchDivider
@@ -71,18 +71,15 @@ import kotlinx.coroutines.delay
 
 @Composable
 fun SessionsDrawer(
-    projects: List<ProjectDto>,
+    projects: List<Project>,
     projectsFailed: Boolean,
-    sessions: List<SessionSummaryDto>,
-    hasMoreSessions: Boolean = false,
-    loadingMoreSessions: Boolean = false,
-    onLoadMoreSessions: () -> Unit = {},
+    sessions: List<ThreadInfo>,
     loadFailed: Boolean,
     onRetry: () -> Unit,
     activeId: String,
     userName: String?,
     userPhotoUrl: String? = null,
-    budget: BudgetStatusDto? = null,
+    budget: BudgetStatus? = null,
     onConnectorsScreen: Boolean,
     connectedConnectorCount: Int,
     onNewChat: () -> Unit,
@@ -92,7 +89,7 @@ fun SessionsDrawer(
     onAccount: () -> Unit,
     drawerHazeState: HazeState? = null
 ) {
-    var pendingDeleteSession by remember { mutableStateOf<SessionSummaryDto?>(null) }
+    var pendingDeleteSession by remember { mutableStateOf<ThreadInfo?>(null) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
@@ -110,7 +107,7 @@ fun SessionsDrawer(
         projects.associate { normalizeWorkspacePath(it.workspaceUri) to it.name }
     }
 
-    fun workspaceNameFor(session: SessionSummaryDto): String {
+    fun workspaceNameFor(session: ThreadInfo): String {
         if (isScratchWorkspace(session.workspaceUri)) return DEFAULT_WORKSPACE_NAME
         val normalized = normalizeWorkspacePath(session.workspaceUri)
         return workspaceNames[normalized] ?: DEFAULT_WORKSPACE_NAME
@@ -121,7 +118,7 @@ fun SessionsDrawer(
             sessions
         } else {
             sessions.filter { session ->
-                val title = session.title.ifBlank { "New chat" }
+                val title = session.title.orEmpty().ifBlank { "New chat" }
                 val workspace = workspaceNameFor(session)
                 title.contains(trimmedQuery, ignoreCase = true) ||
                     workspace.contains(trimmedQuery, ignoreCase = true)
@@ -341,38 +338,6 @@ fun SessionsDrawer(
                     )
                 }
             }
-
-            if (hasMoreSessions && !isSearching) {
-                item(key = "load-more-sessions") {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .animateItem(
-                                fadeInSpec = tween(180),
-                                placementSpec = OrchMotion.GentleOffset,
-                                fadeOutSpec = tween(140)
-                            )
-                            .padding(vertical = 4.dp)
-                    ) {
-                        if (loadingMoreSessions) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        } else {
-                            TextButton(onClick = onLoadMoreSessions) {
-                                Text(
-                                    text = "Load more chats",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-            }
         }
 
         OrchDivider()
@@ -455,7 +420,7 @@ fun SessionsDrawer(
 
 @Composable
 private fun SessionItem(
-    session: SessionSummaryDto,
+    session: ThreadInfo,
     workspaceName: String,
     nowMillis: Long,
     selected: Boolean,
@@ -499,8 +464,8 @@ private fun SessionItem(
             val titleStyle = MaterialTheme.typography.titleSmall.copy(
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
             )
-            val titleText = session.title.ifBlank { "New chat" }
-            if (session.isRunning) {
+            val titleText = session.title.orEmpty().ifBlank { "New chat" }
+            if (session.isActive) {
                 OrchShimmerText(
                     text = titleText,
                     style = titleStyle

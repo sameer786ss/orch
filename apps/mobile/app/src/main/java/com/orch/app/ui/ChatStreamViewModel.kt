@@ -5,25 +5,19 @@ import android.net.Uri
 import com.orch.app.data.ArtifactLoader
 import com.orch.app.data.CoreBridge
 import com.orch.app.data.OrchPreferences
-import com.orch.app.protocol.AttachmentRefDto
-import com.orch.app.protocol.AttachmentViewDto
-import com.orch.app.protocol.ChatMessageViewDto
-import com.orch.app.protocol.ChatSendRequestDto
-import com.orch.app.protocol.ChatSessionActionRequestDto
-import com.orch.app.protocol.ClientLimitsDto
+import com.orch.app.protocol.ChatMessage
 import com.orch.app.protocol.DictationEvent
-import com.orch.app.protocol.MessageRole
-import com.orch.app.protocol.ModelOptionDto
+import com.orch.app.protocol.MastraFilePayload
+import com.orch.app.protocol.MessageAttachment
 import com.orch.app.protocol.OrchConstants
-import com.orch.app.protocol.ProjectDto
-import com.orch.app.protocol.PromptDisposition
-import com.orch.app.protocol.ThinkingLevel
-import com.orch.app.protocol.UiStreamEvent
-import com.orch.app.protocol.UpdateSessionModelRequestDto
-import com.orch.app.protocol.UserEvent
 import com.orch.app.protocol.apiError
+import com.orch.app.protocol.model.AgentMode
+import com.orch.app.protocol.model.ClientLimits
+import com.orch.app.protocol.model.ModelOption
+import com.orch.app.protocol.model.Project
+import com.orch.app.protocol.model.ThinkingLevel
 import com.orch.app.protocol.runCatchingSuspend
-import io.sentry.Sentry
+import com.orch.app.protocol.str
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -35,8 +29,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
-import java.io.File
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.util.UUID
 
 class ChatStreamViewModel(
@@ -45,12 +41,11 @@ class ChatStreamViewModel(
     private val preferences: OrchPreferences,
     private val artifactLoader: ArtifactLoader,
     resolver: ContentResolver,
-    uploadDir: File,
     private val workspaceState: MutableStateFlow<WorkspaceUi>,
     private val chatState: MutableStateFlow<ChatUi>,
     private val sessionsVm: SessionsViewModel,
-    private val findProjectForWorkspace: (String?, List<ProjectDto>) -> ProjectDto?,
-    private val loadProjects: suspend () -> List<ProjectDto>?,
+    private val findProjectForWorkspace: (String?, List<Project>) -> Project?,
+    private val loadProjects: suspend () -> List<Project>?,
     private val onRefreshBudget: () -> Unit,
     onFileWritten: (String?) -> Unit,
     private val onWorkspaceChanged: (String) -> Unit,
@@ -58,9 +53,8 @@ class ChatStreamViewModel(
     private val emitNotice: (String) -> Unit,
     private val reportError: (Throwable) -> Unit
 ) {
-    private val uploader = ChatAttachmentUploader(core, artifactLoader, resolver, uploadDir)
+    private val uploader = ChatAttachmentUploader(resolver)
     private val buffer = ChatTurnBuffer(
-        artifactLoader = artifactLoader,
         onFileWritten = onFileWritten,
         emitNotice = emitNotice,
         onScheduleSessionsRefresh = sessionsVm::scheduleRefreshSessions
@@ -74,54 +68,25 @@ class ChatStreamViewModel(
     private val _attachments = MutableStateFlow<List<PendingAttachment>>(emptyList())
     val attachments: StateFlow<List<PendingAttachment>> = _attachments.asStateFlow()
 
-    private var limits: ClientLimitsDto? = null
+    private var limits: ClientLimits? = null
     private var pagingGeneration = 0
     private var turnGeneration = 0
+    private val createdSessions = HashSet<String>()
 
     private var streamJob: Job? = null
     private var historyJob: Job? = null
     private var publishJob: Job? = null
 
-    private fun syncSentryScope() {
-        val chatSnapshot = chatState.value
-        val modelState = _modelUi.value
-        Sentry.configureScope { s ->
-            s.setTag("orch.session_id", chatSnapshot.sessionId)
-            s.setTag("orch.workspace", chatSnapshot.workspaceUri)
-            chatSnapshot.project?.id?.let { s.setTag("orch.project_id", it) } ?: s.removeTag("orch.project_id")
-            if (modelState.selectedModelId.isNotBlank()) {
-                s.setTag("orch.model", modelState.selectedModelId)
-            }
-            s.setTag("orch.thinking_effort", modelState.thinkingEffort.wireName)
-            s.setContexts(
-                "orch_session",
-                mapOf(
-                    "session_id" to chatSnapshot.sessionId,
-                    "workspace" to chatSnapshot.workspaceUri,
-                    "project_id" to (chatSnapshot.project?.id ?: ""),
-                    "model" to modelState.selectedModelId,
-                    "thinking_effort" to modelState.thinkingEffort.wireName,
-                    "context_tokens" to chatSnapshot.usage.contextTokens,
-                    "input_tokens" to chatSnapshot.usage.inputTokens,
-                    "output_tokens" to chatSnapshot.usage.outputTokens,
-                    "cached_tokens" to chatSnapshot.usage.cachedTokens,
-                    "reasoning_tokens" to chatSnapshot.usage.reasoningTokens
-                )
-            )
-        }
-    }
-
-    fun setLimits(next: ClientLimitsDto) {
+    fun setLimits(next: ClientLimits) {
         limits = next
     }
 
-    fun applyModels(list: List<ModelOptionDto>, savedModelId: String?, savedEffort: ThinkingLevel?) {
+    fun applyModels(list: List<ModelOption>, savedModelId: String?, savedEffort: ThinkingLevel?) {
         if (list.isEmpty()) return
         val preferredId = _modelUi.value.selectedModelId.takeIf { it.isNotBlank() } ?: savedModelId
         val selected = list.firstOrNull { it.id == preferredId } ?: list.first()
         val effort = resolveThinkingEffort(selected, savedEffort ?: _modelUi.value.thinkingEffort)
         _modelUi.value = ModelUi(models = list, selectedModelId = selected.id, thinkingEffort = effort)
-        syncSentryScope()
     }
 
     fun selectModel(id: String) {
@@ -129,19 +94,14 @@ class ChatStreamViewModel(
         val model = current.models.firstOrNull { it.id == id } ?: return
         val nextEffort = resolveThinkingEffort(model, current.thinkingEffort)
         _modelUi.value = current.copy(selectedModelId = model.id, thinkingEffort = nextEffort)
-        syncSentryScope()
         val activeSessionId = chatState.value.sessionId
-        val isPersistedSession = chatState.value.projectLocked ||
-            workspaceState.value.sessions.any { it.id == activeSessionId }
+        val userId = core.currentUserId()
         scope.launch {
             preferences.setModelId(model.id)
             preferences.setThinkingEffort(nextEffort)
-            if (isPersistedSession) {
+            if (userId != null && "$userId:$activeSessionId" in createdSessions) {
                 runCatchingSuspend {
-                    core.api.updateSessionModel(
-                        id = activeSessionId,
-                        req = UpdateSessionModelRequestDto(model = model.id, thinkingLevel = nextEffort)
-                    )
+                    core.api.switchModel(userId, activeSessionId, model.id, nextEffort)
                 }
             }
         }
@@ -152,38 +112,31 @@ class ChatStreamViewModel(
         val model = current.models.firstOrNull { it.id == current.selectedModelId } ?: return
         val resolved = resolveThinkingEffort(model, effort)
         _modelUi.value = current.copy(thinkingEffort = resolved)
-        syncSentryScope()
         val activeSessionId = chatState.value.sessionId
-        val isPersistedSession = chatState.value.projectLocked ||
-            workspaceState.value.sessions.any { it.id == activeSessionId }
+        val userId = core.currentUserId()
         scope.launch {
             preferences.setThinkingEffort(resolved)
-            if (isPersistedSession) {
+            if (userId != null && "$userId:$activeSessionId" in createdSessions) {
                 runCatchingSuspend {
-                    core.api.updateSessionModel(
-                        id = activeSessionId,
-                        req = UpdateSessionModelRequestDto(thinkingLevel = resolved)
-                    )
+                    core.api.switchModel(userId, activeSessionId, model.id, resolved)
                 }
             }
         }
     }
 
-    fun onActiveProjectChanged(project: ProjectDto?) {
+    fun onActiveProjectChanged(project: Project?) {
         if (!chatState.value.projectLocked) {
             chatState.update { it.copy(project = project) }
-            syncSentryScope()
         }
     }
 
-    fun onProjectDeleted(deletedProjectId: String, nextProject: ProjectDto?) {
+    fun onProjectDeleted(deletedProjectId: String, nextProject: Project?) {
         val current = chatState.value
         if (current.project?.id == deletedProjectId) {
             if (current.projectLocked) {
                 newChat(nextProject?.id)
             } else {
                 chatState.update { it.copy(project = nextProject) }
-                syncSentryScope()
             }
         }
     }
@@ -201,97 +154,88 @@ class ChatStreamViewModel(
         onWorkspaceChanged(nextChat.workspaceUri)
         chatState.value = nextChat
         _attachments.value = emptyList()
-        syncSentryScope()
     }
 
     fun openSession(id: String, force: Boolean = false) {
         val sameSession = id == chatState.value.sessionId
         if (!force && sameSession && chatState.value.rows.isNotEmpty()) return
+        val userId = core.currentUserId() ?: return
         stopTracking()
         buffer.reset()
         resetPaging()
         if (!sameSession) _attachments.value = emptyList()
-        val summary = workspaceState.value.sessions.firstOrNull { it.id == id }
-        val initialProject = findProjectForWorkspace(summary?.workspaceUri, workspaceState.value.projects)
+        val thread = workspaceState.value.sessions.firstOrNull { it.id == id }
+        val initialProject = findProjectForWorkspace(thread?.workspaceUri, workspaceState.value.projects)
             ?: chatState.value.project.takeIf { sameSession }
         onSessionProjectResolved(initialProject?.id)
-        buffer.sessionUsage = summary?.let(SessionTokenUsage::from) ?: SessionTokenUsage.ZERO
         val nextChat = ChatUi(
             sessionId = id,
             loading = true,
             project = initialProject,
-            usage = buffer.sessionUsage
         )
         onWorkspaceChanged(nextChat.workspaceUri)
         chatState.value = nextChat
-        syncSentryScope()
         historyJob = scope.launch {
-            val loadedDeferred = async {
-                runCatchingSuspend { core.api.sessionHistory(id = id, limit = HISTORY_LIMIT) }
+            val msgsDeferred = async {
+                runCatchingSuspend { core.api.listThreadMessages(userId, id, page = 0, perPage = HISTORY_LIMIT) }
             }
             val listDeferred = async { sessionsVm.loadSessions() }
             val projectsDeferred = async {
                 val ws = workspaceState.value
                 if (ws.projects.isEmpty() || ws.projectsFailed) loadProjects() else ws.projects
             }
-            val hist = loadedDeferred.await().getOrElse {
+            val page = msgsDeferred.await().getOrElse {
                 reportError(it)
                 chatState.update { state -> state.copy(loading = false, loadFailed = true) }
                 return@launch
             }
-            val freshSummary = listDeferred.await()?.firstOrNull { it.id == id } ?: summary
-            freshSummary?.let {
-                buffer.sessionUsage = SessionTokenUsage.from(it)
-                syncModelFromSummary(it.model, it.thinkingLevel)
-            }
+            val freshThread = listDeferred.await()?.firstOrNull { it.id == id } ?: thread
             val projectList = projectsDeferred.await() ?: workspaceState.value.projects
-            val matchedProject = findProjectForWorkspace(freshSummary?.workspaceUri, projectList)
+            val matchedProject = findProjectForWorkspace(freshThread?.workspaceUri, projectList)
                 ?: chatState.value.project
             onSessionProjectResolved(matchedProject?.id)
-            onWorkspaceChanged(matchedProject?.workspaceUri ?: OrchConstants.CLOUD_SCRATCH_WORKSPACE)
-            chatState.update { state -> state.copy(project = matchedProject, loading = false, loadFailed = false) }
-            buffer.applyHistoryReset(hist)
-            publishNow()
-            syncSentryScope()
-            if (hist.isRunning || freshSummary?.isRunning == true) {
-                followCurrentSession(id, includeHistory = false)
+            val workspaceUri = matchedProject?.workspaceUri ?: OrchConstants.CLOUD_SCRATCH_WORKSPACE
+            onWorkspaceChanged(workspaceUri)
+            val isRunning = freshThread?.isActive == true
+            val sessionState = if (isRunning || page.messages.isNotEmpty()) {
+                runCatchingSuspend {
+                    ensureSessionCreated(userId, id, workspaceUri)
+                    core.api.sessionState(userId, id)
+                }.getOrNull()
+            } else {
+                null
             }
-        }
-    }
-
-    private fun syncModelFromSummary(modelId: String, level: ThinkingLevel) {
-        val current = _modelUi.value
-        val matched = current.models.firstOrNull { it.id == modelId } ?: return
-        val resolved = resolveThinkingEffort(matched, level)
-        if (current.selectedModelId != matched.id || current.thinkingEffort != resolved) {
-            _modelUi.value = current.copy(selectedModelId = matched.id, thinkingEffort = resolved)
+            if (chatState.value.sessionId != id) return@launch
+            val effectiveRunning = isRunning || (sessionState?.running == true)
+            sessionState?.modeId?.let { buffer.modeId = it }
+            sessionState?.tasks?.let { buffer.tasks = it }
+            chatState.update { state -> state.copy(project = matchedProject, loading = false, loadFailed = false) }
+            buffer.applyHistoryReset(page, effectiveRunning)
+            publishNow()
+            if (effectiveRunning) {
+                followCurrentSession(userId, id, workspaceUri)
+            }
         }
     }
 
     fun loadEarlier() {
         val current = chatState.value
-        val cursor = buffer.nextBefore
-        if (!buffer.hasMore || buffer.loadingEarlier || cursor == null) {
-            if (cursor == null && buffer.hasMore) {
-                buffer.hasMore = false
-                publishNow()
-            }
-            return
-        }
+        val userId = core.currentUserId() ?: return
+        if (!buffer.hasMore || buffer.loadingEarlier) return
         val id = current.sessionId
+        val page = buffer.nextPage
         val generation = pagingGeneration
         buffer.loadingEarlier = true
         buffer.earlierFailed = false
         publishNow()
         scope.launch {
             val result = runCatchingSuspend {
-                core.api.sessionHistory(id = id, limit = HISTORY_LIMIT, before = cursor)
+                core.api.listThreadMessages(userId, id, page = page, perPage = HISTORY_LIMIT)
             }
             if (chatState.value.sessionId != id || pagingGeneration != generation) return@launch
             buffer.loadingEarlier = false
-            result.onSuccess { hist ->
-                artifactLoader.putDiffs(hist.diffs)
-                buffer.prependHistory(hist)
+            result.onSuccess { res ->
+                buffer.prependHistory(res)
             }.onFailure {
                 buffer.earlierFailed = true
                 reportError(it)
@@ -301,6 +245,7 @@ class ChatStreamViewModel(
     }
 
     fun deleteSession(id: String) {
+        val userId = core.currentUserId() ?: return
         if (!sessionsVm.markDeleting(id)) return
         val deletingCurrent = chatState.value.sessionId == id
         val currentProjectId = chatState.value.project?.id
@@ -308,7 +253,11 @@ class ChatStreamViewModel(
         if (deletingCurrent) newChat(currentProjectId)
 
         scope.launch {
-            val result = runCatchingSuspend { core.api.deleteSession(id) }
+            val result = runCatchingSuspend {
+                ensureSessionCreated(userId, id, OrchConstants.CLOUD_SCRATCH_WORKSPACE)
+                core.api.deleteThread(userId, id)
+                createdSessions.remove("$userId:$id")
+            }
             sessionsVm.unmarkDeleting(id)
             if (result.isFailure) {
                 result.exceptionOrNull()?.let(reportError)
@@ -359,8 +308,17 @@ class ChatStreamViewModel(
         _attachments.value = _attachments.value.filterNot { it.uri == uri }
     }
 
+    private suspend fun ensureSessionCreated(userId: String, sessionId: String, workspaceUri: String) {
+        val key = "$userId:$sessionId"
+        if (key !in createdSessions) {
+            core.api.createControllerSession(userId, sessionId, workspaceUri)
+            createdSessions.add(key)
+        }
+    }
+
     fun send(text: String): Boolean {
         val ui = chatState.value
+        val userId = core.currentUserId() ?: return false
         val workspaceUri = ui.workspaceUri
         val prompt = text.trim()
         val pending = _attachments.value
@@ -377,213 +335,158 @@ class ChatStreamViewModel(
         }
 
         val sessionId = ui.sessionId
-        val clientMessageId = "msg-${UUID.randomUUID()}"
+        val clientMessageId = "opt-${UUID.randomUUID()}"
         val optimisticAttachments = pending.map { item ->
-            AttachmentViewDto(name = item.name, isImage = item.isImage)
+            MessageAttachment(name = item.name, isImage = item.isImage)
         }
-        val userMsg = ChatMessageViewDto(
+        val userMsg = ChatMessage(
             id = clientMessageId,
-            role = MessageRole.USER,
-            ts = System.currentTimeMillis(),
+            isUser = true,
+            tsMillis = System.currentTimeMillis(),
             text = prompt.ifEmpty { null },
             attachments = optimisticAttachments
         )
         val previewUris = pending.map { it.uri.toString() }
-
-        val previousJob = streamJob
-        val wasStreaming = ui.streaming || previousJob?.isActive == true
-        val hadPendingLocalTurn = buffer.turnPhase == TurnPhase.UPLOADING || buffer.turnPhase == TurnPhase.SENDING
-        val hadPendingSend = buffer.turnPhase == TurnPhase.SENDING
-        val nextPhase = if (pending.isEmpty()) TurnPhase.SENDING else TurnPhase.UPLOADING
+        val wasStreaming = ui.streaming || streamJob?.isActive == true
 
         _attachments.value = emptyList()
-        if (!wasStreaming) {
-            val myGen = ++turnGeneration
-            beginOptimisticTurn(userMsg, previewUris, nextPhase)
-            stopTracking()
-            ui.project?.id?.let { projectId -> scope.launch { runCatchingSuspend { core.api.warmProject(projectId) } } }
-            streamJob = scope.launch {
-                launchPromptTurn(
-                    myGen = myGen,
-                    sessionId = sessionId,
-                    workspaceUri = workspaceUri,
-                    prompt = prompt,
-                    clientMessageId = clientMessageId,
-                    modelId = model.id,
-                    thinkingEffort = modelState.thinkingEffort,
-                    pending = pending,
-                )
-            }
-            return true
-        }
-
-        if (hadPendingLocalTurn) {
-            val myGen = ++turnGeneration
-            historyJob?.cancel()
-            publishJob?.cancel()
-            ui.project?.id?.let { projectId -> scope.launch { runCatchingSuspend { core.api.warmProject(projectId) } } }
-            streamJob = scope.launch {
-                previousJob?.cancel()
-                if (hadPendingSend) {
-                    runCatchingSuspend { core.api.abortChat(ChatSessionActionRequestDto(sessionId = sessionId)) }
-                }
-                if (myGen != turnGeneration || chatState.value.sessionId != sessionId) return@launch
-                beginOptimisticTurn(userMsg, previewUris, nextPhase)
-                launchPromptTurn(
-                    myGen = myGen,
-                    sessionId = sessionId,
-                    workspaceUri = workspaceUri,
-                    prompt = prompt,
-                    clientMessageId = clientMessageId,
-                    modelId = model.id,
-                    thinkingEffort = modelState.thinkingEffort,
-                    pending = pending,
-                )
-            }
-            return true
-        }
-
-        // Native pi prompt submission while streaming (disposition = QUEUED / HANDLED / STARTED)
-        val steerGen = turnGeneration
-        val steerPrompt = prompt.ifEmpty { "Continue" }
-        scope.launch {
-            val uploaded = if (pending.isEmpty()) {
-                emptyList()
-            } else {
+        if (wasStreaming) {
+            val steerText = prompt.ifEmpty { "Continue" }
+            buffer.queuedSteers = buffer.queuedSteers + steerText
+            publishNow()
+            scope.launch {
                 val activeLimits = limits ?: run {
                     reportError(apiError(-1, "Attachment limits are not loaded yet."))
                     return@launch
                 }
-                runCatchingSuspend { uploader.upload(workspaceUri, sessionId, pending, activeLimits) }
-                    .getOrElse { error ->
-                        if (steerGen == turnGeneration && chatState.value.sessionId == sessionId) {
-                            _attachments.value = pending
-                            reportError(error)
-                        }
-                        return@launch
-                    }
+                runCatchingSuspend {
+                    val files = uploader.encodeAll(pending, activeLimits)
+                    ensureSessionCreated(userId, sessionId, workspaceUri)
+                    core.api.sendOrSteerMessage(userId, sessionId, steerText, files, workspaceUri, steer = true)
+                }.onFailure { err ->
+                    buffer.queuedSteers = buffer.queuedSteers.dropLast(1)
+                    _attachments.value = pending
+                    publishNow()
+                    reportError(err)
+                }
             }
-            if (steerGen != turnGeneration || chatState.value.sessionId != sessionId) return@launch
-            val sendResult = runCatchingSuspend {
-                core.api.sendChat(
-                    ChatSendRequestDto(
-                        sessionId = sessionId,
-                        workspaceUri = workspaceUri,
-                        text = steerPrompt,
-                        attachments = uploaded,
-                        model = model.id,
-                        thinkingLevel = modelState.thinkingEffort,
-                        clientMessageId = clientMessageId
-                    )
-                )
-            }
-            if (steerGen != turnGeneration || chatState.value.sessionId != sessionId) return@launch
-            val sendRes = sendResult.getOrElse { error ->
-                _attachments.value = pending
-                reportError(error)
-                return@launch
-            }
-            if (sendRes.disposition == PromptDisposition.QUEUED || sendRes.disposition == PromptDisposition.HANDLED) {
-                return@launch
-            }
-            ++turnGeneration
-            if (previousJob?.isActive == true) {
-                withTimeoutOrNull(STEER_SETTLE_TIMEOUT_MS) { previousJob.join() }
-            }
-            previousJob?.cancel()
-            if (buffer.activeMessage != null || buffer.optimisticUser != null) {
-                buffer.finalizeActiveTurn(aborted = false)
-                publishNow()
-            }
-            if (chatState.value.sessionId != sessionId) return@launch
-            beginOptimisticTurn(
-                userMsg = userMsg.copy(
-                    attachments = uploaded.map { ref ->
-                        AttachmentViewDto(
-                            name = ref.name,
-                            uploadKey = ref.uploadKey,
-                            mime = ref.mime,
-                            isImage = ref.mime.startsWith("image/")
-                        )
-                    }
-                ),
-                previewUris = previewUris,
-                phase = TurnPhase.SENDING
+            return true
+        }
+
+        val myGen = ++turnGeneration
+        stopTracking()
+        buffer.turnPhase = TurnPhase.SENDING
+        buffer.optimisticUser = userMsg
+        buffer.optimisticPreviewUris = previewUris
+        buffer.activeMessage = null
+        buffer.activeTurnCancelled = false
+        buffer.queuedSteers = emptyList()
+        publishNow()
+
+        ui.project?.id?.let { projectId -> scope.launch { runCatchingSuspend { core.api.warmProject(projectId) } } }
+
+        streamJob = scope.launch {
+            launchTurn(
+                myGen = myGen,
+                userId = userId,
+                sessionId = sessionId,
+                workspaceUri = workspaceUri,
+                prompt = prompt,
+                pending = pending,
+                modelId = model.id,
+                thinkingEffort = modelState.thinkingEffort,
+                modeId = ui.modeId,
             )
-            followCurrentSession(sessionId, includeHistory = false)
         }
         return true
     }
 
-    private fun beginOptimisticTurn(
-        userMsg: ChatMessageViewDto,
-        previewUris: List<String?>,
-        phase: TurnPhase
-    ) {
-        buffer.turnPhase = phase
-        buffer.optimisticUser = userMsg
-        buffer.optimisticPreviewUris = previewUris
-        buffer.activeMessage = null
-        buffer.activeTurnUsage = null
-        buffer.activeTurnCancelled = false
-        buffer.queuedSteers = emptyList()
-        publishNow()
-    }
-
-    private suspend fun launchPromptTurn(
+    private suspend fun launchTurn(
         myGen: Int,
+        userId: String,
         sessionId: String,
         workspaceUri: String,
         prompt: String,
-        clientMessageId: String,
+        pending: List<PendingAttachment>,
         modelId: String,
         thinkingEffort: ThinkingLevel,
-        pending: List<PendingAttachment>,
+        modeId: AgentMode,
     ) {
-        val uploaded = if (pending.isEmpty()) {
-            emptyList()
-        } else {
-            val activeLimits = limits
-            if (activeLimits == null) {
-                if (myGen == turnGeneration && chatState.value.sessionId == sessionId) {
-                    restoreFailedPendingTurn(pending, apiError(-1, "Attachment limits are not loaded yet."))
-                }
-                return
+        val activeLimits = limits
+        if (pending.isNotEmpty() && activeLimits == null) {
+            restoreFailedPendingTurn(pending, apiError(-1, "Attachment limits are not loaded yet."))
+            return
+        }
+
+        val files: List<MastraFilePayload> = try {
+            if (pending.isEmpty()) emptyList() else uploader.encodeAll(pending, activeLimits!!)
+        } catch (err: Throwable) {
+            if (myGen == turnGeneration && chatState.value.sessionId == sessionId) {
+                restoreFailedPendingTurn(pending, err)
             }
-            runCatchingSuspend { uploader.upload(workspaceUri, sessionId, pending, activeLimits) }
-                .getOrElse { error ->
-                    if (myGen == turnGeneration && chatState.value.sessionId == sessionId) {
-                        restoreFailedPendingTurn(pending, error)
-                    }
-                    return
-                }
+            return
         }
 
         if (myGen != turnGeneration || chatState.value.sessionId != sessionId) return
-        if (uploaded.isNotEmpty()) {
-            buffer.optimisticUser = buffer.optimisticUser?.copy(
-                attachments = uploaded.map { ref ->
-                    AttachmentViewDto(
-                        name = ref.name,
-                        uploadKey = ref.uploadKey,
-                        mime = ref.mime,
-                        isImage = ref.mime.startsWith("image/")
-                    )
-                }
-            )
+
+        val readyResult = runCatchingSuspend {
+            ensureSessionCreated(userId, sessionId, workspaceUri)
+            core.api.setSessionState(userId, sessionId, buildJsonObject {
+                put("workspaceUri", workspaceUri)
+                put("thinkingLevel", thinkingEffort.value)
+            })
+            if (modeId != AgentMode.BUILD) {
+                core.api.switchMode(userId, sessionId, modeId)
+            }
+            core.api.switchModel(userId, sessionId, modelId, thinkingEffort)
         }
-        buffer.turnPhase = TurnPhase.SENDING
-        collectChatStream(
-            myGen = myGen,
-            sessionId = sessionId,
-            workspaceUri = workspaceUri,
-            prompt = prompt,
-            clientMessageId = clientMessageId,
-            uploaded = uploaded,
-            pending = pending,
-            modelId = modelId,
-            thinkingEffort = thinkingEffort,
-        )
+        if (readyResult.isFailure) {
+            if (myGen == turnGeneration && chatState.value.sessionId == sessionId) {
+                restoreFailedPendingTurn(pending, readyResult.exceptionOrNull()!!)
+            }
+            return
+        }
+
+        val sseJob = scope.launch {
+            runCatchingSuspend {
+                var firstFrame = false
+                core.api.streamSessionEvents(userId, sessionId).collect { ev ->
+                    if (myGen != turnGeneration || chatState.value.sessionId != sessionId) return@collect
+                    if (!firstFrame) {
+                        firstFrame = true
+                        sessionsVm.ensureLiveSession(sessionId, workspaceUri, System.currentTimeMillis())
+                    }
+                    dispatchControllerEvent(sessionId, ev)
+                }
+            }.onFailure { err ->
+                if (myGen == turnGeneration && chatState.value.sessionId == sessionId) {
+                    reportError(err)
+                }
+            }
+        }
+
+        val sendResult = runCatchingSuspend {
+            core.api.sendOrSteerMessage(userId, sessionId, prompt, files, workspaceUri, steer = false)
+        }
+        if (sendResult.isFailure) {
+            sseJob.cancel()
+            if (myGen == turnGeneration && chatState.value.sessionId == sessionId) {
+                restoreFailedPendingTurn(pending, sendResult.exceptionOrNull()!!)
+            }
+            return
+        }
+
+        sseJob.join()
+        if (myGen != turnGeneration || chatState.value.sessionId != sessionId) return
+        if (buffer.activeMessage != null || buffer.turnPhase != TurnPhase.IDLE) {
+            buffer.finalizeActiveTurn(
+                aborted = buffer.activeTurnCancelled,
+                keepSuspensions = buffer.pendingSuspensions.isNotEmpty(),
+            )
+            publishNow()
+        }
+        sessionsVm.markIdle(sessionId)
+        onRefreshBudget()
     }
 
     private fun restoreFailedPendingTurn(pending: List<PendingAttachment>, error: Throwable) {
@@ -595,84 +498,12 @@ class ChatStreamViewModel(
         reportError(error)
     }
 
-    private suspend fun collectChatStream(
-        myGen: Int,
-        sessionId: String,
-        workspaceUri: String,
-        prompt: String,
-        clientMessageId: String,
-        uploaded: List<AttachmentRefDto>,
-        pending: List<PendingAttachment>,
-        modelId: String,
-        thinkingEffort: ThinkingLevel,
-    ) {
-        var firstFrameMarked = false
-        val req = ChatSendRequestDto(
-            sessionId = sessionId,
-            workspaceUri = workspaceUri,
-            text = prompt,
-            attachments = uploaded,
-            model = modelId,
-            thinkingLevel = thinkingEffort,
-            clientMessageId = clientMessageId
-        )
-
-        val result = runCatchingSuspend {
-            core.api.sendChat(req)
-            core.api.attachChatViewStream(sessionId, includeHistory = false).collect { ev ->
-                if (myGen != turnGeneration || chatState.value.sessionId != sessionId) return@collect
-                if (!firstFrameMarked) {
-                    firstFrameMarked = true
-                    onFirstFrame(sessionId, workspaceUri)
-                }
-                dispatchUiEvent(sessionId, ev)
-            }
-        }
-
-        if (myGen != turnGeneration || chatState.value.sessionId != sessionId) return
-        if (result.isFailure) {
-            val err = result.exceptionOrNull()
-            if (buffer.turnPhase == TurnPhase.UPLOADING || buffer.turnPhase == TurnPhase.SENDING) {
-                buffer.turnPhase = TurnPhase.IDLE
-                buffer.optimisticUser = null
-                buffer.optimisticPreviewUris = emptyList()
-                _attachments.value = pending
-                publishNow()
-            } else {
-                buffer.finalizeActiveTurn(aborted = false)
-                publishNow()
-            }
-            err?.let(reportError)
-        } else if (buffer.activeMessage != null || buffer.turnPhase != TurnPhase.IDLE) {
-            buffer.finalizeActiveTurn(aborted = buffer.activeTurnCancelled)
-            publishNow()
-        }
-        sessionsVm.markIdle(sessionId)
-        onRefreshBudget()
-    }
-
     fun stop() {
+        val userId = core.currentUserId() ?: return
         val id = chatState.value.sessionId
         val cancelGen = turnGeneration
-        if (buffer.turnPhase == TurnPhase.UPLOADING || buffer.turnPhase == TurnPhase.SENDING) {
-            val wasSending = buffer.turnPhase == TurnPhase.SENDING
-            turnGeneration += 1
-            buffer.turnPhase = TurnPhase.IDLE
-            streamJob?.cancel()
-            buffer.optimisticUser = null
-            buffer.optimisticPreviewUris = emptyList()
-            buffer.activeMessage = null
-            buffer.activeTurnUsage = null
-            buffer.queuedSteers = emptyList()
-            publishNow()
-            sessionsVm.markIdle(id)
-            if (wasSending) {
-                scope.launch { runCatchingSuspend { core.api.abortChat(ChatSessionActionRequestDto(sessionId = id)) } }
-            }
-            return
-        }
         scope.launch {
-            runCatchingSuspend { core.api.abortChat(ChatSessionActionRequestDto(sessionId = id)) }.onFailure(reportError)
+            runCatchingSuspend { core.api.abortRun(userId, id) }.onFailure(reportError)
         }
         scope.launch {
             delay(CANCEL_TIMEOUT_MS)
@@ -686,17 +517,52 @@ class ChatStreamViewModel(
         }
     }
 
-    fun handleSessionUpdated(event: UserEvent.SessionUpdated) {
-        val ui = chatState.value
-        if (event.session.id == ui.sessionId && streamJob?.isActive != true && !ui.loading) {
-            if (event.session.isRunning) {
-                followCurrentSession(event.session.id, includeHistory = buffer.committedMessages.isEmpty())
-            }
+    fun switchMode(modeId: AgentMode) {
+        val userId = core.currentUserId() ?: return
+        val id = chatState.value.sessionId
+        buffer.modeId = modeId
+        publishNow()
+        if ("$userId:$id" !in createdSessions) return
+        scope.launch {
+            runCatchingSuspend { core.api.switchMode(userId, id, modeId) }.onFailure(reportError)
         }
     }
 
-    fun handleSessionDeleted(event: UserEvent.SessionDeleted) {
-        if (chatState.value.sessionId == event.sessionId) newChat()
+    fun approveTool(toolCallId: String, approved: Boolean, alwaysAllowCategory: Boolean = false) {
+        val userId = core.currentUserId() ?: return
+        val current = chatState.value
+        val id = current.sessionId
+        val workspaceUri = current.workspaceUri
+        buffer.pendingApprovals = buffer.pendingApprovals.filterNot { it.toolCallId == toolCallId }
+        publishNow()
+        if (streamJob?.isActive != true) {
+            followCurrentSession(userId, id, workspaceUri)
+        }
+        scope.launch {
+            runCatchingSuspend {
+                ensureSessionCreated(userId, id, workspaceUri)
+                core.api.approveToolCall(userId, id, toolCallId, approved, alwaysAllowCategory)
+            }.onFailure(reportError)
+        }
+    }
+
+    fun respondToolSuspension(toolCallId: String, resumeData: JsonElement) {
+        val userId = core.currentUserId() ?: return
+        val current = chatState.value
+        val id = current.sessionId
+        val workspaceUri = current.workspaceUri
+        buffer.pendingSuspensions = buffer.pendingSuspensions.filterNot { it.toolCallId == toolCallId }
+        buffer.turnPhase = TurnPhase.STREAMING
+        publishNow()
+        if (streamJob?.isActive != true) {
+            followCurrentSession(userId, id, workspaceUri)
+        }
+        scope.launch {
+            runCatchingSuspend {
+                ensureSessionCreated(userId, id, workspaceUri)
+                core.api.respondToolSuspension(userId, id, toolCallId, resumeData)
+            }.onFailure(reportError)
+        }
     }
 
     fun handleResyncRequired() {
@@ -718,50 +584,38 @@ class ChatStreamViewModel(
         stopTracking()
     }
 
-    private fun followCurrentSession(sessionId: String, includeHistory: Boolean = false) {
+    private fun followCurrentSession(userId: String, sessionId: String, workspaceUri: String) {
         stopTracking()
         streamJob = scope.launch {
-            var sawTurnDone = false
-            val result = runCatchingSuspend {
-                core.api.attachChatViewStream(id = sessionId, includeHistory = includeHistory).collect { ev ->
+            runCatchingSuspend {
+                ensureSessionCreated(userId, sessionId, workspaceUri)
+                core.api.streamSessionEvents(userId, sessionId).collect { ev ->
                     if (chatState.value.sessionId != sessionId) return@collect
-                    if (ev is UiStreamEvent.TurnDone) sawTurnDone = true
-                    dispatchUiEvent(sessionId, ev)
+                    dispatchControllerEvent(sessionId, ev)
+                    if (ev.str("type") == "agent_end") return@collect
                 }
+            }.onFailure { err ->
+                if (chatState.value.sessionId == sessionId) reportError(err)
             }
             if (chatState.value.sessionId != sessionId) return@launch
-            if (result.isFailure) {
-                result.exceptionOrNull()?.let(reportError)
-            }
             if (buffer.activeMessage != null || buffer.turnPhase != TurnPhase.IDLE) {
-                buffer.finalizeActiveTurn(aborted = buffer.activeTurnCancelled)
+                buffer.finalizeActiveTurn(
+                    aborted = buffer.activeTurnCancelled,
+                    keepSuspensions = buffer.pendingSuspensions.isNotEmpty(),
+                )
                 publishNow()
-            }
-            if (result.isSuccess && !sawTurnDone) {
-                val hist = runCatchingSuspend { core.api.sessionHistory(id = sessionId, limit = HISTORY_LIMIT) }.getOrNull()
-                if (hist != null && chatState.value.sessionId == sessionId) {
-                    buffer.applyHistoryReset(hist)
-                    publishNow()
-                }
             }
             sessionsVm.markIdle(sessionId)
             onRefreshBudget()
         }
     }
 
-    private fun dispatchUiEvent(sessionId: String, ev: UiStreamEvent) {
+    private fun dispatchControllerEvent(sessionId: String, ev: JsonObject) {
         if (chatState.value.sessionId != sessionId) return
-        when (buffer.reduce(ev)) {
+        when (buffer.reduceControllerEvent(ev)) {
             PublishUrgency.NOW -> publishNow()
             PublishUrgency.SOON -> publishSoon()
             PublishUrgency.NONE -> Unit
-        }
-    }
-
-    private fun onFirstFrame(sessionId: String, workspaceUri: String) {
-        val nowMillis = System.currentTimeMillis()
-        scope.launch {
-            sessionsVm.ensureLiveSession(sessionId, workspaceUri, nowMillis)
         }
     }
 
@@ -796,9 +650,8 @@ class ChatStreamViewModel(
 
     companion object {
         fun newSessionId(): String = UUID.randomUUID().toString()
-        private const val HISTORY_LIMIT = 200
+        private const val HISTORY_LIMIT = 80
         private const val PUBLISH_INTERVAL_MS = 16L
         private const val CANCEL_TIMEOUT_MS = 4000L
-        private const val STEER_SETTLE_TIMEOUT_MS = 1500L
     }
 }

@@ -1,5 +1,6 @@
+import type { WorkspaceToolsConfig } from "@mastra/core/workspace";
 import type { DirEntryDto, FileSearchMatchDto } from "@orch/protocol";
-import { MAX_SEARCH_RESULTS } from "@orch/protocol";
+import { createWorkspacePathNormalizer, MAX_SEARCH_RESULTS } from "@orch/protocol";
 import mime from "mime-types";
 
 export function isBinaryBuffer(buf: Uint8Array): boolean {
@@ -42,22 +43,39 @@ export function sortDirEntries(entries: DirEntryDto[]): DirEntryDto[] {
   });
 }
 
-export function parseGrepLines(
-  stdout: string,
+interface RipgrepJsonMatch {
+  type?: string;
+  data?: {
+    path?: { text?: string };
+    line_number?: number;
+    lines?: { text?: string };
+  };
+}
+
+export function parseRipgrepJson(
+  ndjson: string,
   maxResults = MAX_SEARCH_RESULTS,
 ): { matches: FileSearchMatchDto[]; truncated: boolean } {
   const matches: FileSearchMatchDto[] = [];
-  for (const line of stdout.split("\n")) {
-    if (!line) continue;
-    const firstColon = line.indexOf(":");
-    const secondColon = firstColon === -1 ? -1 : line.indexOf(":", firstColon + 1);
-    if (firstColon === -1 || secondColon === -1) continue;
-    const file = line.slice(0, firstColon).replace(/^\.\//, "");
-    const lineNum = Number.parseInt(line.slice(firstColon + 1, secondColon), 10);
-    const text = line.slice(secondColon + 1).trimEnd().slice(0, 300);
+  for (const rawLine of ndjson.split("\n")) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+    let parsed: RipgrepJsonMatch;
+    try {
+      parsed = JSON.parse(trimmed) as RipgrepJsonMatch;
+    } catch {
+      continue;
+    }
+    if (parsed.type !== "match" || !parsed.data?.path?.text) continue;
+    const relPath = parsed.data.path.text.replace(/^\.\//, "");
+    const lineNum =
+      typeof parsed.data.line_number === "number" ? parsed.data.line_number : null;
+    const text = parsed.data.lines?.text
+      ? parsed.data.lines.text.replace(/\r?\n$/, "").slice(0, 300)
+      : null;
     matches.push({
-      path: file,
-      line: Number.isFinite(lineNum) ? lineNum : null,
+      path: relPath,
+      line: lineNum,
       text,
     });
     if (matches.length >= maxResults) {
@@ -67,6 +85,27 @@ export function parseGrepLines(
   return { matches, truncated: false };
 }
 
-export function sanitizeUploadName(fileName: string): string {
-  return fileName.replace(/[^a-zA-Z0-9._-]/g, "_") || "upload.bin";
+const WORKSPACE_WRITE_TOOLS = new Set([
+  "mastra_workspace_write_file",
+  "mastra_workspace_edit_file",
+  "mastra_workspace_apply_patch",
+  "mastra_workspace_ast_edit",
+  "mastra_workspace_delete",
+]);
+
+export function createWorkspaceChangeHooks(opts: {
+  rootPath?: string;
+  onFileWritten?: (relPath: string) => void;
+}): WorkspaceToolsConfig {
+  const normalizePath = createWorkspacePathNormalizer(opts.rootPath);
+  return {
+    hooks: {
+      afterToolCall: ({ workspaceToolName, input, error }) => {
+        if (error || !opts.onFileWritten || !WORKSPACE_WRITE_TOOLS.has(workspaceToolName)) return;
+        if (input && typeof input === "object" && "path" in input && typeof input.path === "string" && input.path.trim()) {
+          opts.onFileWritten(normalizePath(input.path));
+        }
+      },
+    },
+  };
 }

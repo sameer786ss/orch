@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
-# One-time provisioning script for Ubuntu 24.04 LTS Google Cloud VM hosting @orch/cloud.
 set -euo pipefail
 
 export DEBIAN_FRONTEND=noninteractive
 
 echo "==> Installing system dependencies, Node 24 LTS, and Caddy..."
 sudo apt-get update -qq
-sudo apt-get install -y -qq --no-install-recommends ca-certificates curl gnupg debian-keyring debian-archive-keyring apt-transport-https
+sudo apt-get install -y -qq --no-install-recommends ca-certificates curl gnupg debian-keyring debian-archive-keyring apt-transport-https libsystemd0
 
 # Node.js 24 LTS (Nodesource)
 if ! node -v 2>/dev/null | grep -q '^v24\.'; then

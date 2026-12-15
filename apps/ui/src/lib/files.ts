@@ -1,65 +1,37 @@
 import {
-  downloadUploadBlob,
   readRawFileBlob,
   type DirEntryDto,
   type FileContentResponseDto,
   type FileListResponseDto,
 } from "@orch/api-client";
-import { classifyViewerKind, MAX_TEXT_FILE_BYTES, RASTER_EXTENSIONS } from "@orch/protocol";
-import { useArtifactsStore } from "./artifacts";
+import { RASTER_EXTENSIONS } from "@orch/protocol";
+import { useQuery } from "@tanstack/react-query";
+import { getActiveWorkspacePath, useCurrentWorkspace } from "./projects";
+import { queryClient, queryKeys } from "./queryClient";
 import { api, errorMessage } from "./transport";
-import { useWorkspaceStore } from "./workspaces";
 
-const UPLOAD_SCHEME = "upload://";
-
-let fileListCache: {
-  key: string;
-  entries: DirEntryDto[];
-} | null = null;
-let inflightFileList: {
-  key: string;
-  promise: Promise<DirEntryDto[]>;
-} | null = null;
-
-async function fetchWorkspaceFileIndex(
-  workspaceUri: string,
-  treeVersion: number,
-): Promise<DirEntryDto[]> {
-  const key = `${workspaceUri}:${treeVersion}`;
-  if (fileListCache?.key === key) {
-    return fileListCache.entries;
-  }
-  if (inflightFileList?.key === key) {
-    return inflightFileList.promise;
-  }
-
-  const promise = (async () => {
-    const { data, error } = await api.GET("/v1/files", {
-      params: { query: { workspaceUri } },
-    });
-    if (error || !data) {
-      throw new Error(errorMessage(error ?? "Failed to list workspace files"));
-    }
-    fileListCache = { key, entries: data.entries };
-    return data.entries;
-  })().finally(() => {
-    if (inflightFileList?.key === key) {
-      inflightFileList = null;
-    }
+async function fetchWorkspaceFileIndex(workspaceUri: string): Promise<DirEntryDto[]> {
+  return queryClient.fetchQuery({
+    queryKey: queryKeys.fileIndex(workspaceUri),
+    queryFn: async () => {
+      const { data, error } = await api.GET("/v1/files", {
+        params: { query: { workspaceUri } },
+      });
+      if (error || !data) {
+        throw new Error(errorMessage(error ?? "Failed to list workspace files"));
+      }
+      return data.entries;
+    },
+    staleTime: 60_000,
   });
-
-  inflightFileList = { key, promise };
-  return promise;
 }
 
 export async function listWorkspaceFiles(
   query: string,
   limit = 100,
 ): Promise<DirEntryDto[]> {
-  const ws = useWorkspaceStore.getState();
-  const workspaceUri = ws.activePath();
-  const treeVersion = useArtifactsStore.getState().treeVersion;
-  const entries = await fetchWorkspaceFileIndex(workspaceUri, treeVersion);
+  const workspaceUri = getActiveWorkspacePath();
+  const entries = await fetchWorkspaceFileIndex(workspaceUri);
 
   const q = query.trim().toLowerCase();
   return entries
@@ -68,59 +40,28 @@ export async function listWorkspaceFiles(
 }
 
 export async function listWorkspaceDir(dir = ""): Promise<FileListResponseDto> {
-  const ws = useWorkspaceStore.getState();
-  const workspaceUri = ws.activePath();
+  const workspaceUri = getActiveWorkspacePath();
   const reqDir = dir || ".";
 
-  const { data, error } = await api.GET("/v1/files", {
-    params: { query: { workspaceUri, dir: reqDir } },
+  return queryClient.fetchQuery({
+    queryKey: queryKeys.fileDir(workspaceUri, reqDir),
+    queryFn: async () => {
+      const { data, error } = await api.GET("/v1/files", {
+        params: { query: { workspaceUri, dir: reqDir } },
+      });
+      if (error || !data) {
+        throw new Error(errorMessage(error ?? "Failed to list directory"));
+      }
+      return data;
+    },
+    staleTime: 60_000,
   });
-  if (error || !data) {
-    throw new Error(errorMessage(error ?? "Failed to list directory"));
-  }
-  return data;
 }
 
-export async function readTextFile(path: string): Promise<FileContentResponseDto> {
-  const ws = useWorkspaceStore.getState();
-  const workspaceUri = ws.activePath();
-
-  if (path.startsWith(UPLOAD_SCHEME)) {
-    const key = path.slice(UPLOAD_SCHEME.length);
-    const blob = await downloadUploadBlob(api, { workspaceUri, key });
-    const mime = blob.type || "application/octet-stream";
-    const buf = await blob.arrayBuffer();
-    const bytes = new Uint8Array(buf);
-    const sample = bytes.subarray(0, 4096);
-    const hasNull = sample.some((b) => b === 0);
-    const isBinary = hasNull || mime.startsWith("image/") || mime === "application/pdf";
-    const viewerKind = classifyViewerKind(key, mime, isBinary);
-    if (isBinary) {
-      return {
-        path: key,
-        mime,
-        isBinary: true,
-        viewerKind,
-        content: null,
-        truncated: false,
-        sizeBytes: bytes.byteLength,
-      };
-    }
-    const truncated = bytes.byteLength > MAX_TEXT_FILE_BYTES;
-    const text = new TextDecoder("utf-8", { fatal: false }).decode(
-      truncated ? bytes.subarray(0, MAX_TEXT_FILE_BYTES) : bytes,
-    );
-    return {
-      path: key,
-      mime,
-      isBinary: false,
-      viewerKind,
-      content: text,
-      truncated,
-      sizeBytes: bytes.byteLength,
-    };
-  }
-
+async function fetchTextFile(
+  workspaceUri: string,
+  path: string,
+): Promise<FileContentResponseDto> {
   const { data, error } = await api.GET("/v1/files/content", {
     params: { query: { workspaceUri, path } },
   });
@@ -128,6 +69,24 @@ export async function readTextFile(path: string): Promise<FileContentResponseDto
     throw new Error(errorMessage(error ?? "Failed to read file"));
   }
   return data;
+}
+
+export async function readTextFile(path: string): Promise<FileContentResponseDto> {
+  const workspaceUri = getActiveWorkspacePath();
+  return queryClient.fetchQuery({
+    queryKey: queryKeys.fileContent(workspaceUri, path),
+    queryFn: () => fetchTextFile(workspaceUri, path),
+    staleTime: 30_000,
+  });
+}
+
+export function useFileContentQuery(path: string, enabled = true) {
+  const { workspacePath } = useCurrentWorkspace();
+  return useQuery({
+    queryKey: queryKeys.fileContent(workspacePath, path),
+    queryFn: () => fetchTextFile(workspacePath, path),
+    enabled: enabled && Boolean(path),
+  });
 }
 
 const RASTER_EXT_SET = new Set<string>(RASTER_EXTENSIONS);
@@ -139,7 +98,6 @@ export interface PlatformAttachmentInput {
   sizeBytes: number;
   isImage: boolean;
   previewUrl?: string;
-  uploadKey?: string;
   width?: number;
   height?: number;
   file?: File;
@@ -153,7 +111,43 @@ export function revokeAttachmentPreviews(items: PlatformAttachmentInput[]): void
   }
 }
 
-async function fileToAttachment(file: File, imageExts: Set<string>): Promise<PlatformAttachmentInput> {
+export interface MastraFileAttachment {
+  data: string;
+  mediaType: string;
+  filename?: string;
+}
+
+async function fileToBase64(file: File): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+export async function attachmentsToMastraFiles(
+  items: PlatformAttachmentInput[],
+): Promise<MastraFileAttachment[]> {
+  const out: MastraFileAttachment[] = [];
+  for (const item of items) {
+    if (!item.file) continue;
+    const mediaType = item.mime || item.file.type || "application/octet-stream";
+    const base64 = await fileToBase64(item.file);
+    out.push({
+      data: `data:${mediaType};base64,${base64}`,
+      mediaType,
+      filename: item.name,
+    });
+  }
+  return out;
+}
+
+async function fileToAttachment(
+  file: File,
+  imageExts: Set<string>,
+): Promise<PlatformAttachmentInput> {
   const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
   const isImage = file.type.startsWith("image/") || imageExts.has(ext);
   const previewUrl = isImage ? URL.createObjectURL(file) : undefined;
@@ -206,7 +200,9 @@ export async function pickAttachmentFiles(opts: {
   return Promise.all(files.map((f) => fileToAttachment(f, imageSet)));
 }
 
-export function subscribeAttachmentDrop(cb: (items: PlatformAttachmentInput[]) => void): () => void {
+export function subscribeAttachmentDrop(
+  cb: (items: PlatformAttachmentInput[]) => void,
+): () => void {
   if (typeof window === "undefined") return () => {};
   const onDragOver = (e: DragEvent) => {
     if (e.dataTransfer?.types.includes("Files")) {
@@ -228,15 +224,13 @@ export function subscribeAttachmentDrop(cb: (items: PlatformAttachmentInput[]) =
 }
 
 export async function readBinaryFile(path: string): Promise<ArrayBuffer> {
-  const ws = useWorkspaceStore.getState();
-  const workspaceUri = ws.activePath();
-
-  if (path.startsWith(UPLOAD_SCHEME)) {
-    const key = path.slice(UPLOAD_SCHEME.length);
-    const blob = await downloadUploadBlob(api, { workspaceUri, key });
-    return blob.arrayBuffer();
-  }
-
-  const blob = await readRawFileBlob(api, { workspaceUri, path });
-  return blob.arrayBuffer();
+  const workspaceUri = getActiveWorkspacePath();
+  return queryClient.fetchQuery({
+    queryKey: queryKeys.fileBinary(workspaceUri, path),
+    queryFn: async () => {
+      const blob = await readRawFileBlob(api, { workspaceUri, path });
+      return blob.arrayBuffer();
+    },
+    staleTime: 30_000,
+  });
 }

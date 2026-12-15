@@ -1,8 +1,4 @@
-import type {
-  AttachmentRefDto,
-  UiStreamEventDto,
-  UserEventDto,
-} from "@orch/protocol";
+import type { UserEventDto } from "@orch/protocol";
 import { EventSourceParserStream } from "eventsource-parser/stream";
 import createClient, { type Middleware } from "openapi-fetch";
 import type { paths } from "./schema.d.ts";
@@ -106,34 +102,6 @@ export async function* streamSseJson<T>(
   }
 }
 
-export async function streamChatEvents(
-  client: OrchFetchClient,
-  params: {
-    sessionId: string;
-    includeHistory?: boolean;
-    signal?: AbortSignal;
-  },
-): Promise<AsyncGenerator<UiStreamEventDto, void, unknown>> {
-  const headers = { Accept: "text/event-stream" };
-
-  const res = await client.GET("/v1/chat/{id}/stream", {
-    params: {
-      path: { id: params.sessionId },
-      query:
-        params.includeHistory !== undefined
-          ? { includeHistory: params.includeHistory }
-          : undefined,
-    },
-    headers,
-    parseAs: "stream",
-    signal: params.signal,
-  });
-  if (!res.response.ok || !res.data) {
-    throw toOrchHttpError(res.response.status, res.error);
-  }
-  return streamSseJson<UiStreamEventDto>(res.data, params.signal);
-}
-
 export async function streamUserEvents(
   client: OrchFetchClient,
   params: {
@@ -158,57 +126,6 @@ export async function streamUserEvents(
     throw toOrchHttpError(res.response.status, res.error);
   }
   return streamSseJson<UserEventDto>(res.data, params.signal);
-}
-
-export async function uploadBinaryFile(
-  client: OrchFetchClient,
-  params: {
-    workspaceUri: string;
-    sessionId: string;
-    name?: string;
-    width?: number;
-    height?: number;
-    mime: string;
-    body: Blob | ArrayBuffer | Uint8Array;
-    signal?: AbortSignal;
-  },
-): Promise<AttachmentRefDto> {
-  const res = await client.POST("/v1/uploads", {
-    params: {
-      query: {
-        workspaceUri: params.workspaceUri,
-        sessionId: params.sessionId,
-        name: params.name,
-        width: params.width,
-        height: params.height,
-      },
-    },
-    headers: {
-      "Content-Type": params.mime,
-    },
-    body: params.body as unknown as string,
-    bodySerializer: (b) => b as BodyInit,
-    signal: params.signal,
-  });
-  if (!res.response.ok || !res.data) {
-    throw toOrchHttpError(res.response.status, res.error);
-  }
-  return res.data;
-}
-
-export async function downloadUploadBlob(
-  client: OrchFetchClient,
-  params: { workspaceUri: string; key: string; signal?: AbortSignal },
-): Promise<Blob> {
-  const res = await client.GET("/v1/uploads", {
-    params: { query: { workspaceUri: params.workspaceUri, key: params.key } },
-    parseAs: "blob",
-    signal: params.signal,
-  });
-  if (!res.response.ok || !res.data) {
-    throw toOrchHttpError(res.response.status, res.error);
-  }
-  return res.data as unknown as Blob;
 }
 
 export async function readRawFileBlob(

@@ -228,6 +228,8 @@ export function createDesktopRuntime(): AppRuntime {
   return {
     kind: "desktop",
     target: "local",
+    apiBaseUrl: "http://orch.local",
+    fetch: localPortFetch,
     api: createOrchClient({
       baseUrl: "http://orch.local",
       getToken: () => null,

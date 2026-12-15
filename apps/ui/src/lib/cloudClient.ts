@@ -1,14 +1,17 @@
 import {
   DEFAULT_CLOUD_API_URL,
   createOrchClient,
-  type DictationClientFrameDto,
-  type DictationEventDto,
   type TerminalClientFrameDto,
   type TerminalServerFrameDto,
 } from "@orch/api-client";
+import { StreamingTranscriber } from "assemblyai";
 import { startPcm16Capture, type PcmCaptureHandle } from "./pcmAudioWorklet";
 
-export type DictationEvent = DictationEventDto;
+export type DictationEvent =
+  | { type: "partial"; text: string }
+  | { type: "final"; text: string }
+  | { type: "stopped" }
+  | { type: "error"; message: string };
 
 export type TerminalEvent =
   | { type: "data"; data: string }
@@ -18,7 +21,7 @@ export type TerminalEvent =
 const UTF8_ENCODER = new TextEncoder();
 const activeCloudTerminals = new Map<string, WebSocket>();
 let dictationHandle: PcmCaptureHandle | null = null;
-let dictationWs: WebSocket | null = null;
+let activeTranscriber: StreamingTranscriber | null = null;
 let dictationCb: ((ev: DictationEvent) => void) | null = null;
 
 export function newId(): string {
@@ -43,55 +46,63 @@ export const webSessionCloudApi = createOrchClient({
 });
 
 export async function openCloudDictation(
-  token: string | null,
+  token: string,
   cb: (ev: DictationEvent) => void,
 ): Promise<void> {
   await stopCloudDictation();
   dictationCb = cb;
 
-  const wsBase = DEFAULT_CLOUD_API_URL.replace(/^https:/, "wss:").replace(/^http:/, "ws:");
-  const ws = new WebSocket(
-    `${wsBase}/v1/transcribe/ws`,
-    token ? ["orch-bearer", token] : undefined,
-  );
-  ws.binaryType = "arraybuffer";
-  dictationWs = ws;
+  const transcriber = new StreamingTranscriber({
+    token,
+    sampleRate: 16_000,
+    formatTurns: true,
+  });
+  activeTranscriber = transcriber;
 
-  await new Promise<void>((resolve, reject) => {
-    ws.onopen = () => resolve();
-    ws.onerror = () => reject(new Error("Voice streaming connection failed"));
+  transcriber.on("turn", (turn) => {
+    const text = turn.transcript ?? "";
+    if (!text.trim()) return;
+    dictationCb?.({
+      type: turn.end_of_turn ? "final" : "partial",
+      text,
+    });
   });
 
-  ws.onmessage = (ev) => {
-    if (typeof ev.data !== "string") return;
-    const msg = JSON.parse(ev.data) as DictationEvent;
-    dictationCb?.(msg);
-  };
+  transcriber.on("error", (err) => {
+    dictationCb?.({
+      type: "error",
+      message: err instanceof Error ? err.message : "Voice transcription failed",
+    });
+  });
 
-  ws.onclose = () => {
+  transcriber.on("close", () => {
+    if (activeTranscriber === transcriber) {
+      activeTranscriber = null;
+    }
     dictationCb?.({ type: "stopped" });
-  };
+  });
+
+  await transcriber.connect();
 
   dictationHandle = await startPcm16Capture((pcmBytes) => {
-    if (ws.readyState === WebSocket.OPEN) {
-      ws.send(pcmBytes);
+    if (activeTranscriber === transcriber) {
+      transcriber.sendAudio(pcmBytes);
     }
   });
 }
 
 export async function stopCloudDictation(): Promise<void> {
   const handle = dictationHandle;
-  const ws = dictationWs;
+  const transcriber = activeTranscriber;
+  const cb = dictationCb;
   dictationHandle = null;
-  dictationWs = null;
-  if (handle) await handle.stop();
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    const frame: DictationClientFrameDto = { type: "Terminate" };
-    ws.send(JSON.stringify(frame));
-    ws.close();
-  }
-  dictationCb?.({ type: "stopped" });
+  activeTranscriber = null;
   dictationCb = null;
+  if (handle) await handle.stop();
+  if (transcriber) {
+    await transcriber.close().catch(() => undefined);
+  }
+  cb?.({ type: "stopped" });
 }
 
 export async function openCloudTerminal(

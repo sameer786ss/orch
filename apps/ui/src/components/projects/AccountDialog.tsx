@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { Progress as ProgressPrimitive } from "radix-ui";
 import { useAuthStore } from "../../lib/auth";
-import { useChatStore } from "../../lib/store";
+import { useBudgetQuery } from "../../lib/projects";
 import { formatBudgetResetDate, formatUsd } from "../../lib/utils";
 import { Avatar } from "../common/Avatar";
 import { Button } from "../ui/Button";
@@ -18,7 +18,7 @@ export function AccountDialog() {
   const setOpen = useAccountDialog((s) => s.setOpen);
   const user = useAuthStore((s) => s.user);
   const signOut = useAuthStore((s) => s.signOut);
-  const budget = useChatStore((s) => s.budget);
+  const { data: budget } = useBudgetQuery();
   const ratio = budget && budget.limitUsd > 0 ? Math.min(1, Math.max(0, budget.spentUsd / budget.limitUsd)) : 0;
   const pct = Math.round(ratio * 100);
   const level = pct >= 90 ? "danger" : pct >= 75 ? "warn" : undefined;

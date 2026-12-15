@@ -49,7 +49,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.orch.app.chat.ChatRow
-import com.orch.app.chat.CompactionRow
 import com.orch.app.chat.CopyRow
 import com.orch.app.chat.EarlierRow
 import com.orch.app.chat.NoticeRow
@@ -58,14 +57,11 @@ import com.orch.app.chat.QueuedRow
 import com.orch.app.chat.TextRow
 import com.orch.app.chat.UserRow
 import com.orch.app.chat.WorkRow
-import com.orch.app.protocol.AttachmentViewDto
-import com.orch.app.protocol.FileDiffDocumentDto
-import com.orch.app.protocol.MessageItemView
+import com.orch.app.protocol.ChatItem
+import com.orch.app.protocol.MessageAttachment
 import com.orch.app.protocol.ToolCallStatus
-import com.orch.app.protocol.ToolDiffSummaryDto
-import com.orch.app.protocol.ToolDisplayInfoDto
+import com.orch.app.protocol.ToolDisplayInfo
 import com.orch.app.protocol.ToolIcon
-import com.orch.app.ui.components.InlineDiffCard
 import com.orch.app.ui.components.OrchBanner
 import com.orch.app.ui.components.OrchCopyButton
 import com.orch.app.ui.icons.Codicon
@@ -85,21 +81,16 @@ import java.util.Locale
 @Composable
 fun ChatRowView(
     row: ChatRow,
-    workspaceUri: String,
     connectorIcons: Map<String, String> = emptyMap(),
-    loadUpload: suspend (String, String) -> File?,
-    loadDiff: suspend (String) -> FileDiffDocumentDto,
     onOpenFile: (String) -> Unit,
-    onOpenDiff: (ToolDiffSummaryDto) -> Unit,
     onLoadEarlier: () -> Unit
 ) {
     when (row) {
-        is UserRow -> UserBubble(row, workspaceUri, loadUpload, onOpenFile)
+        is UserRow -> UserBubble(row)
         is QueuedRow -> QueuedBubble(row)
-        is WorkRow -> WorkBlock(row, connectorIcons, loadDiff, onOpenFile, onOpenDiff)
+        is WorkRow -> WorkBlock(row, connectorIcons, onOpenFile)
         is TextRow -> ChatMarkdown(row.text, incremental = row.live)
         is PendingRow -> OrchShimmerText(row.label)
-        is CompactionRow -> CompactionNotice(row)
         is NoticeRow -> OrchBanner(text = row.text, isError = row.isError)
         is CopyRow -> CopyAction(row.text, ts = row.ts)
         is EarlierRow -> EarlierButton(row.loading, row.failed, onLoadEarlier)
@@ -122,9 +113,6 @@ private fun Modifier.maxWidthFraction(fraction: Float, maxCap: androidx.compose.
 @Composable
 private fun UserBubble(
     row: UserRow,
-    workspaceUri: String,
-    loadUpload: suspend (String, String) -> File?,
-    onOpenFile: (String) -> Unit
 ) {
     Column(
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -140,7 +128,7 @@ private fun UserBubble(
                     .padding(bottom = if (row.text.isNotBlank()) 4.dp else 0.dp)
             ) {
                 row.attachments.forEachIndexed { index, attachment ->
-                    AttachmentChip(attachment, workspaceUri, row.previewUris.getOrNull(index), loadUpload, onOpenFile)
+                    AttachmentChip(attachment, row.previewUris.getOrNull(index))
                 }
             }
         }
@@ -256,32 +244,10 @@ private fun QueuedBubble(row: QueuedRow) {
 
 @Composable
 private fun AttachmentChip(
-    attachment: AttachmentViewDto,
-    workspaceUri: String,
+    attachment: MessageAttachment,
     previewUri: String?,
-    loadUpload: suspend (String, String) -> File?,
-    onOpenFile: (String) -> Unit
 ) {
-    val path = attachment.path
-    val uploadKey = attachment.uploadKey
-    val uploadFile by produceState<File?>(null, workspaceUri, uploadKey, attachment.isImage, previewUri) {
-        value = if (previewUri == null && attachment.isImage && !uploadKey.isNullOrBlank()) {
-            loadUpload(workspaceUri, uploadKey)
-        } else {
-            null
-        }
-    }
-    val targetPath = when {
-        !path.isNullOrBlank() -> path
-        !uploadKey.isNullOrBlank() -> "upload://$uploadKey"
-        !previewUri.isNullOrBlank() -> "$previewUri#name=${Uri.encode(attachment.name)}"
-        else -> null
-    }
-    val openModifier = if (targetPath != null) {
-        Modifier.clickable(role = Role.Button) { onOpenFile(targetPath) }
-    } else {
-        Modifier
-    }
+    val imageModel = previewUri ?: attachment.dataUri
     val imageDescription = remember(attachment) {
         listOfNotNull(attachment.name, attachment.mime?.takeIf { it.isNotBlank() }).joinToString(", ")
     }
@@ -290,27 +256,14 @@ private fun AttachmentChip(
         .clip(MaterialTheme.shapes.medium)
         .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.84f))
         .border(OrchGlass.CardBorder, MaterialTheme.shapes.medium)
-        .then(openModifier)
 
     when {
-        attachment.isImage && previewUri != null -> AsyncImage(
-            model = previewUri,
+        attachment.isImage && imageModel != null -> AsyncImage(
+            model = imageModel,
             contentDescription = imageDescription,
             contentScale = ContentScale.Crop,
             modifier = imageTileModifier
         )
-        attachment.isImage && !uploadKey.isNullOrBlank() -> {
-            if (uploadFile != null) {
-                AsyncImage(
-                    model = uploadFile,
-                    contentDescription = imageDescription,
-                    contentScale = ContentScale.Crop,
-                    modifier = imageTileModifier
-                )
-            } else {
-                Box(modifier = imageTileModifier)
-            }
-        }
         else -> {
             val detailLabel = remember(attachment.mime) {
                 attachment.mime
@@ -327,7 +280,6 @@ private fun AttachmentChip(
                     .clip(MaterialTheme.shapes.small)
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.84f))
                     .border(OrchGlass.CardBorder, MaterialTheme.shapes.small)
-                    .then(openModifier)
                     .padding(horizontal = 10.dp, vertical = 6.dp)
             ) {
                 FileIcon(
@@ -355,10 +307,10 @@ private fun AttachmentChip(
     }
 }
 
-private fun liveWorkStatus(items: List<MessageItemView>): String {
+private fun liveWorkStatus(items: List<ChatItem>): String {
     for (i in items.indices.reversed()) {
         val item = items[i]
-        if (item is MessageItemView.ToolCall && item.status == ToolCallStatus.RUNNING) {
+        if (item is ChatItem.ToolCall && item.status == ToolCallStatus.RUNNING) {
             val target = (item.display.filename ?: item.display.targetText ?: "")
                 .replace(Whitespace, " ")
                 .trim()
@@ -372,9 +324,7 @@ private fun liveWorkStatus(items: List<MessageItemView>): String {
 private fun WorkBlock(
     row: WorkRow,
     connectorIcons: Map<String, String>,
-    loadDiff: suspend (String) -> FileDiffDocumentDto,
-    onOpenFile: (String) -> Unit,
-    onOpenDiff: (ToolDiffSummaryDto) -> Unit
+    onOpenFile: (String) -> Unit
 ) {
     var toggled by rememberSaveable(row.key, row.live) { mutableStateOf<Boolean?>(null) }
     val open = toggled ?: row.live
@@ -464,8 +414,8 @@ private fun WorkBlock(
             ) {
                 row.items.forEach { item ->
                     when (item) {
-                        is MessageItemView.Reasoning -> ThinkingBlock(item)
-                        is MessageItemView.ToolCall -> ToolRow(item, connectorIcons, loadDiff, onOpenFile, onOpenDiff)
+                        is ChatItem.Reasoning -> ThinkingBlock(item)
+                        is ChatItem.ToolCall -> ToolRow(item, connectorIcons, onOpenFile)
                         else -> Unit
                     }
                 }
@@ -475,7 +425,7 @@ private fun WorkBlock(
 }
 
 @Composable
-private fun ThinkingBlock(item: MessageItemView.Reasoning) {
+private fun ThinkingBlock(item: ChatItem.Reasoning) {
     var toggled by rememberSaveable(item.id, item.active) { mutableStateOf<Boolean?>(null) }
     val open = toggled ?: item.active
     val liveMs = rememberLiveDurationMs(item.active, item.durationMs)
@@ -547,16 +497,14 @@ private fun ThinkingBlock(item: MessageItemView.Reasoning) {
 
 @Composable
 private fun ToolRow(
-    item: MessageItemView.ToolCall,
+    item: ChatItem.ToolCall,
     connectorIcons: Map<String, String>,
-    loadDiff: suspend (String) -> FileDiffDocumentDto,
-    onOpenFile: (String) -> Unit,
-    onOpenDiff: (ToolDiffSummaryDto) -> Unit
+    onOpenFile: (String) -> Unit
 ) {
     var expanded by rememberSaveable(item.id) { mutableStateOf(false) }
     val output = item.output?.trim().orEmpty()
-    val diff = item.diff
-    val expandable = output.isNotEmpty() || diff != null
+    val display = item.display
+    val expandable = output.isNotEmpty()
 
     val chevronRotation by animateFloatAsState(
         targetValue = if (expanded) 90f else 0f,
@@ -582,17 +530,17 @@ private fun ToolRow(
         ) {
             if (item.status == ToolCallStatus.RUNNING) {
                 OrchShimmerText(
-                    text = item.display.activeLabel,
+                    text = display.activeLabel,
                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
                 )
             } else {
                 Text(
-                    text = item.display.label,
+                    text = display.label,
                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            ToolTarget(item.display, connectorIcons, onOpenFile, Modifier.weight(1f, fill = false))
+            ToolTarget(display, connectorIcons, onOpenFile, Modifier.weight(1f, fill = false))
             if (item.status == ToolCallStatus.ERROR) {
                 Codicon(
                     glyph = Codicons.Warning,
@@ -623,14 +571,7 @@ private fun ToolRow(
                     .fillMaxWidth()
                     .padding(top = 4.dp, bottom = 6.dp)
             ) {
-                if (diff != null) {
-                    InlineDiffCard(
-                        summary = diff,
-                        loadDiff = loadDiff,
-                        onOpenFullDiff = onOpenDiff
-                    )
-                }
-                if (output.isNotEmpty() && (diff == null || item.status == ToolCallStatus.ERROR)) {
+                if (output.isNotEmpty()) {
                     Text(
                         text = output,
                         style = MaterialTheme.typography.bodyMedium,
@@ -663,7 +604,7 @@ private fun toolIconGlyph(icon: ToolIcon): String = when (icon) {
 
 @Composable
 private fun ToolTarget(
-    display: ToolDisplayInfoDto,
+    display: ToolDisplayInfo,
     connectorIcons: Map<String, String>,
     onOpenFile: (String) -> Unit,
     modifier: Modifier
@@ -716,7 +657,7 @@ private fun ToolTarget(
 }
 
 @Composable
-private fun FileTag(display: ToolDisplayInfoDto, filename: String, onOpenFile: (String) -> Unit, modifier: Modifier) {
+private fun FileTag(display: ToolDisplayInfo, filename: String, onOpenFile: (String) -> Unit, modifier: Modifier) {
     val path = display.fullPath
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -748,23 +689,7 @@ private fun FileTag(display: ToolDisplayInfoDto, filename: String, onOpenFile: (
         display.lineRange?.let {
             Text(it, style = metricStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        display.addedLines?.takeIf { it > 0L }?.let {
-            Text("+$it", style = metricStyle, color = OrchTheme.colors.success)
-        }
-        display.removedLines?.takeIf { it > 0L }?.let {
-            Text("-$it", style = metricStyle, color = MaterialTheme.colorScheme.error)
-        }
     }
-}
-
-@Composable
-private fun CompactionNotice(row: CompactionRow) {
-    Text(
-        text = if (row.originalMessageCount > 0) "Compacted ${row.originalMessageCount} messages" else "Context compacted",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(vertical = 4.dp)
-    )
 }
 
 private fun formatMessageTime(ts: Long?): String? {

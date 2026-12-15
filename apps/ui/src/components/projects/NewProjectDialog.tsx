@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { create } from "zustand";
 import { Checkbox as CheckboxPrimitive, Label as LabelPrimitive, Tabs as TabsPrimitive } from "radix-ui";
 import { runtime } from "../../lib/runtime";
-import { useWorkspaceStore } from "../../lib/workspaces";
+import { useWorkspaceSelection } from "../../lib/projects";
 import { DesktopPcLogo, FinderLogo } from "../common/BrandIcons";
 import { Button } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
@@ -17,11 +17,11 @@ export const useNewProjectDialog = create<{
 }));
 
 function LocalView({ onDone }: { onDone: () => void }) {
-  const pickAndOpen = useWorkspaceStore((s) => s.pickAndOpenLocal);
-  const createLocalFolder = useWorkspaceStore((s) => s.createLocal);
-  const busy = useWorkspaceStore((s) => s.busy);
-  const workspaceError = useWorkspaceStore((s) => s.error);
-  const dismissError = useWorkspaceStore((s) => s.dismissError);
+  const pickAndOpen = useWorkspaceSelection((s) => s.pickAndOpenLocal);
+  const createLocalFolder = useWorkspaceSelection((s) => s.createLocal);
+  const busy = useWorkspaceSelection((s) => s.busy);
+  const workspaceError = useWorkspaceSelection((s) => s.error);
+  const dismissError = useWorkspaceSelection((s) => s.dismissError);
   const [tab, setTab] = useState<"open" | "create">("open");
   const [parentDir, setParentDir] = useState("");
   const [folderName, setFolderName] = useState("");
@@ -151,10 +151,10 @@ function LocalView({ onDone }: { onDone: () => void }) {
 }
 
 function CloudView({ onDone }: { onDone: () => void }) {
-  const createCloudProject = useWorkspaceStore((s) => s.createCloud);
-  const busy = useWorkspaceStore((s) => s.busy);
-  const workspaceError = useWorkspaceStore((s) => s.error);
-  const dismissError = useWorkspaceStore((s) => s.dismissError);
+  const createCloudProject = useWorkspaceSelection((s) => s.createCloud);
+  const busy = useWorkspaceSelection((s) => s.busy);
+  const workspaceError = useWorkspaceSelection((s) => s.error);
+  const dismissError = useWorkspaceSelection((s) => s.dismissError);
 
   const [name, setName] = useState("");
   const [folderPath, setFolderPath] = useState("");
@@ -232,7 +232,7 @@ function CloudView({ onDone }: { onDone: () => void }) {
 export function NewProjectDialog() {
   const open = useNewProjectDialog((s) => s.open);
   const setOpen = useNewProjectDialog((s) => s.setOpen);
-  const dismissWorkspaceError = useWorkspaceStore((s) => s.dismissError);
+  const dismissWorkspaceError = useWorkspaceSelection((s) => s.dismissError);
 
   useEffect(() => {
     if (open) {

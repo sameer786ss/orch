@@ -59,7 +59,11 @@ export function scrubSentryUrl(
 ): string {
   try {
     const parsed = new URL(raw, fallbackOrigin);
-    for (const key of Array.from(parsed.searchParams.keys())) {
+    const keys: string[] = [];
+    parsed.searchParams.forEach((_val, key) => {
+      keys.push(key);
+    });
+    for (const key of keys) {
       if (SENSITIVE_QUERY_RE.test(key)) {
         parsed.searchParams.set(key, "[Filtered]");
       }

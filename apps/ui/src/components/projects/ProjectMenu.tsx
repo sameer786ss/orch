@@ -1,4 +1,8 @@
-import { useWorkspaceStore, type WorkspaceRef } from "../../lib/workspaces";
+import {
+  useCurrentWorkspace,
+  useWorkspaceSelection,
+  type WorkspaceRef,
+} from "../../lib/projects";
 import { Button } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from "../ui/Menu";
@@ -10,7 +14,7 @@ export function ProjectIcon({ open }: { project?: WorkspaceRef; open?: boolean }
 }
 
 function OpenProjectItems() {
-  const locked = useWorkspaceStore((s) => s.busy);
+  const locked = useWorkspaceSelection((s) => s.busy);
   const openProjectDialog = useNewProjectDialog((s) => s.setOpen);
   return (
     <MenuItem disabled={locked} onSelect={() => openProjectDialog(true)}>
@@ -26,11 +30,10 @@ function OpenProjectItems() {
 }
 
 export function ProjectMenu() {
-  const current = useWorkspaceStore((s) => s.current);
-  const all = useWorkspaceStore((s) => s.projects);
-  const switchTo = useWorkspaceStore((s) => s.select);
-  const selectGeneral = useWorkspaceStore((s) => s.selectGeneral);
-  const locked = useWorkspaceStore((s) => s.busy);
+  const { current, projects: all } = useCurrentWorkspace();
+  const switchTo = useWorkspaceSelection((s) => s.select);
+  const selectGeneral = useWorkspaceSelection((s) => s.selectGeneral);
+  const locked = useWorkspaceSelection((s) => s.busy);
 
   return (
     <Menu>
@@ -45,7 +48,7 @@ export function ProjectMenu() {
         <MenuItem
           disabled={locked}
           selected={current === null}
-          onSelect={() => current !== null && void selectGeneral()}
+          onSelect={() => current !== null && selectGeneral()}
         >
           <Codicon name="comment" />
           <span className="row-label">
@@ -60,7 +63,7 @@ export function ProjectMenu() {
             key={project.id}
             disabled={locked}
             selected={project.id === current?.id}
-            onSelect={() => project.id !== current?.id && void switchTo(project.id)}
+            onSelect={() => project.id !== current?.id && switchTo(project.id)}
           >
             <ProjectIcon project={project} />
             <span className="row-label">{project.name}</span>
@@ -72,4 +75,3 @@ export function ProjectMenu() {
     </Menu>
   );
 }
-

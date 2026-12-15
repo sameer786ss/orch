@@ -1,31 +1,18 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
-import type { ToolDiffSummaryDto } from "@orch/protocol";
-import { clearDiffCache } from "./diffs";
 import { clearMediaUrlCache } from "./images";
+import { getActiveWorkspace } from "./projects";
+import { queryClient } from "./queryClient";
 import { addSentryBreadcrumb } from "./sentry";
 import { newId } from "./transport";
 import { getBasename, getExt, toRelativeWorkspacePath, type DocumentArtifactKind } from "./utils";
-import { useWorkspaceStore } from "./workspaces";
 
 function normalizeWorkspacePath(filePath: string): string {
-  if (filePath.startsWith("upload://")) return filePath;
-  const current = useWorkspaceStore.getState().current;
+  const current = getActiveWorkspace();
   return toRelativeWorkspacePath(filePath, current?.path, current?.repoDir);
 }
 
-function artifactDisplayName(cleanPath: string): string {
-  if (cleanPath.startsWith("upload://")) {
-    const rawName = getBasename(cleanPath.slice("upload://".length));
-    return rawName.replace(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-/i,
-      "",
-    ) || rawName;
-  }
-  return getBasename(cleanPath);
-}
-
-export type ArtifactKind = "file" | "diff" | "terminal" | DocumentArtifactKind;
+export type ArtifactKind = "file" | "terminal" | DocumentArtifactKind;
 
 function resolveArtifactKind(filePath: string): ArtifactKind {
   const ext = getExt(filePath);
@@ -41,7 +28,6 @@ export interface ArtifactTab {
   kind: ArtifactKind;
   path?: string;
   label?: string;
-  diff?: ToolDiffSummaryDto;
 }
 
 interface ArtifactsState {
@@ -49,16 +35,13 @@ interface ArtifactsState {
   activeId: string | null;
   panelOpen: boolean;
   maximized: boolean;
-  treeVersion: number;
   fileVersions: Record<string, number>;
 }
 
 interface ArtifactsActions {
   openFile: (path: string) => void;
-  openDiff: (summary: ToolDiffSummaryDto) => void;
   openTerminal: () => void;
-  fileWritten: (path: string) => void;
-  bumpTreeVersion: () => void;
+  fileWritten: (path: string, workspaceUri?: string) => void;
   dropWorkspaceTabs: () => void;
   closeTab: (id: string) => void;
   setActive: (id: string) => void;
@@ -72,7 +55,6 @@ const INITIAL_STATE: ArtifactsState = {
   activeId: null,
   panelOpen: false,
   maximized: false,
-  treeVersion: 0,
   fileVersions: {},
 };
 
@@ -104,30 +86,7 @@ export const useArtifactsStore = create(
             id,
             kind,
             path: cleanPath,
-            label: artifactDisplayName(cleanPath),
-          });
-          s.activeId = id;
-        }
-        s.panelOpen = true;
-      });
-    },
-
-    openDiff: (summary: ToolDiffSummaryDto) => {
-      const cleanPath = normalizeWorkspacePath(summary.path);
-      addSentryBreadcrumb("ui", "open artifact diff");
-      set((s) => {
-        const id = `diff:${summary.id}`;
-        const existing = s.tabs.find((t) => t.id === id);
-        if (existing) {
-          existing.diff = { ...summary, path: cleanPath };
-          s.activeId = existing.id;
-        } else {
-          s.tabs.push({
-            id,
-            kind: "diff",
-            path: cleanPath,
             label: getBasename(cleanPath),
-            diff: { ...summary, path: cleanPath },
           });
           s.activeId = id;
         }
@@ -145,28 +104,22 @@ export const useArtifactsStore = create(
       });
     },
 
-    fileWritten: (rawPath: string) => {
+    fileWritten: (rawPath: string, workspaceUri?: string) => {
       const cleanPath = normalizeWorkspacePath(rawPath);
       set((s) => {
-        s.treeVersion += 1;
         s.fileVersions[cleanPath] = (s.fileVersions[cleanPath] ?? 0) + 1;
       });
-    },
-
-    bumpTreeVersion: () => {
-      set((s) => {
-        s.treeVersion += 1;
-      });
+      if (workspaceUri) {
+        void queryClient.invalidateQueries({ queryKey: ["files", workspaceUri] });
+      }
     },
 
     dropWorkspaceTabs: () => {
-      clearDiffCache();
       clearMediaUrlCache();
       set((s) => {
         s.tabs = [];
         s.activeId = null;
         s.panelOpen = false;
-        s.treeVersion += 1;
         s.fileVersions = {};
       });
     },
@@ -203,7 +156,6 @@ export const useArtifactsStore = create(
     },
 
     reset: () => {
-      clearDiffCache();
       clearMediaUrlCache();
       set(() => ({ ...INITIAL_STATE }));
     },

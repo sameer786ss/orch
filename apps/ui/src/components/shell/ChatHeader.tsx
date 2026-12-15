@@ -1,6 +1,6 @@
 import { useArtifactsStore } from "../../lib/artifacts";
+import { useCurrentWorkspace, useThreadsQuery } from "../../lib/projects";
 import { useChatStore } from "../../lib/store";
-import { useWorkspaceStore } from "../../lib/workspaces";
 import { ProjectIcon } from "../projects/ProjectMenu";
 import { IconButton } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
@@ -9,9 +9,11 @@ import { useShell } from "./shellStore";
 export function ChatHeader() {
   const view = useShell((s) => s.view);
   const setView = useShell((s) => s.setView);
-  const project = useWorkspaceStore((s) => s.current);
-  const session = useChatStore((s) => s.sessions.find((x) => x.id === s.currentSessionId)?.title);
-  const hasMessages = useChatStore((s) => s.messages.length > 0 || s.optimisticUser !== null || s.activeTurn !== null);
+  const { current: project, workspacePath } = useCurrentWorkspace();
+  const { data: threads = [] } = useThreadsQuery(workspacePath);
+  const currentSessionId = useChatStore((s) => s.currentSessionId);
+  const session = threads.find((x) => x.id === currentSessionId)?.title;
+  const hasMessages = useChatStore((s) => s.messages.length > 0 || s.activeMessage !== null);
   const newChat = useChatStore((s) => s.newChat);
   const openTerminal = useArtifactsStore((s) => s.openTerminal);
 

@@ -1,10 +1,4 @@
-import {
-  createOrchApp,
-  type OrchHost,
-  type OrchRepository,
-  type OrchUploadStore,
-  type UserEventHub,
-} from "@orch/core";
+import { createOrchApp, type OrchRuntime } from "@orch/core";
 import { CLOUD_WORKSPACE_PREFIX } from "@orch/protocol";
 import {
   authAbandonRoute,
@@ -16,31 +10,31 @@ import {
 } from "@orch/protocol/routes";
 import * as Sentry from "@sentry/node";
 import type { Sandbox } from "e2b";
+import { deleteCookie, setCookie } from "hono/cookie";
 import { randomUUID } from "node:crypto";
-import type { Logger } from "pino";
-import { buildSessionSetCookie, type CloudAuthService } from "./auth.ts";
+import type pino from "pino";
+import {
+  SESSION_COOKIE_NAME,
+  SESSION_COOKIE_OPTIONS,
+  type CloudAuthService,
+} from "./auth.ts";
 import type { BudgetService } from "./budget.ts";
-import type { CloudConfig } from "./config.ts";
 import type { CloudE2bManager } from "./e2b.ts";
 import type { CloudGateways } from "./gateways.ts";
 
 export interface CloudAppDeps {
-  config: CloudConfig;
   auth: CloudAuthService;
-  repo: OrchRepository;
   budget: BudgetService;
   e2b: CloudE2bManager;
-  uploads: OrchUploadStore;
   resolveUserSandbox: (
     userId: string,
     workspaceUri: string,
     knownSandboxId?: string | null,
   ) => Promise<Sandbox>;
   gateways: CloudGateways;
-  host: OrchHost;
-  events: UserEventHub;
+  runtime: OrchRuntime;
   isDraining: () => boolean;
-  logger?: Logger;
+  pino?: pino.Logger;
 }
 
 const PUBLIC_AUTH_PATHS = new Set([
@@ -51,17 +45,12 @@ const PUBLIC_AUTH_PATHS = new Set([
 
 export function createCloudApp(deps: CloudAppDeps) {
   return createOrchApp({
-    repo: deps.repo,
-    host: deps.host,
-    events: deps.events,
-    uploads: deps.uploads,
+    runtime: deps.runtime,
+    pino: deps.pino,
     allowedOrigins: ["https://code.orch.live", "https://orch.live", "orch://app"],
     isDraining: deps.isDraining,
-    onRequest: (info) => {
-      deps.logger?.info(info, "http request");
-    },
     onUnhandledError: (err, context) => {
-      deps.logger?.error({ err, context }, "request error");
+      deps.pino?.error({ err, context }, "request error");
       Sentry.withScope((scope) => {
         scope.setTag("orch.area", "http");
         if (context) scope.setTag("orch.context", context);
@@ -70,10 +59,7 @@ export function createCloudApp(deps: CloudAppDeps) {
     },
     isPublicPath: (path) => PUBLIC_AUTH_PATHS.has(path),
     authenticate: async (c) => {
-      const user = await deps.auth.authenticateRequest({
-        authorization: c.req.header("authorization"),
-        cookie: c.req.header("cookie"),
-      });
+      const user = await deps.auth.authenticateHonoContext(c);
       if (user) {
         Sentry.setUser({ id: user.id });
       }
@@ -124,7 +110,7 @@ export function createCloudApp(deps: CloudAppDeps) {
         deps.gateways.connectToolkit(userId, toolkit, callbackUrl),
       disconnectConnection: (userId, id) =>
         deps.gateways.disconnectConnection(userId, id),
-      generateTitle: (_userId, prompt) => deps.gateways.generateTitle(prompt),
+      createTranscribeToken: () => deps.gateways.createTranscribeToken(),
     },
     mountPublicRoutes: (app) => {
       app.openapi(authExchangeRoute, async (c) => {
@@ -137,7 +123,10 @@ export function createCloudApp(deps: CloudAppDeps) {
       });
 
       app.openapi(authLogoutRoute, (c) => {
-        c.header("Set-Cookie", buildSessionSetCookie("", 0));
+        deleteCookie(c, SESSION_COOKIE_NAME, {
+          domain: SESSION_COOKIE_OPTIONS.domain,
+          path: SESSION_COOKIE_OPTIONS.path,
+        });
         return c.json({ ok: true as const }, 200);
       });
 
@@ -152,7 +141,10 @@ export function createCloudApp(deps: CloudAppDeps) {
         const authHeader = c.req.header("authorization") || "";
         const { cookieValue, maxAgeSecs, user } =
           await deps.auth.createWebSessionCookie(authHeader);
-        c.header("Set-Cookie", buildSessionSetCookie(cookieValue, maxAgeSecs));
+        setCookie(c, SESSION_COOKIE_NAME, cookieValue, {
+          ...SESSION_COOKIE_OPTIONS,
+          maxAge: maxAgeSecs,
+        });
         return c.json({ user }, 200);
       });
 
