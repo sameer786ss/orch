@@ -14,7 +14,6 @@ kotlin {
     jvmDefault.set(JvmDefaultMode.NO_COMPATIBILITY)
     freeCompilerArgs.addAll(
       "-Xlambdas=indy",
-      "-Xbackend-threads=0",
     )
   }
 }
