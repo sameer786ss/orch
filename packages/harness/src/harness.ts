@@ -517,20 +517,21 @@ export class OrchHarness {
     };
 
     const closeWorkedBlock = async () => {
-      if (!currentWorkedBlock) return;
+      const prev = currentWorkedBlock;
+      if (!prev) return;
+      currentWorkedBlock = null;
       const now = Date.now();
-      currentWorkedBlock = {
-        ...currentWorkedBlock,
+      const finished = cloneBlock({
+        ...prev,
         finishedAt: now,
-        durationMs: Math.max(0, now - currentWorkedBlock.startedAt),
-      };
-      await flushBlock(currentWorkedBlock, true);
+        durationMs: Math.max(0, now - prev.startedAt),
+      });
+      await flushBlock(finished, true);
       this.deps.events.publishUser(userId, {
         type: "block_finished",
         threadId,
-        block: cloneBlock(currentWorkedBlock),
+        block: cloneBlock(finished),
       });
-      currentWorkedBlock = null;
     };
 
     const ensureResponseBlock = async (): Promise<Extract<TimelineBlockDto, { kind: "response" }>> => {
@@ -561,20 +562,21 @@ export class OrchHarness {
     };
 
     const closeResponseBlock = async () => {
-      if (!currentResponseBlock) return;
+      const prev = currentResponseBlock;
+      if (!prev) return;
+      currentResponseBlock = null;
       const now = Date.now();
-      currentResponseBlock = {
-        ...currentResponseBlock,
+      const finished = cloneBlock({
+        ...prev,
         finishedAt: now,
-        durationMs: Math.max(0, now - currentResponseBlock.startedAt),
-      };
-      await flushBlock(currentResponseBlock, true);
+        durationMs: Math.max(0, now - prev.startedAt),
+      });
+      await flushBlock(finished, true);
       this.deps.events.publishUser(userId, {
         type: "block_finished",
         threadId,
-        block: cloneBlock(currentResponseBlock),
+        block: cloneBlock(finished),
       });
-      currentResponseBlock = null;
     };
 
     const drainSteerQueue = async (allowVision: boolean) => {
@@ -679,24 +681,26 @@ export class OrchHarness {
         let activeThoughtItem: Extract<WorkedItemDto, { type: "thought" }> | null = null;
 
         const closeActiveThought = async () => {
-          if (!activeThoughtItem || !currentWorkedBlock) return;
+          const thought = activeThoughtItem;
+          const worked = currentWorkedBlock;
+          if (!thought || !worked) return;
+          activeThoughtItem = null;
           const finishedAt = Date.now();
           const closed: Extract<WorkedItemDto, { type: "thought" }> = {
-            ...activeThoughtItem,
+            ...thought,
             finishedAt,
-            durationMs: Math.max(0, finishedAt - activeThoughtItem.startedAt),
+            durationMs: Math.max(0, finishedAt - thought.startedAt),
           };
-          const idx = currentWorkedBlock.items.findIndex((i) => i.id === closed.id);
-          if (idx >= 0) currentWorkedBlock.items[idx] = closed;
-          await flushBlock(currentWorkedBlock, true);
+          const idx = worked.items.findIndex((i) => i.id === closed.id);
+          if (idx >= 0) worked.items[idx] = closed;
+          await flushBlock(worked, true);
           this.deps.events.publishUser(userId, {
             type: "worked_item_finished",
             threadId,
             runId: run.id,
-            blockId: currentWorkedBlock.id,
+            blockId: worked.id,
             item: closed,
           });
-          activeThoughtItem = null;
         };
 
         const streamRunner = openai.chat.completions.stream(

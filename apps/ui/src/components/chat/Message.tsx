@@ -477,6 +477,7 @@ export const ResponseBlockView = memo(function ResponseBlockView({
 }: {
   block: Extract<TimelineBlockDto, { kind: "response" }>;
 }) {
+  if (!block.text.trim()) return null;
   const streaming = block.finishedAt == null;
 
   return (

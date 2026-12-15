@@ -141,66 +141,89 @@ export const SubagentParamsSchema = z.object({
   task: z.string().min(1).describe("Self-contained subtask description."),
 });
 
+/**
+ * Generates an OpenAI strict function-tool definition via `zodFunction`, while omitting
+ * `$brand` / `$parseRaw` so `streamRunner.finalChatCompletion()` does not abort the turn with an
+ * unhandled `ZodError` if an OpenAI-compatible model omits or mistypes a field; tool argument
+ * validation runs per-tool inside `executeRunLoop` so the model receives structured error feedback.
+ */
+function strictTool(options: {
+  name: string;
+  description: string;
+  parameters: z.ZodTypeAny;
+}): ChatCompletionTool {
+  const built = zodFunction(options);
+  return {
+    type: "function",
+    function: {
+      name: built.function.name,
+      description: built.function.description,
+      parameters: built.function.parameters,
+      strict: true,
+    },
+  };
+}
+
 export function buildCoreToolDefinitions(includeSubagent: boolean): ChatCompletionTool[] {
   const base: ChatCompletionTool[] = [
-    zodFunction({
+    strictTool({
       name: "view_file",
       description:
         "Inspect a workspace file. Returns line-numbered text (with optional startLine/endLine) or multimodal image content for vision models.",
       parameters: ViewFileParamsSchema,
     }),
-    zodFunction({
+    strictTool({
       name: "write_file",
       description: "Create a new file or overwrite an existing file in the workspace.",
       parameters: WriteFileParamsSchema,
     }),
-    zodFunction({
+    strictTool({
       name: "replace_file_content",
       description: "Replace one exact unique substring inside a workspace file.",
       parameters: ReplaceFileContentParamsSchema,
     }),
-    zodFunction({
+    strictTool({
       name: "multi_replace_file_content",
       description: "Atomically apply multiple non-overlapping exact replacements in a workspace file.",
       parameters: MultiReplaceFileContentParamsSchema,
     }),
-    zodFunction({
+    strictTool({
       name: "list_dir",
       description: "List files and subdirectories inside the workspace.",
       parameters: ListDirParamsSchema,
     }),
-    zodFunction({
+    strictTool({
       name: "search",
       description: "Search file contents using ripgrep across the workspace.",
       parameters: SearchParamsSchema,
     }),
-    zodFunction({
+    strictTool({
       name: "run_command",
       description:
         "Execute a shell command in the workspace. Waits up to 30 seconds in foreground, then detaches and returns a commandId.",
       parameters: RunCommandParamsSchema,
     }),
-    zodFunction({
+    strictTool({
       name: "command_status",
       description: "Check output and exit status of a detached background command.",
       parameters: CommandStatusParamsSchema,
     }),
-    zodFunction({
+    strictTool({
       name: "send_command_input",
       description: "Send stdin text (or EOF) to a running background command.",
       parameters: SendCommandInputParamsSchema,
     }),
-    zodFunction({
+    strictTool({
       name: "kill_command",
       description: "Terminate a running background command.",
       parameters: KillCommandParamsSchema,
     }),
-    zodFunction({
+    strictTool({
       name: "web_search",
       description: "Search the web via Tavily (basic search, up to 5 URLs).",
       parameters: WebSearchToolParamsSchema,
     }),
-    zodFunction({
+    strictTool({
       name: "ask_user",
       description:
         "Ask the user a clarifying question (optionally with quick-reply options) and pause until they respond.",
@@ -210,7 +233,7 @@ export function buildCoreToolDefinitions(includeSubagent: boolean): ChatCompleti
 
   if (includeSubagent) {
     base.push(
-      zodFunction({
+      strictTool({
         name: "subagent",
         description:
           "Delegate a focused subtask to a subagent (explore: read-only search, architect: read-only design, execute: scoped implementation).",
