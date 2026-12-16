@@ -661,11 +661,11 @@ html[data-resizing="true"] :is(.prose, .msg-bubble, .dialog-copy),
 .side-scroll > .side-section:first-child { margin-top: 4px; }
 .side-section + .alert { margin-bottom: 6px; }
 .side-list { display: flex; flex-direction: column; gap: 2px; }
-.side-list .thread-row { height: auto; min-height: 44px; padding: 6px 10px; align-items: center; }
-.side-list .thread-row-main { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; flex: 1; min-width: 0; text-align: left; }
-.side-list .thread-row-title { font-size: var(--fs-sm); font-weight: 500; color: var(--fg-2); max-width: 100%; }
+.side-list .thread-row { height: auto; min-height: 38px; padding: 4px 10px; align-items: center; }
+.side-list .thread-row-main { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; flex: 1; min-width: 0; text-align: left; }
+.side-list .thread-row-title { font-size: var(--fs-sm); font-weight: 500; line-height: 1.25; color: var(--fg-2); max-width: 100%; }
 .side-list .thread-row[data-active="true"] .thread-row-title { color: var(--fg-hi); }
-.side-list .thread-row-ws { font-family: var(--mono); font-size: 0.6875rem; color: var(--fg-3); max-width: 100%; }
+.side-list .thread-row-ws { font-family: var(--mono); font-size: 0.6875rem; line-height: 1.2; color: var(--fg-3); max-width: 100%; }
 .side-list .row:is(:hover, :focus-within) .row-meta, .side-list .row:has(.row-actions [data-state="open"]) .row-meta { opacity: 0; }
 .side-list .row-actions { position: absolute; right: 4px; display: flex; gap: 2px; opacity: 0; pointer-events: none; transition: opacity 0.12s ease; }
 .side-list .row:is(:hover, :focus-within) .row-actions, .side-list .row-actions:has([data-state="open"]) { opacity: 1; pointer-events: auto; }
