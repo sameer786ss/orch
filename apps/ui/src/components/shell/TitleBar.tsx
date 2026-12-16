@@ -1,18 +1,66 @@
 import { useArtifactsStore } from "../../lib/artifacts";
 import { runtime } from "../../lib/runtime";
+import { isRunActive, useChatStore } from "../../lib/store";
 import { IS_MAC } from "../../lib/utils";
 import { useCurrentWorkspace } from "../../lib/workspaces";
 import { FinderLogo } from "../common/BrandIcons";
 import { useFileFinder } from "../panel/FileFinder";
 import { IconButton } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
+import { ShimmerText } from "../ui/Shimmer";
 import { TrafficSpacer } from "../ui/TrafficSpacer";
 import { useShell } from "./shellStore";
 import { UpdateBadge } from "./UpdateBadge";
 
 function Title() {
-  const { label } = useCurrentWorkspace();
-  return <div className="titlebar-title">{label}</div>;
+  const view = useShell((s) => s.view);
+  const { label: workspaceLabel, isDefault } = useCurrentWorkspace();
+  const thread = useChatStore((s) => s.thread);
+  const activeRun = useChatStore((s) => s.activeRun);
+  const hasConversation = useChatStore(
+    (s) => s.blocks.length > 0 || s.pendingInteractions.length > 0 || s.currentThreadId !== null,
+  );
+
+  if (view === "integrations") {
+    return (
+      <div className="titlebar-crumbs">
+        <span className="titlebar-ws">
+          <Codicon name="extensions" />
+          <span className="truncate">Workspace</span>
+        </span>
+        <span className="titlebar-sep" aria-hidden="true">/</span>
+        <span className="titlebar-title">Integrations</span>
+      </div>
+    );
+  }
+
+  if (!hasConversation) {
+    return (
+      <div className="titlebar-crumbs" title={workspaceLabel}>
+        <span className="titlebar-ws">
+          <Codicon name={isDefault ? "folder" : "folder-opened"} />
+          <span className="truncate">{workspaceLabel}</span>
+        </span>
+      </div>
+    );
+  }
+
+  const running = isRunActive(activeRun);
+  const title = thread?.title || "New conversation";
+  const wsTitle = thread?.workspaceLabel ?? workspaceLabel;
+
+  return (
+    <div className="titlebar-crumbs" title={`${wsTitle} / ${title}`}>
+      <span className="titlebar-ws">
+        <Codicon name={isDefault ? "folder" : "folder-opened"} />
+        <span className="truncate">{wsTitle}</span>
+      </span>
+      <span className="titlebar-sep" aria-hidden="true">/</span>
+      <span className="titlebar-title">
+        {running ? <ShimmerText>{title}</ShimmerText> : title}
+      </span>
+    </div>
+  );
 }
 
 function SidebarToggle() {

@@ -23,7 +23,7 @@ export const ContextRing = memo(function ContextRing({
 
   const tip =
     `Context: ${formatTokens(promptTokens)} of ${formatWindow(max)} tokens (${pct}%)` +
-    (compacting ? " · Compacting context…" : ` · Auto-compacts at ${COMPACTION_THRESHOLD_PCT}%`);
+    (compacting ? " · Compacting context…" : "");
 
   return (
     <Tooltip content={tip}>

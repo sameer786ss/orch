@@ -30,76 +30,78 @@ export function AccountDialog() {
 
   return (
     <Dialog open={open} onOpenChange={setOpen} title="Account">
-      <div className="account-card">
-        <Avatar src={user?.avatarUrl} fallback={user?.initial ?? "?"} />
-        <div className="account-card-text">
-          <strong>{user?.displayName ?? "You"}</strong>
-          <span>{user?.email ?? "Signed in"}</span>
+      <div className="dialog-body">
+        <div className="account-card">
+          <Avatar src={user?.avatarUrl} fallback={user?.initial ?? "?"} />
+          <div className="account-card-text">
+            <strong>{user?.displayName ?? "You"}</strong>
+            <span>{user?.email ?? "Signed in"}</span>
+          </div>
+          <Button
+            size="sm"
+            variant="subtle"
+            onClick={() => {
+              setOpen(false);
+              void signOut();
+            }}
+          >
+            <Codicon name="sign-out" />
+            <span>Sign out</span>
+          </Button>
         </div>
-        <Button
-          size="sm"
-          variant="subtle"
-          onClick={() => {
-            setOpen(false);
-            void signOut();
-          }}
-        >
-          <Codicon name="sign-out" />
-          <span>Sign out</span>
-        </Button>
+
+        {budget && (
+          <div className="account-section">
+            <div className="account-row">
+              <span>Monthly usage</span>
+              <span className="account-mono">
+                {formatUsd(spent)} / {formatUsd(limit)} ({pct}%)
+              </span>
+            </div>
+            <div className="account-row">
+              <span>Remaining</span>
+              <span className="account-mono">
+                {formatUsd(remaining)} · resets {formatBudgetResetDate(budget.monthStart)}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {policies.length > 0 && (
+          <div className="account-section">
+            <div className="account-row">
+              <span>Always-allow command rules</span>
+              <span className="account-mono">{policies.length}</span>
+            </div>
+            <div className="policy-list">
+              {policies.map((p) => (
+                <div key={p.id} className="policy-row">
+                  <span className="policy-pattern truncate" title={p.pattern}>
+                    {p.scope === "workspace" ? `${p.pattern} (workspace)` : p.pattern}
+                  </span>
+                  <IconButton
+                    size="xs"
+                    label="Remove rule"
+                    disabled={deletePolicy.isPending}
+                    onClick={() => void deletePolicy.mutate(p.id)}
+                  >
+                    <Codicon name="trash" />
+                  </IconButton>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {runtime.kind === "web" && typeof Notification !== "undefined" && (
+          <div className="account-section">
+            <div className="account-row">
+              <span>Browser notifications</span>
+              <span className="account-mono">{Notification.permission}</span>
+            </div>
+          </div>
+        )}
       </div>
-
-      {budget && (
-        <div className="account-section">
-          <div className="account-row">
-            <span>Monthly usage</span>
-            <span className="account-mono">
-              {formatUsd(spent)} / {formatUsd(limit)} ({pct}%)
-            </span>
-          </div>
-          <div className="account-row">
-            <span>Remaining</span>
-            <span className="account-mono">
-              {formatUsd(remaining)} · resets {formatBudgetResetDate(budget.monthStart)}
-            </span>
-          </div>
-        </div>
-      )}
-
-      {policies.length > 0 && (
-        <div className="account-section">
-          <div className="account-row">
-            <span>Always-allow command rules</span>
-            <span className="account-mono">{policies.length}</span>
-          </div>
-          <div className="policy-list">
-            {policies.map((p) => (
-              <div key={p.id} className="policy-row">
-                <span className="policy-pattern truncate" title={p.pattern}>
-                  {p.scope === "workspace" ? `${p.pattern} (workspace)` : p.pattern}
-                </span>
-                <IconButton
-                  size="xs"
-                  label="Remove rule"
-                  disabled={deletePolicy.isPending}
-                  onClick={() => void deletePolicy.mutate(p.id)}
-                >
-                  <Codicon name="trash" />
-                </IconButton>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {runtime.kind === "web" && typeof Notification !== "undefined" && (
-        <div className="account-section">
-          <div className="account-row">
-            <span>Browser notifications</span>
-            <span className="account-mono">{Notification.permission}</span>
-          </div>
-        </div>
-      )}
     </Dialog>
   );
 }

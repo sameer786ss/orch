@@ -1,27 +1,68 @@
+import { useId } from "react";
+
 interface LogoProps {
   className?: string;
 }
 
 export function FinderLogo({ className }: LogoProps) {
+  const uid = useId();
+  const g1 = `${uid}-g1`;
+  const g2 = `${uid}-g2`;
+  const g3 = `${uid}-g3`;
+  const g4 = `${uid}-g4`;
+
   return (
     <svg
-      viewBox="-1 -1 26 26"
+      viewBox="0 0 512 512"
       fill="none"
       className={className ? `brand-svg ${className}` : "brand-svg"}
       aria-hidden="true"
     >
-      <rect x="2" y="2" width="20" height="20" rx="5" fill="#1D9BF0" />
+      <defs>
+        <linearGradient id={g1} x1="256.3" x2="256.3" y1="32" y2="131" gradientUnits="userSpaceOnUse">
+          <stop offset=".46" stopColor="#e09f00" />
+          <stop offset="1" stopColor="#bb8500" />
+        </linearGradient>
+        <linearGradient id={g2} x2="512" y1="284.1" y2="284.1" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor="#ffe28e" />
+          <stop offset="1" stopColor="#ffcf48" />
+        </linearGradient>
+        <linearGradient id={g3} x1="51.6" x2="473.1" y1="83.4" y2="505" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor="#ffd65e" />
+          <stop offset=".26" stopColor="#fed45a" />
+          <stop offset=".46" stopColor="#fdd151" />
+          <stop offset=".64" stopColor="#fccb40" />
+          <stop offset=".81" stopColor="#f9c229" />
+          <stop offset=".97" stopColor="#f6b70c" />
+          <stop offset="1" stopColor="#f6b505" />
+        </linearGradient>
+        <linearGradient id={g4} x1="167.6" x2="332.6" y1="301.8" y2="537.4" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor="#1391dd" />
+          <stop offset=".28" stopColor="#118cd8" />
+          <stop offset=".6" stopColor="#0b7dcc" />
+          <stop offset=".94" stopColor="#0166b7" />
+          <stop offset="1" stopColor="#0062b4" />
+        </linearGradient>
+      </defs>
       <path
-        d="M12.6 2H17a5 5 0 0 1 5 5v10a5 5 0 0 1-5 5h-4.6c-.8-3.1-.8-6.4 0-9.2h2.2c.2-3.4-.3-7.3-2-10.8Z"
-        fill="#EAF4FF"
+        fill={`url(#${g1})`}
+        d="M.5 131V54.2C.5 42 10.4 32 22.7 32h133c12.3 0 25 9.5 51.7 47.6h278.9c14.2 0 25.7 8.8 25.7 23V131z"
       />
-      <rect x="7.5" y="7.8" width="1.7" height="3.1" rx="0.85" fill="#0B2540" />
-      <rect x="14.9" y="7.8" width="1.7" height="3.1" rx="0.85" fill="#0B2540" />
       <path
-        d="M7.2 14.9c1.5 1.8 3.2 2.4 4.8 2.4 1.7 0 3.4-.6 4.8-2.4"
-        stroke="#0B2540"
-        strokeWidth="1.6"
-        strokeLinecap="round"
+        fill={`url(#${g2})`}
+        d="M0 135.8c0-13.2 10.7-23.9 23.9-23.9h138.3c15 0 46.3-22.8 45.9-23.1c-.3-.3 211.9-.1 281.8 0c12.2 0 22.1 9.9 22.1 22.1v345.8c0 12.7-10.3 22.9-22.9 22.9H23.4C10.5 479.6 0 469.1 0 456.2z"
+      />
+      <path
+        fill={`url(#${g3})`}
+        d="M0 145.6c0-14.2 11.5-25.7 25.7-25.7h136.4c15 0 46.3-22.8 45.9-23.1c-.3-.3 211.9-.1 281.8 0c12.2 0 22.1 9.9 22.1 22.1v337.8c0 12.7-10.3 22.9-22.9 22.9H23.4C10.5 479.6 0 469.1 0 456.2z"
+      />
+      <path
+        fill={`url(#${g4})`}
+        d="M146.4 335.6h218.8c32.2 0 58.3 26.1 58.3 58.3v86H88v-86c0-32.1 26.2-58.3 58.4-58.3"
+      />
+      <path
+        fill="#114a8b"
+        d="M350.4 409.9H159.8c-1.7 0-3-1.3-3-3s1.3-3 3-3h190.6c1.7 0 3 1.3 3 3s-1.3 3-3 3"
       />
     </svg>
   );

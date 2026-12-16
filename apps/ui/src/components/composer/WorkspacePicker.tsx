@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { DEFAULT_WORKSPACE_LABEL } from "@orch/protocol";
+import { Checkbox as CheckboxPrimitive } from "radix-ui";
 import { errorMessage } from "../../lib/transport";
 import {
   createCloudWorkspace,
@@ -109,45 +110,51 @@ export function WorkspacePicker() {
       </Menu>
 
       <Dialog open={cloudOpen} onOpenChange={setCloudOpen} title="New cloud workspace">
-        <form onSubmit={(e) => void handleCreateCloud(e)} className="ws-form">
-          <label className="ws-field">
-            <span>Workspace name</span>
-            <input
-              type="text"
-              className="prompt-card-input"
-              placeholder="e.g. backend-api"
-              value={newLabel}
-              onChange={(e) => setNewLabel(e.target.value)}
-              autoFocus
-              required
-            />
-          </label>
-          <label className="ws-field">
-            <span>Git repository URL (optional)</span>
-            <input
-              type="url"
-              className="prompt-card-input"
-              placeholder="https://github.com/org/repo"
-              value={repoUrl}
-              onChange={(e) => setRepoUrl(e.target.value)}
-            />
-          </label>
-          {!repoUrl.trim() && (
-            <label className="ws-check">
+        <form onSubmit={(e) => void handleCreateCloud(e)}>
+          <div className="form-stack">
+            <label className="form-field">
+              <span className="form-label">Workspace name</span>
               <input
-                type="checkbox"
-                checked={initGit}
-                onChange={(e) => setInitGit(e.target.checked)}
+                type="text"
+                className="field"
+                placeholder="e.g. backend-api"
+                value={newLabel}
+                onChange={(e) => setNewLabel(e.target.value)}
+                autoFocus
+                required
               />
-              <span>Initialize empty Git repository</span>
             </label>
-          )}
-          {err && (
-            <div className="alert" role="alert">
-              <span>{err}</span>
-            </div>
-          )}
-          <div className="ws-actions">
+            <label className="form-field">
+              <span className="form-label">Git repository URL (optional)</span>
+              <input
+                type="url"
+                className="field"
+                placeholder="https://github.com/org/repo"
+                value={repoUrl}
+                onChange={(e) => setRepoUrl(e.target.value)}
+              />
+            </label>
+            {!repoUrl.trim() && (
+              <label className="form-check">
+                <CheckboxPrimitive.Root
+                  className="checkbox"
+                  checked={initGit}
+                  onCheckedChange={(v) => setInitGit(v === true)}
+                >
+                  <CheckboxPrimitive.Indicator className="checkbox-indicator">
+                    <Codicon name="check" />
+                  </CheckboxPrimitive.Indicator>
+                </CheckboxPrimitive.Root>
+                <span>Initialize empty Git repository</span>
+              </label>
+            )}
+            {err && (
+              <div className="alert" role="alert">
+                <span>{err}</span>
+              </div>
+            )}
+          </div>
+          <div className="dialog-foot">
             <Button type="button" variant="subtle" onClick={() => setCloudOpen(false)} disabled={busy}>
               Cancel
             </Button>

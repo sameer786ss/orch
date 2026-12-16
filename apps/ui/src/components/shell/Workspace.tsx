@@ -2,7 +2,6 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Group, Panel, Separator, useGroupRef, type Layout } from "react-resizable-panels";
 import { useArtifactsStore } from "../../lib/artifacts";
 import { ChatView } from "../chat/ChatView";
-import { ChatHeader } from "./ChatHeader";
 import { ShimmerBlock } from "../ui/Shimmer";
 import { useShell } from "./shellStore";
 
@@ -76,7 +75,6 @@ export function Workspace() {
     >
       <Panel id="chat" className="pane" style={{ overflow: "hidden" }} minSize={minPaneSize} collapsible collapsedSize={0}>
         <section className="col">
-          <ChatHeader />
           <div className="stage">
             <div
               className="view"

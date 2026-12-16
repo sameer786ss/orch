@@ -62,13 +62,11 @@ export interface OrchHttpWorkspaceService {
   resolveDriver(userId: string, workspaceUri: string): Promise<ExecutionDriver>;
 }
 
-export type AllowedOrigin = string | RegExp;
-
 export interface OrchHttpDeps {
   harness: OrchHarness;
   pino?: pino.Logger;
   workspace: OrchHttpWorkspaceService;
-  allowedOrigins: readonly AllowedOrigin[];
+  allowedOrigins: readonly string[];
   isDraining: () => boolean;
   authenticate: (c: Context<OrchHttpBindings>) => Promise<AuthUserDto | null>;
   verifyInteractionActionToken?: (
@@ -160,14 +158,7 @@ function createSseResponse(
 
 export function createOrchHttpApp(deps: OrchHttpDeps): OpenAPIHono<OrchHttpBindings> {
   const app = new OpenAPIHono<OrchHttpBindings>();
-  const exactOrigins = new Set(
-    deps.allowedOrigins.filter((origin): origin is string => typeof origin === "string"),
-  );
-  const patternOrigins = deps.allowedOrigins.filter(
-    (origin): origin is RegExp => origin instanceof RegExp,
-  );
-  const isOriginAllowed = (origin: string): boolean =>
-    exactOrigins.has(origin) || patternOrigins.some((pattern) => pattern.test(origin));
+  const originAllowSet = new Set(deps.allowedOrigins);
   const { storage, events } = deps.harness.deps;
 
   if (deps.pino) {
@@ -177,7 +168,7 @@ export function createOrchHttpApp(deps: OrchHttpDeps): OpenAPIHono<OrchHttpBindi
   app.use(
     "*",
     cors({
-      origin: (origin) => (isOriginAllowed(origin) ? origin : ""),
+      origin: (origin) => (originAllowSet.has(origin) ? origin : ""),
       credentials: true,
       allowHeaders: [
         "Authorization",
