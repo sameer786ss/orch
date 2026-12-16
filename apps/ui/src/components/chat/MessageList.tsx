@@ -15,7 +15,8 @@ import {
   WorkedBlockView,
 } from "./Message";
 
-const NEAR_BOTTOM_PX = 100;
+const AUTO_PIN_PX = 24;
+const NEAR_BOTTOM_PX = 48;
 
 export function MessageList() {
   const currentThreadId = useChatStore((s) => s.currentThreadId);
@@ -36,7 +37,7 @@ export function MessageList() {
       (lastBlock.kind === "compaction" && lastBlock.finishedAt != null));
 
   const ref = useRef<HTMLDivElement>(null);
-  const innerRef = useRef<HTMLDivElement>(null);
+  const [innerEl, setInnerEl] = useState<HTMLDivElement | null>(null);
   const [showJump, setShowJump] = useState(false);
   const pinned = useRef(true);
   const lastScrollTop = useRef(0);
@@ -55,20 +56,19 @@ export function MessageList() {
   const onScroll = useCallback(() => {
     const el = ref.current;
     if (!el) return;
-    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
-    if (atBottom) {
-      pinned.current = true;
-    } else if (el.scrollTop < lastScrollTop.current - 2) {
+    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (el.scrollTop < lastScrollTop.current - 1 && distFromBottom > 4) {
       pinned.current = false;
+    } else if (distFromBottom <= AUTO_PIN_PX) {
+      pinned.current = true;
     }
     lastScrollTop.current = el.scrollTop;
-    const nextJump = !pinned.current && !atBottom;
+    const nextJump = !pinned.current && distFromBottom > NEAR_BOTTOM_PX;
     setShowJump((prev) => (prev === nextJump ? prev : nextJump));
   }, []);
 
   useEffect(() => {
-    const inner = innerRef.current;
-    if (!inner) return;
+    if (!innerEl) return;
     let rafId = 0;
     const observer = new ResizeObserver(() => {
       if (rafId !== 0) return;
@@ -80,12 +80,12 @@ export function MessageList() {
         lastScrollTop.current = el.scrollTop;
       });
     });
-    observer.observe(inner);
+    observer.observe(innerEl);
     return () => {
       window.cancelAnimationFrame(rafId);
       observer.disconnect();
     };
-  }, []);
+  }, [innerEl]);
 
   useLayoutEffect(() => {
     if (lastThreadId.current !== currentThreadId) {
@@ -154,7 +154,7 @@ export function MessageList() {
   return (
     <div className="chat-body">
       <div className="chat-scroll" ref={ref} onScroll={onScroll}>
-        <div className="chat-inner" ref={innerRef}>
+        <div className="chat-inner" ref={setInnerEl}>
           {turns.map((turn, turnIdx) => {
             if (turn.kind === "user") {
               return <UserBlockView key={turn.key} block={turn.block} />;

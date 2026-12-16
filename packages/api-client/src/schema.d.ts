@@ -570,9 +570,6 @@ export interface components {
             status: components["schemas"]["WorkedToolCallStatus"];
             result?: unknown;
             isError?: boolean;
-            startedAt: number;
-            finishedAt?: number | null;
-            durationMs?: number | null;
         };
         ToolDisplay: {
             label: string;

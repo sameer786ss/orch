@@ -3,8 +3,6 @@ package com.orch.app.notifications
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
@@ -72,7 +70,6 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
             val actionToken = data["actionToken"] ?: ""
             val notifId = notificationIdFor(interactionId)
 
-            val largeIcon = loadBrandLargeIcon()
             val accentColor = ContextCompat.getColor(this, R.color.orch_accent)
 
             if (kind == "approval") {
@@ -81,7 +78,6 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
                 val builder = NotificationCompat.Builder(this, "orch_interactions")
                     .setSmallIcon(R.drawable.ic_notification)
                     .setColor(accentColor)
-                    .setLargeIcon(largeIcon)
                     .setContentTitle(title)
                     .setContentText(command)
                     .setStyle(NotificationCompat.BigTextStyle().bigText(command))
@@ -119,7 +115,6 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
                 val builder = NotificationCompat.Builder(this, "orch_interactions")
                     .setSmallIcon(R.drawable.ic_notification)
                     .setColor(accentColor)
-                    .setLargeIcon(largeIcon)
                     .setContentTitle(title)
                     .setContentText(question)
                     .setStyle(NotificationCompat.BigTextStyle().bigText(question))
@@ -174,7 +169,6 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
             val builder = NotificationCompat.Builder(this, "orch_runs")
                 .setSmallIcon(R.drawable.ic_notification)
                 .setColor(ContextCompat.getColor(this, R.color.orch_accent))
-                .setLargeIcon(loadBrandLargeIcon())
                 .setContentTitle(title)
                 .setContentText(body)
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
@@ -183,9 +177,6 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
             notificationManager.notify(notifId, builder.build())
         }
     }
-
-    private fun loadBrandLargeIcon(): Bitmap? =
-        BitmapFactory.decodeResource(resources, R.drawable.ic_orch_logo)
 
     private fun openThreadIntent(threadId: String, requestCode: Int): PendingIntent {
         val intent = Intent(this, MainActivity::class.java).apply {

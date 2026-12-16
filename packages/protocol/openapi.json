@@ -197,17 +197,6 @@
           },
           "isError": {
             "type": "boolean"
-          },
-          "startedAt": {
-            "type": "integer"
-          },
-          "finishedAt": {
-            "type": "integer",
-            "nullable": true
-          },
-          "durationMs": {
-            "type": "integer",
-            "nullable": true
           }
         },
         "required": [
@@ -216,8 +205,7 @@
           "toolCallId",
           "toolName",
           "display",
-          "status",
-          "startedAt"
+          "status"
         ]
       },
       "ToolDisplay": {

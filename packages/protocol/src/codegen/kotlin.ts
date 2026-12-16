@@ -121,18 +121,15 @@ import kotlinx.serialization.json.JsonElement
 @JsonClassDiscriminator("type")
 sealed class WorkedItem {
     abstract val id: String
-    abstract val startedAt: Long
-    abstract val finishedAt: Long?
-    abstract val durationMs: Long?
 
     @Serializable
     @SerialName("thought")
     data class Thought(
         override val id: String,
         val text: String,
-        override val startedAt: Long,
-        override val finishedAt: Long? = null,
-        override val durationMs: Long? = null,
+        val startedAt: Long,
+        val finishedAt: Long? = null,
+        val durationMs: Long? = null,
     ) : WorkedItem()
 
     @Serializable
@@ -146,9 +143,6 @@ sealed class WorkedItem {
         val status: WorkedToolCallStatus,
         val result: JsonElement? = null,
         val isError: Boolean? = null,
-        override val startedAt: Long,
-        override val finishedAt: Long? = null,
-        override val durationMs: Long? = null,
     ) : WorkedItem()
 }
 

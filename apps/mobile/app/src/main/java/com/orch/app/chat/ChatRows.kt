@@ -75,6 +75,21 @@ data class QuestionRow(
     val interaction: Interaction.Question,
 ) : ChatRow
 
+private sealed interface TimelineTurn {
+    val key: String
+
+    data class User(
+        override val key: String,
+        val block: TimelineBlock.User,
+    ) : TimelineTurn
+
+    data class Bot(
+        override val key: String,
+        val blocks: MutableList<TimelineBlock> = mutableListOf(),
+        var pending: Boolean = false,
+    ) : TimelineTurn
+}
+
 fun rowsOfTimeline(
     blocks: List<TimelineBlock>,
     pendingInteractions: List<Interaction>,
@@ -83,61 +98,6 @@ fun rowsOfTimeline(
 ): List<ChatRow> {
     val running = runStatus == RunStatus.RUNNING || runStatus == RunStatus.WAITING_INTERACTION
     val cancelled = runStatus == RunStatus.CANCELLED
-    val rows = ArrayList<ChatRow>(blocks.size + 4)
-
-    blocks.forEachIndexed { idx, block ->
-        val isLast = idx == blocks.lastIndex
-        when (block) {
-            is TimelineBlock.User -> {
-                rows += UserRow(
-                    key = block.id,
-                    text = block.text,
-                    attachments = block.attachments,
-                    ts = block.startedAt,
-                )
-            }
-            is TimelineBlock.Worked -> {
-                val live = block.finishedAt == null
-                val elapsed = if (block.finishedAt != null) {
-                    block.durationMs ?: (block.finishedAt - block.startedAt).coerceAtLeast(0L)
-                } else {
-                    (System.currentTimeMillis() - block.startedAt).coerceAtLeast(0L)
-                }
-                rows += WorkRow(
-                    key = block.id,
-                    items = block.items,
-                    stopped = isLast && !running && cancelled,
-                    live = live,
-                    startedAt = block.startedAt,
-                    durationMs = elapsed,
-                )
-            }
-            is TimelineBlock.Response -> {
-                val live = block.finishedAt == null
-                if (block.text.isNotBlank() || live) {
-                    rows += TextRow(
-                        key = block.id,
-                        text = block.text,
-                        live = live,
-                    )
-                }
-                if (!live && block.text.isNotBlank()) {
-                    rows += CopyRow(
-                        key = "${block.id}:copy",
-                        text = block.text.trim(),
-                        ts = block.finishedAt ?: block.startedAt,
-                    )
-                }
-            }
-            is TimelineBlock.Compaction -> {
-                rows += CompactionRow(
-                    key = block.id,
-                    block = block,
-                )
-            }
-        }
-    }
-
     val lastBlock = blocks.lastOrNull()
     val showPending = running && (
         lastBlock == null ||
@@ -145,8 +105,107 @@ fun rowsOfTimeline(
             (lastBlock is TimelineBlock.Response && lastBlock.finishedAt != null) ||
             (lastBlock is TimelineBlock.Compaction && lastBlock.finishedAt != null)
         )
+
+    val turns = ArrayList<TimelineTurn>(blocks.size)
+    for (block in blocks) {
+        if (block is TimelineBlock.User) {
+            turns += TimelineTurn.User(key = block.id, block = block)
+            continue
+        }
+        val prev = turns.lastOrNull()
+        if (prev is TimelineTurn.Bot) {
+            prev.blocks += block
+        } else {
+            turns += TimelineTurn.Bot(key = block.id, blocks = mutableListOf(block))
+        }
+    }
     if (showPending) {
-        rows += PendingRow(key = "pending:work", label = "Working")
+        val prev = turns.lastOrNull()
+        if (prev is TimelineTurn.Bot) {
+            prev.pending = true
+        } else {
+            turns += TimelineTurn.Bot(key = "pending:work", pending = true)
+        }
+    }
+
+    val rows = ArrayList<ChatRow>(blocks.size + 4)
+    turns.forEachIndexed { turnIdx, turn ->
+        when (turn) {
+            is TimelineTurn.User -> {
+                rows += UserRow(
+                    key = turn.block.id,
+                    text = turn.block.text,
+                    attachments = turn.block.attachments,
+                    ts = turn.block.startedAt,
+                )
+            }
+            is TimelineTurn.Bot -> {
+                val isLastTurn = turnIdx == turns.lastIndex
+                val turnRunning = isLastTurn && running
+
+                for (block in turn.blocks) {
+                    when (block) {
+                        is TimelineBlock.User -> Unit
+                        is TimelineBlock.Worked -> {
+                            val live = block.finishedAt == null
+                            val stopped = block.id == lastBlock?.id && !running && cancelled
+                            if (block.items.isNotEmpty() || live || stopped) {
+                                val elapsed = if (block.finishedAt != null) {
+                                    block.durationMs ?: (block.finishedAt - block.startedAt).coerceAtLeast(0L)
+                                } else {
+                                    (System.currentTimeMillis() - block.startedAt).coerceAtLeast(0L)
+                                }
+                                rows += WorkRow(
+                                    key = block.id,
+                                    items = block.items,
+                                    stopped = stopped,
+                                    live = live,
+                                    startedAt = block.startedAt,
+                                    durationMs = elapsed,
+                                )
+                            }
+                        }
+                        is TimelineBlock.Response -> {
+                            val live = block.finishedAt == null
+                            if (block.text.isNotBlank() || live) {
+                                rows += TextRow(
+                                    key = block.id,
+                                    text = block.text,
+                                    live = live,
+                                )
+                            }
+                        }
+                        is TimelineBlock.Compaction -> {
+                            rows += CompactionRow(
+                                key = block.id,
+                                block = block,
+                            )
+                        }
+                    }
+                }
+
+                if (turn.pending) {
+                    rows += PendingRow(key = "pending:work", label = "Working")
+                }
+
+                val turnCopyText = turn.blocks
+                    .filterIsInstance<TimelineBlock.Response>()
+                    .map { it.text.trim() }
+                    .filter { it.isNotEmpty() }
+                    .joinToString("\n\n")
+                val hasNonCompaction = turn.blocks.any { it !is TimelineBlock.Compaction }
+                val lastBlockInTurn = turn.blocks.lastOrNull()
+                val showTurnActions =
+                    !turnRunning && !turn.pending && (turnCopyText.isNotEmpty() || hasNonCompaction)
+                if (showTurnActions) {
+                    rows += CopyRow(
+                        key = "${turn.key}:copy",
+                        text = turnCopyText,
+                        ts = lastBlockInTurn?.let { it.finishedAt ?: it.startedAt },
+                    )
+                }
+            }
+        }
     }
 
     if (!errorMessage.isNullOrBlank()) {

@@ -98,9 +98,12 @@ function useLiveAutoScroll<T extends HTMLElement>(active: boolean, open: boolean
   const onScroll = useCallback(() => {
     const el = ref.current;
     if (!el) return;
-    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= AUTO_SCROLL_THRESHOLD_PX;
-    if (atBottom) pinnedRef.current = true;
-    else if (el.scrollTop < lastScrollTopRef.current - 2) pinnedRef.current = false;
+    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (el.scrollTop < lastScrollTopRef.current - 1 && distFromBottom > 4) {
+      pinnedRef.current = false;
+    } else if (distFromBottom <= AUTO_SCROLL_THRESHOLD_PX) {
+      pinnedRef.current = true;
+    }
     lastScrollTopRef.current = el.scrollTop;
   }, []);
 
@@ -123,7 +126,13 @@ function useLiveAutoScroll<T extends HTMLElement>(active: boolean, open: boolean
       });
     };
     const observer = new MutationObserver(sync);
-    observer.observe(el, { childList: true, subtree: true, characterData: true });
+    observer.observe(el, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ["style"],
+    });
     return () => {
       window.cancelAnimationFrame(rafId);
       observer.disconnect();
@@ -165,9 +174,7 @@ function ToolTarget({ toolName, info }: { toolName: string; info: ToolDisplayDto
 const ToolStep = memo(function ToolStep({ item }: { item: WorkedToolCallItemDto }) {
   const [open, setOpen] = useState(false);
   const { display, status } = item;
-  const { live, ms } = serverElapsed(item.startedAt, item.finishedAt, item.durationMs);
-  const liveMs = useLiveDurationMs(live, ms);
-  const dur = formatDurationSeconds(liveMs, live);
+  const live = status === "running" || status === "waiting_approval";
   const output = stringifyToolResult(item.result).trim();
   const hasOutput = Boolean(output);
   const outputScroll = useLiveAutoScroll<HTMLPreElement>(live, open && hasOutput);
@@ -179,7 +186,6 @@ const ToolStep = memo(function ToolStep({ item }: { item: WorkedToolCallItemDto 
         <div className="step-head">
           <span>{live ? display.activeLabel : display.label || item.toolName}</span>
           <ToolTarget toolName={item.toolName} info={display} />
-          {dur && <span className="step-dur">{dur}</span>}
           {cssStatus === "error" && <Codicon name="warning" aria-label="Tool call failed" />}
         </div>
       </div>
@@ -202,7 +208,6 @@ const ToolStep = memo(function ToolStep({ item }: { item: WorkedToolCallItemDto 
         >
           <span>{live ? display.activeLabel : display.label || item.toolName}</span>
           <ToolTarget toolName={item.toolName} info={display} />
-          {dur && <span className="step-dur">{dur}</span>}
           {cssStatus === "error" && <Codicon name="warning" aria-label="Tool call failed" />}
           <Codicon name="chevron-right" className="step-chevron chevron" />
         </div>

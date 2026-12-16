@@ -1262,7 +1262,7 @@ button.disclosure:hover { color: var(--fg-hi); }
 }
 .steps {
   display: flex; flex-direction: column; gap: 5px;
-  max-height: 420px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: none;
+  max-height: 420px; overflow-x: hidden; overflow-y: auto;
   margin-left: 5px; padding: 6px 4px 4px 14px;
   border-left: 1px solid var(--line-2);
 }
@@ -1284,12 +1284,12 @@ button.disclosure:hover { color: var(--fg-hi); }
   color: var(--fg); font-family: var(--mono); font-size: var(--fs-xs); font-weight: 400;
 }
 .step-output {
-  max-height: 260px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: none; margin: 2px 0; padding: 10px 12px;
+  max-height: 260px; overflow-x: hidden; overflow-y: auto; margin: 2px 0; padding: 10px 12px;
   border-radius: var(--r-md); background: var(--surface-subtle); border: 1px solid var(--line-2);
   color: var(--fg); font-family: var(--mono); font-size: var(--fs-xs); line-height: 1.5;
   white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word;
 }
-.thinking { max-height: 300px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: none; padding: 4px 4px 6px 14px; border-left: 1px solid var(--line-2); color: var(--fg-3); }
+.thinking { max-height: 300px; overflow-x: hidden; overflow-y: auto; padding: 4px 4px 6px 14px; border-left: 1px solid var(--line-2); color: var(--fg-3); }
 .thinking .prose { color: inherit; font-size: var(--fs-sm); line-height: 1.55; }
 .thinking .prose > * + * { margin-top: 6px; }
 
@@ -1800,7 +1800,6 @@ input.toolbar-value::-webkit-inner-spin-button, input.toolbar-value::-webkit-out
 .int-status[data-state="pending"] {
   color: var(--accent-soft);
 }
-.step-dur { font-family: var(--mono); font-size: var(--fs-xs); color: var(--fg-3); font-variant-numeric: tabular-nums; }
 .chat-shimmer { display: flex; flex-direction: column; gap: 12px; padding: 24px 0; }
 .policy-list { display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow-y: auto; }
 .policy-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; border-radius: var(--r-sm); background: var(--bg); border: 1px solid var(--line); }

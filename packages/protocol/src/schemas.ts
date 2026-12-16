@@ -211,9 +211,6 @@ export const WorkedToolCallItemSchema = z
     status: WorkedToolCallStatusSchema,
     result: z.unknown().nullable().optional(),
     isError: z.boolean().optional(),
-    startedAt: z.number().int(),
-    finishedAt: z.number().int().nullable().optional(),
-    durationMs: z.number().int().nullable().optional(),
   })
   .openapi("WorkedToolCallItem");
 export type WorkedToolCallItemDto = z.infer<typeof WorkedToolCallItemSchema>;

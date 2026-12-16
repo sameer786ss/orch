@@ -922,7 +922,6 @@ export class OrchHarness {
               err instanceof Error ? `Invalid tool JSON arguments: ${err.message}` : "Invalid tool JSON arguments.";
           }
 
-          const startedAt = Date.now();
           let toolItem: Extract<WorkedItemDto, { type: "tool_call" }> = {
             type: "tool_call",
             id: `tc_${randomUUID()}`,
@@ -933,9 +932,6 @@ export class OrchHarness {
             status: "running",
             result: null,
             isError: false,
-            startedAt,
-            finishedAt: null,
-            durationMs: null,
           };
           worked.items.push(toolItem);
           await flushBlock(worked, true);
@@ -1059,14 +1055,11 @@ export class OrchHarness {
             };
           }
 
-          const finishedAt = Date.now();
           toolItem = {
             ...toolItem,
             status: denied ? "denied" : isError ? "error" : "completed",
             result: toolResultPayload,
             isError,
-            finishedAt,
-            durationMs: Math.max(0, finishedAt - startedAt),
           };
           const idx = worked.items.findIndex((i) => i.id === toolItem.id);
           if (idx >= 0) worked.items[idx] = toolItem;
