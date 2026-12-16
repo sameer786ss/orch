@@ -40,6 +40,7 @@ import { WebSocket, WebSocketServer } from "ws";
 import { loadCloudConfig } from "./config.ts";
 
 const WS_HEARTBEAT_MS = 25_000;
+const LOCALHOST_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
 
 function httpStatusLine(status: number): string {
   switch (status) {
@@ -210,7 +211,11 @@ async function main() {
   const app = createOrchHttpApp({
     harness,
     pino: pinoLogger,
-    allowedOrigins: ["https://code.orch.live", "https://orch.live"],
+    allowedOrigins: [
+      "https://code.orch.live",
+      "https://orch.live",
+      LOCALHOST_ORIGIN_RE,
+    ],
     isDraining: () => draining,
     vapidPublicKey: push.vapidPublicKey,
     isPublicPath: (path) => GATEWAY_PUBLIC_PATHS.has(path),
