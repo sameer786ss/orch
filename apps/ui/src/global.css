@@ -9,7 +9,7 @@
   --fs-xs: 0.75rem; --fs-sm: 0.8125rem; --fs-md: 0.875rem; --fs-lg: 0.96875rem; --fs-xl: 1.125rem; --fs-2xl: 1.5rem; --lh: 1.3rem; --lh-read: 1.65; --lh-code: 1.35rem;
   --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --h-xs: 24px; --h-sm: 28px; --h-md: 32px; --h-lg: 36px; --h-xl: 42px; --titlebar-h: 38px; --bar-h: 40px; --toolbar-h: 32px; --row-h: 32px; --indent: 14px; --side-w: 264px;
   --icon-xs: 12px; --icon-sm: 14px; --icon: 16px; --icon-lg: 20px; --icon-xl: 24px; --i: var(--icon); --r-xs: 5px; --r-sm: 7px; --r-md: 9px; --r-lg: 12px; --r-xl: 16px; --r-full: 999px;
-  --chat-w: 740px; --chat-pad: 24px; --dock-pad: 20px; --chat-tail: 140px; --traffic-w: 76px; --shadow-btn: inset 0 1px 0 var(--matte-top); --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.36); --shadow-menu: 0 4px 14px rgba(0, 0, 0, 0.28); --menu-max-w: 280px; --menu-max-h: 320px;
+  --chat-w: 740px; --chat-pad: 24px; --chat-tail: 140px; --traffic-w: 76px; --shadow-btn: inset 0 1px 0 var(--matte-top); --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.36); --shadow-menu: 0 4px 14px rgba(0, 0, 0, 0.28); --menu-max-w: 280px; --menu-max-h: 320px;
 }
 @media (pointer: coarse) {
   :root { --fs-xs: 0.75rem; --fs-sm: 0.8125rem; --fs-md: 0.875rem; --fs-lg: 1rem; --lh: 1.3rem; --h-xs: 32px; --h-sm: 36px; --h-md: 40px; --h-lg: 44px; --h-xl: 48px; --row-h: 40px; --bar-h: 46px; --toolbar-h: 40px; --titlebar-h: 44px; --icon-xs: 14px; --icon-sm: 16px; --icon: 18px; --icon-lg: 22px; --icon-xl: 26px; }
@@ -231,13 +231,13 @@ html[data-resizing="true"] :is(.prose, .msg-bubble, .dialog-copy), .workspace:ha
 .chat-jump:hover { background: var(--overlay-2); border-color: var(--fg-3); }
 .chat-jump:active { background: var(--press); box-shadow: var(--matte-well); }
 .chat[data-home] { position: relative; overflow: hidden; background: var(--surface); }
-.chat[data-home] .dock { position: relative; z-index: 2; flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; overscroll-behavior: none; background: transparent; padding: 28px var(--dock-pad) calc(28px + 4vh); }
+.chat[data-home] .dock { position: relative; z-index: 2; flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; overscroll-behavior: none; background: transparent; padding: 28px var(--chat-pad) calc(28px + 4vh); }
 .chat[data-home] .dock-inner { margin: auto; }
 .chat[data-home] .dock::before { display: none; }
-.dock { position: relative; z-index: 5; flex: none; padding: 8px var(--dock-pad) calc(16px + env(safe-area-inset-bottom, 0px)); background: var(--surface); contain: layout style; }
+.dock { position: relative; z-index: 5; flex: none; padding: 8px var(--chat-pad) calc(16px + env(safe-area-inset-bottom, 0px)); background: var(--surface); contain: layout style; }
 .dock::before { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 40px; pointer-events: none; background: linear-gradient(to bottom, rgba(17, 16, 16, 0) 0%, var(--surface) 100%); }
-.dock > .alert { max-width: var(--chat-w); margin: 0 auto 10px; }
-.dock-inner { position: relative; display: flex; flex-direction: column; gap: 16px; width: 100%; max-width: var(--chat-w); margin: 0 auto; }
+.dock > .alert { max-width: calc(var(--chat-w) - 2 * var(--chat-pad)); margin: 0 auto 10px; }
+.dock-inner { position: relative; display: flex; flex-direction: column; gap: 16px; width: 100%; max-width: calc(var(--chat-w) - 2 * var(--chat-pad)); margin: 0 auto; }
 .home-stage { gap: 20px; }
 .home-hero { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 12px; padding: 0 8px 4px; }
 .home-logo { width: 44px; height: 44px; border-radius: 11px; display: block; }
@@ -644,7 +644,7 @@ button.card:active:not(:disabled) { background-color: var(--hover); transform: t
   .int-search { width: 100%; }
 }
 @media (max-width: 640px) {
-  :root { --chat-pad: 14px; --dock-pad: 10px; --titlebar-h: 44px; --bar-h: 44px; }
+  :root { --chat-pad: 14px; --titlebar-h: 44px; --bar-h: 44px; }
   .side { display: flex; position: fixed; top: var(--titlebar-h); bottom: 0; left: 0; width: min(296px, 84vw); border-right: 1px solid var(--line-2); box-shadow: var(--shadow-pop); transform: translate3d(-100%, 0, 0); pointer-events: none; will-change: transform; transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1); }
   .side[data-open] { width: min(296px, 84vw); transform: translate3d(0, 0, 0); pointer-events: auto; }
   .side[data-open] > .side-body { animation: none; }
