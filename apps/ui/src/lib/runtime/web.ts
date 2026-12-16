@@ -16,6 +16,7 @@ import type { AppRuntime, RuntimeAppView } from "./types";
 
 export function createWebRuntime(): AppRuntime {
   let pendingConnectorOAuthParams: URLSearchParams | null = null;
+  let pendingInitialThreadId: string | null = null;
 
   return {
     kind: "web",
@@ -84,10 +85,6 @@ export function createWebRuntime(): AppRuntime {
       return () => navigator.serviceWorker.removeEventListener("message", handler);
     },
 
-    async getActiveToken() {
-      return null;
-    },
-
     async openTerminal(termId, workspaceUri, cols, rows, onEvent) {
       await openCloudTerminal(termId, workspaceUri, cols, rows, onEvent);
     },
@@ -117,6 +114,14 @@ export function createWebRuntime(): AppRuntime {
           }
           return "integrations";
         }
+        const threadId = params.get("thread")?.trim();
+        if (threadId) {
+          pendingInitialThreadId = threadId;
+          try {
+            window.history.replaceState(null, "", "/");
+          } catch {
+          }
+        }
         return path === "/integrations" ? "integrations" : "chat";
       },
 
@@ -135,6 +140,12 @@ export function createWebRuntime(): AppRuntime {
         const params = pendingConnectorOAuthParams;
         pendingConnectorOAuthParams = null;
         return params;
+      },
+
+      consumeInitialThreadId() {
+        const id = pendingInitialThreadId;
+        pendingInitialThreadId = null;
+        return id;
       },
     },
 
@@ -165,10 +176,6 @@ export function createWebRuntime(): AppRuntime {
 
       async signOut() {
         await webSessionCloudApi.POST("/v1/auth/logout").catch(() => undefined);
-      },
-
-      async getAccessToken() {
-        return null;
       },
 
       clearCachedSession() {},

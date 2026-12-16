@@ -32,7 +32,6 @@ interface AuthActions {
   signInWithGoogle: () => Promise<void>;
   signOut: () => Promise<void>;
   handleSessionRevoked: () => void;
-  getAccessToken: () => Promise<string | null>;
 }
 
 async function finalizeAuthenticatedUser(
@@ -169,7 +168,5 @@ export const useAuthStore = create(
         s.error = null;
       });
     },
-
-    getAccessToken: () => runtime.auth.getAccessToken(),
   })),
 );

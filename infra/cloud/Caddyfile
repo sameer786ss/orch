@@ -11,7 +11,7 @@ api.orch.live {
     }
 
     @sse {
-        path /v1/chat/*/stream /v1/events /v1/gateway/chat/completions
+        path /v1/events /v1/gateway/chat/completions
     }
     handle @sse {
         reverse_proxy 127.0.0.1:8080 {
@@ -25,7 +25,7 @@ api.orch.live {
     }
 
     @ws {
-        path /v1/terminal/ws /v1/transcribe/ws
+        path /v1/terminal/ws
     }
     handle @ws {
         reverse_proxy 127.0.0.1:8080 {

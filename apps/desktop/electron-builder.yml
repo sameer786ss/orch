@@ -7,6 +7,11 @@ files:
   - out/**/*
   - "!out/**/*.map"
   - package.json
+extraResources:
+  - from: resources/icon.png
+    to: icon.png
+  - from: resources/icon.ico
+    to: icon.ico
 asarUnpack:
   - node_modules/node-pty/**
   - node_modules/@vscode/ripgrep/**

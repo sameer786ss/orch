@@ -28,8 +28,10 @@ export async function subscribeUserEvents(
   onEvent: (ev: UserEventDto) => void,
   signal?: AbortSignal,
   lastEventId?: string,
+  workspaceUri?: string,
 ): Promise<void> {
   const gen = await streamUserEvents(api, {
+    workspaceUri,
     lastEventId,
     signal,
   });

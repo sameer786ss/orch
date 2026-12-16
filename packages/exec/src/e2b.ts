@@ -14,6 +14,7 @@ import {
   type FileSearchMatchDto,
 } from "@orch/protocol";
 import { Sandbox, type CommandHandle } from "e2b";
+import ignore from "ignore";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import {
@@ -41,6 +42,8 @@ export const SANDBOX_USER = "user";
 export const E2B_WORKSPACE_ROOT = "/home/user/workspace";
 const SWEEP_INTERVAL_MS = 10_000;
 const TIMEOUT_BUMP_INTERVAL_MS = 15_000;
+const BG_COMMAND_RETENTION_MS = 15 * 60_000;
+const BG_COMMAND_MAX_ENTRIES = 200;
 
 export interface CloudE2bConfig {
   e2bApiKey: string;
@@ -64,6 +67,7 @@ interface E2bBgCommand {
   handle: CommandHandle;
   output: string;
   exited: boolean;
+  exitedAt: number | null;
   exitCode: number | null;
   donePromise: Promise<number>;
 }
@@ -303,11 +307,27 @@ export class CloudE2bManager {
     );
   }
 
+  private pruneBgCommands(): void {
+    const cutoff = Date.now() - BG_COMMAND_RETENTION_MS;
+    for (const [id, entry] of this.bgCommands) {
+      if (entry.exited && entry.exitedAt !== null && entry.exitedAt < cutoff) {
+        this.bgCommands.delete(id);
+      }
+    }
+    if (this.bgCommands.size > BG_COMMAND_MAX_ENTRIES) {
+      for (const [id, entry] of this.bgCommands) {
+        if (this.bgCommands.size <= BG_COMMAND_MAX_ENTRIES) break;
+        if (entry.exited) this.bgCommands.delete(id);
+      }
+    }
+  }
+
   registerBgCommand(
     sandbox: Sandbox,
     handle: CommandHandle,
     initialOutput = "",
   ): E2bBgCommand {
+    this.pruneBgCommands();
     const id = `cmd_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
     const entry: E2bBgCommand = {
       id,
@@ -315,6 +335,7 @@ export class CloudE2bManager {
       handle,
       output: initialOutput,
       exited: false,
+      exitedAt: null,
       exitCode: null,
       donePromise: Promise.resolve(0),
     };
@@ -322,12 +343,14 @@ export class CloudE2bManager {
       .wait()
       .then((res) => {
         entry.exited = true;
+        entry.exitedAt = Date.now();
         entry.exitCode = res.exitCode ?? 0;
         return entry.exitCode;
       })
       .catch((err: unknown) => {
         const exitRes = extractCommandExitResult(err);
         entry.exited = true;
+        entry.exitedAt = Date.now();
         entry.exitCode = exitRes?.exitCode ?? 1;
         return entry.exitCode;
       });
@@ -337,6 +360,7 @@ export class CloudE2bManager {
   }
 
   getBgCommand(commandId: string): E2bBgCommand {
+    this.pruneBgCommands();
     const entry = this.bgCommands.get(commandId);
     if (!entry) throw OrchError.notFound(`Command not found: ${commandId}`);
     return entry;
@@ -421,12 +445,40 @@ export class E2bExecDriver implements ExecutionDriver {
     return sandbox;
   }
 
+  private async assertNoSymlinkEscape(sandbox: Sandbox, target: string): Promise<void> {
+    const quoted = shellQuote(target);
+    const parentQuoted = shellQuote(path.posix.dirname(target));
+    const cmd = `ROOT=$(readlink -f ${shellQuote(E2B_WORKSPACE_ROOT)}); CHECK=$(if [ -e ${quoted} ] || [ -L ${quoted} ]; then readlink -f ${quoted}; else readlink -f ${parentQuoted}; fi); printf '%s\\n%s\\n' "$ROOT" "$CHECK"`;
+    const res = await sandbox.commands.run(cmd, { user: SANDBOX_USER, timeoutMs: 10_000 });
+    const [rootReal, targetReal] = res.stdout.trim().split("\n");
+    if (!rootReal || !targetReal) return;
+    if (targetReal !== rootReal && !targetReal.startsWith(`${rootReal}/`)) {
+      throw OrchError.badRequest("Symlink target escapes workspace root");
+    }
+  }
+
+  private async createIgnoreFilter(sandbox: Sandbox) {
+    const ig = ignore();
+    for (const dir of SKIP_DIRS) {
+      ig.add(dir);
+      ig.add(`${dir}/`);
+    }
+    const raw = await sandbox.files
+      .read(`${E2B_WORKSPACE_ROOT}/.gitignore`, { user: SANDBOX_USER })
+      .catch(() => null);
+    if (typeof raw === "string") {
+      ig.add(raw);
+    }
+    return ig;
+  }
+
   async viewFile(
     filePath: string,
     opts?: { startLine?: number; endLine?: number; allowVision?: boolean },
   ): Promise<ViewFileResult> {
     const sandbox = await this.getSandbox();
     const target = confineWorkspacePath(filePath);
+    await this.assertNoSymlinkEscape(sandbox, target);
     const relPath = toRelRemotePath(target);
 
     const { bytes, truncated, totalSize } = await this.readStreamBounded(
@@ -449,7 +501,7 @@ export class E2bExecDriver implements ExecutionDriver {
 
     const bounded = bytes.subarray(0, MAX_TEXT_FILE_BYTES);
     const textTruncated = bytes.byteLength > MAX_TEXT_FILE_BYTES || truncated;
-    const binary = isBinaryBuffer(bounded) || !isTextMimeType(mimeType);
+    const binary = isBinaryBuffer(bounded) || (!isTextMimeType(mimeType) && sizeBytes > 0);
     if (binary) {
       return {
         kind: "binary",
@@ -487,6 +539,7 @@ export class E2bExecDriver implements ExecutionDriver {
         timeoutMs: 15_000,
       });
     }
+    await this.assertNoSymlinkEscape(sandbox, target);
     await sandbox.files.write(target, content, { user: SANDBOX_USER });
     this.opts.onFileWritten?.(relPath);
     return { path: relPath, bytes: Buffer.byteLength(content, "utf8") };
@@ -499,6 +552,7 @@ export class E2bExecDriver implements ExecutionDriver {
   ): Promise<{ path: string }> {
     const sandbox = await this.getSandbox();
     const target = confineWorkspacePath(filePath);
+    await this.assertNoSymlinkEscape(sandbox, target);
     const relPath = toRelRemotePath(target);
     const current = await sandbox.files.read(target, { user: SANDBOX_USER }).catch(() => null);
     if (typeof current !== "string") {
@@ -516,6 +570,7 @@ export class E2bExecDriver implements ExecutionDriver {
   ): Promise<{ path: string; count: number }> {
     const sandbox = await this.getSandbox();
     const target = confineWorkspacePath(filePath);
+    await this.assertNoSymlinkEscape(sandbox, target);
     const relPath = toRelRemotePath(target);
     const current = await sandbox.files.read(target, { user: SANDBOX_USER }).catch(() => null);
     if (typeof current !== "string") {
@@ -533,11 +588,15 @@ export class E2bExecDriver implements ExecutionDriver {
   ): Promise<{ entries: DirEntryDto[]; truncated: boolean }> {
     const sandbox = await this.getSandbox();
     const target = confineWorkspacePath(dir || ".");
+    await this.assertNoSymlinkEscape(sandbox, target);
     const isSubdir = Boolean(dir && dir !== "." && dir !== "/");
-    const items = await sandbox.files.list(target, {
-      depth: depth ?? (isSubdir ? 1 : 8),
-      user: SANDBOX_USER,
-    });
+    const [items, ig] = await Promise.all([
+      sandbox.files.list(target, {
+        depth: depth ?? (isSubdir ? 1 : 8),
+        user: SANDBOX_USER,
+      }),
+      this.createIgnoreFilter(sandbox),
+    ]);
     const entries: DirEntryDto[] = [];
     let truncated = false;
 
@@ -546,6 +605,7 @@ export class E2bExecDriver implements ExecutionDriver {
       const rel = toRelRemotePath(item.path || `${target}/${item.name}`);
       if (!rel || rel === "." || hasSkippedSegment(rel)) continue;
       if (isDir && SKIP_DIRS.has(item.name)) continue;
+      if (ig.ignores(isDir ? `${rel}/` : rel)) continue;
       entries.push({
         name: item.name,
         path: rel,
@@ -568,7 +628,10 @@ export class E2bExecDriver implements ExecutionDriver {
     const sandbox = await this.getSandbox();
     const q = query.trim();
     if (!q) return { matches: [], truncated: false };
-    const subTarget = opts?.path ? toRelRemotePath(confineWorkspacePath(opts.path)) : ".";
+    const target = opts?.path ? confineWorkspacePath(opts.path) : E2B_WORKSPACE_ROOT;
+    await this.assertNoSymlinkEscape(sandbox, target);
+    const subTarget = toRelRemotePath(target);
+    const ig = await this.createIgnoreFilter(sandbox);
     const excludes = Array.from(SKIP_DIRS)
       .map((d) => `--glob ${shellQuote(`!${d}`)}`)
       .join(" ");
@@ -587,7 +650,11 @@ export class E2bExecDriver implements ExecutionDriver {
       }
       stdout = exitResult.stdout;
     }
-    return parseRipgrepJson(stdout, MAX_SEARCH_RESULTS);
+    const parsed = parseRipgrepJson(stdout, MAX_SEARCH_RESULTS);
+    return {
+      matches: parsed.matches.filter((m) => !ig.ignores(m.path)),
+      truncated: parsed.truncated,
+    };
   }
 
   async runCommand(
@@ -692,15 +759,16 @@ export class E2bExecDriver implements ExecutionDriver {
   async readFileContent(filePath: string): Promise<FileContentResponseDto> {
     const sandbox = await this.getSandbox();
     const target = confineWorkspacePath(filePath);
+    await this.assertNoSymlinkEscape(sandbox, target);
     const { bytes, truncated, totalSize } = await this.readStreamBounded(
       sandbox,
       target,
       MAX_TEXT_FILE_BYTES,
     );
     const mimeType = detectMimeType(target, bytes);
-    const binary = isBinaryBuffer(bytes) || !isTextMimeType(mimeType);
     const relPath = toRelRemotePath(target);
     const sizeBytes = totalSize ?? bytes.byteLength;
+    const binary = isBinaryBuffer(bytes) || (!isTextMimeType(mimeType) && sizeBytes > 0);
     return {
       path: relPath,
       mime: mimeType,
@@ -715,6 +783,7 @@ export class E2bExecDriver implements ExecutionDriver {
   async readFileBytes(filePath: string): Promise<{ bytes: Buffer; mime: string }> {
     const sandbox = await this.getSandbox();
     const target = confineWorkspacePath(filePath);
+    await this.assertNoSymlinkEscape(sandbox, target);
     const { bytes, truncated } = await this.readStreamBounded(
       sandbox,
       target,
@@ -729,7 +798,30 @@ export class E2bExecDriver implements ExecutionDriver {
   }
 
   async searchFiles(query: string): Promise<{ matches: FileSearchMatchDto[]; truncated: boolean }> {
-    return this.search(query);
+    const needle = query.trim();
+    if (!needle) return { matches: [], truncated: false };
+    const lowerNeedle = needle.toLowerCase();
+    const matches: FileSearchMatchDto[] = [];
+
+    const { entries } = await this.listDir(".", 8);
+    for (const entry of entries) {
+      if (entry.isDir) continue;
+      if (entry.path.toLowerCase().includes(lowerNeedle)) {
+        matches.push({ path: entry.path, line: null, text: null });
+        if (matches.length >= MAX_SEARCH_RESULTS) {
+          return { matches, truncated: true };
+        }
+      }
+    }
+
+    const contentMatches = await this.search(needle);
+    for (const m of contentMatches.matches) {
+      matches.push(m);
+      if (matches.length >= MAX_SEARCH_RESULTS) {
+        return { matches, truncated: true };
+      }
+    }
+    return { matches, truncated: contentMatches.truncated };
   }
 
   private async readStreamBounded(

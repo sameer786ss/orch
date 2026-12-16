@@ -28,7 +28,7 @@ self.addEventListener("push", (event) => {
   const options = {
     body: payload.body || "",
     icon: payload.icon || "/icon.png",
-    badge: payload.badge || "/icon.png",
+    badge: payload.badge || "/badge.png",
     tag: payload.tag || undefined,
     renotify: true,
     requireInteraction: payload.type === "interaction_required",

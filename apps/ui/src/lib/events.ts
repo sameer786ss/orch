@@ -1,5 +1,5 @@
 import type { UserEventDto } from "@orch/api-client";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useArtifactsStore } from "./artifacts";
 import { useAuthStore } from "./auth";
 import { queryClient, queryKeys } from "./queryClient";
@@ -7,23 +7,39 @@ import { runtime } from "./runtime";
 import { addSentryBreadcrumb, captureSentryError } from "./sentry";
 import { useChatStore } from "./store";
 import { subscribeUserEvents } from "./transport";
+import { useWorkspaceSelection } from "./workspaces";
 
 const FILE_INVALIDATE_DEBOUNCE_MS = 500;
 
 export function useCloudEvents() {
   const authStatus = useAuthStore((s) => s.status);
+  const selectedWorkspaceUri = useWorkspaceSelection((s) => s.selectedWorkspaceUri);
+  const watchWorkspaceUri =
+    runtime.target === "local" ? (selectedWorkspaceUri ?? runtime.defaultScratchPath) : undefined;
+  const lastEventIdRef = useRef<string | undefined>(undefined);
+
+  useEffect(() => {
+    if (authStatus !== "signedIn") {
+      lastEventIdRef.current = undefined;
+      return;
+    }
+
+    const initialThreadId = runtime.navigation.consumeInitialThreadId();
+    if (initialThreadId) {
+      void useChatStore.getState().selectThread(initialThreadId);
+    }
+
+    return runtime.onOpenThread((threadId) => {
+      void useChatStore.getState().selectThread(threadId);
+    });
+  }, [authStatus]);
 
   useEffect(() => {
     if (authStatus !== "signedIn") return;
 
     const ac = new AbortController();
-    let lastEventId: string | undefined;
     let consecutiveFailures = 0;
     const pendingInvalidations = new Map<string, ReturnType<typeof setTimeout>>();
-
-    const unsubOpenThread = runtime.onOpenThread((threadId) => {
-      void useChatStore.getState().selectThread(threadId);
-    });
 
     const scheduleFilesInvalidation = (workspaceUri: string) => {
       const existing = pendingInvalidations.get(workspaceUri);
@@ -38,7 +54,7 @@ export function useCloudEvents() {
     const handleEvent = (ev: UserEventDto) => {
       consecutiveFailures = 0;
       if (ev.seq > 0) {
-        lastEventId = String(ev.seq);
+        lastEventIdRef.current = String(ev.seq);
       }
 
       if (ev.type === "budget_updated") {
@@ -59,7 +75,7 @@ export function useCloudEvents() {
           { target: runtime.target },
           "warning",
         );
-        lastEventId = undefined;
+        lastEventIdRef.current = undefined;
         void queryClient.invalidateQueries({ queryKey: queryKeys.threads });
         void queryClient.invalidateQueries({ queryKey: queryKeys.budget });
         void useChatStore.getState().refreshCurrentThread();
@@ -74,7 +90,12 @@ export function useCloudEvents() {
     const runLoop = async () => {
       while (!ac.signal.aborted) {
         try {
-          await subscribeUserEvents(handleEvent, ac.signal, lastEventId);
+          await subscribeUserEvents(
+            handleEvent,
+            ac.signal,
+            lastEventIdRef.current,
+            watchWorkspaceUri,
+          );
           consecutiveFailures = 0;
         } catch (err) {
           if (ac.signal.aborted) break;
@@ -103,11 +124,10 @@ export function useCloudEvents() {
 
     return () => {
       ac.abort();
-      unsubOpenThread();
       for (const timer of pendingInvalidations.values()) {
         clearTimeout(timer);
       }
       pendingInvalidations.clear();
     };
-  }, [authStatus]);
+  }, [authStatus, watchWorkspaceUri]);
 }

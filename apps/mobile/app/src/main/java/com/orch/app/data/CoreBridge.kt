@@ -2,6 +2,7 @@ package com.orch.app.data
 
 import com.orch.app.BuildConfig
 import com.orch.app.protocol.DictationEvent
+import com.orch.app.protocol.Interaction
 import com.orch.app.protocol.OrchApiException
 import com.orch.app.protocol.OrchJson
 import com.orch.app.protocol.OrchNetwork
@@ -201,7 +202,7 @@ class OrchRemoteApi(
     suspend fun cancelRun(runId: String): OkResponse =
         http.post("$cleanBaseUrl/v1/runs/${encodePathSegment(runId)}/cancel").decodeOrThrow()
 
-    suspend fun respondInteraction(interactionId: String, req: RespondInteractionRequest): OkResponse =
+    suspend fun respondInteraction(interactionId: String, req: RespondInteractionRequest): Interaction =
         http.post("$cleanBaseUrl/v1/interactions/${encodePathSegment(interactionId)}/respond") {
             contentType(ContentType.Application.Json)
             setBody(req)

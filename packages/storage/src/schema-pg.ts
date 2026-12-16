@@ -1,5 +1,4 @@
 import {
-  bigserial,
   doublePrecision,
   index,
   integer,
@@ -114,20 +113,6 @@ export const pgToolPolicies = pgTable(
     createdAt: text("created_at").notNull(),
   },
   (t) => [index("idx_policies_user").on(t.userId)],
-);
-
-export const pgStreamEvents = pgTable(
-  "stream_events",
-  {
-    seq: bigserial("seq", { mode: "number" }).primaryKey(),
-    userId: text("user_id").notNull(),
-    threadId: text("thread_id"),
-    runId: text("run_id"),
-    type: text("type").notNull(),
-    payloadJson: text("payload_json").notNull(),
-    createdAt: text("created_at").notNull(),
-  },
-  (t) => [index("idx_stream_user_seq").on(t.userId, t.seq)],
 );
 
 export const pgVerifiedUsers = pgTable("verified_users", {

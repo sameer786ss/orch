@@ -32,16 +32,6 @@ export interface StoredLlmMessage {
   createdAt: string;
 }
 
-export interface StoredStreamEvent {
-  seq: number;
-  userId: string;
-  threadId: string | null;
-  runId: string | null;
-  type: string;
-  payload: unknown;
-  createdAt: string;
-}
-
 export interface StoredPushEndpoint {
   id: string;
   userId: string;
@@ -106,6 +96,7 @@ export interface OrchStorage {
     status: RunStatus,
     patch?: { finishedAt?: string | null; errorMessage?: string | null },
   ): Promise<RunInfoDto | null>;
+  reconcileStaleRunsAndInteractions(errorMessage: string): Promise<void>;
 
   // Timeline blocks (UI presentation)
   listBlocks(threadId: string): Promise<TimelineBlockDto[]>;
@@ -128,6 +119,9 @@ export interface OrchStorage {
     interactionId: string,
     resolution: { decision?: ApprovalDecision; answer?: string },
   ): Promise<(InteractionDto & { userId: string }) | null>;
+  expirePendingInteractionsForRun(
+    runId: string,
+  ): Promise<Array<InteractionDto & { userId: string }>>;
 
   // Tool approval policies (run_command only)
   listToolPolicies(userId: string): Promise<ToolPolicyDto[]>;
@@ -144,17 +138,6 @@ export interface OrchStorage {
     workspaceUri: string,
     command: string,
   ): Promise<boolean>;
-
-  // Durable event log for SSE replay
-  appendStreamEvent(input: {
-    userId: string;
-    threadId?: string | null;
-    runId?: string | null;
-    type: string;
-    payload: unknown;
-  }): Promise<number>;
-  replayStreamEventsSince(userId: string, afterSeq: number, limit?: number): Promise<StoredStreamEvent[]>;
-  getLatestEventSeq(userId: string): Promise<number>;
 }
 
 export interface CloudGatewayStorage {

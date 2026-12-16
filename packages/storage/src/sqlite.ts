@@ -15,7 +15,6 @@ import {
   sqInteractions,
   sqLlmMessages,
   sqRuns,
-  sqStreamEvents,
   sqThreads,
   sqTimelineBlocks,
   sqToolPolicies,
@@ -23,10 +22,13 @@ import {
 } from "./schema-sqlite.ts";
 import {
   applyInteractionResolution,
+  buildBlockRowData,
   buildInteractionRowData,
   matchesCommandPolicy,
   nowIso,
   parseBlockJson,
+  toLlmMessage,
+  toRunInfo,
   toThreadRecord,
   toToolPolicyDto,
   toWorkspaceRecord,
@@ -34,7 +36,6 @@ import {
 import type {
   OrchStorage,
   StoredLlmMessage,
-  StoredStreamEvent,
   StoredThreadRecord,
   StoredWorkspaceRecord,
 } from "./types.ts";
@@ -135,16 +136,6 @@ export class SqliteOrchStorage implements OrchStorage {
         created_at TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_policies_user ON tool_policies (user_id);
-      CREATE TABLE IF NOT EXISTS stream_events (
-        seq INTEGER PRIMARY KEY AUTOINCREMENT,
-        user_id TEXT NOT NULL,
-        thread_id TEXT,
-        run_id TEXT,
-        type TEXT NOT NULL,
-        payload_json TEXT NOT NULL,
-        created_at TEXT NOT NULL
-      );
-      CREATE INDEX IF NOT EXISTS idx_stream_user_seq ON stream_events (user_id, seq);
     `);
   }
 
@@ -241,14 +232,7 @@ export class SqliteOrchStorage implements OrchStorage {
 
     const activeByThread = new Map<string, RunInfoDto>();
     for (const r of activeRunRows) {
-      activeByThread.set(r.threadId, {
-        id: r.id,
-        threadId: r.threadId,
-        status: r.status as RunStatus,
-        startedAt: r.startedAt,
-        finishedAt: r.finishedAt,
-        errorMessage: r.errorMessage,
-      });
+      activeByThread.set(r.threadId, toRunInfo(r));
     }
 
     return threadRows.map((row) => toThreadRecord(row, activeByThread.get(row.id) ?? null));
@@ -355,15 +339,7 @@ export class SqliteOrchStorage implements OrchStorage {
       .where(and(eq(sqRuns.id, runId), eq(sqRuns.userId, userId)))
       .limit(1);
     const r = rows[0];
-    if (!r) return null;
-    return {
-      id: r.id,
-      threadId: r.threadId,
-      status: r.status as RunStatus,
-      startedAt: r.startedAt,
-      finishedAt: r.finishedAt,
-      errorMessage: r.errorMessage,
-    };
+    return r ? toRunInfo(r) : null;
   }
 
   async getActiveRunForThread(userId: string, threadId: string): Promise<RunInfoDto | null> {
@@ -380,15 +356,7 @@ export class SqliteOrchStorage implements OrchStorage {
       .orderBy(desc(sqRuns.startedAt))
       .limit(1);
     const r = rows[0];
-    if (!r) return null;
-    return {
-      id: r.id,
-      threadId: r.threadId,
-      status: r.status as RunStatus,
-      startedAt: r.startedAt,
-      finishedAt: r.finishedAt,
-      errorMessage: r.errorMessage,
-    };
+    return r ? toRunInfo(r) : null;
   }
 
   async updateRunStatus(
@@ -407,15 +375,28 @@ export class SqliteOrchStorage implements OrchStorage {
 
     const rows = await this.db.select().from(sqRuns).where(eq(sqRuns.id, runId)).limit(1);
     const r = rows[0];
-    if (!r) return null;
-    return {
-      id: r.id,
-      threadId: r.threadId,
-      status: r.status as RunStatus,
-      startedAt: r.startedAt,
-      finishedAt: r.finishedAt,
-      errorMessage: r.errorMessage,
-    };
+    return r ? toRunInfo(r) : null;
+  }
+
+  async reconcileStaleRunsAndInteractions(errorMessage: string): Promise<void> {
+    const resolvedAt = nowIso();
+    await this.db
+      .update(sqRuns)
+      .set({ status: "failed", finishedAt: resolvedAt, errorMessage })
+      .where(inArray(sqRuns.status, ACTIVE_RUN_STATUSES));
+
+    const pendingRows = await this.db
+      .select()
+      .from(sqInteractions)
+      .where(eq(sqInteractions.status, "pending"));
+    for (const r of pendingRows) {
+      const parsed = JSON.parse(r.payloadJson) as InteractionDto;
+      const expired: InteractionDto = { ...parsed, status: "expired", resolvedAt };
+      await this.db
+        .update(sqInteractions)
+        .set({ status: "expired", payloadJson: JSON.stringify(expired), resolvedAt })
+        .where(eq(sqInteractions.id, r.id));
+    }
   }
 
   async listBlocks(threadId: string): Promise<TimelineBlockDto[]> {
@@ -436,27 +417,18 @@ export class SqliteOrchStorage implements OrchStorage {
   }
 
   async upsertBlock(block: TimelineBlockDto): Promise<void> {
-    const startedAt = String(block.startedAt);
-    const finishedAt = block.finishedAt != null ? String(block.finishedAt) : null;
-    const durationMs = block.durationMs ?? null;
-    const payloadJson = JSON.stringify(block);
+    const row = buildBlockRowData(block);
 
     await this.db
       .insert(sqTimelineBlocks)
-      .values({
-        id: block.id,
-        threadId: block.threadId,
-        runId: block.runId,
-        seq: block.seq,
-        kind: block.kind,
-        payloadJson,
-        startedAt,
-        finishedAt,
-        durationMs,
-      })
+      .values(row)
       .onConflictDoUpdate({
         target: sqTimelineBlocks.id,
-        set: { payloadJson, finishedAt, durationMs },
+        set: {
+          payloadJson: row.payloadJson,
+          finishedAt: row.finishedAt,
+          durationMs: row.durationMs,
+        },
       });
   }
 
@@ -466,14 +438,7 @@ export class SqliteOrchStorage implements OrchStorage {
       .from(sqLlmMessages)
       .where(and(eq(sqLlmMessages.threadId, threadId), gt(sqLlmMessages.seq, afterSeq)))
       .orderBy(asc(sqLlmMessages.seq));
-    return rows.map((r) => ({
-      id: r.id,
-      threadId: r.threadId,
-      seq: r.seq,
-      role: r.role,
-      messageJson: JSON.parse(r.messageJson),
-      createdAt: r.createdAt,
-    }));
+    return rows.map(toLlmMessage);
   }
 
   async nextLlmSeq(threadId: string): Promise<number> {
@@ -555,6 +520,28 @@ export class SqliteOrchStorage implements OrchStorage {
     return { ...updated, userId };
   }
 
+  async expirePendingInteractionsForRun(
+    runId: string,
+  ): Promise<Array<InteractionDto & { userId: string }>> {
+    const rows = await this.db
+      .select()
+      .from(sqInteractions)
+      .where(and(eq(sqInteractions.runId, runId), eq(sqInteractions.status, "pending")));
+    if (rows.length === 0) return [];
+    const resolvedAt = nowIso();
+    const expiredList: Array<InteractionDto & { userId: string }> = [];
+    for (const r of rows) {
+      const parsed = JSON.parse(r.payloadJson) as InteractionDto;
+      const expired: InteractionDto = { ...parsed, status: "expired", resolvedAt };
+      await this.db
+        .update(sqInteractions)
+        .set({ status: "expired", payloadJson: JSON.stringify(expired), resolvedAt })
+        .where(eq(sqInteractions.id, r.id));
+      expiredList.push({ ...expired, userId: r.userId });
+    }
+    return expiredList;
+  }
+
   async listToolPolicies(userId: string): Promise<ToolPolicyDto[]> {
     const rows = await this.db
       .select()
@@ -611,56 +598,5 @@ export class SqliteOrchStorage implements OrchStorage {
         and(eq(sqToolPolicies.userId, userId), eq(sqToolPolicies.toolName, "run_command")),
       );
     return matchesCommandPolicy(rows, workspaceUri, command);
-  }
-
-  async appendStreamEvent(input: {
-    userId: string;
-    threadId?: string | null;
-    runId?: string | null;
-    type: string;
-    payload: unknown;
-  }): Promise<number> {
-    const rows = await this.db
-      .insert(sqStreamEvents)
-      .values({
-        userId: input.userId,
-        threadId: input.threadId ?? null,
-        runId: input.runId ?? null,
-        type: input.type,
-        payloadJson: JSON.stringify(input.payload),
-        createdAt: nowIso(),
-      })
-      .returning({ seq: sqStreamEvents.seq });
-    return Number(rows[0]!.seq);
-  }
-
-  async replayStreamEventsSince(
-    userId: string,
-    afterSeq: number,
-    limit = 500,
-  ): Promise<StoredStreamEvent[]> {
-    const rows = await this.db
-      .select()
-      .from(sqStreamEvents)
-      .where(and(eq(sqStreamEvents.userId, userId), gt(sqStreamEvents.seq, afterSeq)))
-      .orderBy(asc(sqStreamEvents.seq))
-      .limit(limit);
-    return rows.map((r) => ({
-      seq: Number(r.seq),
-      userId: r.userId,
-      threadId: r.threadId,
-      runId: r.runId,
-      type: r.type,
-      payload: JSON.parse(r.payloadJson),
-      createdAt: r.createdAt,
-    }));
-  }
-
-  async getLatestEventSeq(userId: string): Promise<number> {
-    const rows = await this.db
-      .select({ maxSeq: sql<number>`COALESCE(MAX(${sqStreamEvents.seq}), 0)` })
-      .from(sqStreamEvents)
-      .where(eq(sqStreamEvents.userId, userId));
-    return Number(rows[0]?.maxSeq ?? 0);
   }
 }

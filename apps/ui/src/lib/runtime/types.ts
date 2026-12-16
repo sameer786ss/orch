@@ -31,7 +31,6 @@ export interface AuthRuntime {
   initialize: (callbacks: AuthRuntimeCallbacks) => Promise<void>;
   signInWithGoogle: () => Promise<void>;
   signOut: () => Promise<void>;
-  getAccessToken: () => Promise<string | null>;
   clearCachedSession: () => void;
 }
 
@@ -62,7 +61,6 @@ export interface AppRuntime {
   pickDirectory: () => Promise<string | null>;
   onConnectorCallback: (cb: (params: URLSearchParams) => void) => () => void;
   onOpenThread: (cb: (threadId: string) => void) => () => void;
-  getActiveToken: () => Promise<string | null>;
   readonly apiBaseUrl: string;
   readonly fetch: typeof globalThis.fetch;
   readonly api: OrchFetchClient;
@@ -80,6 +78,7 @@ export interface AppRuntime {
     initialView: () => RuntimeAppView;
     syncViewPath: (view: RuntimeAppView) => void;
     consumeConnectorOAuthParams: () => URLSearchParams | null;
+    consumeInitialThreadId: () => string | null;
   };
   auth: AuthRuntime;
   updater?: UpdaterRuntime;

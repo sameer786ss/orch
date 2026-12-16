@@ -32,6 +32,10 @@ import { DesktopAuthVault } from "./auth.ts";
 
 const { autoUpdater } = electronUpdater;
 const __dirname = dirname(fileURLToPath(import.meta.url));
+app.setName("Orch");
+if (process.platform === "win32") {
+  app.setAppUserModelId(app.isPackaged ? "dev.orch.desktop" : process.execPath);
+}
 const ORCH_APP_HOST = "app";
 const ORCH_APP_ORIGIN = `orch://${ORCH_APP_HOST}`;
 const RENDERER_DIST_DIR = resolve(__dirname, "../renderer");
@@ -149,6 +153,19 @@ function focusMainThread(threadId: string): void {
   mainWindow.webContents.send("orch:open-thread", threadId);
 }
 
+function resolveResourcePath(fileName: string): string | undefined {
+  const candidate = app.isPackaged
+    ? join(process.resourcesPath, fileName)
+    : join(__dirname, "../../resources", fileName);
+  return existsSync(candidate) ? candidate : undefined;
+}
+
+function getNotificationIcon(): Electron.NativeImage | undefined {
+  if (process.platform === "darwin") return undefined;
+  const iconPath = resolveResourcePath("icon.png");
+  return iconPath ? nativeImage.createFromPath(iconPath) : undefined;
+}
+
 function showLocalInteractionNotification(payload: {
   threadId: string;
   threadTitle: string;
@@ -161,8 +178,7 @@ function showLocalInteractionNotification(payload: {
   const { interaction, threadId, workspaceLabel } = payload;
   activeNotifications.get(interaction.id)?.close();
 
-  const iconPath = join(__dirname, "../../resources/icon.png");
-  const icon = existsSync(iconPath) ? nativeImage.createFromPath(iconPath) : undefined;
+  const icon = getNotificationIcon();
 
   const isApproval = interaction.kind === "approval";
   const title = isApproval
@@ -188,7 +204,7 @@ function showLocalInteractionNotification(payload: {
   const notification = new Notification({
     title,
     body: body.slice(0, 240),
-    icon,
+    ...(icon ? { icon } : {}),
     ...(actions.length > 0 ? { actions } : {}),
     ...(useMacInlineReply
       ? { hasReply: true, replyPlaceholder: "Reply to Orch..." }
@@ -251,8 +267,7 @@ function showLocalRunNotification(payload: {
   if (!Notification.isSupported()) return;
   if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()) return;
 
-  const iconPath = join(__dirname, "../../resources/icon.png");
-  const icon = existsSync(iconPath) ? nativeImage.createFromPath(iconPath) : undefined;
+  const icon = getNotificationIcon();
   const notification = new Notification({
     title:
       payload.status === "failed"
@@ -262,7 +277,7 @@ function showLocalRunNotification(payload: {
       payload.status === "failed"
         ? payload.errorMessage || "Agent run failed."
         : "Finished working on your request.",
-    icon,
+    ...(icon ? { icon } : {}),
   });
   notification.on("click", () => {
     focusMainThread(payload.threadId);
@@ -483,6 +498,10 @@ const TITLEBAR_SYMBOL_INACTIVE = "#706b68";
 
 function createWindow(): void {
   const isMac = process.platform === "darwin";
+  const windowIconPath = isMac
+    ? undefined
+    : resolveResourcePath(process.platform === "win32" ? "icon.ico" : "icon.png") ??
+      resolveResourcePath("icon.png");
 
   mainWindow = new BrowserWindow({
     width: 1200,
@@ -493,6 +512,7 @@ function createWindow(): void {
     paintWhenInitiallyHidden: true,
     backgroundColor: TITLEBAR_BG,
     title: "Orch",
+    ...(windowIconPath ? { icon: windowIconPath } : {}),
     autoHideMenuBar: !isMac,
     titleBarStyle: isMac ? "hiddenInset" : "hidden",
     ...(isMac
@@ -607,9 +627,6 @@ if (!gotLock) {
 
   app.whenReady().then(() => {
     nativeTheme.themeSource = "dark";
-    if (process.platform === "win32") {
-      app.setAppUserModelId("dev.orch.desktop");
-    }
     if (process.platform !== "darwin") {
       Menu.setApplicationMenu(null);
     }

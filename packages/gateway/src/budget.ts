@@ -42,6 +42,10 @@ export class BudgetService {
         ? usage.costTotal
         : computeTurnCostUsd(usage.modelId, input, output);
 
+    if (deltaUsd <= 0) {
+      return this.getStatus(userId);
+    }
+
     return this.storage.addBudgetUsage({
       userId,
       monthStart: currentMonthStartUtc(),

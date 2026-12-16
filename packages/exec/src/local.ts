@@ -100,11 +100,15 @@ export async function initLocalGitRepo(dir: string): Promise<void> {
   await execFileAsync("git", ["init"], { cwd: dir });
 }
 
+const BG_COMMAND_RETENTION_MS = 15 * 60_000;
+const BG_COMMAND_MAX_ENTRIES = 200;
+
 interface LocalCommandHandle {
   id: string;
   proc: ChildProcess;
   output: string;
   exited: boolean;
+  exitedAt: number | null;
   exitCode: number | null;
   donePromise: Promise<number>;
 }
@@ -112,13 +116,30 @@ interface LocalCommandHandle {
 export class LocalExecRegistry {
   private readonly commands = new Map<string, LocalCommandHandle>();
 
+  private pruneExited(): void {
+    const cutoff = Date.now() - BG_COMMAND_RETENTION_MS;
+    for (const [id, entry] of this.commands) {
+      if (entry.exited && entry.exitedAt !== null && entry.exitedAt < cutoff) {
+        this.commands.delete(id);
+      }
+    }
+    if (this.commands.size > BG_COMMAND_MAX_ENTRIES) {
+      for (const [id, entry] of this.commands) {
+        if (this.commands.size <= BG_COMMAND_MAX_ENTRIES) break;
+        if (entry.exited) this.commands.delete(id);
+      }
+    }
+  }
+
   register(proc: ChildProcess): LocalCommandHandle {
+    this.pruneExited();
     const id = `cmd_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
     const handle: LocalCommandHandle = {
       id,
       proc,
       output: "",
       exited: false,
+      exitedAt: null,
       exitCode: null,
       donePromise: Promise.resolve(0),
     };
@@ -135,11 +156,13 @@ export class LocalExecRegistry {
       proc.on("error", (err) => {
         append(`\n${err.message}\n`);
         handle.exited = true;
+        handle.exitedAt = Date.now();
         handle.exitCode = 1;
         resolve(1);
       });
       proc.on("close", (code) => {
         handle.exited = true;
+        handle.exitedAt = Date.now();
         handle.exitCode = code ?? 0;
         resolve(handle.exitCode);
       });
@@ -150,6 +173,7 @@ export class LocalExecRegistry {
   }
 
   get(commandId: string): LocalCommandHandle {
+    this.pruneExited();
     const h = this.commands.get(commandId);
     if (!h) throw OrchError.notFound(`Command not found: ${commandId}`);
     return h;

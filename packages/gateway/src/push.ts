@@ -110,7 +110,7 @@ export class CloudPushService {
                 title,
                 body: body.slice(0, 240),
                 icon: "/icon.png",
-                badge: "/icon.png",
+                badge: "/badge.png",
                 interactionId: interaction.id,
                 threadId: thread.id,
                 kind: interaction.kind,
@@ -208,6 +208,7 @@ export class CloudPushService {
                 title,
                 body,
                 icon: "/icon.png",
+                badge: "/badge.png",
                 threadId: thread.id,
               }),
             )

@@ -20,7 +20,7 @@ import {
   type TimelineBlockDto,
   type WorkedItemDto,
 } from "@orch/protocol";
-import type { OrchStorage, StoredThreadRecord } from "@orch/storage";
+import type { OrchStorage, StoredLlmMessage, StoredThreadRecord } from "@orch/storage";
 import { randomUUID } from "node:crypto";
 import OpenAI from "openai";
 import type {
@@ -44,7 +44,6 @@ import {
   compactMessagesWithUtilityModel,
   generateThreadTitle,
   type LlmEndpointConfig,
-  type UtilityUsageReport,
 } from "./utility-ai.ts";
 
 const CHECKPOINT_FLUSH_MS = 750;
@@ -101,6 +100,7 @@ interface ActiveRunState {
   liveBlocks: Map<string, TimelineBlockDto>;
   interactionWaiters: Map<string, PendingWaiter>;
   lastFlushAt: number;
+  runPromise: Promise<void>;
 }
 
 function toUserOpenAiMessage(
@@ -142,6 +142,10 @@ export class OrchHarness {
 
   constructor(readonly deps: OrchHarnessDeps) {}
 
+  async reconcileStaleState(): Promise<void> {
+    await this.deps.storage.reconcileStaleRunsAndInteractions("Interrupted by server restart");
+  }
+
   isWorkspaceActive(userId: string, workspaceUri: string): boolean {
     for (const run of this.activeRuns.values()) {
       if (
@@ -174,7 +178,7 @@ export class OrchHarness {
     }
 
     const blocks = Array.from(mergedMap.values()).sort((a, b) => a.seq - b.seq);
-    const snapshotSeq = await this.deps.events.syncSeqFromStorage(userId);
+    const snapshotSeq = this.deps.events.currentSeq(userId);
 
     return {
       thread: toThreadSummary(thread),
@@ -227,6 +231,7 @@ export class OrchHarness {
     const active = this.activeRunByThread.get(threadId);
     if (active && active.userId === userId) {
       await this.cancelRun(userId, active.run.id);
+      await active.runPromise.catch(() => undefined);
     }
     const ok = await this.deps.storage.deleteThread(userId, threadId);
     if (ok) {
@@ -300,10 +305,6 @@ export class OrchHarness {
       thread: toThreadSummary(updatedThread),
     });
 
-    if (updatedThread.title === "New conversation" && req.text.trim()) {
-      void this.autoGenerateTitle(userId, threadId, req.text);
-    }
-
     const state: ActiveRunState = {
       run,
       userId,
@@ -314,11 +315,16 @@ export class OrchHarness {
       liveBlocks: new Map(),
       interactionWaiters: new Map(),
       lastFlushAt: 0,
+      runPromise: Promise.resolve(),
     };
     this.activeRuns.set(run.id, state);
     this.activeRunByThread.set(threadId, state);
 
-    void this.executeRunLoop(state, updatedThread).catch((err) => {
+    if (updatedThread.title === "New conversation" && req.text.trim()) {
+      void this.autoGenerateTitle(userId, threadId, req.text, state.abortController.signal);
+    }
+
+    state.runPromise = this.executeRunLoop(state, updatedThread).catch((err) => {
       this.deps.onError?.(err, `run:${run.id}`);
     });
 
@@ -343,6 +349,7 @@ export class OrchHarness {
       const stored = await this.deps.storage.getRun(userId, runId);
       if (!stored) return false;
       if (stored.status === "running" || stored.status === "waiting_interaction") {
+        await this.expireRunInteractions(userId, runId);
         const finished = await this.deps.storage.updateRunStatus(runId, "cancelled", {
           finishedAt: new Date().toISOString(),
         });
@@ -423,28 +430,48 @@ export class OrchHarness {
   }
 
   async disposeAll(): Promise<void> {
+    const pendingRuns: Promise<void>[] = [];
     for (const active of this.activeRuns.values()) {
       active.abortController.abort(new Error("Server shutting down"));
       for (const w of active.interactionWaiters.values()) {
         w.reject(new Error("Server shutting down"));
       }
+      active.interactionWaiters.clear();
+      pendingRuns.push(active.runPromise);
     }
+    await Promise.allSettled(pendingRuns);
     this.activeRuns.clear();
     this.activeRunByThread.clear();
+  }
+
+  private async expireRunInteractions(userId: string, runId: string): Promise<void> {
+    const expiredList = await this.deps.storage.expirePendingInteractionsForRun(runId);
+    for (const item of expiredList) {
+      const { userId: _uid, ...dto } = item;
+      this.deps.events.publishUser(userId, {
+        type: "interaction_resolved",
+        threadId: dto.threadId,
+        interaction: dto,
+      });
+      void this.deps.onInteractionResolved?.(userId, dto).catch(() => undefined);
+    }
   }
 
   private async autoGenerateTitle(
     userId: string,
     threadId: string,
     userPrompt: string,
+    signal: AbortSignal,
   ): Promise<void> {
     try {
+      if (signal.aborted) return;
       const endpoint = await this.deps.resolveUtilityLlmEndpoint();
       const title = await generateThreadTitle({
         endpoint,
         userPrompt,
-        onUsage: (u) => this.recordUtilityUsage(userId, threadId, u),
+        signal,
       });
+      if (signal.aborted) return;
       const updated = await this.deps.storage.updateThread(userId, threadId, { title });
       if (updated) {
         this.deps.events.publishUser(userId, {
@@ -453,21 +480,9 @@ export class OrchHarness {
         });
       }
     } catch (err) {
+      if (signal.aborted) return;
       this.deps.onError?.(err, `autoTitle:${threadId}`);
     }
-  }
-
-  private async recordUtilityUsage(
-    userId: string,
-    threadId: string,
-    u: UtilityUsageReport,
-  ): Promise<void> {
-    await this.deps.onTurnUsage?.(
-      userId,
-      threadId,
-      { promptTokens: u.promptTokens, completionTokens: u.completionTokens },
-      u.modelId,
-    );
   }
 
   private async executeRunLoop(state: ActiveRunState, thread: StoredThreadRecord): Promise<void> {
@@ -639,11 +654,13 @@ export class OrchHarness {
         composioTools.map((t) => (t.type === "function" ? t.function.name : "")).filter(Boolean),
       );
 
-      for (let step = 0; step < MAX_MAIN_STEPS; step++) {
+      for (let step = 0; ; step++) {
         if (signal.aborted) {
           finalStatus = "cancelled";
           break;
         }
+        const hadSteer = state.steerQueue.length > 0;
+        if (step >= MAX_MAIN_STEPS && !hadSteer) break;
 
         await this.deps.checkBudgetBeforeRun?.(userId);
         await drainSteerQueue(modelDef.vision);
@@ -708,6 +725,7 @@ export class OrchHarness {
             model: currentThread.modelId,
             messages: openAiMessages,
             tools: allTools,
+            max_tokens: modelDef.maxTokens,
             stream: true,
             stream_options: { include_usage: true },
             reasoning_effort: currentThread.thinkingLevel,
@@ -857,7 +875,10 @@ export class OrchHarness {
           function: fn,
         }));
 
-        if (!assistantContent && normalizedToolCalls.length === 0) break;
+        if (!assistantContent && normalizedToolCalls.length === 0) {
+          if (state.steerQueue.length > 0 && !signal.aborted) continue;
+          break;
+        }
 
         const assistantMsg: ChatCompletionMessageParam = {
           role: "assistant",
@@ -877,6 +898,7 @@ export class OrchHarness {
         if (normalizedToolCalls.length === 0) {
           await closeResponseBlock();
           await closeWorkedBlock();
+          if (state.steerQueue.length > 0 && !signal.aborted) continue;
           break;
         }
 
@@ -1096,6 +1118,7 @@ export class OrchHarness {
     } finally {
       await closeResponseBlock().catch(() => undefined);
       await closeWorkedBlock().catch(() => undefined);
+      await this.expireRunInteractions(userId, run.id).catch(() => undefined);
 
       const finishedRun = await this.deps.storage.updateRunStatus(run.id, finalStatus, {
         finishedAt: new Date().toISOString(),
@@ -1210,7 +1233,19 @@ export class OrchHarness {
 
     try {
       const rows = await this.deps.storage.listLlmMessages(thread.id, thread.summaryUpToSeq);
-      if (rows.length <= 4) {
+      let splitIdx = rows.length - 4;
+      const isAttachedImageAfterTool = (row: StoredLlmMessage, prev?: StoredLlmMessage) =>
+        row.role === "user" &&
+        prev?.role === "tool" &&
+        Array.isArray((row.messageJson as { content?: unknown })?.content);
+      while (
+        splitIdx > 0 &&
+        (rows[splitIdx]!.role === "tool" || isAttachedImageAfterTool(rows[splitIdx]!, rows[splitIdx - 1]))
+      ) {
+        splitIdx -= 1;
+      }
+
+      if (splitIdx <= 0) {
         const finishedAt = Date.now();
         block = {
           ...block,
@@ -1228,15 +1263,16 @@ export class OrchHarness {
         return;
       }
 
-      const keepRecent = 4;
-      const toCompact = rows.slice(0, rows.length - keepRecent);
+      const toCompact = rows.slice(0, splitIdx);
+      const keptMessages = rows.slice(splitIdx).map((r) => r.messageJson as ChatCompletionMessageParam);
       const compactedUpToSeq = toCompact[toCompact.length - 1]!.seq;
       const endpoint = await this.deps.resolveUtilityLlmEndpoint();
       const { summary, estimatedTokensAfter } = await compactMessagesWithUtilityModel({
         endpoint,
         previousSummary: thread.summary,
         messagesToCompact: toCompact.map((r) => r.messageJson as ChatCompletionMessageParam),
-        onUsage: (u) => this.recordUtilityUsage(state.userId, thread.id, u),
+        keptMessages,
+        signal: state.abortController.signal,
       });
 
       await this.deps.storage.updateThread(state.userId, thread.id, {
@@ -1306,11 +1342,13 @@ export class OrchHarness {
 
     for (let step = 0; step < MAX_SUBAGENT_STEPS; step++) {
       if (signal.aborted) break;
+      await this.deps.checkBudgetBeforeRun?.(userId);
       const res = await openai.chat.completions.create(
         {
           model: thread.modelId,
           messages,
           tools,
+          max_tokens: modelDef.maxTokens,
           stream: false,
           reasoning_effort: thread.thinkingLevel,
         } as never,
@@ -1340,17 +1378,28 @@ export class OrchHarness {
         return { role, output: msg.content ?? "" };
       }
 
+      const multimodalFollowups: ChatCompletionContentPart[] = [];
       for (const tc of toolCalls) {
         if (tc.type !== "function") continue;
         let args: Record<string, unknown> = {};
+        let argsJsonError: string | null = null;
         try {
-          args = tc.function.arguments ? JSON.parse(tc.function.arguments) : {};
-        } catch {
-          args = {};
+          const decoded = tc.function.arguments ? JSON.parse(tc.function.arguments) : {};
+          if (decoded && typeof decoded === "object" && !Array.isArray(decoded)) {
+            args = decoded as Record<string, unknown>;
+          } else {
+            argsJsonError = "Tool arguments must be a JSON object.";
+          }
+        } catch (err) {
+          argsJsonError =
+            err instanceof Error ? `Invalid tool JSON arguments: ${err.message}` : "Invalid tool JSON arguments.";
         }
 
         let result: unknown;
         try {
+          if (argsJsonError) {
+            throw new Error(argsJsonError);
+          }
           if (tc.function.name === "run_command") {
             const cmdArgs = RunCommandParamsSchema.parse(args);
             const allowed = await this.deps.storage.hasMatchingCommandPolicy(
@@ -1364,10 +1413,26 @@ export class OrchHarness {
           } else if (tc.function.name === "web_search") {
             result = await this.deps.gateway.webSearch(WebSearchToolParamsSchema.parse(args), signal);
           } else {
-            result = (await executeDirectExecutionTool(exec, tc.function.name, args, modelDef.vision))
-              .output;
+            const execRes = await executeDirectExecutionTool(
+              exec,
+              tc.function.name,
+              args,
+              modelDef.vision,
+            );
+            result = execRes.output;
+            if (execRes.imageAttachment) {
+              multimodalFollowups.push({
+                type: "text",
+                text: `[Attached image from view_file: ${execRes.imageAttachment.path}]`,
+              });
+              multimodalFollowups.push({
+                type: "image_url",
+                image_url: { url: execRes.imageAttachment.dataUrl },
+              });
+            }
           }
         } catch (err) {
+          if (signal.aborted) throw err;
           result = { error: err instanceof Error ? err.message : "Subagent tool error" };
         }
 
@@ -1376,6 +1441,10 @@ export class OrchHarness {
           tool_call_id: tc.id,
           content: typeof result === "string" ? result : JSON.stringify(result),
         });
+      }
+
+      if (multimodalFollowups.length > 0) {
+        messages.push({ role: "user", content: multimodalFollowups });
       }
     }
 

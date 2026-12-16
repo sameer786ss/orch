@@ -3,9 +3,12 @@ package com.orch.app.notifications
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
+import androidx.core.content.ContextCompat
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import com.orch.app.BuildConfig
@@ -69,11 +72,16 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
             val actionToken = data["actionToken"] ?: ""
             val notifId = notificationIdFor(interactionId)
 
+            val largeIcon = loadBrandLargeIcon()
+            val accentColor = ContextCompat.getColor(this, R.color.orch_accent)
+
             if (kind == "approval") {
                 val title = data["title"] ?: "Orch · Command approval"
                 val command = data["body"] ?: "Run command"
                 val builder = NotificationCompat.Builder(this, "orch_interactions")
-                    .setSmallIcon(R.drawable.ic_orch_logo)
+                    .setSmallIcon(R.drawable.ic_notification)
+                    .setColor(accentColor)
+                    .setLargeIcon(largeIcon)
                     .setContentTitle(title)
                     .setContentText(command)
                     .setStyle(NotificationCompat.BigTextStyle().bigText(command))
@@ -82,17 +90,17 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
                     .setAutoCancel(true)
                     .setContentIntent(openThreadIntent(threadId, notifId))
                     .addAction(
-                        R.drawable.ic_orch_logo,
+                        R.drawable.ic_notification,
                         "Allow once",
                         decisionPendingIntent(notifId, interactionId, actionToken, "allow_once", 1)
                     )
                     .addAction(
-                        R.drawable.ic_orch_logo,
+                        R.drawable.ic_notification,
                         "Always allow",
                         decisionPendingIntent(notifId, interactionId, actionToken, "always_allow_command", 2)
                     )
                     .addAction(
-                        R.drawable.ic_orch_logo,
+                        R.drawable.ic_notification,
                         "Deny",
                         decisionPendingIntent(notifId, interactionId, actionToken, "deny", 3)
                     )
@@ -109,7 +117,9 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
                 } ?: emptyList()
 
                 val builder = NotificationCompat.Builder(this, "orch_interactions")
-                    .setSmallIcon(R.drawable.ic_orch_logo)
+                    .setSmallIcon(R.drawable.ic_notification)
+                    .setColor(accentColor)
+                    .setLargeIcon(largeIcon)
                     .setContentTitle(title)
                     .setContentText(question)
                     .setStyle(NotificationCompat.BigTextStyle().bigText(question))
@@ -136,7 +146,7 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
                     )
                     builder.addAction(
                         NotificationCompat.Action.Builder(
-                            R.drawable.ic_orch_logo,
+                            R.drawable.ic_notification,
                             "Reply",
                             replyPendingIntent
                         ).addRemoteInput(remoteInput).build()
@@ -145,7 +155,7 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
 
                 options.take(2).forEachIndexed { idx, opt ->
                     builder.addAction(
-                        R.drawable.ic_orch_logo,
+                        R.drawable.ic_notification,
                         opt.take(28),
                         optionPendingIntent(notifId, interactionId, actionToken, opt, 5 + idx)
                     )
@@ -162,7 +172,9 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
             val body = data["body"] ?: if (status == "failed") "Tap to view details" else "Task finished"
             val notifId = if (threadId.isNotBlank()) threadId.hashCode() and 0x7fffffff else (System.currentTimeMillis().toInt() and 0x7fffffff)
             val builder = NotificationCompat.Builder(this, "orch_runs")
-                .setSmallIcon(R.drawable.ic_orch_logo)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setColor(ContextCompat.getColor(this, R.color.orch_accent))
+                .setLargeIcon(loadBrandLargeIcon())
                 .setContentTitle(title)
                 .setContentText(body)
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
@@ -171,6 +183,9 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
             notificationManager.notify(notifId, builder.build())
         }
     }
+
+    private fun loadBrandLargeIcon(): Bitmap? =
+        BitmapFactory.decodeResource(resources, R.drawable.ic_orch_logo)
 
     private fun openThreadIntent(threadId: String, requestCode: Int): PendingIntent {
         val intent = Intent(this, MainActivity::class.java).apply {

@@ -3,11 +3,12 @@ import type {
   BudgetStatusDto,
   InteractionDto,
   RunInfoDto,
+  RunStatus,
   ThinkingLevel,
   TimelineBlockDto,
   ToolPolicyDto,
 } from "@orch/protocol";
-import type { StoredThreadRecord, StoredWorkspaceRecord } from "./types.ts";
+import type { StoredLlmMessage, StoredThreadRecord, StoredWorkspaceRecord } from "./types.ts";
 
 export function nowIso(): string {
   return new Date().toISOString();
@@ -176,4 +177,64 @@ export function toToolPolicyDto(row: {
 
 export function parseBlockJson(raw: string): TimelineBlockDto {
   return JSON.parse(raw) as TimelineBlockDto;
+}
+
+export function toRunInfo(row: {
+  id: string;
+  threadId: string;
+  status: string;
+  startedAt: string;
+  finishedAt: string | null;
+  errorMessage: string | null;
+}): RunInfoDto {
+  return {
+    id: row.id,
+    threadId: row.threadId,
+    status: row.status as RunStatus,
+    startedAt: row.startedAt,
+    finishedAt: row.finishedAt,
+    errorMessage: row.errorMessage,
+  };
+}
+
+export function toLlmMessage(row: {
+  id: string;
+  threadId: string;
+  seq: number;
+  role: string;
+  messageJson: string;
+  createdAt: string;
+}): StoredLlmMessage {
+  return {
+    id: row.id,
+    threadId: row.threadId,
+    seq: row.seq,
+    role: row.role,
+    messageJson: JSON.parse(row.messageJson),
+    createdAt: row.createdAt,
+  };
+}
+
+export function buildBlockRowData(block: TimelineBlockDto): {
+  id: string;
+  threadId: string;
+  runId: string;
+  seq: number;
+  kind: string;
+  payloadJson: string;
+  startedAt: string;
+  finishedAt: string | null;
+  durationMs: number | null;
+} {
+  return {
+    id: block.id,
+    threadId: block.threadId,
+    runId: block.runId,
+    seq: block.seq,
+    kind: block.kind,
+    payloadJson: JSON.stringify(block),
+    startedAt: String(block.startedAt),
+    finishedAt: block.finishedAt != null ? String(block.finishedAt) : null,
+    durationMs: block.durationMs ?? null,
+  };
 }

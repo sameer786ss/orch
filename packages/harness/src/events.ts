@@ -1,5 +1,4 @@
 import type { UserEventDto } from "@orch/protocol";
-import type { OrchStorage } from "@orch/storage";
 
 const MAX_BUFFER_PER_USER = 1000;
 
@@ -25,31 +24,13 @@ export type UserEventPayload =
   | Omit<Extract<UserEventDto, { type: "resync_required" }>, "seq">
   | Omit<Extract<UserEventDto, { type: "heartbeat" }>, "seq">;
 
-const DURABLE_EVENT_TYPES = new Set<UserEventDto["type"]>([
-  "thread_created",
-  "thread_updated",
-  "thread_deleted",
-  "run_started",
-  "run_finished",
-  "block_started",
-  "block_finished",
-  "worked_item_finished",
-  "interaction_required",
-  "interaction_resolved",
-  "compaction_started",
-  "compaction_finished",
-]);
-
 /**
- * Per-user monotonic event bus with in-memory ring buffer for fast micro-reconnect
- * replay and durable sequence coordination with storage.
+ * Per-user monotonic event bus with in-memory ring buffer for fast micro-reconnect replay.
  */
 export class UserEventHub {
   private readonly userSeq = new Map<string, number>();
   private readonly userListeners = new Map<string, Set<(ev: UserEventDto) => void>>();
   private readonly userHistory = new Map<string, UserEventDto[]>();
-
-  constructor(private readonly storage?: OrchStorage) {}
 
   nextSeq(userId: string): number {
     const next = (this.userSeq.get(userId) ?? 0) + 1;
@@ -59,15 +40,6 @@ export class UserEventHub {
 
   currentSeq(userId: string): number {
     return this.userSeq.get(userId) ?? 0;
-  }
-
-  async syncSeqFromStorage(userId: string): Promise<number> {
-    if (!this.storage) return this.currentSeq(userId);
-    const dbSeq = await this.storage.getLatestEventSeq(userId).catch(() => 0);
-    const cur = this.currentSeq(userId);
-    const merged = Math.max(cur, dbSeq);
-    this.userSeq.set(userId, merged);
-    return merged;
   }
 
   subscribeUser(userId: string, listener: (ev: UserEventDto) => void): () => void {
@@ -100,20 +72,6 @@ export class UserEventHub {
       buf.push(full);
       if (buf.length > MAX_BUFFER_PER_USER) {
         buf.splice(0, buf.length - MAX_BUFFER_PER_USER);
-      }
-
-      if (this.storage && DURABLE_EVENT_TYPES.has(full.type)) {
-        const threadId = "threadId" in full ? full.threadId : null;
-        const runId = "runId" in full ? full.runId : null;
-        void this.storage
-          .appendStreamEvent({
-            userId,
-            threadId,
-            runId,
-            type: full.type,
-            payload: full,
-          })
-          .catch(() => undefined);
       }
     }
 

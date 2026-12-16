@@ -171,11 +171,18 @@ export function toModelOptionDtos() {
   }));
 }
 
+export function isBilledModel(modelId?: string | null): boolean {
+  return MODEL_CATALOG.some((m) => m.id === modelId);
+}
+
 export function getModelPricing(modelId?: string): {
   costInputPerM: number;
   costOutputPerM: number;
 } {
-  const model = findModelDefinition(modelId);
+  const model = MODEL_CATALOG.find((m) => m.id === modelId);
+  if (!model) {
+    return { costInputPerM: 0, costOutputPerM: 0 };
+  }
   return {
     costInputPerM: model.costInputPerM,
     costOutputPerM: model.costOutputPerM,

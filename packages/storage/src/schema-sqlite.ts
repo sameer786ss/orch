@@ -107,17 +107,3 @@ export const sqToolPolicies = sqliteTable(
   },
   (t) => [index("idx_policies_user").on(t.userId)],
 );
-
-export const sqStreamEvents = sqliteTable(
-  "stream_events",
-  {
-    seq: integer("seq").primaryKey({ autoIncrement: true }),
-    userId: text("user_id").notNull(),
-    threadId: text("thread_id"),
-    runId: text("run_id"),
-    type: text("type").notNull(),
-    payloadJson: text("payload_json").notNull(),
-    createdAt: text("created_at").notNull(),
-  },
-  (t) => [index("idx_stream_user_seq").on(t.userId, t.seq)],
-);

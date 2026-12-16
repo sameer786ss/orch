@@ -6,6 +6,7 @@ import {
   NVIDIA_BASE_URL,
   OrchError,
   UTILITY_MODEL_ID,
+  isBilledModel,
   type ComposioMetaToolsResponseDto,
   type ComposioToolkitDto,
   type TranscribeTokenResponseDto,
@@ -289,7 +290,11 @@ export class CloudGateways {
     await this.composioClient.connectedAccounts.delete(connectionId);
   }
 
-  private recordProxyUsage(userId: string, modelId: string | undefined, rawData: string): void {
+  private async recordProxyUsage(
+    userId: string,
+    modelId: string | undefined,
+    rawData: string,
+  ): Promise<void> {
     const jsonStr = rawData.trim();
     if (!jsonStr || jsonStr === "[DONE]") return;
     try {
@@ -297,17 +302,15 @@ export class CloudGateways {
         usage?: { prompt_tokens?: number; completion_tokens?: number };
       };
       if (!parsed.usage) return;
-      void this.budget
-        .recordUsage(userId, {
-          input: parsed.usage.prompt_tokens ?? 0,
-          output: parsed.usage.completion_tokens ?? 0,
-          modelId,
-        })
-        .then((status) => {
-          this.events.publishUser(userId, { type: "budget_updated", budget: status });
-        })
-        .catch((err) => this.onError?.(err, "recordProxyStreamUsage"));
-    } catch {
+      const status = await this.budget.recordUsage(userId, {
+        input: parsed.usage.prompt_tokens ?? 0,
+        output: parsed.usage.completion_tokens ?? 0,
+        modelId,
+      });
+      this.events.publishUser(userId, { type: "budget_updated", budget: status });
+    } catch (err) {
+      if (err instanceof SyntaxError) return;
+      this.onError?.(err, "recordProxyStreamUsage");
     }
   }
 
@@ -316,16 +319,20 @@ export class CloudGateways {
     rawBody: Record<string, unknown>,
     signal?: AbortSignal,
   ): Promise<Response> {
-    await this.budget.assertAvailable(userId);
     const modelId = typeof rawBody.model === "string" ? rawBody.model : undefined;
     const isUtility = modelId === UTILITY_MODEL_ID;
+    const isBilled = !isUtility && isBilledModel(modelId);
+    if (!isUtility) {
+      await this.budget.assertAvailable(userId);
+    }
+
     const targetBase = isUtility ? GEMINI_OPENAI_BASE_URL : NVIDIA_BASE_URL;
     const targetKey = isUtility ? this.nextGeminiKey() : this.config.nvidiaApiKey;
 
     const isStream = Boolean(rawBody.stream);
     const body = {
       ...rawBody,
-      ...(isStream ? { stream_options: { include_usage: true } } : {}),
+      ...(isStream && isBilled ? { stream_options: { include_usage: true } } : {}),
     };
 
     const upstream = await fetch(`${targetBase}/chat/completions`, {
@@ -339,7 +346,7 @@ export class CloudGateways {
     });
 
     if (!upstream.ok || !isStream || !upstream.body) {
-      if (upstream.ok && !isStream) {
+      if (upstream.ok && !isStream && isBilled) {
         const clone = upstream.clone();
         void clone
           .json()
@@ -366,11 +373,25 @@ export class CloudGateways {
       });
     }
 
+    if (!isBilled) {
+      return new Response(upstream.body, {
+        status: upstream.status,
+        headers: {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache",
+          "X-Accel-Buffering": "no",
+        },
+      });
+    }
+
     const decoder = new TextDecoder("utf-8", { fatal: false });
+    let pendingUsage = Promise.resolve();
     const parser = createParser({
       onEvent: (ev) => {
         if (ev.data) {
-          this.recordProxyUsage(userId, modelId, ev.data);
+          pendingUsage = pendingUsage.then(() =>
+            this.recordProxyUsage(userId, modelId, ev.data),
+          );
         }
       },
     });
@@ -379,9 +400,10 @@ export class CloudGateways {
         controller.enqueue(chunk);
         parser.feed(decoder.decode(chunk, { stream: true }));
       },
-      flush() {
+      async flush() {
         const tail = decoder.decode();
         if (tail) parser.feed(tail);
+        await pendingUsage;
       },
     });
 

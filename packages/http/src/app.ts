@@ -472,7 +472,6 @@ export function createOrchHttpApp(deps: OrchHttpDeps): OpenAPIHono<OrchHttpBindi
           unsubExtra?.();
         },
         onReady: async () => {
-          await events.syncSeqFromStorage(user.id);
           if (Number.isFinite(lastSeq) && lastSeq > 0) {
             const { events: memEvents, resyncRequired } = events.replaySince(user.id, lastSeq);
             if (!resyncRequired) {

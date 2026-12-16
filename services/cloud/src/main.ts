@@ -26,6 +26,7 @@ import {
   NVIDIA_BASE_URL,
   OrchError,
   TerminalClientFrameSchema,
+  isBilledModel,
 } from "@orch/protocol";
 import { PostgresOrchStorage } from "@orch/storage/pg";
 import * as Sentry from "@sentry/node";
@@ -76,7 +77,7 @@ async function main() {
   const storage = new PostgresOrchStorage(pool);
   await storage.init();
 
-  const events = new UserEventHub(storage);
+  const events = new UserEventHub();
   const auth = new CloudAuthService(
     { vertexProjectId: config.vertexProjectId, actionTokenSecret: config.actionTokenSecret },
     storage,
@@ -179,6 +180,7 @@ async function main() {
       await budget.assertAvailable(userId);
     },
     onTurnUsage: async (userId, _threadId, usage, modelId) => {
+      if (!isBilledModel(modelId)) return;
       const updated = await budget.recordUsage(userId, {
         input: usage.promptTokens,
         output: usage.completionTokens,
@@ -201,13 +203,14 @@ async function main() {
     },
   });
   harnessRef = harness;
+  await harness.reconcileStaleState();
 
   let draining = false;
 
   const app = createOrchHttpApp({
     harness,
     pino: pinoLogger,
-    allowedOrigins: ["https://code.orch.live", "https://orch.live", "orch://app"],
+    allowedOrigins: ["https://code.orch.live", "https://orch.live"],
     isDraining: () => draining,
     vapidPublicKey: push.vapidPublicKey,
     isPublicPath: (path) => GATEWAY_PUBLIC_PATHS.has(path),
@@ -267,12 +270,7 @@ async function main() {
     try {
       if (draining) throw OrchError.unavailable("Server is restarting");
       const origin = req.headers.origin?.trim();
-      if (
-        origin &&
-        origin !== "https://code.orch.live" &&
-        origin !== "https://orch.live" &&
-        origin !== "orch://app"
-      ) {
+      if (origin && origin !== "https://code.orch.live" && origin !== "https://orch.live") {
         throw OrchError.forbidden("Origin not allowed");
       }
 

@@ -29,47 +29,36 @@ function parseJsonObject<T>(raw: string, schema: z.ZodType<T>): T | null {
     return null;
   }
 }
-export interface UtilityUsageReport {
-  promptTokens: number;
-  completionTokens: number;
-  modelId: string;
-}
-
 export async function generateThreadTitle(opts: {
   endpoint: LlmEndpointConfig;
   userPrompt: string;
-  onUsage?: (usage: UtilityUsageReport) => Promise<void>;
+  signal?: AbortSignal;
 }): Promise<string> {
   const client = new OpenAI({
     baseURL: opts.endpoint.baseUrl,
     apiKey: opts.endpoint.apiKey,
   });
 
-  const completion = await client.chat.completions.create({
-    model: UTILITY_MODEL_ID,
-    temperature: 0.2,
-    max_tokens: 60,
-    messages: [
-      {
-        role: "system",
-        content:
-          'Generate a concise 3-6 word chat thread title summarizing the user\'s request. Return JSON matching {"title":"..."} with no quotes or trailing punctuation inside the title.',
-      },
-      {
-        role: "user",
-        content: opts.userPrompt.slice(0, 1200),
-      },
-    ],
-    response_format: { type: "json_object" },
-  });
-
-  if (completion.usage && opts.onUsage) {
-    await opts.onUsage({
-      promptTokens: completion.usage.prompt_tokens ?? 0,
-      completionTokens: completion.usage.completion_tokens ?? 0,
-      modelId: UTILITY_MODEL_ID,
-    }).catch(() => undefined);
-  }
+  const completion = await client.chat.completions.create(
+    {
+      model: UTILITY_MODEL_ID,
+      temperature: 0.2,
+      max_tokens: 60,
+      messages: [
+        {
+          role: "system",
+          content:
+            'Generate a concise 3-6 word chat thread title summarizing the user\'s request. Return JSON matching {"title":"..."} with no quotes or trailing punctuation inside the title.',
+        },
+        {
+          role: "user",
+          content: opts.userPrompt.slice(0, 1200),
+        },
+      ],
+      response_format: { type: "json_object" },
+    },
+    { signal: opts.signal },
+  );
 
   const content = completion.choices[0]?.message?.content?.trim() || "";
   const parsed = parseJsonObject(content, ThreadTitleResultSchema);
@@ -103,7 +92,8 @@ export async function compactMessagesWithUtilityModel(opts: {
   endpoint: LlmEndpointConfig;
   previousSummary: string | null;
   messagesToCompact: readonly ChatCompletionMessageParam[];
-  onUsage?: (usage: UtilityUsageReport) => Promise<void>;
+  keptMessages?: readonly ChatCompletionMessageParam[];
+  signal?: AbortSignal;
 }): Promise<{ summary: string; estimatedTokensAfter: number }> {
   const client = new OpenAI({
     baseURL: opts.endpoint.baseUrl,
@@ -116,28 +106,23 @@ export async function compactMessagesWithUtilityModel(opts: {
     `Conversation History to Compact:\n${transcript}`,
   ].join("");
 
-  const completion = await client.chat.completions.create({
-    model: UTILITY_MODEL_ID,
-    temperature: 0,
-    max_tokens: 4096,
-    messages: [
-      {
-        role: "system",
-        content:
-          'Compact the coding session history accurately so the assistant can continue seamlessly without losing requirements, file paths, errors, or next steps. Return JSON matching {"goal":string,"completed":string,"filesTouched":string[],"keyDecisions":string,"nextSteps":string}.',
-      },
-      { role: "user", content: inputBlock },
-    ],
-    response_format: { type: "json_object" },
-  });
-
-  if (completion.usage && opts.onUsage) {
-    await opts.onUsage({
-      promptTokens: completion.usage.prompt_tokens ?? 0,
-      completionTokens: completion.usage.completion_tokens ?? 0,
-      modelId: UTILITY_MODEL_ID,
-    }).catch(() => undefined);
-  }
+  const completion = await client.chat.completions.create(
+    {
+      model: UTILITY_MODEL_ID,
+      temperature: 0,
+      max_tokens: 4096,
+      messages: [
+        {
+          role: "system",
+          content:
+            'Compact the coding session history accurately so the assistant can continue seamlessly without losing requirements, file paths, errors, or next steps. Return JSON matching {"goal":string,"completed":string,"filesTouched":string[],"keyDecisions":string,"nextSteps":string}.',
+        },
+        { role: "user", content: inputBlock },
+      ],
+      response_format: { type: "json_object" },
+    },
+    { signal: opts.signal },
+  );
 
   const content = completion.choices[0]?.message?.content?.trim() || "";
   const p = parseJsonObject(content, CompactionSummarySchema);
@@ -151,8 +136,9 @@ export async function compactMessagesWithUtilityModel(opts: {
       ].join("\n")
     : content || opts.previousSummary || "";
 
+  const keptChars = serializeMessagesForCompaction(opts.keptMessages ?? []).length;
   return {
     summary: formatted,
-    estimatedTokensAfter: Math.ceil(formatted.length / 4),
+    estimatedTokensAfter: Math.ceil((formatted.length + keptChars) / 4),
   };
 }

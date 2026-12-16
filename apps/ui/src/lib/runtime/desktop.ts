@@ -211,16 +211,6 @@ export function createDesktopRuntime(): AppRuntime {
     });
   };
 
-  async function getTokenFromVault(): Promise<string | null> {
-    const bridge = getBridge();
-    const tokens = await bridge.getAuthState();
-    if (tokens && tokens.expiresAt - Date.now() < 60_000) {
-      const refreshed = await bridge.refreshAuth().catch(() => null);
-      return refreshed?.idToken ?? tokens.idToken;
-    }
-    return tokens?.idToken ?? null;
-  }
-
   return {
     kind: "desktop",
     target: "local",
@@ -295,8 +285,6 @@ export function createDesktopRuntime(): AppRuntime {
       return getBridge().onOpenThread(cb);
     },
 
-    getActiveToken: getTokenFromVault,
-
     async openTerminal(termId, workspaceUri, cols, rows, onEvent) {
       const port = await getLocalUtilityPort();
       localTerminalListeners.set(termId, onEvent);
@@ -331,6 +319,7 @@ export function createDesktopRuntime(): AppRuntime {
       initialView: () => "chat",
       syncViewPath: () => {},
       consumeConnectorOAuthParams: () => null,
+      consumeInitialThreadId: () => null,
     },
 
     auth: {
@@ -389,11 +378,6 @@ export function createDesktopRuntime(): AppRuntime {
 
       async signOut() {
         await getBridge().clearAuth().catch(() => false);
-      },
-
-      async getAccessToken() {
-        const t = await getBridge().getAuthState();
-        return t?.idToken ?? null;
       },
 
       clearCachedSession() {},

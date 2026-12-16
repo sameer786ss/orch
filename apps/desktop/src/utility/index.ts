@@ -5,9 +5,11 @@ import { createOrchHttpApp, createOrchPino } from "@orch/http";
 import {
   DEFAULT_CLOUD_API_URL,
   DEFAULT_WORKSPACE_LABEL,
+  ERROR_CODES,
   LOCAL_DEFAULT_WORKSPACE,
   OrchError,
   SKIP_DIRS,
+  isBilledModel,
   scrubSecretText,
   type ApprovalDecision,
   type DesktopAuthTokens,
@@ -132,7 +134,7 @@ class LocalUtilityService {
       getToken: () => this.requireFreshToken(),
     });
 
-    this.events = new UserEventHub(this.storage);
+    this.events = new UserEventHub();
 
     const resolveDriver = (userId: string, workspaceUri: string): LocalExecDriver => {
       const key = `${userId}::${workspaceUri}`;
@@ -206,6 +208,23 @@ class LocalUtilityService {
           return data.toolkits.filter((t) => t.connected).map((t) => t.name);
         },
       },
+      checkBudgetBeforeRun: async () => {
+        const { data, error, response } = await this.cloudClient.GET("/v1/budget");
+        if (error || !data) throw this.wrapCloudError(error, response);
+        if (data.exceeded) {
+          throw OrchError.rateLimited(
+            `Monthly free compute credit of $${data.limitUsd.toFixed(2)} reached. Resets on the 1st of next month.`,
+            ERROR_CODES.BUDGET_EXCEEDED,
+          );
+        }
+      },
+      onTurnUsage: async (userId, _threadId, _usage, modelId) => {
+        if (!isBilledModel(modelId)) return;
+        const { data } = await this.cloudClient.GET("/v1/budget");
+        if (data) {
+          this.events.publishUser(userId, { type: "budget_updated", budget: data });
+        }
+      },
       onInteractionCreated: async (_userId, thread, interaction) => {
         process.parentPort.postMessage({
           type: "local-notify-interaction",
@@ -237,6 +256,7 @@ class LocalUtilityService {
         reportUtilityError(err, `harness:${context}`);
       },
     });
+    await this.harness.reconcileStaleState();
 
     this.app = createOrchHttpApp({
       harness: this.harness,
