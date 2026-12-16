@@ -101,7 +101,7 @@ class ArtifactLoader(
         }
 
         val extension = name.substringAfterLast('.', "").lowercase()
-        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "application/octet-stream"
+        val mime = resolveMime(extension, MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension))
         when (classifyKind(extension, mime)) {
             ViewerKind.IMAGE -> {
                 val file = cachedOrFetch(workspace, path, name)
@@ -174,13 +174,20 @@ class ArtifactLoader(
         }
     }
 
+    private fun resolveMime(extension: String, fallbackMime: String?): String = when {
+        extension in OrchConstants.MARKDOWN_EXTENSIONS -> "text/markdown"
+        extension in OrchConstants.TEXT_EXTENSIONS -> "text/plain"
+        else -> fallbackMime ?: "application/octet-stream"
+    }
+
     private fun classifyKind(extension: String, mime: String): ViewerKind = when {
+        extension in OrchConstants.MARKDOWN_EXTENSIONS -> ViewerKind.MARKDOWN
+        extension in OrchConstants.TEXT_EXTENSIONS -> ViewerKind.TEXT
         extension in OrchConstants.IMAGE_VIEWER_EXTENSIONS || mime.startsWith("image/") -> ViewerKind.IMAGE
         extension in OrchConstants.PDF_EXTENSIONS || mime == "application/pdf" -> ViewerKind.PDF
         extension in OrchConstants.VIDEO_EXTENSIONS || mime.startsWith("video/") -> ViewerKind.VIDEO
         extension in OrchConstants.AUDIO_EXTENSIONS || mime.startsWith("audio/") -> ViewerKind.AUDIO
         extension in OrchConstants.BINARY_EXTENSIONS -> ViewerKind.BINARY
-        extension in OrchConstants.MARKDOWN_EXTENSIONS -> ViewerKind.MARKDOWN
         else -> ViewerKind.TEXT
     }
 
@@ -192,9 +199,10 @@ class ArtifactLoader(
         mimeOverride: String? = null
     ): ArtifactState.Ready {
         val extension = name.substringAfterLast('.', "").lowercase()
-        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
-            ?: mimeOverride
-            ?: "application/octet-stream"
+        val mime = resolveMime(
+            extension,
+            MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: mimeOverride
+        )
         return when (classifyKind(extension, mime)) {
             ViewerKind.IMAGE -> ArtifactState.Ready(
                 name = name,

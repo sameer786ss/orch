@@ -36,7 +36,6 @@ dmg:
   iconSize: 96
   format: ULFO
   filesystem: APFS
-  backgroundColor: "#111010"
   window:
     width: 540
     height: 360

@@ -18,6 +18,7 @@ import {
   MODEL_CATALOG,
   PDF_EXTENSIONS,
   RASTER_EXTENSIONS,
+  TEXT_EXTENSIONS,
   VIDEO_EXTENSIONS,
 } from "../constants.ts";
 
@@ -80,6 +81,7 @@ ${modelCatalogEntries}
     val MARKDOWN_EXTENSIONS: Set<String> = ${kotlinStringSet(MARKDOWN_EXTENSIONS)}
     val PDF_EXTENSIONS: Set<String> = ${kotlinStringSet(PDF_EXTENSIONS)}
     val BINARY_EXTENSIONS: Set<String> = ${kotlinStringSet(BINARY_EXTENSIONS)}
+    val TEXT_EXTENSIONS: Set<String> = ${kotlinStringSet(TEXT_EXTENSIONS)}
 }
 
 val OrchJson = Json {

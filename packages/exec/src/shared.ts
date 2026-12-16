@@ -1,7 +1,16 @@
 import {
+  AUDIO_EXTENSIONS,
+  BINARY_EXTENSIONS,
+  CODE_MIME_TYPES,
+  IMAGE_VIEWER_EXTENSIONS,
+  MARKDOWN_EXTENSIONS,
   MAX_SEARCH_RESULTS,
   OrchError,
+  PDF_EXTENSIONS,
+  TEXT_EXTENSIONS,
+  VIDEO_EXTENSIONS,
   VISION_MIME_TYPES,
+  fileExt,
   type DirEntryDto,
   type FileSearchMatchDto,
 } from "@orch/protocol";
@@ -10,6 +19,15 @@ import type { FileEditSpec } from "./types.ts";
 
 export const MAX_COMMAND_OUTPUT_CHARS = 120_000;
 export const MAX_VISION_IMAGE_BYTES = 8 * 1024 * 1024;
+
+const TEXT_EXT_SET = new Set<string>([...TEXT_EXTENSIONS, ...MARKDOWN_EXTENSIONS]);
+const NON_TEXT_EXT_SET = new Set<string>([
+  ...BINARY_EXTENSIONS,
+  ...VIDEO_EXTENSIONS,
+  ...AUDIO_EXTENSIONS,
+  ...PDF_EXTENSIONS,
+  ...IMAGE_VIEWER_EXTENSIONS.filter((ext) => ext !== "svg"),
+]);
 
 export function isBinaryBuffer(buf: Uint8Array): boolean {
   const len = Math.min(buf.length, 8192);
@@ -20,9 +38,12 @@ export function isBinaryBuffer(buf: Uint8Array): boolean {
 }
 
 export function isTextMimeType(mimeType: string): boolean {
-  const lower = mimeType.toLowerCase();
+  const lower = mimeType.toLowerCase().split(";")[0]!.trim();
   return (
     lower.startsWith("text/") ||
+    lower === "application/sql" ||
+    lower === "application/graphql" ||
+    lower === "application/x-ndjson" ||
     lower.includes("json") ||
     lower.includes("xml") ||
     lower.includes("javascript") ||
@@ -38,14 +59,47 @@ export function isVisionMime(mimeType: string): boolean {
 }
 
 export function detectMimeType(filePath: string, sample?: Uint8Array): string {
+  const sampleIsBinary = sample ? isBinaryBuffer(sample) : false;
+  if (!sampleIsBinary) {
+    const ext = fileExt(filePath);
+    const codeMime = CODE_MIME_TYPES[ext];
+    if (codeMime) {
+      return codeMime.startsWith("text/") ? `${codeMime}; charset=utf-8` : codeMime;
+    }
+  }
   const byExt = mime.lookup(filePath);
   if (typeof byExt === "string" && byExt.length > 0) {
-    return byExt;
+    if (!sampleIsBinary || !isTextMimeType(byExt)) {
+      return byExt;
+    }
   }
-  if (sample && isBinaryBuffer(sample)) {
+  if (sampleIsBinary) {
     return "application/octet-stream";
   }
   return "text/plain; charset=utf-8";
+}
+
+export function isBinaryFile(
+  filePath: string,
+  mimeType: string,
+  sample: Uint8Array,
+  sizeBytes: number,
+): boolean {
+  if (sizeBytes === 0) return false;
+  if (isBinaryBuffer(sample)) return true;
+  const ext = fileExt(filePath);
+  if (TEXT_EXT_SET.has(ext)) return false;
+  if (NON_TEXT_EXT_SET.has(ext)) return true;
+  const lower = mimeType.toLowerCase().split(";")[0]!.trim();
+  if (isTextMimeType(lower)) return false;
+  return (
+    lower.startsWith("image/") ||
+    lower.startsWith("video/") ||
+    lower.startsWith("audio/") ||
+    lower.startsWith("font/") ||
+    lower === "application/pdf" ||
+    lower === "application/octet-stream"
+  );
 }
 
 export function sortDirEntries(entries: DirEntryDto[]): DirEntryDto[] {

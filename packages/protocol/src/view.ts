@@ -4,6 +4,7 @@ import {
   IMAGE_VIEWER_EXTENSIONS,
   MARKDOWN_EXTENSIONS,
   PDF_EXTENSIONS,
+  TEXT_EXTENSIONS,
   VIDEO_EXTENSIONS,
 } from "./constants.ts";
 import type { ViewerKind } from "./schemas.ts";
@@ -14,9 +15,10 @@ const AUDIO_VIEWER_EXTS = new Set<string>(AUDIO_EXTENSIONS);
 const MARKDOWN_VIEWER_EXTS = new Set<string>(MARKDOWN_EXTENSIONS);
 const PDF_VIEWER_EXTS = new Set<string>(PDF_EXTENSIONS);
 const BINARY_VIEWER_EXTS = new Set<string>(BINARY_EXTENSIONS);
+const TEXT_CODE_EXTS = new Set<string>(TEXT_EXTENSIONS);
 
-function fileExt(filePath: string): string {
-  const name = filePath.split("/").pop() ?? filePath;
+export function fileExt(filePath: string): string {
+  const name = basenameOfPath(filePath);
   const dot = name.lastIndexOf(".");
   if (dot <= 0 || dot === name.length - 1) return "";
   return name.slice(dot + 1).toLowerCase();
@@ -36,11 +38,12 @@ export function classifyViewerKind(
   const ext = fileExt(filePath);
   const lowerMime = (mime ?? "").toLowerCase();
 
+  if (MARKDOWN_VIEWER_EXTS.has(ext) || lowerMime.startsWith("text/markdown")) return "markdown";
+  if (TEXT_CODE_EXTS.has(ext) && !isBinary) return "text";
   if (PDF_VIEWER_EXTS.has(ext) || lowerMime === "application/pdf") return "pdf";
   if (IMAGE_VIEWER_EXTS.has(ext) || lowerMime.startsWith("image/")) return "image";
   if (VIDEO_VIEWER_EXTS.has(ext) || lowerMime.startsWith("video/")) return "video";
   if (AUDIO_VIEWER_EXTS.has(ext) || lowerMime.startsWith("audio/")) return "audio";
-  if (MARKDOWN_VIEWER_EXTS.has(ext) || lowerMime === "text/markdown") return "markdown";
   if (isBinary || BINARY_VIEWER_EXTS.has(ext)) return "binary";
   return "text";
 }

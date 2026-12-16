@@ -26,8 +26,7 @@ import {
   applyExactReplacement,
   applyMultiReplacements,
   detectMimeType,
-  isBinaryBuffer,
-  isTextMimeType,
+  isBinaryFile,
   isVisionMime,
   parseRipgrepJson,
   sliceTextLines,
@@ -239,7 +238,7 @@ export class LocalExecDriver implements ExecutionDriver {
     }
 
     const bytes = await this.readBounded(fullPath, MAX_TEXT_FILE_BYTES);
-    const binary = isBinaryBuffer(bytes) || (!isTextMimeType(mimeType) && st.size > 0);
+    const binary = isBinaryFile(relPath, mimeType, bytes, st.size);
     if (binary) {
       return {
         kind: "binary",
@@ -522,7 +521,7 @@ export class LocalExecDriver implements ExecutionDriver {
     const bytes = await this.readBounded(fullPath, MAX_TEXT_FILE_BYTES);
     const truncated = st.size > MAX_TEXT_FILE_BYTES;
     const mimeType = detectMimeType(fullPath, bytes);
-    const binary = isBinaryBuffer(bytes) || (!isTextMimeType(mimeType) && st.size > 0);
+    const binary = isBinaryFile(normRel, mimeType, bytes, st.size);
     return {
       path: normRel,
       mime: mimeType,

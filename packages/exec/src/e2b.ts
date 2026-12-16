@@ -23,8 +23,7 @@ import {
   applyExactReplacement,
   applyMultiReplacements,
   detectMimeType,
-  isBinaryBuffer,
-  isTextMimeType,
+  isBinaryFile,
   isVisionMime,
   parseRipgrepJson,
   sliceTextLines,
@@ -501,7 +500,7 @@ export class E2bExecDriver implements ExecutionDriver {
 
     const bounded = bytes.subarray(0, MAX_TEXT_FILE_BYTES);
     const textTruncated = bytes.byteLength > MAX_TEXT_FILE_BYTES || truncated;
-    const binary = isBinaryBuffer(bounded) || (!isTextMimeType(mimeType) && sizeBytes > 0);
+    const binary = isBinaryFile(relPath, mimeType, bounded, sizeBytes);
     if (binary) {
       return {
         kind: "binary",
@@ -768,7 +767,7 @@ export class E2bExecDriver implements ExecutionDriver {
     const mimeType = detectMimeType(target, bytes);
     const relPath = toRelRemotePath(target);
     const sizeBytes = totalSize ?? bytes.byteLength;
-    const binary = isBinaryBuffer(bytes) || (!isTextMimeType(mimeType) && sizeBytes > 0);
+    const binary = isBinaryFile(relPath, mimeType, bytes, sizeBytes);
     return {
       path: relPath,
       mime: mimeType,
