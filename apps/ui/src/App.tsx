@@ -12,6 +12,7 @@ import { ShimmerBlock } from "./components/ui/Shimmer";
 import { TooltipProvider } from "./components/ui/Tooltip";
 import { FileFinder } from "./components/panel/FileFinder";
 import { AccountDialog } from "./components/shell/AccountDialog";
+import { useShell } from "./components/shell/shellStore";
 import { TitleBar } from "./components/shell/TitleBar";
 
 const Frame = lazy(() => import("./components/shell/Frame").then((m) => ({ default: m.Frame })));
@@ -21,7 +22,9 @@ function Shell() {
   useCloudEvents();
   useEffect(() => {
     return runtime.onConnectorCallback((params) => {
-      void handleConnectorsOAuthCallback(params);
+      void handleConnectorsOAuthCallback(params).then((err) => {
+        if (err) useShell.getState().setView("integrations");
+      });
     });
   }, []);
   return (
@@ -72,11 +75,12 @@ function Window({ shell = false, children }: { shell?: boolean; children: ReactN
 function Root() {
   const authStatus = useAuthStore((s) => s.status);
   const authError = useAuthStore((s) => s.error);
+  const manualSignOut = useAuthStore((s) => s.manualSignOut);
   const initializeAuth = useAuthStore((s) => s.initialize);
   const signInWithGoogle = useAuthStore((s) => s.signInWithGoogle);
   const startUpdater = useUpdaterStore((s) => s.start);
   const autoRedirectWebSignIn =
-    runtime.kind === "web" && authStatus === "signedOut" && !authError;
+    runtime.kind === "web" && authStatus === "signedOut" && !authError && !manualSignOut;
 
   useEffect(() => {
     void initializeAuth();

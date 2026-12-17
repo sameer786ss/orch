@@ -2,7 +2,30 @@ import { useEffect, useState } from "react";
 import { readBinaryFile } from "./files";
 import { useCurrentWorkspace } from "./workspaces";
 
+const MAX_MEDIA_CACHE_ENTRIES = 64;
 const mediaUrlCache = new Map<string, string>();
+
+function putCachedUrl(prefix: string, cacheKey: string, url: string): void {
+  for (const [k, existing] of mediaUrlCache) {
+    if (k.startsWith(prefix) && k !== cacheKey) {
+      URL.revokeObjectURL(existing);
+      mediaUrlCache.delete(k);
+    }
+  }
+  if (mediaUrlCache.has(cacheKey)) {
+    const prev = mediaUrlCache.get(cacheKey)!;
+    if (prev !== url) URL.revokeObjectURL(prev);
+    mediaUrlCache.delete(cacheKey);
+  }
+  mediaUrlCache.set(cacheKey, url);
+  while (mediaUrlCache.size > MAX_MEDIA_CACHE_ENTRIES) {
+    const oldestKey = mediaUrlCache.keys().next().value;
+    if (!oldestKey) break;
+    const oldestUrl = mediaUrlCache.get(oldestKey);
+    mediaUrlCache.delete(oldestKey);
+    if (oldestUrl) URL.revokeObjectURL(oldestUrl);
+  }
+}
 
 export function clearMediaUrlCache(): void {
   for (const url of mediaUrlCache.values()) {
@@ -24,9 +47,12 @@ export function useWorkspaceImageUrl(
       return;
     }
     let cancelled = false;
-    const cacheKey = `file:${workspacePath}:${filePath}:v${version}`;
+    const prefix = `file:${workspacePath}:${filePath}:v`;
+    const cacheKey = `${prefix}${version}`;
     const cached = mediaUrlCache.get(cacheKey);
     if (cached) {
+      mediaUrlCache.delete(cacheKey);
+      mediaUrlCache.set(cacheKey, cached);
       setSrc(cached);
       return;
     }
@@ -35,7 +61,7 @@ export function useWorkspaceImageUrl(
       .then((buf) => {
         if (cancelled) return;
         const url = URL.createObjectURL(new Blob([buf]));
-        mediaUrlCache.set(cacheKey, url);
+        putCachedUrl(prefix, cacheKey, url);
         setSrc(url);
       })
       .catch(() => {

@@ -1,9 +1,9 @@
 import { createOrchClient } from "@orch/api-client";
 import { LOCAL_DEFAULT_WORKSPACE } from "@orch/protocol";
 import type { OrchDesktopBridge } from "../../vite-env";
-import { errorMessage, newId, type TerminalEvent } from "../media";
 import { captureSentryError, captureSentryMessage } from "../sentry";
-import type { AppRuntime, UpdaterStatusSnapshot } from "./types";
+import { errorMessage, newId } from "../utils";
+import type { AppRuntime, TerminalEvent, UpdaterStatusSnapshot } from "./types";
 
 type PortOutboundMessage =
   | {
@@ -24,6 +24,7 @@ interface PendingHttpCall {
   rejectResponse: (err: Error) => void;
   streamController?: ReadableStreamDefaultController<Uint8Array>;
   settled: boolean;
+  cleanup: () => void;
 }
 
 function getBridge(): OrchDesktopBridge {
@@ -66,6 +67,36 @@ export function createDesktopRuntime(): AppRuntime {
     return status as UpdaterStatusSnapshot["status"];
   }
 
+  function resetLocalPort(reason: string): void {
+    localPortPromise = null;
+    const err = new Error(reason);
+    for (const [id, pending] of pendingHttpCalls) {
+      pendingHttpCalls.delete(id);
+      pending.cleanup();
+      if (!pending.settled) {
+        pending.settled = true;
+        pending.rejectResponse(err);
+      } else {
+        try {
+          pending.streamController?.error(err);
+        } catch {
+        }
+      }
+    }
+    for (const [termId, listener] of localTerminalListeners) {
+      localTerminalListeners.delete(termId);
+      listener({ type: "exit", code: null });
+    }
+  }
+
+  if (typeof window !== "undefined") {
+    window.addEventListener("message", (event: MessageEvent) => {
+      if (event.source === window && event.data?.type === "orch:utility-reset") {
+        resetLocalPort("Local utility process restarted");
+      }
+    });
+  }
+
   function handlePortMessage(msg: PortOutboundMessage): void {
     if (!msg || typeof msg !== "object") return;
 
@@ -89,6 +120,7 @@ export function createDesktopRuntime(): AppRuntime {
           },
           cancel() {
             pendingHttpCalls.delete(msg.id);
+            pending.cleanup();
             void getLocalUtilityPort()
               .then((port) => port.postMessage({ kind: "http-abort", id: msg.id }))
               .catch(() => undefined);
@@ -96,6 +128,7 @@ export function createDesktopRuntime(): AppRuntime {
         });
       } else {
         pendingHttpCalls.delete(msg.id);
+        pending.cleanup();
       }
       pending.settled = true;
       pending.resolveResponse(
@@ -111,12 +144,14 @@ export function createDesktopRuntime(): AppRuntime {
       );
     } else if (msg.kind === "http-end") {
       pendingHttpCalls.delete(msg.id);
+      pending.cleanup();
       try {
         pending.streamController?.close();
       } catch {
       }
     } else if (msg.kind === "http-error") {
       pendingHttpCalls.delete(msg.id);
+      pending.cleanup();
       const err = new Error(msg.message);
       if (!pending.settled) {
         pending.settled = true;
@@ -148,6 +183,7 @@ export function createDesktopRuntime(): AppRuntime {
         window.clearTimeout(timer);
         window.removeEventListener("message", onMessage);
         port.onmessage = (ev) => handlePortMessage(ev.data as PortOutboundMessage);
+        port.onmessageerror = () => resetLocalPort("Utility MessagePort error");
         port.start();
         resolve(port);
       };
@@ -167,20 +203,21 @@ export function createDesktopRuntime(): AppRuntime {
     }
 
     const port = await getLocalUtilityPort();
+    if (signal?.aborted) {
+      throw new DOMException("Aborted", "AbortError");
+    }
+
     const id = newId();
     const hasBody = req.body !== null && req.method !== "GET" && req.method !== "HEAD";
     const body = hasBody ? new Uint8Array(await req.arrayBuffer()) : null;
+    if (signal?.aborted) {
+      throw new DOMException("Aborted", "AbortError");
+    }
 
     return new Promise<Response>((resolve, reject) => {
-      const pending: PendingHttpCall = {
-        resolveResponse: resolve,
-        rejectResponse: reject,
-        settled: false,
-      };
-      pendingHttpCalls.set(id, pending);
-
       const onAbort = () => {
         pendingHttpCalls.delete(id);
+        pending.cleanup();
         port.postMessage({ kind: "http-abort", id });
         const abortErr = new DOMException("Aborted", "AbortError");
         if (!pending.settled) {
@@ -193,6 +230,16 @@ export function createDesktopRuntime(): AppRuntime {
           }
         }
       };
+
+      const pending: PendingHttpCall = {
+        resolveResponse: resolve,
+        rejectResponse: reject,
+        settled: false,
+        cleanup: () => {
+          signal?.removeEventListener("abort", onAbort);
+        },
+      };
+      pendingHttpCalls.set(id, pending);
 
       if (signal) {
         signal.addEventListener("abort", onAbort, { once: true });
@@ -207,7 +254,11 @@ export function createDesktopRuntime(): AppRuntime {
         body,
       };
 
-      port.postMessage(payload);
+      if (body) {
+        port.postMessage(payload, [body.buffer]);
+      } else {
+        port.postMessage(payload);
+      }
     });
   };
 
@@ -351,17 +402,21 @@ export function createDesktopRuntime(): AppRuntime {
         try {
           const existing = await bridge.getAuthState();
           if (existing) {
-            const active =
-              existing.expiresAt - Date.now() < 60_000
-                ? ((await bridge.refreshAuth().catch((err) => {
-                    captureSentryError(err, { area: "auth", action: "desktop_refresh_init" });
-                    return null;
-                  })) ?? (await bridge.getAuthState()))
-                : existing;
-            if (active) {
-              await callbacks.onAuthenticated(active.user);
-              return;
+            let active = existing;
+            if (existing.expiresAt - Date.now() < 60_000) {
+              try {
+                const refreshed = await bridge.refreshAuth();
+                if (!refreshed) {
+                  callbacks.onSignedOut(null);
+                  return;
+                }
+                active = refreshed;
+              } catch (err) {
+                captureSentryError(err, { area: "auth", action: "desktop_refresh_init" });
+              }
             }
+            await callbacks.onAuthenticated(active.user);
+            return;
           }
         } catch (e) {
           captureSentryError(e, { area: "auth", action: "desktop_initialize" });
@@ -379,8 +434,6 @@ export function createDesktopRuntime(): AppRuntime {
       async signOut() {
         await getBridge().clearAuth().catch(() => false);
       },
-
-      clearCachedSession() {},
     },
 
     updater: {

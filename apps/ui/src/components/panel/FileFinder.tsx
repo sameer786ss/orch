@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState, type CSSProperties, type KeyboardEvent } 
 import { Command } from "cmdk";
 import { create } from "zustand";
 import { activeTabId, useArtifactsStore } from "../../lib/artifacts";
-import { getBasename, getDirname, IS_MAC } from "../../lib/utils";
+import { runtime } from "../../lib/runtime";
+import { getBasename, getDirname } from "../../lib/utils";
 import { FinderLogo } from "../common/BrandIcons";
 import { FileIcon } from "../common/FileIcon";
 import { useShell } from "../shell/shellStore";
@@ -32,7 +33,7 @@ function useFinderShortcut() {
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.key.toLowerCase() !== "k" || e.altKey || e.shiftKey) return;
-      if (!(IS_MAC ? e.metaKey : e.ctrlKey)) return;
+      if (!(runtime.isMac ? e.metaKey : e.ctrlKey)) return;
       e.preventDefault();
       const { open, setOpen } = useFileFinder.getState();
       if (!open && useOverlayStore.getState().count > 0) return;
@@ -84,7 +85,8 @@ function FinderBody({ onDone }: { onDone: () => void }) {
       if (value !== "") setValue("");
       return;
     }
-    if (!items.some((item) => item.path === value)) {
+    const valLower = value.toLowerCase();
+    if (!items.some((item) => item.path.toLowerCase() === valLower)) {
       const preferred =
         !search.active && activePath && items.some((item) => item.path === activePath)
           ? activePath
@@ -106,7 +108,8 @@ function FinderBody({ onDone }: { onDone: () => void }) {
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (search.active) return;
-    const index = items.findIndex((item) => item.path === value);
+    const valLower = value.toLowerCase();
+    const index = items.findIndex((item) => item.path.toLowerCase() === valLower);
     const item = items[index];
     if (!item) return;
     const isOpen = item.isDir && tree.expanded.has(item.path);

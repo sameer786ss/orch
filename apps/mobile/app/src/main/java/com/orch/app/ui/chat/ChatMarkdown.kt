@@ -20,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -34,6 +35,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
+import androidx.core.net.toUri
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
@@ -211,42 +215,58 @@ fun ChatMarkdown(
         )
     }
 
-    if (incremental) {
-        var generation by remember { mutableIntStateOf(0) }
-        val latestText by rememberUpdatedState(text)
-        val streamingState = key(generation) { rememberStreamingMarkdownState() }
-        LaunchedEffect(generation) {
-            var synced = ""
-            snapshotFlow { latestText }.collect { target ->
-                if (target == synced) return@collect
-                if (!target.startsWith(synced)) {
-                    generation += 1
-                    return@collect
+    val baseUriHandler = LocalUriHandler.current
+    val safeUriHandler = remember(baseUriHandler) {
+        object : UriHandler {
+            override fun openUri(uri: String) {
+                val scheme = runCatching { uri.toUri().scheme?.lowercase() }.getOrNull()
+                if (scheme in SAFE_LINK_SCHEMES) {
+                    runCatching { baseUriHandler.openUri(uri) }
                 }
-                streamingState.append(target.substring(synced.length))
-                synced = target
             }
         }
-        Markdown(
-            streamingMarkdownState = streamingState,
-            colors = colors,
-            typography = typography,
-            padding = padding,
-            components = components,
-            modifier = modifier.fillMaxWidth()
-        )
-    } else {
-        val state = rememberMarkdownState(text, retainState = true, immediate = true)
-        Markdown(
-            markdownState = state,
-            colors = colors,
-            typography = typography,
-            padding = padding,
-            components = components,
-            modifier = modifier.fillMaxWidth()
-        )
+    }
+
+    CompositionLocalProvider(LocalUriHandler provides safeUriHandler) {
+        if (incremental) {
+            var generation by remember { mutableIntStateOf(0) }
+            val latestText by rememberUpdatedState(text)
+            val streamingState = key(generation) { rememberStreamingMarkdownState() }
+            LaunchedEffect(generation) {
+                var synced = ""
+                snapshotFlow { latestText }.collect { target ->
+                    if (target == synced) return@collect
+                    if (!target.startsWith(synced)) {
+                        generation += 1
+                        return@collect
+                    }
+                    streamingState.append(target.substring(synced.length))
+                    synced = target
+                }
+            }
+            Markdown(
+                streamingMarkdownState = streamingState,
+                colors = colors,
+                typography = typography,
+                padding = padding,
+                components = components,
+                modifier = modifier.fillMaxWidth()
+            )
+        } else {
+            val state = rememberMarkdownState(text, retainState = true, immediate = true)
+            Markdown(
+                markdownState = state,
+                colors = colors,
+                typography = typography,
+                padding = padding,
+                components = components,
+                modifier = modifier.fillMaxWidth()
+            )
+        }
     }
 }
+
+private val SAFE_LINK_SCHEMES = setOf("http", "https", "mailto", "tel")
 
 @Composable
 private fun ChatCodeBlockCard(
@@ -256,16 +276,22 @@ private fun ChatCodeBlockCard(
     incremental: Boolean
 ) {
     val trimmedCode = remember(code) { code.trimEnd('\n', '\r') }
-    val highlighted by produceState(
-        initialValue = AnnotatedString(trimmedCode),
+    val highlightedPair by produceState(
+        initialValue = "" to AnnotatedString(trimmedCode),
         trimmedCode,
         language,
         incremental
     ) {
-        if (incremental) delay(80)
-        value = withContext(Dispatchers.Default) {
+        if (incremental) delay(40)
+        val styled = withContext(Dispatchers.Default) {
             highlightCodeBlock(trimmedCode, language)
         }
+        value = trimmedCode to styled
+    }
+    val highlighted = if (highlightedPair.first == trimmedCode) {
+        highlightedPair.second
+    } else {
+        AnnotatedString(trimmedCode)
     }
     val label = remember(language) {
         language?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: "code"

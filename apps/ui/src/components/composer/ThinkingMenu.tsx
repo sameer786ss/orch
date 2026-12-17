@@ -1,6 +1,5 @@
 import type { ThinkingLevel } from "@orch/api-client";
-import { useChatStore } from "../../lib/store";
-import { useBootstrapQuery } from "../../lib/workspaces";
+import { useChatStore, useSelectedModel } from "../../lib/store";
 import { Button } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger } from "../ui/Menu";
@@ -14,10 +13,7 @@ const EFFORT_HINTS: Record<ThinkingLevel, string> = {
 };
 
 export function ThinkingMenu() {
-  const { data: bootstrap } = useBootstrapQuery();
-  const models = bootstrap?.models ?? [];
-  const selectedId = useChatStore((s) => s.selectedModelId);
-  const selectedModel = models.find((m) => m.id === selectedId) ?? models[0] ?? null;
+  const { selectedModel } = useSelectedModel();
   const efforts = selectedModel?.thinkingLevels;
   const effort = useChatStore((s) => s.thinkingLevel);
   const setEffort = useChatStore((s) => s.setThinkingLevel);

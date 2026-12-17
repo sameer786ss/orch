@@ -1,8 +1,7 @@
 import { useChatStore } from "../../lib/store";
 import { AuroraBackdrop } from "../common/Backdrops";
 import { Composer } from "../composer/Composer";
-import { IconButton } from "../ui/Button";
-import { Codicon } from "../ui/Codicon";
+import { Alert } from "../ui/Alert";
 import { MessageList } from "./MessageList";
 
 export function ChatView({ visible = true }: { visible?: boolean }) {
@@ -22,14 +21,7 @@ export function ChatView({ visible = true }: { visible?: boolean }) {
       {!hasThreadContent && <AuroraBackdrop active={visible} />}
       {hasThreadContent ? <MessageList key={threadId ?? "new"} /> : null}
       <div className="dock">
-        {error && (
-          <div className="alert" role="alert">
-            <span>{error}</span>
-            <IconButton label="Dismiss" size="xs" onClick={clearError}>
-              <Codicon name="close" />
-            </IconButton>
-          </div>
-        )}
+        {error && <Alert message={error} onDismiss={clearError} />}
         <Composer home={!hasThreadContent} />
       </div>
     </div>

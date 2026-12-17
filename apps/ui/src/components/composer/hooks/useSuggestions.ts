@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Editor } from "@tiptap/react";
 import { useDebouncedCallback } from "use-debounce";
 import type { DirEntryDto } from "@orch/api-client";
@@ -44,21 +44,21 @@ export function useSuggestions({
     if (!isOpen) {
       searchFiles.cancel();
       searchSeqRef.current += 1;
-      setFileHits([]);
-      setLoadingFiles(false);
       return;
     }
     void searchFiles(query);
   }, [isOpen, query, searchFiles]);
 
   const close = useCallback(() => {
+    searchFiles.cancel();
+    searchSeqRef.current += 1;
     setIsOpen(false);
     setQuery("");
     setFileHits([]);
     setLoadingFiles(false);
     setHighlighted(0);
     tokenRangeRef.current = null;
-  }, []);
+  }, [searchFiles]);
 
   const detectActiveMention = useCallback((ed: Editor): MentionToken | null => {
     const { state } = ed;
@@ -91,13 +91,15 @@ export function useSuggestions({
         tokenRangeRef.current = null;
       }
     },
-    [detectActiveMention]
+    [detectActiveMention],
   );
 
   const activeIndex = fileHits.length === 0 ? 0 : Math.min(highlighted, fileHits.length - 1);
 
   const stateRef = useRef({ fileHits, activeIndex, isOpen, close, onInsertMention });
-  stateRef.current = { fileHits, activeIndex, isOpen, close, onInsertMention };
+  useLayoutEffect(() => {
+    stateRef.current = { fileHits, activeIndex, isOpen, close, onInsertMention };
+  });
 
   const handleKeyDown = useCallback((event: React.KeyboardEvent | KeyboardEvent): boolean => {
     const current = stateRef.current;
@@ -118,7 +120,7 @@ export function useSuggestions({
     if (event.key === "ArrowUp") {
       event.preventDefault();
       setHighlighted((h) =>
-        current.fileHits.length === 0 ? 0 : (h - 1 + current.fileHits.length) % current.fileHits.length
+        current.fileHits.length === 0 ? 0 : (h - 1 + current.fileHits.length) % current.fileHits.length,
       );
       return true;
     }

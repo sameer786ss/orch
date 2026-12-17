@@ -4,11 +4,13 @@ import android.content.ContentResolver
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Base64
+import android.util.Base64OutputStream
 import android.webkit.MimeTypeMap
 import com.orch.app.protocol.apiError
 import com.orch.app.protocol.model.AttachmentInput
 import com.orch.app.protocol.model.ClientLimits
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 
@@ -53,28 +55,32 @@ class ChatAttachmentUploader(
             for (item in items) {
                 val input = resolver.openInputStream(item.uri)
                     ?: throw apiError(-1, "Unable to read ${item.name}.")
-                val bos = ByteArrayOutputStream()
+                val estimatedOut = if (item.size > 0L) ((item.size + 2L) / 3L * 4L).toInt().coerceAtLeast(64) else 4096
+                val bos = ByteArrayOutputStream(estimatedOut)
                 var fileBytes = 0L
                 input.use { src ->
-                    while (true) {
-                        val read = src.read(buffer)
-                        if (read <= 0) break
-                        fileBytes += read
-                        if (fileBytes > activeLimits.maxAttachmentFileBytes) {
-                            throw apiError(413, "${item.name} exceeds the file size limit.")
+                    Base64OutputStream(bos, Base64.NO_WRAP).use { b64 ->
+                        while (true) {
+                            coroutineContext.ensureActive()
+                            val read = src.read(buffer)
+                            if (read <= 0) break
+                            fileBytes += read
+                            if (fileBytes > activeLimits.maxAttachmentFileBytes) {
+                                throw apiError(413, "${item.name} exceeds the file size limit.")
+                            }
+                            totalBytes += read
+                            if (totalBytes > activeLimits.maxAttachmentTotalBytes) {
+                                throw apiError(413, "Attachments exceed the total size limit.")
+                            }
+                            b64.write(buffer, 0, read)
                         }
-                        totalBytes += read
-                        if (totalBytes > activeLimits.maxAttachmentTotalBytes) {
-                            throw apiError(413, "Attachments exceed the total size limit.")
-                        }
-                        bos.write(buffer, 0, read)
                     }
                 }
                 val ext = item.name.substringAfterLast('.', "").lowercase()
                 val mimeType = resolver.getType(item.uri)?.takeIf { it.isNotBlank() }
                     ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
                     ?: "application/octet-stream"
-                val base64 = Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP)
+                val base64 = bos.toString(Charsets.US_ASCII.name())
                 out += AttachmentInput(
                     name = item.name,
                     mime = mimeType,

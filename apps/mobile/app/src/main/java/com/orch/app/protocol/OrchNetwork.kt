@@ -31,11 +31,7 @@ class OrchApiException(
     val statusCode: Int,
     val code: String,
     override val message: String,
-) : IOException(message) {
-    val status: Int get() = statusCode
-}
-
-typealias ApiError = OrchApiException
+) : IOException(message)
 
 fun apiError(status: Int, message: String, code: String = "HTTP_$status"): OrchApiException =
     OrchApiException(statusCode = status, code = code, message = message)
@@ -89,33 +85,44 @@ object OrchNetwork {
             .build()
     }
 
+    private val targetUrlCache = java.util.concurrent.ConcurrentHashMap<String, Url>()
+
     fun authenticatedKtor(
         baseUrl: String = BuildConfig.CLOUD_API_URL,
         tokenLoader: suspend (forceRefresh: Boolean) -> String?,
-    ): HttpClient = HttpClient(OkHttp) {
-        engine { preconfigured = streamOkHttp }
-        install(ContentNegotiation) { json(OrchJson) }
-        install(SSE)
-        install(WebSockets)
-        install(HttpTimeout) {
-            connectTimeoutMillis = 15_000L
-            socketTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
-            requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
-        }
-        install(Auth) {
-            bearer {
-                loadTokens {
-                    tokenLoader(false)?.let { BearerTokens(it, "") }
-                }
-                refreshTokens {
-                    tokenLoader(true)?.let { BearerTokens(it, "") }
-                }
-                sendWithoutRequest { request ->
-                    val path = request.url.encodedPath
-                    val targetHost = Url(baseUrl).host
-                    request.url.host == targetHost &&
-                        path != "/health" &&
-                        !path.startsWith("/v1/auth/exchange")
+        withStreaming: Boolean = true,
+    ): HttpClient {
+        val targetUrl = targetUrlCache.getOrPut(baseUrl) { Url(baseUrl) }
+        return HttpClient(OkHttp) {
+            engine { preconfigured = if (withStreaming) streamOkHttp else okHttp }
+            install(ContentNegotiation) { json(OrchJson) }
+            if (withStreaming) {
+                install(SSE)
+                install(WebSockets)
+            }
+            install(HttpTimeout) {
+                connectTimeoutMillis = 15_000L
+                socketTimeoutMillis = 60_000L
+                requestTimeoutMillis = 60_000L
+            }
+            install(Auth) {
+                bearer {
+                    loadTokens {
+                        tokenLoader(false)?.let { BearerTokens(it, "") }
+                    }
+                    refreshTokens {
+                        tokenLoader(true)?.let { BearerTokens(it, "") }
+                    }
+                    sendWithoutRequest { request ->
+                        val path = request.url.encodedPath
+                        request.url.protocol == targetUrl.protocol &&
+                            request.url.host == targetUrl.host &&
+                            request.url.port == targetUrl.port &&
+                            path != "/health" &&
+                            !path.startsWith("/v1/auth/exchange") &&
+                            path != "/v1/auth/logout" &&
+                            path != "/v1/auth/abandon"
+                    }
                 }
             }
         }

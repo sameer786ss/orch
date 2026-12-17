@@ -9,6 +9,7 @@ import {
 } from "@orch/protocol";
 import type { AppRuntime } from "./runtime/types";
 import { initPlatformSentry } from "./sentryPlatform";
+import { errorMessage } from "./transport";
 
 export function initSentry(
   runtime: Pick<AppRuntime, "sentryRelease" | "sentryPlatform" | "sentryRuntime">,
@@ -58,50 +59,6 @@ export function setSentryUser(id: string | null): void {
   Sentry.setUser(id ? { id } : null);
 }
 
-export interface SentryOrchScopeUpdate {
-  sessionId?: string;
-  workspace?: string;
-  workspaceId?: string | null;
-  target?: string;
-  model?: string | null;
-  thinkingEffort?: string;
-  contextTokens?: number;
-}
-
-const currentOrchScope: Record<string, unknown> = {};
-
-export function syncSentryScopeContext(update: SentryOrchScopeUpdate): void {
-  const scope = Sentry.getCurrentScope();
-  if (update.sessionId !== undefined) {
-    currentOrchScope.session_id = update.sessionId;
-    scope.setTag("orch.session_id", update.sessionId);
-  }
-  if (update.workspace !== undefined) {
-    currentOrchScope.workspace = update.workspace;
-    scope.setTag("orch.workspace", update.workspace);
-  }
-  if (update.workspaceId !== undefined) {
-    currentOrchScope.workspace_id = update.workspaceId ?? "";
-    scope.setTag("orch.workspace_id", update.workspaceId ?? "default");
-  }
-  if (update.target !== undefined) {
-    currentOrchScope.target = update.target;
-    scope.setTag("orch.target", update.target);
-  }
-  if (update.model !== undefined) {
-    currentOrchScope.model = update.model ?? "";
-    if (update.model) scope.setTag("orch.model", update.model);
-  }
-  if (update.thinkingEffort !== undefined) {
-    currentOrchScope.thinking_effort = update.thinkingEffort;
-    scope.setTag("orch.thinking_effort", update.thinkingEffort);
-  }
-  if (update.contextTokens !== undefined) {
-    currentOrchScope.context_tokens = update.contextTokens;
-  }
-  scope.setContext("orch_session", { ...currentOrchScope });
-}
-
 export function addSentryBreadcrumb(
   category: string,
   message: string,
@@ -144,19 +101,15 @@ export function captureSentryError(error: unknown, context: CaptureErrorContext)
     if (inferredStatus === undefined && typeof maybeObj.status === "number") {
       inferredStatus = maybeObj.status;
     }
-  } else if (typeof error === "object" && error !== null) {
-    const obj = error as { error?: unknown; message?: unknown; code?: unknown; status?: unknown };
-    const msg =
-      (typeof obj.error === "string" && obj.error) ||
-      (typeof obj.message === "string" && obj.message) ||
-      "Unexpected error";
-    normalized = new Error(msg);
-    if (typeof obj.code === "string" && obj.code) errorCode = obj.code;
-    if (inferredStatus === undefined && typeof obj.status === "number") {
-      inferredStatus = obj.status;
-    }
   } else {
-    normalized = new Error(typeof error === "string" && error ? error : "Unexpected error");
+    normalized = new Error(errorMessage(error));
+    if (typeof error === "object" && error !== null) {
+      const obj = error as { code?: unknown; status?: unknown };
+      if (typeof obj.code === "string" && obj.code) errorCode = obj.code;
+      if (inferredStatus === undefined && typeof obj.status === "number") {
+        inferredStatus = obj.status;
+      }
+    }
   }
 
   Sentry.withScope((scope) => {

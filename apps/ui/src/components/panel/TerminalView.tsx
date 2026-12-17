@@ -35,9 +35,11 @@ const THEME = {
 
 export function TerminalView({ id }: { id: string }) {
   const ref = useRef<HTMLDivElement>(null);
-  const { workspacePath: workspace } = useCurrentWorkspace();
+  const { workspacePath } = useCurrentWorkspace();
+  const initialWorkspaceRef = useRef(workspacePath);
 
   useEffect(() => {
+    const workspace = initialWorkspaceRef.current;
     const container = ref.current;
     if (!container) return;
     const sessionId = `${id}:${newId()}`;
@@ -138,7 +140,7 @@ export function TerminalView({ id }: { id: string }) {
       if (opened) void runtime.terminalClose(sessionId).catch(() => undefined);
       term.dispose();
     };
-  }, [id, workspace]);
+  }, [id]);
 
   return <div className="term" ref={ref} />;
 }

@@ -5,13 +5,15 @@ import {
   type FileContentResponseDto,
   type FileListResponseDto,
 } from "@orch/api-client";
-import { RASTER_EXTENSIONS } from "@orch/protocol";
 import { useQuery } from "@tanstack/react-query";
 import { queryClient, queryKeys } from "./queryClient";
 import { api, errorMessage } from "./transport";
+import { getBasename } from "./utils";
 import { getActiveWorkspacePath, useCurrentWorkspace } from "./workspaces";
 
-async function fetchWorkspaceFileIndex(workspaceUri: string): Promise<DirEntryDto[]> {
+async function fetchWorkspaceFileIndex(
+  workspaceUri: string,
+): Promise<{ entries: DirEntryDto[]; truncated: boolean }> {
   return queryClient.fetchQuery({
     queryKey: queryKeys.fileIndex(workspaceUri),
     queryFn: async () => {
@@ -21,7 +23,7 @@ async function fetchWorkspaceFileIndex(workspaceUri: string): Promise<DirEntryDt
       if (error || !data) {
         throw new Error(errorMessage(error ?? "Failed to list workspace files"));
       }
-      return data.entries;
+      return { entries: data.entries, truncated: data.truncated };
     },
     staleTime: 60_000,
   });
@@ -32,12 +34,32 @@ export async function listWorkspaceFiles(
   limit = 100,
 ): Promise<DirEntryDto[]> {
   const workspaceUri = getActiveWorkspacePath();
-  const entries = await fetchWorkspaceFileIndex(workspaceUri);
+  const { entries, truncated } = await fetchWorkspaceFileIndex(workspaceUri);
 
-  const q = query.trim().toLowerCase();
-  return entries
+  const rawQuery = query.trim();
+  const q = rawQuery.toLowerCase();
+  const localHits = entries
     .filter((e) => !e.isDir && (!q || e.path.toLowerCase().includes(q)))
     .slice(0, limit);
+
+  if (!rawQuery || !truncated || localHits.length >= limit) {
+    return localHits;
+  }
+
+  const { data } = await api.GET("/v1/files/search", {
+    params: { query: { workspaceUri, query: rawQuery } },
+  });
+  if (!data?.matches.length) return localHits;
+
+  const seen = new Set(localHits.map((e) => e.path));
+  const merged = [...localHits];
+  for (const match of data.matches) {
+    if (seen.has(match.path)) continue;
+    seen.add(match.path);
+    merged.push({ name: getBasename(match.path) || match.path, path: match.path, isDir: false });
+    if (merged.length >= limit) break;
+  }
+  return merged;
 }
 
 export async function listWorkspaceDir(dir = ""): Promise<FileListResponseDto> {
@@ -90,8 +112,6 @@ export function useFileContentQuery(path: string, enabled = true) {
   });
 }
 
-const RASTER_EXT_SET = new Set<string>(RASTER_EXTENSIONS);
-
 export interface PlatformAttachmentInput {
   path: string;
   name: string;
@@ -112,14 +132,26 @@ export function revokeAttachmentPreviews(items: PlatformAttachmentInput[]): void
   }
 }
 
-async function fileToBase64(file: File): Promise<string> {
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  let binary = "";
-  const chunkSize = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
-  }
-  return btoa(binary);
+function readFileAsDataUrl(file: File, fallbackMime: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result !== "string") {
+        reject(new Error(`Failed to read ${file.name}`));
+        return;
+      }
+      if (!file.type && fallbackMime) {
+        const comma = reader.result.indexOf(",");
+        if (comma !== -1) {
+          resolve(`data:${fallbackMime};base64,${reader.result.slice(comma + 1)}`);
+          return;
+        }
+      }
+      resolve(reader.result);
+    };
+    reader.onerror = () => reject(reader.error ?? new Error(`Failed to read ${file.name}`));
+    reader.readAsDataURL(file);
+  });
 }
 
 export async function attachmentsToInputDtos(
@@ -129,11 +161,11 @@ export async function attachmentsToInputDtos(
   for (const item of items) {
     if (!item.file) continue;
     const mime = item.mime || item.file.type || "application/octet-stream";
-    const base64 = await fileToBase64(item.file);
+    const dataUrl = await readFileAsDataUrl(item.file, mime);
     out.push({
       name: item.name,
       mime,
-      dataUrl: `data:${mime};base64,${base64}`,
+      dataUrl,
       sizeBytes: item.sizeBytes,
     });
   }
@@ -142,7 +174,7 @@ export async function attachmentsToInputDtos(
 
 async function fileToAttachment(
   file: File,
-  imageExts: Set<string>,
+  imageExts: ReadonlySet<string>,
 ): Promise<PlatformAttachmentInput> {
   const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
   const isImage = file.type.startsWith("image/") || imageExts.has(ext);
@@ -188,7 +220,7 @@ function pickBrowserFiles(accept: string, multiple: boolean): Promise<File[]> {
 
 export async function pickAttachmentFiles(opts: {
   imagesOnly: boolean;
-  imageExts: string[];
+  imageExts: readonly string[];
 }): Promise<PlatformAttachmentInput[]> {
   const imageSet = new Set(opts.imageExts.map((e) => e.toLowerCase()));
   const accept = opts.imagesOnly ? opts.imageExts.map((e) => `.${e}`).join(",") : "";
@@ -198,6 +230,7 @@ export async function pickAttachmentFiles(opts: {
 
 export function subscribeAttachmentDrop(
   cb: (items: PlatformAttachmentInput[]) => void,
+  imageExts: ReadonlySet<string>,
 ): () => void {
   if (typeof window === "undefined") return () => {};
   const onDragOver = (e: DragEvent) => {
@@ -209,7 +242,7 @@ export function subscribeAttachmentDrop(
     const files = Array.from(e.dataTransfer?.files ?? []);
     if (files.length === 0) return;
     e.preventDefault();
-    void Promise.all(files.map((f) => fileToAttachment(f, RASTER_EXT_SET))).then(cb);
+    void Promise.all(files.map((f) => fileToAttachment(f, imageExts))).then(cb);
   };
   window.addEventListener("dragover", onDragOver);
   window.addEventListener("drop", onDrop);
@@ -228,5 +261,6 @@ export async function readBinaryFile(path: string): Promise<ArrayBuffer> {
       return blob.arrayBuffer();
     },
     staleTime: 30_000,
+    gcTime: 60_000,
   });
 }

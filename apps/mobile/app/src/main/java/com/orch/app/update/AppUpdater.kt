@@ -64,7 +64,12 @@ class AppUpdater(private val context: Context) {
         val request = Request.Builder().url(LATEST_MANIFEST_URL).build()
         http.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return@withContext null
-            val raw = response.body.string()
+            if (!isAllowedDownloadUrl(response.request.url.toString())) return@withContext null
+            val raw = response.body.source().use { source ->
+                source.request(MAX_MANIFEST_BYTES)
+                val count = source.buffer.size.coerceAtMost(MAX_MANIFEST_BYTES)
+                source.readUtf8(count)
+            }
             if (raw.isBlank()) return@withContext null
             val manifest = ManifestJson.decodeFromString<GitHubAndroidManifest>(raw)
             if (manifest.abi != null && manifest.abi != "arm64-v8a") return@withContext null
@@ -106,6 +111,9 @@ class AppUpdater(private val context: Context) {
                 try {
                     call.execute().use { response ->
                         if (!response.isSuccessful) throw IOException("Download failed (HTTP ${response.code}).")
+                        if (!isAllowedDownloadUrl(response.request.url.toString())) {
+                            throw IOException("Blocked update download redirect.")
+                        }
                         val body = response.body
                         val total = body.contentLength().takeIf { it > 0 } ?: info.sizeBytes
                         var copied = 0L
@@ -244,6 +252,7 @@ class AppUpdater(private val context: Context) {
 
     private companion object {
         const val BUFFER_BYTES = 64 * 1024
+        const val MAX_MANIFEST_BYTES = 256 * 1024L
         const val LATEST_MANIFEST_URL =
             "https://github.com/sameer786ss/orch/releases/download/android-latest/app-latest.json"
 

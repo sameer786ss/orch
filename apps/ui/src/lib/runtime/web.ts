@@ -1,22 +1,30 @@
 import {
+  createOrchClient,
+  type TerminalClientFrameDto,
+  type TerminalServerFrameDto,
+} from "@orch/api-client";
+import {
   CLOUD_DEFAULT_WORKSPACE,
+  DEFAULT_APP_URL,
   DEFAULT_CLOUD_API_URL,
   DEFAULT_WEB_APP_URL,
 } from "@orch/protocol";
-import {
-  closeCloudTerminal,
-  errorMessage,
-  openCloudTerminal,
-  resizeCloudTerminal,
-  webSessionCloudApi,
-  writeCloudTerminal,
-} from "../media";
 import { captureSentryError } from "../sentry";
-import type { AppRuntime, RuntimeAppView } from "./types";
+import { errorMessage } from "../utils";
+import type { AppRuntime, RuntimeAppView, TerminalEvent } from "./types";
+
+const UTF8_ENCODER = new TextEncoder();
 
 export function createWebRuntime(): AppRuntime {
   let pendingConnectorOAuthParams: URLSearchParams | null = null;
   let pendingInitialThreadId: string | null = null;
+  const activeCloudTerminals = new Map<string, WebSocket>();
+
+  const webSessionCloudApi = createOrchClient({
+    baseUrl: DEFAULT_CLOUD_API_URL,
+    getToken: () => null,
+    credentials: "include",
+  });
 
   return {
     kind: "web",
@@ -59,7 +67,8 @@ export function createWebRuntime(): AppRuntime {
     },
 
     async prepareConnectorCallbackUrl() {
-      return "https://code.orch.live/?oauth=connector";
+      const base = typeof window !== "undefined" ? window.location.origin : DEFAULT_APP_URL;
+      return `${base}/?oauth=connector`;
     },
 
     async openConnectorRedirect(url) {
@@ -86,19 +95,97 @@ export function createWebRuntime(): AppRuntime {
     },
 
     async openTerminal(termId, workspaceUri, cols, rows, onEvent) {
-      await openCloudTerminal(termId, workspaceUri, cols, rows, onEvent);
+      const wsBase = DEFAULT_CLOUD_API_URL.replace(/^https:/, "wss:").replace(/^http:/, "ws:");
+      const url = new URL(`${wsBase}/v1/terminal/ws`);
+      url.searchParams.set("workspaceUri", workspaceUri);
+      url.searchParams.set("cols", String(cols));
+      url.searchParams.set("rows", String(rows));
+
+      const ws = new WebSocket(url.toString());
+      ws.binaryType = "arraybuffer";
+      activeCloudTerminals.set(termId, ws);
+
+      const decoder = new TextDecoder("utf-8", { fatal: false });
+      let opened = false;
+      let exited = false;
+
+      await new Promise<void>((resolve, reject) => {
+        const settleReject = (message: string) => {
+          if (activeCloudTerminals.get(termId) === ws) {
+            activeCloudTerminals.delete(termId);
+          }
+          reject(new Error(message));
+        };
+
+        ws.onopen = () => {
+          opened = true;
+          resolve();
+        };
+        ws.onerror = () => {
+          if (!opened) {
+            settleReject("Terminal WebSocket connection failed");
+          } else {
+            onEvent({ type: "error", message: "Terminal WebSocket error" });
+          }
+        };
+        ws.onmessage = (ev) => {
+          if (ev.data instanceof ArrayBuffer) {
+            const text = decoder.decode(ev.data, { stream: true });
+            if (text) onEvent({ type: "data", data: text });
+          } else if (typeof ev.data === "string") {
+            try {
+              const frame = JSON.parse(ev.data) as TerminalServerFrameDto;
+              if (frame.type === "exit") {
+                exited = true;
+                const trailing = decoder.decode();
+                if (trailing) onEvent({ type: "data", data: trailing });
+                onEvent({ type: "exit", code: frame.code });
+              } else if (frame.type === "error") {
+                onEvent({ type: "error", message: frame.message });
+              }
+            } catch {
+              onEvent({ type: "data", data: ev.data });
+            }
+          }
+        };
+        ws.onclose = () => {
+          if (activeCloudTerminals.get(termId) === ws) {
+            activeCloudTerminals.delete(termId);
+          }
+          if (!opened) {
+            settleReject("Terminal WebSocket closed before connecting");
+            return;
+          }
+          const trailing = decoder.decode();
+          if (trailing) onEvent({ type: "data", data: trailing });
+          if (!exited) {
+            exited = true;
+            onEvent({ type: "exit", code: null });
+          }
+        };
+      });
     },
 
     async terminalWrite(termId, data) {
-      writeCloudTerminal(termId, data);
+      const ws = activeCloudTerminals.get(termId);
+      if (ws?.readyState === WebSocket.OPEN) {
+        ws.send(UTF8_ENCODER.encode(data));
+      }
     },
 
     async terminalResize(termId, cols, rows) {
-      resizeCloudTerminal(termId, cols, rows);
+      const ws = activeCloudTerminals.get(termId);
+      if (ws?.readyState === WebSocket.OPEN) {
+        const frame: TerminalClientFrameDto = { type: "resize", cols, rows };
+        ws.send(JSON.stringify(frame));
+      }
     },
 
     async terminalClose(termId) {
-      closeCloudTerminal(termId);
+      const ws = activeCloudTerminals.get(termId);
+      if (!ws) return;
+      activeCloudTerminals.delete(termId);
+      ws.close();
     },
 
     navigation: {
@@ -177,8 +264,6 @@ export function createWebRuntime(): AppRuntime {
       async signOut() {
         await webSessionCloudApi.POST("/v1/auth/logout").catch(() => undefined);
       },
-
-      clearCachedSession() {},
     },
   };
 }

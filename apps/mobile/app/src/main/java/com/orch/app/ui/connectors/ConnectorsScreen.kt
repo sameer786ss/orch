@@ -52,8 +52,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
 import coil3.compose.AsyncImage
 import com.orch.app.protocol.model.ComposioToolkit
 import com.orch.app.ui.ConnectorItemUi
@@ -107,7 +105,11 @@ fun ConnectorsScreen(
     onConnect: (String) -> Unit,
     onDisconnect: (id: String, accountId: String) -> Unit
 ) {
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { onRefresh() }
+    LaunchedEffect(Unit) {
+        if (connectors.items.isEmpty() && !connectors.loading) {
+            onRefresh()
+        }
+    }
 
     val adaptive = LocalOrchAdaptiveInfo.current
     var selectedFilter by rememberSaveable { mutableStateOf("all") }

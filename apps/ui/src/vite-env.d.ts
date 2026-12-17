@@ -1,6 +1,13 @@
 /// <reference types="vite/client" />
 import type { DesktopAuthTokens } from "@orch/protocol";
 
+export interface UpdaterStatusPayload {
+  status: string;
+  version?: string;
+  percent?: number;
+  error?: string;
+}
+
 export interface WindowStatePayload {
   maximized: boolean;
   fullscreen: boolean;
@@ -18,12 +25,12 @@ export interface OrchDesktopBridge {
   pickDirectory: () => Promise<string | null>;
   openExternal: (url: string) => Promise<void>;
   startConnectorOAuth: () => Promise<string>;
-  checkForUpdates: () => Promise<{ status: string; version?: string; percent?: number; error?: string }>;
+  checkForUpdates: () => Promise<UpdaterStatusPayload>;
   installUpdate: () => Promise<boolean>;
   onAuthUpdated: (cb: (tokens: DesktopAuthTokens | null) => void) => () => void;
   onAuthError: (cb: (message: string) => void) => () => void;
   onConnectorCallback: (cb: (query: string) => void) => () => void;
-  onUpdaterStatus: (cb: (payload: { status: string; version?: string; percent?: number; error?: string }) => void) => () => void;
+  onUpdaterStatus: (cb: (payload: UpdaterStatusPayload) => void) => () => void;
   onWindowState: (cb: (payload: WindowStatePayload) => void) => () => void;
   onOpenThread: (cb: (threadId: string) => void) => () => void;
 }

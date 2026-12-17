@@ -126,8 +126,6 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun later() {
-        val current = state.value
-        if (current is UpdateState.Installing) state.value = UpdateState.Ready(current.info, current.file)
         hidden.value = true
     }
 

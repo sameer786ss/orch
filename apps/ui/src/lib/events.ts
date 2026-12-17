@@ -1,4 +1,4 @@
-import type { UserEventDto } from "@orch/api-client";
+import { OrchHttpError, type UserEventDto } from "@orch/api-client";
 import { useEffect, useRef } from "react";
 import { useArtifactsStore } from "./artifacts";
 import { useAuthStore } from "./auth";
@@ -9,7 +9,9 @@ import { useChatStore } from "./store";
 import { subscribeUserEvents } from "./transport";
 import { useWorkspaceSelection } from "./workspaces";
 
-const FILE_INVALIDATE_DEBOUNCE_MS = 500;
+const TREE_INVALIDATE_DEBOUNCE_MS = 500;
+const BASE_RETRY_MS = 1_000;
+const MAX_RETRY_MS = 15_000;
 
 export function useCloudEvents() {
   const authStatus = useAuthStore((s) => s.status);
@@ -39,16 +41,26 @@ export function useCloudEvents() {
 
     const ac = new AbortController();
     let consecutiveFailures = 0;
-    const pendingInvalidations = new Map<string, ReturnType<typeof setTimeout>>();
+    const pendingTreeInvalidations = new Map<string, ReturnType<typeof setTimeout>>();
 
-    const scheduleFilesInvalidation = (workspaceUri: string) => {
-      const existing = pendingInvalidations.get(workspaceUri);
+    const invalidateContentQueries = (workspaceUri: string) => {
+      void queryClient.invalidateQueries({
+        queryKey: ["files", workspaceUri, "content"],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ["files", workspaceUri, "binary"],
+      });
+    };
+
+    const scheduleTreeInvalidation = (workspaceUri: string) => {
+      const existing = pendingTreeInvalidations.get(workspaceUri);
       if (existing) clearTimeout(existing);
       const timer = setTimeout(() => {
-        pendingInvalidations.delete(workspaceUri);
-        void queryClient.invalidateQueries({ queryKey: ["files", workspaceUri] });
-      }, FILE_INVALIDATE_DEBOUNCE_MS);
-      pendingInvalidations.set(workspaceUri, timer);
+        pendingTreeInvalidations.delete(workspaceUri);
+        void queryClient.invalidateQueries({ queryKey: queryKeys.fileIndex(workspaceUri) });
+        void queryClient.invalidateQueries({ queryKey: ["files", workspaceUri, "dir"] });
+      }, TREE_INVALIDATE_DEBOUNCE_MS);
+      pendingTreeInvalidations.set(workspaceUri, timer);
     };
 
     const handleEvent = (ev: UserEventDto) => {
@@ -63,8 +75,9 @@ export function useCloudEvents() {
       }
 
       if (ev.type === "workspace_files_changed") {
+        invalidateContentQueries(ev.workspaceUri);
         useArtifactsStore.getState().filesWritten(ev.paths);
-        scheduleFilesInvalidation(ev.workspaceUri);
+        scheduleTreeInvalidation(ev.workspaceUri);
         return;
       }
 
@@ -78,11 +91,12 @@ export function useCloudEvents() {
         lastEventIdRef.current = undefined;
         void queryClient.invalidateQueries({ queryKey: queryKeys.threads });
         void queryClient.invalidateQueries({ queryKey: queryKeys.budget });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.workspaces });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.connectors });
+        void queryClient.invalidateQueries({ queryKey: ["files"] });
         void useChatStore.getState().refreshCurrentThread();
         return;
       }
-
-      if (ev.type === "heartbeat") return;
 
       useChatStore.getState().applyStreamEvent(ev);
     };
@@ -99,6 +113,10 @@ export function useCloudEvents() {
           consecutiveFailures = 0;
         } catch (err) {
           if (ac.signal.aborted) break;
+          if (err instanceof OrchHttpError && err.status === 401) {
+            useAuthStore.getState().handleSessionRevoked();
+            break;
+          }
           consecutiveFailures += 1;
           addSentryBreadcrumb(
             "sse.user_events",
@@ -116,7 +134,12 @@ export function useCloudEvents() {
           }
         }
         if (ac.signal.aborted) break;
-        await new Promise((r) => setTimeout(r, 2500));
+        const backoff = Math.min(
+          MAX_RETRY_MS,
+          BASE_RETRY_MS * Math.pow(2, Math.max(0, consecutiveFailures - 1)),
+        );
+        const delayMs = consecutiveFailures === 0 ? BASE_RETRY_MS : backoff * (0.75 + Math.random() * 0.5);
+        await new Promise((r) => setTimeout(r, delayMs));
       }
     };
 
@@ -124,10 +147,10 @@ export function useCloudEvents() {
 
     return () => {
       ac.abort();
-      for (const timer of pendingInvalidations.values()) {
+      for (const timer of pendingTreeInvalidations.values()) {
         clearTimeout(timer);
       }
-      pendingInvalidations.clear();
+      pendingTreeInvalidations.clear();
     };
   }, [authStatus, watchWorkspaceUri]);
 }

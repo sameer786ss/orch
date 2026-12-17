@@ -9,7 +9,7 @@ import { getActiveWorkspace } from "./workspaces";
 
 function normalizeWorkspacePath(filePath: string): string {
   const current = getActiveWorkspace();
-  return toRelativeWorkspacePath(filePath, current?.workspaceUri, null);
+  return toRelativeWorkspacePath(filePath, current?.workspaceUri);
 }
 
 export type ArtifactKind = "file" | "terminal" | DocumentArtifactKind;
@@ -18,7 +18,7 @@ function resolveArtifactKind(filePath: string): ArtifactKind {
   const ext = getExt(filePath);
   if (ext === "pdf") return "pdf";
   if (ext === "docx") return "docx";
-  if (ext === "xlsx" || ext === "csv") return "xlsx";
+  if (ext === "xlsx") return "xlsx";
   if (ext === "pptx") return "pptx";
   return "file";
 }
@@ -144,13 +144,10 @@ export const useArtifactsStore = create(
     filesWritten: (rawPaths: readonly string[]) => {
       if (rawPaths.length === 0) return;
       set((s) => {
-        const openPaths = new Set(s.tabs.map((t) => t.path).filter((p): p is string => Boolean(p)));
         for (const rawPath of rawPaths) {
           const cleanPath = normalizeWorkspacePath(rawPath);
-          if (!cleanPath) continue;
-          if (openPaths.has(cleanPath) || s.fileVersions[cleanPath] !== undefined) {
-            s.fileVersions[cleanPath] = (s.fileVersions[cleanPath] ?? 0) + 1;
-          }
+          if (!cleanPath || cleanPath === ".") continue;
+          s.fileVersions[cleanPath] = (s.fileVersions[cleanPath] ?? 0) + 1;
         }
       });
     },

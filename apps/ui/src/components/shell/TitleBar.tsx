@@ -1,14 +1,12 @@
 import { useArtifactsStore } from "../../lib/artifacts";
 import { runtime } from "../../lib/runtime";
 import { isRunActive, useChatStore } from "../../lib/store";
-import { IS_MAC } from "../../lib/utils";
-import { useCurrentWorkspace } from "../../lib/workspaces";
+import { isDefaultWorkspace, useCurrentWorkspace } from "../../lib/workspaces";
 import { FinderLogo } from "../common/BrandIcons";
 import { useFileFinder } from "../panel/FileFinder";
 import { IconButton } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
 import { ShimmerText } from "../ui/Shimmer";
-import { TrafficSpacer } from "../ui/TrafficSpacer";
 import { useShell } from "./shellStore";
 import { UpdateBadge } from "./UpdateBadge";
 
@@ -48,11 +46,12 @@ function Title() {
   const running = isRunActive(activeRun);
   const title = thread?.title || "New conversation";
   const wsTitle = thread?.workspaceLabel ?? workspaceLabel;
+  const threadIsDefault = isDefaultWorkspace(thread?.workspaceUri);
 
   return (
     <div className="titlebar-crumbs" title={`${wsTitle} / ${title}`}>
       <span className="titlebar-ws">
-        <Codicon name={isDefault ? "folder" : "folder-opened"} />
+        <Codicon name={threadIsDefault ? "folder" : "folder-opened"} />
         <span className="truncate">{wsTitle}</span>
       </span>
       <span className="titlebar-sep" aria-hidden="true">/</span>
@@ -81,7 +80,7 @@ function QuickFilesButton() {
     <IconButton
       size="sm"
       label="Browse workspace files"
-      tip={`Workspace files (${IS_MAC ? "⌘K" : "Ctrl+K"})`}
+      tip={`Workspace files (${runtime.isMac ? "⌘K" : "Ctrl+K"})`}
       onClick={() => setFinderOpen(true)}
     >
       <FinderLogo />
@@ -111,7 +110,7 @@ export function TitleBar({ shell = false }: { shell?: boolean }) {
   return (
     <header className="titlebar">
       <div className="titlebar-side">
-        <TrafficSpacer />
+        {runtime.showTrafficSpacer && <div className="traffic" />}
         {runtime.showWindowBrand && (
           <span className="titlebar-brand">
             <img src="/icon.png" alt="" className="titlebar-icon" />

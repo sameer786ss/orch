@@ -50,7 +50,6 @@ import androidx.compose.ui.unit.dp
 import com.orch.app.R
 import com.orch.app.protocol.model.BudgetStatus
 import com.orch.app.protocol.model.ThreadSummary
-import com.orch.app.protocol.model.WorkspaceRef
 import com.orch.app.ui.components.OrchAlertDialog
 import com.orch.app.ui.components.OrchBanner
 import com.orch.app.ui.components.OrchDivider
@@ -91,7 +90,9 @@ fun SessionsDrawer(
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
-    LaunchedEffect(Unit) {
+    val hasSessions = sessions.isNotEmpty()
+    LaunchedEffect(hasSessions) {
+        if (!hasSessions) return@LaunchedEffect
         while (true) {
             delay(60_000L)
             nowMillis = System.currentTimeMillis()

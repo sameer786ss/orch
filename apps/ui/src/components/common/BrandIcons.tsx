@@ -1,4 +1,5 @@
 import { useId } from "react";
+import { cx } from "../../lib/utils";
 
 interface LogoProps {
   className?: string;
@@ -15,7 +16,7 @@ export function FinderLogo({ className }: LogoProps) {
     <svg
       viewBox="0 0 512 512"
       fill="none"
-      className={className ? `brand-svg ${className}` : "brand-svg"}
+      className={cx("brand-svg", className)}
       aria-hidden="true"
     >
       <defs>
@@ -73,7 +74,7 @@ export function DesktopPcLogo({ className }: LogoProps) {
     <svg
       viewBox="0 0 24 24"
       fill="none"
-      className={className ? `brand-svg ${className}` : "brand-svg"}
+      className={cx("brand-svg", className)}
       aria-hidden="true"
     >
       <rect x="2.5" y="3.5" width="19" height="13" rx="2.5" stroke="currentColor" strokeWidth="1.7" />
@@ -89,7 +90,7 @@ export function ChromeLogo({ className }: LogoProps) {
     <svg
       viewBox="-0.5 -0.5 25 25"
       fill="none"
-      className={className ? `brand-svg ${className}` : "brand-svg"}
+      className={cx("brand-svg", className)}
       aria-hidden="true"
     >
       <path d="M12 2a10 10 0 0 1 8.66 5H12a5 5 0 0 0-4.33 2.5L3.86 4.92A9.97 9.97 0 0 1 12 2Z" fill="#EA4335" />
@@ -106,7 +107,7 @@ export function GoogleLogo({ className }: LogoProps) {
     <svg
       viewBox="-0.5 -0.5 25 25"
       fill="none"
-      className={className ? `brand-svg ${className}` : "brand-svg"}
+      className={cx("brand-svg", className)}
       aria-hidden="true"
     >
       <path

@@ -3,7 +3,6 @@ package com.orch.app.ui
 import com.orch.app.BuildConfig
 import com.orch.app.data.CoreBridge
 import com.orch.app.data.OrchSentry
-import com.orch.app.protocol.apiError
 import com.orch.app.protocol.model.ComposioConnectRequest
 import com.orch.app.protocol.model.ComposioToolkit
 import com.orch.app.protocol.runCatchingSuspend

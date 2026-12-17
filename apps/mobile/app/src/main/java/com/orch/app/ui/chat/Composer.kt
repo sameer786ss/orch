@@ -3,7 +3,6 @@ package com.orch.app.ui.chat
 import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.view.inputmethod.InputMethodManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -64,7 +63,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -131,13 +129,14 @@ fun Composer(
     placeholder: String,
     streaming: Boolean,
     loading: Boolean = false,
+    sending: Boolean = false,
     canSend: Boolean,
     attachments: List<PendingAttachment>,
     modelLabel: String,
     contextRatio: Float,
-    omCompacting: Boolean = false,
+    compacting: Boolean = false,
     onOpenUsage: (() -> Unit)? = null,
-    onSend: (String) -> Boolean,
+    onSend: suspend (String) -> Boolean,
     onStop: () -> Unit,
     onAttach: () -> Unit,
     onPickModel: () -> Unit,
@@ -152,8 +151,8 @@ fun Composer(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val view = LocalView.current
     val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val state = rememberTextFieldState()
@@ -182,15 +181,13 @@ fun Composer(
     fun dismissKeyboard() {
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
-        context.getSystemService(InputMethodManager::class.java)
-            ?.hideSoftInputFromWindow(view.windowToken, 0)
     }
 
     fun applyDictationText(text: String, isFinal: Boolean) {
         val clean = text.trim()
         val prev = partialSpan
         if (clean.isEmpty()) {
-            if (!isFinal && prev != null) {
+            if (prev != null) {
                 state.edit {
                     if (
                         prev.start >= 0 &&
@@ -295,13 +292,13 @@ fun Composer(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .animateContentSize(animationSpec = OrchMotion.GentleSize)
                     .obsidianGlass(
                         hazeState = hazeState,
                         shape = capsuleShape,
                         tintAlpha = if (micActive) 0.16f else 0.12f,
                         strongBorder = micActive
                     )
-                    .animateContentSize(animationSpec = OrchMotion.GentleSize)
                     .padding(horizontal = 6.dp, vertical = 6.dp)
             ) {
                 if (attachments.isNotEmpty()) {
@@ -380,11 +377,11 @@ fun Composer(
                             )
                         }
                     }
-                    if (contextRatio > 0f || omCompacting) {
+                    if (contextRatio > 0f || compacting) {
                         val contextPercent = (contextRatio * 100f).toInt().coerceIn(0, 100)
                         val usageDescription = buildString {
                             append("Context window $contextPercent% used")
-                            if (omCompacting) append(", compacting memory")
+                            if (compacting) append(", compacting memory")
                         }
                         Box(
                             contentAlignment = Alignment.Center,
@@ -408,14 +405,14 @@ fun Composer(
                                 strokeWidth = 2.dp,
                                 color = when {
                                     contextRatio > 0.85f -> MaterialTheme.colorScheme.error
-                                    omCompacting -> MaterialTheme.colorScheme.primary
+                                    compacting -> MaterialTheme.colorScheme.primary
                                     else -> OrchTheme.colors.glassHighlight.copy(alpha = 0.72f)
                                 },
                                 trackColor = OrchTheme.colors.glassHighlight.copy(alpha = 0.14f)
                             )
                         }
                     }
-                    val showMic = (canSend || loading) && (micActive || !hasContent)
+                    val showMic = (canSend || loading) && !sending && (micActive || !hasContent)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -460,12 +457,16 @@ fun Composer(
                                 OrchCircleIconButton(
                                     onClick = {
                                         haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
-                                        if (onSend(state.text.toString())) {
-                                            state.clearText()
-                                            dismissKeyboard()
+                                        val promptText = state.text.toString()
+                                        scope.launch {
+                                            if (onSend(promptText)) {
+                                                state.clearText()
+                                                dismissKeyboard()
+                                            }
                                         }
                                     },
                                     enabled = sendEnabled,
+                                    loading = sending,
                                     icon = Codicons.ArrowUp,
                                     contentDescription = if (streaming) "Steer" else "Send",
                                     containerColor = MaterialTheme.colorScheme.primary,
@@ -746,8 +747,10 @@ private fun MicButton(
         }
     }
 
+    val latestEnabled by rememberUpdatedState(enabled)
+
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) begin()
+        if (granted && latestEnabled) begin()
     }
 
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -763,16 +766,21 @@ private fun MicButton(
             onClick = {
                 haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
                 when {
+                    connecting -> cancelSession()
                     recording -> finish()
                     context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
                         PackageManager.PERMISSION_GRANTED -> begin()
                     else -> permission.launch(Manifest.permission.RECORD_AUDIO)
                 }
             },
-            enabled = enabled && !connecting && !stopping,
+            enabled = enabled && !stopping,
             loading = connecting || stopping,
-            icon = if (recording) Codicons.PrimitiveSquare else Codicons.Mic,
-            contentDescription = if (recording) "Stop recording" else "Dictate",
+            icon = if (recording || connecting) Codicons.PrimitiveSquare else Codicons.Mic,
+            contentDescription = when {
+                connecting -> "Cancel dictation"
+                recording -> "Stop recording"
+                else -> "Dictate"
+            },
             containerColor = if (recording) {
                 MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
             } else {

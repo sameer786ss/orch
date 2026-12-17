@@ -4,10 +4,12 @@ import { Checkbox as CheckboxPrimitive } from "radix-ui";
 import { errorMessage } from "../../lib/transport";
 import {
   createCloudWorkspace,
+  isDefaultWorkspace,
   pickAndOpenLocalWorkspace,
   selectWorkspace,
   useCurrentWorkspace,
 } from "../../lib/workspaces";
+import { Alert } from "../ui/Alert";
 import { Button } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
 import { Dialog } from "../ui/Dialog";
@@ -23,8 +25,15 @@ export function WorkspacePicker() {
   const [err, setErr] = useState<string | null>(null);
 
   const nonDefaultWorkspaces = workspaces.filter(
-    (w) => w.workspaceUri && w.workspaceUri !== workspacePath || !isDefault,
+    (w) => w.workspaceUri && !isDefaultWorkspace(w.workspaceUri),
   );
+
+  const resetDialog = () => {
+    setNewLabel("");
+    setRepoUrl("");
+    setInitGit(false);
+    setErr(null);
+  };
 
   const handlePickLocal = async () => {
     setBusy(true);
@@ -109,7 +118,14 @@ export function WorkspacePicker() {
         </MenuContent>
       </Menu>
 
-      <Dialog open={cloudOpen} onOpenChange={setCloudOpen} title="New cloud workspace">
+      <Dialog
+        open={cloudOpen}
+        onOpenChange={(next) => {
+          setCloudOpen(next);
+          if (!next) resetDialog();
+        }}
+        title="New cloud workspace"
+      >
         <form onSubmit={(e) => void handleCreateCloud(e)}>
           <div className="form-stack">
             <label className="form-field">
@@ -148,11 +164,7 @@ export function WorkspacePicker() {
                 <span>Initialize empty Git repository</span>
               </label>
             )}
-            {err && (
-              <div className="alert" role="alert">
-                <span>{err}</span>
-              </div>
-            )}
+            {err && <Alert message={err} />}
           </div>
           <div className="dialog-foot">
             <Button type="button" variant="subtle" onClick={() => setCloudOpen(false)} disabled={busy}>

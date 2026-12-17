@@ -67,6 +67,7 @@ export default defineConfig(({ mode }) => {
   },
   renderer: {
     root: resolve(__dirname, "../ui"),
+    envDir: resolve(__dirname, "../.."),
     base: "/",
     envPrefix: RENDERER_ENV_PREFIX,
     define: createRendererDefines(false, desktopPkg.version ?? "0.0.0"),

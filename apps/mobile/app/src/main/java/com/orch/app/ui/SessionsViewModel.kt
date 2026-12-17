@@ -24,7 +24,6 @@ class SessionsViewModel(
     private val scope: CoroutineScope,
     private val core: CoreBridge,
     private val workspaceState: MutableStateFlow<WorkspaceUi>,
-    private val reportError: (Throwable) -> Unit
 ) {
     private val deleting: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private var refreshDebounceJob: Job? = null

@@ -44,16 +44,16 @@ data class ChatUi(
     val workspaceLabel: String = DEFAULT_WORKSPACE_NAME,
     val loading: Boolean = false,
     val loadFailed: Boolean = false,
+    val sending: Boolean = false,
     val errorMessage: String? = null,
 ) {
     val streaming: Boolean
         get() = activeRun?.status == RunStatus.RUNNING || activeRun?.status == RunStatus.WAITING_INTERACTION
 
-    val rows: List<ChatRow>
-        get() = rowsOfTimeline(blocks, pendingInteractions, activeRun?.status, errorMessage)
+    val rows: List<ChatRow> = rowsOfTimeline(blocks, pendingInteractions, activeRun?.status, errorMessage)
 
     val canSend: Boolean
-        get() = !loading && !loadFailed
+        get() = !loading && !loadFailed && !sending
 
     val workspaceName: String
         get() = workspaceLabel.ifBlank { DEFAULT_WORKSPACE_NAME }

@@ -1,4 +1,5 @@
-import { api } from "./transport";
+import { captureSentryError } from "./sentry";
+import { api, errorMessage } from "./transport";
 
 function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
   const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
@@ -12,18 +13,21 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
   return out;
 }
 
-export async function registerWebPush(vapidPublicKey: string | null | undefined): Promise<void> {
-  if (!vapidPublicKey || typeof window === "undefined") return;
-  if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
-  if (typeof Notification === "undefined") return;
+export async function registerWebPush(
+  vapidPublicKey: string | null | undefined,
+  opts?: { prompt?: boolean },
+): Promise<NotificationPermission | null> {
+  if (!vapidPublicKey || typeof window === "undefined") return null;
+  if (!("serviceWorker" in navigator) || !("PushManager" in window)) return null;
+  if (typeof Notification === "undefined") return null;
 
   try {
     const registration = await navigator.serviceWorker.register("/sw.js");
     let permission = Notification.permission;
-    if (permission === "default") {
+    if (permission === "default" && opts?.prompt) {
       permission = await Notification.requestPermission();
     }
-    if (permission !== "granted") return;
+    if (permission !== "granted") return permission;
 
     let sub = await registration.pushManager.getSubscription();
     if (!sub) {
@@ -33,9 +37,9 @@ export async function registerWebPush(vapidPublicKey: string | null | undefined)
       });
     }
     const json = sub.toJSON();
-    if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) return;
+    if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) return permission;
 
-    await api.POST("/v1/push/register", {
+    const { error } = await api.POST("/v1/push/register", {
       body: {
         platform: "web_push",
         webSubscription: {
@@ -48,6 +52,16 @@ export async function registerWebPush(vapidPublicKey: string | null | undefined)
         deviceLabel: navigator.userAgent.slice(0, 80),
       },
     });
-  } catch {
+    if (error) {
+      captureSentryError(new Error(errorMessage(error)), {
+        area: "push",
+        action: "register",
+        level: "warning",
+      });
+    }
+    return permission;
+  } catch (err) {
+    captureSentryError(err, { area: "push", action: "register", level: "warning" });
+    return typeof Notification !== "undefined" ? Notification.permission : null;
   }
 }

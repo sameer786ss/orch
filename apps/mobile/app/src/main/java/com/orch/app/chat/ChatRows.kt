@@ -27,6 +27,7 @@ data class WorkRow(
     val stopped: Boolean,
     val live: Boolean,
     val startedAt: Long,
+    val finishedAt: Long? = null,
     val durationMs: Long? = null
 ) : ChatRow
 
@@ -150,10 +151,8 @@ fun rowsOfTimeline(
                             val live = block.finishedAt == null
                             val stopped = block.id == lastBlock?.id && !running && cancelled
                             if (block.items.isNotEmpty() || live || stopped) {
-                                val elapsed = if (block.finishedAt != null) {
-                                    block.durationMs ?: (block.finishedAt - block.startedAt).coerceAtLeast(0L)
-                                } else {
-                                    (System.currentTimeMillis() - block.startedAt).coerceAtLeast(0L)
+                                val elapsed = block.finishedAt?.let {
+                                    block.durationMs ?: (it - block.startedAt).coerceAtLeast(0L)
                                 }
                                 rows += WorkRow(
                                     key = block.id,
@@ -161,6 +160,7 @@ fun rowsOfTimeline(
                                     stopped = stopped,
                                     live = live,
                                     startedAt = block.startedAt,
+                                    finishedAt = block.finishedAt,
                                     durationMs = elapsed,
                                 )
                             }

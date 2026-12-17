@@ -29,11 +29,10 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -43,12 +42,13 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.orch.app.data.AuthManager
-import com.orch.app.data.AuthUser
 import com.orch.app.notifications.OrchFirebaseMessagingService
 import com.orch.app.ui.OrchApp
 import com.orch.app.ui.auth.AuthScreen
+import com.orch.app.ui.theme.OrchBackground
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchTheme
 import com.orch.app.ui.theme.obsidianAmbientBackdrop
@@ -59,6 +59,7 @@ import io.sentry.protocol.User
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val connectorCallbacks = Channel<Uri>(Channel.BUFFERED)
@@ -97,7 +98,7 @@ class MainActivity : ComponentActivity() {
 
     private fun authTabIntent(): AuthTabIntent {
         val colors = AuthTabColorSchemeParams.Builder()
-            .setToolbarColor(Color.parseColor("#0A0909"))
+            .setToolbarColor(OrchBackground.toArgb())
             .build()
         return AuthTabIntent.Builder()
             .setDefaultColorSchemeParams(colors)
@@ -106,25 +107,33 @@ class MainActivity : ComponentActivity() {
 
     private fun launchAuthTab(uri: Uri) {
         val callbackHost = BuildConfig.ORCH_WEB_BASE_URL.toUri().host ?: "orch.live"
-        authTabIntent().launch(authTabLauncher, uri, callbackHost, "/auth/android-callback")
+        runCatching {
+            authTabIntent().launch(authTabLauncher, uri, callbackHost, "/auth/android-callback")
+        }.onFailure {
+            authManager.failSignIn("No supported browser found to complete sign-in.")
+        }
     }
 
     private fun launchConnectorTab(url: String) {
         val uri = url.toUri()
         if (!uri.scheme.equals("https", ignoreCase = true) || uri.host.isNullOrBlank()) return
         val callbackHost = BuildConfig.ORCH_WEB_BASE_URL.toUri().host ?: "orch.live"
-        authTabIntent().launch(connectorTabLauncher, uri, callbackHost, "/oauth/composio")
+        runCatching {
+            authTabIntent().launch(connectorTabLauncher, uri, callbackHost, "/oauth/composio")
+        }.onFailure {
+            connectorCallbacks.trySend("${BuildConfig.ORCH_WEB_BASE_URL}/oauth/composio?status=error".toUri())
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        authManager = AuthManager.get(applicationContext)
-        requestNotificationPermissionIfNeeded()
-        handleIntentThread(intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
+        super.onCreate(savedInstanceState)
+        authManager = AuthManager.get(applicationContext)
+        requestNotificationPermissionIfNeeded()
+        handleIntentThread(intent)
         setContent {
             OrchTheme {
                 AppRoot(
@@ -132,7 +141,9 @@ class MainActivity : ComponentActivity() {
                     connectorCallbacks = remember { connectorCallbacks.receiveAsFlow() },
                     openThreadRequests = remember { openThreadRequests.receiveAsFlow() },
                     onStartSignIn = {
-                        authManager.createSignInUri()?.let { launchAuthTab(it) }
+                        lifecycleScope.launch {
+                            authManager.createSignInUri()?.let { launchAuthTab(it) }
+                        }
                     },
                     onLaunchOAuth = { url -> launchConnectorTab(url) }
                 )
@@ -197,11 +208,6 @@ private fun AppRoot(
     val user by authManager.user.collectAsStateWithLifecycle()
     val signingIn by authManager.signingIn.collectAsStateWithLifecycle()
     val authError by authManager.error.collectAsStateWithLifecycle()
-    var lastWorkspaceUser by remember { mutableStateOf<AuthUser?>(null) }
-
-    if (user != null) {
-        lastWorkspaceUser = user
-    }
 
     LaunchedEffect(user?.id) {
         Sentry.setUser(user?.let { User().apply { id = it.id } })
@@ -220,7 +226,7 @@ private fun AppRoot(
     ) {
         Crossfade(
             targetState = stage,
-            animationSpec = tween(durationMillis = 280),
+            animationSpec = tween(durationMillis = 220),
             label = "appRootStage"
         ) { currentStage ->
             when (currentStage) {
@@ -229,11 +235,11 @@ private fun AppRoot(
                     AuthScreen(
                         isLoading = signingIn,
                         errorMessage = authError,
-                        onSignIn = { onStartSignIn() }
+                        onSignIn = onStartSignIn
                     )
                 }
                 RootStage.Workspace -> {
-                    val current = user ?: lastWorkspaceUser ?: return@Crossfade
+                    val current = user ?: return@Crossfade
                     DisposableEffect(current.id) {
                         onDispose {
                             if (authManager.user.value?.id != current.id) {

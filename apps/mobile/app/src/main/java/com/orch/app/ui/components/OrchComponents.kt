@@ -1,8 +1,8 @@
 package com.orch.app.ui.components
 
 import android.content.ClipData
+import android.content.Context
 import android.text.format.Formatter
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,10 +32,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.foundation.text.input.clearText
-import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -62,15 +57,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -98,14 +90,11 @@ import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchMotion
 import com.orch.app.ui.theme.OrchShimmerBlock
 import com.orch.app.ui.theme.OrchShimmerText
-import com.orch.app.ui.theme.OrchShapes
 import com.orch.app.ui.theme.OrchTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.util.Locale
 
-@Composable
-fun formatByteSize(bytes: Long): String = Formatter.formatShortFileSize(LocalContext.current, bytes)
+fun formatByteSize(context: Context, bytes: Long): String = Formatter.formatShortFileSize(context, bytes)
 
 @Composable
 fun OrchDivider(
@@ -325,11 +314,36 @@ fun OrchBottomSheet(
     fullScreen: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    if (fullScreen) {
+        Dialog(
+            onDismissRequest = onDismiss,
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
+        ) {
+            Surface(
+                color = MaterialTheme.colorScheme.background,
+                contentColor = MaterialTheme.colorScheme.onBackground,
+                modifier = modifier.fillMaxSize()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .imePadding(),
+                    content = content
+                )
+            }
+        }
+        return
+    }
     val sheetState = rememberBottomSheetState(
         initialValue = SheetValue.Hidden,
         enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
     )
-    val sheetShape = if (fullScreen) RectangleShape else RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
+    val sheetShape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
     val glassHighlight = OrchTheme.colors.glassHighlight
     val sheetTopHairlineBrush = remember(glassHighlight) {
         Brush.horizontalGradient(
@@ -343,59 +357,45 @@ fun OrchBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        sheetMaxWidth = if (fullScreen) Dp.Unspecified else BottomSheetDefaults.SheetMaxWidth,
-        sheetGesturesEnabled = !fullScreen,
-        containerColor = if (fullScreen) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.surfaceVariant,
+        sheetMaxWidth = BottomSheetDefaults.SheetMaxWidth,
+        sheetGesturesEnabled = true,
+        containerColor = MaterialTheme.colorScheme.surfaceVariant,
         contentColor = MaterialTheme.colorScheme.onBackground,
         scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = 0.62f),
         shape = sheetShape,
-        contentWindowInsets = {
-            if (fullScreen) WindowInsets(0) else BottomSheetDefaults.modalWindowInsets
-        },
-        dragHandle = if (!fullScreen) {
-            {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.fillMaxWidth()
+        contentWindowInsets = { BottomSheetDefaults.modalWindowInsets },
+        dragHandle = {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(sheetTopHairlineBrush)
+                )
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 11.dp, bottom = 7.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(1.dp)
-                            .background(sheetTopHairlineBrush)
+                            .size(width = 40.dp, height = 4.dp)
+                            .clip(CircleShape)
+                            .background(glassHighlight.copy(alpha = 0.24f))
                     )
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 11.dp, bottom = 7.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(width = 40.dp, height = 4.dp)
-                                .clip(CircleShape)
-                                .background(glassHighlight.copy(alpha = 0.24f))
-                        )
-                    }
                 }
             }
-        } else {
-            null
         },
         modifier = modifier
     ) {
         Column(
-            modifier = if (fullScreen) {
-                Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .imePadding()
-            } else {
-                Modifier
-                    .fillMaxWidth()
-                    .imePadding()
-            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding(),
             content = content
         )
     }
@@ -607,26 +607,7 @@ fun OrchSearchBar(
     modifier: Modifier = Modifier,
     inputTestTag: String? = null
 ) {
-    val state = rememberTextFieldState(initialText = query)
-    val latestQuery by rememberUpdatedState(query)
-    val latestOnQueryChange by rememberUpdatedState(onQueryChange)
-
-    LaunchedEffect(query) {
-        if (state.text.toString() != query) {
-            state.setTextAndPlaceCursorAtEnd(query)
-        }
-    }
-
-    LaunchedEffect(state) {
-        snapshotFlow { state.text.toString() }
-            .collect { current ->
-                if (current != latestQuery) {
-                    latestOnQueryChange(current)
-                }
-            }
-    }
-
-    val hasQuery = state.text.isNotEmpty()
+    val hasQuery = query.isNotEmpty()
     val shape = MaterialTheme.shapes.medium
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -649,11 +630,12 @@ fun OrchSearchBar(
             size = 16.dp
         )
         BasicTextField(
-            state = state,
-            lineLimits = TextFieldLineLimits.SingleLine,
+            value = query,
+            onValueChange = onQueryChange,
+            singleLine = true,
             textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-            decorator = { inner ->
+            decorationBox = { inner ->
                 Box(
                     contentAlignment = Alignment.CenterStart,
                     modifier = Modifier.padding(vertical = 10.dp)
@@ -675,12 +657,7 @@ fun OrchSearchBar(
                 .then(if (inputTestTag != null) Modifier.testTag(inputTestTag) else Modifier)
         )
         AnimatedVisibility(visible = hasQuery) {
-            IconButton(
-                onClick = {
-                    state.clearText()
-                    onQueryChange("")
-                }
-            ) {
+            IconButton(onClick = { onQueryChange("") }) {
                 Codicon(
                     glyph = Codicons.Close,
                     contentDescription = "Clear search",

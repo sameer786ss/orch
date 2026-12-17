@@ -58,6 +58,7 @@ import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.icons.FileIcon
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchShimmerBlock
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
@@ -68,7 +69,6 @@ fun ArtifactModalBottomSheet(
     state: ArtifactState,
     saving: Boolean,
     onSave: (Uri) -> Unit,
-    onOpenFile: (String) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     if (state is ArtifactState.Hidden) return
@@ -81,7 +81,6 @@ fun ArtifactModalBottomSheet(
             state = state,
             saving = saving,
             onSave = onSave,
-            onOpenFile = onOpenFile,
             onDismiss = onDismiss
         )
     }
@@ -92,11 +91,11 @@ fun ArtifactPanelContent(
     state: ArtifactState,
     saving: Boolean,
     onSave: (Uri) -> Unit,
-    onOpenFile: (String) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     if (state is ArtifactState.Hidden) return
 
+    val context = LocalContext.current
     val ready = state as? ArtifactState.Ready
     val launcher = rememberLauncherForActivityResult(CreateDocumentWithMime()) { uri ->
         if (uri != null) onSave(uri)
@@ -111,13 +110,11 @@ fun ArtifactPanelContent(
         is ArtifactState.Loading -> state.name
         is ArtifactState.Failed -> state.name
         is ArtifactState.Ready -> state.name
-        ArtifactState.Hidden -> ""
     }
     val subtitle = when (state) {
         is ArtifactState.Loading -> state.path
         is ArtifactState.Failed -> state.path
-        is ArtifactState.Ready -> state.sizeBytes?.let { "${state.path}  ·  ${formatByteSize(it)}" } ?: state.path
-        ArtifactState.Hidden -> ""
+        is ArtifactState.Ready -> state.sizeBytes?.let { "${state.path}  ·  ${formatByteSize(context, it)}" } ?: state.path
     }
     val canDownload = ready != null
     val copyText = (ready?.content as? ArtifactContent.Text)?.text
@@ -130,7 +127,6 @@ fun ArtifactPanelContent(
         copyText = copyText,
         saving = saving,
         download = download,
-        onOpenFile = onOpenFile,
         onDismiss = onDismiss
     )
 }
@@ -144,7 +140,6 @@ private fun ArtifactViewerContent(
     copyText: String?,
     saving: Boolean,
     download: () -> Unit,
-    onOpenFile: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
@@ -324,10 +319,15 @@ private fun AndroidXPdfViewer(file: File) {
     val fileKey = remember(file) { "${file.absolutePath}:${file.length()}:${file.lastModified()}" }
 
     val loadState by produceState<PdfLoadState>(PdfLoadState.Loading, fileKey) {
+        var openedDoc: PdfDocument? = null
         value = try {
             val contentUri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
             val doc = pdfLoader.openDocument(uri = contentUri, password = null)
+            openedDoc = doc
             PdfLoadState.Ready(doc)
+        } catch (ce: CancellationException) {
+            runCatching { (openedDoc as? AutoCloseable)?.close() }
+            throw ce
         } catch (se: SecurityException) {
             PdfLoadState.Failed("This PDF is password protected. Download it to open it elsewhere.")
         } catch (_: Throwable) {
@@ -406,31 +406,31 @@ private fun CodeView(text: String, fileName: String) {
     val digits = remember(ready.size) { ready.size.toString().length.coerceAtLeast(2) }
     val gutterWidth = remember(digits) { (digits * 9 + 10).dp }
 
-    SelectionContainer {
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background),
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
-        ) {
-            itemsIndexed(ready, key = { index, _ -> index }) { index, line ->
-                Row(modifier = Modifier.fillMaxWidth()) {
-                    DisableSelection {
-                        Text(
-                            text = (index + 1).toString(),
-                            style = gutterStyle,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                            textAlign = TextAlign.End,
-                            modifier = Modifier.width(gutterWidth)
-                        )
-                    }
-                    Spacer(Modifier.width(12.dp))
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+    ) {
+        itemsIndexed(ready, key = { index, _ -> index }) { index, line ->
+            Row(modifier = Modifier.fillMaxWidth()) {
+                DisableSelection {
+                    Text(
+                        text = (index + 1).toString(),
+                        style = gutterStyle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                        textAlign = TextAlign.End,
+                        modifier = Modifier.width(gutterWidth)
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                SelectionContainer(modifier = Modifier.weight(1f)) {
                     Text(
                         text = if (line.isEmpty()) AnnotatedString(" ") else line,
                         style = style,
                         color = MaterialTheme.colorScheme.onSurface,
                         softWrap = true,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
             }

@@ -1,4 +1,13 @@
 import { isValidElement, memo, type ReactNode } from "react";
+import {
+  AUDIO_EXTENSIONS,
+  BINARY_EXTENSIONS,
+  IMAGE_VIEWER_EXTENSIONS,
+  MARKDOWN_EXTENSIONS,
+  PDF_EXTENSIONS,
+  TEXT_EXTENSIONS,
+  VIDEO_EXTENSIONS,
+} from "@orch/protocol";
 import { math } from "@streamdown/math";
 import { Streamdown, type CodeHighlighterPlugin, type Components } from "streamdown";
 import "katex/dist/katex.min.css";
@@ -34,11 +43,25 @@ export function renderTextWithMentions(text: string): ReactNode {
   return parts;
 }
 
+const WORKSPACE_FILE_EXTENSIONS = new Set<string>([
+  ...TEXT_EXTENSIONS,
+  ...MARKDOWN_EXTENSIONS,
+  ...PDF_EXTENSIONS,
+  ...IMAGE_VIEWER_EXTENSIONS,
+  ...VIDEO_EXTENSIONS,
+  ...AUDIO_EXTENSIONS,
+  ...BINARY_EXTENSIONS,
+]);
+
 function isWorkspaceLink(href: string): boolean {
   if (href.startsWith("file:")) return true;
   if (href.startsWith("#") || href.startsWith("//") || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(href)) return false;
-  if (/^www\./i.test(href) || /^[\w-]+(\.[\w-]+)*\.(com|org|net|io|dev|ai|app|co|edu|gov)(\/|$)/i.test(href)) return false;
-  return /\.[a-zA-Z0-9]+(?:#L\d+(?:-\d+)?)?$/.test(href);
+  if (/^www\./i.test(href)) return false;
+  const clean = href.replace(/#L\d+(?:-\d+)?$/, "");
+  if (clean.includes("/")) return true;
+  const dot = clean.lastIndexOf(".");
+  if (dot <= 0) return false;
+  return WORKSPACE_FILE_EXTENSIONS.has(clean.slice(dot + 1).toLowerCase());
 }
 
 function isSafeExternalHref(href: string): boolean {
@@ -49,6 +72,8 @@ function isSafeExternalHref(href: string): boolean {
     return false;
   }
 }
+
+const SAFE_DATA_IMAGE_RE = /^data:image\/(png|jpe?g|webp|gif|bmp|ico|avif);/i;
 
 function parseWorkspaceHref(href: string): { path: string; lineRange?: string } {
   let raw = href;
@@ -77,10 +102,11 @@ function nodeText(node: ReactNode): string {
 
 function WorkspaceImage({ src, alt }: { src: string; alt?: string }) {
   const isData = src.startsWith("data:");
+  const safeDataUrl = isData && SAFE_DATA_IMAGE_RE.test(src) ? src : null;
   const parsedPath = isData ? null : parseWorkspaceHref(src).path;
   const version = useArtifactsStore((s) => (parsedPath ? s.fileVersions[parsedPath] ?? 0 : 0));
   const workspaceUrl = useWorkspaceImageUrl(parsedPath, version);
-  const url = isData ? src : workspaceUrl;
+  const url = isData ? safeDataUrl : workspaceUrl;
   return (
     <span className="media">
       {url && <img src={url} alt={alt ?? ""} loading="lazy" />}

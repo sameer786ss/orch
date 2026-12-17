@@ -21,8 +21,11 @@ export function useComposerAttachments({
   const limits = bootstrap?.limits ?? null;
   const imageExts = useMemo(() => new Set(limits?.imageExtensions ?? []), [limits]);
   const [attachments, setAttachments] = useState<PlatformAttachmentInput[]>([]);
-  const attachmentsRef = useRef(attachments);
-  attachmentsRef.current = attachments;
+  const attachmentsRef = useRef<PlatformAttachmentInput[]>([]);
+
+  useEffect(() => {
+    attachmentsRef.current = attachments;
+  }, [attachments]);
 
   useEffect(() => {
     return () => {
@@ -38,48 +41,63 @@ export function useComposerAttachments({
         setNotice("Attachment limits are not loaded yet.");
         return;
       }
-      const isImg = (item: PlatformAttachmentInput) => item.isImage || imageExts.has(utils.getExt(item.name));
-      const unsupportedImage = items.filter((item) => isImg(item) && !modelSupportsImages);
-      const validSized = items.filter(
-        (item) =>
-          !(isImg(item) && !modelSupportsImages) &&
-          item.sizeBytes <= limits.maxAttachmentFileBytes,
-      );
-      const oversized = items.filter(
-        (item) =>
-          !(isImg(item) && !modelSupportsImages) &&
-          item.sizeBytes > limits.maxAttachmentFileBytes,
-      );
-      if (unsupportedImage.length > 0) revokeAttachmentPreviews(unsupportedImage);
-      if (oversized.length > 0) revokeAttachmentPreviews(oversized);
 
-      let totalExceeded = false;
-      setAttachments((previous) => {
-        const known = new Set(previous.map((a) => a.path));
-        const next = [...previous];
-        let totalBytes = previous.reduce((acc, a) => acc + a.sizeBytes, 0);
-        for (const item of validSized) {
-          if (known.has(item.path)) {
-            revokeAttachmentPreviews([item]);
-            continue;
-          }
-          if (totalBytes + item.sizeBytes > limits.maxAttachmentTotalBytes) {
-            totalExceeded = true;
-            revokeAttachmentPreviews([item]);
-            continue;
-          }
-          known.add(item.path);
-          totalBytes += item.sizeBytes;
-          next.push({
-            ...item,
-            name: item.name || utils.getBasename(item.path),
-            isImage: isImg(item),
-          });
+      const isImg = (item: PlatformAttachmentInput) =>
+        item.isImage || imageExts.has(utils.getExt(item.name));
+      const unsupportedImage: PlatformAttachmentInput[] = [];
+      const oversized: PlatformAttachmentInput[] = [];
+      const validSized: PlatformAttachmentInput[] = [];
+
+      for (const item of items) {
+        if (isImg(item) && !modelSupportsImages) {
+          unsupportedImage.push(item);
+        } else if (item.sizeBytes > limits.maxAttachmentFileBytes) {
+          oversized.push(item);
+        } else {
+          validSized.push(item);
         }
-        return next;
-      });
+      }
+
+      revokeAttachmentPreviews(unsupportedImage);
+      revokeAttachmentPreviews(oversized);
+
+      const previous = attachmentsRef.current;
+      const known = new Set(previous.map((a) => a.path));
+      const accepted: PlatformAttachmentInput[] = [];
+      const rejected: PlatformAttachmentInput[] = [];
+      let totalBytes = previous.reduce((acc, a) => acc + a.sizeBytes, 0);
+      let totalExceeded = false;
+
+      for (const item of validSized) {
+        if (known.has(item.path)) {
+          rejected.push(item);
+          continue;
+        }
+        if (totalBytes + item.sizeBytes > limits.maxAttachmentTotalBytes) {
+          totalExceeded = true;
+          rejected.push(item);
+          continue;
+        }
+        known.add(item.path);
+        totalBytes += item.sizeBytes;
+        accepted.push({
+          ...item,
+          name: item.name || utils.getBasename(item.path),
+          isImage: isImg(item),
+        });
+      }
+
+      revokeAttachmentPreviews(rejected);
+      if (accepted.length > 0) {
+        const next = [...previous, ...accepted];
+        attachmentsRef.current = next;
+        setAttachments(next);
+      }
+
       if (unsupportedImage.length > 0) {
-        setNotice(`${modelName ?? "This model"} cannot read images: ${unsupportedImage.map((a) => a.name).join(", ")}`);
+        setNotice(
+          `${modelName ?? "This model"} cannot read images: ${unsupportedImage.map((a) => a.name).join(", ")}`,
+        );
       } else if (oversized.length > 0) {
         setNotice(`File too large: ${oversized.map((a) => a.name).join(", ")}`);
       } else if (totalExceeded) {
@@ -88,10 +106,10 @@ export function useComposerAttachments({
         setNotice(null);
       }
     },
-    [limits, imageExts, modelSupportsImages, modelName, setNotice]
+    [limits, imageExts, modelSupportsImages, modelName, setNotice],
   );
 
-  useEffect(() => subscribeAttachmentDrop(addAttachments), [addAttachments]);
+  useEffect(() => subscribeAttachmentDrop(addAttachments, imageExts), [addAttachments, imageExts]);
 
   const pickFiles = useCallback(
     async (imagesOnly: boolean) => {
@@ -106,22 +124,24 @@ export function useComposerAttachments({
       if (selected.length === 0) return;
       addAttachments(selected);
     },
-    [limits, addAttachments, imageExts, setNotice]
+    [limits, addAttachments, imageExts, setNotice],
   );
 
   const removeAttachment = useCallback((path: string) => {
-    setAttachments((prev) => {
-      const removed = prev.filter((a) => a.path === path);
-      if (removed.length > 0) revokeAttachmentPreviews(removed);
-      return prev.filter((a) => a.path !== path);
-    });
+    const prev = attachmentsRef.current;
+    const removed = prev.filter((a) => a.path === path);
+    if (removed.length > 0) revokeAttachmentPreviews(removed);
+    const next = prev.filter((a) => a.path !== path);
+    attachmentsRef.current = next;
+    setAttachments(next);
   }, []);
 
   const clearAttachments = useCallback((revoke = true) => {
-    setAttachments((prev) => {
-      if (revoke && prev.length > 0) revokeAttachmentPreviews(prev);
-      return [];
-    });
+    if (revoke && attachmentsRef.current.length > 0) {
+      revokeAttachmentPreviews(attachmentsRef.current);
+    }
+    attachmentsRef.current = [];
+    setAttachments([]);
   }, []);
 
   return { attachments, setAttachments, addAttachments, removeAttachment, clearAttachments, pickFiles };

@@ -205,7 +205,7 @@ fun TerminalPanelContent(
         ) {
             val estCols = (maxWidth.value / (INITIAL_FONT_SP * MONOSPACE_WIDTH_RATIO)).toInt().coerceIn(20, 240)
             val estRows = (maxHeight.value / (INITIAL_FONT_SP * MONOSPACE_LINE_RATIO)).toInt().coerceIn(8, 100)
-            if (measuredCols == 0 || measuredRows == 0) {
+            LaunchedEffect(estCols, estRows) {
                 measuredCols = estCols
                 measuredRows = estRows
             }

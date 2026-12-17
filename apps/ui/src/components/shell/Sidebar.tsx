@@ -2,7 +2,6 @@ import { memo, useEffect, useMemo, useState } from "react";
 import type { ThreadSummaryDto } from "@orch/api-client";
 import { Progress as ProgressPrimitive } from "radix-ui";
 import { useAuthStore } from "../../lib/auth";
-import { refreshConnectors } from "../../lib/connectors";
 import { useChatStore } from "../../lib/store";
 import { formatRelativeTime, formatUsd } from "../../lib/utils";
 import { useBudgetQuery, useThreadsQuery } from "../../lib/workspaces";
@@ -143,6 +142,7 @@ function ThreadList() {
     try {
       await deleteThread(pendingDelete.id);
       setPendingDelete(null);
+    } catch {
     } finally {
       setDeleting(false);
     }
@@ -253,10 +253,6 @@ export function Sidebar() {
   const sidebarOpen = useShell((s) => s.sidebarOpen);
   const setView = useShell((s) => s.setView);
   const newChat = useChatStore((s) => s.newChat);
-
-  useEffect(() => {
-    void refreshConnectors();
-  }, []);
 
   return (
     <aside

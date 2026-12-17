@@ -1,5 +1,6 @@
 import type { ComposioToolkitDto } from "@orch/api-client";
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { create } from "zustand";
 import { useAuthStore } from "./auth";
 import { queryClient, queryKeys } from "./queryClient";
 import { runtime } from "./runtime";
@@ -30,6 +31,14 @@ export function refreshConnectors(): Promise<void> {
   return queryClient.invalidateQueries({ queryKey: queryKeys.connectors });
 }
 
+export const useConnectorErrorStore = create<{
+  error: string | null;
+  setError: (error: string | null) => void;
+}>((set) => ({
+  error: null,
+  setError: (error) => set({ error }),
+}));
+
 export async function handleConnectorsOAuthCallback(
   params: URLSearchParams,
 ): Promise<string | null> {
@@ -43,6 +52,7 @@ export async function handleConnectorsOAuthCallback(
   await queryClient.refetchQueries({ queryKey: queryKeys.connectors });
   if (status === "failed" || status === "error" || detail) {
     const msg = detail || "Connector authorization was not completed.";
+    useConnectorErrorStore.getState().setError(msg);
     captureSentryMessage(msg, {
       area: "connectors",
       action: "oauth_callback",
@@ -51,6 +61,7 @@ export async function handleConnectorsOAuthCallback(
     });
     return msg;
   }
+  useConnectorErrorStore.getState().setError(null);
   return null;
 }
 

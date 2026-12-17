@@ -1,5 +1,4 @@
-import { useChatStore } from "../../lib/store";
-import { useBootstrapQuery } from "../../lib/workspaces";
+import { useChatStore, useSelectedModel } from "../../lib/store";
 import { Button } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger } from "../ui/Menu";
@@ -11,10 +10,7 @@ function formatContext(tokens?: number | null): string | null {
 }
 
 export function ModelMenu() {
-  const { data: bootstrap } = useBootstrapQuery();
-  const models = bootstrap?.models ?? [];
-  const selectedId = useChatStore((s) => s.selectedModelId);
-  const selected = models.find((m) => m.id === selectedId) ?? models[0] ?? null;
+  const { models, selectedModel: selected } = useSelectedModel();
   const setModel = useChatStore((s) => s.setModel);
 
   return (

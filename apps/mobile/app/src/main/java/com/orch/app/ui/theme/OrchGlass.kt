@@ -22,7 +22,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -141,7 +140,6 @@ private val DrawerBlurStyle = HazeBlurStyle {
     backgroundColor(OrchBackground.copy(alpha = 0.56f))
 }
 
-@Composable
 fun Modifier.obsidianGlass(
     hazeState: HazeState,
     shape: RoundedCornerShape = RoundedCornerShape(OrchDimens.ComposerCapsuleRadius),
@@ -149,15 +147,11 @@ fun Modifier.obsidianGlass(
     tintAlpha: Float = 0.12f,
     strongBorder: Boolean = false
 ): Modifier {
-    val glassHighlight = OrchTheme.colors.glassHighlight
-    val surfaceColor = MaterialTheme.colorScheme.surfaceVariant
-    val style = remember(shape, clear, tintAlpha, glassHighlight, surfaceColor) {
-        val base = if (clear) GlassStyle.clear else GlassStyle.regular
-        base.then {
-            backgroundColor(surfaceColor.copy(alpha = 0.48f))
-            tint(glassHighlight.copy(alpha = tintAlpha))
-            shape(shape)
-        }
+    val base = if (clear) GlassStyle.clear else GlassStyle.regular
+    val style = base.then {
+        backgroundColor(OrchSurface.copy(alpha = 0.48f))
+        tint(OrchGlassHighlight.copy(alpha = tintAlpha))
+        shape(shape)
     }
     return this
         .hazeGlass(

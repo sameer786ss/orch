@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { TimelineBlockDto } from "@orch/api-client";
 import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
@@ -14,8 +14,8 @@ import {
   UserBlockView,
   WorkedBlockView,
 } from "./Message";
+import { usePinnedScroll } from "./usePinnedScroll";
 
-const AUTO_PIN_PX = 24;
 const NEAR_BOTTOM_PX = 48;
 
 export function MessageList() {
@@ -36,69 +36,34 @@ export function MessageList() {
       (lastBlock.kind === "response" && lastBlock.finishedAt != null) ||
       (lastBlock.kind === "compaction" && lastBlock.finishedAt != null));
 
-  const ref = useRef<HTMLDivElement>(null);
   const [innerEl, setInnerEl] = useState<HTMLDivElement | null>(null);
   const [showJump, setShowJump] = useState(false);
-  const pinned = useRef(true);
-  const lastScrollTop = useRef(0);
   const lastThreadId = useRef(currentThreadId);
   const lastBlockCount = useRef(0);
 
-  const pinToBottom = useCallback(() => {
-    const el = ref.current;
-    if (!el) return;
-    el.scrollTop = el.scrollHeight;
-    lastScrollTop.current = el.scrollTop;
-    pinned.current = true;
-    setShowJump((prev) => (prev ? false : prev));
-  }, []);
-
-  const onScroll = useCallback(() => {
-    const el = ref.current;
-    if (!el) return;
-    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    if (el.scrollTop < lastScrollTop.current - 1 && distFromBottom > 4) {
-      pinned.current = false;
-    } else if (distFromBottom <= AUTO_PIN_PX) {
-      pinned.current = true;
-    }
-    lastScrollTop.current = el.scrollTop;
-    const nextJump = !pinned.current && distFromBottom > NEAR_BOTTOM_PX;
+  const onScrollDistance = useCallback((isPinned: boolean, distFromBottom: number) => {
+    const nextJump = !isPinned && distFromBottom > NEAR_BOTTOM_PX;
     setShowJump((prev) => (prev === nextJump ? prev : nextJump));
   }, []);
 
-  useEffect(() => {
-    if (!innerEl) return;
-    let rafId = 0;
-    const observer = new ResizeObserver(() => {
-      if (rafId !== 0) return;
-      rafId = window.requestAnimationFrame(() => {
-        rafId = 0;
-        const el = ref.current;
-        if (!el || !pinned.current) return;
-        el.scrollTop = el.scrollHeight;
-        lastScrollTop.current = el.scrollTop;
-      });
-    });
-    observer.observe(innerEl);
-    return () => {
-      window.cancelAnimationFrame(rafId);
-      observer.disconnect();
-    };
-  }, [innerEl]);
+  const { ref, pinnedRef, onScroll, scrollToBottom } = usePinnedScroll<HTMLDivElement>({
+    active: Boolean(innerEl),
+    observeContainer: innerEl,
+    onScrollDistance,
+  });
 
   useLayoutEffect(() => {
     if (lastThreadId.current !== currentThreadId) {
       lastThreadId.current = currentThreadId;
       lastBlockCount.current = 0;
-      pinned.current = true;
+      pinnedRef.current = true;
     }
     const delta = blocks.length - lastBlockCount.current;
     lastBlockCount.current = blocks.length;
     const userJustSent = delta > 0 && lastBlock?.kind === "user";
 
-    if ((userJustSent && running) || pinned.current) {
-      pinToBottom();
+    if ((userJustSent && running) || pinnedRef.current) {
+      scrollToBottom();
     } else if (running) {
       setShowJump(true);
     }
@@ -108,7 +73,8 @@ export function MessageList() {
     lastBlock?.kind,
     pendingInteractions.length,
     running,
-    pinToBottom,
+    pinnedRef,
+    scrollToBottom,
   ]);
 
   if (loadingThread && blocks.length === 0) {
@@ -228,7 +194,7 @@ export function MessageList() {
             type="button"
             className="chat-jump"
             aria-label="Scroll to latest message"
-            onClick={pinToBottom}
+            onClick={scrollToBottom}
             initial={{ opacity: 0, y: 8, scale: 0.92 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 6, scale: 0.94 }}

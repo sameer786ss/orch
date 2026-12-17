@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import type {
   TimelineBlockDto,
   ToolDisplayDto,
@@ -10,7 +10,7 @@ import type {
 import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
 import { Collapsible as CollapsiblePrimitive } from "radix-ui";
-import { MOTION_EXPAND, MOTION_FAST } from "../../lib/motion";
+import { MOTION_FAST, MOTION_SMOOTH } from "../../lib/motion";
 import {
   formatDurationSeconds,
   formatTokens,
@@ -24,7 +24,9 @@ import { FileChip } from "../common/FileChip";
 import { FileIcon } from "../common/FileIcon";
 import { IconButton } from "../ui/Button";
 import { Codicon, type CodiconName } from "../ui/Codicon";
+import { ShimmerText } from "../ui/Shimmer";
 import { Markdown, renderTextWithMentions } from "./Markdown";
+import { usePinnedScroll } from "./usePinnedScroll";
 
 const TOOL_ICONS: Record<Exclude<ToolIcon, "file" | "folder">, CodiconName> = {
   terminal: "terminal",
@@ -78,8 +80,6 @@ function liveWorkLabel(items: WorkedItemDto[]): string {
   return "Working";
 }
 
-const AUTO_SCROLL_THRESHOLD_PX = 24;
-
 function useAutoOpen(live: boolean) {
   const [toggled, setToggled] = useState<boolean | null>(null);
   const wasLive = useRef(live);
@@ -88,58 +88,6 @@ function useAutoOpen(live: boolean) {
     wasLive.current = live;
   }, [live]);
   return [toggled ?? live, setToggled] as const;
-}
-
-function useLiveAutoScroll<T extends HTMLElement>(active: boolean, open: boolean) {
-  const ref = useRef<T>(null);
-  const pinnedRef = useRef(true);
-  const lastScrollTopRef = useRef(0);
-
-  const onScroll = useCallback(() => {
-    const el = ref.current;
-    if (!el) return;
-    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    if (el.scrollTop < lastScrollTopRef.current - 1 && distFromBottom > 4) {
-      pinnedRef.current = false;
-    } else if (distFromBottom <= AUTO_SCROLL_THRESHOLD_PX) {
-      pinnedRef.current = true;
-    }
-    lastScrollTopRef.current = el.scrollTop;
-  }, []);
-
-  useEffect(() => {
-    if (!active || !open) return;
-    const el = ref.current;
-    if (!el) return;
-    pinnedRef.current = true;
-    el.scrollTop = el.scrollHeight;
-    lastScrollTopRef.current = el.scrollTop;
-    let rafId = 0;
-    const sync = () => {
-      if (rafId !== 0) return;
-      rafId = window.requestAnimationFrame(() => {
-        rafId = 0;
-        const node = ref.current;
-        if (!node || !pinnedRef.current) return;
-        node.scrollTop = node.scrollHeight;
-        lastScrollTopRef.current = node.scrollTop;
-      });
-    };
-    const observer = new MutationObserver(sync);
-    observer.observe(el, {
-      childList: true,
-      subtree: true,
-      characterData: true,
-      attributes: true,
-      attributeFilter: ["style"],
-    });
-    return () => {
-      window.cancelAnimationFrame(rafId);
-      observer.disconnect();
-    };
-  }, [active, open]);
-
-  return { ref, onScroll };
 }
 
 function ToolTarget({ toolName, info }: { toolName: string; info: ToolDisplayDto }) {
@@ -177,7 +125,10 @@ const ToolStep = memo(function ToolStep({ item }: { item: WorkedToolCallItemDto 
   const live = status === "running" || status === "waiting_approval";
   const output = stringifyToolResult(item.result).trim();
   const hasOutput = Boolean(output);
-  const outputScroll = useLiveAutoScroll<HTMLPreElement>(live, open && hasOutput);
+  const outputScroll = usePinnedScroll<HTMLPreElement>({
+    active: live && open && hasOutput,
+    observeMutations: true,
+  });
   const cssStatus = status === "error" || status === "denied" ? "error" : status === "completed" ? "completed" : "running";
 
   if (!hasOutput) {
@@ -200,6 +151,7 @@ const ToolStep = memo(function ToolStep({ item }: { item: WorkedToolCallItemDto 
           role="button"
           tabIndex={0}
           onKeyDown={(e) => {
+            if (e.target !== e.currentTarget) return;
             if (e.key === "Enter" || e.key === " ") {
               e.preventDefault();
               setOpen((v) => !v);
@@ -220,7 +172,7 @@ const ToolStep = memo(function ToolStep({ item }: { item: WorkedToolCallItemDto 
               initial={{ height: 0, opacity: 0 }}
               animate={{ height: "auto", opacity: 1 }}
               exit={{ height: 0, opacity: 0 }}
-              transition={MOTION_EXPAND}
+              transition={MOTION_SMOOTH}
               style={{ overflow: "hidden" }}
             >
               <pre ref={outputScroll.ref} onScroll={outputScroll.onScroll} className="step-output selectable">
@@ -241,7 +193,7 @@ const ThinkingStep = memo(function ThinkingStep({
 }) {
   const { live, ms } = serverElapsed(item.startedAt, item.finishedAt, item.durationMs);
   const [open, setOpen] = useAutoOpen(live);
-  const scroll = useLiveAutoScroll<HTMLDivElement>(live, open);
+  const scroll = usePinnedScroll<HTMLDivElement>({ active: live && open, observeMutations: true });
   const liveMs = useLiveDurationMs(live, ms);
   const dur = formatDurationSeconds(liveMs, live);
 
@@ -266,11 +218,11 @@ const ThinkingStep = memo(function ThinkingStep({
               initial={{ height: 0, opacity: 0 }}
               animate={{ height: "auto", opacity: 1 }}
               exit={{ height: 0, opacity: 0 }}
-              transition={MOTION_EXPAND}
+              transition={MOTION_SMOOTH}
               style={{ overflow: "hidden" }}
             >
               <div ref={scroll.ref} onScroll={scroll.onScroll} className="thinking">
-                <Markdown>{item.text.trim()}</Markdown>
+                <Markdown streaming={live}>{item.text.trim()}</Markdown>
               </div>
             </m.div>
           </CollapsiblePrimitive.Content>
@@ -290,7 +242,7 @@ export const WorkedBlockView = memo(function WorkedBlockView({
   const { live, ms } = serverElapsed(block.startedAt, block.finishedAt, block.durationMs);
   const [autoOpen, setOpen] = useAutoOpen(live);
   const open = block.items.length > 0 && autoOpen;
-  const stepsScroll = useLiveAutoScroll<HTMLDivElement>(live, open);
+  const stepsScroll = usePinnedScroll<HTMLDivElement>({ active: live && open, observeMutations: true });
   const liveMs = useLiveDurationMs(live, ms);
   const dur = formatDurationSeconds(liveMs, live);
   const stepSummary =
@@ -335,7 +287,7 @@ export const WorkedBlockView = memo(function WorkedBlockView({
               initial={{ height: 0, opacity: 0 }}
               animate={{ height: "auto", opacity: 1 }}
               exit={{ height: 0, opacity: 0 }}
-              transition={MOTION_EXPAND}
+              transition={MOTION_SMOOTH}
               style={{ overflow: "hidden" }}
             >
               <div ref={stepsScroll.ref} onScroll={stepsScroll.onScroll} className="steps">
@@ -377,7 +329,7 @@ export const CompactionBlockView = memo(function CompactionBlockView({
   if (!block.summary?.trim()) {
     return (
       <div className="msg-divider compaction-row" data-live={live || undefined} role="status">
-        <span className={live ? "shimmer-text" : undefined}>{label}</span>
+        {live ? <ShimmerText>{label}</ShimmerText> : <span>{label}</span>}
       </div>
     );
   }
@@ -396,7 +348,7 @@ export const CompactionBlockView = memo(function CompactionBlockView({
               initial={{ height: 0, opacity: 0 }}
               animate={{ height: "auto", opacity: 1 }}
               exit={{ height: 0, opacity: 0 }}
-              transition={MOTION_EXPAND}
+              transition={MOTION_SMOOTH}
               style={{ overflow: "hidden" }}
             >
               <div className="thinking">

@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type WheelEvent } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type WheelEvent } from "react";
 import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
@@ -8,10 +8,9 @@ import { useArtifactsStore } from "../../lib/artifacts";
 import { useConnectorsQuery } from "../../lib/connectors";
 import { attachmentsToInputDtos, revokeAttachmentPreviews } from "../../lib/files";
 import { MOTION_FAST, MOTION_HOME_LOWER, MOTION_SMOOTH } from "../../lib/motion";
-import { isRunActive, useChatStore } from "../../lib/store";
+import { isRunActive, useChatStore, useSelectedModel } from "../../lib/store";
 import { getBasename } from "../../lib/utils";
 import {
-  useBootstrapQuery,
   useCurrentWorkspace,
   useThreadsQuery,
   warmWorkspace,
@@ -64,14 +63,11 @@ export function Composer({ home }: { home: boolean }) {
   const selectThread = useChatStore((s) => s.selectThread);
   const activeRun = useChatStore((s) => s.activeRun);
   const running = isRunActive(activeRun);
-  const selectedModelId = useChatStore((s) => s.selectedModelId);
   const promptTokens = useChatStore((s) => s.promptTokens);
   const eventContextWindow = useChatStore((s) => s.contextWindow);
   const compacting = useChatStore((s) => s.compacting);
 
-  const { data: bootstrap } = useBootstrapQuery();
-  const models = bootstrap?.models ?? [];
-  const selectedModel = models.find((m) => m.id === selectedModelId) ?? models[0] ?? null;
+  const { selectedModel } = useSelectedModel();
 
   const { workspacePath, label: workspaceLabel, isDefault } = useCurrentWorkspace();
   const { data: threads = [] } = useThreadsQuery();
@@ -100,7 +96,6 @@ export function Composer({ home }: { home: boolean }) {
   });
   const dictation = useDictation({ editorRef, setNotice });
   const live = useRef({ suggestions, dictation, workspacePath });
-  live.current = { suggestions, dictation, workspacePath };
 
   const editor = useEditor({
     shouldRerenderOnTransaction: false,
@@ -145,7 +140,6 @@ export function Composer({ home }: { home: boolean }) {
       void warmWorkspace(live.current.workspacePath);
     },
   });
-  editorRef.current = editor;
 
   const insertMention = useCallback(
     (path: string) => {
@@ -163,7 +157,6 @@ export function Composer({ home }: { home: boolean }) {
     },
     [editor, suggestions],
   );
-  insertRef.current = insertMention;
 
   const prefillPrompt = useCallback(
     (prompt: string) => {
@@ -176,7 +169,7 @@ export function Composer({ home }: { home: boolean }) {
   );
 
   const doSend = useCallback(async () => {
-    if (!editor) return;
+    if (!editor || useChatStore.getState().sending) return;
     const text = extractPromptFromDoc(editor.state.doc).trim();
     if (!text && attachments.length === 0) return;
     const pending = attachments;
@@ -196,7 +189,13 @@ export function Composer({ home }: { home: boolean }) {
       setAttachments(pending);
     }
   }, [editor, attachments, clearAttachments, suggestions, send, setAttachments]);
-  sendRef.current = doSend;
+
+  useLayoutEffect(() => {
+    live.current = { suggestions, dictation, workspacePath };
+    editorRef.current = editor;
+    insertRef.current = insertMention;
+    sendRef.current = doSend;
+  });
 
   const canSend = hasContent || attachments.length > 0;
   const latestThread = threads[0] ?? null;

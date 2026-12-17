@@ -50,7 +50,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -102,8 +101,6 @@ import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.JsonElement
-import java.io.File
 import java.util.Locale
 
 private val MessageGap = 16.dp
@@ -124,7 +121,7 @@ fun ChatScreen(
     onPickWorkspace: () -> Unit,
     onOpenExplorer: () -> Unit,
     onOpenTerminal: () -> Unit,
-    onSend: (String) -> Boolean,
+    onSend: suspend (String) -> Boolean,
     onStop: () -> Unit,
     onAttach: () -> Unit,
     onPickModel: () -> Unit,
@@ -234,11 +231,12 @@ fun ChatScreen(
                         },
                         streaming = chat.streaming,
                         loading = chat.loading,
-                        canSend = chat.canSend && !chat.loading,
+                        sending = chat.sending,
+                        canSend = chat.canSend,
                         attachments = attachments,
                         modelLabel = modelLabel,
                         contextRatio = contextRatio,
-                        omCompacting = chat.compacting,
+                        compacting = chat.compacting,
                         onOpenUsage = { showUsageDialog = true },
                         onSend = onSend,
                         onStop = onStop,

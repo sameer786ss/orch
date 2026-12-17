@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useDebouncedCallback } from "use-debounce";
 import type { DirEntryDto, FileListResponseDto } from "@orch/api-client";
+import { registerAuthResetHandler } from "../../../lib/authReset";
 import { listWorkspaceDir } from "../../../lib/files";
 import { queryClient } from "../../../lib/queryClient";
 import { errorMessage } from "../../../lib/transport";
@@ -21,6 +22,9 @@ interface TreeCache {
 }
 
 let treeCache: TreeCache | null = null;
+registerAuthResetHandler(() => {
+  treeCache = null;
+});
 
 function without(set: ReadonlySet<string>, ...paths: string[]): Set<string> {
   const next = new Set(set);
@@ -43,8 +47,10 @@ export function useFileTree() {
 
   const listingsRef = useRef(listings);
   const expandedRef = useRef(expanded);
-  listingsRef.current = listings;
-  expandedRef.current = expanded;
+  useLayoutEffect(() => {
+    listingsRef.current = listings;
+    expandedRef.current = expanded;
+  });
   const reqSeqRef = useRef(0);
   const firstRun = useRef(true);
 
@@ -85,9 +91,10 @@ export function useFileTree() {
     if (firstRun.current) {
       firstRun.current = false;
       if (!initialHit) void refresh();
-    } else if (treeCache && treeCache.workspacePath !== workspacePath) {
+    } else if (treeCache?.workspacePath !== workspacePath) {
       setListings({});
       setExpanded(new Set());
+      setError(null);
       void refresh();
     }
 

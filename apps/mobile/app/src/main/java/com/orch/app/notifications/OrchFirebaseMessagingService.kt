@@ -14,14 +14,17 @@ import com.orch.app.MainActivity
 import com.orch.app.R
 import com.orch.app.data.AuthManager
 import com.orch.app.data.OrchRemoteApi
+import com.orch.app.data.OrchSentry
 import com.orch.app.protocol.OrchJson
 import com.orch.app.protocol.OrchNetwork
 import com.orch.app.protocol.model.PushPlatform
 import com.orch.app.protocol.model.PushRegisterRequest
 import com.orch.app.protocol.runCatchingSuspend
+import androidx.core.net.toUri
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
@@ -29,24 +32,35 @@ import kotlinx.serialization.builtins.serializer
 class OrchFirebaseMessagingService : FirebaseMessagingService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    override fun onDestroy() {
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+
     override fun onNewToken(token: String) {
         val auth = AuthManager.get(applicationContext)
         if (auth.user.value == null) return
         serviceScope.launch {
-            val api = OrchRemoteApi(
-                http = OrchNetwork.authenticatedKtor(
-                    baseUrl = BuildConfig.CLOUD_API_URL,
-                    tokenLoader = { forceRefresh -> auth.getValidToken(forceRefresh) },
-                )
+            val http = OrchNetwork.authenticatedKtor(
+                baseUrl = BuildConfig.CLOUD_API_URL,
+                tokenLoader = { forceRefresh -> auth.getValidToken(forceRefresh) },
+                withStreaming = false,
             )
-            runCatchingSuspend {
-                api.registerPush(
-                    PushRegisterRequest(
-                        platform = PushPlatform.ANDROID_FCM,
-                        fcmToken = token,
-                        deviceLabel = Build.MODEL,
+            try {
+                val api = OrchRemoteApi(http = http)
+                runCatchingSuspend {
+                    api.registerPush(
+                        PushRegisterRequest(
+                            platform = PushPlatform.ANDROID_FCM,
+                            fcmToken = token,
+                            deviceLabel = Build.MODEL,
+                        )
                     )
-                )
+                }.onFailure { err ->
+                    OrchSentry.captureError(err, area = "notifications", action = "register_new_token")
+                }
+            } finally {
+                http.close()
             }
         }
     }
@@ -60,16 +74,15 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
 
         if (type == "interaction_resolved") {
             if (interactionId.isNotBlank()) {
-                notificationManager.cancel(notificationIdFor(interactionId))
+                notificationManager.cancel(interactionTag(interactionId), NOTIF_ID_INTERACTION)
             }
             return
         }
 
         if (type == "interaction_required" && interactionId.isNotBlank()) {
             val kind = data["kind"] ?: return
-            val actionToken = data["actionToken"] ?: ""
-            val notifId = notificationIdFor(interactionId)
-
+            val actionToken = data["actionToken"]?.takeIf { it.isNotBlank() }
+            val tag = interactionTag(interactionId)
             val accentColor = ContextCompat.getColor(this, R.color.orch_accent)
 
             if (kind == "approval") {
@@ -84,23 +97,26 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
                     .setPriority(NotificationCompat.PRIORITY_HIGH)
                     .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                     .setAutoCancel(true)
-                    .setContentIntent(openThreadIntent(threadId, notifId))
-                    .addAction(
-                        R.drawable.ic_notification,
-                        "Allow once",
-                        decisionPendingIntent(notifId, interactionId, actionToken, "allow_once", 1)
-                    )
-                    .addAction(
-                        R.drawable.ic_notification,
-                        "Always allow",
-                        decisionPendingIntent(notifId, interactionId, actionToken, "always_allow_command", 2)
-                    )
-                    .addAction(
-                        R.drawable.ic_notification,
-                        "Deny",
-                        decisionPendingIntent(notifId, interactionId, actionToken, "deny", 3)
-                    )
-                notificationManager.notify(notifId, builder.build())
+                    .setContentIntent(openThreadIntent(threadId, "interaction:$interactionId"))
+                if (actionToken != null) {
+                    builder
+                        .addAction(
+                            R.drawable.ic_notification,
+                            "Allow once",
+                            decisionPendingIntent(tag, interactionId, actionToken, "allow_once", 1)
+                        )
+                        .addAction(
+                            R.drawable.ic_notification,
+                            "Always allow",
+                            decisionPendingIntent(tag, interactionId, actionToken, "always_allow_command", 2)
+                        )
+                        .addAction(
+                            R.drawable.ic_notification,
+                            "Deny",
+                            decisionPendingIntent(tag, interactionId, actionToken, "deny", 3)
+                        )
+                }
+                notificationManager.notify(tag, NOTIF_ID_INTERACTION, builder.build())
                 return
             }
 
@@ -121,21 +137,22 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
                     .setPriority(NotificationCompat.PRIORITY_HIGH)
                     .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                     .setAutoCancel(true)
-                    .setContentIntent(openThreadIntent(threadId, notifId))
+                    .setContentIntent(openThreadIntent(threadId, "interaction:$interactionId"))
 
-                if (allowFreeText) {
+                if (actionToken != null && allowFreeText) {
                     val remoteInput = RemoteInput.Builder(NotificationActionReceiver.KEY_TEXT_REPLY)
                         .setLabel("Type your reply…")
                         .build()
                     val replyIntent = Intent(this, NotificationActionReceiver::class.java).apply {
                         action = NotificationActionReceiver.ACTION_REPLY
+                        setData("orch://notif/interaction/$interactionId/reply".toUri())
                         putExtra(NotificationActionReceiver.EXTRA_INTERACTION_ID, interactionId)
                         putExtra(NotificationActionReceiver.EXTRA_ACTION_TOKEN, actionToken)
-                        putExtra(NotificationActionReceiver.EXTRA_NOTIFICATION_ID, notifId)
+                        putExtra(NotificationActionReceiver.EXTRA_NOTIFICATION_TAG, tag)
                     }
                     val replyPendingIntent = PendingIntent.getBroadcast(
                         this,
-                        notifId * 10 + 4,
+                        4,
                         replyIntent,
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
                     )
@@ -148,15 +165,17 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
                     )
                 }
 
-                options.take(2).forEachIndexed { idx, opt ->
-                    builder.addAction(
-                        R.drawable.ic_notification,
-                        opt.take(28),
-                        optionPendingIntent(notifId, interactionId, actionToken, opt, 5 + idx)
-                    )
+                if (actionToken != null) {
+                    options.take(2).forEachIndexed { idx, opt ->
+                        builder.addAction(
+                            R.drawable.ic_notification,
+                            opt.take(28),
+                            optionPendingIntent(tag, interactionId, actionToken, opt, 5 + idx)
+                        )
+                    }
                 }
 
-                notificationManager.notify(notifId, builder.build())
+                notificationManager.notify(tag, NOTIF_ID_INTERACTION, builder.build())
                 return
             }
         }
@@ -165,7 +184,7 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
             val status = data["status"] ?: "completed"
             val title = data["title"] ?: if (status == "failed") "Orch · Run failed" else "Orch · Completed"
             val body = data["body"] ?: if (status == "failed") "Tap to view details" else "Task finished"
-            val notifId = if (threadId.isNotBlank()) threadId.hashCode() and 0x7fffffff else (System.currentTimeMillis().toInt() and 0x7fffffff)
+            val tag = if (threadId.isNotBlank()) "run:$threadId" else "run:${System.currentTimeMillis()}"
             val builder = NotificationCompat.Builder(this, "orch_runs")
                 .setSmallIcon(R.drawable.ic_notification)
                 .setColor(ContextCompat.getColor(this, R.color.orch_accent))
@@ -173,28 +192,29 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
                 .setContentText(body)
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 .setAutoCancel(true)
-                .setContentIntent(openThreadIntent(threadId, notifId))
-            notificationManager.notify(notifId, builder.build())
+                .setContentIntent(openThreadIntent(threadId, tag))
+            notificationManager.notify(tag, NOTIF_ID_RUN, builder.build())
         }
     }
 
-    private fun openThreadIntent(threadId: String, requestCode: Int): PendingIntent {
+    private fun openThreadIntent(threadId: String, uniqueKey: String): PendingIntent {
         val intent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            setData("orch://notif/open/$uniqueKey".toUri())
             if (threadId.isNotBlank()) {
                 putExtra(EXTRA_THREAD_ID, threadId)
             }
         }
         return PendingIntent.getActivity(
             this,
-            requestCode,
+            0,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
     }
 
     private fun decisionPendingIntent(
-        notifId: Int,
+        tag: String,
         interactionId: String,
         actionToken: String,
         decision: String,
@@ -202,21 +222,22 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
     ): PendingIntent {
         val intent = Intent(this, NotificationActionReceiver::class.java).apply {
             action = NotificationActionReceiver.ACTION_DECISION
+            setData("orch://notif/interaction/$interactionId/decision/$slot".toUri())
             putExtra(NotificationActionReceiver.EXTRA_INTERACTION_ID, interactionId)
             putExtra(NotificationActionReceiver.EXTRA_ACTION_TOKEN, actionToken)
             putExtra(NotificationActionReceiver.EXTRA_DECISION, decision)
-            putExtra(NotificationActionReceiver.EXTRA_NOTIFICATION_ID, notifId)
+            putExtra(NotificationActionReceiver.EXTRA_NOTIFICATION_TAG, tag)
         }
         return PendingIntent.getBroadcast(
             this,
-            notifId * 10 + slot,
+            slot,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
     }
 
     private fun optionPendingIntent(
-        notifId: Int,
+        tag: String,
         interactionId: String,
         actionToken: String,
         answer: String,
@@ -224,23 +245,25 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
     ): PendingIntent {
         val intent = Intent(this, NotificationActionReceiver::class.java).apply {
             action = NotificationActionReceiver.ACTION_OPTION
+            setData("orch://notif/interaction/$interactionId/option/$slot".toUri())
             putExtra(NotificationActionReceiver.EXTRA_INTERACTION_ID, interactionId)
             putExtra(NotificationActionReceiver.EXTRA_ACTION_TOKEN, actionToken)
             putExtra(NotificationActionReceiver.EXTRA_ANSWER, answer)
-            putExtra(NotificationActionReceiver.EXTRA_NOTIFICATION_ID, notifId)
+            putExtra(NotificationActionReceiver.EXTRA_NOTIFICATION_TAG, tag)
         }
         return PendingIntent.getBroadcast(
             this,
-            notifId * 10 + slot,
+            slot,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
     }
 
-    private fun notificationIdFor(interactionId: String): Int =
-        interactionId.hashCode() and 0x7fffffff
+    private fun interactionTag(interactionId: String): String = "int:$interactionId"
 
     companion object {
         const val EXTRA_THREAD_ID = "orch_thread_id"
+        const val NOTIF_ID_INTERACTION = 1
+        const val NOTIF_ID_RUN = 2
     }
 }

@@ -10,6 +10,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.orch.app.ui.components.OrchAlertDialog
 import com.orch.app.ui.components.formatByteSize
@@ -24,12 +25,13 @@ fun UpdateDialog(
 ) {
     if (state is UpdateState.Idle) return
 
+    val context = LocalContext.current
     val title: String
     val message: String
     when (state) {
         is UpdateState.Available -> {
             title = "Update available"
-            val sizeLabel = if (state.info.sizeBytes > 0L) " (${formatByteSize(state.info.sizeBytes)})" else ""
+            val sizeLabel = if (state.info.sizeBytes > 0L) " (${formatByteSize(context, state.info.sizeBytes)})" else ""
             val meteredNote = if (state.isMetered) {
                 " You're on a metered network, so mobile data may be used."
             } else {
@@ -54,7 +56,6 @@ fun UpdateDialog(
             title = "Update failed"
             message = state.message
         }
-        UpdateState.Idle -> return
     }
 
     val confirmLabel = when (state) {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { PPTXViewer } from "pptxviewjs";
 import { readBinaryFile } from "../../../lib/files";
 import { errorMessage } from "../../../lib/transport";
@@ -53,13 +53,16 @@ export function PptxViewer({ path, active }: { path: string; active: boolean }) 
   const zoomRef = useRef(1);
   const queue = useRef<Promise<void>>(Promise.resolve());
   const readyRef = useRef(false);
+  const pathGenRef = useRef(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [slide, setSlide] = useState(0);
   const [count, setCount] = useState(0);
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const zoom = useZoom(0.4, 3, 0.15);
-  zoomRef.current = zoom.zoom;
+  useLayoutEffect(() => {
+    zoomRef.current = zoom.zoom;
+  });
 
   useEffect(() => {
     const view = viewRef.current;
@@ -88,6 +91,7 @@ export function PptxViewer({ path, active }: { path: string; active: boolean }) 
     const canvas = canvasRef.current;
     if (!canvas) return;
     let cancelled = false;
+    const gen = ++pathGenRef.current;
     aspectRef.current = DEFAULT_ASPECT;
     setLoading(true);
     setError(null);
@@ -124,6 +128,7 @@ export function PptxViewer({ path, active }: { path: string; active: boolean }) 
 
     return () => {
       cancelled = true;
+      pathGenRef.current += 1;
       readyRef.current = false;
       viewerRef.current = null;
       viewer.destroy();
@@ -131,13 +136,17 @@ export function PptxViewer({ path, active }: { path: string; active: boolean }) 
   }, [path]);
 
   const enqueue = useCallback((task: Task) => {
+    const gen = pathGenRef.current;
     queue.current = queue.current
       .then(async () => {
+        if (gen !== pathGenRef.current) return;
         const viewer = viewerRef.current;
         const canvas = canvasRef.current;
         if (viewer && canvas) await task(viewer, canvas);
       })
-      .catch((e) => setError(errorMessage(e)));
+      .catch((e) => {
+        if (gen === pathGenRef.current) setError(errorMessage(e));
+      });
   }, []);
 
   useEffect(() => {

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Toolbar as ToolbarPrimitive } from "radix-ui";
 import { IconButton } from "../../ui/Button";
 import { Codicon } from "../../ui/Codicon";
+import { useOverlayStore } from "../../ui/overlay";
 import { ShimmerText } from "../../ui/Shimmer";
 import { Crumbs } from "../Crumbs";
 
@@ -24,8 +25,9 @@ export function useArrowKeys(enabled: boolean, prev: () => void, next: () => voi
   useEffect(() => {
     if (!enabled) return;
     const onKey = (e: KeyboardEvent) => {
+      if (useOverlayStore.getState().count > 0) return;
       const target = e.target as HTMLElement | null;
-      if (!target || target.closest("input, textarea, [contenteditable], [role='toolbar']")) return;
+      if (!target || target.closest("input, textarea, select, [contenteditable], [role='toolbar']")) return;
       if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
         e.preventDefault();
         prev();

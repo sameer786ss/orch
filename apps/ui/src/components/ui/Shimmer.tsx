@@ -1,20 +1,21 @@
 import type { ReactNode } from "react";
+import { cx } from "../../lib/utils";
 
 export function ShimmerText({
   children,
-  className = "",
+  className,
 }: {
   children: ReactNode;
   className?: string;
 }) {
-  return <span className={className ? `shimmer-text ${className}` : "shimmer-text"}>{children}</span>;
+  return <span className={cx("shimmer-text", className)}>{children}</span>;
 }
 
 export function ShimmerBlock({
   width = 120,
   height = 14,
   label = "Loading",
-  className = "",
+  className,
 }: {
   width?: number | string;
   height?: number | string;
@@ -23,7 +24,7 @@ export function ShimmerBlock({
 }) {
   return (
     <span
-      className={className ? `shimmer-block ${className}` : "shimmer-block"}
+      className={cx("shimmer-block", className)}
       style={{ width, height }}
       role="status"
       aria-label={label}

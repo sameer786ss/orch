@@ -87,6 +87,7 @@ class WorkspaceViewModel(
     private var fileRefreshJob: Job? = null
     private var artifactJob: Job? = null
     private var workspacesJob: Job? = null
+    private var createWorkspaceJob: Job? = null
 
     suspend fun applyWorkspaces(remote: List<WorkspaceRef>) {
         val savedUri = preferences.activeWorkspaceUri.first()
@@ -142,11 +143,18 @@ class WorkspaceViewModel(
         }
     }
 
+    fun cancelCreateWorkspace() {
+        createWorkspaceJob?.cancel()
+        createWorkspaceJob = null
+        workspaceState.update { it.copy(workspaceBusy = false) }
+    }
+
     fun createWorkspace(label: String, repoUrl: String?, initGit: Boolean = false, onSuccess: () -> Unit) {
         val trimmedLabel = label.trim()
         if (trimmedLabel.isEmpty() || workspaceState.value.workspaceBusy) return
         workspaceState.update { it.copy(workspaceBusy = true, workspaceError = null) }
-        scope.launch {
+        createWorkspaceJob?.cancel()
+        createWorkspaceJob = scope.launch {
             runCatchingSuspend {
                 core.api.registerWorkspace(
                     RegisterWorkspaceRequest(
@@ -257,32 +265,44 @@ class WorkspaceViewModel(
         browseFiles(parent, "")
     }
 
-    fun onFileWritten(path: String?) {
-        val workspace = currentWorkspaceUri()
-        core.invalidateFileCache(workspace)
-        artifactLoader.invalidate(workspace, path ?: ".")
+    fun onFilesChanged(workspaceUri: String, paths: List<String>) {
+        val changedUri = normalizeWorkspacePath(workspaceUri)
+        val targets = if (paths.isEmpty()) listOf(".") else paths
+        core.invalidateFileCache(workspaceUri)
+        scope.launch {
+            for (path in targets) {
+                artifactLoader.invalidate(workspaceUri, path)
+            }
+            val current = currentWorkspaceUri()
+            if (changedUri != normalizeWorkspacePath(current)) return@launch
 
-        val openSourceKey = when (val state = _artifactUi.value.state) {
-            is ArtifactState.Ready -> state.sourceKey
-            is ArtifactState.Failed -> state.path
-            else -> null
-        }
-        if (
-            openSourceKey != null &&
-            !openSourceKey.startsWith("content://") &&
-            (path == null || path == "." || normalizeFilePath(path) == normalizeFilePath(openSourceKey))
-        ) {
-            openFile(openSourceKey)
-        }
+            val openSourceKey = when (val state = _artifactUi.value.state) {
+                is ArtifactState.Ready -> state.sourceKey
+                is ArtifactState.Failed -> state.path
+                else -> null
+            }
+            if (
+                openSourceKey != null &&
+                !openSourceKey.startsWith("content://") &&
+                targets.any { p -> p == "." || normalizeFilePath(p) == normalizeFilePath(openSourceKey) }
+            ) {
+                openFile(openSourceKey)
+            }
 
-        val current = _files.value
-        if (current.workspace != workspace || (current.treeEntries.isEmpty() && current.searchEntries.isEmpty())) return
-        fileRefreshJob?.cancel()
-        fileRefreshJob = scope.launch {
-            delay(FILE_REFRESH_DEBOUNCE_MS)
-            val latest = _files.value
-            if (latest.workspace == currentWorkspaceUri() && (latest.treeEntries.isNotEmpty() || latest.searchEntries.isNotEmpty())) {
-                browseFiles(latest.currentPath, latest.query)
+            val filesUi = _files.value
+            if (normalizeWorkspacePath(filesUi.workspace) != changedUri || (filesUi.treeEntries.isEmpty() && filesUi.searchEntries.isEmpty())) {
+                return@launch
+            }
+            fileRefreshJob?.cancel()
+            fileRefreshJob = scope.launch {
+                delay(FILE_REFRESH_DEBOUNCE_MS)
+                val latest = _files.value
+                if (
+                    normalizeWorkspacePath(latest.workspace) == normalizeWorkspacePath(currentWorkspaceUri()) &&
+                    (latest.treeEntries.isNotEmpty() || latest.searchEntries.isNotEmpty())
+                ) {
+                    browseFiles(latest.currentPath, latest.query)
+                }
             }
         }
     }
@@ -367,6 +387,7 @@ class WorkspaceViewModel(
         fileRefreshJob?.cancel()
         artifactJob?.cancel()
         workspacesJob?.cancel()
+        createWorkspaceJob?.cancel()
         terminal.shutdown()
         artifactLoader.clear()
     }

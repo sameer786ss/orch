@@ -4,7 +4,6 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
-import android.os.Build
 import androidx.core.net.toUri
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
@@ -53,6 +52,26 @@ private fun scrubBreadcrumb(breadcrumb: Breadcrumb): Breadcrumb {
     return breadcrumb
 }
 
+private fun scrubStringMap(map: MutableMap<String, String>?) {
+    map?.entries?.forEach { entry ->
+        if (isSensitiveKey(entry.key)) {
+            entry.setValue("[REDACTED]")
+        } else if (entry.value != null) {
+            entry.setValue(scrubSecretText(entry.value))
+        }
+    }
+}
+
+private fun scrubExtras(map: MutableMap<String, Any>?) {
+    map?.entries?.forEach { entry ->
+        if (isSensitiveKey(entry.key)) {
+            entry.setValue("[REDACTED]")
+        } else if (entry.value is String) {
+            entry.setValue(scrubSecretText(entry.value as String))
+        }
+    }
+}
+
 private fun scrubEvent(event: SentryEvent): SentryEvent {
     event.message?.let { msg ->
         msg.formatted = msg.formatted?.let(::scrubSecretText)
@@ -65,28 +84,10 @@ private fun scrubEvent(event: SentryEvent): SentryEvent {
         req.url = req.url?.let(::scrubSecretText)
         req.queryString = req.queryString?.let(::scrubSecretText)
         req.cookies = null
-        req.headers?.entries?.forEach { entry ->
-            if (isSensitiveKey(entry.key)) {
-                entry.setValue("[REDACTED]")
-            } else if (entry.value != null) {
-                entry.setValue(scrubSecretText(entry.value))
-            }
-        }
+        scrubStringMap(req.headers)
     }
-    event.tags?.entries?.forEach { entry ->
-        if (isSensitiveKey(entry.key)) {
-            entry.setValue("[REDACTED]")
-        } else if (entry.value != null) {
-            entry.setValue(scrubSecretText(entry.value))
-        }
-    }
-    event.extras?.entries?.forEach { entry ->
-        if (isSensitiveKey(entry.key)) {
-            entry.setValue("[REDACTED]")
-        } else if (entry.value is String) {
-            entry.setValue(scrubSecretText(entry.value as String))
-        }
-    }
+    scrubStringMap(event.tags)
+    scrubExtras(event.extras)
     event.breadcrumbs?.forEach(::scrubBreadcrumb)
     return event
 }
@@ -129,7 +130,11 @@ class OrchApplication : Application(), SingletonImageLoader.Factory {
                     req.url = req.url?.let(::scrubSecretText)
                     req.queryString = req.queryString?.let(::scrubSecretText)
                     req.cookies = null
+                    scrubStringMap(req.headers)
                 }
+                scrubStringMap(transaction.tags)
+                scrubExtras(transaction.extras)
+                transaction.breadcrumbs?.forEach(::scrubBreadcrumb)
                 transaction
             }
         }

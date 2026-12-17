@@ -1,5 +1,9 @@
 import type { AuthUserDto, OrchFetchClient } from "@orch/api-client";
-import type { TerminalEvent } from "../media";
+
+export type TerminalEvent =
+  | { type: "data"; data: string }
+  | { type: "exit"; code: number | null }
+  | { type: "error"; message: string };
 
 export type RuntimeAppView = "chat" | "integrations";
 
@@ -24,14 +28,12 @@ export interface AuthRuntimeCallbacks {
   onSignedOut: (error?: string | null) => void;
   onSessionRevoked: () => void;
   onAuthError: (message: string) => void;
-  onSignInCancelled: () => void;
 }
 
 export interface AuthRuntime {
   initialize: (callbacks: AuthRuntimeCallbacks) => Promise<void>;
   signInWithGoogle: () => Promise<void>;
   signOut: () => Promise<void>;
-  clearCachedSession: () => void;
 }
 
 export interface UpdaterRuntime {

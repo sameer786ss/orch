@@ -1,5 +1,6 @@
 import type { ComponentProps, ReactNode } from "react";
 import { Slot } from "radix-ui";
+import { cx } from "../../lib/utils";
 import { Tooltip, type TooltipSide } from "./Tooltip";
 
 type Variant = "ghost" | "subtle" | "primary" | "danger";
@@ -19,7 +20,7 @@ export function Button({ variant, size, icon, block, active, asChild, className,
   return (
     <Comp
       type={asChild ? undefined : type}
-      className={className ? `btn ${className}` : "btn"}
+      className={cx("btn", className)}
       data-variant={variant}
       data-size={size}
       data-icon={icon || undefined}

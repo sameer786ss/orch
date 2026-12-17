@@ -1,4 +1,5 @@
 import type { HTMLAttributes } from "react";
+import { cx } from "../../lib/utils";
 
 export type CodiconName =
   | "add"
@@ -60,7 +61,7 @@ export function Codicon({ name, className, "aria-label": ariaLabel, ...rest }: C
   return (
     <i
       {...rest}
-      className={className ? `codicon codicon-${name} ${className}` : `codicon codicon-${name}`}
+      className={cx("codicon", `codicon-${name}`, className)}
       aria-label={ariaLabel}
       aria-hidden={ariaLabel ? undefined : true}
       role={ariaLabel ? "img" : undefined}

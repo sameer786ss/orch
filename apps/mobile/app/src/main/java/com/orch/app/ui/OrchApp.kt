@@ -42,8 +42,9 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelStoreOwner
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.orch.app.data.ArtifactState
 import com.orch.app.data.AuthManager
@@ -112,6 +113,8 @@ fun OrchApp(
     }
 
     LaunchedEffect(vm) { vm.notices.collectLatest { snackbar.showSnackbar(it) } }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { vm.setForeground(true) }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { vm.setForeground(false) }
     LaunchedEffect(connectorCallbacks, vm) {
         connectorCallbacks.collect { uri -> vm.onOAuthRedirect(uri) }
     }

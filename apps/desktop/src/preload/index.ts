@@ -1,70 +1,54 @@
 import type { DesktopAuthTokens } from "@orch/protocol";
 import { contextBridge, ipcRenderer } from "electron";
+import type {
+  OrchDesktopBridge,
+  UpdaterStatusPayload,
+  WindowStatePayload,
+} from "../../../ui/src/vite-env";
 
-export interface UpdaterStatusPayload {
-  status: string;
-  version?: string;
-  percent?: number;
-  error?: string;
-}
+export type { UpdaterStatusPayload, WindowStatePayload };
 
-export interface WindowStatePayload {
-  maximized: boolean;
-  fullscreen: boolean;
-  focused: boolean;
+function postOrigin(): string {
+  return window.location.origin && window.location.origin !== "null"
+    ? window.location.origin
+    : "*";
 }
 
 ipcRenderer.on("orch:utility-port", (event) => {
   const port = event.ports[0];
   if (!port) return;
-  window.postMessage({ type: "orch:utility-port" }, window.location.origin, [port]);
+  window.postMessage({ type: "orch:utility-port" }, postOrigin(), [port]);
 });
 
-const api = {
-  isElectron: true as const,
+ipcRenderer.on("orch:utility-reset", () => {
+  window.postMessage({ type: "orch:utility-reset" }, postOrigin());
+});
+
+function subscribe<T>(channel: string, cb: (payload: T) => void): () => void {
+  const handler = (_event: unknown, payload: T) => cb(payload);
+  ipcRenderer.on(channel, handler);
+  return () => ipcRenderer.removeListener(channel, handler);
+}
+
+const api: OrchDesktopBridge = {
+  isElectron: true,
   platform: process.platform,
-  requestUtilityPort: (): void => ipcRenderer.send("orch:request-utility-port"),
-  getAuthState: (): Promise<DesktopAuthTokens | null> => ipcRenderer.invoke("auth:get"),
-  openSignIn: (): Promise<boolean> => ipcRenderer.invoke("auth:open-signin"),
-  refreshAuth: (): Promise<DesktopAuthTokens | null> => ipcRenderer.invoke("auth:refresh"),
-  clearAuth: (): Promise<boolean> => ipcRenderer.invoke("auth:clear"),
-  pickDirectory: (): Promise<string | null> => ipcRenderer.invoke("dialog:pick-directory"),
-  openExternal: (url: string): Promise<boolean> =>
-    ipcRenderer.invoke("shell:open-external", url),
-  startConnectorOAuth: (): Promise<string> =>
-    ipcRenderer.invoke("connector:start-loopback"),
-  checkForUpdates: (): Promise<UpdaterStatusPayload> => ipcRenderer.invoke("updater:check"),
-  installUpdate: (): Promise<boolean> => ipcRenderer.invoke("updater:install"),
-  onAuthUpdated: (cb: (tokens: DesktopAuthTokens | null) => void): (() => void) => {
-    const handler = (_event: unknown, tokens: DesktopAuthTokens | null) => cb(tokens);
-    ipcRenderer.on("orch:auth-updated", handler);
-    return () => ipcRenderer.removeListener("orch:auth-updated", handler);
-  },
-  onAuthError: (cb: (message: string) => void): (() => void) => {
-    const handler = (_event: unknown, message: string) => cb(message);
-    ipcRenderer.on("orch:auth-error", handler);
-    return () => ipcRenderer.removeListener("orch:auth-error", handler);
-  },
-  onConnectorCallback: (cb: (query: string) => void): (() => void) => {
-    const handler = (_event: unknown, query: string) => cb(query);
-    ipcRenderer.on("orch:connector-callback", handler);
-    return () => ipcRenderer.removeListener("orch:connector-callback", handler);
-  },
-  onUpdaterStatus: (cb: (payload: UpdaterStatusPayload) => void): (() => void) => {
-    const handler = (_event: unknown, payload: UpdaterStatusPayload) => cb(payload);
-    ipcRenderer.on("orch:updater-status", handler);
-    return () => ipcRenderer.removeListener("orch:updater-status", handler);
-  },
-  onWindowState: (cb: (payload: WindowStatePayload) => void): (() => void) => {
-    const handler = (_event: unknown, payload: WindowStatePayload) => cb(payload);
-    ipcRenderer.on("orch:window-state", handler);
-    return () => ipcRenderer.removeListener("orch:window-state", handler);
-  },
-  onOpenThread: (cb: (threadId: string) => void): (() => void) => {
-    const handler = (_event: unknown, threadId: string) => cb(threadId);
-    ipcRenderer.on("orch:open-thread", handler);
-    return () => ipcRenderer.removeListener("orch:open-thread", handler);
-  },
+  requestUtilityPort: () => ipcRenderer.send("orch:request-utility-port"),
+  getAuthState: () => ipcRenderer.invoke("auth:get") as Promise<DesktopAuthTokens | null>,
+  openSignIn: () => ipcRenderer.invoke("auth:open-signin") as Promise<boolean>,
+  refreshAuth: () => ipcRenderer.invoke("auth:refresh") as Promise<DesktopAuthTokens | null>,
+  clearAuth: () => ipcRenderer.invoke("auth:clear") as Promise<boolean>,
+  pickDirectory: () => ipcRenderer.invoke("dialog:pick-directory") as Promise<string | null>,
+  openExternal: (url: string) => ipcRenderer.invoke("shell:open-external", url) as Promise<void>,
+  startConnectorOAuth: () => ipcRenderer.invoke("connector:start-loopback") as Promise<string>,
+  checkForUpdates: () => ipcRenderer.invoke("updater:check") as Promise<UpdaterStatusPayload>,
+  installUpdate: () => ipcRenderer.invoke("updater:install") as Promise<boolean>,
+  onAuthUpdated: (cb) => subscribe("orch:auth-updated", cb),
+  onAuthError: (cb) => subscribe("orch:auth-error", cb),
+  onConnectorCallback: (cb) => subscribe("orch:connector-callback", cb),
+  onUpdaterStatus: (cb) => subscribe("orch:updater-status", cb),
+  onWindowState: (cb) => subscribe("orch:window-state", cb),
+  onOpenThread: (cb) => subscribe("orch:open-thread", cb),
 };
 
 contextBridge.exposeInMainWorld("orchDesktop", api);

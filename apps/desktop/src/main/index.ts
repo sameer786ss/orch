@@ -23,12 +23,11 @@ import {
   type UtilityProcess,
 } from "electron";
 import electronUpdater from "electron-updater";
-import { existsSync } from "node:fs";
-import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import { existsSync, realpathSync } from "node:fs";
 import { dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { DesktopAuthVault } from "./auth.ts";
+import { startOneShotLoopback, type LoopbackListener } from "./loopback.ts";
 
 const { autoUpdater } = electronUpdater;
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -139,11 +138,19 @@ let mainWindow: BrowserWindow | null = null;
 let backendProc: UtilityProcess | null = null;
 let authVault: DesktopAuthVault | null = null;
 let utilityReadyPromise: Promise<UtilityProcess> | null = null;
-let connectorLoopbackServer: Server | null = null;
-let connectorLoopbackTimer: NodeJS.Timeout | null = null;
+let connectorLoopback: LoopbackListener | null = null;
 let isQuitting = false;
+let shutdownCompleted = false;
 const activeNotifications = new Map<string, Notification>();
-const CONNECTOR_LOOPBACK_TIMEOUT_MS = 10 * 60 * 1000;
+
+function isAllowedExternalUrl(raw: string, protocols: readonly string[]): boolean {
+  try {
+    const parsed = new URL(raw);
+    return protocols.includes(parsed.protocol);
+  } catch {
+    return false;
+  }
+}
 
 function focusMainThread(threadId: string): void {
   if (!mainWindow || mainWindow.isDestroyed()) return;
@@ -285,60 +292,29 @@ function showLocalRunNotification(payload: {
   notification.show();
 }
 
-const CONNECTOR_LOOPBACK_HTML =
-  "<!doctype html><html><head><meta charset='utf-8'><title>Orch</title></head>" +
-  "<body style='background:#0a0909;color:#e7e5e4;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0'>" +
-  "<p>Connector authorized. You can close this tab and return to Orch.</p></body></html>";
-
 function closeConnectorLoopback(): void {
-  if (connectorLoopbackTimer) {
-    clearTimeout(connectorLoopbackTimer);
-    connectorLoopbackTimer = null;
-  }
-  if (connectorLoopbackServer) {
-    try {
-      connectorLoopbackServer.close();
-    } catch {
-    }
-    connectorLoopbackServer = null;
-  }
+  connectorLoopback?.close();
+  connectorLoopback = null;
 }
 
 async function startConnectorLoopback(): Promise<string> {
   closeConnectorLoopback();
-  const server = createServer((req, res) => {
-    const reqUrl = new URL(req.url || "/", "http://127.0.0.1");
-    if (reqUrl.pathname !== "/oauth/composio") {
-      res.writeHead(404);
-      res.end();
-      return;
-    }
-    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-    res.end(CONNECTOR_LOOPBACK_HTML);
-    closeConnectorLoopback();
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send("orch:connector-callback", reqUrl.searchParams.toString());
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.focus();
-    }
-  });
-  connectorLoopbackServer = server;
-  const port = await new Promise<number>((resolvePort, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const addr = server.address() as AddressInfo | null;
-      if (!addr) {
-        reject(new Error("Connector loopback server failed to bind"));
-        return;
+  const listener = await startOneShotLoopback({
+    path: "/oauth/composio",
+    htmlMessage: "Connector authorized. You can close this tab and return to Orch.",
+    onCallback: (searchParams) => {
+      if (connectorLoopback === listener) {
+        connectorLoopback = null;
       }
-      resolvePort(addr.port);
-    });
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send("orch:connector-callback", searchParams.toString());
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.focus();
+      }
+    },
   });
-  connectorLoopbackTimer = setTimeout(() => {
-    closeConnectorLoopback();
-  }, CONNECTOR_LOOPBACK_TIMEOUT_MS);
-  connectorLoopbackTimer.unref();
-  return `http://127.0.0.1:${port}/oauth/composio`;
+  connectorLoopback = listener;
+  return listener.url;
 }
 
 function ensureUtilityProcess(): Promise<UtilityProcess> {
@@ -422,6 +398,9 @@ function ensureUtilityProcess(): Promise<UtilityProcess> {
       if (backendProc === proc) {
         backendProc = null;
         utilityReadyPromise = null;
+        if (!isQuitting && mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+          mainWindow.webContents.send("orch:utility-reset");
+        }
       }
       if (!settled) {
         settled = true;
@@ -449,11 +428,13 @@ function ensureUtilityProcess(): Promise<UtilityProcess> {
 }
 
 function registerRendererProtocol(): void {
-  const rootPrefix = RENDERER_DIST_DIR.endsWith(sep)
-    ? RENDERER_DIST_DIR
-    : `${RENDERER_DIST_DIR}${sep}`;
+  const realRoot = existsSync(RENDERER_DIST_DIR) ? realpathSync(RENDERER_DIST_DIR) : RENDERER_DIST_DIR;
+  const rootPrefix = realRoot.endsWith(sep) ? realRoot : `${realRoot}${sep}`;
 
   protocol.handle("orch", async (request) => {
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      return new Response("Method Not Allowed", { status: 405 });
+    }
     let parsed: URL;
     try {
       parsed = new URL(request.url);
@@ -473,15 +454,19 @@ function registerRendererProtocol(): void {
 
     const isSpaRoute = pathname === "/" || extname(pathname) === "";
     const relPath = (isSpaRoute ? "/index.html" : pathname).replace(/^\/+/, "");
-    const targetPath = resolve(RENDERER_DIST_DIR, relPath);
-    if (targetPath !== RENDERER_DIST_DIR && !targetPath.startsWith(rootPrefix)) {
+    const targetPath = resolve(realRoot, relPath);
+    if (targetPath !== realRoot && !targetPath.startsWith(rootPrefix)) {
       return new Response("Forbidden", { status: 403 });
     }
     if (!existsSync(targetPath)) {
       return new Response("Not Found", { status: 404 });
     }
-    const res = await net.fetch(pathToFileURL(targetPath).href);
-    const ext = extname(targetPath).toLowerCase();
+    const realTarget = realpathSync(targetPath);
+    if (realTarget !== realRoot && !realTarget.startsWith(rootPrefix)) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    const res = await net.fetch(pathToFileURL(realTarget).href);
+    const ext = extname(realTarget).toLowerCase();
     if (ext === ".woff2" || ext === ".ttf") {
       const headers = new Headers(res.headers);
       headers.set("content-type", ext === ".woff2" ? "font/woff2" : "font/ttf");
@@ -601,7 +586,7 @@ function createWindow(): void {
   });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//i.test(url)) {
+    if (isAllowedExternalUrl(url, ["http:", "https:"])) {
       void shell.openExternal(url);
     }
     return { action: "deny" };
@@ -688,7 +673,7 @@ if (!gotLock) {
     });
 
     ipcMain.handle("dialog:pick-directory", async () => {
-      if (!mainWindow) return null;
+      if (!mainWindow || mainWindow.isDestroyed()) return null;
       const res = await dialog.showOpenDialog(mainWindow, {
         properties: ["openDirectory", "createDirectory"],
       });
@@ -696,10 +681,9 @@ if (!gotLock) {
     });
 
     ipcMain.handle("shell:open-external", async (_event, url: string) => {
-      if (/^(https?|mailto):/i.test(url)) {
+      if (typeof url === "string" && isAllowedExternalUrl(url, ["http:", "https:", "mailto:"])) {
         await shell.openExternal(url);
       }
-      return true;
     });
 
     ipcMain.handle("connector:start-loopback", () => startConnectorLoopback());
@@ -809,10 +793,30 @@ if (!gotLock) {
     }
   });
 
-  app.on("before-quit", () => {
+  app.on("before-quit", (event) => {
     isQuitting = true;
     authVault?.dispose();
     closeConnectorLoopback();
-    backendProc?.postMessage({ type: "shutdown" });
+    if (!shutdownCompleted && backendProc) {
+      event.preventDefault();
+      const proc = backendProc;
+      const finish = () => {
+        if (shutdownCompleted) return;
+        shutdownCompleted = true;
+        app.quit();
+      };
+      const timer = setTimeout(finish, 2000);
+      timer.unref();
+      proc.once("exit", () => {
+        clearTimeout(timer);
+        finish();
+      });
+      try {
+        proc.postMessage({ type: "shutdown" });
+      } catch {
+        clearTimeout(timer);
+        finish();
+      }
+    }
   });
 }

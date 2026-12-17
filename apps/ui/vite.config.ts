@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import {
@@ -17,6 +18,7 @@ export default defineConfig(({ mode }) => {
   const isWeb = mode === "web" || process.env.VITE_TARGET === "web";
 
   return {
+    envDir: resolve(__dirname, "../.."),
     plugins: [
       react({
         babel: REACT_COMPILER_BABEL,

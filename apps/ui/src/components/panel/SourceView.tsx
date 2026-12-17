@@ -7,6 +7,7 @@ const LINE_HEIGHT = 20;
 const PAD = 12;
 
 export const SourceView = memo(function SourceView({ path, content }: { path: string; content: string }) {
+  "use no memo";
   const scrollRef = useRef<HTMLDivElement>(null);
   const plainLines = useMemo(() => content.split("\n"), [content]);
   const [tokenLines, setTokenLines] = useState<TokenSpan[][] | null>(null);

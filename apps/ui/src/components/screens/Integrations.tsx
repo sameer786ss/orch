@@ -7,6 +7,7 @@ import {
   handleConnectorsOAuthCallback,
   refreshConnectors,
   useConnectToolkitMutation,
+  useConnectorErrorStore,
   useConnectorsQuery,
   useDisconnectToolkitMutation,
 } from "../../lib/connectors";
@@ -14,11 +15,12 @@ import { MOTION_FAST } from "../../lib/motion";
 import { runtime } from "../../lib/runtime";
 import { errorMessage } from "../../lib/transport";
 import { ConnectorIcon } from "../common/ConnectorIcon";
+import { Alert } from "../ui/Alert";
 import { Button, IconButton } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
-import { ShimmerBlock } from "../ui/Shimmer";
+import { ShimmerBlock, ShimmerText } from "../ui/Shimmer";
 
-type Pending = { slug: string; kind: "connect" | "disconnect" };
+type PendingMap = Record<string, "connect" | "disconnect">;
 
 const CONNECT_WAIT_MS = 120_000;
 const CATALOG_PAGE_SIZE = 60;
@@ -36,12 +38,12 @@ function ConnectorCard({
   onDisconnect,
 }: {
   connector: ComposioToolkitDto;
-  pending: Pending | null;
+  pending: PendingMap;
   onConnect: (slug: string) => void;
   onDisconnect: (slug: string) => void;
 }) {
-  const own = pending?.slug === connector.slug ? pending.kind : null;
-  const busy = pending !== null && (pending.slug === connector.slug || pending.kind === "disconnect");
+  const own = pending[connector.slug] ?? null;
+  const busy = own !== null;
   const categories = connectorCategories(connector);
   const meta = formatCategoryLabel(categories[0] ?? "Other");
 
@@ -62,9 +64,9 @@ function ConnectorCard({
       <div className="int-card-foot">
         <span className="int-status" data-state={own ? "pending" : connector.connected ? "connected" : "idle"}>
           {own === "connect" ? (
-            <span className="shimmer-text">Authorizing…</span>
+            <ShimmerText>Authorizing…</ShimmerText>
           ) : own === "disconnect" ? (
-            <span className="shimmer-text">Disconnecting…</span>
+            <ShimmerText>Disconnecting…</ShimmerText>
           ) : connector.connected ? (
             <>
               <Codicon name="check" />
@@ -98,9 +100,11 @@ export function Integrations() {
   } = useConnectorsQuery();
   const connectMutation = useConnectToolkitMutation();
   const disconnectMutation = useDisconnectToolkitMutation();
+  const oauthError = useConnectorErrorStore((s) => s.error);
+  const setOauthError = useConnectorErrorStore((s) => s.setError);
   const [actionError, setError] = useState<string | null>(null);
-  const error = actionError ?? (queryError ? errorMessage(queryError) : null);
-  const [pending, setPending] = useState<Pending | null>(null);
+  const error = actionError ?? oauthError ?? (queryError ? errorMessage(queryError) : null);
+  const [pending, setPending] = useState<PendingMap>({});
   const [filter, setFilter] = useState("all");
   const [query, setQuery] = useState("");
   const [visibleLimit, setVisibleLimit] = useState(CATALOG_PAGE_SIZE);
@@ -110,9 +114,7 @@ export function Integrations() {
   useEffect(() => {
     const oauthParams = runtime.navigation.consumeConnectorOAuthParams();
     if (oauthParams) {
-      void handleConnectorsOAuthCallback(oauthParams).then((msg) => {
-        if (msg) setError(msg);
-      });
+      void handleConnectorsOAuthCallback(oauthParams);
     } else {
       void refreshConnectors();
     }
@@ -122,61 +124,95 @@ export function Integrations() {
     setVisibleLimit(CATALOG_PAGE_SIZE);
   }, [filter, query]);
 
+  const connectingSlugs = Object.entries(pending)
+    .filter(([, kind]) => kind === "connect")
+    .map(([slug]) => slug);
+  const hasConnecting = connectingSlugs.length > 0;
+
   useEffect(() => {
-    if (pending?.kind !== "connect") return;
+    if (!hasConnecting) return;
     let focusTimer = 0;
     const onFocus = () => {
       window.clearTimeout(focusTimer);
       focusTimer = window.setTimeout(() => {
-        void refreshConnectors().finally(() => {
-          setPending((cur) => (cur?.kind === "connect" ? null : cur));
-        });
+        void refreshConnectors();
       }, 300);
     };
-    const timeout = window.setTimeout(() => setPending(null), CONNECT_WAIT_MS);
+    const timeout = window.setTimeout(() => {
+      setPending((cur) => {
+        const next: PendingMap = {};
+        for (const [k, v] of Object.entries(cur)) {
+          if (v !== "connect") next[k] = v;
+        }
+        return next;
+      });
+    }, CONNECT_WAIT_MS);
     window.addEventListener("focus", onFocus);
     return () => {
       window.removeEventListener("focus", onFocus);
       window.clearTimeout(focusTimer);
       window.clearTimeout(timeout);
     };
-  }, [pending]);
+  }, [hasConnecting]);
 
   useEffect(() => {
-    if (pending?.kind === "connect" && (error || connectors.some((c) => c.slug === pending.slug && c.connected))) {
-      setPending(null);
-    }
-  }, [connectors, error, pending]);
+    if (!hasConnecting) return;
+    setPending((cur) => {
+      let changed = false;
+      const next = { ...cur };
+      for (const [slug, kind] of Object.entries(cur)) {
+        if (kind !== "connect") continue;
+        if (error || connectors.some((c) => c.slug === slug && c.connected)) {
+          delete next[slug];
+          changed = true;
+        }
+      }
+      return changed ? next : cur;
+    });
+  }, [connectors, error, hasConnecting]);
+
+  const clearErrors = useCallback(() => {
+    setError(null);
+    setOauthError(null);
+  }, [setOauthError]);
 
   const connect = useCallback(
     async (slug: string) => {
-      setPending({ slug, kind: "connect" });
-      setError(null);
+      setPending((cur) => ({ ...cur, [slug]: "connect" }));
+      clearErrors();
       try {
         await connectMutation.mutateAsync(slug);
       } catch (e) {
         setError(errorMessage(e));
-        setPending(null);
+        setPending((cur) => {
+          const next = { ...cur };
+          delete next[slug];
+          return next;
+        });
       }
     },
-    [connectMutation],
+    [clearErrors, connectMutation],
   );
 
   const disconnect = useCallback(
     async (slug: string) => {
       const connectionId = connectors.find((c) => c.slug === slug)?.connectionId;
       if (!connectionId) return;
-      setPending({ slug, kind: "disconnect" });
-      setError(null);
+      setPending((cur) => ({ ...cur, [slug]: "disconnect" }));
+      clearErrors();
       try {
         await disconnectMutation.mutateAsync({ slug, connectionId });
       } catch (e) {
         setError(errorMessage(e));
       } finally {
-        setPending(null);
+        setPending((cur) => {
+          const next = { ...cur };
+          delete next[slug];
+          return next;
+        });
       }
     },
-    [connectors, disconnectMutation],
+    [clearErrors, connectors, disconnectMutation],
   );
 
   const connectedCount = useMemo(() => connectors.filter((c) => c.connected).length, [connectors]);
@@ -364,14 +400,7 @@ export function Integrations() {
             )}
           </div>
 
-          {error && (
-            <div className="alert" role="alert">
-              <span>{error}</span>
-              <IconButton label="Dismiss" size="xs" onClick={() => setError(null)}>
-                <Codicon name="close" />
-              </IconButton>
-            </div>
-          )}
+          {error && <Alert message={error} onDismiss={clearErrors} />}
 
           <m.div
             key={filter}

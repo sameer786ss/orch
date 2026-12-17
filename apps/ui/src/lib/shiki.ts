@@ -172,6 +172,7 @@ export const orchCodePlugin = {
     {
       code,
       language,
+      isIncomplete,
     }: { code: string; language: string; themes?: unknown; isIncomplete?: boolean },
     callback?: (result: TokensResult) => void,
   ): TokensResult | null {
@@ -180,6 +181,7 @@ export const orchCodePlugin = {
     const cacheKey = `${resolvedKey}\n${code}`;
     const cached = tokenCache.get(cacheKey);
     if (cached) return cached;
+    if (isIncomplete) return null;
 
     void ensureLanguage(resolvedKey)
       .then(({ hl, lang }) => {

@@ -1,10 +1,14 @@
+import { useState } from "react";
 import { create } from "zustand";
 import { useAuthStore } from "../../lib/auth";
+import { registerWebPush } from "../../lib/push";
 import { runtime } from "../../lib/runtime";
 import { useDeleteToolPolicyMutation, useToolPoliciesQuery } from "../../lib/store";
+import { errorMessage } from "../../lib/transport";
 import { formatBudgetResetDate, formatUsd } from "../../lib/utils";
-import { useBudgetQuery } from "../../lib/workspaces";
+import { useBootstrapQuery, useBudgetQuery } from "../../lib/workspaces";
 import { Avatar } from "../common/Avatar";
+import { Alert } from "../ui/Alert";
 import { Button, IconButton } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
 import { Dialog } from "../ui/Dialog";
@@ -19,9 +23,13 @@ export function AccountDialog() {
   const setOpen = useAccountDialog((s) => s.setOpen);
   const user = useAuthStore((s) => s.user);
   const signOut = useAuthStore((s) => s.signOut);
+  const { data: bootstrap } = useBootstrapQuery();
   const { data: budget } = useBudgetQuery();
-  const { data: policies = [] } = useToolPoliciesQuery();
+  const { data: policies = [] } = useToolPoliciesQuery(open);
   const deletePolicy = useDeleteToolPolicyMutation();
+  const [notifPerm, setNotifPerm] = useState<NotificationPermission | null>(() =>
+    typeof Notification !== "undefined" ? Notification.permission : null,
+  );
 
   const limit = budget?.limitUsd ?? 0;
   const spent = budget?.spentUsd ?? 0;
@@ -70,14 +78,15 @@ export function AccountDialog() {
         {policies.length > 0 && (
           <div className="account-section">
             <div className="account-row">
-              <span>Always-allow command rules</span>
+              <span>Saved tool rules</span>
               <span className="account-mono">{policies.length}</span>
             </div>
+            {deletePolicy.isError && <Alert message={errorMessage(deletePolicy.error)} />}
             <div className="policy-list">
               {policies.map((p) => (
                 <div key={p.id} className="policy-row">
-                  <span className="policy-pattern truncate" title={p.pattern}>
-                    {p.scope === "workspace" ? `${p.pattern} (workspace)` : p.pattern}
+                  <span className="policy-pattern truncate" title={`${p.toolName}: ${p.pattern}`}>
+                    {`${p.pattern}${p.scope === "workspace" ? " (workspace)" : ""}`}
                   </span>
                   <IconButton
                     size="xs"
@@ -93,11 +102,25 @@ export function AccountDialog() {
           </div>
         )}
 
-        {runtime.kind === "web" && typeof Notification !== "undefined" && (
+        {runtime.kind === "web" && notifPerm !== null && (
           <div className="account-section">
             <div className="account-row">
               <span>Browser notifications</span>
-              <span className="account-mono">{Notification.permission}</span>
+              {notifPerm === "default" && bootstrap?.vapidPublicKey ? (
+                <Button
+                  size="xs"
+                  variant="subtle"
+                  onClick={() =>
+                    void registerWebPush(bootstrap.vapidPublicKey, { prompt: true }).then((next) => {
+                      if (next) setNotifPerm(next);
+                    })
+                  }
+                >
+                  Enable
+                </Button>
+              ) : (
+                <span className="account-mono">{notifPerm}</span>
+              )}
             </div>
           </div>
         )}

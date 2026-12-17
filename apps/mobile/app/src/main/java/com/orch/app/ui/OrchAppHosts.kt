@@ -26,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,6 +53,7 @@ import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchMotion
 import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
@@ -84,10 +86,7 @@ internal fun DrawerHost(
         workspacesFailed = workspace.workspacesFailed,
         sessions = workspace.sessions,
         loadFailed = workspace.sessionsFailed,
-        onRetry = {
-            vm.workspaceController.refreshWorkspaces()
-            vm.sessionsController.refreshSessions()
-        },
+        onRetry = vm::retryBootstrapIfNeeded,
         activeId = activeThreadId,
         userName = userName,
         userPhotoUrl = userPhotoUrl,
@@ -119,9 +118,15 @@ internal fun ChatPaneHost(
     val chat by vm.chat.collectAsStateWithLifecycle()
     val attachments by vm.attachments.collectAsStateWithLifecycle()
     val modelUi by vm.modelUi.collectAsStateWithLifecycle()
-    val sessions by remember(vm) {
-        vm.workspace.map { it.sessions }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = vm.workspace.value.sessions)
+    val title by remember(vm) {
+        combine(
+            vm.workspace.map { it.sessions }.distinctUntilChanged(),
+            vm.chat.map { it.threadId }.distinctUntilChanged(),
+        ) { sessions, threadId ->
+            sessions.firstOrNull { it.id == threadId }?.title ?: "New chat"
+        }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = "New chat")
+
     val connectorIcons by remember(vm) {
         vm.connectors.map { state ->
             state.items.mapNotNull { item ->
@@ -131,10 +136,6 @@ internal fun ChatPaneHost(
             }.toMap()
         }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = emptyMap())
-
-    val title = remember(sessions, chat.threadId) {
-        sessions.firstOrNull { it.id == chat.threadId }?.title ?: "New chat"
-    }
 
     ChatScreen(
         title = title,
@@ -212,7 +213,6 @@ internal fun DockedInspectorHost(
                     state = artifactUi.state,
                     saving = artifactUi.saving,
                     onSave = vm.workspaceController::saveArtifact,
-                    onOpenFile = vm.workspaceController::openFile,
                     onDismiss = vm.workspaceController::closeArtifact
                 )
             }
@@ -285,16 +285,20 @@ internal fun SheetsHost(
         }
         Sheet.NewWorkspace -> {
             val workspace by vm.workspace.collectAsStateWithLifecycle()
+            val latestSheet by rememberUpdatedState(sheet)
             NewWorkspaceSheet(
                 workspaceBusy = workspace.workspaceBusy,
                 workspaceError = workspace.workspaceError,
                 onCreateWorkspace = { label, repoUrl, initGit ->
                     vm.workspaceController.createWorkspace(label, repoUrl, initGit) {
-                        if (sheet == Sheet.NewWorkspace) onSheetChange(Sheet.None)
+                        if (latestSheet == Sheet.NewWorkspace) onSheetChange(Sheet.None)
                     }
                 },
                 onClearError = vm.workspaceController::clearWorkspaceError,
-                onDismiss = { onSheetChange(Sheet.None) }
+                onDismiss = {
+                    vm.workspaceController.cancelCreateWorkspace()
+                    onSheetChange(Sheet.None)
+                }
             )
         }
         Sheet.Attach -> AttachmentSheet(
@@ -355,7 +359,7 @@ internal fun SheetsHost(
                 email = userEmail,
                 photoUrl = userPhotoUrl,
                 budgetUi = budgetUi,
-                onRetryBudget = vm::refreshBudget,
+                onRetryBudget = vm::retryBootstrapIfNeeded,
                 onSignOut = onSignOut,
                 onDismiss = { onSheetChange(Sheet.None) }
             )
@@ -370,7 +374,6 @@ internal fun ArtifactModalHost(vm: OrchViewModel) {
         state = artifactUi.state,
         saving = artifactUi.saving,
         onSave = vm.workspaceController::saveArtifact,
-        onOpenFile = vm.workspaceController::openFile,
         onDismiss = vm.workspaceController::closeArtifact
     )
 }

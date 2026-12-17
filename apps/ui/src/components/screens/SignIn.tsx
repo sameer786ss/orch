@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { useAuthStore } from "../../lib/auth";
 import { runtime } from "../../lib/runtime";
 import { GoogleLogo } from "../common/BrandIcons";
+import { Alert } from "../ui/Alert";
 import { Button } from "../ui/Button";
 import { ShimmerText } from "../ui/Shimmer";
 import { Screen } from "./Screen";
@@ -34,11 +35,7 @@ export function SignIn() {
         {!signingIn && <GoogleLogo />}
         <span>{signingIn ? <ShimmerText>Waiting for Google…</ShimmerText> : "Continue with Google"}</span>
       </Button>
-      {error && (
-        <div className="alert" role="alert">
-          <span>{error}</span>
-        </div>
-      )}
+      {error && <Alert message={error} />}
       <p className="screen-legal">
         By continuing you agree to the <ExternalLink href="https://orch.live/terms">Terms of Service</ExternalLink> and
         acknowledge the <ExternalLink href="https://orch.live/privacy">Privacy Policy</ExternalLink>.

@@ -149,7 +149,7 @@ export function InlineQuestionCard({
                 : "Type your response…"
             }
             onKeyDown={(e) => {
-              if (e.key === "Enter" && answer.trim()) {
+              if (e.key === "Enter" && !e.nativeEvent.isComposing && answer.trim()) {
                 e.preventDefault();
                 void submitAnswer(answer);
               }

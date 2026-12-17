@@ -14,6 +14,12 @@ export { registerAuthResetHandler };
 export type AuthStatus = "loading" | "signedOut" | "signedIn";
 
 let inflightFinalize: { userId: string; promise: Promise<void> } | null = null;
+let cleanupDesktopSignInWait: (() => void) | null = null;
+
+function clearDesktopSignInWait(): void {
+  cleanupDesktopSignInWait?.();
+  cleanupDesktopSignInWait = null;
+}
 
 function resetAllUserStores(): void {
   queryClient.clear();
@@ -24,6 +30,7 @@ interface AuthState {
   status: AuthStatus;
   user: UserDisplay | null;
   signingIn: boolean;
+  manualSignOut: boolean;
   error: string | null;
 }
 
@@ -47,16 +54,23 @@ async function finalizeAuthenticatedUser(
   queryClient.setQueryData(queryKeys.workspaces, data.workspaces);
   queryClient.setQueryData(queryKeys.budget, data.budget);
 
-  if (runtime.kind === "web" && data.vapidPublicKey) {
+  if (
+    runtime.kind === "web" &&
+    data.vapidPublicKey &&
+    typeof Notification !== "undefined" &&
+    Notification.permission === "granted"
+  ) {
     void registerWebPush(data.vapidPublicKey);
   }
 
+  clearDesktopSignInWait();
   const display = toUserDisplay(user);
   setSentryUser(display.id);
   set((s) => {
     s.status = "signedIn";
     s.user = display;
     s.signingIn = false;
+    s.manualSignOut = false;
     s.error = null;
   });
 }
@@ -68,6 +82,7 @@ function ensureAuthenticatedUser(
 ): Promise<void> {
   const state = get();
   if (state.status === "signedIn" && state.user?.id === user.id) {
+    clearDesktopSignInWait();
     const display = toUserDisplay(user);
     set((s) => {
       s.user = display;
@@ -92,10 +107,11 @@ export const useAuthStore = create(
     status: "loading",
     user: null,
     signingIn: false,
+    manualSignOut: false,
     error: null,
 
     handleSessionRevoked: () => {
-      runtime.auth.clearCachedSession();
+      clearDesktopSignInWait();
       setSentryUser(null);
       resetAllUserStores();
       set((s) => {
@@ -109,6 +125,7 @@ export const useAuthStore = create(
       await runtime.auth.initialize({
         onAuthenticated: (user) => ensureAuthenticatedUser(user, set, get),
         onSignedOut: (err) => {
+          clearDesktopSignInWait();
           set((s) => {
             s.status = "signedOut";
             s.user = null;
@@ -119,6 +136,7 @@ export const useAuthStore = create(
           get().handleSessionRevoked();
         },
         onAuthError: (msg) => {
+          clearDesktopSignInWait();
           set((s) => {
             s.signingIn = false;
             if (s.status !== "signedIn") {
@@ -128,28 +146,41 @@ export const useAuthStore = create(
             s.error = msg;
           });
         },
-        onSignInCancelled: () => {
-          set((s) => {
-            s.signingIn = false;
-          });
-        },
       });
     },
 
     signInWithGoogle: async () => {
       if (get().signingIn) return;
+      clearDesktopSignInWait();
       set((s) => {
         s.signingIn = true;
+        s.manualSignOut = false;
         s.error = null;
       });
       try {
         await runtime.auth.signInWithGoogle();
-        if (runtime.kind === "desktop") {
-          set((s) => {
-            s.signingIn = false;
-          });
+        if (runtime.kind === "desktop" && typeof window !== "undefined") {
+          let focusGrace: number | undefined;
+          const resetIfStillPending = () => {
+            clearDesktopSignInWait();
+            set((s) => {
+              if (s.status !== "signedIn") s.signingIn = false;
+            });
+          };
+          const onFocus = () => {
+            window.clearTimeout(focusGrace);
+            focusGrace = window.setTimeout(resetIfStillPending, 1500);
+          };
+          const timeoutId = window.setTimeout(resetIfStillPending, 90_000);
+          window.addEventListener("focus", onFocus);
+          cleanupDesktopSignInWait = () => {
+            window.clearTimeout(focusGrace);
+            window.clearTimeout(timeoutId);
+            window.removeEventListener("focus", onFocus);
+          };
         }
       } catch (e) {
+        clearDesktopSignInWait();
         set((s) => {
           s.signingIn = false;
           s.error = errorMessage(e);
@@ -158,6 +189,7 @@ export const useAuthStore = create(
     },
 
     signOut: async () => {
+      clearDesktopSignInWait();
       await runtime.auth.signOut();
       setSentryUser(null);
       resetAllUserStores();
@@ -165,6 +197,7 @@ export const useAuthStore = create(
         s.status = "signedOut";
         s.user = null;
         s.signingIn = false;
+        s.manualSignOut = true;
         s.error = null;
       });
     },

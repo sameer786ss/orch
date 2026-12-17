@@ -12,11 +12,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.InputStream
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicBoolean
 
 sealed interface ArtifactContent {
     data class Image(val file: File) : ArtifactContent
@@ -45,16 +46,17 @@ class ArtifactLoader(
     private val resolver: ContentResolver? = null
 ) {
     private val root = File(cacheDir, "artifacts")
-    private val fsLock = Any()
-    private val initialized = AtomicBoolean(false)
+    private val cacheMutex = Mutex()
+    @Volatile
+    private var initialized = false
     private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun clear() {
         cleanupScope.launch {
-            synchronized(fsLock) {
+            cacheMutex.withLock {
                 root.deleteRecursively()
                 root.mkdirs()
-                initialized.set(true)
+                initialized = true
             }
         }
     }
@@ -63,35 +65,29 @@ class ArtifactLoader(
         cleanupScope.cancel()
     }
 
-    fun invalidate(workspace: String, path: String) {
-        cleanupScope.launch {
-            synchronized(fsLock) {
-                if (!root.exists()) return@synchronized
-                if (path == ".") {
-                    root.deleteRecursively()
-                    root.mkdirs()
-                } else {
-                    val normalized = normalizeFilePath(path)
-                    for (candidate in listOf(path, normalized, "/$normalized")) {
-                        val folder = UUID.nameUUIDFromBytes("$workspace|$candidate".toByteArray()).toString()
-                        val dir = File(root, folder)
-                        if (dir.exists()) dir.deleteRecursively()
-                    }
-                }
+    suspend fun invalidate(workspace: String, path: String) = withContext(Dispatchers.IO) {
+        cacheMutex.withLock {
+            if (!root.exists()) return@withLock
+            if (path == ".") {
+                root.deleteRecursively()
+                root.mkdirs()
+            } else {
+                val normalized = normalizeFilePath(path)
+                val folder = UUID.nameUUIDFromBytes("$workspace|$normalized".toByteArray()).toString()
+                val dir = File(root, folder)
+                if (dir.exists()) dir.deleteRecursively()
             }
         }
     }
 
-    private fun ensureRoot() {
-        if (initialized.compareAndSet(false, true)) {
-            synchronized(fsLock) {
-                if (!root.exists()) root.mkdirs()
-            }
+    private fun ensureRootLocked() {
+        if (!initialized) {
+            if (!root.exists()) root.mkdirs()
+            initialized = true
         }
     }
 
     suspend fun load(workspace: String, path: String): ArtifactState.Ready = withContext(Dispatchers.IO) {
-        ensureRoot()
         val name = artifactDisplayName(path)
         if (path.startsWith("content://")) {
             val rawUri = path.substringBefore("#name=").toUri()
@@ -175,9 +171,10 @@ class ArtifactLoader(
     }
 
     private fun resolveMime(extension: String, fallbackMime: String?): String = when {
+        fallbackMime != null && fallbackMime.isNotBlank() -> fallbackMime
         extension in OrchConstants.MARKDOWN_EXTENSIONS -> "text/markdown"
         extension in OrchConstants.TEXT_EXTENSIONS -> "text/plain"
-        else -> fallbackMime ?: "application/octet-stream"
+        else -> "application/octet-stream"
     }
 
     private fun classifyKind(extension: String, mime: String): ViewerKind = when {
@@ -264,10 +261,14 @@ class ArtifactLoader(
         }
     }
 
-    private fun copyContentUri(uri: Uri, key: String, name: String): File {
+    private suspend fun copyContentUri(uri: Uri, key: String, name: String): File {
         val activeResolver = resolver ?: throw apiError(404, "Unable to open $name.")
-        val file = target("local-uri", key, name)
-        if (file.isFile && file.length() > 0L) return file
+        val file = cacheMutex.withLock {
+            ensureRootLocked()
+            val targetFile = targetFileLocked("local-uri", key, name)
+            if (targetFile.isFile && targetFile.length() > 0L) return targetFile
+            targetFile
+        }
         val partial = File(file.parentFile, "${file.name}.${UUID.randomUUID()}.part")
         try {
             val input: InputStream = activeResolver.openInputStream(uri)
@@ -279,7 +280,7 @@ class ArtifactLoader(
             partial.delete()
             throw t
         }
-        synchronized(fsLock) {
+        cacheMutex.withLock {
             file.parentFile?.mkdirs()
             if (!partial.renameTo(file)) {
                 partial.delete()
@@ -291,7 +292,6 @@ class ArtifactLoader(
 
     suspend fun download(workspace: String, path: String, name: String): File =
         withContext(Dispatchers.IO) {
-            ensureRoot()
             when {
                 path.startsWith("content://") -> {
                     val rawUri = path.substringBefore("#name=")
@@ -301,19 +301,26 @@ class ArtifactLoader(
             }
         }
 
-    private suspend fun cachedOrFetch(workspace: String, path: String, name: String): File =
-        target(workspace, path, name).takeIf { it.isFile && it.length() > 0L } ?: fetch(workspace, path, name)
-
-    private fun target(workspace: String, path: String, name: String): File {
-        val folder = UUID.nameUUIDFromBytes("$workspace|$path".toByteArray()).toString()
-        val safe = name.replace(UNSAFE, "_").trim('.').take(100).ifEmpty { "file" }
-        return synchronized(fsLock) {
-            File(File(root, folder).apply { mkdirs() }, safe)
+    private suspend fun cachedOrFetch(workspace: String, path: String, name: String): File {
+        val existing = cacheMutex.withLock {
+            ensureRootLocked()
+            targetFileLocked(workspace, path, name).takeIf { it.isFile && it.length() > 0L }
         }
+        return existing ?: fetch(workspace, path, name)
+    }
+
+    private fun targetFileLocked(workspace: String, path: String, name: String): File {
+        val keyPath = if (path.startsWith("content://")) path else normalizeFilePath(path)
+        val folder = UUID.nameUUIDFromBytes("$workspace|$keyPath".toByteArray()).toString()
+        val safe = name.replace(UNSAFE, "_").trim('.').take(100).ifEmpty { "file" }
+        return File(File(root, folder).apply { mkdirs() }, safe)
     }
 
     private suspend fun fetch(workspace: String, path: String, name: String): File {
-        val file = target(workspace, path, name)
+        val file = cacheMutex.withLock {
+            ensureRootLocked()
+            targetFileLocked(workspace, path, name)
+        }
         val partial = File(file.parentFile, "${file.name}.${UUID.randomUUID()}.part")
         try {
             core.fileBinaryToFile(workspace, path, partial.absolutePath)
@@ -321,7 +328,7 @@ class ArtifactLoader(
             partial.delete()
             throw failure
         }
-        synchronized(fsLock) {
+        cacheMutex.withLock {
             file.parentFile?.mkdirs()
             if (!partial.renameTo(file)) {
                 partial.delete()

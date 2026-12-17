@@ -35,13 +35,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
 import com.orch.app.BuildConfig
 import com.orch.app.protocol.model.ModelOption
 import com.orch.app.protocol.model.ThinkingLevel
@@ -112,17 +110,21 @@ fun FilesPanelContent(
 ) {
     var query by rememberSaveable(workspace) { mutableStateOf("") }
     var loadedWorkspace by rememberSaveable { mutableStateOf(workspace) }
-    val latestPath by rememberUpdatedState(files.currentPath)
-    val latestFilesWorkspace by rememberUpdatedState(files.workspace)
+    val latestFiles by rememberUpdatedState(files)
     val latestOnBrowse by rememberUpdatedState(onBrowse)
     LaunchedEffect(workspace, query) {
+        val currentFiles = latestFiles
         val workspaceChanged = loadedWorkspace != workspace ||
-            (latestFilesWorkspace.isNotEmpty() && latestFilesWorkspace != workspace)
+            (currentFiles.workspace.isNotEmpty() && currentFiles.workspace != workspace)
         if (loadedWorkspace != workspace) {
             loadedWorkspace = workspace
         }
-        if (query.isNotEmpty()) delay(250)
-        latestOnBrowse(if (workspaceChanged) "" else latestPath, query)
+        if (query.isNotEmpty()) {
+            delay(250)
+            latestOnBrowse(if (workspaceChanged) "" else currentFiles.currentPath, query)
+        } else if (workspaceChanged || currentFiles.workspace != workspace || (currentFiles.treeEntries.isEmpty() && currentFiles.error == null)) {
+            latestOnBrowse(if (workspaceChanged) "" else currentFiles.currentPath, "")
+        }
     }
 
     BackHandler(enabled = files.currentPath.isNotEmpty() && query.isBlank()) {

@@ -1,8 +1,30 @@
 import { useState, useCallback, useRef, useEffect } from "react";
 import type { AuthUserDto } from "@orch/api-client";
-import { runtime } from "./runtime";
 
 export type DocumentArtifactKind = "pdf" | "docx" | "xlsx" | "pptx";
+
+export function cx(...classes: Array<string | false | null | undefined>): string {
+  return classes.filter(Boolean).join(" ");
+}
+
+export function newId(): string {
+  return crypto.randomUUID();
+}
+
+export function errorMessage(e: unknown): string {
+  if (e instanceof Error && e.message) return e.message;
+  if (typeof e === "object" && e !== null) {
+    const obj = e as { error?: unknown; message?: unknown };
+    if (typeof obj.error === "string" && obj.error) return obj.error;
+    if (typeof obj.error === "object" && obj.error !== null) {
+      const nested = (obj.error as { message?: unknown }).message;
+      if (typeof nested === "string" && nested) return nested;
+    }
+    if (typeof obj.message === "string" && obj.message) return obj.message;
+  }
+  if (typeof e === "string" && e) return e;
+  return "Unexpected error";
+}
 
 export interface UserDisplay {
   id: string;
@@ -36,13 +58,17 @@ export function formatRelativeTime(ts?: number | string): string {
 }
 
 export function formatBudgetResetDate(monthStart: string): string {
-  const dt = new Date(`${monthStart}T00:00:00Z`);
-  dt.setUTCMonth(dt.getUTCMonth() + 1);
-  return dt.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const [yearRaw, monthRaw] = monthStart.split("-");
+  const year = Number.parseInt(yearRaw || "", 10);
+  const month = Number.parseInt(monthRaw || "", 10);
+  if (!Number.isFinite(year) || !Number.isFinite(month)) return monthStart;
+  const dt = new Date(Date.UTC(year, month, 1));
+  return dt.toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
 }
-
-export const IS_MAC = runtime.isMac;
-export const IS_WIN = runtime.isWin;
 
 function normalizePath(pathStr: string): string {
   if (!pathStr) return "";
@@ -69,23 +95,20 @@ function isCloudWorkspace(path?: string | null): boolean {
   return Boolean(path && path.trim().startsWith("cloud://"));
 }
 
+const CLOUD_WORKSPACE_ROOT = "/home/user/workspace";
+
 export function toRelativeWorkspacePath(
-  path: string,
+  filePath: string,
   workspaceRoot?: string | null,
-  cloudRepoDir?: string | null
 ): string {
-  const clean = normalizePath(path.trim().replace(/^file:\/\//, ""));
+  const clean = normalizePath(filePath.trim().replace(/^file:\/\//, ""));
   if (!workspaceRoot) return clean;
-  if (isCloudWorkspace(workspaceRoot)) {
-    const base = cloudRepoDir ? normalizePath(cloudRepoDir) : "";
-    if (!base) return clean;
-    if (clean === base) return "";
-    if (clean.startsWith(base + "/")) return clean.slice(base.length + 1);
-    return clean;
-  }
-  const root = normalizePath(workspaceRoot);
-  if (clean === root) return "";
-  const prefix = root.endsWith("/") ? root : root + "/";
+  const base = isCloudWorkspace(workspaceRoot)
+    ? CLOUD_WORKSPACE_ROOT
+    : normalizePath(workspaceRoot);
+  if (!base) return clean;
+  if (clean === base) return "";
+  const prefix = base.endsWith("/") ? base : `${base}/`;
   if (clean.startsWith(prefix)) {
     return clean.slice(prefix.length);
   }
@@ -145,10 +168,6 @@ export function formatTokens(tokens: number): string {
       : `${Math.round(thousands)}k`;
   }
   return `${trimTrailingZero((tokens / 1_000_000).toFixed(1))}M`;
-}
-
-export function formatWindow(tokens: number): string {
-  return formatTokens(tokens);
 }
 
 const USD_FORMAT = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });

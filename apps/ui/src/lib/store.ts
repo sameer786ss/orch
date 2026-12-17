@@ -3,6 +3,7 @@ import type {
   AttachmentInputDto,
   InteractionDto,
   RunInfoDto,
+  StaticModelDefinitionDto,
   ThinkingLevel,
   ThreadSummaryDto,
   TimelineBlockDto,
@@ -19,7 +20,7 @@ import { registerAuthResetHandler } from "./authReset";
 import { queryClient, queryKeys } from "./queryClient";
 import { addSentryBreadcrumb, captureSentryError } from "./sentry";
 import { api, errorMessage } from "./transport";
-import { getActiveWorkspace, useWorkspaceSelection } from "./workspaces";
+import { getActiveWorkspace, useBootstrapQuery, useWorkspaceSelection } from "./workspaces";
 
 export function isRunActive(run: RunInfoDto | null | undefined): boolean {
   return run?.status === "running" || run?.status === "waiting_interaction";
@@ -107,6 +108,9 @@ const INITIAL_STATE: ChatState = {
   error: null,
 };
 
+let modelPatchSeq = 0;
+let thinkingPatchSeq = 0;
+
 export const useChatStore = create(
   immer<ChatState & ChatActions>((set, get) => ({
     ...INITIAL_STATE,
@@ -121,6 +125,7 @@ export const useChatStore = create(
         s.pendingInteractions = [];
         s.appliedSeq = 0;
         s.promptTokens = 0;
+        s.contextWindow = 0;
         s.compacting = false;
         s.error = null;
       });
@@ -161,6 +166,7 @@ export const useChatStore = create(
           s.pendingInteractions = data.pendingInteractions;
           s.appliedSeq = data.snapshotSeq;
           s.promptTokens = data.thread.lastPromptTokens;
+          s.contextWindow = 0;
           s.selectedModelId = data.thread.modelId;
           s.thinkingLevel = data.thread.thinkingLevel;
           s.compacting = data.blocks.some(
@@ -192,17 +198,19 @@ export const useChatStore = create(
     send: async ({ text, attachments = [] }) => {
       const trimmed = text.trim();
       if (!trimmed && attachments.length === 0) return;
+      if (get().sending) return;
 
+      const targetThreadBefore = get().currentThreadId;
       set((s) => {
         s.sending = true;
         s.error = null;
       });
 
+      let activeThreadId = targetThreadBefore;
       try {
-        let threadId = get().currentThreadId;
         const { selectedModelId, thinkingLevel, activeRun } = get();
 
-        if (!threadId) {
+        if (!activeThreadId) {
           const ws = getActiveWorkspace();
           const { data: created, error } = await api.POST("/v1/threads", {
             body: {
@@ -215,18 +223,20 @@ export const useChatStore = create(
           if (error || !created) {
             throw new Error(errorMessage(error ?? "Failed to create thread"));
           }
-          threadId = created.id;
+          activeThreadId = created.id;
           upsertThreadInCache(created);
           set((s) => {
-            s.currentThreadId = created.id;
-            s.thread = created;
+            if (s.currentThreadId === targetThreadBefore) {
+              s.currentThreadId = created.id;
+              s.thread = created;
+            }
           });
         }
 
         if (isRunActive(activeRun)) {
-          addSentryBreadcrumb("chat", "steer active run", { threadId });
+          addSentryBreadcrumb("chat", "steer active run", { threadId: activeThreadId });
           const { error } = await api.POST("/v1/threads/{id}/steer", {
-            params: { path: { id: threadId } },
+            params: { path: { id: activeThreadId } },
             body: { text: trimmed, attachments },
           });
           if (error) {
@@ -238,9 +248,10 @@ export const useChatStore = create(
           return;
         }
 
-        addSentryBreadcrumb("chat", "start run", { threadId });
+        const seqBeforeRun = get().appliedSeq;
+        addSentryBreadcrumb("chat", "start run", { threadId: activeThreadId });
         const { data, error } = await api.POST("/v1/threads/{id}/runs", {
-          params: { path: { id: threadId } },
+          params: { path: { id: activeThreadId } },
           body: {
             text: trimmed,
             attachments,
@@ -253,8 +264,10 @@ export const useChatStore = create(
         }
 
         set((s) => {
-          if (s.currentThreadId === threadId) {
-            s.activeRun = data.run;
+          if (s.currentThreadId === activeThreadId) {
+            if (s.appliedSeq === seqBeforeRun || !s.activeRun) {
+              s.activeRun = data.run;
+            }
             upsertBlock(s.blocks, data.userBlock);
           }
           s.sending = false;
@@ -264,8 +277,11 @@ export const useChatStore = create(
         captureSentryError(e, { area: "chat", action: "send" });
         set((s) => {
           s.sending = false;
-          s.error = msg;
+          if (s.currentThreadId === activeThreadId || s.currentThreadId === targetThreadBefore) {
+            s.error = msg;
+          }
         });
+        throw e;
       }
     },
 
@@ -296,9 +312,11 @@ export const useChatStore = create(
           get().newChat();
         }
       } catch (e) {
+        const msg = errorMessage(e);
         set((s) => {
-          s.error = errorMessage(e);
+          s.error = msg;
         });
+        throw e;
       }
     },
 
@@ -329,16 +347,29 @@ export const useChatStore = create(
         s.selectedModelId = modelId;
       });
       const threadId = get().currentThreadId;
-      if (threadId) {
-        void api
-          .PATCH("/v1/threads/{id}", {
-            params: { path: { id: threadId } },
-            body: { modelId },
-          })
-          .then(({ data }) => {
-            if (data) upsertThreadInCache(data);
+      if (!threadId) return;
+      const seq = ++modelPatchSeq;
+      void api
+        .PATCH("/v1/threads/{id}", {
+          params: { path: { id: threadId } },
+          body: { modelId },
+        })
+        .then(({ data, error }) => {
+          if (seq !== modelPatchSeq || get().currentThreadId !== threadId) return;
+          if (error) {
+            set((s) => {
+              s.error = errorMessage(error);
+            });
+            return;
+          }
+          if (data) upsertThreadInCache(data);
+        })
+        .catch((err) => {
+          if (seq !== modelPatchSeq || get().currentThreadId !== threadId) return;
+          set((s) => {
+            s.error = errorMessage(err);
           });
-      }
+        });
     },
 
     setThinkingLevel: (level: ThinkingLevel) => {
@@ -346,16 +377,29 @@ export const useChatStore = create(
         s.thinkingLevel = level;
       });
       const threadId = get().currentThreadId;
-      if (threadId) {
-        void api
-          .PATCH("/v1/threads/{id}", {
-            params: { path: { id: threadId } },
-            body: { thinkingLevel: level },
-          })
-          .then(({ data }) => {
-            if (data) upsertThreadInCache(data);
+      if (!threadId) return;
+      const seq = ++thinkingPatchSeq;
+      void api
+        .PATCH("/v1/threads/{id}", {
+          params: { path: { id: threadId } },
+          body: { thinkingLevel: level },
+        })
+        .then(({ data, error }) => {
+          if (seq !== thinkingPatchSeq || get().currentThreadId !== threadId) return;
+          if (error) {
+            set((s) => {
+              s.error = errorMessage(error);
+            });
+            return;
+          }
+          if (data) upsertThreadInCache(data);
+        })
+        .catch((err) => {
+          if (seq !== thinkingPatchSeq || get().currentThreadId !== threadId) return;
+          set((s) => {
+            s.error = errorMessage(err);
           });
-      }
+        });
     },
 
     clearError: () => {
@@ -371,6 +415,8 @@ export const useChatStore = create(
           if (s.currentThreadId === ev.thread.id) {
             s.thread = ev.thread;
             s.promptTokens = ev.thread.lastPromptTokens;
+            s.selectedModelId = ev.thread.modelId;
+            s.thinkingLevel = ev.thread.thinkingLevel;
           }
         });
         return;
@@ -490,7 +536,18 @@ export const useChatStore = create(
 
 registerAuthResetHandler(() => useChatStore.getState().reset());
 
-export function useToolPoliciesQuery() {
+export function useSelectedModel(): {
+  models: StaticModelDefinitionDto[];
+  selectedModel: StaticModelDefinitionDto | null;
+} {
+  const { data: bootstrap } = useBootstrapQuery();
+  const models = bootstrap?.models ?? [];
+  const selectedId = useChatStore((s) => s.selectedModelId);
+  const selectedModel = models.find((m) => m.id === selectedId) ?? models[0] ?? null;
+  return { models, selectedModel };
+}
+
+export function useToolPoliciesQuery(enabled = true) {
   const authStatus = useAuthStore((s) => s.status);
   return useQuery<ToolPolicyDto[]>({
     queryKey: queryKeys.policies,
@@ -501,7 +558,7 @@ export function useToolPoliciesQuery() {
       }
       return data;
     },
-    enabled: authStatus === "signedIn",
+    enabled: authStatus === "signedIn" && enabled,
     staleTime: 30_000,
   });
 }

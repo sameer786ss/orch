@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Tabs as TabsPrimitive } from "radix-ui";
 import { activeTabId, useArtifactsStore, type ArtifactTab } from "../../lib/artifacts";
 import { Sentry } from "../../lib/sentry";
@@ -115,9 +115,11 @@ function DocumentViewer({ tab, active }: { tab: ArtifactTab; active: boolean }) 
 
 function TabBody({ tab, active }: { tab: ArtifactTab; active: boolean }) {
   const [rendered, setRendered] = useState(active);
-  if (active && !rendered) {
-    setRendered(true);
-  }
+  useEffect(() => {
+    if (active && !rendered) {
+      setRendered(true);
+    }
+  }, [active, rendered]);
   if (!rendered && !active) return null;
 
   const ext = tab.path ? getExt(tab.path) || "none" : tab.inlineContent ? "md" : "terminal";

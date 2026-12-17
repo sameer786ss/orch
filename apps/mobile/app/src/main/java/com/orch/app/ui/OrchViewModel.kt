@@ -22,6 +22,7 @@ import com.orch.app.protocol.runCatchingSuspend
 import com.orch.app.protocol.toApiError
 import com.orch.app.terminal.TerminalUi
 import io.sentry.SentryLevel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -68,7 +69,6 @@ class OrchViewModel(
         scope = viewModelScope,
         core = core,
         workspaceState = _workspace,
-        reportError = ::report
     )
 
     private var onWorkspaceSelectedForChat: ((String, String) -> Unit)? = null
@@ -102,12 +102,18 @@ class OrchViewModel(
         reportError = ::report
     )
 
+    private var bootstrapJob: Job? = null
+    @Volatile
+    private var bootstrapped = false
+
     init {
         onWorkspaceSelectedForChat = chatController::onWorkspaceSelected
         onStartNewChat = chatController::newChat
 
         bootstrapAll()
-        core.startUserEvents(::handleUserEvent)
+        viewModelScope.launch {
+            core.userEvents.collect(::handleUserEvent)
+        }
     }
 
     val modelUi: StateFlow<ModelUi> get() = chatController.modelUi
@@ -127,9 +133,27 @@ class OrchViewModel(
         emitNotice(error.toApiError().message)
     }
 
+    fun setForeground(foreground: Boolean) {
+        core.setEventsActive(foreground)
+        if (foreground && !bootstrapped) {
+            bootstrapAll()
+        }
+    }
+
+    fun retryBootstrapIfNeeded() {
+        if (!bootstrapped) {
+            bootstrapAll()
+        } else {
+            workspaceController.refreshWorkspaces()
+            sessionsController.refreshSessions()
+            refreshBudget()
+        }
+    }
+
     private fun bootstrapAll() {
+        if (bootstrapJob?.isActive == true) return
         connectorsController.loadConnectors()
-        viewModelScope.launch {
+        bootstrapJob = viewModelScope.launch {
             val savedModelIdDeferred = async { preferences.modelId.first().takeIf { it.isNotBlank() } }
             val savedEffortDeferred = async { preferences.thinkingEffort.first() }
             val boot = runCatchingSuspend { core.api.bootstrap() }
@@ -139,6 +163,7 @@ class OrchViewModel(
                 }
                 .getOrNull() ?: return@launch
 
+            bootstrapped = true
             chatController.setLimits(boot.limits)
             _budget.value = BudgetUi(budget = boot.budget, loading = false)
             chatController.applyModels(boot.models, savedModelIdDeferred.await(), savedEffortDeferred.await())
@@ -165,34 +190,27 @@ class OrchViewModel(
     }
 
     private fun handleUserEvent(event: UserEvent) {
-        if (event is UserEvent.Heartbeat) return
-        viewModelScope.launch {
-            when (event) {
-                is UserEvent.BudgetUpdated -> {
-                    _budget.value = BudgetUi(budget = event.budget, loading = false)
-                }
-                is UserEvent.WorkspaceFilesChanged -> {
-                    if (event.paths.isEmpty()) {
-                        workspaceController.onFileWritten(".")
-                    } else {
-                        event.paths.forEach { workspaceController.onFileWritten(it) }
-                    }
-                }
-                is UserEvent.ResyncRequired -> {
-                    OrchSentry.addBreadcrumb(
-                        category = "sse.user_events",
-                        message = "User event stream requested full resync",
-                        level = SentryLevel.WARNING
-                    )
-                    workspaceController.refreshWorkspaces()
-                    sessionsController.refreshSessions()
-                    refreshBudget()
-                    connectorsController.loadConnectors(force = true)
-                    chatController.handleResyncRequired()
-                }
-                is UserEvent.Heartbeat -> Unit
-                else -> chatController.applyUserEvent(event)
+        when (event) {
+            is UserEvent.Heartbeat -> Unit
+            is UserEvent.BudgetUpdated -> {
+                _budget.value = BudgetUi(budget = event.budget, loading = false)
             }
+            is UserEvent.WorkspaceFilesChanged -> {
+                workspaceController.onFilesChanged(event.workspaceUri, event.paths)
+            }
+            is UserEvent.ResyncRequired -> {
+                OrchSentry.addBreadcrumb(
+                    category = "sse.user_events",
+                    message = "User event stream requested full resync",
+                    level = SentryLevel.WARNING
+                )
+                workspaceController.refreshWorkspaces()
+                sessionsController.refreshSessions()
+                refreshBudget()
+                connectorsController.loadConnectors(force = true)
+                chatController.handleResyncRequired()
+            }
+            else -> chatController.applyUserEvent(event)
         }
     }
 
@@ -214,7 +232,8 @@ class OrchViewModel(
         if (expectedHost.isNullOrBlank() || !uri.host.equals(expectedHost, ignoreCase = true)) return
         if (uri.path?.trim('/') != "oauth/composio") return
         val status = uri.getQueryParameter("status")?.lowercase().orEmpty()
-        val errorParam = uri.getQueryParameter("error")?.takeIf { it.isNotBlank() }
+        val errorParam = (uri.getQueryParameter("error_description") ?: uri.getQueryParameter("error"))
+            ?.takeIf { it.isNotBlank() }
         val connectedAccountId = uri.getQueryParameter("connectedAccountId")?.takeIf { it.isNotBlank() }
             ?: uri.getQueryParameter("connected_account_id")?.takeIf { it.isNotBlank() }
         val isSuccess = status in setOf("success", "connected", "active") ||
@@ -249,6 +268,7 @@ class OrchViewModel(
     }
 
     override fun onCleared() {
+        bootstrapJob?.cancel()
         sessionsController.shutdown()
         chatController.shutdown()
         workspaceController.shutdown()

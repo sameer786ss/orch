@@ -52,49 +52,6 @@ function ImagePreview({ path, version }: { path: string; version: number }) {
   );
 }
 
-function PdfPreview({ path }: { path: string }) {
-  const [blobSrc, setBlobSrc] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    setBlobSrc(null);
-    setError(null);
-    let cancelled = false;
-    let url: string | null = null;
-    readBinaryFile(path).then(
-      (bytes) => {
-        if (cancelled) return;
-        url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
-        setBlobSrc(url);
-      },
-      (e) => !cancelled && setError(errorMessage(e)),
-    );
-    return () => {
-      cancelled = true;
-      if (url) URL.revokeObjectURL(url);
-    };
-  }, [path]);
-
-  return (
-    <div className="media-view" data-kind="pdf">
-      {error ? (
-        <p className="empty">{error}</p>
-      ) : !blobSrc ? (
-        LOADING
-      ) : (
-        <object
-          data={blobSrc}
-          type="application/pdf"
-          aria-label={getBasename(path)}
-          style={{ width: "100%", height: "100%", border: "none" }}
-        >
-          <p className="empty">PDF preview unavailable in this browser.</p>
-        </object>
-      )}
-    </div>
-  );
-}
-
 function MediaPreview({ path, kind }: { path: string; kind: "video" | "audio" }) {
   const mime = mimeFor(kind, path);
   const [blobSrc, setBlobSrc] = useState<string | null>(null);
@@ -234,9 +191,9 @@ export function FileViewer({
       <div className="toolbar">
         <Crumbs path={displayPath} />
         {current?.truncated && <span className="toolbar-meta">Truncated</span>}
-        {isText && (
+        {(isText || canReadFromWorkspace) && (
           <div className="toolbar-group">
-            {isMarkdown && (
+            {isText && isMarkdown && (
               <IconButton
                 label={mode === "preview" ? "View source" : "Preview"}
                 size="xs"
@@ -250,9 +207,11 @@ export function FileViewer({
                 <Codicon name="refresh" />
               </IconButton>
             )}
-            <IconButton label={copied ? "Copied" : "Copy contents"} size="xs" disabled={!content} onClick={copy}>
-              {copied ? <Codicon name="check" /> : <Codicon name="copy" />}
-            </IconButton>
+            {isText && (
+              <IconButton label={copied ? "Copied" : "Copy contents"} size="xs" disabled={!content} onClick={copy}>
+                {copied ? <Codicon name="check" /> : <Codicon name="copy" />}
+              </IconButton>
+            )}
           </div>
         )}
       </div>
@@ -262,10 +221,8 @@ export function FileViewer({
         LOADING
       ) : kind === "image" ? (
         <ImagePreview path={path} version={version + reload} />
-      ) : kind === "pdf" ? (
-        <PdfPreview key={`${path}:${version}:${reload}`} path={path} />
       ) : kind === "video" || kind === "audio" ? (
-        <MediaPreview key={`${path}:${version}`} path={path} kind={kind} />
+        <MediaPreview key={`${path}:${version}:${reload}`} path={path} kind={kind} />
       ) : kind === "binary" ? (
         <div className="empty">
           <FileIcon name={getBasename(path)} />

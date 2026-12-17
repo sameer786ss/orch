@@ -3,6 +3,7 @@ import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
 import { AlertDialog as AlertDialogPrimitive, Dialog as DialogPrimitive } from "radix-ui";
 import { MOTION_DIALOG, MOTION_FAST } from "../../lib/motion";
+import { cx } from "../../lib/utils";
 import { Button, IconButton } from "./Button";
 import { Codicon, type CodiconName } from "./Codicon";
 import { ShimmerText } from "./Shimmer";
@@ -53,7 +54,7 @@ export function Dialog({
                 onOpenAutoFocus={onOpenAutoFocus}
               >
                 <m.div
-                  className={className ? `dialog ${className}` : "dialog"}
+                  className={cx("dialog", className)}
                   initial={{ opacity: 0, scale: 0.97, y: 8 }}
                   animate={{ opacity: 1, scale: 1, y: 0 }}
                   exit={{ opacity: 0, scale: 0.98, y: 4 }}

@@ -9,9 +9,8 @@ import * as Sentry from "@sentry/electron/main";
 import { app, safeStorage, shell } from "electron";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
-import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
 import path from "node:path";
+import { startOneShotLoopback, type LoopbackListener } from "./loopback.ts";
 
 interface StoredVaultRecord {
   refreshToken: string;
@@ -25,15 +24,11 @@ export interface DesktopAuthEvents {
   onSignInError?: (message: string) => void;
 }
 
-const LOOPBACK_TIMEOUT_MS = 10 * 60 * 1000;
+function readFirebaseApiKey(): string | null {
+  return process.env.FIREBASE_API_KEY?.trim() || null;
+}
 
-const LOOPBACK_HTML =
-  "<!doctype html><html><head><meta charset='utf-8'><title>Orch</title></head>" +
-  "<body style='background:#0a0909;color:#e7e5e4;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0'>" +
-  "<p>Signed in to Orch. You can close this tab and return to the app.</p></body></html>";
-
-function readFirebaseApiKey(): string {
-  const apiKey = process.env.FIREBASE_API_KEY?.trim() || "";
+function requireFirebaseApiKey(apiKey: string | null): string {
   if (!apiKey) {
     throw new Error("Missing FIREBASE_API_KEY for desktop auth");
   }
@@ -120,13 +115,13 @@ async function refreshIdTokenRest(
 
 export class DesktopAuthVault {
   private readonly vaultPath: string;
-  private readonly apiKey: string;
+  private readonly apiKey: string | null;
   private readonly cloudClient: ReturnType<typeof createOrchClient>;
   private readonly readyPromise: Promise<void>;
   private stored: StoredVaultRecord | null = null;
+  private sessionEpoch = 0;
   private inflightRefresh: Promise<DesktopAuthTokens | null> | null = null;
-  private loopbackServer: Server | null = null;
-  private loopbackTimer: NodeJS.Timeout | null = null;
+  private loopback: LoopbackListener | null = null;
 
   constructor(
     private readonly events: DesktopAuthEvents = {},
@@ -216,17 +211,8 @@ export class DesktopAuthVault {
   }
 
   private closeLoopback(): void {
-    if (this.loopbackTimer) {
-      clearTimeout(this.loopbackTimer);
-      this.loopbackTimer = null;
-    }
-    if (this.loopbackServer) {
-      try {
-        this.loopbackServer.close();
-      } catch {
-      }
-      this.loopbackServer = null;
-    }
+    this.loopback?.close();
+    this.loopback = null;
   }
 
   dispose(): void {
@@ -235,59 +221,33 @@ export class DesktopAuthVault {
 
   async openSignIn(): Promise<void> {
     this.closeLoopback();
+    requireFirebaseApiKey(this.apiKey);
 
     const verifier = randomBytes(32).toString("base64url");
     const challenge = createHash("sha256").update(verifier).digest("base64url");
     const state = randomBytes(16).toString("base64url");
 
-    const server = createServer((req, res) => {
-      const reqUrl = new URL(req.url || "/", "http://127.0.0.1");
-      if (reqUrl.pathname !== "/auth-callback") {
-        res.writeHead(404);
-        res.end();
-        return;
-      }
-
-      const errMsg = reqUrl.searchParams.get("error");
-      const code = reqUrl.searchParams.get("code")?.trim();
-      const returnedState = reqUrl.searchParams.get("state")?.trim();
-
-      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-      res.end(LOOPBACK_HTML);
-      this.closeLoopback();
-
-      void this.completeLoopbackCallback({
-        errMsg,
-        code,
-        returnedState,
-        expectedState: state,
-        verifier,
-      });
-    });
-
-    this.loopbackServer = server;
-
-    const port = await new Promise<number>((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(0, "127.0.0.1", () => {
-        const addr = server.address() as AddressInfo | null;
-        if (!addr) {
-          reject(new Error("Loopback server failed to bind"));
-          return;
+    const listener = await startOneShotLoopback({
+      path: "/auth-callback",
+      htmlMessage: "Signed in to Orch. You can close this tab and return to the app.",
+      onCallback: (searchParams) => {
+        if (this.loopback === listener) {
+          this.loopback = null;
         }
-        resolve(addr.port);
-      });
+        void this.completeLoopbackCallback({
+          errMsg: searchParams.get("error"),
+          code: searchParams.get("code")?.trim(),
+          returnedState: searchParams.get("state")?.trim(),
+          expectedState: state,
+          verifier,
+        });
+      },
     });
+    this.loopback = listener;
 
-    this.loopbackTimer = setTimeout(() => {
-      this.closeLoopback();
-    }, LOOPBACK_TIMEOUT_MS);
-    this.loopbackTimer.unref();
-
-    const redirectUri = `http://127.0.0.1:${port}/auth-callback`;
     const url = new URL("/signin", this.webAppUrl);
     url.searchParams.set("platform", "desktop");
-    url.searchParams.set("redirect_uri", redirectUri);
+    url.searchParams.set("redirect_uri", listener.url);
     url.searchParams.set("code_challenge", challenge);
     url.searchParams.set("state", state);
 
@@ -316,13 +276,17 @@ export class DesktopAuthVault {
         throw toOrchHttpError(response.status, error);
       }
 
-      const session = await signInWithCustomTokenRest(this.apiKey, data.customToken);
+      const session = await signInWithCustomTokenRest(
+        requireFirebaseApiKey(this.apiKey),
+        data.customToken,
+      );
       const next: StoredVaultRecord = {
         refreshToken: session.refreshToken,
         idToken: session.idToken,
         expiresAt: session.expiresAt,
         user: data.user,
       };
+      this.sessionEpoch += 1;
       this.saveToDisk(next);
       this.events.onTokensChanged?.(this.toTokens(next));
     } catch (err) {
@@ -346,9 +310,16 @@ export class DesktopAuthVault {
     if (this.inflightRefresh) {
       return this.inflightRefresh;
     }
+    const epochAtStart = this.sessionEpoch;
     const run = (async (): Promise<DesktopAuthTokens | null> => {
       try {
-        const refreshed = await refreshIdTokenRest(this.apiKey, current.refreshToken);
+        const refreshed = await refreshIdTokenRest(
+          requireFirebaseApiKey(this.apiKey),
+          current.refreshToken,
+        );
+        if (this.sessionEpoch !== epochAtStart || !this.stored) {
+          return this.toTokens(this.stored);
+        }
         const next: StoredVaultRecord = {
           refreshToken: refreshed.refreshToken,
           idToken: refreshed.idToken,
@@ -362,8 +333,11 @@ export class DesktopAuthVault {
       } catch (err) {
         const revoked = Boolean((err as { revoked?: boolean } | null)?.revoked);
         if (revoked) {
-          this.deleteDiskVault();
-          this.events.onTokensChanged?.(null);
+          if (this.sessionEpoch === epochAtStart) {
+            this.sessionEpoch += 1;
+            this.deleteDiskVault();
+            this.events.onTokensChanged?.(null);
+          }
           return null;
         }
         Sentry.withScope((scope) => {
@@ -383,6 +357,7 @@ export class DesktopAuthVault {
   }
 
   async clear(): Promise<void> {
+    this.sessionEpoch += 1;
     this.closeLoopback();
     this.deleteDiskVault();
   }

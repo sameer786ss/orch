@@ -1,6 +1,5 @@
 package com.orch.app.ui.chat
 
-import android.net.Uri
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -8,6 +7,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,13 +24,12 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -43,6 +42,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -73,12 +73,10 @@ import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchMotion
 import com.orch.app.ui.theme.OrchShimmerText
-import com.orch.app.ui.theme.OrchTheme
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import java.io.File
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
@@ -316,7 +314,7 @@ private fun WorkBlock(
 ) {
     var toggled by rememberSaveable(row.key, row.live) { mutableStateOf<Boolean?>(null) }
     val open = toggled ?: row.live
-    val liveMs = rememberLiveDurationMs(row.live, row.durationMs)
+    val liveMs = rememberLiveDurationMs(row.live, row.startedAt, row.finishedAt, row.durationMs)
     val dur = formatDurationSeconds(liveMs, live = row.live)
     val title = when {
         row.live -> {
@@ -414,12 +412,7 @@ private fun WorkBlock(
 @Composable
 private fun CompactionBanner(block: TimelineBlock.Compaction) {
     val live = block.finishedAt == null
-    val elapsed = if (block.finishedAt != null) {
-        block.durationMs ?: (block.finishedAt - block.startedAt).coerceAtLeast(0L)
-    } else {
-        (System.currentTimeMillis() - block.startedAt).coerceAtLeast(0L)
-    }
-    val liveMs = rememberLiveDurationMs(live, elapsed)
+    val liveMs = rememberLiveDurationMs(live, block.startedAt, block.finishedAt, block.durationMs)
     val dur = formatDurationSeconds(liveMs, live = live)
     val label = when {
         block.status == "running" ->
@@ -441,14 +434,9 @@ private fun CompactionBanner(block: TimelineBlock.Compaction) {
 @Composable
 private fun ThinkingBlock(item: WorkedItem.Thought) {
     val active = item.finishedAt == null
-    val elapsed = if (item.finishedAt != null) {
-        item.durationMs ?: (item.finishedAt - item.startedAt).coerceAtLeast(0L)
-    } else {
-        (System.currentTimeMillis() - item.startedAt).coerceAtLeast(0L)
-    }
     var toggled by rememberSaveable(item.id, active) { mutableStateOf<Boolean?>(null) }
     val open = toggled ?: active
-    val liveMs = rememberLiveDurationMs(active, elapsed)
+    val liveMs = rememberLiveDurationMs(active, item.startedAt, item.finishedAt, item.durationMs)
     val dur = formatDurationSeconds(liveMs, live = active)
     val label = if (active) {
         if (dur != null) "Thinking · $dur" else "Thinking"
@@ -596,7 +584,7 @@ private fun ToolRow(
                 if (output.isNotEmpty()) {
                     Text(
                         text = output,
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -605,6 +593,7 @@ private fun ToolRow(
                             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f))
                             .border(OrchGlass.CardBorder, MaterialTheme.shapes.small)
                             .verticalScroll(rememberScrollState())
+                            .horizontalScroll(rememberScrollState())
                             .padding(10.dp)
                     )
                 }
@@ -782,14 +771,24 @@ private fun formatDurationSeconds(ms: Long?, live: Boolean = false): String? {
 }
 
 @Composable
-private fun rememberLiveDurationMs(active: Boolean, durationMs: Long?): Long? {
-    var liveMs by remember { mutableStateOf(durationMs) }
-    LaunchedEffect(active, durationMs) {
-        if (!active) {
-            liveMs = durationMs
-            return@LaunchedEffect
-        }
-        val baseMs = (durationMs ?: 0L).coerceAtLeast(0L)
+private fun rememberLiveDurationMs(
+    active: Boolean,
+    startedAt: Long,
+    finishedAt: Long?,
+    durationMs: Long?,
+): Long? {
+    var liveMs by remember(startedAt, finishedAt, durationMs) {
+        mutableLongStateOf(
+            if (!active) {
+                durationMs ?: finishedAt?.let { (it - startedAt).coerceAtLeast(0L) } ?: -1L
+            } else {
+                (System.currentTimeMillis() - startedAt).coerceAtLeast(0L)
+            }
+        )
+    }
+    LaunchedEffect(active, startedAt, finishedAt, durationMs) {
+        if (!active) return@LaunchedEffect
+        val baseMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(0L)
         val anchor = SystemClock.elapsedRealtime()
         liveMs = baseMs
         while (true) {
@@ -797,5 +796,9 @@ private fun rememberLiveDurationMs(active: Boolean, durationMs: Long?): Long? {
             liveMs = baseMs + (SystemClock.elapsedRealtime() - anchor).coerceAtLeast(0L)
         }
     }
-    return if (active) liveMs else durationMs
+    return if (active) {
+        liveMs.takeIf { it >= 0L }
+    } else {
+        durationMs ?: finishedAt?.let { (it - startedAt).coerceAtLeast(0L) }
+    }
 }

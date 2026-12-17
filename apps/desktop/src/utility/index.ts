@@ -95,6 +95,7 @@ class LocalUtilityService {
 
   private readonly execRegistry = new LocalExecRegistry();
   private readonly drivers = new Map<string, LocalExecDriver>();
+  private inflightAuthRefresh: Promise<DesktopAuthTokens | null> | null = null;
   private readonly pendingRefreshes = new Map<
     number,
     { resolve: (tokens: DesktopAuthTokens | null) => void; timer: NodeJS.Timeout }
@@ -172,28 +173,18 @@ class LocalUtilityService {
       resolveMainLlmEndpoint: resolveGatewayEndpoint,
       resolveUtilityLlmEndpoint: resolveGatewayEndpoint,
       gateway: {
-        webSearch: async (args, signal) => {
-          const { data, error, response } = await this.cloudClient.POST(
-            "/v1/gateway/web-search",
-            { body: args, signal },
-          );
-          if (error || !data) throw this.wrapCloudError(error, response);
-          return data;
-        },
-        getComposioMetaTools: async (_userId, signal) => {
-          const { data, error, response } = await this.cloudClient.POST(
-            "/v1/gateway/composio/meta-tools",
-            { signal },
-          );
-          if (error || !data) throw this.wrapCloudError(error, response);
-          return data;
-        },
+        webSearch: (args, signal) =>
+          this.cloudCall(
+            () => this.cloudClient.POST("/v1/gateway/web-search", { body: args, signal }),
+          ),
+        getComposioMetaTools: (_userId, signal) =>
+          this.cloudCall(
+            () => this.cloudClient.POST("/v1/gateway/composio/meta-tools", { signal }),
+          ),
         executeComposioMetaTool: async (_userId, input, signal) => {
-          const { data, error, response } = await this.cloudClient.POST(
-            "/v1/gateway/composio/meta-execute",
-            { body: input, signal },
+          const data = await this.cloudCall(() =>
+            this.cloudClient.POST("/v1/gateway/composio/meta-execute", { body: input, signal }),
           );
-          if (error || !data) throw this.wrapCloudError(error, response);
           return {
             successful: data.successful,
             data: data.data ?? null,
@@ -201,16 +192,14 @@ class LocalUtilityService {
           };
         },
         listConnectedToolkits: async () => {
-          const { data, error, response } = await this.cloudClient.GET(
-            "/v1/gateway/composio/toolkits",
+          const data = await this.cloudCall(() =>
+            this.cloudClient.GET("/v1/gateway/composio/toolkits"),
           );
-          if (error || !data) throw this.wrapCloudError(error, response);
           return data.toolkits.filter((t) => t.connected).map((t) => t.name);
         },
       },
       checkBudgetBeforeRun: async () => {
-        const { data, error, response } = await this.cloudClient.GET("/v1/budget");
-        if (error || !data) throw this.wrapCloudError(error, response);
+        const data = await this.cloudCall(() => this.cloudClient.GET("/v1/budget"));
         if (data.exceeded) {
           throw OrchError.rateLimited(
             `Monthly free compute credit of $${data.limitUsd.toFixed(2)} reached. Resets on the 1st of next month.`,
@@ -267,11 +256,7 @@ class LocalUtilityService {
         reportUtilityError(err, context ? `rpc:${context}` : "rpc:unhandled");
       },
       authenticate: async () => this.tokens?.user ?? null,
-      getBudget: async () => {
-        const { data, error, response } = await this.cloudClient.GET("/v1/budget");
-        if (error || !data) throw this.wrapCloudError(error, response);
-        return data;
-      },
+      getBudget: () => this.cloudCall(() => this.cloudClient.GET("/v1/budget")),
       workspace: {
         registerWorkspace: async (_userId, body) => {
           const workspaceUri = body.workspaceUri?.trim() || LOCAL_DEFAULT_WORKSPACE;
@@ -287,44 +272,36 @@ class LocalUtilityService {
           return {
             workspaceUri,
             label,
-            repoUrl: body.repoUrl ?? null,
+            repoUrl: null,
             lastUsedAt: new Date().toISOString(),
           };
         },
         resolveDriver: async (userId, workspaceUri) => resolveDriver(userId, workspaceUri),
       },
       mountAuthedRoutes: (hono) => {
-        hono.openapi(transcribeTokenRoute, async (c) => {
-          const { data, error, response } = await this.cloudClient.POST(
-            "/v1/gateway/transcribe/token",
-          );
-          if (error || !data) throw this.wrapCloudError(error, response);
-          return c.json(data, 200);
-        });
-        hono.openapi(composioToolkitsRoute, async (c) => {
-          const { data, error, response } = await this.cloudClient.GET(
-            "/v1/gateway/composio/toolkits",
-          );
-          if (error || !data) throw this.wrapCloudError(error, response);
-          return c.json(data, 200);
-        });
+        hono.openapi(transcribeTokenRoute, async (c) =>
+          c.json(await this.cloudCall(() => this.cloudClient.POST("/v1/gateway/transcribe/token")), 200),
+        );
+        hono.openapi(composioToolkitsRoute, async (c) =>
+          c.json(await this.cloudCall(() => this.cloudClient.GET("/v1/gateway/composio/toolkits")), 200),
+        );
         hono.openapi(composioConnectRoute, async (c) => {
           const body = c.req.valid("json");
-          const { data, error, response } = await this.cloudClient.POST(
-            "/v1/gateway/composio/connect",
-            { body },
+          return c.json(
+            await this.cloudCall(() => this.cloudClient.POST("/v1/gateway/composio/connect", { body })),
+            200,
           );
-          if (error || !data) throw this.wrapCloudError(error, response);
-          return c.json(data, 200);
         });
         hono.openapi(composioDisconnectRoute, async (c) => {
           const { id } = c.req.valid("param");
-          const { data, error, response } = await this.cloudClient.DELETE(
-            "/v1/gateway/composio/connections/{id}",
-            { params: { path: { id } } },
+          return c.json(
+            await this.cloudCall(() =>
+              this.cloudClient.DELETE("/v1/gateway/composio/connections/{id}", {
+                params: { path: { id } },
+              }),
+            ),
+            200,
           );
-          if (error || !data) throw this.wrapCloudError(error, response);
-          return c.json(data, 200);
         });
       },
       onUserEventsSubscribe: (userId, workspaceUri) =>
@@ -506,7 +483,7 @@ class LocalUtilityService {
             value.byteOffset === 0 && value.byteLength === value.buffer.byteLength
               ? value
               : value.slice();
-          port.postMessage({ kind: "http-chunk", id: msg.id, chunk });
+          port.postMessage({ kind: "http-chunk", id: msg.id, chunk }, [chunk.buffer as ArrayBuffer]);
         }
       }
 
@@ -616,6 +593,16 @@ class LocalUtilityService {
     return new OrchError(httpErr.status, httpErr.code, httpErr.message);
   }
 
+  private async cloudCall<T>(
+    fn: () => Promise<{ data?: T; error?: unknown; response: Response }>,
+  ): Promise<T> {
+    const { data, error, response } = await fn();
+    if (error || data === undefined) {
+      throw this.wrapCloudError(error, response);
+    }
+    return data;
+  }
+
   private async requireFreshToken(): Promise<string> {
     if (!this.tokens) {
       throw OrchError.unauthenticated("Please sign in to use cloud models");
@@ -624,18 +611,23 @@ class LocalUtilityService {
       return this.tokens.idToken;
     }
 
-    const requestId = ++this.refreshSeq;
-    const refreshed = await new Promise<DesktopAuthTokens | null>((resolve) => {
-      const timer = setTimeout(() => {
-        this.pendingRefreshes.delete(requestId);
-        resolve(this.tokens);
-      }, 15_000);
-      timer.unref();
-      this.pendingRefreshes.set(requestId, { resolve, timer });
-      process.parentPort.postMessage({ type: "request-auth-refresh", requestId });
-    });
+    if (!this.inflightAuthRefresh) {
+      const requestId = ++this.refreshSeq;
+      this.inflightAuthRefresh = new Promise<DesktopAuthTokens | null>((resolve) => {
+        const timer = setTimeout(() => {
+          this.pendingRefreshes.delete(requestId);
+          resolve(this.tokens);
+        }, 15_000);
+        timer.unref();
+        this.pendingRefreshes.set(requestId, { resolve, timer });
+        process.parentPort.postMessage({ type: "request-auth-refresh", requestId });
+      }).finally(() => {
+        this.inflightAuthRefresh = null;
+      });
+    }
 
-    if (!refreshed?.idToken) {
+    const refreshed = await this.inflightAuthRefresh;
+    if (!refreshed?.idToken || refreshed.expiresAt <= Date.now()) {
       throw OrchError.unauthenticated("Session expired; please sign in again");
     }
     return refreshed.idToken;
@@ -647,7 +639,11 @@ class LocalUtilityService {
       return this.defaultWorkspaceDir;
     }
     if (trimmed.startsWith("file://")) {
-      return fileURLToPath(trimmed);
+      try {
+        return fileURLToPath(trimmed);
+      } catch {
+        throw OrchError.badRequest("Invalid file:// workspace URI");
+      }
     }
     if (trimmed.startsWith("local://")) {
       return path.resolve(trimmed.slice("local://".length));
@@ -658,7 +654,12 @@ class LocalUtilityService {
   private acquireWatcher(userId: string, workspaceUri: string): () => void {
     const trimmed = workspaceUri.trim();
     if (!trimmed) return () => undefined;
-    const cwd = this.resolveCwd(trimmed);
+    let cwd: string;
+    try {
+      cwd = this.resolveCwd(trimmed);
+    } catch {
+      return () => undefined;
+    }
     if (!existsSync(cwd)) return () => undefined;
 
     const existing = this.watchers.get(trimmed);
@@ -669,24 +670,13 @@ class LocalUtilityService {
 
     const extraIgnored = new Set([
       ...SKIP_DIRS,
-      ".git",
-      "node_modules",
       ".pnpm-store",
-      "dist",
-      "build",
       "out",
-      "target",
-      ".gradle",
-      ".next",
       ".nuxt",
-      ".turbo",
       ".cache",
       ".parcel-cache",
       ".vite",
       "coverage",
-      "__pycache__",
-      ".venv",
-      "venv",
       "vendor",
       "Pods",
       "DerivedData",

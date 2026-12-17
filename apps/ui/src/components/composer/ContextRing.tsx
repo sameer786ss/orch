@@ -1,6 +1,6 @@
 import { memo } from "react";
 import { COMPACTION_THRESHOLD_PCT } from "@orch/protocol";
-import { formatTokens, formatWindow } from "../../lib/utils";
+import { formatTokens } from "../../lib/utils";
 import { Tooltip } from "../ui/Tooltip";
 
 const RADIUS = 6.5;
@@ -22,7 +22,7 @@ export const ContextRing = memo(function ContextRing({
   const level = pct >= COMPACTION_THRESHOLD_PCT ? "danger" : pct >= 65 ? "warn" : undefined;
 
   const tip =
-    `Context: ${formatTokens(promptTokens)} of ${formatWindow(max)} tokens (${pct}%)` +
+    `Context: ${formatTokens(promptTokens)} of ${formatTokens(max)} tokens (${pct}%)` +
     (compacting ? " · Compacting context…" : "");
 
   return (

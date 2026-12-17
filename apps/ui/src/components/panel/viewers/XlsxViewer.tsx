@@ -11,7 +11,6 @@ const MAX_ROWS = 5_000;
 const MAX_COLS = 200;
 const MIN_COL_WIDTH = 72;
 const MAX_COL_WIDTH = 300;
-const NUMERIC_RE = /^-?[$€£¥₹]?\s?\d{1,3}(?:,\d{3})*(?:\.\d+)?%?$|^-?\d+(?:\.\d+)?%?$/;
 
 type CellAlign = "left" | "center" | "right";
 
@@ -22,9 +21,14 @@ interface CellData {
   italic?: boolean;
 }
 
+interface SheetRow {
+  rowNumber: number;
+  cells: CellData[];
+}
+
 interface Sheet {
   name: string;
-  rows: CellData[][];
+  rows: SheetRow[];
   colWidths: number[];
   totalRows: number;
   maxCols: number;
@@ -46,7 +50,7 @@ function clampWidth(px: number): number {
   return Math.max(MIN_COL_WIDTH, Math.min(MAX_COL_WIDTH, Math.round(px)));
 }
 
-function estimateColumnWidths(rows: CellData[][], maxCols: number, explicit?: (number | undefined)[]): number[] {
+function estimateColumnWidths(rows: SheetRow[], maxCols: number, explicit?: (number | undefined)[]): number[] {
   const widths = new Array<number>(maxCols).fill(MIN_COL_WIDTH);
   const sampleCount = Math.min(rows.length, 200);
   for (let col = 0; col < maxCols; col += 1) {
@@ -57,89 +61,12 @@ function estimateColumnWidths(rows: CellData[][], maxCols: number, explicit?: (n
     }
     let maxLen = 4;
     for (let r = 0; r < sampleCount; r += 1) {
-      const len = rows[r]?.[col]?.text.length ?? 0;
+      const len = rows[r]?.cells[col]?.text.length ?? 0;
       if (len > maxLen) maxLen = len;
     }
     widths[col] = clampWidth(maxLen * 7.4 + 24);
   }
   return widths;
-}
-
-function parseCsv(text: string): Sheet[] {
-  const input = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
-  const rows: CellData[][] = [];
-  let totalRows = 0;
-  let maxCols = 0;
-  let current: string[] = [];
-  let field = "";
-  let inQuotes = false;
-
-  const commitRow = () => {
-    current.push(field);
-    field = "";
-    const trimmed = current.slice(0, MAX_COLS);
-    current = [];
-    if (trimmed.every((c) => !c)) return;
-    totalRows += 1;
-    if (trimmed.length > maxCols) maxCols = trimmed.length;
-    if (rows.length < MAX_ROWS) {
-      rows.push(
-        trimmed.map((value) => {
-          const clean = value.trim();
-          return {
-            text: value,
-            align: clean && NUMERIC_RE.test(clean) ? "right" : undefined,
-          };
-        })
-      );
-    }
-  };
-
-  for (let i = 0; i < input.length; i += 1) {
-    const ch = input[i];
-    if (inQuotes) {
-      if (ch === '"') {
-        if (input[i + 1] === '"') {
-          field += '"';
-          i += 1;
-        } else {
-          inQuotes = false;
-        }
-      } else {
-        field += ch;
-      }
-      continue;
-    }
-
-    if (ch === '"') {
-      inQuotes = true;
-    } else if (ch === ",") {
-      current.push(field);
-      field = "";
-    } else if (ch === "\r") {
-      if (input[i + 1] === "\n") i += 1;
-      commitRow();
-    } else if (ch === "\n") {
-      commitRow();
-    } else {
-      field += ch;
-    }
-  }
-
-  if (field.length > 0 || current.length > 0) {
-    commitRow();
-  }
-
-  return [
-    {
-      name: "Sheet1",
-      rows,
-      colWidths: estimateColumnWidths(rows, maxCols),
-      totalRows,
-      maxCols,
-      highlightFirstRow: true,
-    },
-  ];
 }
 
 function formatDate(date: Date): string {
@@ -181,27 +108,24 @@ function resolveAlignment(horizontal: string | undefined, numeric: boolean): Cel
   return numeric ? "right" : undefined;
 }
 
-async function parseSpreadsheet(path: string, buffer: ArrayBuffer): Promise<Sheet[]> {
-  if (path.toLowerCase().endsWith(".csv")) {
-    return parseCsv(new TextDecoder("utf-8").decode(buffer));
-  }
-
+async function parseWorkbook(buffer: ArrayBuffer): Promise<Sheet[]> {
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(buffer);
 
   return workbook.worksheets.map((worksheet) => {
-    const rows: CellData[][] = [];
+    const rows: SheetRow[] = [];
     let totalRows = 0;
     let maxCols = 0;
+    const sheetColBound = Math.min(worksheet.columnCount || MAX_COLS, MAX_COLS);
 
     worksheet.eachRow({ includeEmpty: false }, (row) => {
-      const colLimit = Math.min(row.cellCount, MAX_COLS);
+      const colLimit = Math.min(Math.max(sheetColBound, row.cellCount), MAX_COLS);
       const cells: CellData[] = [];
-      let hasContent = false;
+      let lastNonEmpty = 0;
       for (let col = 1; col <= colLimit; col += 1) {
         const cell = row.getCell(col);
         const formatted = formatCellValue(cell.value);
-        if (formatted.text) hasContent = true;
+        if (formatted.text) lastNonEmpty = col;
         const align = resolveAlignment(cell.alignment?.horizontal, formatted.numeric);
         cells.push({
           text: formatted.text,
@@ -210,17 +134,20 @@ async function parseSpreadsheet(path: string, buffer: ArrayBuffer): Promise<Shee
           italic: cell.font?.italic ? true : undefined,
         });
       }
-      if (!hasContent) return;
+      if (lastNonEmpty === 0) return;
+      const trimmedCells = cells.slice(0, lastNonEmpty);
       totalRows += 1;
-      if (cells.length > maxCols) maxCols = cells.length;
-      if (rows.length < MAX_ROWS) rows.push(cells);
+      if (trimmedCells.length > maxCols) maxCols = trimmedCells.length;
+      if (rows.length < MAX_ROWS) {
+        rows.push({ rowNumber: row.number, cells: trimmedCells });
+      }
     });
 
     const explicitWidths: (number | undefined)[] = [];
     for (let col = 1; col <= maxCols; col += 1) {
       explicitWidths.push(worksheet.getColumn(col).width);
     }
-    const firstRowHasExplicitBold = rows[0]?.some((c) => c.bold) ?? false;
+    const firstRowHasExplicitBold = rows[0]?.cells.some((c) => c.bold) ?? false;
 
     return {
       name: worksheet.name,
@@ -234,6 +161,7 @@ async function parseSpreadsheet(path: string, buffer: ArrayBuffer): Promise<Shee
 }
 
 export function XlsxViewer({ path }: { path: string }) {
+  "use no memo";
   const [sheets, setSheets] = useState<Sheet[] | null>(null);
   const [active, setActive] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -245,7 +173,7 @@ export function XlsxViewer({ path }: { path: string }) {
     setSheets(null);
     setError(null);
     readBinaryFile(path)
-      .then((buffer) => parseSpreadsheet(path, buffer))
+      .then((buffer) => parseWorkbook(buffer))
       .then(
         (parsed) => {
           if (cancelled) return;
@@ -266,7 +194,10 @@ export function XlsxViewer({ path }: { path: string }) {
   const fontSize = Math.round(13 * zoom.zoom);
   const maxCols = sheet?.maxCols ?? 0;
   const colSpan = maxCols + 1;
-  const rowNumWidth = Math.max(44, Math.round((String(sheet?.rows.length ?? 1).length * 8 + 20) * zoom.zoom));
+  const rowNumWidth = Math.max(
+    44,
+    Math.round((String(sheet?.rows[sheet.rows.length - 1]?.rowNumber ?? 1).length * 8 + 20) * zoom.zoom),
+  );
 
   const virtualizer = useVirtualizer({
     count: sheet?.rows.length ?? 0,
@@ -280,7 +211,7 @@ export function XlsxViewer({ path }: { path: string }) {
   const items = virtualizer.getVirtualItems();
   const top = items[0]?.start ?? 0;
   const bottom = items.length ? Math.max(0, virtualizer.getTotalSize() - items[items.length - 1].end) : 0;
-  const totalColWidth = sheet ? sheet.colWidths.reduce((sum, w) => sum + w, 0) || 1 : 1;
+  const totalColWidth = sheet ? sheet.colWidths.reduce((sum, w) => sum + Math.round(w * zoom.zoom), 0) : 0;
 
   return (
     <>
@@ -295,18 +226,18 @@ export function XlsxViewer({ path }: { path: string }) {
       />
       <ViewerState loading={!sheets && !error} error={error} label="Loading spreadsheet…" />
       {sheets && (
-        <div ref={scrollRef} className="sheet selectable" role="tabpanel">
+        <div ref={scrollRef} className="sheet selectable" style={{ overflowX: "auto" }} role="tabpanel">
           {sheet && sheet.totalRows > sheet.rows.length && (
             <div className="sheet-note">
               Showing first {sheet.rows.length.toLocaleString()} of {sheet.totalRows.toLocaleString()} rows
             </div>
           )}
           {sheet?.rows.length && maxCols > 0 ? (
-            <table style={{ fontSize }}>
+            <table style={{ fontSize, width: rowNumWidth + totalColWidth, minWidth: "100%" }}>
               <colgroup>
                 <col style={{ width: rowNumWidth }} />
                 {sheet.colWidths.map((w, i) => (
-                  <col key={i} style={{ width: `${((w / totalColWidth) * 100).toFixed(3)}%` }} />
+                  <col key={i} style={{ width: Math.round(w * zoom.zoom) }} />
                 ))}
               </colgroup>
               <thead>
@@ -336,9 +267,9 @@ export function XlsxViewer({ path }: { path: string }) {
                       style={{ minHeight: rowHeight }}
                       data-header={isHeader ? "true" : undefined}
                     >
-                      <td className="sheet-rn">{item.index + 1}</td>
+                      <td className="sheet-rn">{row.rowNumber}</td>
                       {sheet.colWidths.map((_, colIdx) => {
-                        const cell = row[colIdx];
+                        const cell = row.cells[colIdx];
                         const text = cell?.text ?? "";
                         return (
                           <td
