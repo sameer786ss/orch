@@ -1,4 +1,11 @@
-import { index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import {
+  index,
+  integer,
+  primaryKey,
+  sqliteTable,
+  text,
+  uniqueIndex,
+} from "drizzle-orm/sqlite-core";
 
 export const sqWorkspaceSandboxes = sqliteTable(
   "workspace_sandboxes",
@@ -36,7 +43,9 @@ export const sqRuns = sqliteTable(
   "runs",
   {
     id: text("id").primaryKey(),
-    threadId: text("thread_id").notNull(),
+    threadId: text("thread_id")
+      .notNull()
+      .references(() => sqThreads.id, { onDelete: "cascade" }),
     userId: text("user_id").notNull(),
     status: text("status").notNull(),
     startedAt: text("started_at").notNull(),
@@ -50,8 +59,12 @@ export const sqTimelineBlocks = sqliteTable(
   "timeline_blocks",
   {
     id: text("id").primaryKey(),
-    threadId: text("thread_id").notNull(),
-    runId: text("run_id").notNull(),
+    threadId: text("thread_id")
+      .notNull()
+      .references(() => sqThreads.id, { onDelete: "cascade" }),
+    runId: text("run_id")
+      .notNull()
+      .references(() => sqRuns.id, { onDelete: "cascade" }),
     seq: integer("seq").notNull(),
     kind: text("kind").notNull(),
     payloadJson: text("payload_json").notNull(),
@@ -59,34 +72,39 @@ export const sqTimelineBlocks = sqliteTable(
     finishedAt: text("finished_at"),
     durationMs: integer("duration_ms"),
   },
-  (t) => [index("idx_blocks_thread_seq").on(t.threadId, t.seq)],
+  (t) => [uniqueIndex("uq_blocks_thread_seq").on(t.threadId, t.seq)],
 );
 
 export const sqLlmMessages = sqliteTable(
   "llm_messages",
   {
     id: text("id").primaryKey(),
-    threadId: text("thread_id").notNull(),
+    threadId: text("thread_id")
+      .notNull()
+      .references(() => sqThreads.id, { onDelete: "cascade" }),
     seq: integer("seq").notNull(),
     role: text("role").notNull(),
     messageJson: text("message_json").notNull(),
     createdAt: text("created_at").notNull(),
   },
-  (t) => [index("idx_llm_thread_seq").on(t.threadId, t.seq)],
+  (t) => [uniqueIndex("uq_llm_thread_seq").on(t.threadId, t.seq)],
 );
 
 export const sqInteractions = sqliteTable(
   "interactions",
   {
     id: text("id").primaryKey(),
-    runId: text("run_id").notNull(),
-    threadId: text("thread_id").notNull(),
+    runId: text("run_id")
+      .notNull()
+      .references(() => sqRuns.id, { onDelete: "cascade" }),
+    threadId: text("thread_id")
+      .notNull()
+      .references(() => sqThreads.id, { onDelete: "cascade" }),
     userId: text("user_id").notNull(),
     kind: text("kind").notNull(),
     toolCallId: text("tool_call_id").notNull(),
     payloadJson: text("payload_json").notNull(),
     status: text("status").notNull(),
-    resolutionJson: text("resolution_json"),
     createdAt: text("created_at").notNull(),
     resolvedAt: text("resolved_at"),
   },

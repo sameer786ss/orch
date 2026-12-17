@@ -9,7 +9,6 @@ export interface CloudConfig {
   e2bTemplateId: string;
   composioApiKey: string;
   geminiApiKeys: string[];
-  sentryDsn: string;
   vapidPublicKey: string;
   vapidPrivateKey: string;
   vapidSubject: string;
@@ -48,7 +47,7 @@ export function loadCloudConfig(): CloudConfig {
   if (geminiApiKeys.length === 0) {
     throw new Error("GEMINI_API_KEYS must contain at least one API key");
   }
-  const vapidPrivateKey = requiredEnv("VAPID_PRIVATE_KEY");
+  requiredEnv("SENTRY_DSN");
 
   return {
     port: optionalInt("PORT", 8080),
@@ -61,11 +60,10 @@ export function loadCloudConfig(): CloudConfig {
     e2bTemplateId: process.env.E2B_TEMPLATE_ID?.trim() || "claude",
     composioApiKey: requiredEnv("COMPOSIO_API_KEY"),
     geminiApiKeys,
-    sentryDsn: requiredEnv("SENTRY_DSN"),
     vapidPublicKey: requiredEnv("VAPID_PUBLIC_KEY"),
-    vapidPrivateKey,
+    vapidPrivateKey: requiredEnv("VAPID_PRIVATE_KEY"),
     vapidSubject: process.env.VAPID_SUBJECT?.trim() || "mailto:sameer@orch.live",
-    actionTokenSecret: process.env.ACTION_TOKEN_SECRET?.trim() || vapidPrivateKey,
+    actionTokenSecret: requiredEnv("ACTION_TOKEN_SECRET"),
     maxSandboxLeasesPerUser: optionalInt("MAX_SANDBOX_LEASES_PER_USER", 4),
     maxSandboxLeasesTotal: optionalInt("MAX_SANDBOX_LEASES_TOTAL", 32),
   };

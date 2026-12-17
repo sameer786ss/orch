@@ -1,6 +1,8 @@
 import type { UserEventDto } from "@orch/protocol";
 
 const MAX_BUFFER_PER_USER = 1000;
+const MAX_TRACKED_USERS = 10_000;
+const IDLE_USER_TTL_MS = 60 * 60_000;
 
 export type UserEventPayload =
   | Omit<Extract<UserEventDto, { type: "thread_created" }>, "seq">
@@ -24,22 +26,52 @@ export type UserEventPayload =
   | Omit<Extract<UserEventDto, { type: "resync_required" }>, "seq">
   | Omit<Extract<UserEventDto, { type: "heartbeat" }>, "seq">;
 
+interface UserBufferState {
+  seq: number;
+  lastActiveAt: number;
+  history: UserEventDto[];
+}
+
 /**
- * Per-user monotonic event bus with in-memory ring buffer for fast micro-reconnect replay.
+ * Per-user monotonic event bus with bounded in-memory ring buffer and atomic subscribe+replay.
  */
 export class UserEventHub {
-  private readonly userSeq = new Map<string, number>();
+  private readonly users = new Map<string, UserBufferState>();
   private readonly userListeners = new Map<string, Set<(ev: UserEventDto) => void>>();
-  private readonly userHistory = new Map<string, UserEventDto[]>();
 
-  nextSeq(userId: string): number {
-    const next = (this.userSeq.get(userId) ?? 0) + 1;
-    this.userSeq.set(userId, next);
-    return next;
+  private getOrCreateState(userId: string): UserBufferState {
+    let state = this.users.get(userId);
+    if (state) {
+      state.lastActiveAt = Date.now();
+      return state;
+    }
+    this.pruneIdleUsers();
+    state = { seq: 0, lastActiveAt: Date.now(), history: [] };
+    this.users.set(userId, state);
+    return state;
+  }
+
+  private pruneIdleUsers(): void {
+    if (this.users.size < MAX_TRACKED_USERS) return;
+    const cutoff = Date.now() - IDLE_USER_TTL_MS;
+    for (const [uid, st] of this.users) {
+      if (this.userListeners.has(uid)) continue;
+      if (st.lastActiveAt < cutoff) {
+        this.users.delete(uid);
+      }
+    }
+    if (this.users.size >= MAX_TRACKED_USERS) {
+      for (const [uid] of this.users) {
+        if (this.users.size < MAX_TRACKED_USERS) break;
+        if (!this.userListeners.has(uid)) {
+          this.users.delete(uid);
+        }
+      }
+    }
   }
 
   currentSeq(userId: string): number {
-    return this.userSeq.get(userId) ?? 0;
+    return this.users.get(userId)?.seq ?? 0;
   }
 
   subscribeUser(userId: string, listener: (ev: UserEventDto) => void): () => void {
@@ -59,19 +91,33 @@ export class UserEventHub {
     };
   }
 
+  /** Atomically computes missed events since `lastSeq` and subscribes `listener` in the same turn. */
+  subscribeWithReplay(
+    userId: string,
+    lastSeq: number,
+    listener: (ev: UserEventDto) => void,
+  ): {
+    replay: { events: UserEventDto[]; resyncRequired: boolean; currentSeq: number };
+    unsubscribe: () => void;
+  } {
+    const replay = this.replaySince(userId, lastSeq);
+    const unsubscribe = this.subscribeUser(userId, listener);
+    return {
+      replay: { ...replay, currentSeq: this.currentSeq(userId) },
+      unsubscribe,
+    };
+  }
+
   publishUser(userId: string, event: UserEventPayload): UserEventDto {
-    const seq = this.nextSeq(userId);
+    const state = this.getOrCreateState(userId);
+    const isEphemeral = event.type === "heartbeat" || event.type === "resync_required";
+    const seq = isEphemeral ? state.seq : ++state.seq;
     const full = { ...event, seq } as UserEventDto;
 
-    if (full.type !== "heartbeat" && full.type !== "resync_required") {
-      let buf = this.userHistory.get(userId);
-      if (!buf) {
-        buf = [];
-        this.userHistory.set(userId, buf);
-      }
-      buf.push(full);
-      if (buf.length > MAX_BUFFER_PER_USER) {
-        buf.splice(0, buf.length - MAX_BUFFER_PER_USER);
+    if (!isEphemeral) {
+      state.history.push(full);
+      if (state.history.length > MAX_BUFFER_PER_USER) {
+        state.history.splice(0, state.history.length - MAX_BUFFER_PER_USER);
       }
     }
 
@@ -94,23 +140,23 @@ export class UserEventHub {
     if (!Number.isFinite(lastSeq) || lastSeq <= 0) {
       return { events: [], resyncRequired: false };
     }
-    const latest = this.currentSeq(userId);
+    const state = this.users.get(userId);
+    const latest = state?.seq ?? 0;
     if (lastSeq > latest) {
       return { events: [], resyncRequired: true };
     }
     if (lastSeq === latest) {
       return { events: [], resyncRequired: false };
     }
-    const buf = this.userHistory.get(userId);
-    if (!buf || buf.length === 0) {
+    if (!state || state.history.length === 0) {
       return { events: [], resyncRequired: true };
     }
-    const oldest = buf[0]!;
+    const oldest = state.history[0]!;
     if (lastSeq < oldest.seq - 1) {
       return { events: [], resyncRequired: true };
     }
     return {
-      events: buf.filter((ev) => ev.seq > lastSeq),
+      events: state.history.filter((ev) => ev.seq > lastSeq),
       resyncRequired: false,
     };
   }

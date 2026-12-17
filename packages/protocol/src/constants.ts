@@ -1,3 +1,5 @@
+export const ORCH_VERSION = "1.1.0";
+
 export const COMPACTION_THRESHOLD_RATIO = 0.80;
 export const COMPACTION_THRESHOLD_PCT = 80;
 
@@ -12,6 +14,7 @@ export const MAX_WEB_SEARCH_RESULTS = 5;
 export const STREAM_KEEPALIVE_SECS = 15;
 export const COMMAND_FOREGROUND_TIMEOUT_MS = 30_000;
 export const E2B_IDLE_PAUSE_SECS = 40;
+export const E2B_SANDBOX_SAFETY_TIMEOUT_SECS = 300;
 export const MONTHLY_BUDGET_USD = 20;
 
 export const CLOUD_DEFAULT_WORKSPACE = "cloud://default";
@@ -22,6 +25,7 @@ export const DEFAULT_WORKSPACE_LABEL = "Default";
 export const DEFAULT_CLOUD_API_URL = "https://api.orch.live";
 export const DEFAULT_WEB_APP_URL = "https://orch.live";
 export const DEFAULT_APP_URL = "https://code.orch.live";
+export const ALLOWED_CORS_ORIGINS = [DEFAULT_APP_URL, DEFAULT_WEB_APP_URL] as const;
 
 export const NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1";
 export const GEMINI_OPENAI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai";

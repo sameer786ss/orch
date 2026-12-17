@@ -1,10 +1,14 @@
+import type { InteractionDto, TimelineBlockDto } from "@orch/protocol";
 import {
-  doublePrecision,
+  bigint,
   index,
   integer,
+  jsonb,
+  numeric,
   pgTable,
   primaryKey,
   text,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
 
 export const pgWorkspaceSandboxes = pgTable(
@@ -43,7 +47,9 @@ export const pgRuns = pgTable(
   "runs",
   {
     id: text("id").primaryKey(),
-    threadId: text("thread_id").notNull(),
+    threadId: text("thread_id")
+      .notNull()
+      .references(() => pgThreads.id, { onDelete: "cascade" }),
     userId: text("user_id").notNull(),
     status: text("status").notNull(),
     startedAt: text("started_at").notNull(),
@@ -57,43 +63,56 @@ export const pgTimelineBlocks = pgTable(
   "timeline_blocks",
   {
     id: text("id").primaryKey(),
-    threadId: text("thread_id").notNull(),
-    runId: text("run_id").notNull(),
+    threadId: text("thread_id")
+      .notNull()
+      .references(() => pgThreads.id, { onDelete: "cascade" }),
+    runId: text("run_id")
+      .notNull()
+      .references(() => pgRuns.id, { onDelete: "cascade" }),
     seq: integer("seq").notNull(),
     kind: text("kind").notNull(),
-    payloadJson: text("payload_json").notNull(),
+    payloadJson: jsonb("payload_json").$type<TimelineBlockDto>().notNull(),
     startedAt: text("started_at").notNull(),
     finishedAt: text("finished_at"),
     durationMs: integer("duration_ms"),
   },
-  (t) => [index("idx_blocks_thread_seq").on(t.threadId, t.seq)],
+  (t) => [
+    uniqueIndex("uq_blocks_thread_seq").on(t.threadId, t.seq),
+  ],
 );
 
 export const pgLlmMessages = pgTable(
   "llm_messages",
   {
     id: text("id").primaryKey(),
-    threadId: text("thread_id").notNull(),
+    threadId: text("thread_id")
+      .notNull()
+      .references(() => pgThreads.id, { onDelete: "cascade" }),
     seq: integer("seq").notNull(),
     role: text("role").notNull(),
-    messageJson: text("message_json").notNull(),
+    messageJson: jsonb("message_json").notNull(),
     createdAt: text("created_at").notNull(),
   },
-  (t) => [index("idx_llm_thread_seq").on(t.threadId, t.seq)],
+  (t) => [
+    uniqueIndex("uq_llm_thread_seq").on(t.threadId, t.seq),
+  ],
 );
 
 export const pgInteractions = pgTable(
   "interactions",
   {
     id: text("id").primaryKey(),
-    runId: text("run_id").notNull(),
-    threadId: text("thread_id").notNull(),
+    runId: text("run_id")
+      .notNull()
+      .references(() => pgRuns.id, { onDelete: "cascade" }),
+    threadId: text("thread_id")
+      .notNull()
+      .references(() => pgThreads.id, { onDelete: "cascade" }),
     userId: text("user_id").notNull(),
     kind: text("kind").notNull(),
     toolCallId: text("tool_call_id").notNull(),
-    payloadJson: text("payload_json").notNull(),
+    payloadJson: jsonb("payload_json").$type<InteractionDto>().notNull(),
     status: text("status").notNull(),
-    resolutionJson: text("resolution_json"),
     createdAt: text("created_at").notNull(),
     resolvedAt: text("resolved_at"),
   },
@@ -134,9 +153,11 @@ export const pgBudgetUsage = pgTable(
   {
     userId: text("user_id").notNull(),
     monthStart: text("month_start").notNull(),
-    spentUsd: doublePrecision("spent_usd").notNull().default(0),
-    inputTokens: integer("input_tokens").notNull().default(0),
-    outputTokens: integer("output_tokens").notNull().default(0),
+    spentUsd: numeric("spent_usd", { precision: 14, scale: 6, mode: "number" })
+      .notNull()
+      .default(0),
+    inputTokens: bigint("input_tokens", { mode: "number" }).notNull().default(0),
+    outputTokens: bigint("output_tokens", { mode: "number" }).notNull().default(0),
     updatedAt: text("updated_at").notNull(),
   },
   (t) => [primaryKey({ columns: [t.userId, t.monthStart] })],
@@ -149,7 +170,7 @@ export const pgPushEndpoints = pgTable(
     userId: text("user_id").notNull(),
     platform: text("platform").notNull(),
     fcmToken: text("fcm_token"),
-    webSubscriptionJson: text("web_subscription_json"),
+    webSubscriptionJson: jsonb("web_subscription_json"),
     deviceLabel: text("device_label"),
     updatedAt: text("updated_at").notNull(),
   },

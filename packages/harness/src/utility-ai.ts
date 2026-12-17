@@ -8,6 +8,29 @@ export interface LlmEndpointConfig {
   apiKey: string;
 }
 
+const MAX_CACHED_CLIENTS = 32;
+const clientPool = new Map<string, OpenAI>();
+
+export function getOpenAiClient(endpoint: LlmEndpointConfig): OpenAI {
+  const key = `${endpoint.baseUrl}\0${endpoint.apiKey}`;
+  const existing = clientPool.get(key);
+  if (existing) {
+    clientPool.delete(key);
+    clientPool.set(key, existing);
+    return existing;
+  }
+  const client = new OpenAI({
+    baseURL: endpoint.baseUrl,
+    apiKey: endpoint.apiKey,
+  });
+  if (clientPool.size >= MAX_CACHED_CLIENTS) {
+    const oldest = clientPool.keys().next().value;
+    if (oldest) clientPool.delete(oldest);
+  }
+  clientPool.set(key, client);
+  return client;
+}
+
 const ThreadTitleResultSchema = z.object({
   title: z.string().min(1).max(80),
 });
@@ -29,15 +52,13 @@ function parseJsonObject<T>(raw: string, schema: z.ZodType<T>): T | null {
     return null;
   }
 }
+
 export async function generateThreadTitle(opts: {
   endpoint: LlmEndpointConfig;
   userPrompt: string;
   signal?: AbortSignal;
 }): Promise<string> {
-  const client = new OpenAI({
-    baseURL: opts.endpoint.baseUrl,
-    apiKey: opts.endpoint.apiKey,
-  });
+  const client = getOpenAiClient(opts.endpoint);
 
   const completion = await client.chat.completions.create(
     {
@@ -70,19 +91,31 @@ function serializeMessagesForCompaction(messages: readonly ChatCompletionMessage
   const lines: string[] = [];
   for (const msg of messages) {
     const role = msg.role.toUpperCase();
-    if (typeof msg.content === "string") {
+    if (msg.role === "tool") {
+      const text =
+        typeof msg.content === "string"
+          ? msg.content
+          : JSON.stringify(msg.content);
+      lines.push(`[TOOL ${msg.tool_call_id}] ${text.slice(0, 1500)}`);
+      continue;
+    }
+    if (typeof msg.content === "string" && msg.content) {
       lines.push(`[${role}] ${msg.content.slice(0, 3000)}`);
     } else if (Array.isArray(msg.content)) {
       const textParts = msg.content
         .map((p) => (p.type === "text" ? p.text : `[${p.type}]`))
         .join(" ");
-      lines.push(`[${role}] ${textParts.slice(0, 3000)}`);
+      if (textParts) lines.push(`[${role}] ${textParts.slice(0, 3000)}`);
     }
     if ("tool_calls" in msg && Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0) {
-      const names = msg.tool_calls
-        .map((tc) => ("function" in tc ? tc.function.name : tc.type))
+      const calls = msg.tool_calls
+        .map((tc) =>
+          "function" in tc
+            ? `${tc.id}:${tc.function.name}(${tc.function.arguments.slice(0, 400)})`
+            : tc.type,
+        )
         .join(", ");
-      lines.push(`[ASSISTANT TOOL_CALLS] ${names}`);
+      lines.push(`[ASSISTANT TOOL_CALLS] ${calls}`);
     }
   }
   return lines.join("\n\n");
@@ -95,10 +128,7 @@ export async function compactMessagesWithUtilityModel(opts: {
   keptMessages?: readonly ChatCompletionMessageParam[];
   signal?: AbortSignal;
 }): Promise<{ summary: string; estimatedTokensAfter: number }> {
-  const client = new OpenAI({
-    baseURL: opts.endpoint.baseUrl,
-    apiKey: opts.endpoint.apiKey,
-  });
+  const client = getOpenAiClient(opts.endpoint);
 
   const transcript = serializeMessagesForCompaction(opts.messagesToCompact);
   const inputBlock = [

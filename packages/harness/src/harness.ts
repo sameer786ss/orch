@@ -22,9 +22,11 @@ import {
 } from "@orch/protocol";
 import type { OrchStorage, StoredLlmMessage, StoredThreadRecord } from "@orch/storage";
 import { randomUUID } from "node:crypto";
-import OpenAI from "openai";
+import type OpenAI from "openai";
 import type {
   ChatCompletionContentPart,
+  ChatCompletionCreateParamsNonStreaming,
+  ChatCompletionCreateParamsStreaming,
   ChatCompletionMessageParam,
   ChatCompletionTool,
 } from "openai/resources/chat/completions";
@@ -34,15 +36,18 @@ import {
   RunCommandParamsSchema,
   SubagentParamsSchema,
   WebSearchToolParamsSchema,
+  appendMultimodalFollowup,
   buildCoreToolDefinitions,
   buildSubagentTools,
   executeDirectExecutionTool,
   normalizeComposioToolsForOpenAi,
+  parseToolCallArguments,
   type HarnessGatewayClient,
 } from "./tools.ts";
 import {
   compactMessagesWithUtilityModel,
   generateThreadTitle,
+  getOpenAiClient,
   type LlmEndpointConfig,
 } from "./utility-ai.ts";
 
@@ -52,6 +57,14 @@ const MAX_SUBAGENT_STEPS = 16;
 
 const BASE_SYSTEM_PROMPT = `You are Orch, an expert AI software engineering assistant.
 Work carefully inside the active workspace, inspect relevant files before editing, verify changes with relevant commands when appropriate, and communicate concisely.`;
+
+type StreamingParamsWithReasoning = ChatCompletionCreateParamsStreaming & {
+  reasoning_effort?: ThinkingLevel;
+};
+
+type NonStreamingParamsWithReasoning = ChatCompletionCreateParamsNonStreaming & {
+  reasoning_effort?: ThinkingLevel;
+};
 
 export interface OrchHarnessDeps {
   storage: OrchStorage;
@@ -100,6 +113,7 @@ interface ActiveRunState {
   liveBlocks: Map<string, TimelineBlockDto>;
   interactionWaiters: Map<string, PendingWaiter>;
   lastFlushAt: number;
+  flushChain: Promise<void>;
   runPromise: Promise<void>;
 }
 
@@ -139,6 +153,7 @@ function extractCommandPrefixPattern(command: string): string {
 export class OrchHarness {
   private readonly activeRuns = new Map<string, ActiveRunState>();
   private readonly activeRunByThread = new Map<string, ActiveRunState>();
+  private readonly startingThreads = new Set<string>();
 
   constructor(readonly deps: OrchHarnessDeps) {}
 
@@ -179,12 +194,15 @@ export class OrchHarness {
 
     const blocks = Array.from(mergedMap.values()).sort((a, b) => a.seq - b.seq);
     const snapshotSeq = this.deps.events.currentSeq(userId);
+    const activeRun =
+      active?.run ??
+      (thread.activeRunId
+        ? await this.deps.storage.getActiveRunForThread(userId, threadId)
+        : null);
 
     return {
       thread: toThreadSummary(thread),
-      activeRun: active?.run ?? thread.activeRunId
-        ? active?.run ?? (await this.deps.storage.getActiveRunForThread(userId, threadId))
-        : null,
+      activeRun,
       blocks,
       pendingInteractions,
       snapshotSeq,
@@ -245,90 +263,91 @@ export class OrchHarness {
     threadId: string,
     req: SendPromptRequestDto,
   ): Promise<{ run: RunInfoDto; userBlock: TimelineBlockDto }> {
-    const thread = await this.deps.storage.getThread(userId, threadId);
-    if (!thread) throw OrchError.notFound(`Thread not found: ${threadId}`);
-
-    if (this.activeRunByThread.has(threadId)) {
+    if (this.activeRunByThread.has(threadId) || this.startingThreads.has(threadId)) {
       throw OrchError.conflict("A run is already active on this thread; use steer instead.");
     }
+    this.startingThreads.add(threadId);
 
-    await this.deps.checkBudgetBeforeRun?.(userId);
+    try {
+      const thread = await this.deps.storage.getThread(userId, threadId);
+      if (!thread) throw OrchError.notFound(`Thread not found: ${threadId}`);
 
-    const nextModelId = req.modelId || thread.modelId || DEFAULT_MODEL_ID;
-    const nextThinking = req.thinkingLevel || thread.thinkingLevel || DEFAULT_THINKING_LEVEL;
-    if (nextModelId !== thread.modelId || nextThinking !== thread.thinkingLevel) {
-      await this.deps.storage.updateThread(userId, threadId, {
-        modelId: nextModelId,
-        thinkingLevel: nextThinking,
+      await this.deps.checkBudgetBeforeRun?.(userId);
+
+      const nextModelId = req.modelId || thread.modelId || DEFAULT_MODEL_ID;
+      const nextThinking = req.thinkingLevel || thread.thinkingLevel || DEFAULT_THINKING_LEVEL;
+      if (nextModelId !== thread.modelId || nextThinking !== thread.thinkingLevel) {
+        await this.deps.storage.updateThread(userId, threadId, {
+          modelId: nextModelId,
+          thinkingLevel: nextThinking,
+        });
+      }
+
+      const run = await this.deps.storage.createRun({
+        id: `run_${randomUUID()}`,
+        threadId,
+        userId,
       });
+
+      const now = Date.now();
+      const userBlock = await this.deps.storage.insertBlock({
+        kind: "user",
+        id: `blk_${randomUUID()}`,
+        threadId,
+        runId: run.id,
+        text: req.text,
+        ...(req.attachments.length > 0 ? { attachments: req.attachments } : {}),
+        startedAt: now,
+        finishedAt: now,
+        durationMs: 0,
+      });
+
+      const modelDef = findModelDefinition(nextModelId);
+      await this.deps.storage.appendLlmMessage({
+        id: `msg_${randomUUID()}`,
+        threadId,
+        role: "user",
+        messageJson: toUserOpenAiMessage(req.text, req.attachments, modelDef.vision),
+        createdAt: new Date(now).toISOString(),
+      });
+
+      const updatedThread = (await this.deps.storage.updateThread(userId, threadId, {}))!;
+      this.deps.events.publishUser(userId, { type: "run_started", threadId, run });
+      this.deps.events.publishUser(userId, { type: "block_started", threadId, block: userBlock });
+      this.deps.events.publishUser(userId, { type: "block_finished", threadId, block: userBlock });
+      this.deps.events.publishUser(userId, {
+        type: "thread_updated",
+        thread: toThreadSummary(updatedThread),
+      });
+
+      const state: ActiveRunState = {
+        run,
+        userId,
+        threadId,
+        workspaceUri: updatedThread.workspaceUri,
+        abortController: new AbortController(),
+        steerQueue: [],
+        liveBlocks: new Map(),
+        interactionWaiters: new Map(),
+        lastFlushAt: 0,
+        flushChain: Promise.resolve(),
+        runPromise: Promise.resolve(),
+      };
+      this.activeRuns.set(run.id, state);
+      this.activeRunByThread.set(threadId, state);
+
+      if (updatedThread.title === "New conversation" && req.text.trim()) {
+        void this.autoGenerateTitle(userId, threadId, req.text, state.abortController.signal);
+      }
+
+      state.runPromise = this.executeRunLoop(state, updatedThread).catch((err) => {
+        this.deps.onError?.(err, `run:${run.id}`);
+      });
+
+      return { run, userBlock };
+    } finally {
+      this.startingThreads.delete(threadId);
     }
-
-    const run = await this.deps.storage.createRun({
-      id: `run_${randomUUID()}`,
-      threadId,
-      userId,
-    });
-
-    const now = Date.now();
-    const userSeq = await this.deps.storage.nextBlockSeq(threadId);
-    const userBlock: TimelineBlockDto = {
-      kind: "user",
-      id: `blk_${randomUUID()}`,
-      threadId,
-      runId: run.id,
-      seq: userSeq,
-      text: req.text,
-      ...(req.attachments.length > 0 ? { attachments: req.attachments } : {}),
-      startedAt: now,
-      finishedAt: now,
-      durationMs: 0,
-    };
-    await this.deps.storage.upsertBlock(userBlock);
-
-    const modelDef = findModelDefinition(nextModelId);
-    const llmSeq = await this.deps.storage.nextLlmSeq(threadId);
-    await this.deps.storage.appendLlmMessage({
-      id: `msg_${randomUUID()}`,
-      threadId,
-      seq: llmSeq,
-      role: "user",
-      messageJson: toUserOpenAiMessage(req.text, req.attachments, modelDef.vision),
-      createdAt: new Date(now).toISOString(),
-    });
-
-    const updatedThread = (await this.deps.storage.updateThread(userId, threadId, {}))!;
-    this.deps.events.publishUser(userId, { type: "run_started", threadId, run });
-    this.deps.events.publishUser(userId, { type: "block_started", threadId, block: userBlock });
-    this.deps.events.publishUser(userId, { type: "block_finished", threadId, block: userBlock });
-    this.deps.events.publishUser(userId, {
-      type: "thread_updated",
-      thread: toThreadSummary(updatedThread),
-    });
-
-    const state: ActiveRunState = {
-      run,
-      userId,
-      threadId,
-      workspaceUri: updatedThread.workspaceUri,
-      abortController: new AbortController(),
-      steerQueue: [],
-      liveBlocks: new Map(),
-      interactionWaiters: new Map(),
-      lastFlushAt: 0,
-      runPromise: Promise.resolve(),
-    };
-    this.activeRuns.set(run.id, state);
-    this.activeRunByThread.set(threadId, state);
-
-    if (updatedThread.title === "New conversation" && req.text.trim()) {
-      void this.autoGenerateTitle(userId, threadId, req.text, state.abortController.signal);
-    }
-
-    state.runPromise = this.executeRunLoop(state, updatedThread).catch((err) => {
-      this.deps.onError?.(err, `run:${run.id}`);
-    });
-
-    return { run, userBlock };
   }
 
   async steerThread(
@@ -388,6 +407,13 @@ export class OrchHarness {
     const thread = await this.deps.storage.getThread(userId, existing.threadId);
     if (!thread) throw OrchError.notFound(`Thread not found: ${existing.threadId}`);
 
+    const resolved = await this.deps.storage.resolveInteraction(interactionId, input);
+    if (!resolved) {
+      const latest = await this.deps.storage.getInteraction(interactionId);
+      if (!latest) throw OrchError.notFound(`Interaction not found: ${interactionId}`);
+      return latest;
+    }
+
     if (existing.kind === "approval" && input.decision) {
       if (input.decision === "always_allow_command") {
         await this.deps.storage.createToolPolicy({
@@ -408,8 +434,6 @@ export class OrchHarness {
       }
     }
 
-    const resolved = await this.deps.storage.resolveInteraction(interactionId, input);
-    if (!resolved) throw OrchError.notFound(`Interaction not found: ${interactionId}`);
     const { userId: _uid, ...dto } = resolved;
 
     this.deps.events.publishUser(userId, {
@@ -491,17 +515,24 @@ export class OrchHarness {
     let currentThread = thread;
     let currentWorkedBlock: Extract<TimelineBlockDto, { kind: "worked" }> | null = null;
     let currentResponseBlock: Extract<TimelineBlockDto, { kind: "response" }> | null = null;
+    let compactionSkippedAtLlmCount = -1;
 
     const cloneBlock = <T extends TimelineBlockDto>(block: T): T => structuredClone(block);
 
-    const flushBlock = async (block: TimelineBlockDto, force = false) => {
+    const flushBlock = (block: TimelineBlockDto, force = false): Promise<void> => {
       const snapshot = cloneBlock(block);
       state.liveBlocks.set(block.id, snapshot);
       const now = Date.now();
-      if (force || now - state.lastFlushAt >= CHECKPOINT_FLUSH_MS) {
-        state.lastFlushAt = now;
-        await this.deps.storage.upsertBlock(snapshot).catch(() => undefined);
+      if (!force && now - state.lastFlushAt < CHECKPOINT_FLUSH_MS) {
+        return Promise.resolve();
       }
+      state.lastFlushAt = now;
+      state.flushChain = state.flushChain
+        .then(() => this.deps.storage.updateBlock(snapshot))
+        .catch((err) => {
+          this.deps.onError?.(err, `flushBlock:${block.id}`);
+        });
+      return force ? state.flushChain : Promise.resolve();
     };
 
     const ensureWorkedBlock = async (): Promise<Extract<TimelineBlockDto, { kind: "worked" }>> => {
@@ -510,25 +541,25 @@ export class OrchHarness {
       }
       if (currentWorkedBlock) return currentWorkedBlock;
       const now = Date.now();
-      const seq = await this.deps.storage.nextBlockSeq(threadId);
-      currentWorkedBlock = {
+      await state.flushChain;
+      const inserted = (await this.deps.storage.insertBlock({
         kind: "worked",
         id: `blk_${randomUUID()}`,
         threadId,
         runId: run.id,
-        seq,
         items: [],
         startedAt: now,
         finishedAt: null,
         durationMs: null,
-      };
-      await flushBlock(currentWorkedBlock, true);
+      })) as Extract<TimelineBlockDto, { kind: "worked" }>;
+      currentWorkedBlock = inserted;
+      state.liveBlocks.set(inserted.id, cloneBlock(inserted));
       this.deps.events.publishUser(userId, {
         type: "block_started",
         threadId,
-        block: cloneBlock(currentWorkedBlock),
+        block: cloneBlock(inserted),
       });
-      return currentWorkedBlock;
+      return inserted;
     };
 
     const closeWorkedBlock = async () => {
@@ -555,25 +586,25 @@ export class OrchHarness {
       }
       if (currentResponseBlock) return currentResponseBlock;
       const now = Date.now();
-      const seq = await this.deps.storage.nextBlockSeq(threadId);
-      currentResponseBlock = {
+      await state.flushChain;
+      const inserted = (await this.deps.storage.insertBlock({
         kind: "response",
         id: `blk_${randomUUID()}`,
         threadId,
         runId: run.id,
-        seq,
         text: "",
         startedAt: now,
         finishedAt: null,
         durationMs: null,
-      };
-      await flushBlock(currentResponseBlock, true);
+      })) as Extract<TimelineBlockDto, { kind: "response" }>;
+      currentResponseBlock = inserted;
+      state.liveBlocks.set(inserted.id, cloneBlock(inserted));
       this.deps.events.publishUser(userId, {
         type: "block_started",
         threadId,
-        block: cloneBlock(currentResponseBlock),
+        block: cloneBlock(inserted),
       });
-      return currentResponseBlock;
+      return inserted;
     };
 
     const closeResponseBlock = async () => {
@@ -601,26 +632,23 @@ export class OrchHarness {
         await closeWorkedBlock();
 
         const now = Date.now();
-        const userBlock: TimelineBlockDto = {
+        const userBlock = await this.deps.storage.insertBlock({
           kind: "user",
           id: `blk_${randomUUID()}`,
           threadId,
           runId: run.id,
-          seq: await this.deps.storage.nextBlockSeq(threadId),
           text: steer.text,
           ...(steer.attachments.length > 0 ? { attachments: steer.attachments } : {}),
           startedAt: now,
           finishedAt: now,
           durationMs: 0,
-        };
-        await this.deps.storage.upsertBlock(userBlock);
+        });
         this.deps.events.publishUser(userId, { type: "block_started", threadId, block: userBlock });
         this.deps.events.publishUser(userId, { type: "block_finished", threadId, block: userBlock });
 
         await this.deps.storage.appendLlmMessage({
           id: `msg_${randomUUID()}`,
           threadId,
-          seq: await this.deps.storage.nextLlmSeq(threadId),
           role: "user",
           messageJson: toUserOpenAiMessage(steer.text, steer.attachments, allowVision),
           createdAt: new Date(now).toISOString(),
@@ -665,17 +693,29 @@ export class OrchHarness {
         await this.deps.checkBudgetBeforeRun?.(userId);
         await drainSteerQueue(modelDef.vision);
 
-        // 80% context compaction check using official OpenAI prompt_tokens
         currentThread = (await this.deps.storage.getThread(userId, threadId)) ?? currentThread;
-        if (currentThread.lastPromptTokens >= COMPACTION_THRESHOLD_RATIO * modelDef.contextWindow) {
-          await this.runCompaction(state, currentThread, modelDef.contextWindow, flushBlock);
-          currentThread = (await this.deps.storage.getThread(userId, threadId)) ?? currentThread;
-        }
-
-        const llmRows = await this.deps.storage.listLlmMessages(
+        let llmRows = await this.deps.storage.listLlmMessages(
           threadId,
           currentThread.summaryUpToSeq,
         );
+
+        if (
+          currentThread.lastPromptTokens >= COMPACTION_THRESHOLD_RATIO * modelDef.contextWindow &&
+          llmRows.length > compactionSkippedAtLlmCount
+        ) {
+          const compacted = await this.runCompaction(state, currentThread, modelDef.contextWindow);
+          if (!compacted) {
+            compactionSkippedAtLlmCount = llmRows.length;
+          } else {
+            compactionSkippedAtLlmCount = -1;
+            currentThread = (await this.deps.storage.getThread(userId, threadId)) ?? currentThread;
+            llmRows = await this.deps.storage.listLlmMessages(
+              threadId,
+              currentThread.summaryUpToSeq,
+            );
+          }
+        }
+
         const integrationNote =
           connectedToolkits.length > 0
             ? `\nConnected user integrations available via Composio meta-tools: ${connectedToolkits.join(", ")}.`
@@ -693,7 +733,7 @@ export class OrchHarness {
         ];
 
         const endpoint = await this.deps.resolveMainLlmEndpoint();
-        const openai = new OpenAI({ baseURL: endpoint.baseUrl, apiKey: endpoint.apiKey });
+        const openai = getOpenAiClient(endpoint);
 
         let activeThoughtItem: Extract<WorkedItemDto, { type: "thought" }> | null = null;
 
@@ -716,22 +756,20 @@ export class OrchHarness {
             threadId,
             runId: run.id,
             blockId: worked.id,
-            item: closed,
+            item: structuredClone(closed),
           });
         };
 
-        const stream = await openai.chat.completions.create(
-          {
-            model: currentThread.modelId,
-            messages: openAiMessages,
-            tools: allTools,
-            max_tokens: modelDef.maxTokens,
-            stream: true,
-            stream_options: { include_usage: true },
-            reasoning_effort: currentThread.thinkingLevel,
-          } as never,
-          { signal },
-        );
+        const streamParams: StreamingParamsWithReasoning = {
+          model: currentThread.modelId,
+          messages: openAiMessages,
+          tools: allTools,
+          max_tokens: modelDef.maxTokens,
+          stream: true,
+          stream_options: { include_usage: true },
+          ...(modelDef.reasoning ? { reasoning_effort: currentThread.thinkingLevel } : {}),
+        };
+        const stream = await openai.chat.completions.create(streamParams, { signal });
 
         let assistantContent = "";
         let usageReport: { prompt_tokens?: number; completion_tokens?: number } | null = null;
@@ -744,7 +782,7 @@ export class OrchHarness {
         const toolCalls: AccumulatedToolCall[] = [];
         const toolCallsByKey = new Map<string, AccumulatedToolCall>();
 
-        for await (const chunk of stream as unknown as AsyncIterable<OpenAI.Chat.Completions.ChatCompletionChunk>) {
+        for await (const chunk of stream as AsyncIterable<OpenAI.Chat.Completions.ChatCompletionChunk>) {
           if (chunk.usage) {
             usageReport = chunk.usage;
           }
@@ -783,11 +821,11 @@ export class OrchHarness {
                 threadId,
                 runId: run.id,
                 blockId: worked.id,
-                item: { ...activeThoughtItem },
+                item: structuredClone(activeThoughtItem),
               });
             } else {
               activeThoughtItem.text += reasoningDelta;
-              await flushBlock(worked, false);
+              void flushBlock(worked, false);
               this.deps.events.publishUser(userId, {
                 type: "worked_item_delta",
                 threadId,
@@ -804,7 +842,7 @@ export class OrchHarness {
             assistantContent += delta.content;
             const resp = await ensureResponseBlock();
             resp.text += delta.content;
-            await flushBlock(resp, false);
+            void flushBlock(resp, false);
             this.deps.events.publishUser(userId, {
               type: "block_delta",
               threadId,
@@ -837,7 +875,10 @@ export class OrchHarness {
               if (tcDelta.function?.name) {
                 if (!entry.function.name) {
                   entry.function.name = tcDelta.function.name;
-                } else if (tcDelta.function.name !== entry.function.name && !tcDelta.id) {
+                } else if (
+                  tcDelta.function.name !== entry.function.name &&
+                  !entry.function.name.endsWith(tcDelta.function.name)
+                ) {
                   entry.function.name += tcDelta.function.name;
                 }
               }
@@ -889,7 +930,6 @@ export class OrchHarness {
         await this.deps.storage.appendLlmMessage({
           id: `msg_${randomUUID()}`,
           threadId,
-          seq: await this.deps.storage.nextLlmSeq(threadId),
           role: "assistant",
           messageJson: assistantMsg,
           createdAt: new Date().toISOString(),
@@ -908,19 +948,9 @@ export class OrchHarness {
 
         for (const tc of normalizedToolCalls) {
           const toolName = tc.function.name;
-          let parsedArgs: Record<string, unknown> = {};
-          let argsJsonError: string | null = null;
-          try {
-            const decoded = tc.function.arguments ? JSON.parse(tc.function.arguments) : {};
-            if (decoded && typeof decoded === "object" && !Array.isArray(decoded)) {
-              parsedArgs = decoded as Record<string, unknown>;
-            } else {
-              argsJsonError = "Tool arguments must be a JSON object.";
-            }
-          } catch (err) {
-            argsJsonError =
-              err instanceof Error ? `Invalid tool JSON arguments: ${err.message}` : "Invalid tool JSON arguments.";
-          }
+          const { args: parsedArgs, error: argsJsonError } = parseToolCallArguments(
+            tc.function.arguments,
+          );
 
           let toolItem: Extract<WorkedItemDto, { type: "tool_call" }> = {
             type: "tool_call",
@@ -940,7 +970,7 @@ export class OrchHarness {
             threadId,
             runId: run.id,
             blockId: worked.id,
-            item: toolItem,
+            item: structuredClone(toolItem),
           });
 
           let toolResultPayload: unknown;
@@ -1036,16 +1066,7 @@ export class OrchHarness {
                 modelDef.vision,
               );
               toolResultPayload = execRes.output;
-              if (execRes.imageAttachment) {
-                multimodalFollowups.push({
-                  type: "text",
-                  text: `[Attached image from view_file: ${execRes.imageAttachment.path}]`,
-                });
-                multimodalFollowups.push({
-                  type: "image_url",
-                  image_url: { url: execRes.imageAttachment.dataUrl },
-                });
-              }
+              appendMultimodalFollowup(multimodalFollowups, execRes.imageAttachment);
             }
           } catch (err) {
             if (signal.aborted) throw err;
@@ -1069,13 +1090,12 @@ export class OrchHarness {
             threadId,
             runId: run.id,
             blockId: worked.id,
-            item: toolItem,
+            item: structuredClone(toolItem),
           });
 
           await this.deps.storage.appendLlmMessage({
             id: `msg_${randomUUID()}`,
             threadId,
-            seq: await this.deps.storage.nextLlmSeq(threadId),
             role: "tool",
             messageJson: {
               role: "tool",
@@ -1093,7 +1113,6 @@ export class OrchHarness {
           await this.deps.storage.appendLlmMessage({
             id: `msg_${randomUUID()}`,
             threadId,
-            seq: await this.deps.storage.nextLlmSeq(threadId),
             role: "user",
             messageJson: { role: "user", content: multimodalFollowups },
             createdAt: new Date().toISOString(),
@@ -1111,6 +1130,7 @@ export class OrchHarness {
     } finally {
       await closeResponseBlock().catch(() => undefined);
       await closeWorkedBlock().catch(() => undefined);
+      await state.flushChain.catch(() => undefined);
       await this.expireRunInteractions(userId, run.id).catch(() => undefined);
 
       const finishedRun = await this.deps.storage.updateRunStatus(run.id, finalStatus, {
@@ -1154,6 +1174,9 @@ export class OrchHarness {
     );
     if (updatedRun) state.run = updatedRun;
 
+    const latestThread =
+      (await this.deps.storage.getThread(state.userId, state.threadId)) ?? thread;
+
     this.deps.events.publishUser(state.userId, {
       type: "interaction_required",
       threadId: state.threadId,
@@ -1162,13 +1185,15 @@ export class OrchHarness {
     this.deps.events.publishUser(state.userId, {
       type: "thread_updated",
       thread: toThreadSummary({
-        ...thread,
+        ...latestThread,
         activeRunId: state.run.id,
         activeRunStatus: "waiting_interaction",
       }),
     });
 
-    void this.deps.onInteractionCreated?.(state.userId, thread, interaction).catch(() => undefined);
+    void this.deps.onInteractionCreated
+      ?.(state.userId, latestThread, interaction)
+      .catch(() => undefined);
 
     try {
       const resolution = await new Promise<{ decision?: ApprovalDecision; answer?: string }>(
@@ -1181,10 +1206,12 @@ export class OrchHarness {
       if (!state.abortController.signal.aborted) {
         const resumedRun = await this.deps.storage.updateRunStatus(state.run.id, "running");
         if (resumedRun) state.run = resumedRun;
+        const resumedThread =
+          (await this.deps.storage.getThread(state.userId, state.threadId)) ?? latestThread;
         this.deps.events.publishUser(state.userId, {
           type: "thread_updated",
           thread: toThreadSummary({
-            ...thread,
+            ...resumedThread,
             activeRunId: state.run.id,
             activeRunStatus: "running",
           }),
@@ -1197,16 +1224,32 @@ export class OrchHarness {
     state: ActiveRunState,
     thread: StoredThreadRecord,
     contextWindow: number,
-    flushBlock: (block: TimelineBlockDto, force?: boolean) => Promise<void>,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const startedAt = Date.now();
-    const seq = await this.deps.storage.nextBlockSeq(thread.id);
-    let block: Extract<TimelineBlockDto, { kind: "compaction" }> = {
+    await state.flushChain;
+    const rows = await this.deps.storage.listLlmMessages(thread.id, thread.summaryUpToSeq);
+    let splitIdx = rows.length - 4;
+    const isAttachedImageAfterTool = (row: StoredLlmMessage, prev?: StoredLlmMessage) =>
+      row.role === "user" &&
+      prev?.role === "tool" &&
+      Array.isArray((row.messageJson as { content?: unknown })?.content);
+    while (
+      splitIdx > 0 &&
+      (rows[splitIdx]!.role === "tool" ||
+        isAttachedImageAfterTool(rows[splitIdx]!, rows[splitIdx - 1]))
+    ) {
+      splitIdx -= 1;
+    }
+
+    if (splitIdx <= 0) {
+      return false;
+    }
+
+    let block = (await this.deps.storage.insertBlock({
       kind: "compaction",
       id: `blk_${randomUUID()}`,
       threadId: thread.id,
       runId: state.run.id,
-      seq,
       status: "running",
       tokensBefore: thread.lastPromptTokens,
       tokensAfter: null,
@@ -1216,48 +1259,19 @@ export class OrchHarness {
       startedAt,
       finishedAt: null,
       durationMs: null,
-    };
-    await flushBlock(block, true);
+    })) as Extract<TimelineBlockDto, { kind: "compaction" }>;
+    state.liveBlocks.set(block.id, structuredClone(block));
     this.deps.events.publishUser(state.userId, {
       type: "compaction_started",
       threadId: thread.id,
-      block,
+      block: structuredClone(block),
     });
 
     try {
-      const rows = await this.deps.storage.listLlmMessages(thread.id, thread.summaryUpToSeq);
-      let splitIdx = rows.length - 4;
-      const isAttachedImageAfterTool = (row: StoredLlmMessage, prev?: StoredLlmMessage) =>
-        row.role === "user" &&
-        prev?.role === "tool" &&
-        Array.isArray((row.messageJson as { content?: unknown })?.content);
-      while (
-        splitIdx > 0 &&
-        (rows[splitIdx]!.role === "tool" || isAttachedImageAfterTool(rows[splitIdx]!, rows[splitIdx - 1]))
-      ) {
-        splitIdx -= 1;
-      }
-
-      if (splitIdx <= 0) {
-        const finishedAt = Date.now();
-        block = {
-          ...block,
-          status: "completed",
-          tokensAfter: thread.lastPromptTokens,
-          finishedAt,
-          durationMs: Math.max(0, finishedAt - startedAt),
-        };
-        await flushBlock(block, true);
-        this.deps.events.publishUser(state.userId, {
-          type: "compaction_finished",
-          threadId: thread.id,
-          block,
-        });
-        return;
-      }
-
       const toCompact = rows.slice(0, splitIdx);
-      const keptMessages = rows.slice(splitIdx).map((r) => r.messageJson as ChatCompletionMessageParam);
+      const keptMessages = rows
+        .slice(splitIdx)
+        .map((r) => r.messageJson as ChatCompletionMessageParam);
       const compactedUpToSeq = toCompact[toCompact.length - 1]!.seq;
       const endpoint = await this.deps.resolveUtilityLlmEndpoint();
       const { summary, estimatedTokensAfter } = await compactMessagesWithUtilityModel({
@@ -1283,11 +1297,12 @@ export class OrchHarness {
         finishedAt,
         durationMs: Math.max(0, finishedAt - startedAt),
       };
-      await flushBlock(block, true);
+      state.liveBlocks.set(block.id, structuredClone(block));
+      await this.deps.storage.updateBlock(block);
       this.deps.events.publishUser(state.userId, {
         type: "compaction_finished",
         threadId: thread.id,
-        block,
+        block: structuredClone(block),
       });
       this.deps.events.publishUser(state.userId, {
         type: "usage_updated",
@@ -1295,6 +1310,7 @@ export class OrchHarness {
         promptTokens: estimatedTokensAfter,
         contextWindow,
       });
+      return true;
     } catch (err) {
       const finishedAt = Date.now();
       block = {
@@ -1303,13 +1319,15 @@ export class OrchHarness {
         finishedAt,
         durationMs: Math.max(0, finishedAt - startedAt),
       };
-      await flushBlock(block, true);
+      state.liveBlocks.set(block.id, structuredClone(block));
+      await this.deps.storage.updateBlock(block).catch(() => undefined);
       this.deps.events.publishUser(state.userId, {
         type: "compaction_finished",
         threadId: thread.id,
-        block,
+        block: structuredClone(block),
       });
       this.deps.onError?.(err, `compaction:${thread.id}`);
+      return false;
     }
   }
 
@@ -1322,7 +1340,7 @@ export class OrchHarness {
     signal: AbortSignal,
   ): Promise<{ role: string; output: string }> {
     const endpoint = await this.deps.resolveMainLlmEndpoint();
-    const openai = new OpenAI({ baseURL: endpoint.baseUrl, apiKey: endpoint.apiKey });
+    const openai = getOpenAiClient(endpoint);
     const tools = buildSubagentTools(role);
     const modelDef = findModelDefinition(thread.modelId);
     const messages: ChatCompletionMessageParam[] = [
@@ -1336,17 +1354,15 @@ export class OrchHarness {
     for (let step = 0; step < MAX_SUBAGENT_STEPS; step++) {
       if (signal.aborted) break;
       await this.deps.checkBudgetBeforeRun?.(userId);
-      const res = await openai.chat.completions.create(
-        {
-          model: thread.modelId,
-          messages,
-          tools,
-          max_tokens: modelDef.maxTokens,
-          stream: false,
-          reasoning_effort: thread.thinkingLevel,
-        } as never,
-        { signal },
-      );
+      const reqParams: NonStreamingParamsWithReasoning = {
+        model: thread.modelId,
+        messages,
+        tools,
+        max_tokens: modelDef.maxTokens,
+        stream: false,
+        ...(modelDef.reasoning ? { reasoning_effort: thread.thinkingLevel } : {}),
+      };
+      const res = await openai.chat.completions.create(reqParams, { signal });
 
       if (res.usage) {
         await this.deps.onTurnUsage
@@ -1364,7 +1380,11 @@ export class OrchHarness {
 
       const msg = res.choices[0]?.message;
       if (!msg) break;
-      messages.push(msg);
+      messages.push({
+        role: "assistant",
+        content: msg.content ?? null,
+        ...(msg.tool_calls && msg.tool_calls.length > 0 ? { tool_calls: msg.tool_calls } : {}),
+      });
 
       const toolCalls = msg.tool_calls ?? [];
       if (toolCalls.length === 0) {
@@ -1374,19 +1394,7 @@ export class OrchHarness {
       const multimodalFollowups: ChatCompletionContentPart[] = [];
       for (const tc of toolCalls) {
         if (tc.type !== "function") continue;
-        let args: Record<string, unknown> = {};
-        let argsJsonError: string | null = null;
-        try {
-          const decoded = tc.function.arguments ? JSON.parse(tc.function.arguments) : {};
-          if (decoded && typeof decoded === "object" && !Array.isArray(decoded)) {
-            args = decoded as Record<string, unknown>;
-          } else {
-            argsJsonError = "Tool arguments must be a JSON object.";
-          }
-        } catch (err) {
-          argsJsonError =
-            err instanceof Error ? `Invalid tool JSON arguments: ${err.message}` : "Invalid tool JSON arguments.";
-        }
+        const { args, error: argsJsonError } = parseToolCallArguments(tc.function.arguments);
 
         let result: unknown;
         try {
@@ -1413,16 +1421,7 @@ export class OrchHarness {
               modelDef.vision,
             );
             result = execRes.output;
-            if (execRes.imageAttachment) {
-              multimodalFollowups.push({
-                type: "text",
-                text: `[Attached image from view_file: ${execRes.imageAttachment.path}]`,
-              });
-              multimodalFollowups.push({
-                type: "image_url",
-                image_url: { url: execRes.imageAttachment.dataUrl },
-              });
-            }
+            appendMultimodalFollowup(multimodalFollowups, execRes.imageAttachment);
           }
         } catch (err) {
           if (signal.aborted) throw err;

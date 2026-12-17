@@ -1,16 +1,5 @@
-import {
-  DEFAULT_WORKSPACE_LABEL,
-  type ApprovalDecision,
-  type BudgetStatusDto,
-  type InteractionDto,
-  type PushPlatform,
-  type RunInfoDto,
-  type RunStatus,
-  type ThinkingLevel,
-  type TimelineBlockDto,
-  type ToolPolicyDto,
-} from "@orch/protocol";
-import { and, asc, desc, eq, gt, inArray, lt, sql } from "drizzle-orm";
+import type { BudgetStatusDto, PushPlatform } from "@orch/protocol";
+import { and, eq, lt, sql } from "drizzle-orm";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { Pool } from "pg";
 import {
@@ -27,35 +16,99 @@ import {
   pgWorkspaceSandboxes,
 } from "./schema-pg.ts";
 import {
-  applyInteractionResolution,
-  buildBlockRowData,
-  buildInteractionRowData,
   computeBudgetStatus,
-  matchesCommandPolicy,
+  createDrizzleOrchMethods,
   nowIso,
-  parseBlockJson,
-  toLlmMessage,
-  toRunInfo,
-  toThreadRecord,
-  toToolPolicyDto,
-  toWorkspaceRecord,
+  parseJsonValue,
+  type DrizzleQueryExecutor,
 } from "./shared.ts";
-import type {
-  CloudGatewayStorage,
-  OrchStorage,
-  StoredLlmMessage,
-  StoredPushEndpoint,
-  StoredThreadRecord,
-  StoredWorkspaceRecord,
-} from "./types.ts";
-
-const ACTIVE_RUN_STATUSES: RunStatus[] = ["running", "waiting_interaction"];
+import type { CloudGatewayStorage, OrchStorage, StoredPushEndpoint } from "./types.ts";
 
 export class PostgresOrchStorage implements OrchStorage, CloudGatewayStorage {
   readonly db: NodePgDatabase;
+  private readonly core: Omit<OrchStorage, "init" | "close">;
+
+  listWorkspaces: OrchStorage["listWorkspaces"];
+  getWorkspace: OrchStorage["getWorkspace"];
+  upsertWorkspace: OrchStorage["upsertWorkspace"];
+  setWorkspaceSandboxId: OrchStorage["setWorkspaceSandboxId"];
+  listThreads: OrchStorage["listThreads"];
+  getThread: OrchStorage["getThread"];
+  createThread: OrchStorage["createThread"];
+  updateThread: OrchStorage["updateThread"];
+  deleteThread: OrchStorage["deleteThread"];
+  createRun: OrchStorage["createRun"];
+  getRun: OrchStorage["getRun"];
+  getActiveRunForThread: OrchStorage["getActiveRunForThread"];
+  updateRunStatus: OrchStorage["updateRunStatus"];
+  reconcileStaleRunsAndInteractions: OrchStorage["reconcileStaleRunsAndInteractions"];
+  listBlocks: OrchStorage["listBlocks"];
+  insertBlock: OrchStorage["insertBlock"];
+  updateBlock: OrchStorage["updateBlock"];
+  listLlmMessages: OrchStorage["listLlmMessages"];
+  appendLlmMessage: OrchStorage["appendLlmMessage"];
+  createInteraction: OrchStorage["createInteraction"];
+  getInteraction: OrchStorage["getInteraction"];
+  listPendingInteractions: OrchStorage["listPendingInteractions"];
+  resolveInteraction: OrchStorage["resolveInteraction"];
+  expirePendingInteractionsForRun: OrchStorage["expirePendingInteractionsForRun"];
+  listToolPolicies: OrchStorage["listToolPolicies"];
+  createToolPolicy: OrchStorage["createToolPolicy"];
+  deleteToolPolicy: OrchStorage["deleteToolPolicy"];
+  hasMatchingCommandPolicy: OrchStorage["hasMatchingCommandPolicy"];
 
   constructor(private readonly pool: Pool) {
     this.db = drizzle(pool);
+    this.core = createDrizzleOrchMethods({
+      db: this.db as unknown as DrizzleQueryExecutor,
+      tables: {
+        workspaceSandboxes: pgWorkspaceSandboxes,
+        threads: pgThreads,
+        runs: pgRuns,
+        timelineBlocks: pgTimelineBlocks,
+        llmMessages: pgLlmMessages,
+        interactions: pgInteractions,
+        toolPolicies: pgToolPolicies,
+      },
+      encodeJson: (val) => val,
+      lockThread: async (tx, threadId) => {
+        const pgTx = tx as unknown as NodePgDatabase;
+        await pgTx
+          .select({ id: pgThreads.id })
+          .from(pgThreads)
+          .where(eq(pgThreads.id, threadId))
+          .for("update");
+      },
+    });
+
+    this.listWorkspaces = this.core.listWorkspaces;
+    this.getWorkspace = this.core.getWorkspace;
+    this.upsertWorkspace = this.core.upsertWorkspace;
+    this.setWorkspaceSandboxId = this.core.setWorkspaceSandboxId;
+    this.listThreads = this.core.listThreads;
+    this.getThread = this.core.getThread;
+    this.createThread = this.core.createThread;
+    this.updateThread = this.core.updateThread;
+    this.deleteThread = this.core.deleteThread;
+    this.createRun = this.core.createRun;
+    this.getRun = this.core.getRun;
+    this.getActiveRunForThread = this.core.getActiveRunForThread;
+    this.updateRunStatus = this.core.updateRunStatus;
+    this.reconcileStaleRunsAndInteractions = this.core.reconcileStaleRunsAndInteractions;
+    this.listBlocks = this.core.listBlocks;
+    this.insertBlock = this.core.insertBlock;
+    this.updateBlock = this.core.updateBlock;
+    this.listLlmMessages = this.core.listLlmMessages;
+    this.appendLlmMessage = this.core.appendLlmMessage;
+    this.createInteraction = this.core.createInteraction;
+    this.getInteraction = this.core.getInteraction;
+    this.listPendingInteractions = this.core.listPendingInteractions;
+    this.resolveInteraction = this.core.resolveInteraction;
+    this.expirePendingInteractionsForRun = this.core.expirePendingInteractionsForRun;
+    this.listToolPolicies = this.core.listToolPolicies;
+    this.createToolPolicy = this.core.createToolPolicy;
+    this.deleteToolPolicy = this.core.deleteToolPolicy;
+    this.hasMatchingCommandPolicy = this.core.hasMatchingCommandPolicy;
   }
 
   async init(): Promise<void> {
@@ -86,7 +139,7 @@ export class PostgresOrchStorage implements OrchStorage, CloudGatewayStorage {
       CREATE INDEX IF NOT EXISTS idx_threads_user_updated ON threads (user_id, updated_at DESC);
       CREATE TABLE IF NOT EXISTS runs (
         id TEXT PRIMARY KEY,
-        thread_id TEXT NOT NULL,
+        thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
         user_id TEXT NOT NULL,
         status TEXT NOT NULL,
         started_at TEXT NOT NULL,
@@ -96,35 +149,34 @@ export class PostgresOrchStorage implements OrchStorage, CloudGatewayStorage {
       CREATE INDEX IF NOT EXISTS idx_runs_thread_status ON runs (thread_id, status);
       CREATE TABLE IF NOT EXISTS timeline_blocks (
         id TEXT PRIMARY KEY,
-        thread_id TEXT NOT NULL,
-        run_id TEXT NOT NULL,
+        thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+        run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
         seq INTEGER NOT NULL,
         kind TEXT NOT NULL,
-        payload_json TEXT NOT NULL,
+        payload_json JSONB NOT NULL,
         started_at TEXT NOT NULL,
         finished_at TEXT,
         duration_ms INTEGER
       );
-      CREATE INDEX IF NOT EXISTS idx_blocks_thread_seq ON timeline_blocks (thread_id, seq);
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_blocks_thread_seq ON timeline_blocks (thread_id, seq);
       CREATE TABLE IF NOT EXISTS llm_messages (
         id TEXT PRIMARY KEY,
-        thread_id TEXT NOT NULL,
+        thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
         seq INTEGER NOT NULL,
         role TEXT NOT NULL,
-        message_json TEXT NOT NULL,
+        message_json JSONB NOT NULL,
         created_at TEXT NOT NULL
       );
-      CREATE INDEX IF NOT EXISTS idx_llm_thread_seq ON llm_messages (thread_id, seq);
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_llm_thread_seq ON llm_messages (thread_id, seq);
       CREATE TABLE IF NOT EXISTS interactions (
         id TEXT PRIMARY KEY,
-        run_id TEXT NOT NULL,
-        thread_id TEXT NOT NULL,
+        run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+        thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
         user_id TEXT NOT NULL,
         kind TEXT NOT NULL,
         tool_call_id TEXT NOT NULL,
-        payload_json TEXT NOT NULL,
+        payload_json JSONB NOT NULL,
         status TEXT NOT NULL,
-        resolution_json TEXT,
         created_at TEXT NOT NULL,
         resolved_at TEXT
       );
@@ -155,9 +207,9 @@ export class PostgresOrchStorage implements OrchStorage, CloudGatewayStorage {
       CREATE TABLE IF NOT EXISTS budget_usage (
         user_id TEXT NOT NULL,
         month_start TEXT NOT NULL,
-        spent_usd DOUBLE PRECISION NOT NULL DEFAULT 0,
-        input_tokens INTEGER NOT NULL DEFAULT 0,
-        output_tokens INTEGER NOT NULL DEFAULT 0,
+        spent_usd NUMERIC(14, 6) NOT NULL DEFAULT 0,
+        input_tokens BIGINT NOT NULL DEFAULT 0,
+        output_tokens BIGINT NOT NULL DEFAULT 0,
         updated_at TEXT NOT NULL,
         PRIMARY KEY (user_id, month_start)
       );
@@ -166,7 +218,7 @@ export class PostgresOrchStorage implements OrchStorage, CloudGatewayStorage {
         user_id TEXT NOT NULL,
         platform TEXT NOT NULL,
         fcm_token TEXT,
-        web_subscription_json TEXT,
+        web_subscription_json JSONB,
         device_label TEXT,
         updated_at TEXT NOT NULL
       );
@@ -178,480 +230,46 @@ export class PostgresOrchStorage implements OrchStorage, CloudGatewayStorage {
     await this.pool.end().catch(() => undefined);
   }
 
-  async listWorkspaces(userId: string): Promise<StoredWorkspaceRecord[]> {
-    const rows = await this.db
-      .select()
-      .from(pgWorkspaceSandboxes)
-      .where(eq(pgWorkspaceSandboxes.userId, userId))
-      .orderBy(desc(pgWorkspaceSandboxes.lastUsedAt));
-    return rows.map(toWorkspaceRecord);
-  }
-
-  async getWorkspace(userId: string, workspaceUri: string): Promise<StoredWorkspaceRecord | null> {
-    const rows = await this.db
-      .select()
-      .from(pgWorkspaceSandboxes)
-      .where(
-        and(
-          eq(pgWorkspaceSandboxes.userId, userId),
-          eq(pgWorkspaceSandboxes.workspaceUri, workspaceUri),
-        ),
-      )
-      .limit(1);
-    return rows[0] ? toWorkspaceRecord(rows[0]) : null;
-  }
-
-  async upsertWorkspace(input: {
-    userId: string;
-    workspaceUri: string;
-    label: string;
-    repoUrl?: string | null;
-    sandboxId?: string | null;
-  }): Promise<StoredWorkspaceRecord> {
-    const now = nowIso();
-    const existing = await this.getWorkspace(input.userId, input.workspaceUri);
-    const label = input.label.trim() || existing?.label || DEFAULT_WORKSPACE_LABEL;
-    const repoUrl = input.repoUrl !== undefined ? input.repoUrl : (existing?.repoUrl ?? null);
-    const sandboxId = input.sandboxId !== undefined ? input.sandboxId : (existing?.sandboxId ?? null);
-
-    await this.db
-      .insert(pgWorkspaceSandboxes)
-      .values({
-        userId: input.userId,
-        workspaceUri: input.workspaceUri,
-        label,
-        repoUrl,
-        sandboxId,
-        lastUsedAt: now,
-      })
-      .onConflictDoUpdate({
-        target: [pgWorkspaceSandboxes.userId, pgWorkspaceSandboxes.workspaceUri],
-        set: { label, repoUrl, sandboxId, lastUsedAt: now },
-      });
-
-    return {
-      userId: input.userId,
-      workspaceUri: input.workspaceUri,
-      label,
-      repoUrl,
-      sandboxId,
-      lastUsedAt: now,
-    };
-  }
-
-  async setWorkspaceSandboxId(userId: string, workspaceUri: string, sandboxId: string): Promise<void> {
-    const existing = await this.getWorkspace(userId, workspaceUri);
-    await this.upsertWorkspace({
-      userId,
-      workspaceUri,
-      label: existing?.label ?? DEFAULT_WORKSPACE_LABEL,
-      repoUrl: existing?.repoUrl ?? null,
-      sandboxId,
-    });
-  }
-
-  async listThreads(userId: string): Promise<StoredThreadRecord[]> {
-    const [threadRows, activeRunRows] = await Promise.all([
-      this.db
-        .select()
-        .from(pgThreads)
-        .where(eq(pgThreads.userId, userId))
-        .orderBy(desc(pgThreads.updatedAt)),
-      this.db
-        .select()
-        .from(pgRuns)
-        .where(
-          and(eq(pgRuns.userId, userId), inArray(pgRuns.status, ACTIVE_RUN_STATUSES)),
-        ),
-    ]);
-
-    const activeByThread = new Map<string, RunInfoDto>();
-    for (const r of activeRunRows) {
-      activeByThread.set(r.threadId, toRunInfo(r));
-    }
-
-    return threadRows.map((row) => toThreadRecord(row, activeByThread.get(row.id) ?? null));
-  }
-
-  async getThread(userId: string, threadId: string): Promise<StoredThreadRecord | null> {
-    const rows = await this.db
-      .select()
-      .from(pgThreads)
-      .where(and(eq(pgThreads.id, threadId), eq(pgThreads.userId, userId)))
-      .limit(1);
-    if (!rows[0]) return null;
-    const activeRun = await this.getActiveRunForThread(userId, threadId);
-    return toThreadRecord(rows[0], activeRun);
-  }
-
-  async createThread(input: {
-    id: string;
-    userId: string;
-    title: string;
-    workspaceUri: string;
-    workspaceLabel: string;
-    modelId: string;
-    thinkingLevel: ThinkingLevel;
-  }): Promise<StoredThreadRecord> {
-    const now = nowIso();
-    const row = {
-      id: input.id,
-      userId: input.userId,
-      title: input.title,
-      workspaceUri: input.workspaceUri,
-      workspaceLabel: input.workspaceLabel,
-      modelId: input.modelId,
-      thinkingLevel: input.thinkingLevel,
-      lastPromptTokens: 0,
-      summary: null,
-      summaryUpToSeq: 0,
-      createdAt: now,
-      updatedAt: now,
-    };
-    await this.db.insert(pgThreads).values(row);
-    return toThreadRecord(row, null);
-  }
-
-  async updateThread(
-    userId: string,
-    threadId: string,
-    patch: {
-      title?: string;
-      modelId?: string;
-      thinkingLevel?: ThinkingLevel;
-      workspaceUri?: string;
-      workspaceLabel?: string;
-      lastPromptTokens?: number;
-      summary?: string | null;
-      summaryUpToSeq?: number;
-      updatedAt?: string;
-    },
-  ): Promise<StoredThreadRecord | null> {
-    const updatedAt = patch.updatedAt ?? nowIso();
-    await this.db
-      .update(pgThreads)
-      .set({ ...patch, updatedAt })
-      .where(and(eq(pgThreads.id, threadId), eq(pgThreads.userId, userId)));
-    return this.getThread(userId, threadId);
-  }
-
-  async deleteThread(userId: string, threadId: string): Promise<boolean> {
-    const existing = await this.getThread(userId, threadId);
-    if (!existing) return false;
-    await this.db.delete(pgInteractions).where(eq(pgInteractions.threadId, threadId));
-    await this.db.delete(pgLlmMessages).where(eq(pgLlmMessages.threadId, threadId));
-    await this.db.delete(pgTimelineBlocks).where(eq(pgTimelineBlocks.threadId, threadId));
-    await this.db.delete(pgRuns).where(eq(pgRuns.threadId, threadId));
-    await this.db.delete(pgThreads).where(and(eq(pgThreads.id, threadId), eq(pgThreads.userId, userId)));
-    return true;
-  }
-
-  async createRun(input: { id: string; threadId: string; userId: string }): Promise<RunInfoDto> {
-    const startedAt = nowIso();
-    await this.db.insert(pgRuns).values({
-      id: input.id,
-      threadId: input.threadId,
-      userId: input.userId,
-      status: "running",
-      startedAt,
-      finishedAt: null,
-      errorMessage: null,
-    });
-    return {
-      id: input.id,
-      threadId: input.threadId,
-      status: "running",
-      startedAt,
-      finishedAt: null,
-      errorMessage: null,
-    };
-  }
-
-  async getRun(userId: string, runId: string): Promise<RunInfoDto | null> {
-    const rows = await this.db
-      .select()
-      .from(pgRuns)
-      .where(and(eq(pgRuns.id, runId), eq(pgRuns.userId, userId)))
-      .limit(1);
-    const r = rows[0];
-    return r ? toRunInfo(r) : null;
-  }
-
-  async getActiveRunForThread(userId: string, threadId: string): Promise<RunInfoDto | null> {
-    const rows = await this.db
-      .select()
-      .from(pgRuns)
-      .where(
-        and(
-          eq(pgRuns.userId, userId),
-          eq(pgRuns.threadId, threadId),
-          inArray(pgRuns.status, ACTIVE_RUN_STATUSES),
-        ),
-      )
-      .orderBy(desc(pgRuns.startedAt))
-      .limit(1);
-    const r = rows[0];
-    return r ? toRunInfo(r) : null;
-  }
-
-  async updateRunStatus(
-    runId: string,
-    status: RunStatus,
-    patch?: { finishedAt?: string | null; errorMessage?: string | null },
-  ): Promise<RunInfoDto | null> {
-    await this.db
-      .update(pgRuns)
-      .set({
-        status,
-        ...(patch?.finishedAt !== undefined ? { finishedAt: patch.finishedAt } : {}),
-        ...(patch?.errorMessage !== undefined ? { errorMessage: patch.errorMessage } : {}),
-      })
-      .where(eq(pgRuns.id, runId));
-
-    const rows = await this.db.select().from(pgRuns).where(eq(pgRuns.id, runId)).limit(1);
-    const r = rows[0];
-    return r ? toRunInfo(r) : null;
-  }
-
-  async reconcileStaleRunsAndInteractions(errorMessage: string): Promise<void> {
-    const resolvedAt = nowIso();
-    await this.db
-      .update(pgRuns)
-      .set({ status: "failed", finishedAt: resolvedAt, errorMessage })
-      .where(inArray(pgRuns.status, ACTIVE_RUN_STATUSES));
-
-    const pendingRows = await this.db
-      .select()
-      .from(pgInteractions)
-      .where(eq(pgInteractions.status, "pending"));
-    for (const r of pendingRows) {
-      const parsed = JSON.parse(r.payloadJson) as InteractionDto;
-      const expired: InteractionDto = { ...parsed, status: "expired", resolvedAt };
-      await this.db
-        .update(pgInteractions)
-        .set({ status: "expired", payloadJson: JSON.stringify(expired), resolvedAt })
-        .where(eq(pgInteractions.id, r.id));
-    }
-  }
-
-  async listBlocks(threadId: string): Promise<TimelineBlockDto[]> {
-    const rows = await this.db
-      .select()
-      .from(pgTimelineBlocks)
-      .where(eq(pgTimelineBlocks.threadId, threadId))
-      .orderBy(asc(pgTimelineBlocks.seq));
-    return rows.map((r) => parseBlockJson(r.payloadJson));
-  }
-
-  async nextBlockSeq(threadId: string): Promise<number> {
-    const rows = await this.db
-      .select({ maxSeq: sql<number>`COALESCE(MAX(${pgTimelineBlocks.seq}), 0)` })
-      .from(pgTimelineBlocks)
-      .where(eq(pgTimelineBlocks.threadId, threadId));
-    return Number(rows[0]?.maxSeq ?? 0) + 1;
-  }
-
-  async upsertBlock(block: TimelineBlockDto): Promise<void> {
-    const row = buildBlockRowData(block);
-
-    await this.db
-      .insert(pgTimelineBlocks)
-      .values(row)
-      .onConflictDoUpdate({
-        target: pgTimelineBlocks.id,
-        set: {
-          payloadJson: row.payloadJson,
-          finishedAt: row.finishedAt,
-          durationMs: row.durationMs,
-        },
-      });
-  }
-
-  async listLlmMessages(threadId: string, afterSeq = 0): Promise<StoredLlmMessage[]> {
-    const rows = await this.db
-      .select()
-      .from(pgLlmMessages)
-      .where(and(eq(pgLlmMessages.threadId, threadId), gt(pgLlmMessages.seq, afterSeq)))
-      .orderBy(asc(pgLlmMessages.seq));
-    return rows.map(toLlmMessage);
-  }
-
-  async nextLlmSeq(threadId: string): Promise<number> {
-    const rows = await this.db
-      .select({ maxSeq: sql<number>`COALESCE(MAX(${pgLlmMessages.seq}), 0)` })
-      .from(pgLlmMessages)
-      .where(eq(pgLlmMessages.threadId, threadId));
-    return Number(rows[0]?.maxSeq ?? 0) + 1;
-  }
-
-  async appendLlmMessage(msg: StoredLlmMessage): Promise<void> {
-    await this.db.insert(pgLlmMessages).values({
-      id: msg.id,
-      threadId: msg.threadId,
-      seq: msg.seq,
-      role: msg.role,
-      messageJson: JSON.stringify(msg.messageJson),
-      createdAt: msg.createdAt,
-    });
-  }
-
-  async createInteraction(input: {
-    userId: string;
-    interaction: InteractionDto;
-  }): Promise<InteractionDto> {
-    await this.db
-      .insert(pgInteractions)
-      .values(buildInteractionRowData(input.userId, input.interaction));
-    return input.interaction;
-  }
-
-  async getInteraction(interactionId: string): Promise<(InteractionDto & { userId: string }) | null> {
-    const rows = await this.db
-      .select()
-      .from(pgInteractions)
-      .where(eq(pgInteractions.id, interactionId))
-      .limit(1);
-    const r = rows[0];
-    if (!r) return null;
-    const parsed = JSON.parse(r.payloadJson) as InteractionDto;
-    return { ...parsed, userId: r.userId };
-  }
-
-  async listPendingInteractions(userId: string, threadId: string): Promise<InteractionDto[]> {
-    const rows = await this.db
-      .select()
-      .from(pgInteractions)
-      .where(
-        and(
-          eq(pgInteractions.userId, userId),
-          eq(pgInteractions.threadId, threadId),
-          eq(pgInteractions.status, "pending"),
-        ),
-      )
-      .orderBy(asc(pgInteractions.createdAt));
-    return rows.map((r) => JSON.parse(r.payloadJson) as InteractionDto);
-  }
-
-  async resolveInteraction(
-    interactionId: string,
-    resolution: { decision?: ApprovalDecision; answer?: string },
-  ): Promise<(InteractionDto & { userId: string }) | null> {
-    const existing = await this.getInteraction(interactionId);
-    if (!existing) return null;
-    const resolvedAt = nowIso();
-    const { userId, ...base } = existing;
-    const updated = applyInteractionResolution(base, resolution, resolvedAt);
-
-    await this.db
-      .update(pgInteractions)
-      .set({
-        status: "resolved",
-        payloadJson: JSON.stringify(updated),
-        resolutionJson: JSON.stringify(resolution),
-        resolvedAt,
-      })
-      .where(eq(pgInteractions.id, interactionId));
-
-    return { ...updated, userId };
-  }
-
-  async expirePendingInteractionsForRun(
-    runId: string,
-  ): Promise<Array<InteractionDto & { userId: string }>> {
-    const rows = await this.db
-      .select()
-      .from(pgInteractions)
-      .where(and(eq(pgInteractions.runId, runId), eq(pgInteractions.status, "pending")));
-    if (rows.length === 0) return [];
-    const resolvedAt = nowIso();
-    const expiredList: Array<InteractionDto & { userId: string }> = [];
-    for (const r of rows) {
-      const parsed = JSON.parse(r.payloadJson) as InteractionDto;
-      const expired: InteractionDto = { ...parsed, status: "expired", resolvedAt };
-      await this.db
-        .update(pgInteractions)
-        .set({ status: "expired", payloadJson: JSON.stringify(expired), resolvedAt })
-        .where(eq(pgInteractions.id, r.id));
-      expiredList.push({ ...expired, userId: r.userId });
-    }
-    return expiredList;
-  }
-
-  async listToolPolicies(userId: string): Promise<ToolPolicyDto[]> {
-    const rows = await this.db
-      .select()
-      .from(pgToolPolicies)
-      .where(eq(pgToolPolicies.userId, userId))
-      .orderBy(desc(pgToolPolicies.createdAt));
-    return rows.map(toToolPolicyDto);
-  }
-
-  async createToolPolicy(input: {
-    id: string;
-    userId: string;
-    scope: "global" | "workspace";
-    workspaceUri: string | null;
-    pattern: string;
-  }): Promise<ToolPolicyDto> {
-    const createdAt = nowIso();
-    const row = {
-      id: input.id,
-      userId: input.userId,
-      scope: input.scope,
-      workspaceUri: input.workspaceUri,
-      toolName: "run_command",
-      pattern: input.pattern,
-      decision: "allow",
-      createdAt,
-    };
-    await this.db.insert(pgToolPolicies).values(row);
-    return toToolPolicyDto(row);
-  }
-
-  async deleteToolPolicy(userId: string, id: string): Promise<boolean> {
-    const rows = await this.db
-      .select()
-      .from(pgToolPolicies)
-      .where(and(eq(pgToolPolicies.id, id), eq(pgToolPolicies.userId, userId)))
-      .limit(1);
-    if (!rows[0]) return false;
-    await this.db
-      .delete(pgToolPolicies)
-      .where(and(eq(pgToolPolicies.id, id), eq(pgToolPolicies.userId, userId)));
-    return true;
-  }
-
-  async hasMatchingCommandPolicy(
-    userId: string,
-    workspaceUri: string,
-    command: string,
-  ): Promise<boolean> {
-    const rows = await this.db
-      .select()
-      .from(pgToolPolicies)
-      .where(
-        and(eq(pgToolPolicies.userId, userId), eq(pgToolPolicies.toolName, "run_command")),
-      );
-    return matchesCommandPolicy(rows, workspaceUri, command);
-  }
-
   // CloudGatewayStorage
-  async getVerifiedUserByPhoneHash(
+  async claimVerifiedUserPhone(
     phoneHash: string,
-  ): Promise<{ phoneHash: string; firebaseUid: string } | null> {
-    const rows = await this.db
-      .select()
-      .from(pgVerifiedUsers)
-      .where(eq(pgVerifiedUsers.phoneHash, phoneHash))
-      .limit(1);
-    return rows[0] ? { phoneHash: rows[0].phoneHash, firebaseUid: rows[0].firebaseUid } : null;
-  }
+    firebaseUid: string,
+  ): Promise<{ ok: true } | { ok: false; existingFirebaseUid: string }> {
+    return this.db.transaction(async (tx) => {
+      const byPhone = await tx
+        .select()
+        .from(pgVerifiedUsers)
+        .where(eq(pgVerifiedUsers.phoneHash, phoneHash))
+        .for("update")
+        .limit(1);
+      if (byPhone[0]) {
+        if (byPhone[0].firebaseUid !== firebaseUid) {
+          return { ok: false, existingFirebaseUid: byPhone[0].firebaseUid };
+        }
+        return { ok: true };
+      }
 
-  async insertVerifiedUser(phoneHash: string, firebaseUid: string): Promise<void> {
-    await this.db
-      .insert(pgVerifiedUsers)
-      .values({ phoneHash, firebaseUid, createdAt: nowIso() })
-      .onConflictDoNothing();
+      const byUid = await tx
+        .select()
+        .from(pgVerifiedUsers)
+        .where(eq(pgVerifiedUsers.firebaseUid, firebaseUid))
+        .for("update")
+        .limit(1);
+      if (byUid[0]) {
+        await tx
+          .update(pgVerifiedUsers)
+          .set({ phoneHash })
+          .where(eq(pgVerifiedUsers.firebaseUid, firebaseUid));
+        return { ok: true };
+      }
+
+      await tx.insert(pgVerifiedUsers).values({
+        phoneHash,
+        firebaseUid,
+        createdAt: nowIso(),
+      });
+      return { ok: true };
+    });
   }
 
   async cleanupExpiredHandoffs(nowIsoStr: string): Promise<void> {
@@ -693,7 +311,7 @@ export class PostgresOrchStorage implements OrchStorage, CloudGatewayStorage {
         and(eq(pgBudgetUsage.userId, userId), eq(pgBudgetUsage.monthStart, monthStart)),
       )
       .limit(1);
-    return computeBudgetStatus(monthStart, rows[0]?.spentUsd ?? 0, limitUsd);
+    return computeBudgetStatus(monthStart, Number(rows[0]?.spentUsd ?? 0), limitUsd);
   }
 
   async addBudgetUsage(input: {
@@ -705,7 +323,7 @@ export class PostgresOrchStorage implements OrchStorage, CloudGatewayStorage {
     limitUsd: number;
   }): Promise<BudgetStatusDto> {
     const now = nowIso();
-    await this.db
+    const rows = await this.db
       .insert(pgBudgetUsage)
       .values({
         userId: input.userId,
@@ -723,8 +341,9 @@ export class PostgresOrchStorage implements OrchStorage, CloudGatewayStorage {
           outputTokens: sql`${pgBudgetUsage.outputTokens} + ${input.outputTokens}`,
           updatedAt: now,
         },
-      });
-    return this.getBudgetStatus(input.userId, input.monthStart, input.limitUsd);
+      })
+      .returning();
+    return computeBudgetStatus(input.monthStart, Number(rows[0]?.spentUsd ?? 0), input.limitUsd);
   }
 
   async upsertPushEndpoint(input: {
@@ -736,7 +355,6 @@ export class PostgresOrchStorage implements OrchStorage, CloudGatewayStorage {
     deviceLabel?: string | null;
   }): Promise<void> {
     const updatedAt = nowIso();
-    const webJson = input.webSubscriptionJson ? JSON.stringify(input.webSubscriptionJson) : null;
     await this.db
       .insert(pgPushEndpoints)
       .values({
@@ -744,7 +362,7 @@ export class PostgresOrchStorage implements OrchStorage, CloudGatewayStorage {
         userId: input.userId,
         platform: input.platform,
         fcmToken: input.fcmToken ?? null,
-        webSubscriptionJson: webJson,
+        webSubscriptionJson: input.webSubscriptionJson ?? null,
         deviceLabel: input.deviceLabel ?? null,
         updatedAt,
       })
@@ -754,7 +372,7 @@ export class PostgresOrchStorage implements OrchStorage, CloudGatewayStorage {
           userId: input.userId,
           platform: input.platform,
           fcmToken: input.fcmToken ?? null,
-          webSubscriptionJson: webJson,
+          webSubscriptionJson: input.webSubscriptionJson ?? null,
           deviceLabel: input.deviceLabel ?? null,
           updatedAt,
         },
@@ -771,7 +389,7 @@ export class PostgresOrchStorage implements OrchStorage, CloudGatewayStorage {
       userId: r.userId,
       platform: r.platform as PushPlatform,
       fcmToken: r.fcmToken,
-      webSubscriptionJson: r.webSubscriptionJson ? JSON.parse(r.webSubscriptionJson) : null,
+      webSubscriptionJson: r.webSubscriptionJson ? parseJsonValue(r.webSubscriptionJson) : null,
       deviceLabel: r.deviceLabel,
       updatedAt: r.updatedAt,
     }));

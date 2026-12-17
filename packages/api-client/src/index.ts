@@ -94,6 +94,15 @@ export async function* streamSseJson<T>(
       if (!data || data === "heartbeat" || value.event === "heartbeat") {
         continue;
       }
+      if (value.event === "error") {
+        let parsedErr: unknown;
+        try {
+          parsedErr = JSON.parse(data);
+        } catch {
+          parsedErr = { error: data };
+        }
+        throw toOrchHttpError(500, parsedErr);
+      }
       yield JSON.parse(data) as T;
     }
   } finally {
@@ -142,5 +151,9 @@ export async function readRawFileBlob(
   if (!res.response.ok || !res.data) {
     throw toOrchHttpError(res.response.status, res.error);
   }
-  return res.data as unknown as Blob;
+  const rawData: unknown = res.data;
+  if (!(rawData instanceof Blob)) {
+    throw new OrchHttpError(500, "INVALID_RESPONSE", "Expected binary Blob response");
+  }
+  return rawData;
 }

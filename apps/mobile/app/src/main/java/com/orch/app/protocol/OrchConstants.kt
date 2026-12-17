@@ -26,6 +26,7 @@ data class StaticModelDefinition(
 object OrchConstants {
     const val DEFAULT_CLOUD_API_URL = "https://api.orch.live"
     const val DEFAULT_WEB_APP_URL = "https://orch.live"
+    const val DEFAULT_APP_URL = "https://code.orch.live"
     const val CLOUD_DEFAULT_WORKSPACE = "cloud://default"
     const val LOCAL_DEFAULT_WORKSPACE = "local://default"
     const val DEFAULT_WORKSPACE_LABEL = "Default"

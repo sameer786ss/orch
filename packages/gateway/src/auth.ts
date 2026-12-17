@@ -38,7 +38,7 @@ export const SESSION_COOKIE_OPTIONS = {
 };
 
 export class CloudAuthService {
-  private readonly verifiedUidCache = new Set<string>();
+  private readonly verifiedPhoneCache = new Set<string>();
 
   constructor(
     private readonly config: GatewayAuthConfig,
@@ -59,12 +59,12 @@ export class CloudAuthService {
       .digest("hex");
   }
 
-  private cacheVerifiedUid(uid: string): void {
-    if (this.verifiedUidCache.size >= MAX_VERIFIED_UID_CACHE) {
-      const oldest = this.verifiedUidCache.values().next().value;
-      if (oldest) this.verifiedUidCache.delete(oldest);
+  private cacheVerifiedPhone(cacheKey: string): void {
+    if (this.verifiedPhoneCache.size >= MAX_VERIFIED_UID_CACHE) {
+      const oldest = this.verifiedPhoneCache.values().next().value;
+      if (oldest) this.verifiedPhoneCache.delete(oldest);
     }
-    this.verifiedUidCache.add(uid);
+    this.verifiedPhoneCache.add(cacheKey);
   }
 
   signInteractionActionToken(interactionId: string, userId: string): string {
@@ -131,27 +131,24 @@ export class CloudAuthService {
   }
 
   private async ensurePhoneUniqueness(uid: string, phoneNumber: string): Promise<void> {
-    if (this.verifiedUidCache.has(uid)) return;
     const phoneHash = this.hashPhone(phoneNumber);
-    const existing = await this.storage.getVerifiedUserByPhoneHash(phoneHash);
-    if (existing && existing.firebaseUid !== uid) {
+    const cacheKey = `${uid}:${phoneHash}`;
+    if (this.verifiedPhoneCache.has(cacheKey)) return;
+
+    const claim = await this.storage.claimVerifiedUserPhone(phoneHash, uid);
+    if (!claim.ok) {
       await this.auth.deleteUser(uid).catch(() => undefined);
       throw OrchError.conflict(
         "This phone number is already linked to another Orch account.",
         ERROR_CODES.PHONE_ALREADY_USED,
       );
     }
-    if (!existing) {
-      await this.storage.insertVerifiedUser(phoneHash, uid);
-    }
-    this.cacheVerifiedUid(uid);
+    this.cacheVerifiedPhone(cacheKey);
   }
 
   private async finalizeDecoded(decoded: DecodedIdToken): Promise<VerifiedUser> {
     const phoneNumber = this.assertGoogleAndPhone(decoded);
-    if (decoded.orch_verified !== true) {
-      await this.ensurePhoneUniqueness(decoded.uid, phoneNumber);
-    }
+    await this.ensurePhoneUniqueness(decoded.uid, phoneNumber);
     return {
       id: decoded.uid,
       email: typeof decoded.email === "string" ? decoded.email : null,
@@ -168,7 +165,7 @@ export class CloudAuthService {
     }
     let decoded: DecodedIdToken;
     try {
-      decoded = await this.auth.verifyIdToken(raw, false);
+      decoded = await this.auth.verifyIdToken(raw, true);
     } catch {
       throw OrchError.unauthenticated("Invalid or expired Firebase ID token");
     }
@@ -301,6 +298,7 @@ export class CloudAuthService {
         ERROR_CODES.PHONE_VERIFICATION_REQUIRED,
       );
     }
+    await this.ensurePhoneUniqueness(record.uid, rawPhone);
 
     const customToken = await this.auth.createCustomToken(record.uid, {
       orch_verified: true,

@@ -15,10 +15,14 @@ import {
   type FileSearchMatchDto,
 } from "@orch/protocol";
 import mime from "mime-types";
-import type { FileEditSpec } from "./types.ts";
+import { randomUUID } from "node:crypto";
+import type { CommandStatusResult, FileEditSpec } from "./types.ts";
 
 export const MAX_COMMAND_OUTPUT_CHARS = 120_000;
 export const MAX_VISION_IMAGE_BYTES = 8 * 1024 * 1024;
+
+const BG_COMMAND_RETENTION_MS = 15 * 60_000;
+const BG_COMMAND_MAX_ENTRIES = 200;
 
 const TEXT_EXT_SET = new Set<string>([...TEXT_EXTENSIONS, ...MARKDOWN_EXTENSIONS]);
 const NON_TEXT_EXT_SET = new Set<string>([
@@ -28,6 +32,179 @@ const NON_TEXT_EXT_SET = new Set<string>([
   ...PDF_EXTENSIONS,
   ...IMAGE_VIEWER_EXTENSIONS.filter((ext) => ext !== "svg"),
 ]);
+
+export function validateGitRepoUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw OrchError.badRequest("Invalid repository URL");
+  }
+  if (parsed.protocol !== "https:") {
+    throw OrchError.badRequest("Only https:// repository URLs are allowed");
+  }
+  if (parsed.username || parsed.password) {
+    throw OrchError.badRequest("Repository URL must not embed credentials");
+  }
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (
+    !host ||
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host === "::1" ||
+    host.startsWith("127.") ||
+    host.startsWith("10.") ||
+    host.startsWith("192.168.") ||
+    host.startsWith("169.254.") ||
+    /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
+    host === "0.0.0.0" ||
+    host.startsWith("fc") ||
+    host.startsWith("fd") ||
+    host.startsWith("fe80:")
+  ) {
+    throw OrchError.badRequest("Repository URL host is not allowed");
+  }
+  return parsed.toString();
+}
+
+export interface BgCommandEntry<TMeta> {
+  id: string;
+  ownerKey: string;
+  meta: TMeta;
+  output: string;
+  exited: boolean;
+  exitedAt: number | null;
+  exitCode: number | null;
+  donePromise: Promise<number>;
+}
+
+export class BgCommandRegistry<TMeta> {
+  private readonly entries = new Map<string, BgCommandEntry<TMeta>>();
+
+  pruneExited(): void {
+    const cutoff = Date.now() - BG_COMMAND_RETENTION_MS;
+    for (const [id, entry] of this.entries) {
+      if (entry.exited && entry.exitedAt !== null && entry.exitedAt < cutoff) {
+        this.entries.delete(id);
+      }
+    }
+    if (this.entries.size > BG_COMMAND_MAX_ENTRIES) {
+      for (const [id, entry] of this.entries) {
+        if (this.entries.size <= BG_COMMAND_MAX_ENTRIES) break;
+        if (entry.exited) this.entries.delete(id);
+      }
+    }
+  }
+
+  register(
+    ownerKey: string,
+    meta: TMeta,
+    attach: (entry: BgCommandEntry<TMeta>) => Promise<number>,
+    initialOutput = "",
+  ): BgCommandEntry<TMeta> {
+    this.pruneExited();
+    const id = `cmd_${randomUUID().replace(/-/g, "")}`;
+    const entry: BgCommandEntry<TMeta> = {
+      id,
+      ownerKey,
+      meta,
+      output: initialOutput,
+      exited: false,
+      exitedAt: null,
+      exitCode: null,
+      donePromise: Promise.resolve(0),
+    };
+    entry.donePromise = attach(entry).then((code) => {
+      entry.exited = true;
+      entry.exitedAt = Date.now();
+      entry.exitCode = code;
+      return code;
+    });
+    this.entries.set(id, entry);
+    return entry;
+  }
+
+  get(commandId: string, ownerKey: string): BgCommandEntry<TMeta> {
+    this.pruneExited();
+    const entry = this.entries.get(commandId);
+    if (!entry || entry.ownerKey !== ownerKey) {
+      throw OrchError.notFound(`Command not found: ${commandId}`);
+    }
+    return entry;
+  }
+
+  values(): IterableIterator<BgCommandEntry<TMeta>> {
+    return this.entries.values();
+  }
+
+  clear(): void {
+    this.entries.clear();
+  }
+}
+
+export async function waitForEntryCompletion<TMeta>(
+  entry: BgCommandEntry<TMeta>,
+  waitMs: number,
+): Promise<boolean> {
+  if (entry.exited) return true;
+  return Promise.race([
+    entry.donePromise.then(() => true),
+    new Promise<false>((resolve) => {
+      const t = setTimeout(() => resolve(false), waitMs);
+      t.unref();
+    }),
+  ]);
+}
+
+export async function resolveCommandStatus<TMeta>(
+  entry: BgCommandEntry<TMeta>,
+  waitSecs = 0,
+): Promise<CommandStatusResult> {
+  if (!entry.exited && waitSecs > 0) {
+    await Promise.race([
+      entry.donePromise,
+      new Promise<void>((resolve) => {
+        const t = setTimeout(resolve, Math.min(waitSecs, 30) * 1000);
+        t.unref();
+      }),
+    ]);
+  }
+  return {
+    commandId: entry.id,
+    status: entry.exited ? "exited" : "running",
+    exitCode: entry.exitCode,
+    output: entry.output,
+  };
+}
+
+export async function mergeFileAndContentSearch(
+  needle: string,
+  filePaths: Iterable<string>,
+  searchContent: (query: string) => Promise<{ matches: FileSearchMatchDto[]; truncated: boolean }>,
+): Promise<{ matches: FileSearchMatchDto[]; truncated: boolean }> {
+  const lowerNeedle = needle.toLowerCase();
+  const matches: FileSearchMatchDto[] = [];
+
+  for (const rel of filePaths) {
+    if (rel.toLowerCase().includes(lowerNeedle)) {
+      matches.push({ path: rel, line: null, text: null });
+      if (matches.length >= MAX_SEARCH_RESULTS) {
+        return { matches, truncated: true };
+      }
+    }
+  }
+
+  const contentMatches = await searchContent(needle);
+  for (const m of contentMatches.matches) {
+    matches.push(m);
+    if (matches.length >= MAX_SEARCH_RESULTS) {
+      return { matches, truncated: true };
+    }
+  }
+  return { matches, truncated: contentMatches.truncated };
+}
 
 export function isBinaryBuffer(buf: Uint8Array): boolean {
   const len = Math.min(buf.length, 8192);

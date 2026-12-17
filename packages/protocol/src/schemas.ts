@@ -1,17 +1,6 @@
 import { z } from "@hono/zod-openapi";
 import { THINKING_LEVELS } from "./constants.ts";
 
-export interface Usage {
-  input: number;
-  output: number;
-  cacheRead?: number;
-  cacheWrite?: number;
-  totalTokens?: number;
-  cost?: {
-    total?: number;
-  };
-}
-
 export const ApiErrorSchema = z
   .object({
     error: z.string(),
@@ -359,22 +348,22 @@ export const ThreadSummarySchema = z
   .openapi("ThreadSummary");
 export type ThreadSummaryDto = z.infer<typeof ThreadSummarySchema>;
 
-export const RunInfoSchema = z
-  .object({
-    id: z.string(),
-    threadId: z.string(),
-    status: RunStatusSchema,
-    startedAt: z.string(),
-    finishedAt: z.string().nullable().optional(),
-    errorMessage: z.string().nullable().optional(),
-  })
-  .openapi("RunInfo");
+const RunInfoFields = {
+  id: z.string(),
+  threadId: z.string(),
+  status: RunStatusSchema,
+  startedAt: z.string(),
+  finishedAt: z.string().nullable().optional(),
+  errorMessage: z.string().nullable().optional(),
+};
+
+export const RunInfoSchema = z.object(RunInfoFields).openapi("RunInfo");
 export type RunInfoDto = z.infer<typeof RunInfoSchema>;
 
 export const ThreadSnapshotResponseSchema = z
   .object({
     thread: ThreadSummarySchema,
-    activeRun: RunInfoSchema.nullable(),
+    activeRun: z.object(RunInfoFields).nullable(),
     blocks: z.array(TimelineBlockSchema),
     pendingInteractions: z.array(InteractionSchema),
     snapshotSeq: z.number().int(),
@@ -649,6 +638,16 @@ export const ComposioConnectResponseSchema = z
     status: z.string(),
   })
   .openapi("ComposioConnectResponse");
+
+export const GatewayChatCompletionsRequestSchema = z
+  .object({
+    model: z.string().min(1),
+    messages: z.array(z.record(z.string(), z.unknown())).min(1),
+    stream: z.boolean().optional(),
+  })
+  .passthrough()
+  .openapi("GatewayChatCompletionsRequest");
+export type GatewayChatCompletionsRequestDto = z.infer<typeof GatewayChatCompletionsRequestSchema>;
 
 export const UserEventSchema = z
   .discriminatedUnion("type", [

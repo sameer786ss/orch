@@ -19,6 +19,7 @@ import {
   FileContentResponseSchema,
   FileListResponseSchema,
   FileSearchResponseSchema,
+  GatewayChatCompletionsRequestSchema,
   HealthResponseSchema,
   InteractionSchema,
   OkResponseSchema,
@@ -137,6 +138,7 @@ export const authAbandonRoute = createRoute({
   operationId: "abandonAuth",
   method: "post",
   path: "/v1/auth/abandon",
+  security: [],
   tags: ["Auth"],
   responses: {
     200: {
@@ -241,7 +243,9 @@ export const warmWorkspaceRoute = createRoute({
       description: "Workspace sandbox warm requested",
       content: { "application/json": { schema: OkResponseSchema } },
     },
+    400: jsonError,
     401: jsonError,
+    404: jsonError,
   },
 });
 
@@ -476,6 +480,7 @@ export const listFilesRoute = createRoute({
     },
     400: jsonError,
     401: jsonError,
+    404: jsonError,
   },
 });
 
@@ -525,6 +530,7 @@ export const searchFilesRoute = createRoute({
     },
     400: jsonError,
     401: jsonError,
+    404: jsonError,
   },
 });
 
@@ -700,7 +706,7 @@ export const gatewayChatCompletionsRoute = createRoute({
     body: {
       required: true,
       content: {
-        "application/json": { schema: z.record(z.string(), z.unknown()) },
+        "application/json": { schema: GatewayChatCompletionsRequestSchema },
       },
     },
   },

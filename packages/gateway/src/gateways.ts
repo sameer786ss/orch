@@ -1,6 +1,7 @@
 import { Composio } from "@composio/core";
 import type { UserEventHub } from "@orch/harness";
 import {
+  DEFAULT_APP_URL,
   GEMINI_OPENAI_BASE_URL,
   MAX_WEB_SEARCH_RESULTS,
   NVIDIA_BASE_URL,
@@ -9,6 +10,7 @@ import {
   isBilledModel,
   type ComposioMetaToolsResponseDto,
   type ComposioToolkitDto,
+  type GatewayChatCompletionsRequestDto,
   type TranscribeTokenResponseDto,
   type WebSearchArgsDto,
   type WebSearchResponseDto,
@@ -258,7 +260,7 @@ export class CloudGateways {
       manageConnections: true,
     });
     const req = await session.authorize(toolkit, {
-      callbackUrl: callbackUrl || "https://code.orch.live/?oauth=connector",
+      callbackUrl: callbackUrl || `${DEFAULT_APP_URL}/?oauth=connector`,
     });
     return {
       redirectUrl: req.redirectUrl ?? null,
@@ -292,7 +294,7 @@ export class CloudGateways {
 
   private async recordProxyUsage(
     userId: string,
-    modelId: string | undefined,
+    modelId: string,
     rawData: string,
   ): Promise<void> {
     const jsonStr = rawData.trim();
@@ -316,20 +318,23 @@ export class CloudGateways {
 
   async proxyChatCompletions(
     userId: string,
-    rawBody: Record<string, unknown>,
+    rawBody: GatewayChatCompletionsRequestDto,
     signal?: AbortSignal,
   ): Promise<Response> {
-    const modelId = typeof rawBody.model === "string" ? rawBody.model : undefined;
+    const modelId = rawBody.model.trim();
     const isUtility = modelId === UTILITY_MODEL_ID;
     const isBilled = !isUtility && isBilledModel(modelId);
-    if (!isUtility) {
+    if (!isUtility && !isBilled) {
+      throw OrchError.badRequest(`Unsupported model: ${modelId}`);
+    }
+    if (isBilled) {
       await this.budget.assertAvailable(userId);
     }
 
     const targetBase = isUtility ? GEMINI_OPENAI_BASE_URL : NVIDIA_BASE_URL;
     const targetKey = isUtility ? this.nextGeminiKey() : this.config.nvidiaApiKey;
 
-    const isStream = Boolean(rawBody.stream);
+    const isStream = rawBody.stream === true;
     const body = {
       ...rawBody,
       ...(isStream && isBilled ? { stream_options: { include_usage: true } } : {}),
@@ -345,8 +350,11 @@ export class CloudGateways {
       signal,
     });
 
-    if (!upstream.ok || !isStream || !upstream.body) {
-      if (upstream.ok && !isStream && isBilled) {
+    const contentType = upstream.headers.get("content-type") || "application/json";
+    const upstreamIsSse = contentType.toLowerCase().includes("text/event-stream");
+
+    if (!upstream.ok || !isStream || !upstreamIsSse || !upstream.body) {
+      if (upstream.ok && !upstreamIsSse && isBilled) {
         const clone = upstream.clone();
         void clone
           .json()
@@ -367,9 +375,7 @@ export class CloudGateways {
       }
       return new Response(upstream.body, {
         status: upstream.status,
-        headers: {
-          "Content-Type": upstream.headers.get("content-type") || "application/json",
-        },
+        headers: { "Content-Type": contentType },
       });
     }
 
@@ -395,16 +401,18 @@ export class CloudGateways {
         }
       },
     });
+    const drainTail = async () => {
+      const tail = decoder.decode();
+      if (tail) parser.feed(tail);
+      await pendingUsage;
+    };
     const inspectStream = new TransformStream<Uint8Array, Uint8Array>({
       transform(chunk, controller) {
         controller.enqueue(chunk);
         parser.feed(decoder.decode(chunk, { stream: true }));
       },
-      async flush() {
-        const tail = decoder.decode();
-        if (tail) parser.feed(tail);
-        await pendingUsage;
-      },
+      flush: drainTail,
+      cancel: drainTail,
     });
 
     return new Response(upstream.body.pipeThrough(inspectStream), {

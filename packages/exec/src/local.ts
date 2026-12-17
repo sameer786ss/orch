@@ -15,12 +15,13 @@ import { rgPath as bundledRgPath } from "@vscode/ripgrep";
 import fg from "fast-glob";
 import ignore from "ignore";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import { promisify } from "node:util";
 import {
+  BgCommandRegistry,
   MAX_VISION_IMAGE_BYTES,
   appendBoundedOutput,
   applyExactReplacement,
@@ -28,9 +29,13 @@ import {
   detectMimeType,
   isBinaryFile,
   isVisionMime,
+  mergeFileAndContentSearch,
   parseRipgrepJson,
+  resolveCommandStatus,
   sliceTextLines,
   sortDirEntries,
+  waitForEntryCompletion,
+  type BgCommandEntry,
 } from "./shared.ts";
 import type {
   CommandStatusResult,
@@ -41,6 +46,7 @@ import type {
 } from "./types.ts";
 
 const execFileAsync = promisify(execFile);
+const LOCAL_OWNER_KEY = "local";
 
 function resolvedRipgrepPath(): string {
   return bundledRgPath.replace(/\bapp\.asar([/\\])/, "app.asar.unpacked$1");
@@ -64,12 +70,47 @@ export function resolveLocalWorkspacePath(
   return { rootReal, fullPath, relPath: rel };
 }
 
-async function assertNoSymlinkEscape(rootReal: string, fullPath: string): Promise<void> {
-  const realRoot = await fs.realpath(rootReal).catch(() => rootReal);
-  const checkTarget = existsSync(fullPath) ? fullPath : path.dirname(fullPath);
-  const targetReal = await fs.realpath(checkTarget).catch(() => checkTarget);
-  if (targetReal !== realRoot && !targetReal.startsWith(realRoot + path.sep)) {
-    throw OrchError.badRequest("Symlink target escapes workspace root");
+function isWithinRoot(realRoot: string, candidate: string): boolean {
+  return candidate === realRoot || candidate.startsWith(realRoot + path.sep);
+}
+
+async function assertNoSymlinkEscape(rootDir: string, fullPath: string): Promise<void> {
+  const realRoot = await fs.realpath(rootDir);
+  const rel = path.relative(path.resolve(rootDir), fullPath);
+  if (rel.startsWith("..") || path.isAbsolute(rel)) {
+    throw OrchError.badRequest("Path escapes workspace root");
+  }
+  const segments = rel ? rel.split(path.sep).filter(Boolean) : [];
+  let cursor = path.resolve(rootDir);
+
+  for (const segment of segments) {
+    cursor = path.join(cursor, segment);
+    let st;
+    try {
+      st = await fs.lstat(cursor);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === "ENOENT") {
+        break;
+      }
+      throw err;
+    }
+
+    if (st.isSymbolicLink()) {
+      let resolved: string;
+      try {
+        resolved = await fs.realpath(cursor);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code === "ENOENT") {
+          const linkTarget = await fs.readlink(cursor);
+          resolved = path.resolve(path.dirname(cursor), linkTarget);
+        } else {
+          throw OrchError.badRequest("Unable to verify symlink target inside workspace");
+        }
+      }
+      if (!isWithinRoot(realRoot, resolved)) {
+        throw OrchError.badRequest("Symlink target escapes workspace root");
+      }
+    }
   }
 }
 
@@ -99,95 +140,55 @@ export async function initLocalGitRepo(dir: string): Promise<void> {
   await execFileAsync("git", ["init"], { cwd: dir });
 }
 
-const BG_COMMAND_RETENTION_MS = 15 * 60_000;
-const BG_COMMAND_MAX_ENTRIES = 200;
-
-interface LocalCommandHandle {
-  id: string;
+interface LocalCommandMeta {
   proc: ChildProcess;
-  output: string;
-  exited: boolean;
-  exitedAt: number | null;
-  exitCode: number | null;
-  donePromise: Promise<number>;
 }
 
-export class LocalExecRegistry {
-  private readonly commands = new Map<string, LocalCommandHandle>();
+type LocalCommandHandle = BgCommandEntry<LocalCommandMeta>;
 
-  private pruneExited(): void {
-    const cutoff = Date.now() - BG_COMMAND_RETENTION_MS;
-    for (const [id, entry] of this.commands) {
-      if (entry.exited && entry.exitedAt !== null && entry.exitedAt < cutoff) {
-        this.commands.delete(id);
-      }
-    }
-    if (this.commands.size > BG_COMMAND_MAX_ENTRIES) {
-      for (const [id, entry] of this.commands) {
-        if (this.commands.size <= BG_COMMAND_MAX_ENTRIES) break;
-        if (entry.exited) this.commands.delete(id);
-      }
-    }
-  }
+export class LocalExecRegistry {
+  private readonly registry = new BgCommandRegistry<LocalCommandMeta>();
 
   register(proc: ChildProcess): LocalCommandHandle {
-    this.pruneExited();
-    const id = `cmd_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
-    const handle: LocalCommandHandle = {
-      id,
-      proc,
-      output: "",
-      exited: false,
-      exitedAt: null,
-      exitCode: null,
-      donePromise: Promise.resolve(0),
-    };
-
-    handle.donePromise = new Promise<number>((resolve) => {
-      const append = (chunk: Buffer | string) => {
-        handle.output = appendBoundedOutput(
-          handle.output,
-          typeof chunk === "string" ? chunk : chunk.toString("utf8"),
-        );
-      };
-      proc.stdout?.on("data", append);
-      proc.stderr?.on("data", append);
-      proc.on("error", (err) => {
-        append(`\n${err.message}\n`);
-        handle.exited = true;
-        handle.exitedAt = Date.now();
-        handle.exitCode = 1;
-        resolve(1);
-      });
-      proc.on("close", (code) => {
-        handle.exited = true;
-        handle.exitedAt = Date.now();
-        handle.exitCode = code ?? 0;
-        resolve(handle.exitCode);
+    return this.registry.register(LOCAL_OWNER_KEY, { proc }, (entry) => {
+      return new Promise<number>((resolve) => {
+        const stdoutDecoder = new StringDecoder("utf8");
+        const stderrDecoder = new StringDecoder("utf8");
+        const append = (text: string) => {
+          if (text) entry.output = appendBoundedOutput(entry.output, text);
+        };
+        proc.stdout?.on("data", (chunk: Buffer | string) => {
+          append(typeof chunk === "string" ? chunk : stdoutDecoder.write(chunk));
+        });
+        proc.stderr?.on("data", (chunk: Buffer | string) => {
+          append(typeof chunk === "string" ? chunk : stderrDecoder.write(chunk));
+        });
+        proc.on("error", (err) => {
+          append(stdoutDecoder.end() + stderrDecoder.end() + `\n${err.message}\n`);
+          resolve(1);
+        });
+        proc.on("close", (code) => {
+          append(stdoutDecoder.end() + stderrDecoder.end());
+          resolve(code ?? 0);
+        });
       });
     });
-
-    this.commands.set(id, handle);
-    return handle;
   }
 
   get(commandId: string): LocalCommandHandle {
-    this.pruneExited();
-    const h = this.commands.get(commandId);
-    if (!h) throw OrchError.notFound(`Command not found: ${commandId}`);
-    return h;
+    return this.registry.get(commandId, LOCAL_OWNER_KEY);
   }
 
   killAll(): void {
-    for (const h of this.commands.values()) {
+    for (const h of this.registry.values()) {
       if (!h.exited) {
         try {
-          h.proc.kill("SIGKILL");
+          h.meta.proc.kill("SIGKILL");
         } catch {
         }
       }
     }
-    this.commands.clear();
+    this.registry.clear();
   }
 }
 
@@ -218,11 +219,11 @@ export class LocalExecDriver implements ExecutionDriver {
     opts?: { startLine?: number; endLine?: number; allowVision?: boolean },
   ): Promise<ViewFileResult> {
     const { rootReal, fullPath, relPath } = resolveLocalWorkspacePath(this.cwd, filePath);
+    await assertNoSymlinkEscape(rootReal, fullPath);
     const st = await fs.stat(fullPath).catch(() => null);
     if (!st || !st.isFile()) {
       throw OrchError.notFound(`File not found: ${filePath}`);
     }
-    await assertNoSymlinkEscape(rootReal, fullPath);
 
     const sample = await this.readBounded(fullPath, Math.min(st.size, 8192));
     const mimeType = detectMimeType(fullPath, sample);
@@ -263,6 +264,7 @@ export class LocalExecDriver implements ExecutionDriver {
 
   async writeFile(filePath: string, content: string): Promise<{ path: string; bytes: number }> {
     const { rootReal, fullPath, relPath } = resolveLocalWorkspacePath(this.cwd, filePath);
+    await assertNoSymlinkEscape(rootReal, fullPath);
     await fs.mkdir(path.dirname(fullPath), { recursive: true });
     await assertNoSymlinkEscape(rootReal, fullPath);
     const buf = Buffer.from(content, "utf8");
@@ -355,9 +357,12 @@ export class LocalExecDriver implements ExecutionDriver {
   ): Promise<{ matches: FileSearchMatchDto[]; truncated: boolean }> {
     const needle = query.trim();
     if (!needle) return { matches: [], truncated: false };
-    const { rootReal, relPath: subRel } = resolveLocalWorkspacePath(this.cwd, opts?.path ?? ".");
+    const { rootReal, fullPath, relPath: subRel } = resolveLocalWorkspacePath(
+      this.cwd,
+      opts?.path ?? ".",
+    );
     if (!existsSync(rootReal)) return { matches: [], truncated: false };
-    await assertNoSymlinkEscape(rootReal, rootReal);
+    await assertNoSymlinkEscape(rootReal, fullPath);
 
     const ig = await createIgnoreFilter(rootReal);
     const rgArgs = [
@@ -415,14 +420,7 @@ export class LocalExecDriver implements ExecutionDriver {
     });
     const handle = this.registry.register(proc);
     const waitMs = opts?.waitMs ?? COMMAND_FOREGROUND_TIMEOUT_MS;
-
-    const exited = await Promise.race([
-      handle.donePromise.then(() => true),
-      new Promise<false>((resolve) => {
-        const t = setTimeout(() => resolve(false), waitMs);
-        t.unref();
-      }),
-    ]);
+    const exited = await waitForEntryCompletion(handle, waitMs);
 
     if (exited) {
       return {
@@ -441,35 +439,22 @@ export class LocalExecDriver implements ExecutionDriver {
 
   async getCommandStatus(commandId: string, waitSecs = 0): Promise<CommandStatusResult> {
     const handle = this.registry.get(commandId);
-    if (!handle.exited && waitSecs > 0) {
-      await Promise.race([
-        handle.donePromise,
-        new Promise<void>((resolve) => {
-          const t = setTimeout(resolve, Math.min(waitSecs, 30) * 1000);
-          t.unref();
-        }),
-      ]);
-    }
-    return {
-      commandId,
-      status: handle.exited ? "exited" : "running",
-      exitCode: handle.exitCode,
-      output: handle.output,
-    };
+    return resolveCommandStatus(handle, waitSecs);
   }
 
   async sendCommandInput(commandId: string, input: string, eof = false): Promise<{ ok: true }> {
     const handle = this.registry.get(commandId);
-    if (handle.exited || !handle.proc.stdin) {
+    if (handle.exited || !handle.meta.proc.stdin) {
       throw OrchError.badRequest(`Command ${commandId} is not accepting input`);
     }
+    const stdin = handle.meta.proc.stdin;
     if (input.length > 0) {
       await new Promise<void>((resolve, reject) => {
-        handle.proc.stdin!.write(input, "utf8", (err) => (err ? reject(err) : resolve()));
+        stdin.write(input, "utf8", (err) => (err ? reject(err) : resolve()));
       });
     }
     if (eof) {
-      handle.proc.stdin.end();
+      stdin.end();
     }
     return { ok: true };
   }
@@ -477,11 +462,11 @@ export class LocalExecDriver implements ExecutionDriver {
   async killCommand(commandId: string): Promise<{ ok: true }> {
     const handle = this.registry.get(commandId);
     if (!handle.exited) {
-      handle.proc.kill("SIGTERM");
+      handle.meta.proc.kill("SIGTERM");
       const escalate = setTimeout(() => {
         if (!handle.exited) {
           try {
-            handle.proc.kill("SIGKILL");
+            handle.meta.proc.kill("SIGKILL");
           } catch {
           }
         }
@@ -497,6 +482,7 @@ export class LocalExecDriver implements ExecutionDriver {
 
   async readFileBytes(filePath: string): Promise<{ bytes: Buffer; mime: string }> {
     const { rootReal, fullPath } = resolveLocalWorkspacePath(this.cwd, filePath);
+    await assertNoSymlinkEscape(rootReal, fullPath);
     const st = await fs.stat(fullPath).catch(() => null);
     if (!st || !st.isFile()) {
       throw OrchError.notFound(`File not found: ${filePath}`);
@@ -506,18 +492,17 @@ export class LocalExecDriver implements ExecutionDriver {
         `File exceeds max download size of ${MAX_ATTACHMENT_SOURCE_BYTES} bytes`,
       );
     }
-    await assertNoSymlinkEscape(rootReal, fullPath);
     const bytes = await fs.readFile(fullPath);
     return { bytes, mime: detectMimeType(fullPath, bytes) };
   }
 
   async readFileContent(filePath: string): Promise<FileContentResponseDto> {
     const { rootReal, fullPath, relPath: normRel } = resolveLocalWorkspacePath(this.cwd, filePath);
+    await assertNoSymlinkEscape(rootReal, fullPath);
     const st = await fs.stat(fullPath).catch(() => null);
     if (!st || !st.isFile()) {
       throw OrchError.notFound(`File not found: ${filePath}`);
     }
-    await assertNoSymlinkEscape(rootReal, fullPath);
     const bytes = await this.readBounded(fullPath, MAX_TEXT_FILE_BYTES);
     const truncated = st.size > MAX_TEXT_FILE_BYTES;
     const mimeType = detectMimeType(fullPath, bytes);
@@ -540,9 +525,7 @@ export class LocalExecDriver implements ExecutionDriver {
     if (!existsSync(rootReal)) return { matches: [], truncated: false };
     await assertNoSymlinkEscape(rootReal, rootReal);
 
-    const matches: FileSearchMatchDto[] = [];
     const ig = await createIgnoreFilter(rootReal);
-    const lowerNeedle = needle.toLowerCase();
     const allFiles = await fg("**/*", {
       cwd: rootReal,
       dot: true,
@@ -550,26 +533,11 @@ export class LocalExecDriver implements ExecutionDriver {
       followSymbolicLinks: false,
       ignore: Array.from(SKIP_DIRS).map((d) => `**/${d}/**`),
     });
+    const filteredPaths = allFiles
+      .map(normalizeRel)
+      .filter((norm) => !ig.ignores(norm));
 
-    for (const rel of allFiles) {
-      const norm = normalizeRel(rel);
-      if (ig.ignores(norm)) continue;
-      if (norm.toLowerCase().includes(lowerNeedle)) {
-        matches.push({ path: norm, line: null, text: null });
-        if (matches.length >= MAX_SEARCH_RESULTS) {
-          return { matches, truncated: true };
-        }
-      }
-    }
-
-    const contentMatches = await this.search(needle);
-    for (const m of contentMatches.matches) {
-      matches.push(m);
-      if (matches.length >= MAX_SEARCH_RESULTS) {
-        return { matches, truncated: true };
-      }
-    }
-    return { matches, truncated: contentMatches.truncated };
+    return mergeFileAndContentSearch(needle, filteredPaths, (q) => this.search(q));
   }
 
   private async readBounded(fullPath: string, maxBytes: number): Promise<Buffer> {

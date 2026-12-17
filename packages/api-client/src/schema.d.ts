@@ -783,19 +783,18 @@ export interface components {
         };
         ThreadSnapshotResponse: {
             thread: components["schemas"]["ThreadSummary"];
-            activeRun: components["schemas"]["RunInfo"];
+            activeRun: {
+                id: string;
+                threadId: string;
+                status: components["schemas"]["RunStatus"];
+                startedAt: string;
+                finishedAt?: string | null;
+                errorMessage?: string | null;
+            } | null;
             blocks: components["schemas"]["TimelineBlock"][];
             pendingInteractions: components["schemas"]["Interaction"][];
             snapshotSeq: number;
         };
-        RunInfo: {
-            id: string;
-            threadId: string;
-            status: components["schemas"]["RunStatus"];
-            startedAt: string;
-            finishedAt?: string | null;
-            errorMessage?: string | null;
-        } | null;
         UpdateThreadRequest: {
             title?: string;
             modelId?: string;
@@ -804,6 +803,14 @@ export interface components {
         StartRunResponse: {
             run: components["schemas"]["RunInfo"];
             userBlock: components["schemas"]["TimelineBlock"];
+        };
+        RunInfo: {
+            id: string;
+            threadId: string;
+            status: components["schemas"]["RunStatus"];
+            startedAt: string;
+            finishedAt?: string | null;
+            errorMessage?: string | null;
         };
         SendPromptRequest: {
             /** @default  */
@@ -1069,6 +1076,15 @@ export interface components {
             toolkit: string;
             /** Format: uri */
             callbackUrl?: string;
+        };
+        GatewayChatCompletionsRequest: {
+            model: string;
+            messages: {
+                [key: string]: unknown;
+            }[];
+            stream?: boolean;
+        } & {
+            [key: string]: unknown;
         };
     };
     responses: never;
@@ -1489,7 +1505,25 @@ export interface operations {
                 };
             };
             /** @description API error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description API error */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description API error */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2010,6 +2044,15 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
+            /** @description API error */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
         };
     };
     readFileContent: {
@@ -2096,6 +2139,15 @@ export interface operations {
             };
             /** @description API error */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description API error */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2422,9 +2474,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
+                "application/json": components["schemas"]["GatewayChatCompletionsRequest"];
             };
         };
         responses: {

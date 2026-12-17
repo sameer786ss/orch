@@ -1,3 +1,5 @@
+import { DEFAULT_WEB_APP_URL } from "./constants.ts";
+
 const SECRET_PATTERNS: readonly RegExp[] = [
   /Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi,
   /eyJ[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+/g,
@@ -6,7 +8,7 @@ const SECRET_PATTERNS: readonly RegExp[] = [
 ];
 
 const SENSITIVE_KEY_RE =
-  /(authorization|token|secret|cookie|password|verifier|code_challenge|phone|otp|ticket|api[-_]?key)/i;
+  /(authorization|sec-websocket-protocol|token|secret|cookie|password|verifier|code_challenge|phone|otp|ticket|api[-_]?key)/i;
 
 const SENSITIVE_QUERY_RE =
   /(code|state|token|verifier|challenge|phone|key|secret)/i;
@@ -55,7 +57,7 @@ export function scrubSecretValue(value: unknown): unknown {
 
 export function scrubSentryUrl(
   raw: string,
-  fallbackOrigin = "https://orch.live",
+  fallbackOrigin = DEFAULT_WEB_APP_URL,
 ): string {
   try {
     const parsed = new URL(raw, fallbackOrigin);
@@ -146,6 +148,7 @@ export function scrubSentryBreadcrumb<T extends SentryScrubBreadcrumb>(
 
 export interface SentryScrubSpan {
   name?: string;
+  transaction?: string;
   attributes?: Record<string, unknown>;
 }
 
@@ -156,6 +159,9 @@ export function scrubSentrySpan<T extends SentryScrubSpan>(
   if (typeof span.name === "string") {
     span.name = scrubSecretText(span.name);
   }
+  if (typeof span.transaction === "string") {
+    span.transaction = scrubSecretText(span.transaction);
+  }
   if (span.attributes) {
     const cleaned = scrubSecretValue(span.attributes) as Record<string, unknown>;
     for (const key of ["url.full", "http.url", "url.query", "http.query"] as const) {
@@ -163,9 +169,7 @@ export function scrubSentrySpan<T extends SentryScrubSpan>(
         cleaned[key] = scrubSentryUrl(cleaned[key], urlFallbackOrigin);
       }
     }
-    for (const [k, v] of Object.entries(cleaned)) {
-      span.attributes[k] = v;
-    }
+    span.attributes = cleaned;
   }
   return span;
 }

@@ -4,7 +4,10 @@ import type {
   WebSearchArgsDto,
   WebSearchResponseDto,
 } from "@orch/protocol";
-import type { ChatCompletionTool } from "openai/resources/chat/completions";
+import type {
+  ChatCompletionContentPart,
+  ChatCompletionTool,
+} from "openai/resources/chat/completions";
 import { z } from "zod";
 
 export interface HarnessGatewayClient {
@@ -251,6 +254,43 @@ export function normalizeComposioToolsForOpenAi(rawTools: Record<string, unknown
     });
   }
   return out;
+}
+
+export function parseToolCallArguments(rawArgs: string | undefined): {
+  args: Record<string, unknown>;
+  error: string | null;
+} {
+  if (!rawArgs) return { args: {}, error: null };
+  try {
+    const decoded = JSON.parse(rawArgs);
+    if (decoded && typeof decoded === "object" && !Array.isArray(decoded)) {
+      return { args: decoded as Record<string, unknown>, error: null };
+    }
+    return { args: {}, error: "Tool arguments must be a JSON object." };
+  } catch (err) {
+    return {
+      args: {},
+      error:
+        err instanceof Error
+          ? `Invalid tool JSON arguments: ${err.message}`
+          : "Invalid tool JSON arguments.",
+    };
+  }
+}
+
+export function appendMultimodalFollowup(
+  followups: ChatCompletionContentPart[],
+  imageAttachment?: { path: string; mime: string; dataUrl: string },
+): void {
+  if (!imageAttachment) return;
+  followups.push({
+    type: "text",
+    text: `[Attached image from view_file: ${imageAttachment.path}]`,
+  });
+  followups.push({
+    type: "image_url",
+    image_url: { url: imageAttachment.dataUrl },
+  });
 }
 
 export async function executeDirectExecutionTool(

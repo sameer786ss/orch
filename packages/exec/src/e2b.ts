@@ -2,6 +2,7 @@ import {
   CLOUD_DEFAULT_WORKSPACE,
   COMMAND_FOREGROUND_TIMEOUT_MS,
   E2B_IDLE_PAUSE_SECS,
+  E2B_SANDBOX_SAFETY_TIMEOUT_SECS,
   MAX_ATTACHMENT_SOURCE_BYTES,
   MAX_DIR_ENTRIES,
   MAX_SEARCH_RESULTS,
@@ -15,9 +16,9 @@ import {
 } from "@orch/protocol";
 import { Sandbox, type CommandHandle } from "e2b";
 import ignore from "ignore";
-import { randomUUID } from "node:crypto";
 import path from "node:path";
 import {
+  BgCommandRegistry,
   MAX_VISION_IMAGE_BYTES,
   appendBoundedOutput,
   applyExactReplacement,
@@ -25,9 +26,14 @@ import {
   detectMimeType,
   isBinaryFile,
   isVisionMime,
+  mergeFileAndContentSearch,
   parseRipgrepJson,
+  resolveCommandStatus,
   sliceTextLines,
   sortDirEntries,
+  validateGitRepoUrl,
+  waitForEntryCompletion,
+  type BgCommandEntry,
 } from "./shared.ts";
 import type {
   CommandStatusResult,
@@ -40,9 +46,7 @@ import type {
 export const SANDBOX_USER = "user";
 export const E2B_WORKSPACE_ROOT = "/home/user/workspace";
 const SWEEP_INTERVAL_MS = 10_000;
-const TIMEOUT_BUMP_INTERVAL_MS = 15_000;
-const BG_COMMAND_RETENTION_MS = 15 * 60_000;
-const BG_COMMAND_MAX_ENTRIES = 200;
+const TIMEOUT_BUMP_INTERVAL_MS = 30_000;
 
 export interface CloudE2bConfig {
   e2bApiKey: string;
@@ -60,16 +64,12 @@ interface SandboxLease {
   lastTimeoutBumpAt: number;
 }
 
-interface E2bBgCommand {
-  id: string;
+interface E2bCommandMeta {
   sandbox: Sandbox;
   handle: CommandHandle;
-  output: string;
-  exited: boolean;
-  exitedAt: number | null;
-  exitCode: number | null;
-  donePromise: Promise<number>;
 }
+
+type E2bBgCommand = BgCommandEntry<E2bCommandMeta>;
 
 function shellQuote(arg: string): string {
   return `'${arg.replace(/'/g, `'\\''`)}'`;
@@ -131,8 +131,10 @@ function extractCommandExitResult(
 export class CloudE2bManager {
   private readonly leases = new Map<string, SandboxLease>();
   private readonly inflight = new Map<string, Promise<SandboxLease>>();
-  private readonly bgCommands = new Map<string, E2bBgCommand>();
+  private readonly bgRegistry = new BgCommandRegistry<E2bCommandMeta>();
   private sweepTimer: NodeJS.Timeout | null = null;
+  private reconciling = false;
+  private capacityQueue: Promise<void> = Promise.resolve();
   private activeCheck?: (userId: string, workspaceUri: string) => boolean;
 
   constructor(private readonly config: CloudE2bConfig) {}
@@ -160,7 +162,9 @@ export class CloudE2bManager {
       lease.lastUsedAt = now;
       if (now - lease.lastTimeoutBumpAt >= TIMEOUT_BUMP_INTERVAL_MS) {
         lease.lastTimeoutBumpAt = now;
-        void sandbox.setTimeout(E2B_IDLE_PAUSE_SECS * 1000).catch(() => undefined);
+        void sandbox
+          .setTimeout(E2B_SANDBOX_SAFETY_TIMEOUT_SECS * 1000)
+          .catch(() => undefined);
       }
       break;
     }
@@ -169,21 +173,25 @@ export class CloudE2bManager {
   async ensureSandbox(
     userId: string,
     workspaceUri: string,
-    opts?: { repoUrl?: string | null; knownSandboxId?: string | null },
+    opts?: { repoUrl?: string | null; knownSandboxId?: string | null; initGit?: boolean },
   ): Promise<Sandbox> {
     const key = this.leaseKey(userId, workspaceUri);
+    let fallbackSandboxId = opts?.knownSandboxId ?? null;
     const existing = this.leases.get(key);
     if (existing) {
       const running = await existing.sandbox.isRunning().catch(() => false);
       if (running) {
         const now = Date.now();
         existing.lastUsedAt = now;
-        existing.lastTimeoutBumpAt = now;
-        await existing.sandbox
-          .setTimeout(E2B_IDLE_PAUSE_SECS * 1000)
-          .catch(() => undefined);
+        if (now - existing.lastTimeoutBumpAt >= TIMEOUT_BUMP_INTERVAL_MS) {
+          existing.lastTimeoutBumpAt = now;
+          await existing.sandbox
+            .setTimeout(E2B_SANDBOX_SAFETY_TIMEOUT_SECS * 1000)
+            .catch(() => undefined);
+        }
         return existing.sandbox;
       }
+      fallbackSandboxId ??= existing.sandbox.sandboxId;
       this.leases.delete(key);
     }
 
@@ -198,31 +206,38 @@ export class CloudE2bManager {
         await this.evictIfOverCapacity(userId);
 
         let sandbox: Sandbox | null = null;
-        if (opts?.knownSandboxId) {
-          sandbox = await Sandbox.connect(opts.knownSandboxId, {
+        let createdFresh = false;
+        if (fallbackSandboxId) {
+          sandbox = await Sandbox.connect(fallbackSandboxId, {
             apiKey: this.config.e2bApiKey,
           }).catch(() => null);
           if (sandbox) {
-            await sandbox.setTimeout(E2B_IDLE_PAUSE_SECS * 1000).catch(() => undefined);
+            await sandbox
+              .setTimeout(E2B_SANDBOX_SAFETY_TIMEOUT_SECS * 1000)
+              .catch(() => undefined);
           }
         }
         if (!sandbox) {
           sandbox = await Sandbox.create(this.config.e2bTemplateId, {
             apiKey: this.config.e2bApiKey,
-            timeoutMs: E2B_IDLE_PAUSE_SECS * 1000,
+            timeoutMs: E2B_SANDBOX_SAFETY_TIMEOUT_SECS * 1000,
             lifecycle: {
               onTimeout: "pause",
               autoResume: true,
             },
             metadata: { userId, workspaceUri },
           });
+          createdFresh = true;
         }
 
-        await this.initializeWorkspaceDir(
-          sandbox,
-          opts?.repoUrl ?? null,
-          workspaceUri === CLOUD_DEFAULT_WORKSPACE,
-        );
+        if (createdFresh || opts?.repoUrl?.trim() || opts?.initGit) {
+          await this.initializeWorkspaceDir(
+            sandbox,
+            opts?.repoUrl ?? null,
+            workspaceUri === CLOUD_DEFAULT_WORKSPACE,
+            opts?.initGit,
+          );
+        }
 
         const now = Date.now();
         const lease: SandboxLease = {
@@ -249,13 +264,15 @@ export class CloudE2bManager {
     sandbox: Sandbox,
     repoUrl: string | null,
     isDefaultWorkspace: boolean,
+    initGit?: boolean,
   ): Promise<void> {
     await sandbox.commands.run(`mkdir -p ${E2B_WORKSPACE_ROOT}`, {
       user: SANDBOX_USER,
       timeoutMs: 15_000,
     });
 
-    if (isDefaultWorkspace && !repoUrl?.trim()) {
+    const trimmedRepo = repoUrl?.trim() || "";
+    if (!trimmedRepo && isDefaultWorkspace && !initGit) {
       return;
     }
 
@@ -272,11 +289,12 @@ export class CloudE2bManager {
       return;
     }
 
-    if (repoUrl && repoUrl.trim()) {
+    if (trimmedRepo) {
+      const safeRepoUrl = validateGitRepoUrl(trimmedRepo);
       const script = [
         `if [ ! -d ${E2B_WORKSPACE_ROOT}/.git ]; then`,
         `  rm -rf ${E2B_WORKSPACE_ROOT} && mkdir -p ${E2B_WORKSPACE_ROOT}`,
-        `  git clone --depth 1 ${shellQuote(repoUrl.trim())} ${E2B_WORKSPACE_ROOT}`,
+        `  git clone --depth 1 ${shellQuote(safeRepoUrl)} ${E2B_WORKSPACE_ROOT}`,
         `  git config --global --add safe.directory ${E2B_WORKSPACE_ROOT}`,
         `fi`,
       ].join("\n");
@@ -300,111 +318,106 @@ export class CloudE2bManager {
       return;
     }
 
-    await sandbox.commands.run(
-      `cd ${E2B_WORKSPACE_ROOT} && git init -q && git config --global --add safe.directory ${E2B_WORKSPACE_ROOT}`,
-      { user: SANDBOX_USER, timeoutMs: 30_000 },
-    );
-  }
-
-  private pruneBgCommands(): void {
-    const cutoff = Date.now() - BG_COMMAND_RETENTION_MS;
-    for (const [id, entry] of this.bgCommands) {
-      if (entry.exited && entry.exitedAt !== null && entry.exitedAt < cutoff) {
-        this.bgCommands.delete(id);
-      }
-    }
-    if (this.bgCommands.size > BG_COMMAND_MAX_ENTRIES) {
-      for (const [id, entry] of this.bgCommands) {
-        if (this.bgCommands.size <= BG_COMMAND_MAX_ENTRIES) break;
-        if (entry.exited) this.bgCommands.delete(id);
-      }
+    if (initGit ?? !isDefaultWorkspace) {
+      await sandbox.commands.run(
+        `cd ${E2B_WORKSPACE_ROOT} && git init -q && git config --global --add safe.directory ${E2B_WORKSPACE_ROOT}`,
+        { user: SANDBOX_USER, timeoutMs: 30_000 },
+      );
     }
   }
 
   registerBgCommand(
+    userId: string,
     sandbox: Sandbox,
     handle: CommandHandle,
     initialOutput = "",
   ): E2bBgCommand {
-    this.pruneBgCommands();
-    const id = `cmd_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
-    const entry: E2bBgCommand = {
-      id,
-      sandbox,
-      handle,
-      output: initialOutput,
-      exited: false,
-      exitedAt: null,
-      exitCode: null,
-      donePromise: Promise.resolve(0),
-    };
-    entry.donePromise = handle
-      .wait()
-      .then((res) => {
-        entry.exited = true;
-        entry.exitedAt = Date.now();
-        entry.exitCode = res.exitCode ?? 0;
-        return entry.exitCode;
-      })
-      .catch((err: unknown) => {
-        const exitRes = extractCommandExitResult(err);
-        entry.exited = true;
-        entry.exitedAt = Date.now();
-        entry.exitCode = exitRes?.exitCode ?? 1;
-        return entry.exitCode;
-      });
-
-    this.bgCommands.set(id, entry);
-    return entry;
-  }
-
-  getBgCommand(commandId: string): E2bBgCommand {
-    this.pruneBgCommands();
-    const entry = this.bgCommands.get(commandId);
-    if (!entry) throw OrchError.notFound(`Command not found: ${commandId}`);
-    return entry;
-  }
-
-  private async evictIfOverCapacity(userId: string): Promise<void> {
-    const userLeases = Array.from(this.leases.values())
-      .filter((l) => l.userId === userId)
-      .sort((a, b) => a.lastUsedAt - b.lastUsedAt);
-    while (userLeases.length >= this.config.maxSandboxLeasesPerUser) {
-      const oldest = userLeases.shift();
-      if (oldest) {
-        this.leases.delete(oldest.key);
-        await oldest.sandbox.pause().catch(() => undefined);
-      }
-    }
-
-    const allLeases = Array.from(this.leases.values()).sort(
-      (a, b) => a.lastUsedAt - b.lastUsedAt,
+    return this.bgRegistry.register(
+      userId,
+      { sandbox, handle },
+      (entry) =>
+        handle
+          .wait()
+          .then((res) => res.exitCode ?? 0)
+          .catch((err: unknown) => {
+            const exitRes = extractCommandExitResult(err);
+            if (!entry.output && exitRes?.stderr) {
+              entry.output = appendBoundedOutput(entry.output, exitRes.stderr);
+            }
+            return exitRes?.exitCode ?? 1;
+          }),
+      initialOutput,
     );
-    while (allLeases.length >= this.config.maxSandboxLeasesTotal) {
-      const oldest = allLeases.shift();
-      if (oldest) {
-        this.leases.delete(oldest.key);
-        await oldest.sandbox.pause().catch(() => undefined);
+  }
+
+  getBgCommand(userId: string, commandId: string): E2bBgCommand {
+    return this.bgRegistry.get(commandId, userId);
+  }
+
+  private evictIfOverCapacity(userId: string): Promise<void> {
+    const task = this.capacityQueue.then(async () => {
+      const toPause: SandboxLease[] = [];
+
+      const userLeases = Array.from(this.leases.values())
+        .filter((l) => l.userId === userId)
+        .sort((a, b) => a.lastUsedAt - b.lastUsedAt);
+      while (userLeases.length >= this.config.maxSandboxLeasesPerUser) {
+        const oldest = userLeases.shift();
+        if (oldest) {
+          this.leases.delete(oldest.key);
+          toPause.push(oldest);
+        }
       }
-    }
+
+      const remainingLeases = Array.from(this.leases.values()).sort(
+        (a, b) => a.lastUsedAt - b.lastUsedAt,
+      );
+      while (remainingLeases.length >= this.config.maxSandboxLeasesTotal) {
+        const oldest = remainingLeases.shift();
+        if (oldest) {
+          this.leases.delete(oldest.key);
+          toPause.push(oldest);
+        }
+      }
+
+      if (toPause.length > 0) {
+        await Promise.allSettled(toPause.map((l) => l.sandbox.pause().catch(() => undefined)));
+      }
+    });
+    this.capacityQueue = task.catch(() => undefined);
+    return task;
   }
 
   private async reconcileLeases(): Promise<void> {
-    const now = Date.now();
-    const cutoff = now - E2B_IDLE_PAUSE_SECS * 1000;
-    for (const [key, lease] of this.leases) {
-      if (this.activeCheck?.(lease.userId, lease.workspaceUri)) {
-        lease.lastUsedAt = now;
-        if (now - lease.lastTimeoutBumpAt >= TIMEOUT_BUMP_INTERVAL_MS) {
-          lease.lastTimeoutBumpAt = now;
-          void lease.sandbox.setTimeout(E2B_IDLE_PAUSE_SECS * 1000).catch(() => undefined);
+    if (this.reconciling) return;
+    this.reconciling = true;
+    try {
+      const now = Date.now();
+      const cutoff = now - E2B_IDLE_PAUSE_SECS * 1000;
+      const toPause: SandboxLease[] = [];
+
+      for (const [key, lease] of this.leases) {
+        if (this.activeCheck?.(lease.userId, lease.workspaceUri)) {
+          lease.lastUsedAt = now;
+          if (now - lease.lastTimeoutBumpAt >= TIMEOUT_BUMP_INTERVAL_MS) {
+            lease.lastTimeoutBumpAt = now;
+            void lease.sandbox
+              .setTimeout(E2B_SANDBOX_SAFETY_TIMEOUT_SECS * 1000)
+              .catch(() => undefined);
+          }
+          continue;
         }
-        continue;
+        if (lease.lastUsedAt < cutoff) {
+          this.leases.delete(key);
+          toPause.push(lease);
+        }
       }
-      if (lease.lastUsedAt < cutoff) {
-        this.leases.delete(key);
-        await lease.sandbox.pause().catch(() => undefined);
+
+      if (toPause.length > 0) {
+        await Promise.allSettled(toPause.map((l) => l.sandbox.pause().catch(() => undefined)));
       }
+    } finally {
+      this.reconciling = false;
     }
   }
 
@@ -445,12 +458,20 @@ export class E2bExecDriver implements ExecutionDriver {
   }
 
   private async assertNoSymlinkEscape(sandbox: Sandbox, target: string): Promise<void> {
-    const quoted = shellQuote(target);
-    const parentQuoted = shellQuote(path.posix.dirname(target));
-    const cmd = `ROOT=$(readlink -f ${shellQuote(E2B_WORKSPACE_ROOT)}); CHECK=$(if [ -e ${quoted} ] || [ -L ${quoted} ]; then readlink -f ${quoted}; else readlink -f ${parentQuoted}; fi); printf '%s\\n%s\\n' "$ROOT" "$CHECK"`;
-    const res = await sandbox.commands.run(cmd, { user: SANDBOX_USER, timeoutMs: 10_000 });
+    const script = [
+      `ROOT=$(readlink -f ${shellQuote(E2B_WORKSPACE_ROOT)}) || exit 1`,
+      `CUR=${shellQuote(target)}`,
+      `while [ "$CUR" != "/" ] && [ ! -e "$CUR" ] && [ ! -L "$CUR" ]; do`,
+      `  CUR=$(dirname "$CUR")`,
+      `done`,
+      `CHECK=$(readlink -m "$CUR") || exit 1`,
+      `printf '%s\\n%s\\n' "$ROOT" "$CHECK"`,
+    ].join("\n");
+    const res = await sandbox.commands.run(script, { user: SANDBOX_USER, timeoutMs: 10_000 });
     const [rootReal, targetReal] = res.stdout.trim().split("\n");
-    if (!rootReal || !targetReal) return;
+    if (!rootReal || !targetReal) {
+      throw OrchError.badRequest("Unable to verify workspace path confinement");
+    }
     if (targetReal !== rootReal && !targetReal.startsWith(`${rootReal}/`)) {
       throw OrchError.badRequest("Symlink target escapes workspace root");
     }
@@ -531,14 +552,15 @@ export class E2bExecDriver implements ExecutionDriver {
     const sandbox = await this.getSandbox();
     const target = confineWorkspacePath(filePath);
     const relPath = toRelRemotePath(target);
+    await this.assertNoSymlinkEscape(sandbox, target);
     const parent = path.posix.dirname(target);
     if (parent && parent !== E2B_WORKSPACE_ROOT) {
       await sandbox.commands.run(`mkdir -p ${shellQuote(parent)}`, {
         user: SANDBOX_USER,
         timeoutMs: 15_000,
       });
+      await this.assertNoSymlinkEscape(sandbox, target);
     }
-    await this.assertNoSymlinkEscape(sandbox, target);
     await sandbox.files.write(target, content, { user: SANDBOX_USER });
     this.opts.onFileWritten?.(relPath);
     return { path: relPath, bytes: Buffer.byteLength(content, "utf8") };
@@ -589,28 +611,48 @@ export class E2bExecDriver implements ExecutionDriver {
     const target = confineWorkspacePath(dir || ".");
     await this.assertNoSymlinkEscape(sandbox, target);
     const isSubdir = Boolean(dir && dir !== "." && dir !== "/");
-    const [items, ig] = await Promise.all([
-      sandbox.files.list(target, {
-        depth: depth ?? (isSubdir ? 1 : 8),
-        user: SANDBOX_USER,
-      }),
+    const maxDepth = depth ?? (isSubdir ? 2 : 6);
+    const pruneArgs = Array.from(SKIP_DIRS)
+      .map((d) => `-name ${shellQuote(d)}`)
+      .join(" -o ");
+
+    // Prune SKIP_DIRS on the sandbox side so node_modules/.git/target are never walked
+    const findCmd = `if [ -d ${shellQuote(target)} ]; then find ${shellQuote(target)} -mindepth 1 -maxdepth ${maxDepth} \\( ${pruneArgs} \\) -prune -o -printf '%y\\t%s\\t%T@\\t%p\\n' | head -n ${MAX_DIR_ENTRIES * 2}; fi`;
+
+    const [findRes, ig] = await Promise.all([
+      sandbox.commands.run(findCmd, { user: SANDBOX_USER, timeoutMs: 25_000 }),
       this.createIgnoreFilter(sandbox),
     ]);
+
     const entries: DirEntryDto[] = [];
     let truncated = false;
 
-    for (const item of items) {
-      const isDir = String(item.type).toLowerCase().includes("dir");
-      const rel = toRelRemotePath(item.path || `${target}/${item.name}`);
+    for (const line of findRes.stdout.split("\n")) {
+      if (!line) continue;
+      const tab1 = line.indexOf("\t");
+      const tab2 = line.indexOf("\t", tab1 + 1);
+      const tab3 = line.indexOf("\t", tab2 + 1);
+      if (tab1 < 0 || tab2 < 0 || tab3 < 0) continue;
+
+      const ftype = line.slice(0, tab1);
+      const sizeStr = line.slice(tab1 + 1, tab2);
+      const mtimeStr = line.slice(tab2 + 1, tab3);
+      const absPath = line.slice(tab3 + 1);
+
+      const rel = toRelRemotePath(absPath);
       if (!rel || rel === "." || hasSkippedSegment(rel)) continue;
-      if (isDir && SKIP_DIRS.has(item.name)) continue;
+      const isDir = ftype === "d";
+      const name = path.posix.basename(rel);
+      if (isDir && SKIP_DIRS.has(name)) continue;
       if (ig.ignores(isDir ? `${rel}/` : rel)) continue;
+
+      const mtimeSec = Number.parseFloat(mtimeStr);
       entries.push({
-        name: item.name,
+        name,
         path: rel,
         isDir,
-        sizeBytes: isDir ? null : Number(item.size ?? 0),
-        modifiedAt: item.modifiedTime ? new Date(item.modifiedTime).toISOString() : null,
+        sizeBytes: isDir ? null : Number.parseInt(sizeStr, 10) || 0,
+        modifiedAt: Number.isFinite(mtimeSec) ? new Date(mtimeSec * 1000).toISOString() : null,
       });
       if (entries.length >= MAX_DIR_ENTRIES) {
         truncated = true;
@@ -636,7 +678,8 @@ export class E2bExecDriver implements ExecutionDriver {
       .join(" ");
     const extraGlob = opts?.glob ? `--glob ${shellQuote(opts.glob)}` : "";
     const fixedFlag = opts?.isRegex ? "" : "--fixed-strings";
-    const cmd = `cd ${shellQuote(E2B_WORKSPACE_ROOT)} && rg --json --ignore-case ${fixedFlag} --no-follow --max-count 10 --max-filesize 512K ${excludes} ${extraGlob} -- ${shellQuote(q)} ${shellQuote(subTarget)} | head -n ${MAX_SEARCH_RESULTS * 2}; exit "\${PIPESTATUS[0]}"`;
+    const rgCmd = `cd ${shellQuote(E2B_WORKSPACE_ROOT)} && rg --json --ignore-case ${fixedFlag} --no-follow --max-count 10 --max-filesize 512K ${excludes} ${extraGlob} -- ${shellQuote(q)} ${shellQuote(subTarget)}`;
+    const cmd = `bash -o pipefail -c ${shellQuote(rgCmd)}`;
 
     let stdout = "";
     try {
@@ -644,7 +687,7 @@ export class E2bExecDriver implements ExecutionDriver {
       stdout = res.stdout;
     } catch (err) {
       const exitResult = extractCommandExitResult(err);
-      if (!exitResult || (exitResult.exitCode !== 1 && exitResult.exitCode !== 141)) {
+      if (!exitResult || exitResult.exitCode !== 1) {
         throw err;
       }
       stdout = exitResult.stdout;
@@ -662,6 +705,9 @@ export class E2bExecDriver implements ExecutionDriver {
   ): Promise<RunCommandResult> {
     const sandbox = await this.getSandbox();
     const cwd = opts?.cwd ? confineWorkspacePath(opts.cwd) : E2B_WORKSPACE_ROOT;
+    if (opts?.cwd) {
+      await this.assertNoSymlinkEscape(sandbox, cwd);
+    }
     let entryRef: E2bBgCommand | null = null;
     let preAttachBuf = "";
 
@@ -680,17 +726,10 @@ export class E2bExecDriver implements ExecutionDriver {
       },
     });
 
-    const entry = this.opts.e2b.registerBgCommand(sandbox, handle, preAttachBuf);
+    const entry = this.opts.e2b.registerBgCommand(this.opts.userId, sandbox, handle, preAttachBuf);
     entryRef = entry;
     const waitMs = opts?.waitMs ?? COMMAND_FOREGROUND_TIMEOUT_MS;
-
-    const exited = await Promise.race([
-      entry.donePromise.then(() => true),
-      new Promise<false>((resolve) => {
-        const t = setTimeout(() => resolve(false), waitMs);
-        t.unref();
-      }),
-    ]);
+    const exited = await waitForEntryCompletion(entry, waitMs);
 
     if (exited) {
       return {
@@ -708,51 +747,39 @@ export class E2bExecDriver implements ExecutionDriver {
   }
 
   async getCommandStatus(commandId: string, waitSecs = 0): Promise<CommandStatusResult> {
-    const entry = this.opts.e2b.getBgCommand(commandId);
-    this.opts.e2b.touchSandbox(entry.sandbox);
-    if (!entry.exited && waitSecs > 0) {
-      await Promise.race([
-        entry.donePromise,
-        new Promise<void>((resolve) => {
-          const t = setTimeout(resolve, Math.min(waitSecs, 30) * 1000);
-          t.unref();
-        }),
-      ]);
-    }
-    return {
-      commandId,
-      status: entry.exited ? "exited" : "running",
-      exitCode: entry.exitCode,
-      output: entry.output,
-    };
+    const entry = this.opts.e2b.getBgCommand(this.opts.userId, commandId);
+    this.opts.e2b.touchSandbox(entry.meta.sandbox);
+    return resolveCommandStatus(entry, waitSecs);
   }
 
   async sendCommandInput(commandId: string, input: string, eof = false): Promise<{ ok: true }> {
-    const entry = this.opts.e2b.getBgCommand(commandId);
-    this.opts.e2b.touchSandbox(entry.sandbox);
+    const entry = this.opts.e2b.getBgCommand(this.opts.userId, commandId);
+    this.opts.e2b.touchSandbox(entry.meta.sandbox);
     if (entry.exited) {
       throw OrchError.badRequest(`Command ${commandId} has already exited`);
     }
     if (input.length > 0) {
-      await entry.sandbox.commands.sendStdin(entry.handle.pid, input);
+      await entry.meta.sandbox.commands.sendStdin(entry.meta.handle.pid, input);
     }
     if (eof) {
-      await entry.sandbox.commands.sendStdin(entry.handle.pid, "\u0004").catch(() => undefined);
+      await entry.meta.sandbox.commands
+        .sendStdin(entry.meta.handle.pid, "\u0004")
+        .catch(() => undefined);
     }
     return { ok: true };
   }
 
   async killCommand(commandId: string): Promise<{ ok: true }> {
-    const entry = this.opts.e2b.getBgCommand(commandId);
-    this.opts.e2b.touchSandbox(entry.sandbox);
+    const entry = this.opts.e2b.getBgCommand(this.opts.userId, commandId);
+    this.opts.e2b.touchSandbox(entry.meta.sandbox);
     if (!entry.exited) {
-      await entry.sandbox.commands.kill(entry.handle.pid).catch(() => undefined);
+      await entry.meta.sandbox.commands.kill(entry.meta.handle.pid).catch(() => undefined);
     }
     return { ok: true };
   }
 
   async listFiles(dir?: string): Promise<{ entries: DirEntryDto[]; truncated: boolean }> {
-    return this.listDir(dir);
+    return this.listDir(dir, dir && dir !== "." ? 1 : 8);
   }
 
   async readFileContent(filePath: string): Promise<FileContentResponseDto> {
@@ -799,28 +826,9 @@ export class E2bExecDriver implements ExecutionDriver {
   async searchFiles(query: string): Promise<{ matches: FileSearchMatchDto[]; truncated: boolean }> {
     const needle = query.trim();
     if (!needle) return { matches: [], truncated: false };
-    const lowerNeedle = needle.toLowerCase();
-    const matches: FileSearchMatchDto[] = [];
-
     const { entries } = await this.listDir(".", 8);
-    for (const entry of entries) {
-      if (entry.isDir) continue;
-      if (entry.path.toLowerCase().includes(lowerNeedle)) {
-        matches.push({ path: entry.path, line: null, text: null });
-        if (matches.length >= MAX_SEARCH_RESULTS) {
-          return { matches, truncated: true };
-        }
-      }
-    }
-
-    const contentMatches = await this.search(needle);
-    for (const m of contentMatches.matches) {
-      matches.push(m);
-      if (matches.length >= MAX_SEARCH_RESULTS) {
-        return { matches, truncated: true };
-      }
-    }
-    return { matches, truncated: contentMatches.truncated };
+    const filePaths = entries.filter((e) => !e.isDir).map((e) => e.path);
+    return mergeFileAndContentSearch(needle, filePaths, (q) => this.search(q));
   }
 
   private async readStreamBounded(

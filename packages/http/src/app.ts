@@ -2,11 +2,14 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import type { ExecutionDriver } from "@orch/exec";
 import type { OrchHarness } from "@orch/harness";
 import {
+  CLOUD_DEFAULT_WORKSPACE,
   DEFAULT_MODEL_ID,
   DEFAULT_THINKING_LEVEL,
   ERROR_CODES,
+  LOCAL_DEFAULT_WORKSPACE,
   MAX_ATTACHMENT_SOURCE_BYTES,
   MAX_ATTACHMENT_TOTAL_BYTES,
+  ORCH_VERSION,
   OrchError,
   RASTER_EXTENSIONS,
   STREAM_KEEPALIVE_SECS,
@@ -46,6 +49,8 @@ import { cors } from "hono/cors";
 import { pinoLogger } from "hono-pino";
 import { streamSSE } from "hono/streaming";
 import type pino from "pino";
+
+const MAX_PENDING_SSE_WRITES = 500;
 
 export interface OrchHttpBindings {
   Variables: {
@@ -89,9 +94,9 @@ function createSseResponse(
     finish: () => void,
   ) => {
     unsubscribe: () => void;
-    onReady?: () => Promise<void>;
+    heartbeatData?: () => unknown;
+    onReady?: () => void;
   },
-  onReadyError?: (err: unknown) => void,
 ) {
   c.header("X-Accel-Buffering", "no");
   return streamSSE(c, async (stream) => {
@@ -101,22 +106,7 @@ function createSseResponse(
       resolveDone = resolve;
     });
     let writeQueue = Promise.resolve();
-
-    const writeEvent = (event: string, data: unknown, id?: string) => {
-      if (finished || stream.aborted || stream.closed) return;
-      const payload = typeof data === "string" ? data : JSON.stringify(data);
-      writeQueue = writeQueue
-        .then(() =>
-          stream.aborted || stream.closed
-            ? undefined
-            : stream.writeSSE({
-                ...(id ? { id } : {}),
-                event,
-                data: payload,
-              }),
-        )
-        .catch(() => undefined);
-    };
+    let pendingWrites = 0;
 
     const finish = () => {
       if (finished) return;
@@ -124,10 +114,33 @@ function createSseResponse(
       resolveDone?.();
     };
 
-    const { unsubscribe, onReady } = setup(writeEvent, finish);
+    const writeEvent = (event: string, data: unknown, id?: string) => {
+      if (finished || stream.aborted || stream.closed) return;
+      if (pendingWrites >= MAX_PENDING_SSE_WRITES) {
+        finish();
+        return;
+      }
+      pendingWrites += 1;
+      const payload = typeof data === "string" ? data : JSON.stringify(data);
+      writeQueue = writeQueue
+        .then(() => {
+          pendingWrites = Math.max(0, pendingWrites - 1);
+          if (finished || stream.aborted || stream.closed) return undefined;
+          return stream.writeSSE({
+            ...(id ? { id } : {}),
+            event,
+            data: payload,
+          });
+        })
+        .catch(() => {
+          pendingWrites = Math.max(0, pendingWrites - 1);
+        });
+    };
+
+    const { unsubscribe, heartbeatData, onReady } = setup(writeEvent, finish);
 
     const keepAlive = setInterval(() => {
-      writeEvent("heartbeat", "heartbeat");
+      writeEvent("heartbeat", heartbeatData ? heartbeatData() : "heartbeat");
     }, STREAM_KEEPALIVE_SECS * 1000);
     keepAlive.unref?.();
 
@@ -138,15 +151,7 @@ function createSseResponse(
     });
 
     try {
-      if (onReady) {
-        try {
-          await onReady();
-        } catch (err) {
-          onReadyError?.(err);
-          writeEvent("resync_required", { type: "resync_required", seq: 0 });
-          finish();
-        }
-      }
+      onReady?.();
       await donePromise;
     } finally {
       clearInterval(keepAlive);
@@ -160,6 +165,20 @@ export function createOrchHttpApp(deps: OrchHttpDeps): OpenAPIHono<OrchHttpBindi
   const app = new OpenAPIHono<OrchHttpBindings>();
   const originAllowSet = new Set(deps.allowedOrigins);
   const { storage, events } = deps.harness.deps;
+
+  const assertWorkspaceAccess = async (userId: string, workspaceUri: string): Promise<void> => {
+    const uri = workspaceUri.trim();
+    if (!uri) {
+      throw OrchError.badRequest("workspaceUri must not be empty");
+    }
+    if (uri === CLOUD_DEFAULT_WORKSPACE || uri === LOCAL_DEFAULT_WORKSPACE) {
+      return;
+    }
+    const existing = await storage.getWorkspace(userId, uri);
+    if (!existing) {
+      throw OrchError.notFound(`Workspace not found: ${uri}`);
+    }
+  };
 
   if (deps.pino) {
     app.use("*", pinoLogger({ pino: deps.pino }));
@@ -203,7 +222,7 @@ export function createOrchHttpApp(deps: OrchHttpDeps): OpenAPIHono<OrchHttpBindi
     return c.json(
       {
         status: deps.isDraining() ? ("draining" as const) : ("ok" as const),
-        version: "1.1.0",
+        version: ORCH_VERSION,
         node: process.version,
       },
       200,
@@ -217,6 +236,17 @@ export function createOrchHttpApp(deps: OrchHttpDeps): OpenAPIHono<OrchHttpBindi
   deps.mountPublicRoutes?.(app);
 
   app.use("/v1/*", async (c, next) => {
+    if (deps.isDraining()) {
+      const allowDuringDrain =
+        c.req.method === "POST" &&
+        (/^\/v1\/runs\/[^/]+\/cancel$/.test(c.req.path) ||
+          /^\/v1\/interactions\/[^/]+\/respond$/.test(c.req.path) ||
+          c.req.path === "/v1/auth/logout");
+      if (!allowDuringDrain) {
+        throw OrchError.unavailable("Server is restarting, please retry shortly");
+      }
+    }
+
     if (deps.isPublicPath?.(c.req.path)) {
       return next();
     }
@@ -225,9 +255,10 @@ export function createOrchHttpApp(deps: OrchHttpDeps): OpenAPIHono<OrchHttpBindi
     if (
       c.req.method === "POST" &&
       /^\/v1\/interactions\/[^/]+\/respond$/.test(c.req.path) &&
-      deps.verifyInteractionActionToken
+      deps.verifyInteractionActionToken &&
+      c.req.header("content-type")?.toLowerCase().includes("application/json")
     ) {
-      const cloned = await c.req.raw.clone().json().catch(() => null) as {
+      const cloned = (await c.req.raw.clone().json().catch(() => null)) as {
         actionToken?: string;
       } | null;
       const interactionId = c.req.path.split("/")[3]!;
@@ -311,8 +342,11 @@ export function createOrchHttpApp(deps: OrchHttpDeps): OpenAPIHono<OrchHttpBindi
   app.openapi(warmWorkspaceRoute, async (c) => {
     const user = c.get("user");
     const { workspaceUri } = c.req.valid("json");
+    await assertWorkspaceAccess(user.id, workspaceUri);
     if (deps.workspace.warmWorkspace) {
-      void deps.workspace.warmWorkspace(user.id, workspaceUri).catch(() => undefined);
+      void deps.workspace.warmWorkspace(user.id, workspaceUri).catch((err) => {
+        deps.onUnhandledError?.(err, "warmWorkspace");
+      });
     }
     return c.json({ ok: true as const }, 202);
   });
@@ -417,6 +451,7 @@ export function createOrchHttpApp(deps: OrchHttpDeps): OpenAPIHono<OrchHttpBindi
   app.openapi(listFilesRoute, async (c) => {
     const user = c.get("user");
     const query = c.req.valid("query");
+    await assertWorkspaceAccess(user.id, query.workspaceUri);
     const driver = await deps.workspace.resolveDriver(user.id, query.workspaceUri);
     const list = await driver.listFiles(query.dir);
     return c.json(
@@ -432,6 +467,7 @@ export function createOrchHttpApp(deps: OrchHttpDeps): OpenAPIHono<OrchHttpBindi
   app.openapi(readFileContentRoute, async (c) => {
     const user = c.get("user");
     const query = c.req.valid("query");
+    await assertWorkspaceAccess(user.id, query.workspaceUri);
     const driver = await deps.workspace.resolveDriver(user.id, query.workspaceUri);
     if (query.raw) {
       const { bytes, mime } = await driver.readFileBytes(query.path);
@@ -447,6 +483,7 @@ export function createOrchHttpApp(deps: OrchHttpDeps): OpenAPIHono<OrchHttpBindi
   app.openapi(searchFilesRoute, async (c) => {
     const user = c.get("user");
     const query = c.req.valid("query");
+    await assertWorkspaceAccess(user.id, query.workspaceUri);
     const driver = await deps.workspace.resolveDriver(user.id, query.workspaceUri);
     const res = await driver.searchFiles(query.query);
     return c.json(res, 200);
@@ -462,27 +499,51 @@ export function createOrchHttpApp(deps: OrchHttpDeps): OpenAPIHono<OrchHttpBindi
     const lastSeq = lastEventIdHeader ? Number.parseInt(lastEventIdHeader, 10) : 0;
 
     return createSseResponse(c, (writeEvent) => {
-      const unsubUser = events.subscribeUser(user.id, (ev) => {
-        writeEvent(ev.type, ev, String(ev.seq));
-      });
+      // Buffer live events emitted synchronously while replay events are written first
+      let ready = false;
+      const bufferedLive: Array<{ event: string; data: unknown; id: string }> = [];
+
+      const { replay, unsubscribe: unsubUser } = events.subscribeWithReplay(
+        user.id,
+        lastSeq,
+        (ev) => {
+          if (!ready) {
+            bufferedLive.push({ event: ev.type, data: ev, id: String(ev.seq) });
+            return;
+          }
+          writeEvent(ev.type, ev, String(ev.seq));
+        },
+      );
       const unsubExtra = deps.onUserEventsSubscribe?.(user.id, query.workspaceUri);
+
       return {
         unsubscribe: () => {
           unsubUser();
           unsubExtra?.();
         },
-        onReady: async () => {
+        heartbeatData: () => ({
+          type: "heartbeat",
+          seq: events.currentSeq(user.id),
+        }),
+        onReady: () => {
           if (Number.isFinite(lastSeq) && lastSeq > 0) {
-            const { events: memEvents, resyncRequired } = events.replaySince(user.id, lastSeq);
-            if (!resyncRequired) {
-              for (const ev of memEvents) {
+            if (replay.resyncRequired) {
+              writeEvent(
+                "resync_required",
+                { type: "resync_required", seq: replay.currentSeq },
+                String(replay.currentSeq),
+              );
+            } else {
+              for (const ev of replay.events) {
                 writeEvent(ev.type, ev, String(ev.seq));
               }
-              return;
             }
-            const seq = events.nextSeq(user.id);
-            writeEvent("resync_required", { type: "resync_required", seq }, String(seq));
           }
+          ready = true;
+          for (const item of bufferedLive) {
+            writeEvent(item.event, item.data, item.id);
+          }
+          bufferedLive.length = 0;
         },
       };
     });

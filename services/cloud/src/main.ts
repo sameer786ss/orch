@@ -1,5 +1,6 @@
 import "./instrument.ts";
 import { getRequestListener } from "@hono/node-server";
+import { validateGitRepoUrl } from "@orch/exec";
 import {
   CloudE2bManager,
   E2B_WORKSPACE_ROOT,
@@ -19,6 +20,7 @@ import {
 import { OrchHarness, UserEventHub } from "@orch/harness";
 import { createOrchHttpApp, createOrchPino } from "@orch/http";
 import {
+  ALLOWED_CORS_ORIGINS,
   CLOUD_DEFAULT_WORKSPACE,
   CLOUD_WORKSPACE_PREFIX,
   DEFAULT_WORKSPACE_LABEL,
@@ -30,8 +32,6 @@ import {
 } from "@orch/protocol";
 import { PostgresOrchStorage } from "@orch/storage/pg";
 import * as Sentry from "@sentry/node";
-import type { Context } from "hono";
-import { getCookie } from "hono/cookie";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { Pool } from "pg";
@@ -40,6 +40,8 @@ import { WebSocket, WebSocketServer } from "ws";
 import { loadCloudConfig } from "./config.ts";
 
 const WS_HEARTBEAT_MS = 25_000;
+const ALLOWED_ORIGIN_SET = new Set<string>(ALLOWED_CORS_ORIGINS);
+const pinoLogger = createOrchPino("orch-cloud");
 
 function httpStatusLine(status: number): string {
   switch (status) {
@@ -60,8 +62,19 @@ function httpStatusLine(status: number): string {
   }
 }
 
+function readCookieFromHeader(cookieHeader: string | undefined, name: string): string | undefined {
+  if (!cookieHeader) return undefined;
+  for (const part of cookieHeader.split(";")) {
+    const eqIdx = part.indexOf("=");
+    if (eqIdx <= 0) continue;
+    if (part.slice(0, eqIdx).trim() === name) {
+      return decodeURIComponent(part.slice(eqIdx + 1).trim());
+    }
+  }
+  return undefined;
+}
+
 async function main() {
-  const pinoLogger = createOrchPino("orch-cloud");
   const config = loadCloudConfig();
 
   const pool = new Pool({
@@ -125,12 +138,20 @@ async function main() {
   });
   e2b.startSweep();
 
-  const resolveUserSandbox = async (userId: string, workspaceUri: string) => {
+  const resolveUserSandbox = async (
+    userId: string,
+    workspaceUri: string,
+    initGit?: boolean,
+  ) => {
     const ws = await storage.getWorkspace(userId, workspaceUri);
+    if (!ws && workspaceUri !== CLOUD_DEFAULT_WORKSPACE) {
+      throw OrchError.notFound(`Workspace not found: ${workspaceUri}`);
+    }
     const prevSandboxId = ws?.sandboxId ?? null;
     const sandbox = await e2b.ensureSandbox(userId, workspaceUri, {
       repoUrl: ws?.repoUrl ?? null,
       knownSandboxId: prevSandboxId,
+      initGit,
     });
     if (sandbox.sandboxId && sandbox.sandboxId !== prevSandboxId) {
       await storage.setWorkspaceSandboxId(userId, workspaceUri, sandbox.sandboxId);
@@ -210,7 +231,7 @@ async function main() {
   const app = createOrchHttpApp({
     harness,
     pino: pinoLogger,
-    allowedOrigins: ["https://code.orch.live", "https://orch.live"],
+    allowedOrigins: ALLOWED_CORS_ORIGINS,
     isDraining: () => draining,
     vapidPublicKey: push.vapidPublicKey,
     isPublicPath: (path) => GATEWAY_PUBLIC_PATHS.has(path),
@@ -231,15 +252,22 @@ async function main() {
     },
     getBudget: (userId) => budget.getStatus(userId),
     workspace: {
-      async registerWorkspace(_userId, body) {
+      async registerWorkspace(userId, body) {
         const uri =
           body.workspaceUri?.startsWith(CLOUD_WORKSPACE_PREFIX)
             ? body.workspaceUri
             : `${CLOUD_WORKSPACE_PREFIX}${randomUUID()}`;
+        const rawRepo = body.repoUrl?.trim() || null;
+        const repoUrl = rawRepo ? validateGitRepoUrl(rawRepo) : null;
+        if (body.initGit && !repoUrl) {
+          void resolveUserSandbox(userId, uri, true).catch((err) => {
+            pinoLogger.warn({ err, userId, uri }, "failed to pre-init git workspace");
+          });
+        }
         return {
           workspaceUri: uri,
           label: body.label.trim() || DEFAULT_WORKSPACE_LABEL,
-          repoUrl: body.repoUrl?.trim() || null,
+          repoUrl,
           lastUsedAt: new Date().toISOString(),
         };
       },
@@ -270,7 +298,7 @@ async function main() {
     try {
       if (draining) throw OrchError.unavailable("Server is restarting");
       const origin = req.headers.origin?.trim();
-      if (origin && origin !== "https://code.orch.live" && origin !== "https://orch.live") {
+      if (origin && !ALLOWED_ORIGIN_SET.has(origin)) {
         throw OrchError.forbidden("Origin not allowed");
       }
 
@@ -289,18 +317,7 @@ async function main() {
       const user = authHeader
         ? await auth.verifyBearerToken(authHeader)
         : await auth.authenticateCookieValue(
-            getCookie(
-              {
-                req: {
-                  raw: new Request("http://localhost", {
-                    headers: { cookie: req.headers.cookie || "" },
-                  }),
-                  header: (name: string) =>
-                    name.toLowerCase() === "cookie" ? req.headers.cookie : undefined,
-                },
-              } as unknown as Context,
-              SESSION_COOKIE_NAME,
-            ),
+            readCookieFromHeader(req.headers.cookie, SESSION_COOKIE_NAME),
           );
 
       if (url.pathname !== "/v1/terminal/ws") {
@@ -313,10 +330,15 @@ async function main() {
       const rows = Math.max(10, Number.parseInt(url.searchParams.get("rows") || "24", 10) || 24);
 
       const sandbox = await resolveUserSandbox(user.id, workspaceUri);
+      if (socket.destroyed || draining) {
+        socket.destroy();
+        return;
+      }
+
       const tKey = terminalKey(user.id, workspaceUri);
-      activeTerminals.set(tKey, (activeTerminals.get(tKey) ?? 0) + 1);
 
       wss.handleUpgrade(req, socket, head, async (ws) => {
+        activeTerminals.set(tKey, (activeTerminals.get(tKey) ?? 0) + 1);
         let cleanedUp = false;
         let alive = true;
         const heartbeat = setInterval(() => {
@@ -342,6 +364,11 @@ async function main() {
           else activeTerminals.set(tKey, prev - 1);
         };
 
+        ws.on("error", (err) => {
+          pinoLogger.warn({ err }, "terminal websocket error");
+          releaseTerminal();
+        });
+
         try {
           const handle = await sandbox.pty.create({
             user: SANDBOX_USER,
@@ -366,27 +393,34 @@ async function main() {
             .catch(() => undefined);
 
           ws.on("message", async (msg, isBinary) => {
-            if (isBinary) {
-              await sandbox.pty.sendInput(handle.pid, new Uint8Array(msg as Buffer));
-              return;
-            }
-            let parsed: unknown;
             try {
-              parsed = JSON.parse(msg.toString());
-            } catch {
-              ws.close(1003, "Expected JSON terminal control frame");
-              return;
-            }
-            const frame = TerminalClientFrameSchema.safeParse(parsed);
-            if (!frame.success) {
-              ws.close(1003, "Invalid terminal control frame");
-              return;
-            }
-            if (frame.data.type === "resize") {
-              await sandbox.pty.resize(handle.pid, {
-                cols: frame.data.cols,
-                rows: frame.data.rows,
-              });
+              if (isBinary) {
+                await sandbox.pty.sendInput(handle.pid, new Uint8Array(msg as Buffer));
+                return;
+              }
+              let parsed: unknown;
+              try {
+                parsed = JSON.parse(msg.toString());
+              } catch {
+                ws.close(1003, "Expected JSON terminal control frame");
+                return;
+              }
+              const frame = TerminalClientFrameSchema.safeParse(parsed);
+              if (!frame.success) {
+                ws.close(1003, "Invalid terminal control frame");
+                return;
+              }
+              if (frame.data.type === "resize") {
+                await sandbox.pty.resize(handle.pid, {
+                  cols: frame.data.cols,
+                  rows: frame.data.rows,
+                });
+              }
+            } catch (err) {
+              pinoLogger.warn({ err }, "terminal message handler error");
+              if (ws.readyState === WebSocket.OPEN) {
+                ws.close(1011, "Terminal I/O failed");
+              }
             }
           });
 
@@ -409,8 +443,10 @@ async function main() {
         pinoLogger.error({ err }, "websocket upgrade error");
         Sentry.captureException(err);
       }
-      socket.write(`HTTP/1.1 ${httpStatusLine(status)}\r\n\r\n`);
-      socket.destroy();
+      if (!socket.destroyed) {
+        socket.write(`HTTP/1.1 ${httpStatusLine(status)}\r\n\r\n`);
+        socket.destroy();
+      }
     }
   });
 
@@ -436,7 +472,10 @@ async function main() {
     pinoLogger.info({ signal: sig }, "draining orch-cloud");
     await harness.disposeAll().catch(() => undefined);
     await e2b.pauseAllActive().catch(() => undefined);
-    server.close();
+    await Promise.race([
+      new Promise<void>((resolve) => server.close(() => resolve())),
+      new Promise<void>((resolve) => setTimeout(resolve, 5_000)),
+    ]);
     await storage.close().catch(() => undefined);
     await Sentry.flush(2000).catch(() => undefined);
     process.exit(0);
@@ -447,8 +486,7 @@ async function main() {
 }
 
 main().catch(async (err) => {
-  const logger = createOrchPino("orch-cloud");
-  logger.fatal({ err }, "fatal startup error");
+  pinoLogger.fatal({ err }, "fatal startup error");
   Sentry.captureException(err);
   await Sentry.flush(2000).catch(() => undefined);
   process.exit(1);

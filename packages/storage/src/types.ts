@@ -42,6 +42,12 @@ export interface StoredPushEndpoint {
   updatedAt: string;
 }
 
+export type NewTimelineBlockInput = TimelineBlockDto extends infer T
+  ? T extends TimelineBlockDto
+    ? Omit<T, "seq">
+    : never
+  : never;
+
 export interface OrchStorage {
   init(): Promise<void>;
   close(): Promise<void>;
@@ -100,13 +106,12 @@ export interface OrchStorage {
 
   // Timeline blocks (UI presentation)
   listBlocks(threadId: string): Promise<TimelineBlockDto[]>;
-  nextBlockSeq(threadId: string): Promise<number>;
-  upsertBlock(block: TimelineBlockDto): Promise<void>;
+  insertBlock(block: NewTimelineBlockInput): Promise<TimelineBlockDto>;
+  updateBlock(block: TimelineBlockDto): Promise<void>;
 
   // OpenAI Chat Completions transcript
   listLlmMessages(threadId: string, afterSeq?: number): Promise<StoredLlmMessage[]>;
-  nextLlmSeq(threadId: string): Promise<number>;
-  appendLlmMessage(msg: StoredLlmMessage): Promise<void>;
+  appendLlmMessage(msg: Omit<StoredLlmMessage, "seq">): Promise<StoredLlmMessage>;
 
   // Interactions (run_command approvals & ask_user)
   createInteraction(input: {
@@ -141,9 +146,11 @@ export interface OrchStorage {
 }
 
 export interface CloudGatewayStorage {
-  // Phone-to-Firebase uniqueness
-  getVerifiedUserByPhoneHash(phoneHash: string): Promise<{ phoneHash: string; firebaseUid: string } | null>;
-  insertVerifiedUser(phoneHash: string, firebaseUid: string): Promise<void>;
+  // Phone-to-Firebase uniqueness (atomic claim)
+  claimVerifiedUserPhone(
+    phoneHash: string,
+    firebaseUid: string,
+  ): Promise<{ ok: true } | { ok: false; existingFirebaseUid: string }>;
 
   // PKCE auth handoffs
   cleanupExpiredHandoffs(nowIso: string): Promise<void>;

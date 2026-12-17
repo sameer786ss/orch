@@ -1084,7 +1084,36 @@
             "$ref": "#/components/schemas/ThreadSummary"
           },
           "activeRun": {
-            "$ref": "#/components/schemas/RunInfo"
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "threadId": {
+                "type": "string"
+              },
+              "status": {
+                "$ref": "#/components/schemas/RunStatus"
+              },
+              "startedAt": {
+                "type": "string"
+              },
+              "finishedAt": {
+                "type": "string",
+                "nullable": true
+              },
+              "errorMessage": {
+                "type": "string",
+                "nullable": true
+              }
+            },
+            "required": [
+              "id",
+              "threadId",
+              "status",
+              "startedAt"
+            ]
           },
           "blocks": {
             "type": "array",
@@ -1108,38 +1137,6 @@
           "blocks",
           "pendingInteractions",
           "snapshotSeq"
-        ]
-      },
-      "RunInfo": {
-        "type": "object",
-        "nullable": true,
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "threadId": {
-            "type": "string"
-          },
-          "status": {
-            "$ref": "#/components/schemas/RunStatus"
-          },
-          "startedAt": {
-            "type": "string"
-          },
-          "finishedAt": {
-            "type": "string",
-            "nullable": true
-          },
-          "errorMessage": {
-            "type": "string",
-            "nullable": true
-          }
-        },
-        "required": [
-          "id",
-          "threadId",
-          "status",
-          "startedAt"
         ]
       },
       "UpdateThreadRequest": {
@@ -1171,6 +1168,37 @@
         "required": [
           "run",
           "userBlock"
+        ]
+      },
+      "RunInfo": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "threadId": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RunStatus"
+          },
+          "startedAt": {
+            "type": "string"
+          },
+          "finishedAt": {
+            "type": "string",
+            "nullable": true
+          },
+          "errorMessage": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "threadId",
+          "status",
+          "startedAt"
         ]
       },
       "SendPromptRequest": {
@@ -2239,6 +2267,35 @@
         "required": [
           "toolkit"
         ]
+      },
+      "GatewayChatCompletionsRequest": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "minLength": 1
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": {
+                "nullable": true
+              }
+            },
+            "minItems": 1
+          },
+          "stream": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "model",
+          "messages"
+        ],
+        "additionalProperties": {
+          "nullable": true
+        }
       }
     },
     "parameters": {}
@@ -2460,6 +2517,7 @@
     "/v1/auth/abandon": {
       "post": {
         "operationId": "abandonAuth",
+        "security": [],
         "tags": [
           "Auth"
         ],
@@ -2703,7 +2761,27 @@
               }
             }
           },
+          "400": {
+            "description": "API error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
           "401": {
+            "description": "API error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
             "description": "API error",
             "content": {
               "application/json": {
@@ -3360,6 +3438,16 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": "API error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           }
         }
       }
@@ -3494,6 +3582,16 @@
             }
           },
           "401": {
+            "description": "API error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
             "description": "API error",
             "content": {
               "application/json": {
@@ -3877,10 +3975,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "additionalProperties": {
-                  "nullable": true
-                }
+                "$ref": "#/components/schemas/GatewayChatCompletionsRequest"
               }
             }
           }

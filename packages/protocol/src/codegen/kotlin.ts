@@ -4,6 +4,7 @@ import {
   CLOUD_DEFAULT_WORKSPACE,
   COMPACTION_THRESHOLD_PCT,
   COMPACTION_THRESHOLD_RATIO,
+  DEFAULT_APP_URL,
   DEFAULT_CLOUD_API_URL,
   DEFAULT_MODEL_ID,
   DEFAULT_THINKING_LEVEL,
@@ -61,6 +62,7 @@ data class StaticModelDefinition(
 object OrchConstants {
     const val DEFAULT_CLOUD_API_URL = ${JSON.stringify(DEFAULT_CLOUD_API_URL)}
     const val DEFAULT_WEB_APP_URL = ${JSON.stringify(DEFAULT_WEB_APP_URL)}
+    const val DEFAULT_APP_URL = ${JSON.stringify(DEFAULT_APP_URL)}
     const val CLOUD_DEFAULT_WORKSPACE = ${JSON.stringify(CLOUD_DEFAULT_WORKSPACE)}
     const val LOCAL_DEFAULT_WORKSPACE = ${JSON.stringify(LOCAL_DEFAULT_WORKSPACE)}
     const val DEFAULT_WORKSPACE_LABEL = ${JSON.stringify(DEFAULT_WORKSPACE_LABEL)}
@@ -262,24 +264,14 @@ sealed class Interaction {
     ) : Interaction()
 }
 
-sealed class DictationEvent {
-    data class Partial(val text: String) : DictationEvent()
-    data class Final(val text: String) : DictationEvent()
-    data object Stopped : DictationEvent()
-    data class Error(val message: String) : DictationEvent()
-}
-
 @Serializable
 @JsonClassDiscriminator("type")
 sealed class TerminalClientFrame {
-    abstract val cols: Long
-    abstract val rows: Long
-
     @Serializable
     @SerialName("resize")
     data class Resize(
-        override val cols: Long,
-        override val rows: Long,
+        val cols: Long,
+        val rows: Long,
     ) : TerminalClientFrame()
 }
 
