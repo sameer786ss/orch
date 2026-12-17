@@ -15,6 +15,7 @@ import com.orch.app.protocol.model.ClientLimits
 import com.orch.app.protocol.model.CreateThreadRequest
 import com.orch.app.protocol.model.ModelOption
 import com.orch.app.protocol.model.RespondInteractionRequest
+import com.orch.app.protocol.model.RunInfo
 import com.orch.app.protocol.model.RunStatus
 import com.orch.app.protocol.model.SendPromptRequest
 import com.orch.app.protocol.model.SteerRunRequest
@@ -170,11 +171,21 @@ class ChatStreamViewModel(
                     val buffered = pendingLoadEvents.toList()
                     loadingThreadId = null
                     pendingLoadEvents.clear()
+                    val activeRun = snap.activeRun?.let {
+                        RunInfo(
+                            id = it.id,
+                            threadId = it.threadId,
+                            status = it.status,
+                            startedAt = it.startedAt,
+                            finishedAt = it.finishedAt,
+                            errorMessage = it.errorMessage,
+                        )
+                    }
                     chatState.update {
                         if (it.threadId != cleanId) return@update it
                         it.copy(
                             thread = snap.thread,
-                            activeRun = snap.activeRun,
+                            activeRun = activeRun,
                             blocks = snap.blocks.sortedBy { b -> b.seq },
                             pendingInteractions = snap.pendingInteractions,
                             appliedSeq = snap.snapshotSeq,
@@ -184,7 +195,7 @@ class ChatStreamViewModel(
                             compacting = snap.blocks.any { b -> b is TimelineBlock.Compaction && b.status == "running" },
                             loading = false,
                             loadFailed = false,
-                            errorMessage = snap.activeRun?.takeIf { r -> r.status == RunStatus.FAILED }?.errorMessage,
+                            errorMessage = activeRun?.takeIf { r -> r.status == RunStatus.FAILED }?.errorMessage,
                         )
                     }
                     for (ev in buffered) {
