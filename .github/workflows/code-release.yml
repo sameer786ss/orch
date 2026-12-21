@@ -18,6 +18,9 @@ concurrency:
 env:
   FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
   SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+  SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+  SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
+  SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT }}
   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
   GH_REPO: ${{ github.repository }}
 
@@ -74,7 +77,11 @@ jobs:
         run: |
           set -euo pipefail
           npm version --no-git-tag-version --allow-same-version "${{ inputs.version }}"
-          pnpm run package:mac-arm64
+          pnpm run build
+          npx --yes sentry sourcemap inject ./out
+          npx --yes sentry sourcemap upload --release="orch@${{ inputs.version }}" ./out
+          find out -name '*.map' -delete
+          pnpm exec electron-builder --mac dmg --arm64 --publish never
 
       - name: Upload macOS arm64 DMG
         working-directory: apps/desktop/dist-release
@@ -115,7 +122,11 @@ jobs:
         run: |
           set -euo pipefail
           npm version --no-git-tag-version --allow-same-version "${{ inputs.version }}"
-          pnpm run package:mac-x64
+          pnpm run build
+          npx --yes sentry sourcemap inject ./out
+          npx --yes sentry sourcemap upload --release="orch@${{ inputs.version }}" ./out
+          find out -name '*.map' -delete
+          pnpm exec electron-builder --mac dmg --x64 --publish never
 
       - name: Upload macOS x64 DMG
         working-directory: apps/desktop/dist-release
@@ -156,7 +167,14 @@ jobs:
         shell: powershell
         run: |
           npm version --no-git-tag-version --allow-same-version "${{ inputs.version }}"
-          pnpm run package:win
+          pnpm run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npx --yes sentry sourcemap inject ./out
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npx --yes sentry sourcemap upload --release="orch@${{ inputs.version }}" ./out
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem -Path out -Filter *.map -Recurse | Remove-Item -Force
+          pnpm exec electron-builder --win nsis --x64 --publish never
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload Windows assets

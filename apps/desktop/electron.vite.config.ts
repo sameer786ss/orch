@@ -52,6 +52,7 @@ export default defineConfig(({ mode }) => {
   },
   preload: {
     build: {
+      sourcemap: "hidden",
       externalizeDeps: false,
       isolatedEntries: true,
       rollupOptions: {

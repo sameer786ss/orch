@@ -6,6 +6,7 @@ plugins {
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.kotlin.serialization)
   alias(libs.plugins.openapi.generator)
+  alias(libs.plugins.sentry.gradle)
 }
 
 kotlin {
@@ -91,6 +92,27 @@ android {
     includeInApk = false
     includeInBundle = true
   }
+}
+
+sentry {
+  ignoredBuildTypes.set(setOf("debug"))
+  org.set(providers.environmentVariable("SENTRY_ORG"))
+  projectName.set(providers.environmentVariable("SENTRY_PROJECT"))
+  authToken.set(providers.environmentVariable("SENTRY_AUTH_TOKEN"))
+  includeProguardMapping.set(true)
+  autoUploadProguardMapping.set(
+    providers.environmentVariable("SENTRY_AUTH_TOKEN").map { it.isNotBlank() }.orElse(false)
+  )
+  uploadNativeSymbols.set(false)
+  includeSourceContext.set(false)
+  includeDependenciesReport.set(false)
+  autoInstallation {
+    enabled.set(false)
+  }
+  tracingInstrumentation {
+    enabled.set(false)
+  }
+  telemetry.set(false)
 }
 
 openApiGenerate {
