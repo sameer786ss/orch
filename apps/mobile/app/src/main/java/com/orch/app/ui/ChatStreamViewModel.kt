@@ -254,7 +254,9 @@ class ChatStreamViewModel(
                 val modelId = _modelUi.value.selectedModelId.takeIf { it.isNotBlank() }
                 val thinking = _modelUi.value.thinkingEffort
 
-                if (targetThreadId == null) {
+                val threadId: String = if (expectedThreadId != null) {
+                    expectedThreadId
+                } else {
                     val created = core.api.createThread(
                         CreateThreadRequest(
                             workspaceUri = afterEncode.workspaceUri,
@@ -271,9 +273,8 @@ class ChatStreamViewModel(
                     chatState.update {
                         it.copy(threadId = created.id, thread = created, errorMessage = null)
                     }
+                    created.id
                 }
-
-                val threadId = targetThreadId
                 if (chatState.value.streaming) {
                     core.api.steerRun(
                         threadId = threadId,
