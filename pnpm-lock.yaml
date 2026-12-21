@@ -115,6 +115,9 @@ importers:
       pino:
         specifier: ^10.4.0
         version: 10.4.0
+      sentry:
+        specifier: 0.50.0
+        version: 0.50.0
       typescript:
         specifier: ~5.8.3
         version: 5.8.3
