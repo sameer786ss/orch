@@ -1,5 +1,8 @@
 appId: dev.orch.desktop
 productName: Orch
+compression: maximum
+electronLanguages:
+  - en
 directories:
   buildResources: resources
   output: dist-release
@@ -7,11 +10,12 @@ files:
   - out/**/*
   - "!out/**/*.map"
   - package.json
-extraResources:
-  - from: resources/icon.png
-    to: icon.png
-  - from: resources/icon.ico
-    to: icon.ico
+  - "!node_modules/**/*.map"
+  - "!node_modules/**/*.d.ts"
+  - "!node_modules/**/*.d.mts"
+  - "!node_modules/**/*.d.cts"
+  - "!node_modules/**/*.{md,markdown}"
+  - "!node_modules/**/{test,tests,__tests__,example,examples,docs}/**"
 asarUnpack:
   - node_modules/node-pty/**
   - node_modules/@vscode/ripgrep/**
@@ -22,6 +26,12 @@ mac:
   icon: resources/icon.icns
   darkModeSupport: true
   minimumSystemVersion: "15.0.0"
+  files:
+    - "!node_modules/node-pty/prebuilds/win32-*/**"
+    - "!node_modules/node-pty/prebuilds/linux-*/**"
+    - "!node_modules/@libsql/win32-*/**"
+    - "!node_modules/@libsql/linux-*/**"
+    - "!node_modules/@vscode/ripgrep/bin/rg.exe"
   extendInfo:
     NSUserNotificationAlertStyle: alert
   artifactName: Orch-macOS-${arch}.${ext}
@@ -48,6 +58,17 @@ dmg:
       path: /Applications
 win:
   icon: resources/icon.ico
+  extraResources:
+    - from: resources/icon.png
+      to: icon.png
+    - from: resources/icon.ico
+      to: icon.ico
+  files:
+    - "!node_modules/node-pty/prebuilds/darwin-*/**"
+    - "!node_modules/node-pty/prebuilds/linux-*/**"
+    - "!node_modules/@libsql/darwin-*/**"
+    - "!node_modules/@libsql/linux-*/**"
+    - "!node_modules/@vscode/ripgrep/bin/rg"
   artifactName: Orch-Windows-Setup.${ext}
   target:
     - target: nsis

@@ -17,25 +17,14 @@
     "package:win": "electron-vite build && electron-builder --win nsis --x64 --publish never"
   },
   "dependencies": {
-    "@hono/zod-openapi": "^1.6.4",
     "@libsql/client": "^0.18.0",
     "@sentry/electron": "^8.5.0",
     "@vscode/ripgrep": "^1.15.9",
-    "chokidar": "^6.0.1",
-    "drizzle-orm": "^0.45.4",
     "electron-updater": "^6.8.3",
-    "fast-glob": "^3.3.3",
-    "fix-path": "^5.0.0",
-    "hono": "^5.0.2",
-    "hono-pino": "^0.10.3",
-    "ignore": "^7.0.17",
-    "mime-types": "^3.0.2",
-    "node-pty": "^1.1.0",
-    "openai": "^7.74.0",
-    "pino": "^10.4.0",
-    "zod": "^4.6.7"
+    "node-pty": "^1.1.0"
   },
   "devDependencies": {
+    "@hono/zod-openapi": "^1.6.4",
     "@orch/api-client": "workspace:*",
     "@orch/exec": "workspace:*",
     "@orch/harness": "workspace:*",
@@ -46,10 +35,21 @@
     "@types/node": "^24.0.0",
     "@vitejs/plugin-react": "^4.6.0",
     "babel-plugin-react-compiler": "^1.0.0",
+    "chokidar": "^6.0.1",
+    "drizzle-orm": "^0.45.4",
     "electron": "^45.7.0",
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
+    "fast-glob": "^3.3.3",
+    "fix-path": "^5.0.0",
+    "hono": "^5.0.2",
+    "hono-pino": "^0.10.3",
+    "ignore": "^7.0.17",
+    "mime-types": "^3.0.2",
+    "openai": "^7.74.0",
+    "pino": "^10.4.0",
     "typescript": "~5.8.3",
-    "vite": "^7.0.4"
+    "vite": "^7.0.4",
+    "zod": "^4.6.7"
   }
 }
