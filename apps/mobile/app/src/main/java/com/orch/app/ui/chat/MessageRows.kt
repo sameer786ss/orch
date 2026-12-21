@@ -353,7 +353,7 @@ private fun WorkBlock(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
-                .minimumInteractiveComponentSize()
+                .heightIn(min = 32.dp)
                 .clip(MaterialTheme.shapes.extraSmall)
                 .then(
                     if (hasItems) {
@@ -472,7 +472,7 @@ private fun ThinkingBlock(item: WorkedItem.Thought) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
-                .minimumInteractiveComponentSize()
+                .heightIn(min = 32.dp)
                 .clip(MaterialTheme.shapes.extraSmall)
                 .then(
                     if (hasContent) {
@@ -561,7 +561,7 @@ private fun ToolRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
-                .minimumInteractiveComponentSize()
+                .heightIn(min = 32.dp)
                 .clip(MaterialTheme.shapes.extraSmall)
                 .then(
                     if (expandable) {
@@ -714,7 +714,6 @@ private fun FileTag(display: ToolDisplay, filename: String, onOpenFile: (String)
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         modifier = modifier
-            .then(if (clickable) Modifier.minimumInteractiveComponentSize() else Modifier)
             .clip(MaterialTheme.shapes.extraSmall)
             .then(
                 if (clickable) {
