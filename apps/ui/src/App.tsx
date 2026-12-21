@@ -41,7 +41,7 @@ function Shell() {
 function Loading() {
   return (
     <div className="center">
-      <LoadingSpinner size={20} label="Loading Orch" />
+      <LoadingSpinner size={24} label="Loading Orch" />
     </div>
   );
 }

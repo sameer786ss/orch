@@ -992,7 +992,7 @@ fun OrchCenteredShimmer(modifier: Modifier = Modifier) {
         contentAlignment = Alignment.Center
     ) {
         CodiconLoading(
-            size = 24.dp,
+            size = 28.dp,
             tint = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }

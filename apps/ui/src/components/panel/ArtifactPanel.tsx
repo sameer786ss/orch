@@ -23,7 +23,7 @@ const PptxViewer = lazyWithReload(() => import("./viewers/PptxViewer").then((m) 
 
 const LOADING = (
   <div className="center">
-    <LoadingSpinner size={20} label="Loading viewer" />
+    <LoadingSpinner size={24} label="Loading viewer" />
   </div>
 );
 

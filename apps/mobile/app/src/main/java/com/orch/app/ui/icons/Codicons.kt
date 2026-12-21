@@ -1,21 +1,16 @@
 package com.orch.app.ui.icons
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
@@ -129,21 +124,20 @@ fun CodiconLoading(
     tint: Color = LocalContentColor.current,
     contentDescription: String? = null
 ) {
-    val transition = rememberInfiniteTransition(label = "codiconLoading")
-    val rotation = transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "codiconLoadingRotation"
-    )
-    Codicon(
-        glyph = Codicons.Loading,
-        contentDescription = contentDescription,
-        size = size,
-        tint = tint,
-        modifier = modifier.graphicsLayer { rotationZ = rotation.value }
+    val strokeWidth = if (size >= 24.dp) 2.5.dp else 2.dp
+    CircularProgressIndicator(
+        modifier = modifier
+            .size(size)
+            .then(
+                if (contentDescription != null) {
+                    Modifier.clearAndSetSemantics { this.contentDescription = contentDescription }
+                } else {
+                    Modifier
+                }
+            ),
+        color = tint,
+        trackColor = tint.copy(alpha = 0.18f),
+        strokeWidth = strokeWidth,
+        strokeCap = StrokeCap.Round
     )
 }

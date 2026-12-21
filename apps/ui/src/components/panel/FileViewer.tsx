@@ -27,7 +27,7 @@ function mimeFor(kind: "video" | "audio", path: string): string {
 
 const LOADING = (
   <div className="center">
-    <LoadingSpinner size={20} label="Loading file" />
+    <LoadingSpinner size={24} label="Loading file" />
   </div>
 );
 

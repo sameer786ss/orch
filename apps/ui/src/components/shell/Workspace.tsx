@@ -11,7 +11,7 @@ const Integrations = lazyWithReload(() => import("../screens/Integrations").then
 
 const PANE_LOADING = (
   <div className="center">
-    <LoadingSpinner size={20} label="Loading view" />
+    <LoadingSpinner size={24} label="Loading view" />
   </div>
 );
 

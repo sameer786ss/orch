@@ -152,7 +152,7 @@ function FinderBody({ onDone }: { onDone: () => void }) {
       <Command.List className="tree">
         {busy && (
           <div className="empty">
-            <LoadingSpinner size={18} label="Searching workspace files" />
+            <LoadingSpinner size={22} label="Searching workspace files" />
           </div>
         )}
         {message && <div className="empty">{message}</div>}

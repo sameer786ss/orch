@@ -124,6 +124,10 @@ textarea { field-sizing: content; }
 .chip-add { color: var(--ok); font-variant-numeric: tabular-nums; font-weight: 500; }
 .chip-del { color: var(--danger); font-variant-numeric: tabular-nums; font-weight: 500; }
 .shimmer-text, .disclosure[data-live] > .disclosure-label { color: transparent; -webkit-text-fill-color: transparent; background-image: linear-gradient(100deg, var(--fg-2) 0%, var(--fg-2) 38%, var(--fg-hi) 50%, var(--accent-soft) 58%, var(--fg-2) 68%, var(--fg-2) 100%); background-size: 220% 100%; -webkit-background-clip: text; background-clip: text; animation: shimmer 1.6s linear infinite; }
+.loading-spinner { display: inline-block; flex: none; width: var(--i, 16px); height: var(--i, 16px); animation: spinner-rotate 0.8s linear infinite; }
+.loading-spinner-track { stroke: currentColor; opacity: 0.2; }
+.loading-spinner-arc { stroke: currentColor; }
+@keyframes spinner-rotate { to { transform: rotate(360deg); } }
 .center > .loading-spinner { color: var(--fg-3); }
 :is(svg, .codicon).chevron, .row :is(svg, .codicon).chevron, .btn :is(svg, .codicon).chevron, .menu .row-end :is(svg, .codicon).chevron { color: var(--fg-3); }
 .btn :is(svg, .codicon).chevron { --i: var(--icon-xs); }

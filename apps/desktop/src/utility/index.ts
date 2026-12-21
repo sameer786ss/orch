@@ -492,7 +492,15 @@ class LocalUtilityService {
       }
     } catch (err) {
       if (!controller.signal.aborted) {
-        const message = err instanceof Error ? err.message : "Local request failed";
+        const base = err instanceof Error ? err.message : "Local request failed";
+        const cause = err instanceof Error ? (err as { cause?: unknown }).cause : undefined;
+        const causeDetail =
+          cause instanceof Error
+            ? cause.message
+            : typeof cause === "object" && cause !== null && "code" in cause
+              ? String((cause as { code: unknown }).code)
+              : "";
+        const message = causeDetail ? `${base} (${causeDetail})` : base;
         port.postMessage({ kind: "http-error", id: msg.id, message });
       }
     } finally {
@@ -775,7 +783,7 @@ process.parentPort.on("message", (event) => {
   const data = event.data as
     | ({ type: "init" } & InitConfig)
     | { type: "connect-port" }
-    | { type: "auth-tokens"; tokens: DesktopAuthTokens | null }
+    | { type: "auth-tokens"; tokens: DesktopAuthTokens | null; requestId?: number }
     | { type: "auth-tokens-reply"; requestId?: number; tokens: DesktopAuthTokens | null }
     | {
         type: "interaction-action";
@@ -795,6 +803,9 @@ process.parentPort.on("message", (event) => {
     if (port) service.attachPort(port);
   } else if (data.type === "auth-tokens") {
     service.setTokens(data.tokens);
+    if (typeof data.requestId === "number") {
+      process.parentPort.postMessage({ type: "auth-tokens-ack", requestId: data.requestId });
+    }
   } else if (data.type === "auth-tokens-reply") {
     service.handleRefreshReply(data.requestId, data.tokens);
   } else if (data.type === "interaction-action") {

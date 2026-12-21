@@ -149,7 +149,7 @@ export function ViewerState({ loading, error, label }: { loading: boolean; error
   if (!loading) return null;
   return (
     <div className="empty" role="status">
-      <LoadingSpinner size={18} />
+      <LoadingSpinner size={22} />
       <span>{label}</span>
     </div>
   );

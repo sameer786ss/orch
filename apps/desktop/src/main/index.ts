@@ -109,10 +109,26 @@ function syncMainSentryUser(tokens: DesktopAuthTokens | null): void {
   });
 }
 
+let authSyncSeq = 0;
+const pendingAuthAcks = new Map<number, () => void>();
+
+function syncUtilityTokens(tokens: DesktopAuthTokens | null): Promise<void> {
+  const proc = backendProc;
+  if (!proc) return Promise.resolve();
+  const requestId = ++authSyncSeq;
+  return new Promise<void>((resolve) => {
+    pendingAuthAcks.set(requestId, resolve);
+    proc.postMessage({ type: "auth-tokens", tokens, requestId });
+  });
+}
+
 function broadcastAuthState(tokens: DesktopAuthTokens | null): void {
   syncMainSentryUser(tokens);
-  backendProc?.postMessage({ type: "auth-tokens", tokens });
-  mainWindow?.webContents.send("orch:auth-updated", tokens);
+  void syncUtilityTokens(tokens).then(() => {
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+      mainWindow.webContents.send("orch:auth-updated", tokens);
+    }
+  });
 }
 
 function captureDesktopError(
@@ -352,6 +368,14 @@ function ensureUtilityProcess(): Promise<UtilityProcess> {
           level: "info",
         });
         resolve(proc);
+      } else if (data?.type === "auth-tokens-ack") {
+        if (typeof data.requestId === "number") {
+          const done = pendingAuthAcks.get(data.requestId);
+          if (done) {
+            pendingAuthAcks.delete(data.requestId);
+            done();
+          }
+        }
       } else if (data?.type === "sentry-error") {
         const forwarded = new Error(data.message || "Utility process error");
         if (data.name) forwarded.name = data.name;
@@ -395,6 +419,8 @@ function ensureUtilityProcess(): Promise<UtilityProcess> {
     });
 
     proc.on("exit", (code) => {
+      for (const done of pendingAuthAcks.values()) done();
+      pendingAuthAcks.clear();
       if (backendProc === proc) {
         backendProc = null;
         utilityReadyPromise = null;
@@ -633,11 +659,11 @@ if (!gotLock) {
       },
     });
     void authVault.ready().then(() => {
-      broadcastAuthState(authVault?.getTokens() ?? null);
-    });
-
-    void ensureUtilityProcess().catch((err) => {
-      captureDesktopError(err, "utility", "boot");
+      const tokens = authVault?.getTokens() ?? null;
+      syncMainSentryUser(tokens);
+      void ensureUtilityProcess().catch((err) => {
+        captureDesktopError(err, "utility", "boot");
+      });
     });
 
     ipcMain.on("orch:request-utility-port", (event) => {

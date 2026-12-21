@@ -81,7 +81,7 @@ export function MessageList() {
     return (
       <div className="chat-body">
         <div className="center">
-          <LoadingSpinner size={20} label="Loading thread" />
+          <LoadingSpinner size={24} label="Loading thread" />
         </div>
       </div>
     );

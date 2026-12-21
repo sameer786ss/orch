@@ -333,7 +333,7 @@ export function Integrations() {
   if (isPending && !loaded) {
     return (
       <div className="center">
-        <LoadingSpinner size={20} label="Loading integrations" />
+        <LoadingSpinner size={24} label="Loading integrations" />
       </div>
     );
   }
