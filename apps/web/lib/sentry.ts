@@ -1,4 +1,5 @@
 import {
+  ORCH_VERSION,
   scrubSecretText,
   scrubSecretValue,
   scrubSentryBreadcrumb,
@@ -29,7 +30,7 @@ export function createWebSentryOptions(
   const isProd = process.env.NODE_ENV === 'production'
   return {
     dsn,
-    release: 'orch@1.1.0',
+    release: `orch-site@${ORCH_VERSION}`,
     environment: isProd ? 'production' : 'development',
     attachStacktrace: true,
     tracesSampleRate: isProd ? 0.2 : 1.0,

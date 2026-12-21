@@ -42,7 +42,7 @@ export function createWebRuntime(): AppRuntime {
     defaultScratchPath: CLOUD_DEFAULT_WORKSPACE,
     signInSubtitle:
       "Your AI software engineer in the cloud. Sign in to plan, build and ship.",
-    sentryRelease: `orch@${__ORCH_APP_VERSION__}`,
+    sentryRelease: `orch-web@${__ORCH_APP_VERSION__}`,
     sentryPlatform: "web",
     sentryRuntime: "browser",
 

@@ -14,6 +14,11 @@ export class OrchError extends Error {
     this.details = details;
   }
 
+  /** Server faults worth alerting on. UNAVAILABLE is an expected, retryable state (draining on deploy). */
+  get reportable(): boolean {
+    return this.status >= 500 && this.code !== ERROR_CODES.UNAVAILABLE;
+  }
+
   static badRequest(message: string, details?: unknown): OrchError {
     return new OrchError(400, ERROR_CODES.BAD_REQUEST, message, details);
   }

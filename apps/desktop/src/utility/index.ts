@@ -10,7 +10,8 @@ import {
   OrchError,
   SKIP_DIRS,
   isBilledModel,
-  scrubSecretText,
+  scrubSentryBreadcrumb,
+  scrubSentryEvent,
   type ApprovalDecision,
   type DesktopAuthTokens,
 } from "@orch/protocol";
@@ -21,6 +22,7 @@ import {
   transcribeTokenRoute,
 } from "@orch/protocol/routes";
 import { SqliteOrchStorage } from "@orch/storage/sqlite";
+import * as Sentry from "@sentry/electron/utility";
 import chokidar, { type FSWatcher } from "chokidar";
 import fixPath from "fix-path";
 import * as pty from "node-pty";
@@ -32,28 +34,28 @@ fixPath();
 
 const utilityPino = createOrchPino("orch-desktop");
 
+Sentry.init({
+  beforeSend(event) {
+    return scrubSentryEvent(event);
+  },
+  beforeBreadcrumb(breadcrumb) {
+    return scrubSentryBreadcrumb(breadcrumb);
+  },
+});
+
 function reportUtilityError(
   err: unknown,
   context: string,
   extra?: Record<string, unknown>,
 ): void {
   utilityPino.error({ err, context, extra }, "utility error");
-  const errorObj = err instanceof Error ? err : new Error(String(err));
-  try {
-    process.parentPort.postMessage({
-      type: "sentry-error",
-      context,
-      name: errorObj.name || "Error",
-      message: scrubSecretText(errorObj.message || "Utility process error"),
-      stack: errorObj.stack ? scrubSecretText(errorObj.stack) : undefined,
-      extra,
-    });
-  } catch {
-  }
+  Sentry.withScope((scope) => {
+    scope.setTag("orch.area", "utility");
+    scope.setTag("orch.context", context);
+    if (extra) scope.setExtras(extra);
+    Sentry.captureException(err);
+  });
 }
-
-process.on("uncaughtException", (err) => reportUtilityError(err, "uncaughtException"));
-process.on("unhandledRejection", (reason) => reportUtilityError(reason, "unhandledRejection"));
 
 interface InitConfig {
   dbPath: string;

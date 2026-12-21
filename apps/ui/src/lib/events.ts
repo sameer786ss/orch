@@ -4,14 +4,15 @@ import { useArtifactsStore } from "./artifacts";
 import { useAuthStore } from "./auth";
 import { queryClient, queryKeys } from "./queryClient";
 import { runtime } from "./runtime";
-import { addSentryBreadcrumb, captureSentryError } from "./sentry";
+import { addSentryBreadcrumb, captureSentryMessage } from "./sentry";
 import { useChatStore } from "./store";
-import { subscribeUserEvents } from "./transport";
+import { errorMessage, subscribeUserEvents } from "./transport";
 import { applyWorkspaceDeleted, useWorkspaceSelection } from "./workspaces";
 
 const TREE_INVALIDATE_DEBOUNCE_MS = 500;
 const BASE_RETRY_MS = 1_000;
 const MAX_RETRY_MS = 15_000;
+const STREAM_OUTAGE_REPORT_AFTER = 3;
 
 export function useCloudEvents() {
   const authStatus = useAuthStore((s) => s.status);
@@ -133,12 +134,16 @@ export function useCloudEvents() {
             { target: runtime.target, attempt: consecutiveFailures },
             "warning",
           );
-          if (consecutiveFailures === 1 || consecutiveFailures % 5 === 0) {
-            captureSentryError(err, {
+          if (consecutiveFailures === STREAM_OUTAGE_REPORT_AFTER) {
+            captureSentryMessage("User event stream is down", {
               area: "sse",
               action: "user_events_stream",
-              level: consecutiveFailures >= 5 ? "error" : "warning",
-              extra: { target: runtime.target, consecutiveFailures },
+              level: "error",
+              extra: {
+                target: runtime.target,
+                consecutiveFailures,
+                cause: errorMessage(err),
+              },
             });
           }
         }

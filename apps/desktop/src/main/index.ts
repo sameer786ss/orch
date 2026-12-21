@@ -66,7 +66,7 @@ function isNewerSemver(remote: string, current: string): boolean {
 
 Sentry.init({
   dsn: process.env.SENTRY_DSN?.trim() || undefined,
-  release: `orch@${app.getVersion()}`,
+  release: `orch-desktop@${app.getVersion()}`,
   environment: app.isPackaged ? "production" : "development",
   tracesSampleRate: app.isPackaged ? 0.2 : 1.0,
   attachStacktrace: true,
@@ -354,11 +354,6 @@ function ensureUtilityProcess(): Promise<UtilityProcess> {
       const data = msg as {
         type?: string;
         requestId?: number;
-        context?: string;
-        name?: string;
-        message?: string;
-        stack?: string;
-        extra?: Record<string, unknown>;
       };
       if (data?.type === "utility-ready") {
         settled = true;
@@ -376,21 +371,6 @@ function ensureUtilityProcess(): Promise<UtilityProcess> {
             done();
           }
         }
-      } else if (data?.type === "sentry-error") {
-        const forwarded = new Error(data.message || "Utility process error");
-        if (data.name) forwarded.name = data.name;
-        if (data.stack) forwarded.stack = data.stack;
-        Sentry.withScope((scope) => {
-          scope.setTag("process", "utility");
-          scope.setTag("orch.area", "utility");
-          scope.setTag("orch.context", data.context || "unknown");
-          if (data.extra) {
-            for (const [k, v] of Object.entries(data.extra)) {
-              scope.setExtra(k, v);
-            }
-          }
-          Sentry.captureException(forwarded);
-        });
       } else if (data?.type === "local-notify-interaction") {
         showLocalInteractionNotification(
           data as unknown as Parameters<typeof showLocalInteractionNotification>[0],

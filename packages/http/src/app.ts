@@ -211,7 +211,7 @@ export function createOrchHttpApp(deps: OrchHttpDeps): OpenAPIHono<OrchHttpBindi
   app.onError((err, c) => {
     const ctx = `${c.req.method} ${c.req.path}`;
     if (err instanceof OrchError) {
-      if (err.status >= 500) {
+      if (err.reportable) {
         deps.onUnhandledError?.(err, ctx);
       }
       return c.json(

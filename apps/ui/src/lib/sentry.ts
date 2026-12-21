@@ -11,6 +11,13 @@ import type { AppRuntime } from "./runtime/types";
 import { initPlatformSentry } from "./sentryPlatform";
 import { errorMessage } from "./transport";
 
+const TRANSIENT_NETWORK_ERROR_RE =
+  /^(?:TypeError: )?(?:Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.|network error)$/;
+
+function isTransientNetworkError(error: unknown): boolean {
+  return error instanceof TypeError && TRANSIENT_NETWORK_ERROR_RE.test(error.message);
+}
+
 export function initSentry(
   runtime: Pick<AppRuntime, "sentryRelease" | "sentryPlatform" | "sentryRuntime">,
 ): void {
@@ -21,8 +28,9 @@ export function initSentry(
     {
       dsn,
       release: runtime.sentryRelease,
-      environment: import.meta.env.MODE,
+      environment: import.meta.env.PROD ? "production" : "development",
       attachStacktrace: true,
+      ignoreErrors: [TRANSIENT_NETWORK_ERROR_RE],
       tracesSampleRate: import.meta.env.PROD ? 0.2 : 1.0,
       tracePropagationTargets: traceTargets,
       integrations: [
@@ -88,7 +96,7 @@ function isAbortError(error: unknown): boolean {
 }
 
 export function captureSentryError(error: unknown, context: CaptureErrorContext): void {
-  if (isAbortError(error)) return;
+  if (isAbortError(error) || isTransientNetworkError(error)) return;
 
   let normalized: Error;
   let errorCode: string | undefined;

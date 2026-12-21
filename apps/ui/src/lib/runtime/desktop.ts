@@ -280,7 +280,7 @@ export function createDesktopRuntime(): AppRuntime {
     defaultScratchPath: LOCAL_DEFAULT_WORKSPACE,
     signInSubtitle:
       "Your AI software engineer on the desktop. Sign in to plan, build and ship.",
-    sentryRelease: `orch@${__ORCH_APP_VERSION__}`,
+    sentryRelease: `orch-desktop@${__ORCH_APP_VERSION__}`,
     sentryPlatform: "desktop",
     sentryRuntime: "electron-renderer",
 

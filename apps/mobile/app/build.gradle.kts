@@ -99,7 +99,7 @@ sentry {
   org.set(providers.environmentVariable("SENTRY_ORG"))
   projectName.set(providers.environmentVariable("SENTRY_PROJECT"))
   authToken.set(providers.environmentVariable("SENTRY_AUTH_TOKEN"))
-  uploadNativeSymbols.set(false)
+  uploadNativeSymbols.set(true)
   includeSourceContext.set(false)
   includeDependenciesReport.set(false)
   autoInstallation {

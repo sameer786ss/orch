@@ -442,7 +442,7 @@ async function main() {
       });
     } catch (err) {
       const status = err instanceof OrchError ? err.status : 500;
-      if (status >= 500) {
+      if (!(err instanceof OrchError) || err.reportable) {
         pinoLogger.error({ err }, "websocket upgrade error");
         Sentry.captureException(err);
       }
