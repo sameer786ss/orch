@@ -91,12 +91,11 @@ import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import com.orch.app.data.OrchSentry
 import com.orch.app.ui.icons.Codicon
+import com.orch.app.ui.icons.CodiconLoading
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchMotion
-import com.orch.app.ui.theme.OrchShimmerBlock
-import com.orch.app.ui.theme.OrchShimmerText
 import com.orch.app.ui.theme.OrchTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -196,9 +195,7 @@ fun OrchCopyButton(
                 }
             }
         },
-        modifier = modifier
-            .sizeIn(minWidth = OrchDimens.TouchTarget, minHeight = OrchDimens.TouchTarget)
-            .size(buttonSize.coerceAtLeast(OrchDimens.TouchTarget))
+        modifier = modifier.size(buttonSize)
     ) {
         Codicon(
             glyph = if (copied) Codicons.Check else Codicons.Copy,
@@ -611,9 +608,9 @@ fun OrchCircleIconButton(
         ) {
             Box(contentAlignment = Alignment.Center) {
                 if (loading) {
-                    OrchShimmerBlock(
-                        modifier = Modifier.size(18.dp),
-                        shape = CircleShape
+                    CodiconLoading(
+                        size = iconSize,
+                        contentDescription = "Loading"
                     )
                 } else {
                     Codicon(
@@ -756,10 +753,16 @@ fun OrchPrimaryButton(
         modifier = modifier.heightIn(min = OrchDimens.ButtonHeight)
     ) {
         if (loading) {
-            OrchShimmerText(
+            CodiconLoading(
+                size = 16.dp,
+                tint = MaterialTheme.colorScheme.onPrimary
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
                 text = text,
-                baseColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.55f),
-                highlightColor = MaterialTheme.colorScheme.onPrimary
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         } else {
             if (icon != null) {
@@ -928,11 +931,9 @@ fun OrchCenteredShimmer(modifier: Modifier = Modifier) {
             .semantics { contentDescription = "Loading" },
         contentAlignment = Alignment.Center
     ) {
-        OrchShimmerBlock(
-            modifier = Modifier
-                .width(140.dp)
-                .height(14.dp),
-            shape = CircleShape
+        CodiconLoading(
+            size = 24.dp,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }

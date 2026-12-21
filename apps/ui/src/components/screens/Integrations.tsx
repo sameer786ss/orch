@@ -18,7 +18,7 @@ import { ConnectorIcon } from "../common/ConnectorIcon";
 import { Alert } from "../ui/Alert";
 import { Button, IconButton } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
-import { ShimmerBlock, ShimmerText } from "../ui/Shimmer";
+import { LoadingSpinner } from "../ui/Shimmer";
 
 type PendingMap = Record<string, "connect" | "disconnect">;
 
@@ -64,9 +64,15 @@ function ConnectorCard({
       <div className="int-card-foot">
         <span className="int-status" data-state={own ? "pending" : connector.connected ? "connected" : "idle"}>
           {own === "connect" ? (
-            <ShimmerText>Authorizing…</ShimmerText>
+            <>
+              <LoadingSpinner />
+              <span>Authorizing…</span>
+            </>
           ) : own === "disconnect" ? (
-            <ShimmerText>Disconnecting…</ShimmerText>
+            <>
+              <LoadingSpinner />
+              <span>Disconnecting…</span>
+            </>
           ) : connector.connected ? (
             <>
               <Codicon name="check" />
@@ -327,7 +333,7 @@ export function Integrations() {
   if (isPending && !loaded) {
     return (
       <div className="center">
-        <ShimmerBlock width={160} height={14} label="Loading integrations" />
+        <LoadingSpinner size={20} label="Loading integrations" />
       </div>
     );
   }

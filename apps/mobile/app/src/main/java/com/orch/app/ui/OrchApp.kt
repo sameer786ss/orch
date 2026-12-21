@@ -37,10 +37,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusTarget
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelStoreOwner
@@ -84,7 +87,9 @@ fun OrchApp(
     val adaptive = LocalOrchAdaptiveInfo.current
     val isExpanded = adaptive.isExpandedLayout
     val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
     val drawerState = rememberDrawerState(DrawerValue.Closed)
+    var drawerHasFocus by remember { mutableStateOf(false) }
     val drawerHazeState = rememberHazeState()
     val snackbar = remember { SnackbarHostState() }
     var sheet by rememberSaveable { mutableStateOf(Sheet.None) }
@@ -138,6 +143,12 @@ fun OrchApp(
 
     BackHandler(enabled = !isExpanded && drawerState.isOpen) {
         scope.launch { drawerState.close() }
+    }
+
+    LaunchedEffect(isExpanded, drawerState.isOpen) {
+        if (!isExpanded && !drawerState.isOpen && drawerHasFocus) {
+            focusManager.clearFocus()
+        }
     }
 
     val closeDrawerIfCompact = {
@@ -287,6 +298,8 @@ fun OrchApp(
                                     cornerRadius = OrchDimens.DrawerCornerRadius,
                                     border = OrchGlass.CardBorderHighlighted
                                 )
+                                .onFocusChanged { drawerHasFocus = it.hasFocus }
+                                .focusTarget()
                         ) {
                             drawerContent()
                         }

@@ -8,7 +8,7 @@ import { getBasename, getExt, useCopy } from "../../lib/utils";
 import { FileIcon } from "../common/FileIcon";
 import { IconButton } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
-import { ShimmerBlock } from "../ui/Shimmer";
+import { LoadingSpinner } from "../ui/Shimmer";
 import { Markdown } from "../chat/Markdown";
 import { Crumbs } from "./Crumbs";
 import { SourceView } from "./SourceView";
@@ -27,7 +27,7 @@ function mimeFor(kind: "video" | "audio", path: string): string {
 
 const LOADING = (
   <div className="center">
-    <ShimmerBlock width={140} height={14} label="Loading file" />
+    <LoadingSpinner size={20} label="Loading file" />
   </div>
 );
 

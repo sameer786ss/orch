@@ -6,7 +6,7 @@ import { MOTION_DIALOG, MOTION_FAST } from "../../lib/motion";
 import { cx } from "../../lib/utils";
 import { Button, IconButton } from "./Button";
 import { Codicon, type CodiconName } from "./Codicon";
-import { ShimmerText } from "./Shimmer";
+import { LoadingSpinner } from "./Shimmer";
 import { OverlayPresence } from "./overlay";
 
 interface DialogProps {
@@ -178,7 +178,8 @@ export function ConfirmDialog({
                           void onConfirm();
                         }}
                       >
-                        <span>{pending ? <ShimmerText>{confirmLabel}</ShimmerText> : confirmLabel}</span>
+                        {pending && <LoadingSpinner />}
+                        <span>{confirmLabel}</span>
                       </Button>
                     </AlertDialogPrimitive.Action>
                   </div>

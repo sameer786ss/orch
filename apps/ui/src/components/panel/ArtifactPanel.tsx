@@ -7,7 +7,7 @@ import { FinderLogo } from "../common/BrandIcons";
 import { FileIcon } from "../common/FileIcon";
 import { Button, IconButton } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
-import { ShimmerBlock } from "../ui/Shimmer";
+import { LoadingSpinner } from "../ui/Shimmer";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/Menu";
 import { Tooltip } from "../ui/Tooltip";
 import { useFileFinder } from "./FileFinder";
@@ -22,7 +22,7 @@ const PptxViewer = lazy(() => import("./viewers/PptxViewer").then((m) => ({ defa
 
 const LOADING = (
   <div className="center">
-    <ShimmerBlock width={140} height={14} label="Loading viewer" />
+    <LoadingSpinner size={20} label="Loading viewer" />
   </div>
 );
 

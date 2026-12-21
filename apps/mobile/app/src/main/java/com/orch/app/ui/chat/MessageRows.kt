@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -762,13 +763,25 @@ private fun CopyAction(
     val hasCopy = text.isNotBlank()
     if (!hasCopy && timeText == null) return
 
+    val copyButtonSize = 32.dp
+    val copyIconSize = 16.dp
+    val copyIconInset = (copyButtonSize - copyIconSize) / 2
+
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(
-            space = 4.dp,
+            space = if (hasCopy) 0.dp else 4.dp,
             alignment = if (alignEnd) Alignment.End else Alignment.Start
         ),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (hasCopy) {
+                    Modifier.offset(x = if (alignEnd) copyIconInset else -copyIconInset)
+                } else {
+                    Modifier
+                }
+            )
     ) {
         if (alignEnd && timeText != null) {
             Text(
@@ -782,8 +795,8 @@ private fun CopyAction(
                 text = text,
                 clipLabel = clipLabel,
                 contentDescription = contentDescription,
-                iconSize = 16.dp,
-                buttonSize = OrchDimens.TouchTarget,
+                iconSize = copyIconSize,
+                buttonSize = copyButtonSize,
                 defaultTint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
             )
         }

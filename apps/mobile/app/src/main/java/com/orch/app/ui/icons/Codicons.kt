@@ -1,5 +1,11 @@
 package com.orch.app.ui.icons
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicText
@@ -9,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
@@ -53,6 +60,7 @@ object Codicons {
     const val FolderOpened: String = "\uEAF7"
     const val Globe: String = "\uEB01"
     const val Graph: String = "\uEB03"
+    const val Loading: String = "\uEB19"
     const val Menu: String = "\uEB94"
     const val Mic: String = "\uEC12"
     const val NewFolder: String = "\uEA80"
@@ -112,4 +120,30 @@ fun Codicon(
             softWrap = false
         )
     }
+}
+
+@Composable
+fun CodiconLoading(
+    modifier: Modifier = Modifier,
+    size: Dp = 20.dp,
+    tint: Color = LocalContentColor.current,
+    contentDescription: String? = null
+) {
+    val transition = rememberInfiniteTransition(label = "codiconLoading")
+    val rotation = transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "codiconLoadingRotation"
+    )
+    Codicon(
+        glyph = Codicons.Loading,
+        contentDescription = contentDescription,
+        size = size,
+        tint = tint,
+        modifier = modifier.graphicsLayer { rotationZ = rotation.value }
+    )
 }

@@ -63,17 +63,17 @@ import com.orch.app.ui.ConnectorsUi
 import com.orch.app.ui.components.OrchActionChip
 import com.orch.app.ui.components.OrchAlertDialog
 import com.orch.app.ui.components.OrchBanner
+import com.orch.app.ui.components.OrchCenteredShimmer
 import com.orch.app.ui.components.OrchDivider
 import com.orch.app.ui.components.OrchHeaderIconButton
 import com.orch.app.ui.components.OrchSearchBar
 import com.orch.app.ui.icons.Codicon
+import com.orch.app.ui.icons.CodiconLoading
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.LocalOrchAdaptiveInfo
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchMotion
-import com.orch.app.ui.theme.OrchShimmerBlock
-import com.orch.app.ui.theme.OrchShimmerText
 import com.orch.app.ui.theme.OrchTheme
 import com.orch.app.ui.theme.obsidianAmbientBackdrop
 import java.util.Locale
@@ -256,9 +256,9 @@ fun ConnectorsScreen(
                             .size(OrchDimens.TouchTarget)
                             .semantics { contentDescription = "Loading connectors" }
                     ) {
-                        OrchShimmerBlock(
-                            modifier = Modifier.size(20.dp),
-                            shape = CircleShape
+                        CodiconLoading(
+                            size = 18.dp,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 } else {
@@ -356,8 +356,10 @@ fun ConnectorsScreen(
             }
 
             if (connectors.loading && connectors.items.isEmpty()) {
-                items(6, key = { "skeleton_$it" }) {
-                    ConnectorSkeletonCard()
+                item(key = "loading", span = { GridItemSpan(maxLineSpan) }) {
+                    OrchCenteredShimmer(
+                        modifier = Modifier.padding(vertical = 48.dp)
+                    )
                 }
             } else if (filteredItems.isEmpty() && !(connectors.items.isEmpty() && connectors.error != null)) {
                 item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
@@ -659,63 +661,25 @@ private fun ConnectorActionButton(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
         ) {
             if (busy) {
-                OrchShimmerText(
-                    text = if (connected) "Disconnecting…" else "Connecting…",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    baseColor = contentColor.copy(alpha = 0.55f),
-                    highlightColor = contentColor
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    CodiconLoading(
+                        size = 14.dp,
+                        tint = contentColor
+                    )
+                    Text(
+                        text = if (connected) "Disconnecting…" else "Connecting…",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = contentColor
+                    )
+                }
             } else {
                 Text(
                     text = if (connected) "Disconnect" else "Connect",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = contentColor
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ConnectorSkeletonCard() {
-    Surface(
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        border = OrchGlass.CardBorder,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 15.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                OrchShimmerBlock(
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier.size(46.dp)
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OrchShimmerBlock(modifier = Modifier.size(width = 132.dp, height = 16.dp))
-                    OrchShimmerBlock(modifier = Modifier.size(width = 88.dp, height = 12.dp))
-                }
-            }
-            Spacer(Modifier.height(14.dp))
-            OrchShimmerBlock(modifier = Modifier.fillMaxWidth().height(13.dp))
-            Spacer(Modifier.height(8.dp))
-            OrchShimmerBlock(modifier = Modifier.fillMaxWidth(0.72f).height(13.dp))
-            Spacer(Modifier.height(16.dp))
-            Row(
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                OrchShimmerBlock(modifier = Modifier.size(width = 96.dp, height = 12.dp))
-                OrchShimmerBlock(
-                    shape = CircleShape,
-                    modifier = Modifier.size(width = 88.dp, height = OrchDimens.CompactButtonHeight)
                 )
             }
         }

@@ -116,14 +116,15 @@ textarea { field-sizing: content; }
 .field[data-size="sm"] { height: var(--h-sm); font-size: var(--fs-sm); }
 .chip { --i: var(--icon-sm); display: inline-flex; align-items: center; gap: 5px; max-width: 100%; height: 22px; padding: 0 7px; border-radius: var(--r-xs); background: var(--raised); border: 1px solid var(--line-2); font-family: var(--mono); font-size: var(--fs-xs); line-height: 1; color: var(--fg-hi); vertical-align: -2px; transition: background-color 0.12s ease, border-color 0.12s ease; }
 .chip[role="button"]:hover, .attach[role="button"]:hover, .side-new-btn:hover:not(:disabled) { background: var(--overlay); border-color: var(--line-3); }
-.step-head .chip { height: auto; padding: 2px 6px; border: 1px solid var(--line-2); border-radius: var(--r-xs); background: var(--raised); font-size: var(--fs-xs); color: var(--fg); vertical-align: baseline; }
+.step-head .chip { min-width: 0; flex: 0 1 auto; height: auto; padding: 2px 6px; border: 1px solid var(--line-2); border-radius: var(--r-xs); background: var(--raised); font-size: var(--fs-xs); color: var(--fg); vertical-align: baseline; }
+.step-head .chip > :not(.chip-name) { flex: none; }
 .step-head .chip[role="button"]:hover { background: var(--overlay); border-color: var(--line-3); color: var(--fg-hi); }
 .chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chip-meta { color: var(--fg-3); font-variant-numeric: tabular-nums; }
 .chip-add { color: var(--ok); font-variant-numeric: tabular-nums; font-weight: 500; }
 .chip-del { color: var(--danger); font-variant-numeric: tabular-nums; font-weight: 500; }
 .shimmer-text, .disclosure[data-live] > .disclosure-label { color: transparent; -webkit-text-fill-color: transparent; background-image: linear-gradient(100deg, var(--fg-2) 0%, var(--fg-2) 38%, var(--fg-hi) 50%, var(--accent-soft) 58%, var(--fg-2) 68%, var(--fg-2) 100%); background-size: 220% 100%; -webkit-background-clip: text; background-clip: text; animation: shimmer 1.6s linear infinite; }
-.shimmer-block { display: inline-block; flex: none; border-radius: var(--r-full); background-image: linear-gradient(100deg, var(--raised) 0%, var(--raised) 35%, var(--overlay) 50%, var(--raised) 65%, var(--raised) 100%); background-size: 220% 100%; animation: shimmer 1.5s linear infinite; }
+.center > .loading-spinner { color: var(--fg-3); }
 :is(svg, .codicon).chevron, .row :is(svg, .codicon).chevron, .btn :is(svg, .codicon).chevron, .menu .row-end :is(svg, .codicon).chevron { color: var(--fg-3); }
 .btn :is(svg, .codicon).chevron { --i: var(--icon-xs); }
 .alert { --i: var(--icon); display: flex; align-items: flex-start; gap: var(--s2); padding: 8px 10px; border-radius: var(--r-sm); background: var(--danger-bg); border: 1px solid var(--danger-line); color: var(--danger); font-size: var(--fs-sm); line-height: 1.45; }
@@ -350,9 +351,12 @@ button.disclosure:hover, .step-head[role="button"]:hover { color: var(--fg-hi); 
 .steps { display: flex; flex-direction: column; gap: 5px; max-height: 420px; overflow-x: hidden; overflow-y: auto; padding: 4px 4px 4px 12px; }
 .step { display: flex; flex-direction: column; flex: none; gap: 5px; min-width: 0; }
 .step-body { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.step-head { --i: var(--icon-sm); display: flex; align-items: center; flex-wrap: wrap; gap: 7px; min-width: 0; min-height: 26px; padding: 2px 0; color: var(--fg-2); font-size: var(--fs-sm); line-height: 1.35; font-weight: 500; border-radius: var(--r-xs); transition: color 0.14s ease; }
+.step-head { --i: var(--icon-sm); display: flex; align-items: center; flex-wrap: nowrap; gap: 7px; min-width: 0; min-height: 26px; padding: 2px 0; color: var(--fg-2); font-size: var(--fs-sm); line-height: 1.35; font-weight: 500; border-radius: var(--r-xs); transition: color 0.14s ease; }
+.step-head > span:first-child { flex: none; white-space: nowrap; }
+.step-head > :is(.codicon, svg) { flex: none; }
 .step[data-status="error"] .step-head { color: var(--danger); }
-.step-target { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; padding: 2px 7px; border-radius: var(--r-xs); background: var(--surface); border: 1px solid var(--line-2); color: var(--fg); font-family: var(--mono); font-size: var(--fs-xs); font-weight: 400; }
+.step-target { display: inline-flex; align-items: center; gap: 5px; flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; padding: 2px 7px; border-radius: var(--r-xs); background: var(--surface); border: 1px solid var(--line-2); color: var(--fg); font-family: var(--mono); font-size: var(--fs-xs); font-weight: 400; }
+.step-target > :not(.truncate) { flex: none; }
 .step-output { max-height: 260px; overflow-x: hidden; overflow-y: auto; margin: 2px 0; padding: 10px 12px; border-radius: var(--r-md); background: var(--surface-subtle); border: 1px solid var(--line-2); color: var(--fg); font-family: var(--mono); font-size: var(--fs-xs); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
 .thinking { max-height: 300px; overflow-x: hidden; overflow-y: auto; padding: 4px 4px 6px 14px; border-left: 1px solid var(--line-2); color: var(--fg-3); }
 .thinking .prose { color: inherit; font-size: var(--fs-sm); line-height: 1.55; }
@@ -553,7 +557,6 @@ input.toolbar-value::-webkit-inner-spin-button, input.toolbar-value::-webkit-out
 .int-status { --i: var(--icon-xs); display: inline-flex; align-items: center; gap: 6px; color: var(--fg-3); font-size: var(--fs-xs); font-weight: 500; }
 .int-status[data-state="connected"] { color: var(--ok); font-weight: 600; }
 .int-status[data-state="pending"] { color: var(--accent-soft); }
-.chat-shimmer { display: flex; flex-direction: column; gap: 12px; padding: 24px 0; }
 .policy-list { display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow-y: auto; }
 .policy-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; border-radius: var(--r-sm); background: var(--bg); border: 1px solid var(--line); }
 .policy-pattern { font-family: var(--mono); font-size: var(--fs-xs); color: var(--fg-2); min-width: 0; }

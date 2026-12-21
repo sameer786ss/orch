@@ -66,9 +66,9 @@ import com.orch.app.BuildConfig
 import com.orch.app.R
 import com.orch.app.data.OrchSentry
 import com.orch.app.ui.components.OrchBanner
+import com.orch.app.ui.icons.CodiconLoading
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchMotion
-import com.orch.app.ui.theme.OrchShimmerText
 import com.orch.app.ui.theme.OrchTheme
 import com.orch.app.ui.theme.obsidianAmbientBackdrop
 import com.orch.app.ui.theme.obsidianGlass
@@ -238,10 +238,21 @@ fun AuthScreen(
                                 label = "signInContent"
                             ) { loading ->
                                 if (loading) {
-                                    OrchShimmerText(
-                                        text = "Signing in…",
-                                        style = buttonTextStyle
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        CodiconLoading(
+                                            size = 18.dp,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Text(
+                                            text = "Signing in…",
+                                            style = buttonTextStyle,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 } else {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,

@@ -43,9 +43,9 @@ import com.orch.app.ui.components.OrchBottomSheet
 import com.orch.app.ui.components.OrchDivider
 import com.orch.app.ui.components.OrchSheetHeader
 import com.orch.app.ui.icons.Codicon
+import com.orch.app.ui.icons.CodiconLoading
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchDimens
-import com.orch.app.ui.theme.OrchShimmerText
 import com.orch.app.ui.theme.OrchTheme
 import org.connectbot.terminal.Terminal
 import java.util.Locale
@@ -154,10 +154,22 @@ fun TerminalPanelContent(
             title = "Terminal",
             subtitleContent = {
                 if (terminal.status == TerminalStatus.Connecting) {
-                    OrchShimmerText(
-                        text = "$repoName · $statusLabel",
-                        style = MaterialTheme.typography.bodySmall
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        CodiconLoading(
+                            size = 13.dp,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "$repoName · $statusLabel",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 } else {
                     val dotColor = when (terminal.status) {
                         TerminalStatus.Connected -> OrchTheme.colors.success

@@ -8,7 +8,7 @@ import { runtime } from "./lib/runtime";
 import { Sentry } from "./lib/sentry";
 import { useUpdaterStore } from "./lib/updater";
 import { Button } from "./components/ui/Button";
-import { ShimmerBlock } from "./components/ui/Shimmer";
+import { LoadingSpinner } from "./components/ui/Shimmer";
 import { TooltipProvider } from "./components/ui/Tooltip";
 import { FileFinder } from "./components/panel/FileFinder";
 import { AccountDialog } from "./components/shell/AccountDialog";
@@ -40,7 +40,7 @@ function Shell() {
 function Loading() {
   return (
     <div className="center">
-      <ShimmerBlock width={160} height={14} label="Loading Orch" />
+      <LoadingSpinner size={20} label="Loading Orch" />
     </div>
   );
 }

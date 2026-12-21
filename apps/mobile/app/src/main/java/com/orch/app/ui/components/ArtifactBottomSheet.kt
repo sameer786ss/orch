@@ -58,10 +58,10 @@ import com.orch.app.data.ArtifactState
 import com.orch.app.data.OrchSentry
 import com.orch.app.ui.chat.ChatMarkdown
 import com.orch.app.ui.icons.Codicon
+import com.orch.app.ui.icons.CodiconLoading
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.icons.FileIcon
 import com.orch.app.ui.theme.OrchDimens
-import com.orch.app.ui.theme.OrchShimmerBlock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -185,9 +185,10 @@ private fun ArtifactViewerContent(
                         enabled = !saving
                     ) {
                         if (saving) {
-                            OrchShimmerBlock(
-                                modifier = Modifier.size(18.dp),
-                                shape = CircleShape
+                            CodiconLoading(
+                                size = 18.dp,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                contentDescription = "Downloading"
                             )
                         } else {
                             Codicon(

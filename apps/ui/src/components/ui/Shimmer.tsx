@@ -1,5 +1,6 @@
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { cx } from "../../lib/utils";
+import { Codicon } from "./Codicon";
 
 export function ShimmerText({
   children,
@@ -11,23 +12,23 @@ export function ShimmerText({
   return <span className={cx("shimmer-text", className)}>{children}</span>;
 }
 
-export function ShimmerBlock({
-  width = 120,
-  height = 14,
-  label = "Loading",
+export function LoadingSpinner({
+  size,
+  label,
   className,
 }: {
-  width?: number | string;
-  height?: number | string;
+  size?: number;
   label?: string;
   className?: string;
 }) {
   return (
-    <span
-      className={cx("shimmer-block", className)}
-      style={{ width, height }}
-      role="status"
+    <Codicon
+      name="loading"
+      spin
+      role={label ? "status" : undefined}
       aria-label={label}
+      className={cx("loading-spinner", className)}
+      style={size ? ({ "--i": `${size}px` } as CSSProperties) : undefined}
     />
   );
 }

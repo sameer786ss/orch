@@ -65,6 +65,7 @@
 .codicon-layout-sidebar-right-off:before { content: "\ec00"; }
 .codicon-link-external:before { content: "\eb14"; }
 .codicon-list-tree:before { content: "\eb86"; }
+.codicon-loading:before { content: "\eb19"; }
 .codicon-mic:before { content: "\ec12"; }
 .codicon-new-folder:before { content: "\ea80"; }
 .codicon-primitive-square:before { content: "\ea72"; }
@@ -78,3 +79,12 @@
 .codicon-terminal:before { content: "\ea85"; }
 .codicon-trash:before { content: "\ea81"; }
 .codicon-warning:before { content: "\ea6c"; }
+
+@keyframes codicon-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.codicon-modifier-spin {
+  animation: codicon-spin 1s linear infinite;
+}

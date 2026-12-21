@@ -5,7 +5,7 @@ import * as m from "motion/react-m";
 import { MOTION_FAST } from "../../lib/motion";
 import { isRunActive, useChatStore } from "../../lib/store";
 import { Codicon } from "../ui/Codicon";
-import { ShimmerBlock, ShimmerText } from "../ui/Shimmer";
+import { LoadingSpinner, ShimmerText } from "../ui/Shimmer";
 import { InlineInteractionCard } from "./InlinePrompts";
 import {
   CompactionBlockView,
@@ -80,12 +80,8 @@ export function MessageList() {
   if (loadingThread && blocks.length === 0) {
     return (
       <div className="chat-body">
-        <div className="chat-scroll">
-          <div className="chat-inner chat-shimmer">
-            <ShimmerBlock width="42%" height={18} label="Loading thread" />
-            <ShimmerBlock width="78%" height={14} label="Loading messages" />
-            <ShimmerBlock width="64%" height={14} label="Loading messages" />
-          </div>
+        <div className="center">
+          <LoadingSpinner size={20} label="Loading thread" />
         </div>
       </div>
     );

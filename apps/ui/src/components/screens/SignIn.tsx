@@ -4,7 +4,7 @@ import { runtime } from "../../lib/runtime";
 import { GoogleLogo } from "../common/BrandIcons";
 import { Alert } from "../ui/Alert";
 import { Button } from "../ui/Button";
-import { ShimmerText } from "../ui/Shimmer";
+import { LoadingSpinner } from "../ui/Shimmer";
 import { Screen } from "./Screen";
 
 function ExternalLink({ href, children }: { href: string; children: ReactNode }) {
@@ -32,8 +32,8 @@ export function SignIn() {
       subtitle={runtime.signInSubtitle}
     >
       <Button variant="primary" size="xl" disabled={signingIn} aria-busy={signingIn} onClick={() => void signIn()}>
-        {!signingIn && <GoogleLogo />}
-        <span>{signingIn ? <ShimmerText>Waiting for Google…</ShimmerText> : "Continue with Google"}</span>
+        {signingIn ? <LoadingSpinner /> : <GoogleLogo />}
+        <span>{signingIn ? "Waiting for Google…" : "Continue with Google"}</span>
       </Button>
       {error && <Alert message={error} />}
       <p className="screen-legal">

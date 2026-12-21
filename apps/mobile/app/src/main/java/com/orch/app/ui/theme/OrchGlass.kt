@@ -25,7 +25,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -35,7 +34,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.LayoutDirection
@@ -320,31 +318,6 @@ fun OrchShimmerText(
                     ),
                     blendMode = BlendMode.SrcIn
                 )
-            }
-    )
-}
-
-@Composable
-fun OrchShimmerBlock(
-    modifier: Modifier = Modifier,
-    shape: Shape = OrchShapes.extraSmall
-) {
-    val transition = rememberInfiniteTransition(label = "shimmerBlock")
-    val alpha = transition.animateFloat(
-        initialValue = 0.05f,
-        targetValue = 0.14f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1000, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "shimmerAlpha"
-    )
-    val highlight = OrchTheme.colors.glassHighlight
-    Box(
-        modifier = modifier
-            .clip(shape)
-            .drawBehind {
-                drawRect(highlight.copy(alpha = alpha.value))
             }
     )
 }

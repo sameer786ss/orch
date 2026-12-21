@@ -64,11 +64,11 @@ import com.orch.app.ui.components.OrchSelectableRow
 import com.orch.app.ui.components.OrchSheetHeader
 import com.orch.app.ui.components.OrchUserAvatar
 import com.orch.app.ui.icons.Codicon
+import com.orch.app.ui.icons.CodiconLoading
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.icons.FileIcon
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
-import com.orch.app.ui.theme.OrchShimmerBlock
 import com.orch.app.ui.theme.OrchTheme
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -545,22 +545,16 @@ fun AccountSheet(
                     color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.76f),
                     border = OrchGlass.CardBorder
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OrchShimmerBlock(
-                            modifier = Modifier
-                                .fillMaxWidth(0.45f)
-                                .height(16.dp)
-                        )
-                        OrchShimmerBlock(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp),
-                            shape = CircleShape
-                        )
-                        OrchShimmerBlock(
-                            modifier = Modifier
-                                .fillMaxWidth(0.35f)
-                                .height(12.dp)
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 12.dp)
+                    ) {
+                        CodiconLoading(
+                            size = 20.dp,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            contentDescription = "Loading usage"
                         )
                     }
                 }
