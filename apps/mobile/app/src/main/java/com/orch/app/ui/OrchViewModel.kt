@@ -86,7 +86,6 @@ class OrchViewModel(
         onWorkspaceSelectedForChat = { uri, label -> onWorkspaceSelectedForChat?.invoke(uri, label) },
         onStartNewChat = { uri, label -> onStartNewChat?.invoke(uri, label) },
         emitNotice = ::emitNotice,
-        reportError = ::report
     )
 
     val chatController = ChatStreamViewModel(
@@ -103,8 +102,12 @@ class OrchViewModel(
     )
 
     private var bootstrapJob: Job? = null
+    private var budgetJob: Job? = null
+    private var budgetEpoch = 0L
     @Volatile
     private var bootstrapped = false
+    @Volatile
+    private var pushRegistered = false
 
     init {
         onWorkspaceSelectedForChat = chatController::onWorkspaceSelected
@@ -135,8 +138,12 @@ class OrchViewModel(
 
     fun setForeground(foreground: Boolean) {
         core.setEventsActive(foreground)
-        if (foreground && !bootstrapped) {
-            bootstrapAll()
+        if (foreground) {
+            if (!bootstrapped) {
+                bootstrapAll()
+            } else if (!pushRegistered) {
+                registerFcmPushToken()
+            }
         }
     }
 
@@ -147,12 +154,19 @@ class OrchViewModel(
             workspaceController.refreshWorkspaces()
             sessionsController.refreshSessions()
             refreshBudget()
+            connectorsController.loadConnectors(force = true)
+            chatController.handleResyncRequired()
         }
+    }
+
+    fun retryBudgetOrBootstrap() {
+        if (!bootstrapped) bootstrapAll() else refreshBudget()
     }
 
     private fun bootstrapAll() {
         if (bootstrapJob?.isActive == true) return
         connectorsController.loadConnectors()
+        val startBudgetEpoch = budgetEpoch
         bootstrapJob = viewModelScope.launch {
             val savedModelIdDeferred = async { preferences.modelId.first().takeIf { it.isNotBlank() } }
             val savedEffortDeferred = async { preferences.thinkingEffort.first() }
@@ -160,12 +174,18 @@ class OrchViewModel(
                 .onFailure { err ->
                     OrchSentry.captureError(err, area = "bootstrap", action = "bootstrap_all")
                     _budget.value = BudgetUi(loading = false, error = err.toApiError().message)
+                    _workspace.value = _workspace.value.copy(
+                        workspacesFailed = _workspace.value.workspaces.isEmpty(),
+                        sessionsFailed = _workspace.value.sessions.isEmpty(),
+                    )
                 }
                 .getOrNull() ?: return@launch
 
             bootstrapped = true
             chatController.setLimits(boot.limits)
-            _budget.value = BudgetUi(budget = boot.budget, loading = false)
+            if (budgetEpoch == startBudgetEpoch) {
+                _budget.value = BudgetUi(budget = boot.budget, loading = false)
+            }
             chatController.applyModels(boot.models, savedModelIdDeferred.await(), savedEffortDeferred.await())
             workspaceController.applyWorkspaces(boot.workspaces)
             sessionsController.applyInitialThreads(boot.threads)
@@ -185,14 +205,19 @@ class OrchViewModel(
                         deviceLabel = Build.MODEL,
                     )
                 )
+            }.onSuccess {
+                pushRegistered = true
+            }.onFailure { err ->
+                OrchSentry.captureError(err, area = "notifications", action = "register_push")
             }
         }
     }
 
     private fun handleUserEvent(event: UserEvent) {
         when (event) {
-            is UserEvent.Heartbeat -> Unit
             is UserEvent.BudgetUpdated -> {
+                budgetEpoch += 1
+                budgetJob?.cancel()
                 _budget.value = BudgetUi(budget = event.budget, loading = false)
             }
             is UserEvent.WorkspaceFilesChanged -> {
@@ -215,13 +240,21 @@ class OrchViewModel(
     }
 
     fun refreshBudget() {
-        viewModelScope.launch {
+        budgetJob?.cancel()
+        val epoch = ++budgetEpoch
+        budgetJob = viewModelScope.launch {
             _budget.value = _budget.value.copy(loading = true, error = null)
             runCatchingSuspend { core.api.budget() }
-                .onSuccess { _budget.value = BudgetUi(budget = it, loading = false) }
+                .onSuccess {
+                    if (budgetEpoch == epoch) {
+                        _budget.value = BudgetUi(budget = it, loading = false)
+                    }
+                }
                 .onFailure { err ->
                     OrchSentry.captureError(err, area = "budget", action = "refresh")
-                    _budget.value = _budget.value.copy(loading = false, error = err.toApiError().message)
+                    if (budgetEpoch == epoch) {
+                        _budget.value = _budget.value.copy(loading = false, error = err.toApiError().message)
+                    }
                 }
         }
     }
@@ -246,34 +279,32 @@ class OrchViewModel(
         if (isSuccess) {
             emitNotice("Connector connected")
             connectorsController.loadConnectors(force = true)
+        } else if (status == "cancelled") {
+            emitNotice("Connector sign-in was cancelled.")
         } else {
-            val detail = if (status == "cancelled") {
-                "Connector sign-in was cancelled."
-            } else {
-                uri.getQueryParameter("message")?.takeIf { it.isNotBlank() }
-                    ?: errorParam
-                    ?: "The connector sign-in was not completed."
-            }
-            if (status != "cancelled") {
-                OrchSentry.captureMessage(
-                    message = detail,
-                    area = "connectors",
-                    action = "oauth_redirect_error",
-                    extras = mapOf("status" to status)
-                )
-            }
+            val detail = uri.getQueryParameter("message")?.takeIf { it.isNotBlank() }
+                ?: errorParam
+                ?: "The connector sign-in was not completed."
+            OrchSentry.captureMessage(
+                message = detail,
+                area = "connectors",
+                action = "oauth_redirect_error",
+                extras = mapOf("status" to status)
+            )
             emitNotice(detail)
-            connectorsController.loadConnectors(force = true)
         }
     }
 
     override fun onCleared() {
         bootstrapJob?.cancel()
+        budgetJob?.cancel()
+        connectorsController.shutdown()
         sessionsController.shutdown()
         chatController.shutdown()
         workspaceController.shutdown()
         artifactLoader.shutdown()
         core.shutdown()
+        super.onCleared()
     }
 
     companion object {

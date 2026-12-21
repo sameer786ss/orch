@@ -57,7 +57,6 @@ import com.orch.app.ui.theme.drawerEndBorder
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 private enum class AppScreen { Chat, Connectors }
@@ -90,7 +89,7 @@ fun OrchApp(
     val snackbar = remember { SnackbarHostState() }
     var sheet by rememberSaveable { mutableStateOf(Sheet.None) }
     var screen by rememberSaveable { mutableStateOf(AppScreen.Chat) }
-    var composerClearanceDp by remember { mutableStateOf(120.dp) }
+    var composerClearanceDp by remember { mutableStateOf(112.dp) }
     var snackbarHeightPx by remember { mutableIntStateOf(0) }
 
     val launchOAuth: (String) -> Unit = remember(onLaunchOAuth, vm) {
@@ -112,7 +111,7 @@ fun OrchApp(
         )
     }
 
-    LaunchedEffect(vm) { vm.notices.collectLatest { snackbar.showSnackbar(it) } }
+    LaunchedEffect(vm) { vm.notices.collect { snackbar.showSnackbar(it) } }
     LifecycleEventEffect(Lifecycle.Event.ON_START) { vm.setForeground(true) }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { vm.setForeground(false) }
     LaunchedEffect(connectorCallbacks, vm) {
@@ -120,6 +119,11 @@ fun OrchApp(
     }
     LaunchedEffect(openThreadRequests, vm) {
         openThreadRequests.collect { threadId ->
+            sheet = Sheet.None
+            vm.workspaceController.closeArtifact()
+            if (!isExpanded && drawerState.isOpen) {
+                drawerState.close()
+            }
             vm.chatController.openThread(threadId, force = true)
             screen = AppScreen.Chat
         }
@@ -150,9 +154,12 @@ fun OrchApp(
             onConnectorsScreen = screen == AppScreen.Connectors,
             drawerHazeState = if (isExpanded) null else drawerHazeState,
             onNewChat = {
+                val targetUri = vm.workspace.value.activeWorkspaceUri
+                val targetLabel = vm.workspace.value.activeWorkspaceLabel
+                vm.workspaceController.onChatWorkspaceChanged(targetUri)
                 vm.chatController.newChat(
-                    workspaceUri = vm.workspace.value.activeWorkspaceUri,
-                    workspaceLabel = vm.workspace.value.activeWorkspaceLabel,
+                    workspaceUri = targetUri,
+                    workspaceLabel = targetLabel,
                 )
                 screen = AppScreen.Chat
                 closeDrawerIfCompact()
@@ -223,7 +230,7 @@ fun OrchApp(
                 )
             }
 
-            if (isExpanded) {
+            if (isExpanded && screen != AppScreen.Connectors) {
                 DockedInspectorHost(
                     vm = vm,
                     sheet = sheet,

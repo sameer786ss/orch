@@ -104,6 +104,7 @@ fun rowsOfTimeline(
         lastBlock == null ||
             lastBlock is TimelineBlock.User ||
             (lastBlock is TimelineBlock.Response && lastBlock.finishedAt != null) ||
+            (lastBlock is TimelineBlock.Worked && lastBlock.finishedAt != null) ||
             (lastBlock is TimelineBlock.Compaction && lastBlock.finishedAt != null)
         )
 
@@ -143,14 +144,22 @@ fun rowsOfTimeline(
             is TimelineTurn.Bot -> {
                 val isLastTurn = turnIdx == turns.lastIndex
                 val turnRunning = isLastTurn && running
+                val lastVisibleBlock = turn.blocks.lastOrNull { b ->
+                    when (b) {
+                        is TimelineBlock.Worked -> b.items.isNotEmpty() || (turnRunning && b.finishedAt == null)
+                        is TimelineBlock.Response -> b.text.isNotBlank() || (turnRunning && b.finishedAt == null)
+                        else -> true
+                    }
+                }
+                var hasVisibleNonCompaction = false
 
                 for (block in turn.blocks) {
                     when (block) {
-                        is TimelineBlock.User -> Unit
                         is TimelineBlock.Worked -> {
-                            val live = block.finishedAt == null
-                            val stopped = block.id == lastBlock?.id && !running && cancelled
+                            val live = turnRunning && block.finishedAt == null
+                            val stopped = isLastTurn && block.id == lastVisibleBlock?.id && !running && cancelled
                             if (block.items.isNotEmpty() || live || stopped) {
+                                hasVisibleNonCompaction = true
                                 val elapsed = block.finishedAt?.let {
                                     block.durationMs ?: (it - block.startedAt).coerceAtLeast(0L)
                                 }
@@ -166,8 +175,9 @@ fun rowsOfTimeline(
                             }
                         }
                         is TimelineBlock.Response -> {
-                            val live = block.finishedAt == null
+                            val live = turnRunning && block.finishedAt == null
                             if (block.text.isNotBlank() || live) {
+                                hasVisibleNonCompaction = true
                                 rows += TextRow(
                                     key = block.id,
                                     text = block.text,
@@ -181,6 +191,7 @@ fun rowsOfTimeline(
                                 block = block,
                             )
                         }
+                        is TimelineBlock.User -> error("Unexpected User block in Bot turn")
                     }
                 }
 
@@ -193,15 +204,13 @@ fun rowsOfTimeline(
                     .map { it.text.trim() }
                     .filter { it.isNotEmpty() }
                     .joinToString("\n\n")
-                val hasNonCompaction = turn.blocks.any { it !is TimelineBlock.Compaction }
-                val lastBlockInTurn = turn.blocks.lastOrNull()
                 val showTurnActions =
-                    !turnRunning && !turn.pending && (turnCopyText.isNotEmpty() || hasNonCompaction)
+                    !turnRunning && !turn.pending && (turnCopyText.isNotEmpty() || hasVisibleNonCompaction)
                 if (showTurnActions) {
                     rows += CopyRow(
                         key = "${turn.key}:copy",
                         text = turnCopyText,
-                        ts = lastBlockInTurn?.let { it.finishedAt ?: it.startedAt },
+                        ts = lastVisibleBlock?.let { it.finishedAt ?: it.startedAt },
                     )
                 }
             }

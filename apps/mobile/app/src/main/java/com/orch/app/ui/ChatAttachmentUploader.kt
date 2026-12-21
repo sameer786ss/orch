@@ -6,6 +6,7 @@ import android.provider.OpenableColumns
 import android.util.Base64
 import android.util.Base64OutputStream
 import android.webkit.MimeTypeMap
+import com.orch.app.data.OrchSentry
 import com.orch.app.protocol.apiError
 import com.orch.app.protocol.model.AttachmentInput
 import com.orch.app.protocol.model.ClientLimits
@@ -13,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.util.Locale
 
 data class PendingAttachment(
     val uri: Uri,
@@ -37,10 +39,14 @@ class ChatAttachmentUploader(
         }
         if (size < 0) size = resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
         if (size < 0) resolver.openInputStream(uri)?.use { } ?: return null
-        val mime = resolver.getType(uri)?.lowercase() ?: ""
-        val ext = name.substringAfterLast('.', "").lowercase()
+        val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        val mime = (resolver.getType(uri)?.takeIf { it.isNotBlank() }
+            ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+            ?: "").lowercase(Locale.ROOT)
         val isImage = activeLimits.imageExtensions.any { it.equals(ext, ignoreCase = true) } || mime.startsWith("image/")
-        PendingAttachment(uri, name, size.coerceAtLeast(0), isImage)
+        PendingAttachment(uri, name, size.coerceAtLeast(0L), isImage)
+    }.onFailure { err ->
+        OrchSentry.captureError(err, area = "attachments", action = "describe")
     }.getOrNull()
 
     suspend fun encodeAll(
@@ -53,10 +59,18 @@ class ChatAttachmentUploader(
             val out = ArrayList<AttachmentInput>(items.size)
             val buffer = ByteArray(BUFFER_BYTES)
             for (item in items) {
+                if (item.size > activeLimits.maxAttachmentFileBytes) {
+                    throw apiError(413, "${item.name} exceeds the file size limit.")
+                }
                 val input = resolver.openInputStream(item.uri)
                     ?: throw apiError(-1, "Unable to read ${item.name}.")
-                val estimatedOut = if (item.size > 0L) ((item.size + 2L) / 3L * 4L).toInt().coerceAtLeast(64) else 4096
-                val bos = ByteArrayOutputStream(estimatedOut)
+                val cappedSize = item.size.coerceIn(0L, activeLimits.maxAttachmentFileBytes)
+                val estimatedOut = if (cappedSize > 0L) {
+                    ((cappedSize + 2L) / 3L * 4L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                } else {
+                    4096
+                }
+                val bos = ByteArrayOutputStream(estimatedOut.coerceAtLeast(64))
                 var fileBytes = 0L
                 input.use { src ->
                     Base64OutputStream(bos, Base64.NO_WRAP).use { b64 ->
@@ -76,7 +90,7 @@ class ChatAttachmentUploader(
                         }
                     }
                 }
-                val ext = item.name.substringAfterLast('.', "").lowercase()
+                val ext = item.name.substringAfterLast('.', "").lowercase(Locale.ROOT)
                 val mimeType = resolver.getType(item.uri)?.takeIf { it.isNotBlank() }
                     ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
                     ?: "application/octet-stream"

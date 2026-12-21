@@ -60,7 +60,7 @@ fun UpdateDialog(
 
     val confirmLabel = when (state) {
         is UpdateState.Available -> "Download"
-        is UpdateState.Ready -> "Restart"
+        is UpdateState.Ready -> "Install"
         is UpdateState.Failed -> "Try again"
         else -> null
     }

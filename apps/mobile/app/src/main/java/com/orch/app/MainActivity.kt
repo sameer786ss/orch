@@ -116,7 +116,10 @@ class MainActivity : ComponentActivity() {
 
     private fun launchConnectorTab(url: String) {
         val uri = url.toUri()
-        if (!uri.scheme.equals("https", ignoreCase = true) || uri.host.isNullOrBlank()) return
+        if (!uri.scheme.equals("https", ignoreCase = true) || uri.host.isNullOrBlank()) {
+            connectorCallbacks.trySend("${BuildConfig.ORCH_WEB_BASE_URL}/oauth/composio?status=error".toUri())
+            return
+        }
         val callbackHost = BuildConfig.ORCH_WEB_BASE_URL.toUri().host ?: "orch.live"
         runCatching {
             authTabIntent().launch(connectorTabLauncher, uri, callbackHost, "/oauth/composio")
@@ -132,14 +135,17 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
         authManager = AuthManager.get(applicationContext)
-        requestNotificationPermissionIfNeeded()
-        handleIntentThread(intent)
+        if (savedInstanceState == null) {
+            requestNotificationPermissionIfNeeded()
+            handleIntentThread(intent)
+        }
         setContent {
             OrchTheme {
                 AppRoot(
                     authManager = authManager,
                     connectorCallbacks = remember { connectorCallbacks.receiveAsFlow() },
                     openThreadRequests = remember { openThreadRequests.receiveAsFlow() },
+                    onClearPendingEvents = ::drainPendingEvents,
                     onStartSignIn = {
                         lifecycleScope.launch {
                             authManager.createSignInUri()?.let { launchAuthTab(it) }
@@ -153,7 +159,19 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         handleIntentThread(intent)
+    }
+
+    override fun onDestroy() {
+        connectorCallbacks.close()
+        openThreadRequests.close()
+        super.onDestroy()
+    }
+
+    private fun drainPendingEvents() {
+        while (connectorCallbacks.tryReceive().isSuccess) Unit
+        while (openThreadRequests.tryReceive().isSuccess) Unit
     }
 
     private fun handleIntentThread(intent: Intent?) {
@@ -177,15 +195,22 @@ class MainActivity : ComponentActivity() {
 
 private enum class RootStage { Splash, Auth, Workspace }
 
-private class UserViewModelScope : ViewModel(), ViewModelStoreOwner {
-    override val viewModelStore = ViewModelStore()
+private class UserViewModelScope : ViewModel() {
+    private val stores = HashMap<String, ViewModelStoreOwner>()
 
-    fun reset() {
-        viewModelStore.clear()
+    fun ownerFor(userId: String): ViewModelStoreOwner = stores.getOrPut(userId) {
+        object : ViewModelStoreOwner {
+            override val viewModelStore = ViewModelStore()
+        }
+    }
+
+    fun release(userId: String) {
+        stores.remove(userId)?.viewModelStore?.clear()
     }
 
     override fun onCleared() {
-        viewModelStore.clear()
+        stores.values.forEach { it.viewModelStore.clear() }
+        stores.clear()
     }
 }
 
@@ -194,6 +219,7 @@ private fun AppRoot(
     authManager: AuthManager,
     connectorCallbacks: Flow<Uri>,
     openThreadRequests: Flow<String>,
+    onClearPendingEvents: () -> Unit,
     onStartSignIn: () -> Unit,
     onLaunchOAuth: (String) -> Unit
 ) {
@@ -208,6 +234,15 @@ private fun AppRoot(
     val user by authManager.user.collectAsStateWithLifecycle()
     val signingIn by authManager.signingIn.collectAsStateWithLifecycle()
     val authError by authManager.error.collectAsStateWithLifecycle()
+    val lastUser = remember { androidx.compose.runtime.mutableStateOf(user) }
+
+    LaunchedEffect(user) {
+        if (user != null) {
+            lastUser.value = user
+        } else {
+            onClearPendingEvents()
+        }
+    }
 
     LaunchedEffect(user?.id) {
         Sentry.setUser(user?.let { User().apply { id = it.id } })
@@ -239,18 +274,19 @@ private fun AppRoot(
                     )
                 }
                 RootStage.Workspace -> {
-                    val current = user ?: return@Crossfade
+                    val current = user ?: lastUser.value ?: return@Crossfade
+                    val owner = remember(current.id) { userScope.ownerFor(current.id) }
                     DisposableEffect(current.id) {
                         onDispose {
                             if (authManager.user.value?.id != current.id) {
-                                userScope.reset()
+                                userScope.release(current.id)
                             }
                         }
                     }
                     key(current.id) {
                         OrchApp(
                             authManager = authManager,
-                            viewModelStoreOwner = userScope,
+                            viewModelStoreOwner = owner,
                             userId = current.id,
                             userName = current.displayName,
                             userEmail = current.email,

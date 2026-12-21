@@ -4,17 +4,18 @@ import android.app.Application
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.orch.app.data.OrchSentry
 import com.orch.app.protocol.runCatchingSuspend
 import com.orch.app.protocol.toApiError
-import io.sentry.Sentry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -28,28 +29,47 @@ sealed interface UpdateState {
     data class Failed(val info: UpdateInfo, val message: String) : UpdateState
 }
 
+private data class UpdateUiSnapshot(
+    val state: UpdateState = UpdateState.Idle,
+    val hidden: Boolean = false
+)
+
 class UpdateViewModel(application: Application) : AndroidViewModel(application) {
     private val updater = AppUpdater(application)
 
-    private val state = MutableStateFlow<UpdateState>(UpdateState.Idle)
-    private val hidden = MutableStateFlow(false)
+    private val snapshot = MutableStateFlow(UpdateUiSnapshot())
 
-    val dialog: StateFlow<UpdateState> = combine(state, hidden) { current, dismissed ->
-        if (dismissed) UpdateState.Idle else current
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, UpdateState.Idle)
+    val dialog: StateFlow<UpdateState> = snapshot
+        .map { if (it.hidden) UpdateState.Idle else it.state }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, UpdateState.Idle)
 
     private var job: Job? = null
+    private var checkJob: Job? = null
     private var lastCheck = 0L
 
     init {
-        viewModelScope.launch { updater.cleanStale() }
+        viewModelScope.launch {
+            runCatchingSuspend { updater.cleanStale() }.onFailure { err ->
+                OrchSentry.captureError(err, area = "update", action = "clean_stale")
+            }
+        }
         checkForUpdate()
         viewModelScope.launch {
-            UpdateEvents.failures.collect { message ->
-                val current = state.value
+            UpdateEvents.events.collect { event ->
+                val current = snapshot.value.state
                 if (current is UpdateState.Installing) {
-                    state.value = UpdateState.Failed(current.info, message)
-                    hidden.value = false
+                    UpdateEvents.consume()
+                    when (event) {
+                        UpdateInstallEvent.Succeeded -> {
+                            snapshot.value = UpdateUiSnapshot(state = UpdateState.Idle, hidden = false)
+                        }
+                        is UpdateInstallEvent.Failed -> {
+                            snapshot.value = UpdateUiSnapshot(
+                                state = UpdateState.Failed(current.info, event.message),
+                                hidden = false
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -57,47 +77,60 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
 
     fun onForeground() {
         val now = SystemClock.elapsedRealtime()
-        val current = state.value
-        if (hidden.value && (current is UpdateState.Available || current is UpdateState.Ready)) {
-            if (lastCheck != 0L && now - lastCheck >= MIN_CHECK_INTERVAL_MS) {
-                lastCheck = now
-                hidden.value = false
+        val snap = snapshot.value
+        val intervalElapsed = lastCheck == 0L || now - lastCheck >= MIN_CHECK_INTERVAL_MS
+        if (snap.hidden && (snap.state is UpdateState.Available || snap.state is UpdateState.Ready)) {
+            if (intervalElapsed) {
+                snapshot.update { it.copy(hidden = false) }
+                checkForUpdate()
             }
             return
         }
-        if (lastCheck == 0L || now - lastCheck >= MIN_CHECK_INTERVAL_MS) {
+        if (intervalElapsed) {
             checkForUpdate()
         }
     }
 
     private fun checkForUpdate() {
-        lastCheck = SystemClock.elapsedRealtime()
-        viewModelScope.launch {
+        if (checkJob?.isActive == true) return
+        checkJob = viewModelScope.launch {
             val info = runCatchingSuspend { updater.checkLatest() }
                 .onFailure { err ->
-                    if (err is CancellationException) throw err
-                    Sentry.captureException(err)
+                    OrchSentry.captureError(err, area = "update", action = "check_latest")
                 }
                 .getOrNull() ?: return@launch
+            lastCheck = SystemClock.elapsedRealtime()
             if (info.versionCode <= updater.installedVersion) return@launch
-            when (val current = state.value) {
-                UpdateState.Idle -> {
-                    hidden.value = false
-                    state.value = UpdateState.Available(info, isMetered = updater.isMeteredNetwork())
-                }
-                is UpdateState.Available -> {
-                    if (info.versionCode > current.info.versionCode) {
-                        hidden.value = false
-                        state.value = UpdateState.Available(info, isMetered = updater.isMeteredNetwork())
+            snapshot.update { current ->
+                when (val s = current.state) {
+                    UpdateState.Idle -> UpdateUiSnapshot(
+                        state = UpdateState.Available(info, isMetered = updater.isMeteredNetwork()),
+                        hidden = false
+                    )
+                    is UpdateState.Available,
+                    is UpdateState.Failed -> {
+                        val existingCode = when (s) {
+                            is UpdateState.Available -> s.info.versionCode
+                            is UpdateState.Failed -> s.info.versionCode
+                            else -> Long.MAX_VALUE
+                        }
+                        if (info.versionCode > existingCode) {
+                            UpdateUiSnapshot(
+                                state = UpdateState.Available(info, isMetered = updater.isMeteredNetwork()),
+                                hidden = false
+                            )
+                        } else {
+                            current
+                        }
                     }
+                    else -> current
                 }
-                else -> Unit
             }
         }
     }
 
     fun startDownload() {
-        val info = when (val current = state.value) {
+        val info = when (val current = snapshot.value.state) {
             is UpdateState.Available -> current.info
             is UpdateState.Failed -> current.info
             else -> return
@@ -109,29 +142,36 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
     fun retry() = startDownload()
 
     fun install() {
-        val ready = state.value as? UpdateState.Ready ?: return
+        val ready = snapshot.value.state as? UpdateState.Ready ?: return
         if (!updater.canInstall()) {
-            updater.openInstallSettings()
+            if (!updater.openInstallSettings()) {
+                snapshot.value = UpdateUiSnapshot(
+                    state = UpdateState.Failed(ready.info, "Unable to open install permission settings."),
+                    hidden = false
+                )
+            }
             return
         }
-        state.value = UpdateState.Installing(ready.info, ready.file)
+        UpdateEvents.consume()
+        snapshot.value = UpdateUiSnapshot(state = UpdateState.Installing(ready.info, ready.file), hidden = false)
         viewModelScope.launch {
             runCatchingSuspend { withContext(Dispatchers.IO) { updater.install(ready.file) } }
                 .onFailure {
-                    Sentry.captureException(it)
-                    hidden.value = false
-                    state.value = UpdateState.Failed(ready.info, it.message ?: "The update could not be started.")
+                    OrchSentry.captureError(it, area = "update", action = "install_start")
+                    snapshot.value = UpdateUiSnapshot(
+                        state = UpdateState.Failed(ready.info, it.toApiError().message),
+                        hidden = false
+                    )
                 }
         }
     }
 
     fun later() {
-        hidden.value = true
+        snapshot.update { it.copy(hidden = true) }
     }
 
     private suspend fun download(info: UpdateInfo) {
-        hidden.value = false
-        state.value = UpdateState.Downloading(info, null)
+        snapshot.value = UpdateUiSnapshot(state = UpdateState.Downloading(info, null), hidden = false)
         var lastProgress = -1f
         var lastEmitAt = 0L
         try {
@@ -140,17 +180,18 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
                 if (progress >= 1f || progress - lastProgress >= PROGRESS_MIN_DELTA || now - lastEmitAt >= PROGRESS_MIN_INTERVAL_MS) {
                     lastProgress = progress
                     lastEmitAt = now
-                    state.value = UpdateState.Downloading(info, progress)
+                    snapshot.update { it.copy(state = UpdateState.Downloading(info, progress)) }
                 }
             }
-            state.value = UpdateState.Ready(info, file)
-            hidden.value = false
+            snapshot.value = UpdateUiSnapshot(state = UpdateState.Ready(info, file), hidden = false)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Throwable) {
-            Sentry.captureException(failure)
-            state.value = UpdateState.Failed(info, failure.toApiError().message)
-            hidden.value = false
+            OrchSentry.captureError(failure, area = "update", action = "download")
+            snapshot.value = UpdateUiSnapshot(
+                state = UpdateState.Failed(info, failure.toApiError().message),
+                hidden = false
+            )
         }
     }
 

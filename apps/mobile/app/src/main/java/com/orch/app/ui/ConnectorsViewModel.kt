@@ -37,25 +37,39 @@ class ConnectorsViewModel(
     val connectors: StateFlow<ConnectorsUi> = _connectors.asStateFlow()
 
     private var connectorsJob: Job? = null
+    private val disconnectedDuringLoad = HashSet<String>()
+    @Volatile
+    private var loadingActive = false
 
     fun loadConnectors(force: Boolean = false) {
         if (!force && connectorsJob?.isActive == true) return
         if (force) {
             connectorsJob?.cancel()
         }
+        disconnectedDuringLoad.clear()
+        loadingActive = true
         _connectors.update { it.copy(loading = true, error = null) }
         connectorsJob = scope.launch {
             runCatchingSuspend { core.api.composioToolkits().toolkits }
                 .onSuccess { toolkits ->
+                    loadingActive = false
                     val busySlugs = _connectors.value.items
                         .filter { it.busy }
                         .mapTo(HashSet()) { it.definition.slug }
+                    val disconnected = HashSet(disconnectedDuringLoad)
+                    disconnectedDuringLoad.clear()
                     _connectors.value = ConnectorsUi(
                         items = toolkits.map { toolkit ->
+                            val wasDisconnected = toolkit.slug in disconnected
+                            val effective = if (wasDisconnected) {
+                                toolkit.copy(connected = false, connectionId = null)
+                            } else {
+                                toolkit
+                            }
                             ConnectorItemUi(
-                                definition = toolkit,
-                                accountId = toolkit.connectionId,
-                                connected = toolkit.connected,
+                                definition = effective,
+                                accountId = effective.connectionId,
+                                connected = effective.connected,
                                 busy = toolkit.slug in busySlugs
                             )
                         },
@@ -63,6 +77,8 @@ class ConnectorsViewModel(
                     )
                 }
                 .onFailure { error ->
+                    loadingActive = false
+                    disconnectedDuringLoad.clear()
                     OrchSentry.captureError(error, area = "connectors", action = "load")
                     _connectors.update { it.copy(loading = false, error = error.toApiError().message) }
                 }
@@ -78,7 +94,7 @@ class ConnectorsViewModel(
                 core.api.composioConnect(
                     ComposioConnectRequest(
                         toolkit = slug,
-                        callbackUrl = "${BuildConfig.ORCH_WEB_BASE_URL}/oauth/composio"
+                        callbackUrl = "${BuildConfig.ORCH_WEB_BASE_URL.trimEnd('/')}/oauth/composio"
                     )
                 ).redirectUrl
             }
@@ -104,6 +120,9 @@ class ConnectorsViewModel(
         scope.launch {
             runCatchingSuspend { core.api.composioDisconnect(accountId) }
                 .onSuccess {
+                    if (loadingActive) {
+                        disconnectedDuringLoad.add(slug)
+                    }
                     _connectors.update { state ->
                         state.copy(
                             items = state.items.map { item ->
@@ -117,8 +136,7 @@ class ConnectorsViewModel(
                                 } else {
                                     item
                                 }
-                            },
-                            loading = false
+                            }
                         )
                     }
                 }
@@ -133,5 +151,10 @@ class ConnectorsViewModel(
         _connectors.update { state ->
             state.copy(items = state.items.map { if (it.definition.slug == slug) it.copy(busy = busy) else it })
         }
+    }
+
+    fun shutdown() {
+        loadingActive = false
+        connectorsJob?.cancel()
     }
 }

@@ -45,6 +45,7 @@ inline fun <T> runCatchingSuspend(block: () -> T): Result<T> = try {
 }
 
 fun Throwable.toApiError(): OrchApiException {
+    if (this is CancellationException) throw this
     for (cause in generateSequence(this) { it.cause }) {
         when (cause) {
             is OrchApiException -> return cause
@@ -89,7 +90,7 @@ object OrchNetwork {
 
     fun authenticatedKtor(
         baseUrl: String = BuildConfig.CLOUD_API_URL,
-        tokenLoader: suspend (forceRefresh: Boolean) -> String?,
+        tokenLoader: suspend (forceRefresh: Boolean) -> String,
         withStreaming: Boolean = true,
     ): HttpClient {
         val targetUrl = targetUrlCache.getOrPut(baseUrl) { Url(baseUrl) }
@@ -108,10 +109,10 @@ object OrchNetwork {
             install(Auth) {
                 bearer {
                     loadTokens {
-                        tokenLoader(false)?.let { BearerTokens(it, "") }
+                        BearerTokens(tokenLoader(false), "")
                     }
                     refreshTokens {
-                        tokenLoader(true)?.let { BearerTokens(it, "") }
+                        BearerTokens(tokenLoader(true), "")
                     }
                     sendWithoutRequest { request ->
                         val path = request.url.encodedPath
@@ -119,9 +120,8 @@ object OrchNetwork {
                             request.url.host == targetUrl.host &&
                             request.url.port == targetUrl.port &&
                             path != "/health" &&
-                            !path.startsWith("/v1/auth/exchange") &&
-                            path != "/v1/auth/logout" &&
-                            path != "/v1/auth/abandon"
+                            path != "/v1/auth/exchange" &&
+                            path != "/v1/auth/logout"
                     }
                 }
             }

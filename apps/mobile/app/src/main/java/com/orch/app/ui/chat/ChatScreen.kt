@@ -80,6 +80,7 @@ import com.orch.app.chat.CopyRow
 import com.orch.app.chat.QuestionRow
 import com.orch.app.chat.UserRow
 import com.orch.app.protocol.DictationEvent
+import com.orch.app.protocol.OrchConstants
 import com.orch.app.protocol.model.ApprovalDecision
 import com.orch.app.protocol.model.FileSearchMatch
 import com.orch.app.protocol.model.ModelOption
@@ -102,6 +103,7 @@ import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private val MessageGap = 16.dp
 private val BlockGap = 8.dp
@@ -114,6 +116,7 @@ fun ChatScreen(
     attachments: List<PendingAttachment>,
     models: List<ModelOption>,
     selectedModelId: String,
+    submittingInteractions: Set<String> = emptySet(),
     connectorIcons: Map<String, String> = emptyMap(),
     snackbarLift: Dp = 0.dp,
     showMenuButton: Boolean = true,
@@ -182,10 +185,10 @@ fun ChatScreen(
         MessageList(
             hazeState = hazeState,
             chat = chat,
+            submittingInteractions = submittingInteractions,
             connectorIcons = connectorIcons,
             topContentPadding = topBarHeight + 8.dp,
             bottomContentPadding = composerBottomClearance + 24.dp,
-            emptyBottomPadding = composerBottomClearance + 24.dp,
             floatingBottomClearance = composerBottomClearance + 10.dp,
             snackbarLift = snackbarLift,
             onOpenFile = onOpenFile,
@@ -214,46 +217,42 @@ fun ChatScreen(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
         ) {
-            key(chat.threadId ?: "new") {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier
-                        .widthIn(max = OrchDimens.ContentMaxWidth + OrchDimens.ScreenPadding * 2)
-                        .navigationBarsPadding()
-                        .imePadding()
-                ) {
-                    Composer(
-                        hazeState = hazeState,
-                        placeholder = when {
-                            chat.loading -> "Loading chat…"
-                            chat.loadFailed -> "This chat could not be loaded"
-                            else -> "Ask anything"
-                        },
-                        streaming = chat.streaming,
-                        loading = chat.loading,
-                        sending = chat.sending,
-                        canSend = chat.canSend,
-                        attachments = attachments,
-                        modelLabel = modelLabel,
-                        contextRatio = contextRatio,
-                        compacting = chat.compacting,
-                        onOpenUsage = { showUsageDialog = true },
-                        onSend = onSend,
-                        onStop = onStop,
-                        onAttach = onAttach,
-                        onPickModel = onPickModel,
-                        onRemoveAttachment = onRemoveAttachment,
-                        onStartDictation = onStartDictation,
-                        onPushDictationPcm = onPushDictationPcm,
-                        onStopDictation = onStopDictation,
-                        onCancelDictation = onCancelDictation,
-                        onSearchFiles = onSearchFiles,
-                        onNotify = onNotify,
-                        onCapsuleHeightChanged = { capsuleHeightPx = it },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
+            Composer(
+                hazeState = hazeState,
+                threadId = chat.threadId,
+                placeholder = when {
+                    chat.loading -> "Loading chat…"
+                    chat.loadFailed -> "This chat could not be loaded"
+                    else -> "Ask anything"
+                },
+                streaming = chat.streaming,
+                loading = chat.loading,
+                loadFailed = chat.loadFailed,
+                sending = chat.sending,
+                canSend = chat.canSend,
+                attachments = attachments,
+                modelLabel = modelLabel,
+                contextRatio = contextRatio,
+                compacting = chat.compacting,
+                onOpenUsage = { showUsageDialog = true },
+                onSend = onSend,
+                onStop = onStop,
+                onAttach = onAttach,
+                onPickModel = onPickModel,
+                onRemoveAttachment = onRemoveAttachment,
+                onStartDictation = onStartDictation,
+                onPushDictationPcm = onPushDictationPcm,
+                onStopDictation = onStopDictation,
+                onCancelDictation = onCancelDictation,
+                onSearchFiles = onSearchFiles,
+                onNotify = onNotify,
+                onCapsuleHeightChanged = { capsuleHeightPx = it },
+                modifier = Modifier
+                    .widthIn(max = OrchDimens.ContentMaxWidth + OrchDimens.ScreenPadding * 2)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .imePadding()
+            )
         }
     }
 
@@ -319,7 +318,7 @@ private fun TopBar(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 48.dp)
+                    .heightIn(min = OrchDimens.TouchTarget)
                     .clip(RoundedCornerShape(14.dp))
                     .clickable(role = Role.Button, onClick = onPickWorkspace)
                     .padding(horizontal = 6.dp, vertical = 4.dp)
@@ -388,7 +387,7 @@ private fun TopBarIconButton(
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .size(48.dp)
+            .size(OrchDimens.TouchTarget)
             .clip(CircleShape)
             .clickable(role = Role.Button, onClick = onClick)
     ) {
@@ -424,10 +423,10 @@ private data class AutoFollowSnap(
 private fun MessageList(
     hazeState: HazeState,
     chat: ChatUi,
+    submittingInteractions: Set<String>,
     connectorIcons: Map<String, String>,
     topContentPadding: Dp,
     bottomContentPadding: Dp,
-    emptyBottomPadding: Dp,
     floatingBottomClearance: Dp,
     snackbarLift: Dp,
     onOpenFile: (String) -> Unit,
@@ -479,8 +478,6 @@ private fun MessageList(
             if (newestPromptKey != null && newestPromptKey != lastSeenPromptKey) {
                 lastSeenPromptKey = newestPromptKey
                 autoFollow = true
-                val lastIdx = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
-                listState.animateScrollToItem(lastIdx)
             }
         }
 
@@ -529,7 +526,7 @@ private fun MessageList(
                     EmptyState(
                         chat = chat,
                         topPadding = topContentPadding,
-                        bottomPadding = emptyBottomPadding,
+                        bottomPadding = bottomContentPadding,
                         onRetryLoad = onRetryLoad
                     )
                 } else {
@@ -563,6 +560,7 @@ private fun MessageList(
                                 ) {
                                     ChatRowView(
                                         row = row,
+                                        submittingInteractions = submittingInteractions,
                                         connectorIcons = connectorIcons,
                                         onOpenFile = onOpenFile,
                                         onApproveTool = onApproveTool,
@@ -587,13 +585,13 @@ private fun MessageList(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(OrchDimens.TouchTarget)
                         .clip(CircleShape)
                         .clickable(role = Role.Button) {
-                            autoFollow = true
                             scope.launch {
                                 val lastIdx = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
                                 listState.animateScrollToItem(lastIdx)
+                                autoFollow = true
                             }
                         }
                         .testTag("chat_scroll_to_bottom_button")
@@ -644,6 +642,7 @@ private fun EmptyState(
         ) {
             OrchEmptyMessage(
                 text = "Couldn't load this chat",
+                isError = true,
                 actionLabel = "Try again",
                 onAction = onRetryLoad
             )
@@ -674,7 +673,7 @@ private fun EmptyState(
                         painter = painterResource(id = R.drawable.ic_orch_logo),
                         contentDescription = stringResource(R.string.app_name),
                         contentScale = ContentScale.Fit,
-                        modifier = Modifier.size(54.dp)
+                        modifier = Modifier.size(OrchDimens.BrandLogoSize)
                     )
 
                     Text(
@@ -697,12 +696,13 @@ private fun TokenUsageDialog(
     contextRatio: Float,
     onDismiss: () -> Unit
 ) {
-    val pct = (contextRatio * 100f).toInt().coerceIn(0, 100)
+    val pct = (contextRatio * 100f).roundToInt().coerceIn(0, 100)
     val contextLabel = if (contextWindow > 0L) {
         "${formatTokenCount(promptTokens)} / ${formatTokenCount(contextWindow)} ($pct%)"
     } else {
         formatTokenCount(promptTokens)
     }
+    val threshold = OrchConstants.COMPACTION_THRESHOLD_RATIO.toFloat()
 
     OrchAlertDialog(
         title = "Token usage",
@@ -714,7 +714,7 @@ private fun TokenUsageDialog(
             if (contextWindow > 0L) {
                 LinearProgressIndicator(
                     progress = { contextRatio },
-                    color = if (contextRatio > 0.80f) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                    color = if (contextRatio >= threshold) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                     trackColor = MaterialTheme.colorScheme.surfaceContainerLowest,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -724,7 +724,7 @@ private fun TokenUsageDialog(
             }
             UsageMetricRow(
                 label = "Compaction",
-                value = if (compacting) "Compacting…" else "Auto at 80%"
+                value = if (compacting) "Compacting…" else "Auto at ${OrchConstants.COMPACTION_THRESHOLD_PCT}%"
             )
         }
     }
@@ -750,7 +750,7 @@ private fun UsageMetricRow(label: String, value: String) {
     }
 }
 
-private fun formatTokenCount(tokens: Long): String = when {
+internal fun formatTokenCount(tokens: Long): String = when {
     tokens >= 1_000_000L -> String.format(Locale.US, "%.1fM", tokens / 1_000_000.0)
     tokens >= 1_000L -> String.format(Locale.US, "%.1fK", tokens / 1_000.0)
     else -> tokens.toString()

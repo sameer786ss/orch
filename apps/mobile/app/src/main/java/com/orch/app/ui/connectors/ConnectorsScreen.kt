@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -48,11 +49,14 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import coil3.compose.AsyncImagePainter
 import com.orch.app.protocol.model.ComposioToolkit
 import com.orch.app.ui.ConnectorItemUi
 import com.orch.app.ui.ConnectorsUi
@@ -70,9 +74,9 @@ import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchMotion
 import com.orch.app.ui.theme.OrchShimmerBlock
 import com.orch.app.ui.theme.OrchShimmerText
-import com.orch.app.ui.theme.OrchSuccess
 import com.orch.app.ui.theme.OrchTheme
 import com.orch.app.ui.theme.obsidianAmbientBackdrop
+import java.util.Locale
 
 private data class CategoryFilterUi(
     val id: String,
@@ -94,7 +98,7 @@ private fun formatCategoryLabel(raw: String): String =
         .split(raw.trim())
         .filter { it.isNotEmpty() }
         .joinToString(" ") { part ->
-            part.replaceFirstChar { ch -> if (ch.isLowerCase()) ch.titlecase() else ch.toString() }
+            part.replaceFirstChar { ch -> if (ch.isLowerCase()) ch.titlecase(Locale.ROOT) else ch.toString() }
         }
 
 @Composable
@@ -106,7 +110,7 @@ fun ConnectorsScreen(
     onDisconnect: (id: String, accountId: String) -> Unit
 ) {
     LaunchedEffect(Unit) {
-        if (connectors.items.isEmpty() && !connectors.loading) {
+        if (connectors.items.isEmpty() && !connectors.loading && connectors.error == null) {
             onRefresh()
         }
     }
@@ -114,7 +118,8 @@ fun ConnectorsScreen(
     val adaptive = LocalOrchAdaptiveInfo.current
     var selectedFilter by rememberSaveable { mutableStateOf("all") }
     var searchQuery by rememberSaveable { mutableStateOf("") }
-    var pendingDisconnect by remember { mutableStateOf<ConnectorItemUi?>(null) }
+    var pendingDisconnectSlug by rememberSaveable { mutableStateOf<String?>(null) }
+    var disconnectError by rememberSaveable { mutableStateOf<String?>(null) }
 
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
@@ -126,7 +131,7 @@ fun ConnectorsScreen(
         for (item in connectors.items) {
             val seen = hashSetOf<String>()
             for (raw in connectorCategories(item.definition)) {
-                val key = raw.lowercase()
+                val key = raw.lowercase(Locale.ROOT)
                 if (!seen.add(key)) continue
                 val existing = counts[key]
                 counts[key] = if (existing == null) {
@@ -137,11 +142,16 @@ fun ConnectorsScreen(
             }
         }
         counts.entries
-            .sortedWith(compareByDescending<Map.Entry<String, Pair<String, Int>>> { it.value.second }.thenBy { it.value.first.lowercase() })
+            .sortedWith(
+                compareByDescending<Map.Entry<String, Pair<String, Int>>> { it.value.second }
+                    .thenBy { it.value.first.lowercase(Locale.ROOT) }
+            )
             .map { CategoryFilterUi(id = it.key, label = it.value.first, count = it.value.second) }
     }
-    LaunchedEffect(categoryFilters) {
-        if (selectedFilter != "all" && selectedFilter != "connected" && categoryFilters.none { it.id == selectedFilter }) {
+    LaunchedEffect(categoryFilters, connectedCount) {
+        if (selectedFilter == "connected" && connectedCount == 0) {
+            selectedFilter = "all"
+        } else if (selectedFilter != "all" && selectedFilter != "connected" && categoryFilters.none { it.id == selectedFilter }) {
             selectedFilter = "all"
         }
     }
@@ -173,10 +183,10 @@ fun ConnectorsScreen(
         if (selectedFilter == "all") {
             bySearch.sortedWith(
                 compareByDescending<ConnectorItemUi> { it.connected }
-                    .thenBy { it.definition.name.lowercase() }
+                    .thenBy { it.definition.name.lowercase(Locale.ROOT) }
             )
         } else {
-            bySearch.sortedBy { it.definition.name.lowercase() }
+            bySearch.sortedBy { it.definition.name.lowercase(Locale.ROOT) }
         }
     }
 
@@ -185,11 +195,16 @@ fun ConnectorsScreen(
     } else {
         GridCells.Fixed(1)
     }
+    val successColor = OrchTheme.colors.success
+    val pendingDisconnect = remember(connectors.items, pendingDisconnectSlug) {
+        pendingDisconnectSlug?.let { slug -> connectors.items.firstOrNull { it.definition.slug == slug } }
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .obsidianAmbientBackdrop(intensity = 0.72f)
+            .imePadding()
     ) {
         Column(
             modifier = Modifier
@@ -229,7 +244,7 @@ fun ConnectorsScreen(
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (connectedCount > 0) OrchSuccess else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (connectedCount > 0) successColor else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -237,7 +252,9 @@ fun ConnectorsScreen(
                 if (connectors.loading) {
                     Box(
                         contentAlignment = Alignment.Center,
-                        modifier = Modifier.size(OrchDimens.TouchTarget)
+                        modifier = Modifier
+                            .size(OrchDimens.TouchTarget)
+                            .semantics { contentDescription = "Loading connectors" }
                     ) {
                         OrchShimmerBlock(
                             modifier = Modifier.size(20.dp),
@@ -287,7 +304,7 @@ fun ConnectorsScreen(
                                 label = "Connected",
                                 count = connectedCount,
                                 selected = selectedFilter == "connected",
-                                accentDotColor = OrchSuccess,
+                                accentDotColor = successColor,
                                 onClick = { selectedFilter = "connected" }
                             )
                         }
@@ -320,13 +337,20 @@ fun ConnectorsScreen(
                 .weight(1f)
                 .fillMaxWidth()
         ) {
-            connectors.error?.let { err ->
+            val activeError = disconnectError ?: connectors.error
+            activeError?.let { err ->
                 item(key = "error", span = { GridItemSpan(maxLineSpan) }) {
                     OrchBanner(
                         text = err,
                         isError = true,
-                        actionLabel = "Retry",
-                        onAction = onRefresh
+                        actionLabel = if (disconnectError != null) "Dismiss" else "Retry",
+                        onAction = {
+                            if (disconnectError != null) {
+                                disconnectError = null
+                            } else {
+                                onRefresh()
+                            }
+                        }
                     )
                 }
             }
@@ -335,7 +359,7 @@ fun ConnectorsScreen(
                 items(6, key = { "skeleton_$it" }) {
                     ConnectorSkeletonCard()
                 }
-            } else if (filteredItems.isEmpty()) {
+            } else if (filteredItems.isEmpty() && !(connectors.items.isEmpty() && connectors.error != null)) {
                 item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -347,7 +371,7 @@ fun ConnectorsScreen(
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .size(48.dp)
+                                .size(OrchDimens.TouchTarget)
                                 .clip(MaterialTheme.shapes.medium)
                                 .background(MaterialTheme.colorScheme.surfaceVariant)
                                 .border(OrchGlass.CardBorder, MaterialTheme.shapes.medium)
@@ -371,7 +395,11 @@ fun ConnectorsScreen(
                             textAlign = TextAlign.Center
                         )
                         Text(
-                            text = "Connected apps are automatically available across all your conversations.",
+                            text = if (trimmedQuery.isNotEmpty() || selectedFilter != "all") {
+                                "Try a different search or category filter."
+                            } else {
+                                "Connected apps are automatically available across all your conversations."
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
@@ -398,7 +426,7 @@ fun ConnectorsScreen(
                         item = item,
                         multiColumn = adaptive.isMediumOrWider,
                         onConnect = { onConnect(item.definition.slug) },
-                        onRequestDisconnect = { pendingDisconnect = item },
+                        onRequestDisconnect = { pendingDisconnectSlug = item.definition.slug },
                         modifier = Modifier.animateItem(
                             fadeInSpec = tween(180),
                             placementSpec = OrchMotion.GentleOffset,
@@ -414,14 +442,17 @@ fun ConnectorsScreen(
         val def = item.definition
         OrchAlertDialog(
             title = "Disconnect ${def.name}?",
-            onDismiss = { pendingDisconnect = null },
+            onDismiss = { pendingDisconnectSlug = null },
             confirmLabel = "Disconnect",
             confirmColor = MaterialTheme.colorScheme.error,
             onConfirm = {
                 val accountId = item.accountId
-                pendingDisconnect = null
+                pendingDisconnectSlug = null
                 if (accountId != null) {
+                    disconnectError = null
                     onDisconnect(def.slug, accountId)
+                } else {
+                    disconnectError = "Could not disconnect ${def.name}: missing account ID."
                 }
             }
         ) {
@@ -479,6 +510,7 @@ private fun ConnectorCard(
     val def = item.definition
     val haptics = LocalHapticFeedback.current
     val cardShape = MaterialTheme.shapes.large
+    val successColor = OrchTheme.colors.success
 
     Surface(
         shape = cardShape,
@@ -559,12 +591,12 @@ private fun ConnectorCard(
                             modifier = Modifier
                                 .size(6.dp)
                                 .clip(CircleShape)
-                                .background(OrchSuccess)
+                                .background(successColor)
                         )
                         Text(
                             text = "Connected",
                             style = MaterialTheme.typography.labelMedium,
-                            color = OrchSuccess,
+                            color = successColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -683,7 +715,7 @@ private fun ConnectorSkeletonCard() {
                 OrchShimmerBlock(modifier = Modifier.size(width = 96.dp, height = 12.dp))
                 OrchShimmerBlock(
                     shape = CircleShape,
-                    modifier = Modifier.size(width = 88.dp, height = 38.dp)
+                    modifier = Modifier.size(width = 88.dp, height = OrchDimens.CompactButtonHeight)
                 )
             }
         }
@@ -693,11 +725,15 @@ private fun ConnectorSkeletonCard() {
 @Composable
 private fun ConnectorLogo(iconUrl: String?) {
     val url = iconUrl?.trim()?.takeIf { it.isNotEmpty() }
-    if (url != null) {
+    var failed by remember(url) { mutableStateOf(false) }
+    if (url != null && !failed) {
         AsyncImage(
             model = url,
             contentDescription = null,
             contentScale = ContentScale.Fit,
+            onState = { state ->
+                if (state is AsyncImagePainter.State.Error) failed = true
+            },
             modifier = Modifier.size(25.dp)
         )
     } else {

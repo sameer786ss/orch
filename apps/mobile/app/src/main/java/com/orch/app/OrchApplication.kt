@@ -20,15 +20,16 @@ import io.sentry.SentryEvent
 import io.sentry.SentryOptions
 import io.sentry.android.core.SentryAndroid
 
-private val SECRET_QUERY_REGEX = Regex("(?i)(ticket|token|code|code_verifier|refresh_token|access_token|id_token|api_key|secret)=[^&\\s]+")
+private val SECRET_QUERY_REGEX = Regex("(?i)(^|[?&;\\s\"',])(ticket|token|code|code_verifier|code_challenge|refresh_token|access_token|id_token|api_key|apikey|secret|password|state|actionToken|fcmToken)=[^&\\s\"',;}\\])]+")
 private val BEARER_REGEX = Regex("(?i)Bearer\\s+[A-Za-z0-9._~+/=-]+")
-private val SENSITIVE_KEY_TOKENS = listOf("authorization", "cookie", "token", "secret", "password", "ticket", "verifier", "api_key", "apikey")
+private val SENSITIVE_KEY_TOKENS = listOf("authorization", "cookie", "token", "secret", "password", "ticket", "verifier", "challenge", "api_key", "apikey")
 
 private fun scrubSecretText(input: String): String =
     BEARER_REGEX.replace(
         SECRET_QUERY_REGEX.replace(input) { match ->
-            val key = match.groupValues[1]
-            "$key=[REDACTED]"
+            val prefix = match.groupValues[1]
+            val key = match.groupValues[2]
+            "$prefix$key=[REDACTED]"
         },
         "Bearer [REDACTED]"
     )
@@ -38,6 +39,16 @@ private fun isSensitiveKey(key: String): Boolean {
     return SENSITIVE_KEY_TOKENS.any { lower.contains(it) }
 }
 
+private fun scrubValue(value: Any?): Any? = when (value) {
+    is String -> scrubSecretText(value)
+    is Map<*, *> -> value.entries.associate { (k, v) ->
+        val key = k?.toString().orEmpty()
+        key to if (isSensitiveKey(key)) "[REDACTED]" else scrubValue(v)
+    }
+    is List<*> -> value.map(::scrubValue)
+    else -> value
+}
+
 private fun scrubBreadcrumb(breadcrumb: Breadcrumb): Breadcrumb {
     breadcrumb.message?.let { breadcrumb.message = scrubSecretText(it) }
     val keys = breadcrumb.data.keys.toList()
@@ -45,8 +56,8 @@ private fun scrubBreadcrumb(breadcrumb: Breadcrumb): Breadcrumb {
         val v = breadcrumb.getData(k)
         if (isSensitiveKey(k)) {
             breadcrumb.setData(k, "[REDACTED]")
-        } else if (v is String) {
-            breadcrumb.setData(k, scrubSecretText(v))
+        } else {
+            scrubValue(v)?.let { breadcrumb.setData(k, it) }
         }
     }
     return breadcrumb
@@ -66,8 +77,8 @@ private fun scrubExtras(map: MutableMap<String, Any>?) {
     map?.entries?.forEach { entry ->
         if (isSensitiveKey(entry.key)) {
             entry.setValue("[REDACTED]")
-        } else if (entry.value is String) {
-            entry.setValue(scrubSecretText(entry.value as String))
+        } else {
+            scrubValue(entry.value)?.let { entry.setValue(it) }
         }
     }
 }
@@ -126,11 +137,22 @@ class OrchApplication : Application(), SingletonImageLoader.Factory {
                 scrubBreadcrumb(breadcrumb)
             }
             options.beforeSendTransaction = SentryOptions.BeforeSendTransactionCallback { transaction, _ ->
+                transaction.transaction = transaction.transaction?.let(::scrubSecretText)
                 transaction.request?.let { req ->
                     req.url = req.url?.let(::scrubSecretText)
                     req.queryString = req.queryString?.let(::scrubSecretText)
                     req.cookies = null
                     scrubStringMap(req.headers)
+                }
+                transaction.spans?.forEach { span ->
+                    span.description = span.description?.let(::scrubSecretText)
+                    span.data.keys.toList().forEach { k ->
+                        if (isSensitiveKey(k)) {
+                            span.setData(k, "[REDACTED]")
+                        } else {
+                            scrubValue(span.getData(k))?.let { span.setData(k, it) }
+                        }
+                    }
                 }
                 scrubStringMap(transaction.tags)
                 scrubExtras(transaction.extras)
@@ -143,7 +165,7 @@ class OrchApplication : Application(), SingletonImageLoader.Factory {
     private fun ensureNotificationChannels() {
         val manager = getSystemService(NotificationManager::class.java) ?: return
         val interactions = NotificationChannel(
-            "orch_interactions",
+            CHANNEL_INTERACTIONS,
             "Approvals & Questions",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
@@ -151,7 +173,7 @@ class OrchApplication : Application(), SingletonImageLoader.Factory {
             enableVibration(true)
         }
         val runs = NotificationChannel(
-            "orch_runs",
+            CHANNEL_RUNS,
             "Task Updates",
             NotificationManager.IMPORTANCE_DEFAULT
         ).apply {
@@ -162,16 +184,22 @@ class OrchApplication : Application(), SingletonImageLoader.Factory {
     }
 
     companion object {
+        const val CHANNEL_INTERACTIONS = "orch_interactions"
+        const val CHANNEL_RUNS = "orch_runs"
+        private val firebaseLock = Any()
+
         fun ensureFirebaseApp(context: Context) {
             val appCtx = context.applicationContext
-            if (FirebaseApp.getApps(appCtx).isNotEmpty()) return
-            val options = FirebaseOptions.Builder()
-                .setApiKey(BuildConfig.FIREBASE_API_KEY)
-                .setApplicationId(BuildConfig.FIREBASE_APP_ID)
-                .setProjectId(BuildConfig.FIREBASE_PROJECT_ID)
-                .setGcmSenderId(BuildConfig.FIREBASE_MESSAGING_SENDER_ID)
-                .build()
-            FirebaseApp.initializeApp(appCtx, options)
+            synchronized(firebaseLock) {
+                if (FirebaseApp.getApps(appCtx).isNotEmpty()) return
+                val options = FirebaseOptions.Builder()
+                    .setApiKey(BuildConfig.FIREBASE_API_KEY)
+                    .setApplicationId(BuildConfig.FIREBASE_APP_ID)
+                    .setProjectId(BuildConfig.FIREBASE_PROJECT_ID)
+                    .setGcmSenderId(BuildConfig.FIREBASE_MESSAGING_SENDER_ID)
+                    .build()
+                FirebaseApp.initializeApp(appCtx, options)
+            }
         }
     }
 

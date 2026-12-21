@@ -1,9 +1,9 @@
 package com.orch.app.ui
 
+import android.text.format.DateUtils
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -20,7 +21,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import android.text.format.DateUtils
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -47,8 +47,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.orch.app.R
 import com.orch.app.protocol.model.BudgetStatus
+import com.orch.app.protocol.model.RunStatus
 import com.orch.app.protocol.model.ThreadSummary
 import com.orch.app.ui.components.OrchAlertDialog
 import com.orch.app.ui.components.OrchBanner
@@ -61,7 +65,6 @@ import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchMotion
 import com.orch.app.ui.theme.OrchShimmerText
-import com.orch.app.ui.theme.OrchSuccess
 import com.orch.app.ui.theme.OrchTheme
 import com.orch.app.ui.theme.obsidianFrostedDrawer
 import dev.chrisbanes.haze.HazeState
@@ -86,16 +89,20 @@ fun SessionsDrawer(
     onAccount: () -> Unit,
     drawerHazeState: HazeState? = null
 ) {
-    var pendingDeleteSession by remember { mutableStateOf<ThreadSummary?>(null) }
+    var pendingDeleteId by rememberSaveable { mutableStateOf<String?>(null) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     val hasSessions = sessions.isNotEmpty()
-    LaunchedEffect(hasSessions) {
+    LaunchedEffect(hasSessions, lifecycleOwner) {
         if (!hasSessions) return@LaunchedEffect
-        while (true) {
-            delay(60_000L)
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             nowMillis = System.currentTimeMillis()
+            while (true) {
+                delay(60_000L)
+                nowMillis = System.currentTimeMillis()
+            }
         }
     }
 
@@ -114,18 +121,21 @@ fun SessionsDrawer(
             }
         }
     }
+    val successColor = OrchTheme.colors.success
+    val displayUserName = userName?.trim()?.takeIf { it.isNotEmpty() } ?: "Account"
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .obsidianFrostedDrawer(drawerHazeState)
+            .imePadding()
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 12.dp)
+                .padding(horizontal = 12.dp, vertical = 12.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -222,19 +232,19 @@ fun SessionsDrawer(
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(OrchSuccess.copy(alpha = 0.15f))
+                                .background(successColor.copy(alpha = 0.15f))
                                 .padding(horizontal = 8.dp, vertical = 3.dp)
                         ) {
                             Box(
                                 modifier = Modifier
                                     .size(6.dp)
                                     .clip(CircleShape)
-                                    .background(OrchSuccess)
+                                    .background(successColor)
                             )
                             Text(
                                 text = "$connectedConnectorCount",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = OrchSuccess
+                                color = successColor
                             )
                         }
                     }
@@ -252,7 +262,7 @@ fun SessionsDrawer(
         OrchDivider()
 
         LazyColumn(
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp),
             modifier = Modifier.weight(1f)
         ) {
@@ -318,7 +328,7 @@ fun SessionsDrawer(
                         nowMillis = nowMillis,
                         selected = !onConnectorsScreen && session.id == activeId,
                         onClick = { onOpen(session.id) },
-                        onLongClick = { pendingDeleteSession = session },
+                        onLongClick = { pendingDeleteId = session.id },
                         modifier = Modifier.animateItem(
                             fadeInSpec = tween(180),
                             placementSpec = OrchMotion.GentleOffset,
@@ -354,13 +364,13 @@ fun SessionsDrawer(
                 ) {
                     OrchUserAvatar(
                         photoUrl = userPhotoUrl,
-                        fallbackLabel = userName,
+                        fallbackLabel = userName?.takeIf { it.isNotBlank() },
                         size = OrchDimens.AvatarSmall,
                         initialStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = userName ?: "Account",
+                            text = displayUserName,
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
@@ -387,15 +397,15 @@ fun SessionsDrawer(
         }
     }
 
-    pendingDeleteSession?.let { session ->
+    pendingDeleteId?.let { id ->
         OrchAlertDialog(
             title = "Delete chat?",
-            onDismiss = { pendingDeleteSession = null },
+            onDismiss = { pendingDeleteId = null },
             confirmLabel = "Delete",
             confirmColor = MaterialTheme.colorScheme.error,
             onConfirm = {
-                onDelete(session.id)
-                pendingDeleteSession = null
+                pendingDeleteId = null
+                onDelete(id)
             }
         ) {
             Text(
@@ -420,80 +430,84 @@ private fun SessionItem(
     val shape = MaterialTheme.shapes.medium
     val updatedMs = remember(session.updatedAt) { sessionUpdatedMillis(session.updatedAt) }
     val relativeTime = remember(updatedMs, nowMillis) {
-        if (updatedMs > 0L) {
-            formatRelativeTime(updatedMs, nowMillis)
-        } else {
-            null
-        }
+        if (updatedMs > 0L) formatRelativeTime(updatedMs, nowMillis) else null
     }
+    val waitingApproval = session.activeRunStatus == RunStatus.WAITING_INTERACTION
     Surface(
         shape = shape,
         color = if (selected) OrchTheme.colors.glassHighlight.copy(alpha = 0.11f) else Color.Transparent,
         border = if (selected) OrchGlass.CardBorderHighlighted else null,
         modifier = modifier.fillMaxWidth()
     ) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .combinedClickable(
-                role = Role.Button,
-                onClick = onClick,
-                onLongClick = onLongClick,
-                onLongClickLabel = "Delete chat"
-            )
-            .padding(horizontal = 12.dp, vertical = 8.dp)
-    ) {
-        Column(
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-            modifier = Modifier.weight(1f)
-        ) {
-            val titleStyle = MaterialTheme.typography.titleSmall.copy(
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-            )
-            val titleText = session.title.ifBlank { "New chat" }
-            if (session.isRunning()) {
-                OrchShimmerText(
-                    text = titleText,
-                    style = titleStyle
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .combinedClickable(
+                    role = Role.Button,
+                    onClick = onClick,
+                    onLongClick = onLongClick,
+                    onLongClickLabel = "Delete chat"
                 )
-            } else {
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            if (waitingApproval) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(OrchTheme.colors.warning)
+                )
+            }
+            Column(
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                val titleStyle = MaterialTheme.typography.titleSmall.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                )
+                val titleText = session.title.ifBlank { "New chat" }
+                if (session.isRunning()) {
+                    OrchShimmerText(
+                        text = titleText,
+                        style = titleStyle
+                    )
+                } else {
+                    Text(
+                        text = titleText,
+                        style = titleStyle,
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.90f)
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Text(
-                    text = titleText,
-                    style = titleStyle,
-                    color = if (selected) {
-                        MaterialTheme.colorScheme.onSurface
-                    } else {
-                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.90f)
-                    },
+                    text = if (waitingApproval) "$workspaceName · Waiting" else workspaceName,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (waitingApproval) OrchTheme.colors.warning else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Text(
-                text = workspaceName,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            if (relativeTime != null) {
+                Text(
+                    text = relativeTime,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.80f),
+                    maxLines = 1
+                )
+            }
         }
-        if (relativeTime != null) {
-            Text(
-                text = relativeTime,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.80f),
-                maxLines = 1
-            )
-        }
-    }
     }
 }
 
 private fun formatRelativeTime(timestampMillis: Long, nowMillis: Long): String {
-    if (timestampMillis <= 0L) return ""
     if ((nowMillis - timestampMillis) < DateUtils.MINUTE_IN_MILLIS) return "Now"
     return DateUtils.getRelativeTimeSpanString(
         timestampMillis,

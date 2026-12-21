@@ -74,6 +74,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import coil3.compose.AsyncImage
 import com.orch.app.protocol.DictationEvent
+import com.orch.app.protocol.OrchConstants
 import com.orch.app.protocol.model.FileSearchMatch
 import com.orch.app.protocol.runCatchingSuspend
 import com.orch.app.ui.PendingAttachment
@@ -95,6 +96,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private data class MentionToken(
     val startIndex: Int,
@@ -126,9 +128,11 @@ private fun extractActiveMention(text: CharSequence, selectionEnd: Int): Mention
 @Composable
 fun Composer(
     hazeState: HazeState,
+    threadId: String? = null,
     placeholder: String,
     streaming: Boolean,
     loading: Boolean = false,
+    loadFailed: Boolean = false,
     sending: Boolean = false,
     canSend: Boolean,
     attachments: List<PendingAttachment>,
@@ -150,7 +154,6 @@ fun Composer(
     onCapsuleHeightChanged: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
@@ -158,19 +161,34 @@ fun Composer(
     val state = rememberTextFieldState()
     val hasText by remember { derivedStateOf { state.text.isNotBlank() } }
     val hasContent = hasText || attachments.isNotEmpty()
-    val sendEnabled = canSend && hasContent
+    val controlsEnabled = !loading && !loadFailed && !sending
+    val sendEnabled = canSend && hasContent && controlsEnabled
     var micActive by remember { mutableStateOf(false) }
     var partialSpan by remember { mutableStateOf<DictationSpan?>(null) }
+    var sendingFromNewChat by remember { mutableStateOf(false) }
+    var prevThreadId by remember { mutableStateOf(threadId) }
+    var resetSignal by remember { mutableIntStateOf(0) }
 
     val activeMention by remember {
         derivedStateOf { extractActiveMention(state.text, state.selection.end) }
     }
     var mentionSuggestions by remember { mutableStateOf<List<FileSearchMatch>>(emptyList()) }
 
-    LaunchedEffect(activeMention?.query, onSearchFiles) {
+    LaunchedEffect(threadId) {
+        val prev = prevThreadId
+        prevThreadId = threadId
+        if (prev != threadId && !(prev == null && threadId != null && sendingFromNewChat)) {
+            mentionSuggestions = emptyList()
+            partialSpan = null
+            state.clearText()
+            resetSignal += 1
+        }
+    }
+
+    LaunchedEffect(activeMention?.query, onSearchFiles, controlsEnabled) {
         val token = activeMention
         val searcher = onSearchFiles
-        if (token == null || searcher == null) {
+        if (!controlsEnabled || token == null || searcher == null) {
             mentionSuggestions = emptyList()
             return@LaunchedEffect
         }
@@ -216,14 +234,16 @@ fun Composer(
     }
 
     val capsuleShape = RoundedCornerShape(OrchDimens.ComposerCapsuleRadius)
+    val threshold = OrchConstants.COMPACTION_THRESHOLD_RATIO.toFloat()
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = OrchDimens.ScreenPadding)
+            .onSizeChanged { onCapsuleHeightChanged(it.height) }
     ) {
         AnimatedVisibility(
-            visible = activeMention != null && mentionSuggestions.isNotEmpty(),
+            visible = controlsEnabled && activeMention != null && mentionSuggestions.isNotEmpty(),
             enter = OrchMotion.DisclosureEnter,
             exit = OrchMotion.DisclosureExit
         ) {
@@ -262,22 +282,26 @@ fun Composer(
                             .padding(horizontal = 14.dp, vertical = 10.dp)
                     ) {
                         val fileName = entry.path.substringAfterLast('/').ifEmpty { entry.path }
+                        val parentDir = entry.path.substringBeforeLast('/', "").takeIf { it.isNotEmpty() && it != entry.path }
                         FileIcon(name = fileName, size = 16.dp)
                         Text(
                             text = fileName,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = entry.path,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f, fill = false)
                         )
+                        if (parentDir != null) {
+                            Text(
+                                text = parentDir,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
             }
@@ -286,7 +310,6 @@ fun Composer(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .onSizeChanged { onCapsuleHeightChanged(it.height) }
                 .padding(top = 4.dp, bottom = 10.dp)
         ) {
             Column(
@@ -302,11 +325,14 @@ fun Composer(
                     .padding(horizontal = 6.dp, vertical = 6.dp)
             ) {
                 if (attachments.isNotEmpty()) {
-                    AttachmentStrip(attachments, onRemoveAttachment)
+                    AttachmentStrip(attachments, enabled = controlsEnabled, onRemove = onRemoveAttachment)
                 }
                 BasicTextField(
                     state = state,
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                    enabled = controlsEnabled,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(
+                        color = if (controlsEnabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                    ),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 6),
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
@@ -322,7 +348,7 @@ fun Composer(
                                 Text(
                                     text = placeholder,
                                     style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -341,12 +367,13 @@ fun Composer(
                 ) {
                     IconButton(
                         onClick = onAttach,
+                        enabled = controlsEnabled,
                         modifier = Modifier.testTag("composer_attach_button")
                     ) {
                         Codicon(
                             glyph = Codicons.Add,
                             contentDescription = "Attach",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = if (controlsEnabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
                             size = 21.dp
                         )
                     }
@@ -357,31 +384,32 @@ fun Composer(
                             modifier = Modifier
                                 .heightIn(min = OrchDimens.TouchTarget)
                                 .clip(CircleShape)
-                                .clickable(role = Role.Button, onClick = onPickModel)
+                                .clickable(enabled = controlsEnabled, role = Role.Button, onClick = onPickModel)
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
                                 .testTag("composer_model_button")
                         ) {
+                            val modelTint = if (controlsEnabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
                             Text(
                                 text = modelLabel,
                                 style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = modelTint,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false)
                             )
                             Codicon(
                                 glyph = Codicons.ChevronDown,
-                                contentDescription = "Select model",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                contentDescription = null,
+                                tint = modelTint,
                                 size = 15.dp
                             )
                         }
                     }
                     if (contextRatio > 0f || compacting) {
-                        val contextPercent = (contextRatio * 100f).toInt().coerceIn(0, 100)
+                        val contextPercent = (contextRatio * 100f).roundToInt().coerceIn(0, 100)
                         val usageDescription = buildString {
                             append("Context window $contextPercent% used")
-                            if (compacting) append(", compacting memory")
+                            if (compacting) append(", compacting context")
                         }
                         Box(
                             contentAlignment = Alignment.Center,
@@ -399,20 +427,30 @@ fun Composer(
                                 .semantics { contentDescription = usageDescription }
                                 .testTag("composer_context_ring")
                         ) {
-                            CircularProgressIndicator(
-                                progress = { contextRatio },
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = when {
-                                    contextRatio > 0.85f -> MaterialTheme.colorScheme.error
-                                    compacting -> MaterialTheme.colorScheme.primary
-                                    else -> OrchTheme.colors.glassHighlight.copy(alpha = 0.72f)
-                                },
-                                trackColor = OrchTheme.colors.glassHighlight.copy(alpha = 0.14f)
-                            )
+                            val ringColor = when {
+                                contextRatio >= threshold -> MaterialTheme.colorScheme.error
+                                compacting -> MaterialTheme.colorScheme.primary
+                                else -> OrchTheme.colors.glassHighlight.copy(alpha = 0.72f)
+                            }
+                            if (compacting && contextRatio == 0f) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = ringColor,
+                                    trackColor = OrchTheme.colors.glassHighlight.copy(alpha = 0.14f)
+                                )
+                            } else {
+                                CircularProgressIndicator(
+                                    progress = { contextRatio },
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = ringColor,
+                                    trackColor = OrchTheme.colors.glassHighlight.copy(alpha = 0.14f)
+                                )
+                            }
                         }
                     }
-                    val showMic = (canSend || loading) && !sending && (micActive || !hasContent)
+                    val showMic = (canSend || micActive) && !sending && (micActive || !hasContent)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -442,7 +480,8 @@ fun Composer(
                         ) { isMic ->
                             if (isMic) {
                                 MicButton(
-                                    enabled = canSend && !loading,
+                                    enabled = canSend && controlsEnabled,
+                                    resetSignal = resetSignal,
                                     onStartDictation = onStartDictation,
                                     onPushDictationPcm = onPushDictationPcm,
                                     onStopDictation = onStopDictation,
@@ -458,17 +497,31 @@ fun Composer(
                                     onClick = {
                                         haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
                                         val promptText = state.text.toString()
+                                        val isNewChat = threadId == null
+                                        if (isNewChat) sendingFromNewChat = true
                                         scope.launch {
-                                            if (onSend(promptText)) {
-                                                state.clearText()
-                                                dismissKeyboard()
+                                            try {
+                                                if (onSend(promptText)) {
+                                                    if (state.text.toString() == promptText) {
+                                                        state.clearText()
+                                                    }
+                                                    partialSpan = null
+                                                    mentionSuggestions = emptyList()
+                                                    dismissKeyboard()
+                                                }
+                                            } finally {
+                                                if (isNewChat) sendingFromNewChat = false
                                             }
                                         }
                                     },
                                     enabled = sendEnabled,
                                     loading = sending,
                                     icon = Codicons.ArrowUp,
-                                    contentDescription = if (streaming) "Steer" else "Send",
+                                    contentDescription = when {
+                                        sending -> "Sending"
+                                        streaming -> "Steer"
+                                        else -> "Send"
+                                    },
                                     containerColor = MaterialTheme.colorScheme.primary,
                                     contentColor = MaterialTheme.colorScheme.onPrimary,
                                     modifier = Modifier.testTag("composer_send_button")
@@ -483,7 +536,11 @@ fun Composer(
 }
 
 @Composable
-private fun AttachmentStrip(attachments: List<PendingAttachment>, onRemove: (Uri) -> Unit) {
+private fun AttachmentStrip(
+    attachments: List<PendingAttachment>,
+    enabled: Boolean,
+    onRemove: (Uri) -> Unit
+) {
     Row(
         horizontalArrangement = Arrangement.spacedBy(OrchDimens.ItemGap),
         verticalAlignment = Alignment.CenterVertically,
@@ -493,83 +550,83 @@ private fun AttachmentStrip(attachments: List<PendingAttachment>, onRemove: (Uri
             .padding(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 8.dp)
     ) {
         attachments.forEach { attachment ->
-            if (attachment.isImage) {
-                Box(modifier = Modifier.padding(top = 8.dp, end = 8.dp)) {
-                    AsyncImage(
-                        model = attachment.uri,
-                        contentDescription = attachment.name,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(56.dp)
-                            .clip(MaterialTheme.shapes.small)
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                            .border(OrchGlass.CardBorder, MaterialTheme.shapes.small)
-                    )
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .offset(x = 8.dp, y = (-8).dp)
-                            .minimumInteractiveComponentSize()
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .clickable(role = Role.Button) { onRemove(attachment.uri) }
-                    ) {
+            androidx.compose.runtime.key(attachment.uri) {
+                if (attachment.isImage) {
+                    Box(modifier = Modifier.padding(top = 8.dp, end = 8.dp)) {
+                        AsyncImage(
+                            model = attachment.uri,
+                            contentDescription = attachment.name,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(56.dp)
+                                .clip(MaterialTheme.shapes.small)
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                .border(OrchGlass.CardBorder, MaterialTheme.shapes.small)
+                        )
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .size(22.dp)
+                                .align(Alignment.TopEnd)
+                                .offset(x = 8.dp, y = (-8).dp)
+                                .size(OrchDimens.TouchTarget)
                                 .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                .border(OrchGlass.CardBorderHighlighted, CircleShape)
+                                .clickable(enabled = enabled, role = Role.Button) { onRemove(attachment.uri) }
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                    .border(OrchGlass.CardBorderHighlighted, CircleShape)
+                            ) {
+                                Codicon(
+                                    glyph = Codicons.Close,
+                                    contentDescription = "Remove ${attachment.name}",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    size = 13.dp
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f))
+                            .border(OrchGlass.CardBorder, CircleShape)
+                            .padding(start = 10.dp, end = 2.dp)
+                    ) {
+                        FileIcon(
+                            name = attachment.name,
+                            size = 15.dp
+                        )
+                        Text(
+                            text = attachment.name,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .widthIn(max = 160.dp)
+                                .padding(vertical = 8.dp)
+                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(OrchDimens.TouchTarget)
+                                .clip(CircleShape)
+                                .clickable(enabled = enabled, role = Role.Button) { onRemove(attachment.uri) }
                         ) {
                             Codicon(
                                 glyph = Codicons.Close,
                                 contentDescription = "Remove ${attachment.name}",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                size = 13.dp
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                size = 14.dp
                             )
                         }
-                    }
-                }
-            } else {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f))
-                        .border(OrchGlass.CardBorder, CircleShape)
-                        .padding(start = 10.dp, end = 2.dp)
-                ) {
-                    FileIcon(
-                        name = attachment.name,
-                        size = 15.dp
-                    )
-                    Text(
-                        text = attachment.name,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .widthIn(max = 160.dp)
-                            .padding(vertical = 8.dp)
-                    )
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .clickable(role = Role.Button) { onRemove(attachment.uri) }
-                    ) {
-                        Codicon(
-                            glyph = Codicons.Close,
-                            contentDescription = "Remove ${attachment.name}",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            size = 14.dp
-                        )
                     }
                 }
             }
@@ -580,6 +637,7 @@ private fun AttachmentStrip(attachments: List<PendingAttachment>, onRemove: (Uri
 @Composable
 private fun MicButton(
     enabled: Boolean,
+    resetSignal: Int,
     onStartDictation: suspend ((DictationEvent) -> Unit) -> Result<Unit>,
     onPushDictationPcm: (ByteArray) -> Unit,
     onStopDictation: () -> Unit,
@@ -611,7 +669,7 @@ private fun MicButton(
     val latestReset by rememberUpdatedState(onResetPartial)
     val latestNotify by rememberUpdatedState(onNotify)
 
-    fun cancelSession() {
+    fun resetSessionState(notifyCancel: Boolean) {
         val wasActive = recording || connecting || stopping
         sessionToken += 1
         startJob?.cancel()
@@ -619,7 +677,7 @@ private fun MicButton(
         stopDrainJob?.cancel()
         stopDrainJob = null
         recorder.stop()
-        if (wasActive) {
+        if (notifyCancel && wasActive) {
             latestCancel()
         }
         recording = false
@@ -627,6 +685,16 @@ private fun MicButton(
         stopping = false
         latestReset()
         latestBusyChange(false)
+    }
+
+    fun cancelSession() {
+        resetSessionState(notifyCancel = true)
+    }
+
+    LaunchedEffect(resetSignal) {
+        if (resetSignal > 0) {
+            cancelSession()
+        }
     }
 
     DisposableEffect(recorder) {
@@ -661,10 +729,7 @@ private fun MicButton(
         stopDrainJob = scope.launch {
             delay(1500)
             if (sessionToken == token && stopping) {
-                stopping = false
-                latestCancel()
-                latestReset()
-                latestBusyChange(false)
+                cancelSession()
             }
         }
     }
@@ -682,25 +747,9 @@ private fun MicButton(
                     when (ev) {
                         is DictationEvent.Partial -> latestPartial(ev.text)
                         is DictationEvent.Final -> latestFinal(ev.text)
-                        is DictationEvent.Stopped -> {
-                            stopDrainJob?.cancel()
-                            stopDrainJob = null
-                            recorder.stop()
-                            recording = false
-                            connecting = false
-                            stopping = false
-                            latestReset()
-                            latestBusyChange(false)
-                        }
+                        is DictationEvent.Stopped -> resetSessionState(notifyCancel = false)
                         is DictationEvent.Error -> {
-                            stopDrainJob?.cancel()
-                            stopDrainJob = null
-                            recorder.stop()
-                            recording = false
-                            connecting = false
-                            stopping = false
-                            latestReset()
-                            latestBusyChange(false)
+                            resetSessionState(notifyCancel = false)
                             latestNotify(ev.message)
                         }
                     }
@@ -711,8 +760,7 @@ private fun MicButton(
                 return@launch
             }
             if (started.isFailure) {
-                connecting = false
-                latestBusyChange(false)
+                resetSessionState(notifyCancel = false)
                 latestNotify(started.exceptionOrNull()?.message ?: "Dictation connection failed.")
                 return@launch
             }
@@ -750,7 +798,11 @@ private fun MicButton(
     val latestEnabled by rememberUpdatedState(enabled)
 
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted && latestEnabled) begin()
+        if (granted && latestEnabled) {
+            begin()
+        } else if (!granted) {
+            latestNotify("Microphone permission is required for dictation.")
+        }
     }
 
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -762,6 +814,7 @@ private fun MicButton(
                 highlightColor = OrchTheme.colors.glassHighlight
             )
         }
+        val activeCanStopOrCancel = recording || connecting
         OrchCircleIconButton(
             onClick = {
                 haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
@@ -773,11 +826,13 @@ private fun MicButton(
                     else -> permission.launch(Manifest.permission.RECORD_AUDIO)
                 }
             },
-            enabled = enabled && !stopping,
+            enabled = (enabled || activeCanStopOrCancel) && !stopping,
             loading = connecting || stopping,
+            allowClickWhenLoading = connecting,
             icon = if (recording || connecting) Codicons.PrimitiveSquare else Codicons.Mic,
             contentDescription = when {
                 connecting -> "Cancel dictation"
+                stopping -> "Stopping dictation"
                 recording -> "Stop recording"
                 else -> "Dictate"
             },

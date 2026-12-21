@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -38,6 +39,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -54,6 +56,7 @@ import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -72,10 +75,13 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -83,6 +89,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
+import com.orch.app.data.OrchSentry
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchDimens
@@ -93,6 +100,7 @@ import com.orch.app.ui.theme.OrchShimmerText
 import com.orch.app.ui.theme.OrchTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 fun formatByteSize(context: Context, bytes: Long): String = Formatter.formatShortFileSize(context, bytes)
 
@@ -164,10 +172,11 @@ fun OrchCopyButton(
     val clipboard = LocalClipboard.current
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
+    var copyNonce by remember(resetKey) { mutableIntStateOf(0) }
     var copied by remember(resetKey) { mutableStateOf(false) }
 
-    LaunchedEffect(copied) {
-        if (copied) {
+    LaunchedEffect(copyNonce) {
+        if (copyNonce > 0) {
             delay(1500)
             copied = false
         }
@@ -178,11 +187,18 @@ fun OrchCopyButton(
         onClick = {
             haptics.performHapticFeedback(HapticFeedbackType.Confirm)
             scope.launch {
-                clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(clipLabel, text)))
-                copied = true
+                runCatching {
+                    clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(clipLabel, text)))
+                    copied = true
+                    copyNonce += 1
+                }.onFailure { err ->
+                    OrchSentry.captureError(err, area = "ui", action = "copy_clipboard")
+                }
             }
         },
-        modifier = modifier.size(buttonSize)
+        modifier = modifier
+            .sizeIn(minWidth = OrchDimens.TouchTarget, minHeight = OrchDimens.TouchTarget)
+            .size(buttonSize.coerceAtLeast(OrchDimens.TouchTarget))
     ) {
         Codicon(
             glyph = if (copied) Codicons.Check else Codicons.Copy,
@@ -207,12 +223,22 @@ fun OrchSelectableRow(
     trailing: (@Composable () -> Unit)? = null
 ) {
     val rowShape = MaterialTheme.shapes.medium
-    val rowColor = if (selected) {
-        OrchTheme.colors.glassHighlight.copy(alpha = 0.11f)
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.76f)
+    val rowColor = when {
+        !enabled -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.42f)
+        selected -> OrchTheme.colors.glassHighlight.copy(alpha = 0.11f)
+        else -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.76f)
     }
-    val rowBorder = OrchGlass.cardBorder(highlighted = selected)
+    val rowBorder = if (enabled) OrchGlass.cardBorder(highlighted = selected) else OrchGlass.CardBorder
+    val titleColor = if (enabled) {
+        MaterialTheme.colorScheme.onSurface
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.50f)
+    }
+    val subtitleColor = if (enabled) {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f)
+    }
     val rowContent: @Composable () -> Unit = {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -247,7 +273,7 @@ fun OrchSelectableRow(
                     style = MaterialTheme.typography.titleSmall.copy(
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
                     ),
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = titleColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -255,7 +281,7 @@ fun OrchSelectableRow(
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = subtitleColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -269,11 +295,14 @@ fun OrchSelectableRow(
                     modifier = Modifier
                         .size(26.dp)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary)
+                        .background(
+                            if (enabled) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                        )
                 ) {
                     Codicon(
                         glyph = Codicons.Check,
-                        contentDescription = "Selected",
+                        contentDescription = null,
                         tint = MaterialTheme.colorScheme.onPrimary,
                         size = 15.dp
                     )
@@ -290,7 +319,10 @@ fun OrchSelectableRow(
             border = rowBorder,
             modifier = modifier
                 .fillMaxWidth()
-                .semantics { this.selected = selected },
+                .semantics {
+                    this.selected = selected
+                    this.role = Role.RadioButton
+                },
             content = rowContent
         )
     } else {
@@ -300,7 +332,10 @@ fun OrchSelectableRow(
             border = rowBorder,
             modifier = modifier
                 .fillMaxWidth()
-                .semantics { this.selected = selected },
+                .semantics {
+                    this.selected = selected
+                    this.role = Role.RadioButton
+                },
             content = rowContent
         )
     }
@@ -343,7 +378,12 @@ fun OrchBottomSheet(
         initialValue = SheetValue.Hidden,
         enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
     )
-    val sheetShape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
+    val sheetShape = RoundedCornerShape(
+        topStart = 26.dp,
+        topEnd = 26.dp,
+        bottomStart = 0.dp,
+        bottomEnd = 0.dp
+    )
     val glassHighlight = OrchTheme.colors.glassHighlight
     val sheetTopHairlineBrush = remember(glassHighlight) {
         Brush.horizontalGradient(
@@ -360,7 +400,7 @@ fun OrchBottomSheet(
         sheetMaxWidth = BottomSheetDefaults.SheetMaxWidth,
         sheetGesturesEnabled = true,
         containerColor = MaterialTheme.colorScheme.surfaceVariant,
-        contentColor = MaterialTheme.colorScheme.onBackground,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = 0.62f),
         shape = sheetShape,
         contentWindowInsets = { BottomSheetDefaults.modalWindowInsets },
@@ -408,9 +448,10 @@ fun OrchSheetHeader(
     subtitleContent: (@Composable () -> Unit)? = null,
     leading: (@Composable () -> Unit)? = null,
     onClose: () -> Unit,
+    modifier: Modifier = Modifier,
     actions: @Composable RowScope.() -> Unit = {}
 ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
+    Column(modifier = modifier.fillMaxWidth()) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
@@ -484,9 +525,16 @@ fun OrchUserAvatar(
     fallbackLabel: String?,
     size: Dp,
     initialStyle: TextStyle,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    contentDescription: String? = null
 ) {
-    val initial = (fallbackLabel?.trim()?.takeIf { it.isNotEmpty() } ?: "?").take(1).uppercase()
+    val label = fallbackLabel?.trim()?.takeIf { it.isNotEmpty() } ?: "?"
+    val initial = remember(label) {
+        val cp = label.codePointAt(0)
+        String(Character.toChars(cp)).uppercase(Locale.ROOT)
+    }
+    val url = photoUrl?.trim()?.takeIf { it.isNotEmpty() }
+    var imageLoaded by remember(url) { mutableStateOf(false) }
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
@@ -495,17 +543,20 @@ fun OrchUserAvatar(
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .border(OrchGlass.CardBorder, CircleShape)
     ) {
-        Text(
-            text = initial,
-            style = initialStyle,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-        val url = photoUrl?.trim()?.takeIf { it.isNotEmpty() }
+        if (!imageLoaded) {
+            Text(
+                text = initial,
+                style = initialStyle,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
         if (url != null) {
             AsyncImage(
                 model = url,
-                contentDescription = null,
+                contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
+                onSuccess = { imageLoaded = true },
+                onError = { imageLoaded = false },
                 modifier = Modifier
                     .fillMaxSize()
                     .clip(CircleShape)
@@ -522,6 +573,7 @@ fun OrchCircleIconButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     loading: Boolean = false,
+    allowClickWhenLoading: Boolean = false,
     containerColor: Color = MaterialTheme.colorScheme.primary,
     contentColor: Color = MaterialTheme.colorScheme.onPrimary,
     disabledContainerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -529,6 +581,7 @@ fun OrchCircleIconButton(
     visualSize: Dp = OrchDimens.ComposerActionVisualSize,
     iconSize: Dp = 20.dp
 ) {
+    val clickable = enabled && (!loading || allowClickWhenLoading)
     val bg by animateColorAsState(
         targetValue = if (enabled || loading) containerColor else disabledContainerColor,
         animationSpec = OrchMotion.ColorSpec,
@@ -545,11 +598,16 @@ fun OrchCircleIconButton(
     ) {
         Surface(
             onClick = onClick,
-            enabled = enabled && !loading,
+            enabled = clickable,
             shape = CircleShape,
             color = bg,
             contentColor = fg,
-            modifier = Modifier.size(visualSize)
+            modifier = Modifier
+                .size(visualSize)
+                .semantics {
+                    this.contentDescription = contentDescription
+                    this.role = Role.Button
+                }
         ) {
             Box(contentAlignment = Alignment.Center) {
                 if (loading) {
@@ -560,7 +618,7 @@ fun OrchCircleIconButton(
                 } else {
                     Codicon(
                         glyph = icon,
-                        contentDescription = contentDescription,
+                        contentDescription = null,
                         size = iconSize
                     )
                 }
@@ -605,7 +663,10 @@ fun OrchSearchBar(
     onQueryChange: (String) -> Unit,
     placeholder: String,
     modifier: Modifier = Modifier,
-    inputTestTag: String? = null
+    enabled: Boolean = true,
+    inputTestTag: String? = null,
+    keyboardOptions: KeyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+    keyboardActions: KeyboardActions = KeyboardActions.Default
 ) {
     val hasQuery = query.isNotEmpty()
     val shape = MaterialTheme.shapes.medium
@@ -614,11 +675,11 @@ fun OrchSearchBar(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 44.dp)
+            .heightIn(min = OrchDimens.TouchTarget)
             .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceContainerLowest)
             .border(
-                border = OrchGlass.cardBorder(highlighted = hasQuery),
+                border = OrchGlass.CardBorder,
                 shape = shape
             )
             .padding(start = 12.dp, end = if (hasQuery) 2.dp else 12.dp)
@@ -632,9 +693,12 @@ fun OrchSearchBar(
         BasicTextField(
             value = query,
             onValueChange = onQueryChange,
+            enabled = enabled,
             singleLine = true,
             textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+            keyboardOptions = keyboardOptions,
+            keyboardActions = keyboardActions,
             decorationBox = { inner ->
                 Box(
                     contentAlignment = Alignment.CenterStart,
@@ -644,7 +708,7 @@ fun OrchSearchBar(
                         Text(
                             text = placeholder,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -656,7 +720,7 @@ fun OrchSearchBar(
                 .weight(1f)
                 .then(if (inputTestTag != null) Modifier.testTag(inputTestTag) else Modifier)
         )
-        AnimatedVisibility(visible = hasQuery) {
+        AnimatedVisibility(visible = hasQuery && enabled) {
             IconButton(onClick = { onQueryChange("") }) {
                 Codicon(
                     glyph = Codicons.Close,
@@ -685,8 +749,8 @@ fun OrchPrimaryButton(
         colors = ButtonDefaults.buttonColors(
             containerColor = MaterialTheme.colorScheme.primary,
             contentColor = MaterialTheme.colorScheme.onPrimary,
-            disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+            disabledContainerColor = if (loading) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+            disabledContentColor = if (loading) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
         ),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
         modifier = modifier.heightIn(min = OrchDimens.ButtonHeight)
@@ -702,7 +766,12 @@ fun OrchPrimaryButton(
                 Codicon(glyph = icon, contentDescription = null, size = 18.dp)
                 Spacer(Modifier.width(8.dp))
             }
-            Text(text, style = MaterialTheme.typography.labelLarge)
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -715,34 +784,45 @@ fun OrchSecondaryButton(
     enabled: Boolean = true,
     icon: String? = null
 ) {
+    val border = if (enabled) OrchGlass.ButtonBorder else OrchGlass.CardBorder
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
         shape = CircleShape,
-        border = OrchGlass.ButtonBorder,
+        border = border,
         colors = ButtonDefaults.outlinedButtonColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             contentColor = MaterialTheme.colorScheme.onSurface,
-            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+            disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.45f),
+            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
         ),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         modifier = modifier.heightIn(min = OrchDimens.ButtonHeight)
     ) {
         if (icon != null) {
-            Codicon(glyph = icon, contentDescription = null, size = 18.dp, tint = MaterialTheme.colorScheme.onSurface)
+            Codicon(glyph = icon, contentDescription = null, size = 18.dp, tint = LocalContentColor.current)
             Spacer(Modifier.width(8.dp))
         }
-        Text(text, style = MaterialTheme.typography.labelLarge)
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
 @Composable
 fun OrchTextField(
-    label: String,
     value: String,
     onValueChange: (String) -> Unit,
     placeholder: String,
     modifier: Modifier = Modifier,
+    label: String? = null,
+    enabled: Boolean = true,
+    isError: Boolean = false,
+    singleLine: Boolean = true,
+    maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default
 ) {
@@ -750,15 +830,20 @@ fun OrchTextField(
         verticalArrangement = Arrangement.spacedBy(6.dp),
         modifier = modifier.fillMaxWidth()
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        if (!label.isNullOrBlank()) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
         OutlinedTextField(
             value = value,
             onValueChange = onValueChange,
-            singleLine = true,
+            enabled = enabled,
+            isError = isError,
+            singleLine = singleLine,
+            maxLines = maxLines,
             shape = MaterialTheme.shapes.medium,
             textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
             placeholder = {
@@ -773,7 +858,7 @@ fun OrchTextField(
             colors = OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
                 unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.75f),
-                focusedBorderColor = OrchTheme.colors.glassHighlight.copy(alpha = 0.42f),
+                focusedBorderColor = MaterialTheme.colorScheme.outline,
                 unfocusedBorderColor = MaterialTheme.colorScheme.outline,
                 cursorColor = MaterialTheme.colorScheme.primary
             ),
@@ -791,6 +876,7 @@ fun OrchBanner(
     onAction: (() -> Unit)? = null
 ) {
     val shape = MaterialTheme.shapes.medium
+    val contentColor = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -798,7 +884,7 @@ fun OrchBanner(
             .fillMaxWidth()
             .clip(shape)
             .background(
-                if (isError) MaterialTheme.colorScheme.error.copy(alpha = 0.13f)
+                if (isError) MaterialTheme.colorScheme.errorContainer
                 else MaterialTheme.colorScheme.surfaceContainerHigh
             )
             .border(
@@ -813,13 +899,13 @@ fun OrchBanner(
                 glyph = Codicons.Warning,
                 contentDescription = null,
                 size = 18.dp,
-                tint = MaterialTheme.colorScheme.error
+                tint = contentColor
             )
         }
         Text(
             text = text,
             style = MaterialTheme.typography.bodyMedium,
-            color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = contentColor,
             modifier = Modifier.weight(1f)
         )
         if (actionLabel != null && onAction != null) {
@@ -827,7 +913,7 @@ fun OrchBanner(
                 Text(
                     text = actionLabel,
                     style = MaterialTheme.typography.labelLarge,
-                    color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                    color = if (isError) contentColor else MaterialTheme.colorScheme.primary
                 )
             }
         }
@@ -836,7 +922,12 @@ fun OrchBanner(
 
 @Composable
 fun OrchCenteredShimmer(modifier: Modifier = Modifier) {
-    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .semantics { contentDescription = "Loading" },
+        contentAlignment = Alignment.Center
+    ) {
         OrchShimmerBlock(
             modifier = Modifier
                 .width(140.dp)
@@ -870,7 +961,11 @@ fun OrchEmptyMessage(
         if (actionLabel != null && onAction != null) {
             Spacer(Modifier.height(10.dp))
             TextButton(onClick = onAction) {
-                Text(actionLabel, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+                Text(
+                    text = actionLabel,
+                    color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelLarge
+                )
             }
         }
     }
@@ -880,6 +975,7 @@ fun OrchEmptyMessage(
 fun OrchAlertDialog(
     title: String,
     onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
     confirmLabel: String? = null,
     onConfirm: (() -> Unit)? = null,
     confirmColor: Color = MaterialTheme.colorScheme.primary,
@@ -888,6 +984,8 @@ fun OrchAlertDialog(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val dialogShape = MaterialTheme.shapes.extraLarge
+    val showDismiss = cancellable && dismissLabel != null
+    val showConfirm = confirmLabel != null && onConfirm != null
     Dialog(
         onDismissRequest = { if (cancellable) onDismiss() },
         properties = DialogProperties(
@@ -897,7 +995,7 @@ fun OrchAlertDialog(
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(16.dp),
-            modifier = Modifier
+            modifier = modifier
                 .fillMaxWidth()
                 .clip(dialogShape)
                 .background(MaterialTheme.colorScheme.surfaceVariant)
@@ -916,21 +1014,19 @@ fun OrchAlertDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 content = content
             )
-            if (dismissLabel != null || (confirmLabel != null && onConfirm != null)) {
+            if (showDismiss || showConfirm) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    if (dismissLabel != null) {
+                    if (cancellable && dismissLabel != null) {
                         Surface(
                             onClick = onDismiss,
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = OrchGlass.CardBorder,
-                            modifier = Modifier
-                                .heightIn(min = OrchDimens.ButtonHeight)
-                                .minimumInteractiveComponentSize()
+                            border = OrchGlass.ButtonBorder,
+                            modifier = Modifier.heightIn(min = OrchDimens.ButtonHeight)
                         ) {
                             Box(
                                 contentAlignment = Alignment.Center,
@@ -939,7 +1035,9 @@ fun OrchAlertDialog(
                                 Text(
                                     text = dismissLabel,
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -950,9 +1048,7 @@ fun OrchAlertDialog(
                             shape = CircleShape,
                             color = confirmColor.copy(alpha = 0.16f),
                             border = BorderStroke(1.dp, confirmColor.copy(alpha = 0.42f)),
-                            modifier = Modifier
-                                .heightIn(min = OrchDimens.ButtonHeight)
-                                .minimumInteractiveComponentSize()
+                            modifier = Modifier.heightIn(min = OrchDimens.ButtonHeight)
                         ) {
                             Box(
                                 contentAlignment = Alignment.Center,
@@ -961,7 +1057,9 @@ fun OrchAlertDialog(
                                 Text(
                                     text = confirmLabel,
                                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                    color = confirmColor
+                                    color = confirmColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -984,7 +1082,11 @@ fun OrchActionChip(
     trailing: (@Composable (Color) -> Unit)? = null
 ) {
     val bg by animateColorAsState(
-        targetValue = if (selected) OrchTheme.colors.glassHighlight.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+        targetValue = when {
+            !enabled -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.45f)
+            selected -> OrchTheme.colors.glassHighlight.copy(alpha = 0.16f)
+            else -> MaterialTheme.colorScheme.surfaceContainerHigh
+        },
         animationSpec = OrchMotion.ColorSpec,
         label = "chipBg"
     )
@@ -1002,10 +1104,14 @@ fun OrchActionChip(
         enabled = enabled,
         color = bg,
         shape = CircleShape,
-        border = if (selected) OrchGlass.ChipSelectedBorder else OrchGlass.CardBorder,
+        border = if (selected && enabled) OrchGlass.ChipSelectedBorder else OrchGlass.CardBorder,
         modifier = modifier
             .heightIn(min = OrchDimens.CompactButtonHeight)
             .minimumInteractiveComponentSize()
+            .semantics {
+                this.selected = selected
+                this.role = Role.Button
+            }
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -1015,9 +1121,7 @@ fun OrchActionChip(
             leading?.invoke()
             Text(
                 text = label,
-                style = labelStyle.copy(
-                    fontWeight = if (selected) FontWeight.SemiBold else labelStyle.fontWeight
-                ),
+                style = labelStyle,
                 color = fg,
                 textAlign = TextAlign.Center,
                 maxLines = 1,

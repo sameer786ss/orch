@@ -5,19 +5,36 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
-import io.sentry.Sentry
-import io.sentry.SentryLevel
+import com.orch.app.data.OrchSentry
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 
+sealed interface UpdateInstallEvent {
+    data object Succeeded : UpdateInstallEvent
+    data class Failed(val message: String) : UpdateInstallEvent
+}
+
 object UpdateEvents {
-    private val _failures = MutableSharedFlow<String>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
-    val failures: SharedFlow<String> = _failures.asSharedFlow()
+    private val _events = MutableSharedFlow<UpdateInstallEvent>(
+        replay = 1,
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
+    val events: SharedFlow<UpdateInstallEvent> = _events.asSharedFlow()
 
     fun reportFailure(message: String) {
-        _failures.tryEmit(message)
+        _events.tryEmit(UpdateInstallEvent.Failed(message))
+    }
+
+    fun reportSuccess() {
+        _events.tryEmit(UpdateInstallEvent.Succeeded)
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    fun consume() {
+        _events.resetReplayCache()
     }
 }
 
@@ -39,16 +56,20 @@ class UpdateInstallReceiver : BroadcastReceiver() {
                 runCatching {
                     context.startActivity(confirm)
                 }.onFailure { error ->
-                    Sentry.captureException(error)
+                    OrchSentry.captureError(error, area = "update", action = "open_installer")
                     UpdateEvents.reportFailure("Unable to open the system update installer.")
                 }
             }
-            PackageInstaller.STATUS_SUCCESS -> Unit
+            PackageInstaller.STATUS_SUCCESS -> UpdateEvents.reportSuccess()
             PackageInstaller.STATUS_FAILURE_ABORTED -> UpdateEvents.reportFailure("The update was cancelled.")
             else -> {
-                val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "The update could not be installed."
-                Sentry.captureMessage(message, SentryLevel.ERROR)
-                UpdateEvents.reportFailure(message)
+                val raw = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)?.takeIf { it.isNotBlank() }
+                OrchSentry.captureMessage(
+                    message = raw ?: "PackageInstaller returned failure status",
+                    area = "update",
+                    action = "install_failed"
+                )
+                UpdateEvents.reportFailure("The update could not be installed.")
             }
         }
     }

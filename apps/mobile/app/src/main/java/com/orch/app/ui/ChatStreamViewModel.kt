@@ -55,10 +55,15 @@ class ChatStreamViewModel(
     private val _attachments = MutableStateFlow<List<PendingAttachment>>(emptyList())
     val attachments: StateFlow<List<PendingAttachment>> = _attachments.asStateFlow()
 
+    private val _submittingInteractions = MutableStateFlow<Set<String>>(emptySet())
+    val submittingInteractions: StateFlow<Set<String>> = _submittingInteractions.asStateFlow()
+
     private var limits: ClientLimits? = null
     private var loadJob: Job? = null
     private var threadConfigJob: Job? = null
     private var loadingThreadId: String? = null
+    private var userChangedModel = false
+    private var userChangedEffort = false
     private val pendingLoadEvents = mutableListOf<UserEvent>()
 
     private fun activeLimits(): ClientLimits = limits ?: ClientLimits(
@@ -73,45 +78,46 @@ class ChatStreamViewModel(
 
     fun applyModels(list: List<ModelOption>, savedModelId: String?, savedEffort: ThinkingLevel?) {
         if (list.isEmpty()) return
-        val preferredId = _modelUi.value.selectedModelId.takeIf { it.isNotBlank() } ?: savedModelId
+        val current = _modelUi.value
+        val preferredId = if (userChangedModel) current.selectedModelId else (savedModelId ?: current.selectedModelId)
         val selected = list.firstOrNull { it.id == preferredId } ?: list.first()
-        val effort = resolveThinkingEffort(selected, savedEffort ?: _modelUi.value.thinkingEffort)
+        val preferredEffort = if (userChangedEffort) current.thinkingEffort else (savedEffort ?: current.thinkingEffort)
+        val effort = resolveThinkingEffort(selected, preferredEffort)
         _modelUi.value = ModelUi(models = list, selectedModelId = selected.id, thinkingEffort = effort)
+    }
+
+    private fun persistModelConfig(threadId: String?) {
+        val snap = _modelUi.value
+        val modelId = snap.selectedModelId.takeIf { it.isNotBlank() } ?: return
+        val effort = snap.thinkingEffort
+        threadConfigJob?.cancel()
+        threadConfigJob = scope.launch {
+            preferences.setModelId(modelId)
+            preferences.setThinkingEffort(effort)
+            if (threadId != null) {
+                runCatchingSuspend {
+                    core.api.updateThread(threadId, UpdateThreadRequest(modelId = modelId, thinkingLevel = effort))
+                }.onFailure(reportError)
+            }
+        }
     }
 
     fun selectModel(id: String) {
         val current = _modelUi.value
         val model = current.models.firstOrNull { it.id == id } ?: return
         val nextEffort = resolveThinkingEffort(model, current.thinkingEffort)
+        userChangedModel = true
         _modelUi.value = current.copy(selectedModelId = model.id, thinkingEffort = nextEffort)
-        val threadId = chatState.value.threadId
-        threadConfigJob?.cancel()
-        threadConfigJob = scope.launch {
-            preferences.setModelId(model.id)
-            preferences.setThinkingEffort(nextEffort)
-            if (threadId != null) {
-                runCatchingSuspend {
-                    core.api.updateThread(threadId, UpdateThreadRequest(modelId = model.id, thinkingLevel = nextEffort))
-                }.onFailure(reportError)
-            }
-        }
+        persistModelConfig(chatState.value.threadId)
     }
 
     fun selectThinkingEffort(effort: ThinkingLevel) {
         val current = _modelUi.value
         val model = current.models.firstOrNull { it.id == current.selectedModelId } ?: return
         val resolved = resolveThinkingEffort(model, effort)
+        userChangedEffort = true
         _modelUi.value = current.copy(thinkingEffort = resolved)
-        val threadId = chatState.value.threadId
-        threadConfigJob?.cancel()
-        threadConfigJob = scope.launch {
-            preferences.setThinkingEffort(resolved)
-            if (threadId != null) {
-                runCatchingSuspend {
-                    core.api.updateThread(threadId, UpdateThreadRequest(thinkingLevel = resolved))
-                }.onFailure(reportError)
-            }
-        }
+        persistModelConfig(chatState.value.threadId)
     }
 
     fun onWorkspaceSelected(workspaceUri: String, workspaceLabel: String) {
@@ -195,7 +201,7 @@ class ChatStreamViewModel(
                             compacting = snap.blocks.any { b -> b is TimelineBlock.Compaction && b.status == "running" },
                             loading = false,
                             loadFailed = false,
-                            errorMessage = activeRun?.takeIf { r -> r.status == RunStatus.FAILED }?.errorMessage,
+                            errorMessage = if (activeRun?.status == RunStatus.FAILED) activeRun.errorMessage ?: "Run failed" else null,
                         )
                     }
                     for (ev in buffered) {
@@ -233,6 +239,7 @@ class ChatStreamViewModel(
         if (trimmed.isEmpty() && pendingFiles.isEmpty()) return false
 
         val expectedThreadId = current.threadId
+        var targetThreadId = expectedThreadId
         val result = CompletableDeferred<Boolean>()
         chatState.update { it.copy(sending = true, errorMessage = null) }
         _attachments.value = emptyList()
@@ -240,18 +247,18 @@ class ChatStreamViewModel(
         scope.launch {
             runCatchingSuspend {
                 val attachmentsDto = uploader.encodeAll(pendingFiles, activeLimits())
-                if (chatState.value.threadId != expectedThreadId) {
+                val afterEncode = chatState.value
+                if (afterEncode.threadId != expectedThreadId) {
                     return@runCatchingSuspend false
                 }
-                var threadId = expectedThreadId
                 val modelId = _modelUi.value.selectedModelId.takeIf { it.isNotBlank() }
                 val thinking = _modelUi.value.thinkingEffort
 
-                if (threadId == null) {
+                if (targetThreadId == null) {
                     val created = core.api.createThread(
                         CreateThreadRequest(
-                            workspaceUri = current.workspaceUri,
-                            workspaceLabel = current.workspaceLabel,
+                            workspaceUri = afterEncode.workspaceUri,
+                            workspaceLabel = afterEncode.workspaceLabel,
                             modelId = modelId,
                             thinkingLevel = thinking,
                         )
@@ -260,13 +267,14 @@ class ChatStreamViewModel(
                     if (chatState.value.threadId != null) {
                         return@runCatchingSuspend false
                     }
-                    threadId = created.id
+                    targetThreadId = created.id
                     chatState.update {
                         it.copy(threadId = created.id, thread = created, errorMessage = null)
                     }
                 }
 
-                if (current.streaming) {
+                val threadId = targetThreadId ?: return@runCatchingSuspend false
+                if (chatState.value.streaming) {
                     core.api.steerRun(
                         threadId = threadId,
                         req = SteerRunRequest(text = trimmed.ifEmpty { "See attached files." }, attachments = attachmentsDto),
@@ -298,13 +306,31 @@ class ChatStreamViewModel(
                 }
                 true
             }.onSuccess { accepted ->
-                chatState.update { it.copy(sending = false) }
-                if (!accepted) _attachments.value = pendingFiles
+                val stillOnSameThread = chatState.value.threadId == targetThreadId ||
+                    (expectedThreadId == null && chatState.value.threadId == null)
+                if (stillOnSameThread) {
+                    chatState.update { it.copy(sending = false) }
+                    if (!accepted && pendingFiles.isNotEmpty()) {
+                        _attachments.update { cur ->
+                            val uris = cur.mapTo(HashSet()) { it.uri }
+                            pendingFiles.filterNot { it.uri in uris } + cur
+                        }
+                    }
+                }
                 result.complete(accepted)
             }.onFailure { err ->
-                _attachments.value = pendingFiles
-                chatState.update { it.copy(sending = false, errorMessage = err.toApiError().message) }
-                reportError(err)
+                OrchSentry.captureError(err, area = "chat", action = "send")
+                val stillOnSameThread = chatState.value.threadId == targetThreadId ||
+                    (expectedThreadId == null && chatState.value.threadId == null)
+                if (stillOnSameThread) {
+                    if (pendingFiles.isNotEmpty()) {
+                        _attachments.update { cur ->
+                            val uris = cur.mapTo(HashSet()) { it.uri }
+                            pendingFiles.filterNot { it.uri in uris } + cur
+                        }
+                    }
+                    chatState.update { it.copy(sending = false, errorMessage = err.toApiError().message) }
+                }
                 result.complete(false)
             }
         }
@@ -312,7 +338,9 @@ class ChatStreamViewModel(
     }
 
     fun stop() {
-        val runId = chatState.value.activeRun?.id ?: return
+        val current = chatState.value
+        if (!current.streaming) return
+        val runId = current.activeRun?.id ?: return
         scope.launch {
             runCatchingSuspend { core.api.cancelRun(runId) }
                 .onFailure { reportError(it) }
@@ -320,28 +348,49 @@ class ChatStreamViewModel(
     }
 
     fun respondApproval(interactionId: String, decision: ApprovalDecision) {
+        val threadId = chatState.value.threadId
+        if (interactionId in _submittingInteractions.value) return
+        _submittingInteractions.update { it + interactionId }
         scope.launch {
             runCatchingSuspend {
                 core.api.respondInteraction(interactionId, RespondInteractionRequest(decision = decision))
             }.onSuccess {
-                chatState.update { state ->
-                    state.copy(pendingInteractions = state.pendingInteractions.filterNot { it.id == interactionId })
-                }
-            }.onFailure { reportError(it) }
+                resolveLocalInteraction(threadId, interactionId)
+            }.onFailure { err ->
+                reportError(err)
+            }
+            _submittingInteractions.update { it - interactionId }
         }
     }
 
     fun respondQuestion(interactionId: String, answer: String) {
         val trimmed = answer.trim()
         if (trimmed.isEmpty()) return
+        val threadId = chatState.value.threadId
+        if (interactionId in _submittingInteractions.value) return
+        _submittingInteractions.update { it + interactionId }
         scope.launch {
             runCatchingSuspend {
                 core.api.respondInteraction(interactionId, RespondInteractionRequest(answer = trimmed))
             }.onSuccess {
-                chatState.update { state ->
-                    state.copy(pendingInteractions = state.pendingInteractions.filterNot { it.id == interactionId })
-                }
-            }.onFailure { reportError(it) }
+                resolveLocalInteraction(threadId, interactionId)
+            }.onFailure { err ->
+                reportError(err)
+            }
+            _submittingInteractions.update { it - interactionId }
+        }
+    }
+
+    private fun resolveLocalInteraction(threadId: String?, interactionId: String) {
+        chatState.update { state ->
+            if (state.threadId != threadId) return@update state
+            val next = state.pendingInteractions.filterNot { it.id == interactionId }
+            val nextRun = if (next.isEmpty() && state.activeRun?.status == RunStatus.WAITING_INTERACTION) {
+                state.activeRun.copy(status = RunStatus.RUNNING)
+            } else {
+                state.activeRun
+            }
+            state.copy(pendingInteractions = next, activeRun = nextRun)
         }
     }
 
@@ -366,16 +415,20 @@ class ChatStreamViewModel(
         if (uris.isEmpty()) return
         val activeLimits = activeLimits()
         val existing = _attachments.value.mapTo(HashSet()) { it.uri }
-        val modelSupportsVision = _modelUi.value.models
-            .firstOrNull { it.id == _modelUi.value.selectedModelId }?.vision ?: false
         scope.launch {
             val described = withContext(Dispatchers.IO) {
                 uris.mapNotNull { uri ->
                     if (uri in existing) null else uploader.describe(uri, activeLimits)
                 }
             }
+            val modelSupportsVision = _modelUi.value.models
+                .firstOrNull { it.id == _modelUi.value.selectedModelId }?.vision ?: false
             val added = ArrayList<PendingAttachment>()
             for (desc in described) {
+                if (desc.size > activeLimits.maxAttachmentFileBytes) {
+                    emitNotice("${desc.name} exceeds the file size limit.")
+                    continue
+                }
                 if (desc.isImage && !modelSupportsVision) {
                     emitNotice("Selected model does not support image attachments.")
                     continue
@@ -399,6 +452,7 @@ class ChatStreamViewModel(
         val loadingId = loadingThreadId
         if (loadingId != null) {
             val targetId = when (ev) {
+                is UserEvent.ThreadUpdated -> ev.thread.id
                 is UserEvent.RunStarted -> ev.threadId
                 is UserEvent.RunFinished -> ev.threadId
                 is UserEvent.BlockStarted -> ev.threadId
@@ -426,10 +480,20 @@ class ChatStreamViewModel(
             is UserEvent.ThreadUpdated -> {
                 sessionsVm.upsertThread(ev.thread)
                 if (chatState.value.threadId == ev.thread.id) {
-                    applyRemoteModelChange(ev.thread.modelId, ev.thread.thinkingLevel)
+                    if (threadConfigJob?.isActive != true) {
+                        applyRemoteModelChange(ev.thread.modelId, ev.thread.thinkingLevel)
+                    }
                     chatState.update { state ->
                         if (state.threadId != ev.thread.id) return@update state
-                        state.copy(thread = ev.thread, promptTokens = ev.thread.lastPromptTokens)
+                        if (ev.seq <= state.appliedSeq) {
+                            state.copy(thread = ev.thread)
+                        } else {
+                            state.copy(
+                                thread = ev.thread,
+                                promptTokens = ev.thread.lastPromptTokens,
+                                appliedSeq = ev.seq
+                            )
+                        }
                     }
                 }
             }
@@ -442,7 +506,12 @@ class ChatStreamViewModel(
             is UserEvent.RunStarted -> {
                 chatState.update { state ->
                     if (state.threadId != ev.threadId || ev.seq <= state.appliedSeq) return@update state
-                    state.copy(activeRun = ev.run, appliedSeq = ev.seq, errorMessage = null)
+                    state.copy(
+                        activeRun = ev.run,
+                        pendingInteractions = emptyList(),
+                        appliedSeq = ev.seq,
+                        errorMessage = null
+                    )
                 }
             }
             is UserEvent.RunFinished -> {
@@ -450,6 +519,7 @@ class ChatStreamViewModel(
                     if (state.threadId != ev.threadId || ev.seq <= state.appliedSeq) return@update state
                     state.copy(
                         activeRun = ev.run,
+                        pendingInteractions = emptyList(),
                         appliedSeq = ev.seq,
                         compacting = false,
                         errorMessage = if (ev.run.status == RunStatus.FAILED) ev.run.errorMessage ?: "Run failed" else null,
@@ -564,11 +634,12 @@ class ChatStreamViewModel(
                 chatState.update { state ->
                     if (state.threadId != ev.threadId || ev.seq <= state.appliedSeq) return@update state
                     val comp = ev.block as? TimelineBlock.Compaction
+                    val nextCtx = comp?.contextWindow?.takeIf { it > 0L } ?: state.contextWindow
                     state.copy(
                         blocks = upsertBlock(state.blocks, ev.block),
                         compacting = false,
                         promptTokens = comp?.tokensAfter ?: state.promptTokens,
-                        contextWindow = comp?.contextWindow ?: state.contextWindow,
+                        contextWindow = nextCtx,
                         appliedSeq = ev.seq,
                     )
                 }
@@ -598,6 +669,7 @@ class ChatStreamViewModel(
     fun shutdown() {
         loadJob?.cancel()
         threadConfigJob?.cancel()
+        cancelDictation()
     }
 
     private fun upsertBlock(blocks: List<TimelineBlock>, block: TimelineBlock): List<TimelineBlock> {

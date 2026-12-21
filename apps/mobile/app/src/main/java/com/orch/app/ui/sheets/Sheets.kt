@@ -22,7 +22,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -41,6 +40,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.orch.app.BuildConfig
+import com.orch.app.data.normalizeWorkspacePath
+import com.orch.app.protocol.OrchConstants
 import com.orch.app.protocol.model.ModelOption
 import com.orch.app.protocol.model.ThinkingLevel
 import com.orch.app.protocol.model.WorkspaceRef
@@ -69,7 +70,6 @@ import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchShimmerBlock
 import com.orch.app.ui.theme.OrchTheme
-import com.orch.app.ui.theme.OrchWarning
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -108,22 +108,30 @@ fun FilesPanelContent(
     onOpen: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var query by rememberSaveable(workspace) { mutableStateOf("") }
-    var loadedWorkspace by rememberSaveable { mutableStateOf(workspace) }
+    val normalizedWorkspace = remember(workspace) { normalizeWorkspacePath(workspace) }
+    var query by rememberSaveable(normalizedWorkspace) { mutableStateOf("") }
+    var loadedWorkspace by rememberSaveable { mutableStateOf(normalizedWorkspace) }
+    var debouncingSearch by remember(normalizedWorkspace) { mutableStateOf(false) }
     val latestFiles by rememberUpdatedState(files)
     val latestOnBrowse by rememberUpdatedState(onBrowse)
-    LaunchedEffect(workspace, query) {
+    LaunchedEffect(normalizedWorkspace, query) {
         val currentFiles = latestFiles
-        val workspaceChanged = loadedWorkspace != workspace ||
-            (currentFiles.workspace.isNotEmpty() && currentFiles.workspace != workspace)
-        if (loadedWorkspace != workspace) {
-            loadedWorkspace = workspace
+        val currentFilesWorkspace = normalizeWorkspacePath(currentFiles.workspace)
+        val workspaceChanged = loadedWorkspace != normalizedWorkspace ||
+            (currentFilesWorkspace.isNotEmpty() && currentFilesWorkspace != normalizedWorkspace)
+        if (loadedWorkspace != normalizedWorkspace) {
+            loadedWorkspace = normalizedWorkspace
         }
         if (query.isNotEmpty()) {
+            debouncingSearch = true
             delay(250)
+            debouncingSearch = false
             latestOnBrowse(if (workspaceChanged) "" else currentFiles.currentPath, query)
-        } else if (workspaceChanged || currentFiles.workspace != workspace || (currentFiles.treeEntries.isEmpty() && currentFiles.error == null)) {
-            latestOnBrowse(if (workspaceChanged) "" else currentFiles.currentPath, "")
+        } else {
+            debouncingSearch = false
+            if (workspaceChanged || currentFilesWorkspace != normalizedWorkspace || currentFiles.treeEntries.isEmpty()) {
+                latestOnBrowse(if (workspaceChanged) "" else currentFiles.currentPath, "")
+            }
         }
     }
 
@@ -131,7 +139,11 @@ fun FilesPanelContent(
         onNavigateUp()
     }
 
-    val currentLocation = if (files.currentPath.isEmpty()) repoName else "$repoName/${files.currentPath}"
+    val currentLocation = when {
+        query.isNotBlank() -> "Searching $repoName"
+        files.currentPath.isEmpty() -> repoName
+        else -> "$repoName/${files.currentPath}"
+    }
 
     Column(
         modifier = Modifier.fillMaxWidth()
@@ -166,7 +178,6 @@ fun FilesPanelContent(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
-                                .heightIn(min = 44.dp)
                                 .clip(MaterialTheme.shapes.small)
                                 .clickable(role = Role.Button, onClick = onNavigateUp)
                                 .padding(horizontal = 8.dp, vertical = 8.dp)
@@ -190,7 +201,7 @@ fun FilesPanelContent(
                         Text(
                             text = "Truncated",
                             style = MaterialTheme.typography.labelMedium,
-                            color = OrchWarning
+                            color = OrchTheme.colors.warning
                         )
                     }
                 }
@@ -206,7 +217,7 @@ fun FilesPanelContent(
             ) {
                 val isEmpty = if (query.isNotBlank()) files.searchEntries.isEmpty() else files.treeEntries.isEmpty()
                 when {
-                    files.loading -> OrchCenteredShimmer()
+                    files.loading || debouncingSearch -> OrchCenteredShimmer()
                     files.error != null -> OrchEmptyMessage(
                         text = files.error,
                         isError = true,
@@ -314,6 +325,9 @@ fun WorkspacePickerSheet(
     onDismiss: () -> Unit
 ) {
     val isDefaultSelected = isScratchWorkspace(activeWorkspaceUri)
+    val normalizedActive = remember(activeWorkspaceUri) {
+        activeWorkspaceUri?.let { normalizeWorkspacePath(it) }
+    }
 
     OrchBottomSheet(onDismiss = onDismiss) {
         OrchSheetHeader(
@@ -332,9 +346,11 @@ fun WorkspacePickerSheet(
             }
             OrchSelectableRow(
                 title = DEFAULT_WORKSPACE_NAME,
-                subtitle = "/home/user/workspace",
+                subtitle = OrchConstants.CLOUD_DEFAULT_WORKSPACE,
                 selected = isDefaultSelected,
-                onClick = { onSelectWorkspace(null) },
+                onClick = {
+                    if (isDefaultSelected) onDismiss() else onSelectWorkspace(null)
+                },
                 leading = {
                     Codicon(
                         glyph = Codicons.Folder,
@@ -345,12 +361,14 @@ fun WorkspacePickerSheet(
                 }
             )
             workspaces.filterNot { isScratchWorkspace(it.workspaceUri) }.forEach { ws ->
-                val selected = ws.workspaceUri == activeWorkspaceUri
+                val selected = normalizeWorkspacePath(ws.workspaceUri) == normalizedActive
                 OrchSelectableRow(
                     title = ws.label,
                     subtitle = ws.repoUrl?.takeIf { it.isNotBlank() } ?: ws.workspaceUri,
                     selected = selected,
-                    onClick = { onSelectWorkspace(ws.workspaceUri) },
+                    onClick = {
+                        if (selected) onDismiss() else onSelectWorkspace(ws.workspaceUri)
+                    },
                     leading = {
                         Codicon(
                             glyph = Codicons.Folder,
@@ -413,12 +431,7 @@ fun ModelSheet(
                                 null
                             },
                             selected = selected,
-                            onClick = {
-                                onSelectModel(model.id)
-                                if (model.thinkingLevels.isEmpty()) {
-                                    onDismiss()
-                                }
-                            },
+                            onClick = { onSelectModel(model.id) },
                             leading = null
                         )
                     }
@@ -442,7 +455,7 @@ fun ModelSheet(
                     ) {
                         selectedModel.thinkingLevels.forEach { effort ->
                             OrchActionChip(
-                                label = effort.value.replaceFirstChar { it.titlecase(Locale.US) },
+                                label = effort.value.replaceFirstChar { it.titlecase(Locale.ROOT) },
                                 selected = effort == thinkingEffort,
                                 onClick = { onSelectThinkingEffort(effort) }
                             )
@@ -464,7 +477,9 @@ fun AccountSheet(
     onSignOut: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    var confirmSignOut by remember { mutableStateOf(false) }
+    var confirmSignOut by rememberSaveable { mutableStateOf(false) }
+    val displayName = name?.trim()?.takeIf { it.isNotEmpty() } ?: "Signed in"
+    val displayEmail = email?.trim()?.takeIf { it.isNotEmpty() }
 
     OrchBottomSheet(onDismiss = onDismiss) {
         OrchSheetHeader(
@@ -487,152 +502,134 @@ fun AccountSheet(
                 ) {
                     OrchUserAvatar(
                         photoUrl = photoUrl,
-                        fallbackLabel = name ?: email,
+                        fallbackLabel = name?.takeIf { it.isNotBlank() } ?: displayEmail,
                         size = OrchDimens.AvatarLarge,
                         initialStyle = MaterialTheme.typography.titleLarge
                     )
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
                         Text(
-                            text = name ?: "Signed in",
+                            text = displayName,
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        email?.let {
+                        displayEmail?.let {
                             Text(
                                 text = it,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
                 }
             }
 
+            if (budgetUi.error != null) {
+                OrchBanner(
+                    text = budgetUi.error,
+                    isError = true,
+                    actionLabel = "Retry",
+                    onAction = onRetryBudget
+                )
+            }
+
             val budget = budgetUi.budget
-            when {
-                budget != null -> {
-                    val ratio = if (budget.limitUsd > 0) (budget.spentUsd / budget.limitUsd).toFloat().coerceIn(0f, 1f) else 0f
-                    val usageHeading = "Usage this month"
-                    OrchCard(
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.76f),
-                        border = OrchGlass.CardBorder
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = usageHeading,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Text(
-                                    text = if (budget.limitUsd > 0) {
-                                        String.format(Locale.US, "$%.2f / $%.2f", budget.spentUsd, budget.limitUsd)
-                                    } else {
-                                        String.format(Locale.US, "$%.2f", budget.spentUsd)
-                                    },
-                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            LinearProgressIndicator(
-                                progress = { ratio },
-                                color = if (budget.exceeded || ratio > 0.9f) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                                trackColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(6.dp)
-                                    .clip(CircleShape)
-                            )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                if (budget.monthStart.isNotBlank()) {
-                                    Text(
-                                        text = "Period start ${budget.monthStart}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                } else {
-                                    Spacer(Modifier.size(0.dp))
-                                }
-                                if (budget.limitUsd > 0) {
-                                    Text(
-                                        text = String.format(Locale.US, "$%.2f left", budget.remainingUsd.coerceAtLeast(0.0)),
-                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                        color = if (budget.exceeded) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            if (budget.exceeded) {
-                                OrchBanner(
-                                    text = "Monthly usage limit reached.",
-                                    isError = true
-                                )
-                            }
-                        }
+            if (budgetUi.loading && budget == null) {
+                OrchCard(
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.76f),
+                    border = OrchGlass.CardBorder
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OrchShimmerBlock(
+                            modifier = Modifier
+                                .fillMaxWidth(0.45f)
+                                .height(16.dp)
+                        )
+                        OrchShimmerBlock(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp),
+                            shape = CircleShape
+                        )
+                        OrchShimmerBlock(
+                            modifier = Modifier
+                                .fillMaxWidth(0.35f)
+                                .height(12.dp)
+                        )
                     }
                 }
-                budgetUi.loading -> {
-                    OrchCard(
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.76f),
-                        border = OrchGlass.CardBorder
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            OrchShimmerBlock(
-                                modifier = Modifier
-                                    .fillMaxWidth(0.45f)
-                                    .height(16.dp)
-                            )
-                            OrchShimmerBlock(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(6.dp),
-                                shape = CircleShape
-                            )
-                            OrchShimmerBlock(
-                                modifier = Modifier
-                                    .fillMaxWidth(0.35f)
-                                    .height(12.dp)
-                            )
-                        }
-                    }
-                }
-                budgetUi.error != null -> {
-                    OrchCard(
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.76f),
-                        border = OrchGlass.CardBorder
-                    ) {
+            } else if (budget != null) {
+                val spent = budget.spentUsd.coerceAtLeast(0.0)
+                val limit = budget.limitUsd.coerceAtLeast(0.0)
+                val ratio = if (limit > 0) (spent / limit).toFloat().coerceIn(0f, 1f) else 0f
+                val nearLimit = budget.exceeded || (limit > 0 && ratio > 0.9f)
+                OrchCard(
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.76f),
+                    border = OrchGlass.CardBorder
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            Text(
+                                text = if (budgetUi.loading) "Refreshing usage…" else "Usage this month",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.weight(1f)
-                            ) {
+                            )
+                            Text(
+                                text = if (limit > 0) {
+                                    String.format(Locale.US, "$%.2f / $%.2f", spent, limit)
+                                } else {
+                                    String.format(Locale.US, "$%.2f", spent)
+                                },
+                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        LinearProgressIndicator(
+                            progress = { ratio },
+                            color = if (nearLimit) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(CircleShape)
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (budget.monthStart.isNotBlank()) {
                                 Text(
-                                    text = "Monthly usage unavailable",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = budgetUi.error,
+                                    text = "Period start ${budget.monthStart}",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                Spacer(Modifier.size(0.dp))
+                            }
+                            if (limit > 0) {
+                                Text(
+                                    text = String.format(Locale.US, "$%.2f left", budget.remainingUsd.coerceAtLeast(0.0)),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                    color = if (nearLimit) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            TextButton(onClick = onRetryBudget) {
-                                Text("Retry", style = MaterialTheme.typography.labelLarge)
-                            }
+                        }
+                        if (budget.exceeded) {
+                            OrchBanner(
+                                text = "Monthly usage limit reached.",
+                                isError = true
+                            )
                         }
                     }
                 }
@@ -676,7 +673,12 @@ fun AccountSheet(
 }
 
 private fun formatContext(tokens: Long): String = when {
-    tokens >= 1_000_000 && tokens % 1_000_000 == 0L -> "${tokens / 1_000_000}M"
-    tokens >= 1_000_000 -> String.format(Locale.US, "%.1fM", tokens / 1_000_000.0)
-    else -> "${tokens / 1000}K"
+    tokens >= 1_000_000L -> {
+        val m = tokens / 1_000_000.0
+        val rounded = kotlin.math.round(m)
+        if (kotlin.math.abs(m - rounded) < 0.05) "${rounded.toLong()}M"
+        else String.format(Locale.US, "%.1fM", m)
+    }
+    tokens >= 1_000L -> "${tokens / 1_000L}K"
+    else -> tokens.toString()
 }

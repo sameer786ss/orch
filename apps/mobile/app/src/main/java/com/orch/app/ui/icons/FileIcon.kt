@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import com.orch.app.data.OrchSentry
 import com.orch.app.protocol.OrchJson
 import com.orch.app.ui.theme.OrchOfficeExcel
 import com.orch.app.ui.theme.OrchOfficePowerPoint
@@ -50,8 +51,12 @@ private object SymbolIconRegistry {
         return loadMutex.withLock {
             cached?.let { return@withLock it }
             withContext(Dispatchers.IO) {
-                val raw = appContext.assets.open("symbols/index.json").bufferedReader().use { it.readText() }
-                OrchJson.decodeFromString<SymbolIconIndex>(raw)
+                runCatching {
+                    val raw = appContext.assets.open("symbols/index.json").bufferedReader().use { it.readText() }
+                    OrchJson.decodeFromString<SymbolIconIndex>(raw)
+                }.onFailure { err ->
+                    OrchSentry.captureError(err, area = "icons", action = "load_symbol_index")
+                }.getOrDefault(SymbolIconIndex())
             }.also { cached = it }
         }
     }
@@ -67,7 +72,7 @@ private object SymbolIconRegistry {
         index.fileNames[lower]?.let { return it }
 
         val parts = lower.split('.')
-        val extKey = if (parts.size <= 1) {
+        val extKey = if (parts.size <= 1 || (parts.size == 2 && parts[0].isEmpty())) {
             ""
         } else {
             var matched: String? = null
@@ -118,7 +123,7 @@ fun FileIcon(
                 )
                 return
             }
-            "xls", "xlsx", "ods" -> {
+            "xls", "xlsx", "xlsm", "ods" -> {
                 Codicon(
                     glyph = Codicons.Table,
                     contentDescription = contentDescription,

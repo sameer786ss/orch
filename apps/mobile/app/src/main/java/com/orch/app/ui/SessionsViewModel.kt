@@ -7,7 +7,6 @@ import com.orch.app.protocol.model.ThreadSummary
 import com.orch.app.protocol.runCatchingSuspend
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -26,11 +25,17 @@ class SessionsViewModel(
     private val workspaceState: MutableStateFlow<WorkspaceUi>,
 ) {
     private val deleting: MutableSet<String> = ConcurrentHashMap.newKeySet()
-    private var refreshDebounceJob: Job? = null
+    private val deletedTombstones: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val mutatedDuringRefresh = ConcurrentHashMap<String, ThreadSummary>()
     private var refreshJob: Job? = null
     private var listGeneration: Int = 0
+    @Volatile
+    private var refreshing = false
 
     fun applyInitialThreads(list: List<ThreadSummary>) {
+        refreshJob?.cancel()
+        refreshing = false
+        listGeneration += 1
         val fresh = filterDeleting(list)
         workspaceState.update { state ->
             state.copy(sessions = fresh, sessionsFailed = false)
@@ -39,6 +44,10 @@ class SessionsViewModel(
 
     fun upsertThread(thread: ThreadSummary) {
         if (thread.id in deleting) return
+        deletedTombstones.remove(thread.id)
+        if (refreshing) {
+            mutatedDuringRefresh[thread.id] = thread
+        }
         workspaceState.update { state ->
             val updated = (state.sessions.filterNot { it.id == thread.id } + thread)
                 .sortedByDescending { sessionUpdatedMillis(it.updatedAt) }
@@ -46,24 +55,34 @@ class SessionsViewModel(
         }
     }
 
-    fun scheduleRefreshSessions() {
-        refreshDebounceJob?.cancel()
-        refreshDebounceJob = scope.launch {
-            delay(REFRESH_DEBOUNCE_MS)
-            refreshSessions()
-        }
-    }
-
     fun refreshSessions() {
-        refreshDebounceJob?.cancel()
         refreshJob?.cancel()
         core.currentUserId() ?: return
         val generation = ++listGeneration
+        mutatedDuringRefresh.clear()
+        refreshing = true
         refreshJob = scope.launch {
             val res = runCatchingSuspend { core.api.listThreads() }
             if (generation != listGeneration) return@launch
+            refreshing = false
             res.onSuccess { list ->
-                val fresh = filterDeleting(list)
+                val merged = LinkedHashMap<String, ThreadSummary>(list.size)
+                for (item in list) {
+                    if (item.id !in deleting && item.id !in deletedTombstones) {
+                        merged[item.id] = item
+                    }
+                }
+                for ((id, updated) in mutatedDuringRefresh) {
+                    if (id !in deleting && id !in deletedTombstones) {
+                        val existing = merged[id]
+                        if (existing == null || sessionUpdatedMillis(updated.updatedAt) >= sessionUpdatedMillis(existing.updatedAt)) {
+                            merged[id] = updated
+                        }
+                    }
+                }
+                mutatedDuringRefresh.clear()
+                deletedTombstones.clear()
+                val fresh = merged.values.sortedByDescending { sessionUpdatedMillis(it.updatedAt) }
                 workspaceState.update { state ->
                     state.copy(
                         sessions = fresh,
@@ -71,6 +90,8 @@ class SessionsViewModel(
                     )
                 }
             }.onFailure { err ->
+                mutatedDuringRefresh.clear()
+                deletedTombstones.clear()
                 OrchSentry.captureError(err, area = "sessions", action = "refresh")
                 workspaceState.update { state ->
                     state.copy(
@@ -88,6 +109,9 @@ class SessionsViewModel(
     }
 
     fun removeDeleted(id: String) {
+        deleting.remove(id)
+        mutatedDuringRefresh.remove(id)
+        if (refreshing) deletedTombstones.add(id)
         workspaceState.update { state ->
             state.copy(sessions = state.sessions.filterNot { it.id == id })
         }
@@ -98,11 +122,7 @@ class SessionsViewModel(
             .sortedByDescending { sessionUpdatedMillis(it.updatedAt) }
 
     fun shutdown() {
-        refreshDebounceJob?.cancel()
+        refreshing = false
         refreshJob?.cancel()
-    }
-
-    private companion object {
-        const val REFRESH_DEBOUNCE_MS = 350L
     }
 }

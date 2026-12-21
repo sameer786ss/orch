@@ -26,7 +26,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -71,7 +70,15 @@ internal fun DrawerHost(
     onOpen: (String) -> Unit,
     onAccount: () -> Unit
 ) {
-    val workspace by vm.workspace.collectAsStateWithLifecycle()
+    val drawerSlice by remember(vm) {
+        vm.workspace.map { Triple(it.workspacesFailed, it.sessions, it.sessionsFailed) }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(
+        initialValue = Triple(
+            vm.workspace.value.workspacesFailed,
+            vm.workspace.value.sessions,
+            vm.workspace.value.sessionsFailed
+        )
+    )
     val budget by remember(vm) {
         vm.budget.map { it.budget }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = vm.budget.value.budget)
@@ -83,9 +90,9 @@ internal fun DrawerHost(
     }.collectAsStateWithLifecycle(initialValue = vm.connectors.value.items.count { it.connected })
 
     SessionsDrawer(
-        workspacesFailed = workspace.workspacesFailed,
-        sessions = workspace.sessions,
-        loadFailed = workspace.sessionsFailed,
+        workspacesFailed = drawerSlice.first,
+        sessions = drawerSlice.second,
+        loadFailed = drawerSlice.third,
         onRetry = vm::retryBootstrapIfNeeded,
         activeId = activeThreadId,
         userName = userName,
@@ -117,7 +124,12 @@ internal fun ChatPaneHost(
 ) {
     val chat by vm.chat.collectAsStateWithLifecycle()
     val attachments by vm.attachments.collectAsStateWithLifecycle()
+    val submittingInteractions by vm.chatController.submittingInteractions.collectAsStateWithLifecycle()
     val modelUi by vm.modelUi.collectAsStateWithLifecycle()
+    val initialTitle = remember(vm) {
+        val tid = vm.chat.value.threadId
+        vm.workspace.value.sessions.firstOrNull { it.id == tid }?.title ?: "New chat"
+    }
     val title by remember(vm) {
         combine(
             vm.workspace.map { it.sessions }.distinctUntilChanged(),
@@ -125,8 +137,15 @@ internal fun ChatPaneHost(
         ) { sessions, threadId ->
             sessions.firstOrNull { it.id == threadId }?.title ?: "New chat"
         }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = "New chat")
+    }.collectAsStateWithLifecycle(initialValue = initialTitle)
 
+    val initialIcons = remember(vm) {
+        vm.connectors.value.items.mapNotNull { item ->
+            item.definition.logo?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                item.definition.slug.lowercase() to it
+            }
+        }.toMap()
+    }
     val connectorIcons by remember(vm) {
         vm.connectors.map { state ->
             state.items.mapNotNull { item ->
@@ -135,12 +154,13 @@ internal fun ChatPaneHost(
                 }
             }.toMap()
         }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = emptyMap())
+    }.collectAsStateWithLifecycle(initialValue = initialIcons)
 
     ChatScreen(
         title = title,
         chat = chat,
         attachments = attachments,
+        submittingInteractions = submittingInteractions,
         models = modelUi.models,
         selectedModelId = modelUi.selectedModelId,
         connectorIcons = connectorIcons,
@@ -236,6 +256,7 @@ internal fun DockedInspectorHost(
                     workspace = workspaceMeta.second,
                     terminal = terminal,
                     onConnect = vm.workspaceController::connectTerminal,
+                    onResize = vm.workspaceController::resizeTerminal,
                     onInput = vm.workspaceController::sendTerminalInput,
                     onClear = vm.workspaceController::clearTerminal,
                     onDisconnect = vm.workspaceController::disconnectTerminal,
@@ -285,13 +306,12 @@ internal fun SheetsHost(
         }
         Sheet.NewWorkspace -> {
             val workspace by vm.workspace.collectAsStateWithLifecycle()
-            val latestSheet by rememberUpdatedState(sheet)
             NewWorkspaceSheet(
                 workspaceBusy = workspace.workspaceBusy,
                 workspaceError = workspace.workspaceError,
                 onCreateWorkspace = { label, repoUrl, initGit ->
                     vm.workspaceController.createWorkspace(label, repoUrl, initGit) {
-                        if (latestSheet == Sheet.NewWorkspace) onSheetChange(Sheet.None)
+                        onSheetChange(Sheet.None)
                     }
                 },
                 onClearError = vm.workspaceController::clearWorkspaceError,
@@ -334,6 +354,7 @@ internal fun SheetsHost(
                     workspace = workspaceMeta.second,
                     terminal = terminal,
                     onConnect = vm.workspaceController::connectTerminal,
+                    onResize = vm.workspaceController::resizeTerminal,
                     onInput = vm.workspaceController::sendTerminalInput,
                     onClear = vm.workspaceController::clearTerminal,
                     onDisconnect = vm.workspaceController::disconnectTerminal,
@@ -359,7 +380,7 @@ internal fun SheetsHost(
                 email = userEmail,
                 photoUrl = userPhotoUrl,
                 budgetUi = budgetUi,
-                onRetryBudget = vm::retryBootstrapIfNeeded,
+                onRetryBudget = vm::retryBudgetOrBootstrap,
                 onSignOut = onSignOut,
                 onDismiss = { onSheetChange(Sheet.None) }
             )
@@ -390,7 +411,7 @@ internal fun ConnectorsOverlayHost(
         visible = visible,
         connectors = connectors,
         onBack = onBack,
-        onRefresh = { vm.connectorsController.loadConnectors() },
+        onRefresh = { vm.connectorsController.loadConnectors(force = true) },
         onConnect = { id -> vm.connectorsController.connectConnector(id, launchOAuth) },
         onDisconnect = vm.connectorsController::disconnectConnector
     )

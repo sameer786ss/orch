@@ -33,7 +33,6 @@ import com.orch.app.protocol.model.StartRunResponse
 import com.orch.app.protocol.model.SteerRunRequest
 import com.orch.app.protocol.model.ThreadSnapshotResponse
 import com.orch.app.protocol.model.ThreadSummary
-import com.orch.app.protocol.model.ToolPolicy
 import com.orch.app.protocol.model.TranscribeTokenResponse
 import com.orch.app.protocol.model.UpdateThreadRequest
 import com.orch.app.protocol.model.WorkspaceRef
@@ -101,7 +100,9 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 import java.io.File
 import java.net.URLEncoder
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 private fun JsonObject.str(key: String): String? =
     (this[key] as? JsonPrimitive)?.contentOrNull
@@ -126,10 +127,12 @@ class OrchRemoteApi(
     private suspend fun toApiErrorResponse(resp: HttpResponse): OrchApiException {
         val raw = runCatching { resp.bodyAsText() }.getOrDefault("")
         val parsed = runCatching { OrchJson.decodeFromString(ApiError.serializer(), raw) }.getOrNull()
+        val isHtml = raw.trimStart().startsWith("<", ignoreCase = true) ||
+            resp.headers[HttpHeaders.ContentType]?.contains("text/html", ignoreCase = true) == true
         return OrchApiException(
             statusCode = resp.status.value,
             code = parsed?.code ?: "HTTP_${resp.status.value}",
-            message = parsed?.error ?: raw.ifBlank { "HTTP ${resp.status.value}" },
+            message = parsed?.error ?: if (isHtml) "HTTP ${resp.status.value}" else raw.trim().ifBlank { "HTTP ${resp.status.value}" },
         )
     }
 
@@ -211,12 +214,6 @@ class OrchRemoteApi(
             contentType(ContentType.Application.Json)
             setBody(req)
         }.decodeOrThrow()
-
-    suspend fun listPolicies(): List<ToolPolicy> =
-        http.get("$cleanBaseUrl/v1/policies").decodeOrThrow()
-
-    suspend fun deletePolicy(id: String): OkResponse =
-        http.delete("$cleanBaseUrl/v1/policies/${encodePathSegment(id)}").decodeOrThrow()
 
     suspend fun registerPush(req: PushRegisterRequest): OkResponse =
         http.post("$cleanBaseUrl/v1/push/register") {
@@ -329,8 +326,11 @@ class OrchRemoteApi(
             if (!lastEventId.isNullOrBlank()) header(HttpHeaders.LastEventID, lastEventId)
         }
 
-    private fun wsBaseUrl(): String =
-        cleanBaseUrl.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://")
+    private fun wsBaseUrl(): String = when {
+        cleanBaseUrl.startsWith("https://", ignoreCase = true) -> "wss://${cleanBaseUrl.substring(8)}"
+        cleanBaseUrl.startsWith("http://", ignoreCase = true) -> "ws://${cleanBaseUrl.substring(7)}"
+        else -> cleanBaseUrl
+    }
 
     suspend fun openAssemblyAiSession(token: String): ClientWebSocketSession =
         wsHttp.webSocketSession {
@@ -379,12 +379,20 @@ class CoreBridge(val authManager: AuthManager) {
     )
 
     private data class TerminalConnection(
+        val gen: Long,
         val session: ClientWebSocketSession,
         val outgoing: Channel<Frame>,
         val readJob: Job,
         val writeJob: Job,
     )
 
+    private data class FileIndexEntry(
+        val entries: List<DirEntry>,
+        val truncated: Boolean,
+    )
+
+    private val eventsLock = Any()
+    @Volatile
     private var userEventJob: Job? = null
     @Volatile
     private var lastEventId: String? = null
@@ -399,51 +407,75 @@ class CoreBridge(val authManager: AuthManager) {
     private var dictationOut: Channel<Frame>? = null
     private var dictationReadJob: Job? = null
     private var dictationWriteJob: Job? = null
+
+    private val terminalLock = Any()
+    private val terminalGens = HashMap<String, Long>()
     private val terminalConnections = ConcurrentHashMap<String, TerminalConnection>()
-    private val fileIndexCache = ConcurrentHashMap<String, List<DirEntry>>()
-    private val truncatedWorkspaces: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    private val fileCacheLock = Any()
+    private val fileIndexCache = HashMap<String, FileIndexEntry>()
+    private val fileCacheEpochs = HashMap<String, Long>()
+
+    @Volatile
+    private var shutdownStarted = false
 
     init {
-        authManager.setOnSessionResetListener {
+        authManager.setOnSessionResetListener(this) {
             setEventsActive(false)
             lastEventId = null
             dictationCancel()
             terminalConnections.keys.toList().forEach(::terminalClose)
             api.clearAuthCache()
-            fileIndexCache.clear()
-            truncatedWorkspaces.clear()
+            synchronized(fileCacheLock) {
+                fileIndexCache.clear()
+                fileCacheEpochs.clear()
+            }
         }
     }
 
     fun currentUserId(): String? = authManager.user.value?.id
 
     fun invalidateFileCache(workspace: String) {
-        fileIndexCache.remove(workspace)
-        truncatedWorkspaces.remove(workspace)
+        val key = normalizeWorkspacePath(workspace)
+        synchronized(fileCacheLock) {
+            fileCacheEpochs[key] = (fileCacheEpochs[key] ?: 0L) + 1L
+            fileIndexCache.remove(key)
+        }
     }
 
-    private suspend fun getWorkspaceFileIndex(workspace: String): Pair<List<DirEntry>, Boolean> {
-        val cached = fileIndexCache[workspace]
-        if (cached != null) return cached to (workspace in truncatedWorkspaces)
-        val res = api.listFiles(workspace)
-        fileIndexCache[workspace] = res.propertyEntries
-        if (res.truncated) truncatedWorkspaces.add(workspace) else truncatedWorkspaces.remove(workspace)
-        return res.propertyEntries to res.truncated
+    private suspend fun getWorkspaceFileIndex(workspace: String): FileIndexEntry {
+        val key = normalizeWorkspacePath(workspace)
+        val epoch = synchronized(fileCacheLock) {
+            fileIndexCache[key]?.let { return it }
+            fileCacheEpochs[key] ?: 0L
+        }
+        val res = api.listFiles(key)
+        val entry = FileIndexEntry(entries = res.propertyEntries, truncated = res.truncated)
+        synchronized(fileCacheLock) {
+            if ((fileCacheEpochs[key] ?: 0L) == epoch) {
+                fileIndexCache[key] = entry
+            }
+        }
+        return entry
     }
 
-    suspend fun searchFileNames(workspace: String, query: String, limit: Int): List<FileSearchMatch> {
-        val trimmed = query.trim().lowercase()
-        val (entries, truncated) = getWorkspaceFileIndex(workspace)
-        val indexed = entries
+    private fun filterIndexedFiles(entries: List<DirEntry>, queryLower: String, limit: Int): List<FileSearchMatch> =
+        entries
             .asSequence()
-            .filter { !it.isDir && (trimmed.isEmpty() || it.path.lowercase().contains(trimmed)) }
+            .filter { !it.isDir && (queryLower.isEmpty() || it.path.lowercase(Locale.ROOT).contains(queryLower)) }
             .take(limit)
             .map { FileSearchMatch(path = it.path, line = null, text = null) }
             .toList()
-        if (trimmed.isEmpty() || (!truncated && indexed.size >= limit)) {
+
+    suspend fun searchFileNames(workspace: String, query: String, limit: Int): List<FileSearchMatch> {
+        val key = normalizeWorkspacePath(workspace)
+        val trimmed = query.trim().lowercase(Locale.ROOT)
+        val index = getWorkspaceFileIndex(key)
+        val indexed = filterIndexedFiles(index.entries, trimmed, limit)
+        if (trimmed.isEmpty() || (!index.truncated && indexed.size >= limit)) {
             return indexed
         }
-        val remote = runCatchingSuspend { api.searchFiles(workspace, trimmed).matches }
+        val remote = runCatchingSuspend { api.searchFiles(key, trimmed).matches }
             .getOrDefault(emptyList())
         if (remote.isEmpty()) return indexed
         val seen = indexed.mapTo(HashSet(indexed.size)) { it.path }
@@ -459,16 +491,18 @@ class CoreBridge(val authManager: AuthManager) {
     }
 
     suspend fun files(workspace: String, query: String, limit: Int): List<FileSearchMatch> {
+        val key = normalizeWorkspacePath(workspace)
         val trimmed = query.trim()
+        val index = getWorkspaceFileIndex(key)
+        val indexed = filterIndexedFiles(index.entries, trimmed.lowercase(Locale.ROOT), limit)
         if (trimmed.isEmpty()) {
-            return searchFileNames(workspace, "", limit)
+            return indexed
         }
-        val nameMatches = searchFileNames(workspace, trimmed, limit)
-        val contentMatches = api.searchFiles(workspace, trimmed).matches
-        if (nameMatches.isEmpty()) return contentMatches.take(limit)
-        val seen = HashSet<String>(nameMatches.size)
-        val combined = ArrayList<FileSearchMatch>(minOf(limit, nameMatches.size + contentMatches.size))
-        for (m in nameMatches) {
+        val contentMatches = api.searchFiles(key, trimmed).matches
+        if (indexed.isEmpty()) return contentMatches.take(limit)
+        val seen = HashSet<String>(indexed.size)
+        val combined = ArrayList<FileSearchMatch>(minOf(limit, indexed.size + contentMatches.size))
+        for (m in indexed) {
             seen.add(m.path)
             combined.add(m)
             if (combined.size >= limit) return combined
@@ -483,10 +517,16 @@ class CoreBridge(val authManager: AuthManager) {
     }
 
     suspend fun fileTree(workspace: String, dir: String?): Pair<List<DirEntry>, Boolean> {
-        val res = api.listFiles(workspace, dir)
+        val key = normalizeWorkspacePath(workspace)
+        val epoch = if (dir.isNullOrBlank()) synchronized(fileCacheLock) { fileCacheEpochs[key] ?: 0L } else 0L
+        val res = api.listFiles(key, dir)
         if (dir.isNullOrBlank()) {
-            fileIndexCache[workspace] = res.propertyEntries
-            if (res.truncated) truncatedWorkspaces.add(workspace) else truncatedWorkspaces.remove(workspace)
+            val entry = FileIndexEntry(entries = res.propertyEntries, truncated = res.truncated)
+            synchronized(fileCacheLock) {
+                if ((fileCacheEpochs[key] ?: 0L) == epoch) {
+                    fileIndexCache[key] = entry
+                }
+            }
         }
         return res.propertyEntries to res.truncated
     }
@@ -494,7 +534,7 @@ class CoreBridge(val authManager: AuthManager) {
     suspend fun fileBinaryToFile(workspace: String, path: String, destPath: String) {
         val out = File(destPath)
         out.parentFile?.mkdirs()
-        api.readFileToChannel(workspace, path) { channel ->
+        api.readFileToChannel(normalizeWorkspacePath(workspace), path) { channel ->
             withContext(Dispatchers.IO) {
                 out.outputStream().use { output ->
                     channel.copyTo(output)
@@ -504,32 +544,71 @@ class CoreBridge(val authManager: AuthManager) {
     }
 
     suspend fun dictationStart(onEvent: (DictationEvent) -> Unit) {
-        dictationCancel()
-        val tokenResp = api.createTranscribeToken()
-        val session = api.openAssemblyAiSession(tokenResp.token)
-        val outgoing = Channel<Frame>(Channel.UNLIMITED)
         val gen: Long
-        val writeJob = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
-            runCatchingSuspend {
+        val prevRead: Job?
+        val prevWrite: Job?
+        val prevOut: Channel<Frame>?
+        val prevSession: ClientWebSocketSession?
+        synchronized(dictationLock) {
+            if (shutdownStarted) return
+            gen = ++dictationGen
+            prevRead = dictationReadJob
+            prevWrite = dictationWriteJob
+            prevOut = dictationOut
+            prevSession = dictationSession
+            dictationReadJob = null
+            dictationWriteJob = null
+            dictationOut = null
+            dictationSession = null
+        }
+        prevRead?.cancel()
+        prevWrite?.cancel()
+        prevOut?.close()
+        if (prevSession != null) {
+            scope.launch { runCatchingSuspend { prevSession.close(CloseReason(CloseReason.Codes.NORMAL, "Cancelled")) } }
+        }
+
+        val tokenResp = api.createTranscribeToken()
+        if (synchronized(dictationLock) { shutdownStarted || dictationGen != gen }) return
+        val session = api.openAssemblyAiSession(tokenResp.token)
+        if (synchronized(dictationLock) { shutdownStarted || dictationGen != gen }) {
+            runCatchingSuspend { session.close(CloseReason(CloseReason.Codes.NORMAL, "Cancelled")) }
+            return
+        }
+
+        val outgoing = Channel<Frame>(Channel.UNLIMITED)
+        val stoppedEmitted = AtomicBoolean(false)
+        fun emitStoppedOnce() {
+            if (stoppedEmitted.compareAndSet(false, true)) {
+                onEvent(DictationEvent.Stopped)
+            }
+        }
+
+        lateinit var readJob: Job
+        val writeJob = scope.launch(start = CoroutineStart.LAZY) {
+            try {
                 for (frame in outgoing) {
                     session.send(frame)
                 }
-            }.onFailure { err ->
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (err: Throwable) {
                 OrchSentry.captureError(err, area = "dictation", action = "ws_write")
+                onEvent(DictationEvent.Error(err.message ?: "Dictation stream disconnected"))
+                readJob.cancel()
+                runCatchingSuspend { session.close(CloseReason(CloseReason.Codes.INTERNAL_ERROR, "Write failed")) }
             }
         }
-        lateinit var readJob: Job
-        synchronized(dictationLock) {
-            gen = ++dictationGen
-            dictationSession = session
-            dictationOut = outgoing
-            dictationWriteJob = writeJob
-        }
-        readJob = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+        readJob = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 session.incoming.consumeEach { frame ->
                     if (frame is Frame.Text) {
-                        val obj = OrchJson.decodeFromString(JsonObject.serializer(), frame.readText())
+                        val obj = try {
+                            OrchJson.decodeFromString(JsonObject.serializer(), frame.readText())
+                        } catch (e: SerializationException) {
+                            OrchSentry.captureError(e, area = "dictation", action = "ws_decode")
+                            return@consumeEach
+                        }
                         when (obj.str("type")) {
                             "Turn" -> {
                                 val text = obj.str("transcript")?.trim().orEmpty()
@@ -539,12 +618,15 @@ class CoreBridge(val authManager: AuthManager) {
                                     onEvent(if (isFinal) DictationEvent.Final(text) else DictationEvent.Partial(text))
                                 }
                             }
-                            "Termination" -> onEvent(DictationEvent.Stopped)
+                            "Termination" -> {
+                                emitStoppedOnce()
+                                runCatchingSuspend { session.close(CloseReason(CloseReason.Codes.NORMAL, "Terminated")) }
+                            }
                             "Error" -> onEvent(DictationEvent.Error(obj.str("error") ?: "Transcription error"))
                         }
                     }
                 }
-                onEvent(DictationEvent.Stopped)
+                emitStoppedOnce()
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
@@ -563,15 +645,23 @@ class CoreBridge(val authManager: AuthManager) {
                 writeJob.cancel()
             }
         }
-        synchronized(dictationLock) {
-            if (dictationGen != gen) {
-                outgoing.close()
-                writeJob.cancel()
-                readJob.cancel()
-                scope.launch { runCatchingSuspend { session.close(CloseReason(CloseReason.Codes.NORMAL, "Cancelled")) } }
-                return
+        val active = synchronized(dictationLock) {
+            if (shutdownStarted || dictationGen != gen) {
+                false
+            } else {
+                dictationSession = session
+                dictationOut = outgoing
+                dictationWriteJob = writeJob
+                dictationReadJob = readJob
+                true
             }
-            dictationReadJob = readJob
+        }
+        if (!active) {
+            outgoing.close()
+            writeJob.cancel()
+            readJob.cancel()
+            runCatchingSuspend { session.close(CloseReason(CloseReason.Codes.NORMAL, "Cancelled")) }
+            return
         }
         writeJob.start()
         readJob.start()
@@ -583,24 +673,14 @@ class CoreBridge(val authManager: AuthManager) {
     }
 
     fun dictationStop() {
-        val session: ClientWebSocketSession
         val outgoing: Channel<Frame>?
-        val writeJob: Job?
         synchronized(dictationLock) {
-            session = dictationSession ?: return
+            if (dictationSession == null) return
             outgoing = dictationOut
-            writeJob = dictationWriteJob
-            dictationGen += 1
-            dictationSession = null
             dictationOut = null
-            dictationWriteJob = null
         }
         outgoing?.trySend(Frame.Text("""{"type":"Terminate"}"""))
         outgoing?.close()
-        scope.launch {
-            writeJob?.join()
-            runCatchingSuspend { session.close(CloseReason(CloseReason.Codes.NORMAL, "Stopped")) }
-        }
     }
 
     fun dictationCancel() {
@@ -622,7 +702,7 @@ class CoreBridge(val authManager: AuthManager) {
         readJob?.cancel()
         writeJob?.cancel()
         outgoing?.close()
-        if (session != null) {
+        if (session != null && !shutdownStarted) {
             scope.launch { runCatchingSuspend { session.close(CloseReason(CloseReason.Codes.NORMAL, "Cancelled")) } }
         }
     }
@@ -637,38 +717,66 @@ class CoreBridge(val authManager: AuthManager) {
         onExit: () -> Unit,
         onError: (String) -> Unit = {},
     ) {
-        terminalClose(id)
-        val session = api.openTerminalSession(workspace, cols, rows)
+        val gen: Long
+        val prevConn = terminalConnections.remove(id)
+        synchronized(terminalLock) {
+            if (shutdownStarted) return
+            gen = (terminalGens[id] ?: 0L) + 1L
+            terminalGens[id] = gen
+        }
+        prevConn?.let { closeTerminalConn(it) }
+
+        val normWorkspace = normalizeWorkspacePath(workspace)
+        val session = api.openTerminalSession(normWorkspace, cols, rows)
+        if (synchronized(terminalLock) { shutdownStarted || terminalGens[id] != gen }) {
+            runCatchingSuspend { session.close(CloseReason(CloseReason.Codes.NORMAL, "Cancelled")) }
+            return
+        }
+
         val outgoing = Channel<Frame>(Channel.UNLIMITED)
-        val writeJob = scope.launch {
-            runCatchingSuspend {
+        val writeJob = scope.launch(start = CoroutineStart.LAZY) {
+            try {
                 for (frame in outgoing) {
                     session.send(frame)
                 }
-            }.onFailure { err ->
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (err: Throwable) {
                 OrchSentry.captureError(
                     err,
                     area = "terminal",
                     action = "ws_write",
-                    extras = mapOf("workspace" to workspace)
+                    extras = mapOf("workspace" to normWorkspace)
                 )
             }
         }
-        var connRef: TerminalConnection? = null
+        lateinit var conn: TerminalConnection
         val readJob = scope.launch(start = CoroutineStart.LAZY) {
+            var exitReceived = false
             try {
                 session.incoming.consumeEach { frame ->
+                    if (exitReceived) return@consumeEach
                     when (frame) {
                         is Frame.Binary -> onData(frame.readBytes())
                         is Frame.Text -> {
-                            when (val ctrl = OrchJson.decodeFromString(TerminalServerFrame.serializer(), frame.readText())) {
-                                is TerminalServerFrame.Exit -> return@consumeEach
+                            val ctrl = try {
+                                OrchJson.decodeFromString(TerminalServerFrame.serializer(), frame.readText())
+                            } catch (e: SerializationException) {
+                                OrchSentry.captureError(e, area = "terminal", action = "ws_decode", extras = mapOf("workspace" to normWorkspace))
+                                onError("Malformed terminal frame")
+                                return@consumeEach
+                            }
+                            when (ctrl) {
+                                is TerminalServerFrame.Exit -> {
+                                    exitReceived = true
+                                    runCatchingSuspend { session.close(CloseReason(CloseReason.Codes.NORMAL, "Exited")) }
+                                }
                                 is TerminalServerFrame.Error -> {
                                     OrchSentry.captureMessage(
                                         message = ctrl.message,
                                         area = "terminal",
                                         action = "server_error",
-                                        extras = mapOf("workspace" to workspace)
+                                        extras = mapOf("workspace" to normWorkspace)
                                     )
                                     onError(ctrl.message)
                                 }
@@ -684,20 +792,34 @@ class CoreBridge(val authManager: AuthManager) {
                     t,
                     area = "terminal",
                     action = "ws_read",
-                    extras = mapOf("workspace" to workspace)
+                    extras = mapOf("workspace" to normWorkspace)
                 )
                 onError(t.message ?: "Terminal connection lost")
             } finally {
                 outgoing.close()
                 writeJob.cancel()
-                connRef?.let { terminalConnections.remove(id, it) }
+                terminalConnections.remove(id, conn)
                 onExit()
             }
         }
-        val conn = TerminalConnection(session = session, outgoing = outgoing, readJob = readJob, writeJob = writeJob)
-        connRef = conn
-        terminalConnections[id] = conn
+        conn = TerminalConnection(gen = gen, session = session, outgoing = outgoing, readJob = readJob, writeJob = writeJob)
+        val registered = synchronized(terminalLock) {
+            if (shutdownStarted || terminalGens[id] != gen) {
+                false
+            } else {
+                terminalConnections[id] = conn
+                true
+            }
+        }
+        if (!registered) {
+            outgoing.close()
+            writeJob.cancel()
+            readJob.cancel()
+            runCatchingSuspend { session.close(CloseReason(CloseReason.Codes.NORMAL, "Cancelled")) }
+            return
+        }
         onOpen()
+        writeJob.start()
         readJob.start()
     }
 
@@ -713,79 +835,92 @@ class CoreBridge(val authManager: AuthManager) {
         terminalConnections[id]?.outgoing?.trySend(Frame.Text(payload))
     }
 
-    fun terminalClose(id: String) {
-        val conn = terminalConnections.remove(id) ?: return
+    private fun closeTerminalConn(conn: TerminalConnection) {
         conn.readJob.cancel()
         conn.writeJob.cancel()
         conn.outgoing.close()
-        scope.launch {
-            runCatchingSuspend { conn.session.close(CloseReason(CloseReason.Codes.NORMAL, "Closed")) }
+        if (!shutdownStarted) {
+            scope.launch {
+                runCatchingSuspend { conn.session.close(CloseReason(CloseReason.Codes.NORMAL, "Closed")) }
+            }
         }
     }
 
+    fun terminalClose(id: String) {
+        val conn = synchronized(terminalLock) {
+            terminalGens[id] = (terminalGens[id] ?: 0L) + 1L
+            terminalConnections.remove(id)
+        } ?: return
+        closeTerminalConn(conn)
+    }
+
     fun setEventsActive(active: Boolean) {
-        if (!active) {
-            eventsActive = false
+        synchronized(eventsLock) {
+            if (!active || shutdownStarted) {
+                eventsActive = false
+                userEventJob?.cancel()
+                userEventJob = null
+                return
+            }
+            if (eventsActive && userEventJob?.isActive == true) return
+            eventsActive = true
             userEventJob?.cancel()
-            userEventJob = null
-            return
-        }
-        if (eventsActive && userEventJob?.isActive == true) return
-        eventsActive = true
-        userEventJob?.cancel()
-        userEventJob = scope.launch {
-            var consecutiveErrors = 0
-            while (isActive && eventsActive) {
-                var hadError = false
-                var authRejected = false
-                api.streamUserEvents(lastEventId = lastEventId)
-                    .catch { err ->
-                        hadError = true
-                        consecutiveErrors += 1
-                        if (err is OrchApiException && (err.statusCode == 401 || err.statusCode == 403)) {
-                            authRejected = true
-                        }
-                        OrchSentry.addBreadcrumb(
-                            category = "sse.user_events",
-                            message = "User event stream error",
-                            data = mapOf("consecutiveErrors" to consecutiveErrors, "authRejected" to authRejected),
-                            level = SentryLevel.WARNING
-                        )
-                        if (!authRejected && (consecutiveErrors == 1 || consecutiveErrors % 5 == 0)) {
-                            OrchSentry.captureError(
-                                err,
-                                area = "sse",
-                                action = "user_events",
-                                extras = mapOf("consecutiveErrors" to consecutiveErrors)
+            userEventJob = scope.launch {
+                var consecutiveErrors = 0
+                while (isActive && eventsActive) {
+                    var hadError = false
+                    var authRejected = false
+                    api.streamUserEvents(lastEventId = lastEventId)
+                        .catch { err ->
+                            hadError = true
+                            consecutiveErrors += 1
+                            if (err is OrchApiException && err.statusCode == 401) {
+                                authRejected = true
+                            }
+                            OrchSentry.addBreadcrumb(
+                                category = "sse.user_events",
+                                message = "User event stream error",
+                                data = mapOf("consecutiveErrors" to consecutiveErrors, "authRejected" to authRejected),
+                                level = SentryLevel.WARNING
                             )
+                            if (!authRejected && (consecutiveErrors == 1 || consecutiveErrors % 5 == 0)) {
+                                OrchSentry.captureError(
+                                    err,
+                                    area = "sse",
+                                    action = "user_events",
+                                    extras = mapOf("consecutiveErrors" to consecutiveErrors)
+                                )
+                            }
                         }
-                    }
-                    .collect { ev ->
-                        consecutiveErrors = 0
-                        if (ev.seq > 0L) {
-                            lastEventId = ev.seq.toString()
+                        .collect { ev ->
+                            consecutiveErrors = 0
+                            if (ev.seq > 0L) {
+                                lastEventId = ev.seq.toString()
+                            }
+                            userEventChannel.trySend(ev)
                         }
-                        userEventChannel.trySend(ev)
+                    if (authRejected) {
+                        withContext(Dispatchers.Main.immediate) {
+                            authManager.signOut("Session expired. Please sign in again.")
+                        }
+                        break
                     }
-                if (authRejected) {
-                    withContext(Dispatchers.Main.immediate) {
-                        authManager.signOut("Session expired. Please sign in again.")
+                    if (!isActive || !eventsActive) break
+                    val backoffMs = if (hadError) {
+                        val base = minOf(30_000L, 1_000L shl minOf(consecutiveErrors - 1, 4))
+                        base + Random.nextLong(0L, 500L)
+                    } else {
+                        2_000L
                     }
-                    break
+                    delay(backoffMs)
                 }
-                if (!isActive || !eventsActive) break
-                val backoffMs = if (hadError) {
-                    val base = minOf(30_000L, 1_000L shl minOf(consecutiveErrors - 1, 4))
-                    base + Random.nextLong(0L, 500L)
-                } else {
-                    1_000L
-                }
-                delay(backoffMs)
             }
         }
     }
 
     fun shutdown() {
+        shutdownStarted = true
+        authManager.clearOnSessionResetListener(this)
         setEventsActive(false)
         userEventChannel.close()
         dictationCancel()

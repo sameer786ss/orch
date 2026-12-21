@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.DisableSelection
@@ -32,15 +33,16 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -50,8 +52,10 @@ import androidx.pdf.PdfDocument
 import androidx.pdf.SandboxedPdfLoader
 import androidx.pdf.compose.PdfViewer
 import androidx.pdf.compose.PdfViewerState
+import coil3.request.ImageRequest
 import com.orch.app.data.ArtifactContent
 import com.orch.app.data.ArtifactState
+import com.orch.app.data.OrchSentry
 import com.orch.app.ui.chat.ChatMarkdown
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
@@ -68,7 +72,7 @@ import java.io.File
 fun ArtifactModalBottomSheet(
     state: ArtifactState,
     saving: Boolean,
-    onSave: (Uri) -> Unit,
+    onSave: (ArtifactState.Ready, Uri) -> Unit,
     onDismiss: () -> Unit
 ) {
     if (state is ArtifactState.Hidden) return
@@ -90,20 +94,32 @@ fun ArtifactModalBottomSheet(
 fun ArtifactPanelContent(
     state: ArtifactState,
     saving: Boolean,
-    onSave: (Uri) -> Unit,
+    onSave: (ArtifactState.Ready, Uri) -> Unit,
     onDismiss: () -> Unit
 ) {
     if (state is ArtifactState.Hidden) return
 
     val context = LocalContext.current
     val ready = state as? ArtifactState.Ready
+    var pendingSave by remember { mutableStateOf<ArtifactState.Ready?>(null) }
+    var launchError by remember(state) { mutableStateOf<String?>(null) }
     val launcher = rememberLauncherForActivityResult(CreateDocumentWithMime()) { uri ->
-        if (uri != null) onSave(uri)
+        val target = pendingSave
+        pendingSave = null
+        if (uri != null && target != null) onSave(target, uri)
     }
     val download = {
         val current = state as? ArtifactState.Ready
         if (current != null && !saving) {
-            launcher.launch(current.name to (current.mime.ifBlank { DEFAULT_MIME }))
+            pendingSave = current
+            launchError = null
+            runCatching {
+                launcher.launch(current.name to (current.mime.ifBlank { DEFAULT_MIME }))
+            }.onFailure { err ->
+                pendingSave = null
+                OrchSentry.captureError(err, area = "ui", action = "artifact_create_document")
+                launchError = "Could not open file picker."
+            }
         }
     }
     val name = when (state) {
@@ -114,17 +130,20 @@ fun ArtifactPanelContent(
     val subtitle = when (state) {
         is ArtifactState.Loading -> state.path
         is ArtifactState.Failed -> state.path
-        is ArtifactState.Ready -> state.sizeBytes?.let { "${state.path}  ·  ${formatByteSize(context, it)}" } ?: state.path
+        is ArtifactState.Ready -> state.sizeBytes?.let { "${state.path} · ${formatByteSize(context, it)}" } ?: state.path
     }
     val canDownload = ready != null
-    val copyText = (ready?.content as? ArtifactContent.Text)?.text
+    val textContent = ready?.content as? ArtifactContent.Text
 
     ArtifactViewerContent(
         state = state,
         name = name,
         subtitle = subtitle,
         canDownload = canDownload,
-        copyText = copyText,
+        copyText = textContent?.text,
+        copyTruncated = textContent?.truncated == true,
+        copyResetKey = ready?.sourceKey,
+        launchError = launchError,
         saving = saving,
         download = download,
         onDismiss = onDismiss
@@ -138,6 +157,9 @@ private fun ArtifactViewerContent(
     subtitle: String,
     canDownload: Boolean,
     copyText: String?,
+    copyTruncated: Boolean,
+    copyResetKey: String?,
+    launchError: String?,
     saving: Boolean,
     download: () -> Unit,
     onDismiss: () -> Unit
@@ -153,7 +175,8 @@ private fun ArtifactViewerContent(
                     OrchCopyButton(
                         text = copyText,
                         clipLabel = name,
-                        contentDescription = "Copy contents"
+                        contentDescription = if (copyTruncated) "Copy preview contents" else "Copy contents",
+                        resetKey = copyResetKey
                     )
                 }
                 if (canDownload) {
@@ -177,6 +200,13 @@ private fun ArtifactViewerContent(
                 }
             }
         )
+        if (launchError != null) {
+            OrchBanner(
+                text = launchError,
+                isError = true,
+                modifier = Modifier.padding(horizontal = OrchDimens.ScreenPadding, vertical = 6.dp)
+            )
+        }
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -190,12 +220,16 @@ private fun ArtifactViewerContent(
                     isError = true
                 )
                 is ArtifactState.Ready -> when (val content = state.content) {
-                    is ArtifactContent.Image -> ImageViewer(content.file, name)
-                    is ArtifactContent.Pdf -> AndroidXPdfViewer(content.file)
+                    is ArtifactContent.Image -> ImageViewer(content.file, name, state.sourceKey)
+                    is ArtifactContent.Pdf -> AndroidXPdfViewer(
+                        file = content.file,
+                        sourceKey = state.sourceKey,
+                        sizeBytes = state.sizeBytes,
+                        onDownload = download
+                    )
                     is ArtifactContent.Text -> TextViewer(content, name, state.sourceKey)
                     ArtifactContent.DownloadOnly -> DownloadPanel(
                         fileName = name,
-                        title = name,
                         message = "This file type can't be previewed here.",
                         saving = saving,
                         onDownload = download
@@ -210,8 +244,7 @@ private fun ArtifactViewerContent(
 @Composable
 private fun PreviewModeToolbar(
     showSource: Boolean,
-    onToggle: (Boolean) -> Unit,
-    truncated: Boolean = false
+    onToggle: (Boolean) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -234,9 +267,6 @@ private fun PreviewModeToolbar(
             )
         }
         OrchDivider()
-        if (truncated) {
-            TruncatedPreviewBanner()
-        }
     }
 }
 
@@ -250,7 +280,7 @@ private fun TruncatedPreviewBanner() {
 }
 
 @Composable
-private fun DownloadPanel(fileName: String, title: String, message: String, saving: Boolean, onDownload: () -> Unit) {
+private fun DownloadPanel(fileName: String, message: String, saving: Boolean, onDownload: () -> Unit) {
     Column(
         modifier = Modifier.fillMaxSize().padding(OrchDimens.ScreenPadding * 2),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -259,7 +289,7 @@ private fun DownloadPanel(fileName: String, title: String, message: String, savi
         FileIcon(name = fileName, size = 44.dp)
         Spacer(Modifier.height(14.dp))
         Text(
-            text = title,
+            text = fileName,
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.Center
@@ -293,15 +323,51 @@ private class CreateDocumentWithMime : ActivityResultContract<Pair<String, Strin
 }
 
 @Composable
-private fun ImageViewer(file: File, name: String) {
-    ZoomableAsyncImage(
-        model = file,
-        contentDescription = name,
-        contentScale = ContentScale.Fit,
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp)
-    )
+private fun ImageViewer(file: File, name: String, sourceKey: String) {
+    val context = LocalContext.current
+    var loading by remember(sourceKey, file.path) { mutableStateOf(true) }
+    var failed by remember(sourceKey, file.path) { mutableStateOf(false) }
+    val request = remember(context, file, sourceKey) {
+        ImageRequest.Builder(context)
+            .data(file)
+            .memoryCacheKey(sourceKey)
+            .diskCacheKey(sourceKey)
+            .listener(
+                onStart = {
+                    loading = true
+                    failed = false
+                },
+                onSuccess = { _, _ ->
+                    loading = false
+                    failed = false
+                },
+                onError = { _, _ ->
+                    loading = false
+                    failed = true
+                },
+                onCancel = {
+                    loading = false
+                }
+            )
+            .build()
+    }
+    Box(modifier = Modifier.fillMaxSize()) {
+        ZoomableAsyncImage(
+            model = request,
+            contentDescription = name,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(16.dp)
+        )
+        when {
+            loading -> OrchCenteredShimmer()
+            failed -> OrchEmptyMessage(
+                text = "This image can't be displayed.",
+                isError = true
+            )
+        }
+    }
 }
 
 private sealed interface PdfLoadState {
@@ -312,16 +378,24 @@ private sealed interface PdfLoadState {
 
 @OptIn(ExperimentalPdfApi::class)
 @Composable
-private fun AndroidXPdfViewer(file: File) {
+private fun AndroidXPdfViewer(
+    file: File,
+    sourceKey: String,
+    sizeBytes: Long?,
+    onDownload: () -> Unit
+) {
     val context = LocalContext.current
     val pdfLoader = remember(context) { SandboxedPdfLoader(context) }
-    val pdfViewerState = remember { PdfViewerState() }
-    val fileKey = remember(file) { "${file.absolutePath}:${file.length()}:${file.lastModified()}" }
+    val fileKey = remember(sourceKey, sizeBytes, file.path) { "$sourceKey:${sizeBytes ?: -1L}:${file.path}" }
+    val pdfViewerState = remember(fileKey) { PdfViewerState() }
 
     val loadState by produceState<PdfLoadState>(PdfLoadState.Loading, fileKey) {
+        value = PdfLoadState.Loading
         var openedDoc: PdfDocument? = null
         value = try {
-            val contentUri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            val contentUri = withContext(Dispatchers.IO) {
+                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            }
             val doc = pdfLoader.openDocument(uri = contentUri, password = null)
             openedDoc = doc
             PdfLoadState.Ready(doc)
@@ -329,8 +403,10 @@ private fun AndroidXPdfViewer(file: File) {
             runCatching { (openedDoc as? AutoCloseable)?.close() }
             throw ce
         } catch (se: SecurityException) {
+            OrchSentry.captureError(se, area = "ui", action = "open_pdf_security")
             PdfLoadState.Failed("This PDF is password protected. Download it to open it elsewhere.")
-        } catch (_: Throwable) {
+        } catch (err: Throwable) {
+            OrchSentry.captureError(err, area = "ui", action = "open_pdf")
             PdfLoadState.Failed("This PDF can't be displayed. Download it to open it elsewhere.")
         }
     }
@@ -344,7 +420,12 @@ private fun AndroidXPdfViewer(file: File) {
 
     when (val current = loadState) {
         PdfLoadState.Loading -> OrchCenteredShimmer()
-        is PdfLoadState.Failed -> OrchEmptyMessage(current.message)
+        is PdfLoadState.Failed -> OrchEmptyMessage(
+            text = current.message,
+            isError = true,
+            actionLabel = "Download",
+            onAction = onDownload
+        )
         is PdfLoadState.Ready -> PdfViewer(
             pdfDocument = current.document,
             state = pdfViewerState,
@@ -360,32 +441,38 @@ private fun TextViewer(content: ArtifactContent.Text, fileName: String, artifact
         if (content.markdown) {
             PreviewModeToolbar(
                 showSource = showRawMarkdown,
-                onToggle = { showRawMarkdown = it },
-                truncated = content.truncated
+                onToggle = { showRawMarkdown = it }
             )
-        } else if (content.truncated) {
+        }
+        if (content.truncated) {
             TruncatedPreviewBanner()
         }
-        if (content.markdown && !showRawMarkdown) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = OrchDimens.ScreenPadding, vertical = 12.dp)
-            ) {
-                ChatMarkdown(content.text)
+        if (content.text.isEmpty()) {
+            OrchEmptyMessage(text = "This file is empty.")
+        } else if (content.markdown && !showRawMarkdown) {
+            val scrollState = rememberScrollState()
+            SelectionContainer {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(scrollState)
+                        .padding(horizontal = OrchDimens.ScreenPadding, vertical = 12.dp)
+                ) {
+                    ChatMarkdown(content.text)
+                }
             }
         } else {
-            CodeView(content.text, fileName)
+            CodeView(content.text, fileName, artifactKey)
         }
     }
 }
 
 @Composable
-private fun CodeView(text: String, fileName: String) {
-    val lines by produceState<List<AnnotatedString>?>(null, text, fileName) {
+private fun CodeView(text: String, fileName: String, artifactKey: String) {
+    val lines by produceState<List<AnnotatedString>?>(null, artifactKey, text, fileName) {
+        value = null
         value = withContext(Dispatchers.Default) {
-            val lineCount = text.count { it == '\n' } + 1
+            val lineCount = countLines(text)
             if (text.length > MAX_HIGHLIGHT_CHARS || lineCount > MAX_HIGHLIGHT_LINES) {
                 text.lineSequence()
                     .map { AnnotatedString(it.trimEnd('\r').replace("\t", "    ")) }
@@ -404,40 +491,102 @@ private fun CodeView(text: String, fileName: String) {
     val style = MaterialTheme.typography.bodyMedium
     val gutterStyle = remember(style) { style.copy(fontFeatureSettings = "tnum") }
     val digits = remember(ready.size) { ready.size.toString().length.coerceAtLeast(2) }
-    val gutterWidth = remember(digits) { (digits * 9 + 10).dp }
+    val fontScale = LocalDensity.current.fontScale
+    val gutterWidth = remember(digits, fontScale) { (digits * 9f * fontScale + 10f).dp }
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
-    ) {
-        itemsIndexed(ready, key = { index, _ -> index }) { index, line ->
-            Row(modifier = Modifier.fillMaxWidth()) {
-                DisableSelection {
-                    Text(
-                        text = (index + 1).toString(),
-                        style = gutterStyle,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                        textAlign = TextAlign.End,
-                        modifier = Modifier.width(gutterWidth)
-                    )
+    androidx.compose.runtime.key(artifactKey) {
+        if (ready.size <= MAX_SELECTABLE_LINES) {
+            val scrollState = rememberScrollState()
+            SelectionContainer {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background)
+                        .verticalScroll(scrollState)
+                        .padding(horizontal = 8.dp, vertical = 8.dp)
+                ) {
+                    ready.forEachIndexed { index, line ->
+                        CodeLineRow(index, line, style, gutterStyle, gutterWidth, wrapSelection = false)
+                    }
                 }
-                Spacer(Modifier.width(12.dp))
-                SelectionContainer(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (line.isEmpty()) AnnotatedString(" ") else line,
-                        style = style,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        softWrap = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+            }
+        } else {
+            val listState = rememberLazyListState()
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+            ) {
+                itemsIndexed(ready, key = { index, _ -> index }) { index, line ->
+                    CodeLineRow(index, line, style, gutterStyle, gutterWidth, wrapSelection = true)
                 }
             }
         }
     }
 }
 
+@Composable
+private fun CodeLineRow(
+    index: Int,
+    line: AnnotatedString,
+    style: androidx.compose.ui.text.TextStyle,
+    gutterStyle: androidx.compose.ui.text.TextStyle,
+    gutterWidth: androidx.compose.ui.unit.Dp,
+    wrapSelection: Boolean
+) {
+    Row(modifier = Modifier.fillMaxWidth()) {
+        DisableSelection {
+            Text(
+                text = (index + 1).toString(),
+                style = gutterStyle,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                textAlign = TextAlign.End,
+                modifier = Modifier.width(gutterWidth)
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        if (wrapSelection) {
+            SelectionContainer(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (line.isEmpty()) AnnotatedString(" ") else line,
+                    style = style,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    softWrap = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        } else {
+            Text(
+                text = if (line.isEmpty()) AnnotatedString(" ") else line,
+                style = style,
+                color = MaterialTheme.colorScheme.onSurface,
+                softWrap = true,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+private fun countLines(text: String): Int {
+    if (text.isEmpty()) return 0
+    var count = 1
+    var i = 0
+    while (i < text.length) {
+        val c = text[i]
+        if (c == '\r') {
+            count++
+            if (i + 1 < text.length && text[i + 1] == '\n') i++
+        } else if (c == '\n') {
+            count++
+        }
+        i++
+    }
+    return count
+}
+
 private const val DEFAULT_MIME = "application/octet-stream"
 private const val MAX_HIGHLIGHT_LINES = 5000
 private const val MAX_HIGHLIGHT_CHARS = 250_000
+private const val MAX_SELECTABLE_LINES = 400

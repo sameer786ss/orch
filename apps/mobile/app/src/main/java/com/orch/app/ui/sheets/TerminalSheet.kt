@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -22,7 +21,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,6 +33,8 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.net.toUri
+import com.orch.app.data.OrchSentry
 import com.orch.app.terminal.TerminalStatus
 import com.orch.app.terminal.TerminalUi
 import com.orch.app.ui.components.OrchActionChip
@@ -43,8 +46,9 @@ import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchShimmerText
-import com.orch.app.ui.theme.OrchSuccess
+import com.orch.app.ui.theme.OrchTheme
 import org.connectbot.terminal.Terminal
+import java.util.Locale
 
 private data class QuickKey(val label: String, val sequence: String)
 
@@ -62,6 +66,8 @@ private val QUICK_KEYS = listOf(
     QuickKey("Enter", "\r")
 )
 
+private val SAFE_TERMINAL_SCHEMES = setOf("http", "https", "mailto")
+
 private const val INITIAL_FONT_SP = 12f
 private const val MONOSPACE_WIDTH_RATIO = 0.6f
 private const val MONOSPACE_LINE_RATIO = 1.35f
@@ -72,6 +78,7 @@ fun TerminalSheet(
     workspace: String,
     terminal: TerminalUi,
     onConnect: (workspace: String, cols: Int, rows: Int) -> Unit,
+    onResize: (cols: Int, rows: Int) -> Unit,
     onInput: (String) -> Unit,
     onClear: () -> Unit,
     onDisconnect: () -> Unit,
@@ -86,6 +93,7 @@ fun TerminalSheet(
             workspace = workspace,
             terminal = terminal,
             onConnect = onConnect,
+            onResize = onResize,
             onInput = onInput,
             onClear = onClear,
             onDisconnect = onDisconnect,
@@ -100,6 +108,7 @@ fun TerminalPanelContent(
     workspace: String,
     terminal: TerminalUi,
     onConnect: (workspace: String, cols: Int, rows: Int) -> Unit,
+    onResize: (cols: Int, rows: Int) -> Unit,
     onInput: (String) -> Unit,
     onClear: () -> Unit,
     onDisconnect: () -> Unit,
@@ -109,11 +118,28 @@ fun TerminalPanelContent(
     val uriHandler = LocalUriHandler.current
     var measuredCols by remember { mutableIntStateOf(0) }
     var measuredRows by remember { mutableIntStateOf(0) }
+    var userDisconnected by rememberSaveable(workspace) { mutableStateOf(false) }
 
-    LaunchedEffect(workspace, measuredCols, measuredRows) {
-        if (measuredCols > 0 && measuredRows > 0) {
+    LaunchedEffect(workspace, measuredCols, measuredRows, userDisconnected) {
+        if (measuredCols <= 0 || measuredRows <= 0) return@LaunchedEffect
+        if (terminal.status == TerminalStatus.Connected) {
+            onResize(measuredCols, measuredRows)
+        } else if (!userDisconnected && terminal.status == TerminalStatus.Disconnected && terminal.error == null) {
             onConnect(workspace, measuredCols, measuredRows)
         }
+    }
+
+    LaunchedEffect(terminal.emulator, terminal.status) {
+        if (terminal.emulator != null && terminal.status == TerminalStatus.Connected) {
+            runCatching { focusRequester.requestFocus() }
+        }
+    }
+
+    val reconnect: () -> Unit = {
+        userDisconnected = false
+        val cols = if (measuredCols > 0) measuredCols else 80
+        val rows = if (measuredRows > 0) measuredRows else 24
+        onConnect(workspace, cols, rows)
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -133,16 +159,16 @@ fun TerminalPanelContent(
                         style = MaterialTheme.typography.bodySmall
                     )
                 } else {
-                    val dotColor = if (terminal.status == TerminalStatus.Connected) {
-                        OrchSuccess
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
+                    val dotColor = when (terminal.status) {
+                        TerminalStatus.Connected -> OrchTheme.colors.success
+                        TerminalStatus.Exited -> OrchTheme.colors.warning
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
                     }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(dotColor))
+                        Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(dotColor))
                         Text(
                             text = "$repoName · $statusLabel",
                             style = MaterialTheme.typography.bodySmall,
@@ -155,15 +181,25 @@ fun TerminalPanelContent(
             },
             onClose = onDismiss,
             actions = {
-                IconButton(onClick = onClear) {
+                IconButton(
+                    onClick = onClear,
+                    enabled = terminal.emulator != null
+                ) {
                     Codicon(
                         glyph = Codicons.ClearAll,
                         contentDescription = "Clear output",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = if (terminal.emulator != null) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                        }
                     )
                 }
                 if (terminal.status == TerminalStatus.Connected || terminal.status == TerminalStatus.Connecting) {
-                    IconButton(onClick = onDisconnect) {
+                    IconButton(onClick = {
+                        userDisconnected = true
+                        onDisconnect()
+                    }) {
                         Codicon(
                             glyph = Codicons.PrimitiveSquare,
                             contentDescription = "Disconnect",
@@ -171,14 +207,10 @@ fun TerminalPanelContent(
                         )
                     }
                 } else {
-                    IconButton(onClick = {
-                        val cols = if (measuredCols > 0) measuredCols else 80
-                        val rows = if (measuredRows > 0) measuredRows else 24
-                        onConnect(workspace, cols, rows)
-                    }) {
+                    IconButton(onClick = reconnect) {
                         Codicon(
                             glyph = Codicons.Refresh,
-                            contentDescription = "Reconnect",
+                            contentDescription = if (terminal.emulator == null) "Connect" else "Reconnect",
                             tint = MaterialTheme.colorScheme.onSurface
                         )
                     }
@@ -190,6 +222,8 @@ fun TerminalPanelContent(
             OrchBanner(
                 text = err,
                 isError = true,
+                actionLabel = "Retry",
+                onAction = reconnect,
                 modifier = Modifier.padding(horizontal = OrchDimens.ScreenPadding, vertical = 6.dp)
             )
         }
@@ -225,14 +259,21 @@ fun TerminalPanelContent(
                     showSoftKeyboard = true,
                     focusRequester = focusRequester,
                     modifierManager = terminal.modifiers,
-                    onHyperlinkClick = { url -> runCatching { uriHandler.openUri(url) } },
+                    onHyperlinkClick = { url ->
+                        val scheme = runCatching { url.toUri().scheme?.lowercase(Locale.ROOT) }.getOrNull()
+                        if (scheme in SAFE_TERMINAL_SCHEMES) {
+                            runCatching { uriHandler.openUri(url) }.onFailure { err ->
+                                OrchSentry.captureError(err, area = "ui", action = "terminal_open_uri")
+                            }
+                        }
+                    },
                 )
             } else {
                 Text(
                     text = if (terminal.status == TerminalStatus.Connecting) {
                         "Connecting to cloud terminal…"
                     } else {
-                        "Tap Reconnect to start a shell."
+                        "Tap Connect to start a shell."
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -252,17 +293,19 @@ fun TerminalPanelContent(
                 .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 12.dp, vertical = 6.dp)
         ) {
-            FilterChip(
+            OrchActionChip(
+                label = "Ctrl",
                 selected = terminal.modifiers.ctrlActive,
                 enabled = terminalConnected,
                 onClick = { terminal.modifiers.toggleCtrl() },
-                label = { Text("Ctrl", style = MaterialTheme.typography.labelMedium) }
+                labelStyle = MaterialTheme.typography.labelMedium
             )
-            FilterChip(
+            OrchActionChip(
+                label = "Alt",
                 selected = terminal.modifiers.altActive,
                 enabled = terminalConnected,
                 onClick = { terminal.modifiers.toggleAlt() },
-                label = { Text("Alt", style = MaterialTheme.typography.labelMedium) }
+                labelStyle = MaterialTheme.typography.labelMedium
             )
             QUICK_KEYS.forEach { key ->
                 OrchActionChip(

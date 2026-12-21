@@ -17,6 +17,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.InputStream
+import java.util.Locale
 import java.util.UUID
 
 sealed interface ArtifactContent {
@@ -36,7 +37,8 @@ sealed interface ArtifactState {
         val mime: String,
         val sizeBytes: Long?,
         val content: ArtifactContent,
-        val sourceKey: String = path
+        val sourceKey: String = path,
+        val workspace: String = ""
     ) : ArtifactState
 }
 
@@ -47,6 +49,7 @@ class ArtifactLoader(
 ) {
     private val root = File(cacheDir, "artifacts")
     private val cacheMutex = Mutex()
+    private var cacheEpoch = 0L
     @Volatile
     private var initialized = false
     private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -54,6 +57,7 @@ class ArtifactLoader(
     fun clear() {
         cleanupScope.launch {
             cacheMutex.withLock {
+                cacheEpoch += 1
                 root.deleteRecursively()
                 root.mkdirs()
                 initialized = true
@@ -61,19 +65,26 @@ class ArtifactLoader(
         }
     }
 
+    fun clearNow() {
+        root.deleteRecursively()
+        initialized = false
+    }
+
     fun shutdown() {
         cleanupScope.cancel()
+        clearNow()
     }
 
     suspend fun invalidate(workspace: String, path: String) = withContext(Dispatchers.IO) {
         cacheMutex.withLock {
+            cacheEpoch += 1
             if (!root.exists()) return@withLock
             if (path == ".") {
                 root.deleteRecursively()
                 root.mkdirs()
             } else {
-                val normalized = normalizeFilePath(path)
-                val folder = UUID.nameUUIDFromBytes("$workspace|$normalized".toByteArray()).toString()
+                val key = cacheKey(workspace, path)
+                val folder = UUID.nameUUIDFromBytes(key.toByteArray(Charsets.UTF_8)).toString()
                 val dir = File(root, folder)
                 if (dir.exists()) dir.deleteRecursively()
             }
@@ -91,34 +102,37 @@ class ArtifactLoader(
         val name = artifactDisplayName(path)
         if (path.startsWith("content://")) {
             val rawUri = path.substringBefore("#name=").toUri()
-            val file = copyContentUri(rawUri, path, name)
             val contentMime = resolver?.getType(rawUri)
+            val file = copyContentUri(rawUri, path, name)
             return@withContext readyFromLocalFile(file, name, name, path, contentMime)
         }
 
-        val extension = name.substringAfterLast('.', "").lowercase()
-        val mime = resolveMime(extension, MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension))
+        val normWorkspace = normalizeWorkspacePath(workspace)
+        val extension = extractFileExtension(name)
+        val mime = resolveMime(extension, null)
         when (classifyKind(extension, mime)) {
             ViewerKind.IMAGE -> {
-                val file = cachedOrFetch(workspace, path, name)
+                val file = cachedOrFetch(normWorkspace, path, name)
                 ArtifactState.Ready(
                     name = name,
                     path = path,
                     mime = mime,
                     sizeBytes = file.length(),
                     content = ArtifactContent.Image(file),
-                    sourceKey = path
+                    sourceKey = path,
+                    workspace = normWorkspace
                 )
             }
             ViewerKind.PDF -> {
-                val file = cachedOrFetch(workspace, path, name)
+                val file = cachedOrFetch(normWorkspace, path, name)
                 ArtifactState.Ready(
                     name = name,
                     path = path,
                     mime = "application/pdf",
                     sizeBytes = file.length(),
                     content = ArtifactContent.Pdf(file),
-                    sourceKey = path
+                    sourceKey = path,
+                    workspace = normWorkspace
                 )
             }
             ViewerKind.BINARY, ViewerKind.VIDEO, ViewerKind.AUDIO -> ArtifactState.Ready(
@@ -127,27 +141,28 @@ class ArtifactLoader(
                 mime = mime,
                 sizeBytes = null,
                 content = ArtifactContent.DownloadOnly,
-                sourceKey = path
+                sourceKey = path,
+                workspace = normWorkspace
             )
             ViewerKind.TEXT, ViewerKind.MARKDOWN -> {
-                val textResp = core.api.readFileContent(workspace, path)
+                val textResp = core.api.readFileContent(normWorkspace, path)
                 val displayPath = textResp.path.ifBlank { path }
                 val resolvedMime = textResp.mime.ifBlank { mime }
                 when (textResp.viewerKind) {
                     ViewerKind.IMAGE -> {
-                        val file = cachedOrFetch(workspace, path, name)
-                        ArtifactState.Ready(name, displayPath, resolvedMime, file.length(), ArtifactContent.Image(file), path)
+                        val file = cachedOrFetch(normWorkspace, path, name)
+                        ArtifactState.Ready(name, displayPath, resolvedMime, file.length(), ArtifactContent.Image(file), path, normWorkspace)
                     }
                     ViewerKind.PDF -> {
-                        val file = cachedOrFetch(workspace, path, name)
-                        ArtifactState.Ready(name, displayPath, "application/pdf", file.length(), ArtifactContent.Pdf(file), path)
+                        val file = cachedOrFetch(normWorkspace, path, name)
+                        ArtifactState.Ready(name, displayPath, "application/pdf", file.length(), ArtifactContent.Pdf(file), path, normWorkspace)
                     }
                     ViewerKind.BINARY, ViewerKind.VIDEO, ViewerKind.AUDIO -> {
-                        ArtifactState.Ready(name, displayPath, resolvedMime, textResp.sizeBytes, ArtifactContent.DownloadOnly, path)
+                        ArtifactState.Ready(name, displayPath, resolvedMime, textResp.sizeBytes, ArtifactContent.DownloadOnly, path, normWorkspace)
                     }
                     ViewerKind.TEXT, ViewerKind.MARKDOWN -> {
                         if (textResp.isBinary) {
-                            ArtifactState.Ready(name, displayPath, resolvedMime, textResp.sizeBytes, ArtifactContent.DownloadOnly, path)
+                            ArtifactState.Ready(name, displayPath, resolvedMime, textResp.sizeBytes, ArtifactContent.DownloadOnly, path, normWorkspace)
                         } else {
                             val contentText = textResp.content.orEmpty()
                             val bytes = if (textResp.truncated) textResp.sizeBytes else contentText.encodeToByteArray().size.toLong()
@@ -161,7 +176,8 @@ class ArtifactLoader(
                                     truncated = textResp.truncated,
                                     markdown = textResp.viewerKind == ViewerKind.MARKDOWN
                                 ),
-                                sourceKey = path
+                                sourceKey = path,
+                                workspace = normWorkspace
                             )
                         }
                     }
@@ -170,22 +186,41 @@ class ArtifactLoader(
         }
     }
 
-    private fun resolveMime(extension: String, fallbackMime: String?): String = when {
-        fallbackMime != null && fallbackMime.isNotBlank() -> fallbackMime
-        extension in OrchConstants.MARKDOWN_EXTENSIONS -> "text/markdown"
-        extension in OrchConstants.TEXT_EXTENSIONS -> "text/plain"
-        else -> "application/octet-stream"
+    private fun extractFileExtension(name: String): String {
+        val base = name.substringAfterLast('/').substringAfterLast('\\')
+        val dot = base.lastIndexOf('.')
+        return if (dot in 1 until base.lastIndex) base.substring(dot + 1).lowercase(Locale.ROOT) else ""
     }
 
-    private fun classifyKind(extension: String, mime: String): ViewerKind = when {
-        extension in OrchConstants.MARKDOWN_EXTENSIONS -> ViewerKind.MARKDOWN
-        extension in OrchConstants.TEXT_EXTENSIONS -> ViewerKind.TEXT
-        extension in OrchConstants.IMAGE_VIEWER_EXTENSIONS || mime.startsWith("image/") -> ViewerKind.IMAGE
-        extension in OrchConstants.PDF_EXTENSIONS || mime == "application/pdf" -> ViewerKind.PDF
-        extension in OrchConstants.VIDEO_EXTENSIONS || mime.startsWith("video/") -> ViewerKind.VIDEO
-        extension in OrchConstants.AUDIO_EXTENSIONS || mime.startsWith("audio/") -> ViewerKind.AUDIO
-        extension in OrchConstants.BINARY_EXTENSIONS -> ViewerKind.BINARY
-        else -> ViewerKind.TEXT
+    private fun resolveMime(extension: String, overrideMime: String?): String {
+        val codeMime = OrchConstants.CODE_MIME_TYPES[extension]
+        if (codeMime != null) return codeMime
+        if (!overrideMime.isNullOrBlank()) return overrideMime
+        val osMime = if (extension.isNotEmpty()) {
+            MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
+        } else {
+            null
+        }
+        return when {
+            !osMime.isNullOrBlank() -> osMime
+            extension in OrchConstants.MARKDOWN_EXTENSIONS -> "text/markdown"
+            extension in OrchConstants.TEXT_EXTENSIONS -> "text/plain"
+            else -> "application/octet-stream"
+        }
+    }
+
+    private fun classifyKind(extension: String, mime: String): ViewerKind {
+        val lowerMime = mime.lowercase(Locale.ROOT)
+        return when {
+            extension in OrchConstants.MARKDOWN_EXTENSIONS || lowerMime.startsWith("text/markdown") -> ViewerKind.MARKDOWN
+            extension in OrchConstants.TEXT_EXTENSIONS -> ViewerKind.TEXT
+            extension in OrchConstants.PDF_EXTENSIONS || lowerMime == "application/pdf" -> ViewerKind.PDF
+            extension in OrchConstants.IMAGE_VIEWER_EXTENSIONS || lowerMime.startsWith("image/") -> ViewerKind.IMAGE
+            extension in OrchConstants.VIDEO_EXTENSIONS || lowerMime.startsWith("video/") -> ViewerKind.VIDEO
+            extension in OrchConstants.AUDIO_EXTENSIONS || lowerMime.startsWith("audio/") -> ViewerKind.AUDIO
+            extension in OrchConstants.BINARY_EXTENSIONS -> ViewerKind.BINARY
+            else -> ViewerKind.TEXT
+        }
     }
 
     private fun readyFromLocalFile(
@@ -195,12 +230,10 @@ class ArtifactLoader(
         sourceKey: String,
         mimeOverride: String? = null
     ): ArtifactState.Ready {
-        val extension = name.substringAfterLast('.', "").lowercase()
-        val mime = resolveMime(
-            extension,
-            MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: mimeOverride
-        )
-        return when (classifyKind(extension, mime)) {
+        val extension = extractFileExtension(name)
+        val mime = resolveMime(extension, mimeOverride)
+        val kind = classifyKind(extension, mime)
+        return when (kind) {
             ViewerKind.IMAGE -> ArtifactState.Ready(
                 name = name,
                 path = displayPath,
@@ -226,7 +259,7 @@ class ArtifactLoader(
                 sourceKey = sourceKey
             )
             ViewerKind.TEXT, ViewerKind.MARKDOWN -> {
-                val maxBytes = MAX_TEXT_PREVIEW_BYTES
+                val maxBytes = OrchConstants.MAX_TEXT_FILE_BYTES.toInt()
                 val totalLen = file.length()
                 val truncated = totalLen > maxBytes
                 val rawBytes = file.inputStream().use { input ->
@@ -240,19 +273,27 @@ class ArtifactLoader(
                     }
                     if (read == limit) buf else buf.copyOf(read)
                 }
-                val isBin = rawBytes.take(8192).any { it == 0.toByte() }
+                val scanLimit = minOf(rawBytes.size, 8192)
+                var isBin = false
+                for (i in 0 until scanLimit) {
+                    if (rawBytes[i] == 0.toByte()) {
+                        isBin = true
+                        break
+                    }
+                }
                 if (isBin) {
                     ArtifactState.Ready(name, displayPath, mime, totalLen, ArtifactContent.DownloadOnly, sourceKey)
                 } else {
+                    val safeLen = if (truncated) utf8SafeLength(rawBytes) else rawBytes.size
                     ArtifactState.Ready(
                         name = name,
                         path = displayPath,
                         mime = mime,
                         sizeBytes = totalLen,
                         content = ArtifactContent.Text(
-                            text = rawBytes.toString(Charsets.UTF_8),
+                            text = String(rawBytes, 0, safeLen, Charsets.UTF_8),
                             truncated = truncated,
-                            markdown = extension in OrchConstants.MARKDOWN_EXTENSIONS
+                            markdown = kind == ViewerKind.MARKDOWN
                         ),
                         sourceKey = sourceKey
                     )
@@ -261,13 +302,22 @@ class ArtifactLoader(
         }
     }
 
+    private fun utf8SafeLength(bytes: ByteArray): Int {
+        var len = bytes.size
+        while (len > 0 && (bytes[len - 1].toInt() and 0xC0) == 0x80) {
+            len -= 1
+        }
+        if (len > 0 && (bytes[len - 1].toInt() and 0xC0) == 0xC0) {
+            len -= 1
+        }
+        return len
+    }
+
     private suspend fun copyContentUri(uri: Uri, key: String, name: String): File {
         val activeResolver = resolver ?: throw apiError(404, "Unable to open $name.")
-        val file = cacheMutex.withLock {
+        val (file, epoch) = cacheMutex.withLock {
             ensureRootLocked()
-            val targetFile = targetFileLocked("local-uri", key, name)
-            if (targetFile.isFile && targetFile.length() > 0L) return targetFile
-            targetFile
+            targetFileLocked("local-uri", key, name) to cacheEpoch
         }
         val partial = File(file.parentFile, "${file.name}.${UUID.randomUUID()}.part")
         try {
@@ -281,6 +331,9 @@ class ArtifactLoader(
             throw t
         }
         cacheMutex.withLock {
+            if (cacheEpoch != epoch) {
+                return partial
+            }
             file.parentFile?.mkdirs()
             if (!partial.renameTo(file)) {
                 partial.delete()
@@ -297,7 +350,7 @@ class ArtifactLoader(
                     val rawUri = path.substringBefore("#name=")
                     copyContentUri(rawUri.toUri(), path, name)
                 }
-                else -> cachedOrFetch(workspace, path, name)
+                else -> cachedOrFetch(normalizeWorkspacePath(workspace), path, name)
             }
         }
 
@@ -309,17 +362,21 @@ class ArtifactLoader(
         return existing ?: fetch(workspace, path, name)
     }
 
+    private fun cacheKey(workspace: String, path: String): String = when {
+        path.startsWith("content://") -> "local-uri|$path"
+        else -> "${normalizeWorkspacePath(workspace)}|${normalizeFilePath(path)}"
+    }
+
     private fun targetFileLocked(workspace: String, path: String, name: String): File {
-        val keyPath = if (path.startsWith("content://")) path else normalizeFilePath(path)
-        val folder = UUID.nameUUIDFromBytes("$workspace|$keyPath".toByteArray()).toString()
+        val folder = UUID.nameUUIDFromBytes(cacheKey(workspace, path).toByteArray(Charsets.UTF_8)).toString()
         val safe = name.replace(UNSAFE, "_").trim('.').take(100).ifEmpty { "file" }
         return File(File(root, folder).apply { mkdirs() }, safe)
     }
 
     private suspend fun fetch(workspace: String, path: String, name: String): File {
-        val file = cacheMutex.withLock {
+        val (file, epoch) = cacheMutex.withLock {
             ensureRootLocked()
-            targetFileLocked(workspace, path, name)
+            targetFileLocked(workspace, path, name) to cacheEpoch
         }
         val partial = File(file.parentFile, "${file.name}.${UUID.randomUUID()}.part")
         try {
@@ -329,6 +386,9 @@ class ArtifactLoader(
             throw failure
         }
         cacheMutex.withLock {
+            if (cacheEpoch != epoch) {
+                return partial
+            }
             file.parentFile?.mkdirs()
             if (!partial.renameTo(file)) {
                 partial.delete()
@@ -339,9 +399,13 @@ class ArtifactLoader(
     }
 
     private companion object {
-        const val MAX_TEXT_PREVIEW_BYTES = 512 * 1024
         val UNSAFE = Regex("[^A-Za-z0-9._-]")
     }
+}
+
+fun normalizeWorkspacePath(workspacePath: String?): String {
+    val trimmed = workspacePath?.trim().orEmpty()
+    return if (trimmed.length > 1) trimmed.trimEnd('/') else trimmed
 }
 
 fun normalizeFilePath(path: String): String =

@@ -75,6 +75,7 @@ import com.orch.app.ui.theme.OrchMotion
 import com.orch.app.ui.theme.OrchShimmerText
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import java.text.DateFormat
@@ -82,7 +83,7 @@ import java.util.Date
 import java.util.Locale
 
 private fun stringifyElement(el: JsonElement?): String = when (el) {
-    null -> ""
+    null, JsonNull -> ""
     is JsonPrimitive -> el.contentOrNull ?: el.toString()
     else -> el.toString()
 }
@@ -90,6 +91,7 @@ private fun stringifyElement(el: JsonElement?): String = when (el) {
 @Composable
 fun ChatRowView(
     row: ChatRow,
+    submittingInteractions: Set<String> = emptySet(),
     connectorIcons: Map<String, String> = emptyMap(),
     onOpenFile: (String) -> Unit,
     onApproveTool: ((String, ApprovalDecision) -> Unit)? = null,
@@ -98,13 +100,25 @@ fun ChatRowView(
     when (row) {
         is UserRow -> UserBubble(row)
         is WorkRow -> WorkBlock(row, connectorIcons, onOpenFile)
-        is TextRow -> ChatMarkdown(row.text, incremental = row.live)
+        is TextRow -> SelectionContainer { ChatMarkdown(row.text, incremental = row.live) }
         is CompactionRow -> CompactionBanner(row.block)
         is PendingRow -> OrchShimmerText(row.label)
         is NoticeRow -> OrchBanner(text = row.text, isError = row.isError)
         is CopyRow -> CopyAction(row.text, ts = row.ts)
-        is ApprovalRow -> if (onApproveTool != null) InlineApprovalCard(row.interaction, onApproveTool)
-        is QuestionRow -> if (onRespondQuestion != null) InlineQuestionCard(row.interaction, onRespondQuestion)
+        is ApprovalRow -> if (onApproveTool != null) {
+            InlineApprovalCard(
+                interaction = row.interaction,
+                submitting = row.interaction.id in submittingInteractions,
+                onApprove = onApproveTool
+            )
+        }
+        is QuestionRow -> if (onRespondQuestion != null) {
+            InlineQuestionCard(
+                interaction = row.interaction,
+                submitting = row.interaction.id in submittingInteractions,
+                onRespond = onRespondQuestion
+            )
+        }
     }
 }
 
@@ -172,8 +186,8 @@ private fun UserBubble(
                         maxLines = if (expanded) Int.MAX_VALUE else USER_PROMPT_COLLAPSED_LINES,
                         overflow = TextOverflow.Ellipsis,
                         onTextLayout = { result ->
-                            if (!expanded && result.hasVisualOverflow) {
-                                hasOverflow = true
+                            if (!expanded) {
+                                hasOverflow = result.hasVisualOverflow
                             }
                         }
                     )
@@ -185,7 +199,6 @@ private fun UserBubble(
                         modifier = Modifier
                             .padding(top = 4.dp)
                             .minimumInteractiveComponentSize()
-                            .heightIn(min = 34.dp)
                             .clip(MaterialTheme.shapes.extraSmall)
                             .clickable(role = Role.Button) { expanded = !expanded }
                             .padding(horizontal = 4.dp, vertical = 4.dp)
@@ -223,7 +236,8 @@ private fun AttachmentChip(
     attachment: AttachmentInput,
 ) {
     val imageModel = attachment.dataUrl
-    val isImage = attachment.mime.startsWith("image/")
+    val normalizedMime = attachment.mime.trim().lowercase(Locale.ROOT)
+    val isImage = normalizedMime.startsWith("image/")
     val imageDescription = remember(attachment) {
         listOfNotNull(attachment.name, attachment.mime.takeIf { it.isNotBlank() }).joinToString(", ")
     }
@@ -241,13 +255,13 @@ private fun AttachmentChip(
             modifier = imageTileModifier
         )
         else -> {
-            val detailLabel = remember(attachment.mime) {
-                attachment.mime
+            val detailLabel = remember(normalizedMime) {
+                normalizedMime
                     .substringAfter('/', "")
                     .substringBefore(';')
                     .trim()
                     .takeIf { it.isNotEmpty() && it != "octet-stream" }
-                    ?.uppercase(Locale.US)
+                    ?.uppercase(Locale.ROOT)
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -293,7 +307,7 @@ private fun liveWorkStatus(items: List<WorkedItem>): String {
                 .replace(Whitespace, " ")
                 .trim()
             val prefix = if (item.status == WorkedToolCallStatus.WAITING_APPROVAL) {
-                "Waiting approval: ${item.display.label}"
+                "Waiting approval: ${item.display.activeLabel}"
             } else {
                 item.display.activeLabel
             }
@@ -312,7 +326,7 @@ private fun WorkBlock(
     connectorIcons: Map<String, String>,
     onOpenFile: (String) -> Unit
 ) {
-    var toggled by rememberSaveable(row.key, row.live) { mutableStateOf<Boolean?>(null) }
+    var toggled by rememberSaveable(row.key) { mutableStateOf<Boolean?>(null) }
     val open = toggled ?: row.live
     val liveMs = rememberLiveDurationMs(row.live, row.startedAt, row.finishedAt, row.durationMs)
     val dur = formatDurationSeconds(liveMs, live = row.live)
@@ -339,7 +353,7 @@ private fun WorkBlock(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
-                .heightIn(min = 32.dp)
+                .minimumInteractiveComponentSize()
                 .clip(MaterialTheme.shapes.extraSmall)
                 .then(
                     if (hasItems) {
@@ -393,15 +407,17 @@ private fun WorkBlock(
                             color = dividerColor,
                             start = Offset(0f, 0f),
                             end = Offset(0f, size.height),
-                            strokeWidth = 1.dp.toPx()
+                            strokeWidth = OrchDimens.DividerThickness.toPx()
                         )
                     }
                     .padding(start = 12.dp)
             ) {
                 row.items.forEach { item ->
-                    when (item) {
-                        is WorkedItem.Thought -> ThinkingBlock(item)
-                        is WorkedItem.ToolCall -> ToolRow(item, connectorIcons, onOpenFile)
+                    androidx.compose.runtime.key(item.id) {
+                        when (item) {
+                            is WorkedItem.Thought -> ThinkingBlock(item)
+                            is WorkedItem.ToolCall -> ToolRow(item, connectorIcons, onOpenFile)
+                        }
                     }
                 }
             }
@@ -411,16 +427,16 @@ private fun WorkBlock(
 
 @Composable
 private fun CompactionBanner(block: TimelineBlock.Compaction) {
-    val live = block.finishedAt == null
+    val live = block.status == "running"
     val liveMs = rememberLiveDurationMs(live, block.startedAt, block.finishedAt, block.durationMs)
     val dur = formatDurationSeconds(liveMs, live = live)
     val label = when {
-        block.status == "running" ->
+        live ->
             if (dur != null) "Compacting context (${block.thresholdPct}%) · $dur"
             else "Compacting context (${block.thresholdPct}%)"
         block.status == "failed" -> "Context compaction failed"
         else -> buildString {
-            append("Context compacted (${block.tokensBefore} -> ${block.tokensAfter ?: 0L})")
+            append("Context compacted (${formatTokenCount(block.tokensBefore)} → ${formatTokenCount(block.tokensAfter ?: 0L)})")
             if (dur != null) append(" · $dur")
         }
     }
@@ -434,8 +450,9 @@ private fun CompactionBanner(block: TimelineBlock.Compaction) {
 @Composable
 private fun ThinkingBlock(item: WorkedItem.Thought) {
     val active = item.finishedAt == null
-    var toggled by rememberSaveable(item.id, active) { mutableStateOf<Boolean?>(null) }
-    val open = toggled ?: active
+    val hasContent = item.text.isNotBlank()
+    var toggled by rememberSaveable(item.id) { mutableStateOf<Boolean?>(null) }
+    val open = hasContent && (toggled ?: active)
     val liveMs = rememberLiveDurationMs(active, item.startedAt, item.finishedAt, item.durationMs)
     val dur = formatDurationSeconds(liveMs, live = active)
     val label = if (active) {
@@ -455,13 +472,22 @@ private fun ThinkingBlock(item: WorkedItem.Thought) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
-                .heightIn(min = 32.dp)
+                .minimumInteractiveComponentSize()
                 .clip(MaterialTheme.shapes.extraSmall)
-                .clickable(role = Role.Button) { toggled = !open }
+                .then(
+                    if (hasContent) {
+                        Modifier.clickable(role = Role.Button) { toggled = !open }
+                    } else {
+                        Modifier
+                    }
+                )
                 .padding(vertical = 4.dp)
         ) {
             if (active) {
-                OrchShimmerText(label)
+                OrchShimmerText(
+                    text = label,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
             } else {
                 Text(
                     text = label,
@@ -469,35 +495,42 @@ private fun ThinkingBlock(item: WorkedItem.Thought) {
                         fontWeight = FontWeight.Medium,
                         fontFeatureSettings = "tnum"
                     ),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
             }
-            Codicon(
-                glyph = Codicons.ChevronRight,
-                contentDescription = if (open) "Collapse thinking" else "Expand thinking",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                size = 15.dp,
-                autoMirror = true,
-                modifier = Modifier.rotate(chevronRotation)
-            )
+            if (hasContent) {
+                Codicon(
+                    glyph = Codicons.ChevronRight,
+                    contentDescription = if (open) "Collapse thinking" else "Expand thinking",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    size = 15.dp,
+                    autoMirror = true,
+                    modifier = Modifier.rotate(chevronRotation)
+                )
+            }
         }
         AnimatedVisibility(
-            visible = open,
+            visible = open && hasContent,
             enter = OrchMotion.DisclosureEnter,
             exit = OrchMotion.DisclosureExit
         ) {
-            Box(
-                modifier = Modifier
-                    .padding(start = 12.dp, top = 4.dp, bottom = 4.dp)
-                    .heightIn(max = 260.dp)
-                    .verticalScroll(rememberScrollState())
-            ) {
-                ChatMarkdown(
-                    text = if (active) item.text.trimStart('\n') else item.text.trim(),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    compact = true,
-                    incremental = active
-                )
+            SelectionContainer {
+                Box(
+                    modifier = Modifier
+                        .padding(start = 12.dp, top = 4.dp, bottom = 4.dp)
+                        .heightIn(max = 220.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    ChatMarkdown(
+                        text = if (active) item.text.trimStart('\n') else item.text.trim(),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        compact = true,
+                        incremental = active
+                    )
+                }
             }
         }
     }
@@ -513,8 +546,9 @@ private fun ToolRow(
     val output = remember(item.result) { stringifyElement(item.result).trim() }
     val display = item.display
     val expandable = output.isNotEmpty()
-    val live = item.status == WorkedToolCallStatus.RUNNING || item.status == WorkedToolCallStatus.WAITING_APPROVAL
-    val isFailed = item.status == WorkedToolCallStatus.ERROR || item.status == WorkedToolCallStatus.DENIED
+    val waitingApproval = item.status == WorkedToolCallStatus.WAITING_APPROVAL
+    val live = item.status == WorkedToolCallStatus.RUNNING || waitingApproval
+    val isFailed = item.isError || item.status == WorkedToolCallStatus.ERROR || item.status == WorkedToolCallStatus.DENIED
 
     val chevronRotation by animateFloatAsState(
         targetValue = if (expanded) 90f else 0f,
@@ -527,7 +561,7 @@ private fun ToolRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
-                .heightIn(min = 32.dp)
+                .minimumInteractiveComponentSize()
                 .clip(MaterialTheme.shapes.extraSmall)
                 .then(
                     if (expandable) {
@@ -540,14 +574,17 @@ private fun ToolRow(
         ) {
             if (live) {
                 OrchShimmerText(
-                    text = display.activeLabel,
+                    text = if (waitingApproval) "Waiting approval" else display.activeLabel,
                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
                 )
             } else {
                 Text(
                     text = display.label,
                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
             }
             ToolTarget(display, connectorIcons, onOpenFile, Modifier.weight(1f, fill = false))
@@ -582,20 +619,22 @@ private fun ToolRow(
                     .padding(top = 4.dp, bottom = 6.dp)
             ) {
                 if (output.isNotEmpty()) {
-                    Text(
-                        text = output,
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 220.dp)
-                            .clip(MaterialTheme.shapes.small)
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f))
-                            .border(OrchGlass.CardBorder, MaterialTheme.shapes.small)
-                            .verticalScroll(rememberScrollState())
-                            .horizontalScroll(rememberScrollState())
-                            .padding(10.dp)
-                    )
+                    SelectionContainer {
+                        Text(
+                            text = output,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 220.dp)
+                                .clip(MaterialTheme.shapes.small)
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f))
+                                .border(OrchGlass.CardBorder, MaterialTheme.shapes.small)
+                                .verticalScroll(rememberScrollState())
+                                .horizontalScroll(rememberScrollState())
+                                .padding(10.dp)
+                        )
+                    }
                 }
             }
         }
@@ -608,7 +647,7 @@ private fun toolIconGlyph(icon: ToolIcon): String = when (icon) {
     ToolIcon.GLOBE -> Codicons.Globe
     ToolIcon.BOOK -> Codicons.Book
     ToolIcon.CPU -> Codicons.Chip
-    ToolIcon.ZAP_OFF -> Codicons.Flame
+    ToolIcon.ZAP_OFF -> Codicons.Warning
     ToolIcon.FOLDER -> Codicons.Folder
     ToolIcon.FILE -> Codicons.File
 }
@@ -670,13 +709,15 @@ private fun ToolTarget(
 @Composable
 private fun FileTag(display: ToolDisplay, filename: String, onOpenFile: (String) -> Unit, modifier: Modifier) {
     val path = display.fullPath
+    val clickable = display.opensArtifact && path != null
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         modifier = modifier
+            .then(if (clickable) Modifier.minimumInteractiveComponentSize() else Modifier)
             .clip(MaterialTheme.shapes.extraSmall)
             .then(
-                if (display.opensArtifact && path != null) {
+                if (clickable) {
                     Modifier.clickable(role = Role.Button) { onOpenFile(path) }
                 } else {
                     Modifier
@@ -717,7 +758,8 @@ private fun CopyAction(
     clipLabel: String = "response",
     alignEnd: Boolean = false
 ) {
-    val timeText = remember(ts) { formatMessageTime(ts) }
+    val locale = Locale.getDefault()
+    val timeText = remember(ts, locale) { formatMessageTime(ts) }
     val hasCopy = text.isNotBlank()
     if (!hasCopy && timeText == null) return
 
@@ -742,7 +784,7 @@ private fun CopyAction(
                 clipLabel = clipLabel,
                 contentDescription = contentDescription,
                 iconSize = 16.dp,
-                buttonSize = 32.dp,
+                buttonSize = OrchDimens.TouchTarget,
                 defaultTint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
             )
         }
@@ -777,17 +819,13 @@ private fun rememberLiveDurationMs(
     finishedAt: Long?,
     durationMs: Long?,
 ): Long? {
-    var liveMs by remember(startedAt, finishedAt, durationMs) {
-        mutableLongStateOf(
-            if (!active) {
-                durationMs ?: finishedAt?.let { (it - startedAt).coerceAtLeast(0L) } ?: -1L
-            } else {
-                (System.currentTimeMillis() - startedAt).coerceAtLeast(0L)
-            }
-        )
+    if (!active) {
+        return durationMs ?: finishedAt?.let { (it - startedAt).coerceAtLeast(0L) }
     }
-    LaunchedEffect(active, startedAt, finishedAt, durationMs) {
-        if (!active) return@LaunchedEffect
+    var liveMs by remember(active, startedAt) {
+        mutableLongStateOf((System.currentTimeMillis() - startedAt).coerceAtLeast(0L))
+    }
+    LaunchedEffect(active, startedAt) {
         val baseMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(0L)
         val anchor = SystemClock.elapsedRealtime()
         liveMs = baseMs
@@ -796,9 +834,5 @@ private fun rememberLiveDurationMs(
             liveMs = baseMs + (SystemClock.elapsedRealtime() - anchor).coerceAtLeast(0L)
         }
     }
-    return if (active) {
-        liveMs.takeIf { it >= 0L }
-    } else {
-        durationMs ?: finishedAt?.let { (it - startedAt).coerceAtLeast(0L) }
-    }
+    return liveMs.takeIf { it >= 0L }
 }

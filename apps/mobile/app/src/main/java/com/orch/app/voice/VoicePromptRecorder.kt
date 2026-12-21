@@ -18,12 +18,14 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 class VoicePromptRecorder {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lifecycleMutex = Mutex()
     private val stateMutex = Mutex()
     private val recording = AtomicBoolean(false)
+    private val sessionGen = AtomicLong(0L)
     private var audioRecord: AudioRecord? = null
     private var captureJob: Job? = null
     @Volatile
@@ -35,10 +37,12 @@ class VoicePromptRecorder {
         onLimit: () -> Unit,
         onError: (String) -> Unit
     ): Result<Unit> = withContext(Dispatchers.IO) {
+        val myGen = sessionGen.incrementAndGet()
         runCatchingSuspend {
             lifecycleMutex.withLock {
                 stopAndRelease()
                 if (closed) error("Microphone recorder has been closed.")
+                if (sessionGen.get() != myGen) return@withLock
 
                 val minBuf = AudioRecord.getMinBufferSize(
                     SAMPLE_RATE,
@@ -64,48 +68,86 @@ class VoicePromptRecorder {
 
                 try {
                     record.startRecording()
-                } catch (failure: Throwable) {
-                    runCatching { record.release() }
-                    throw failure
-                }
-
-                stateMutex.withLock {
-                    audioRecord = record
-                    recording.set(true)
-                    captureJob = scope.launch {
-                        val buf = ByteArray(CHUNK_BYTES)
-                        var totalBytes = 0L
-                        try {
-                            while (isActive && recording.get()) {
-                                val n = record.read(buf, 0, buf.size)
-                                if (n > 0) {
-                                    totalBytes += n
-                                    onChunk(if (n == buf.size) buf.copyOf() else buf.copyOfRange(0, n))
-                                    if (totalBytes >= MAX_BYTES) {
-                                        recording.set(false)
-                                        onLimit()
-                                        break
-                                    }
-                                } else if (n < 0) {
-                                    OrchSentry.captureMessage(
-                                        message = "AudioRecord read failed with code $n",
-                                        area = "voice",
-                                        action = "audio_read_error",
-                                        extras = mapOf("code" to n)
-                                    )
-                                    if (recording.compareAndSet(true, false)) {
-                                        onError("Microphone recording was interrupted.")
-                                    }
-                                    break
-                                }
-                            }
-                        } catch (ce: CancellationException) {
-                            throw ce
-                        } finally {
+                    if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                        error("Microphone is unavailable.")
+                    }
+                    stateMutex.withLock {
+                        if (closed || sessionGen.get() != myGen) {
                             runCatching { record.stop() }
                             runCatching { record.release() }
+                            return@withLock
+                        }
+                        audioRecord = record
+                        recording.set(true)
+                        captureJob = scope.launch {
+                            val buf = ByteArray(CHUNK_BYTES)
+                            var totalBytes = 0L
+                            try {
+                                while (isActive && recording.get() && sessionGen.get() == myGen) {
+                                    val n = record.read(buf, 0, buf.size)
+                                    if (!recording.get() || sessionGen.get() != myGen) break
+                                    if (n > 0) {
+                                        val remaining = (MAX_BYTES - totalBytes).coerceAtLeast(0L).toInt()
+                                        val emitLen = minOf(n, remaining)
+                                        if (emitLen > 0) {
+                                            totalBytes += emitLen
+                                            onChunk(if (emitLen == buf.size) buf.copyOf() else buf.copyOfRange(0, emitLen))
+                                        }
+                                        if (totalBytes >= MAX_BYTES) {
+                                            if (recording.compareAndSet(true, false)) {
+                                                onLimit()
+                                            }
+                                            break
+                                        }
+                                    } else if (n < 0) {
+                                        OrchSentry.captureMessage(
+                                            message = "AudioRecord read failed with code $n",
+                                            area = "voice",
+                                            action = "audio_read_error",
+                                            extras = mapOf("code" to n)
+                                        )
+                                        if (recording.compareAndSet(true, false)) {
+                                            onError("Microphone recording was interrupted.")
+                                        }
+                                        break
+                                    }
+                                }
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (t: Throwable) {
+                                OrchSentry.captureError(t, area = "voice", action = "capture_loop")
+                                if (recording.compareAndSet(true, false)) {
+                                    runCatching { onError("Microphone recording was interrupted.") }
+                                }
+                            } finally {
+                                runCatching { record.stop() }
+                                runCatching { record.release() }
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                                    stateMutex.withLock {
+                                        if (audioRecord === record) {
+                                            audioRecord = null
+                                            captureJob = null
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
+                } catch (failure: Throwable) {
+                    val ownsRecord = stateMutex.withLock {
+                        if (audioRecord === record) {
+                            audioRecord = null
+                            captureJob = null
+                            false
+                        } else {
+                            true
+                        }
+                    }
+                    if (ownsRecord) {
+                        runCatching { record.stop() }
+                        runCatching { record.release() }
+                    }
+                    throw failure
                 }
             }
         }.onFailure { err ->
@@ -114,10 +156,13 @@ class VoicePromptRecorder {
     }
 
     fun stop() {
+        val targetGen = sessionGen.incrementAndGet()
         recording.set(false)
         scope.launch {
             lifecycleMutex.withLock {
-                stopAndRelease()
+                if (sessionGen.get() == targetGen) {
+                    stopAndRelease()
+                }
             }
         }
     }
@@ -132,13 +177,20 @@ class VoicePromptRecorder {
             captureJob = null
             audioRecord = null
         }
-        recToStop?.let { runCatching { it.stop() } }
         jobToJoin?.cancel()
-        jobToJoin?.join()
+        if (jobToJoin == null) {
+            recToStop?.let {
+                runCatching { it.stop() }
+                runCatching { it.release() }
+            }
+        } else {
+            jobToJoin.join()
+        }
     }
 
     fun shutdown() {
         closed = true
+        sessionGen.incrementAndGet()
         recording.set(false)
         scope.launch {
             lifecycleMutex.withLock {

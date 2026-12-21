@@ -11,6 +11,7 @@ import com.orch.app.ui.theme.OrchSyntaxPunctuation
 import com.orch.app.ui.theme.OrchSyntaxString
 import com.orch.app.ui.theme.OrchSyntaxTag
 import com.orch.app.ui.theme.OrchSyntaxType
+import java.util.Locale
 
 private val CommentStyle = SpanStyle(color = OrchSyntaxComment)
 private val KeywordStyle = SpanStyle(color = OrchSyntaxKeyword)
@@ -23,13 +24,18 @@ private val PunctuationStyle = SpanStyle(color = OrchSyntaxPunctuation)
 
 private enum class SyntaxLanguage {
     C_LIKE,
+    RUST,
+    HCL,
     PYTHON,
     SHELL,
     JSON,
+    JSONC,
     YAML,
     TOML,
+    INI,
     MARKUP,
     CSS,
+    SCSS,
     SQL,
     DIFF,
     MARKDOWN,
@@ -73,19 +79,26 @@ private val CONSTANTS = setOf(
 
 private val BUILTIN_TYPES = setOf(
     "any", "bool", "boolean", "byte", "char", "double", "f32", "f64", "float", "i8", "i16", "i32",
-    "i64", "i128", "int", "isize", "long", "never", "number", "object", "short", "str", "string",
-    "symbol", "u8", "u16", "u32", "u64", "u128", "uint", "unknown", "usize", "void", "Int", "Long",
+    "i64", "i128", "int", "isize", "long", "never", "number", "short", "str", "string",
+    "symbol", "u8", "u16", "u32", "u64", "u128", "uint", "unknown", "usize", "Int", "Long",
     "Double", "Float", "Boolean", "String", "Unit", "Nothing", "Any", "Byte", "Short", "Char",
     "List", "Map", "Set", "Sequence", "Array", "Pair", "Triple", "Result", "Flow", "StateFlow",
     "MutableStateFlow", "Modifier", "Color", "Dp", "TextStyle", "AnnotatedString", "Promise",
     "Record", "Partial", "Required", "Readonly", "Pick", "Omit"
 )
 
+private const val MAX_HIGHLIGHT_LINES = 5000
+private const val MAX_HIGHLIGHT_CHARS = 250_000
+
 fun highlightCodeBlock(code: String, language: String?): AnnotatedString {
     val normalized = code.replace("\r\n", "\n").replace('\r', '\n').replace("\t", "    ")
     if (normalized.isEmpty()) return AnnotatedString("")
+    val rawLines = normalized.split('\n')
+    if (normalized.length > MAX_HIGHLIGHT_CHARS || rawLines.size > MAX_HIGHLIGHT_LINES) {
+        return AnnotatedString(normalized)
+    }
     val lang = resolveLanguage(language)
-    val lines = highlightNormalizedLines(normalized.split('\n'), lang)
+    val lines = highlightNormalizedLines(rawLines, lang)
     return buildAnnotatedString {
         lines.forEachIndexed { index, line ->
             if (index > 0) append('\n')
@@ -102,41 +115,57 @@ fun highlightCodeLines(code: String, fileName: String): List<AnnotatedString> {
 }
 
 private fun resolveLanguageFromFileName(fileName: String): SyntaxLanguage {
-    val base = fileName.substringAfterLast('/').lowercase()
+    val base = fileName.substringAfterLast('/').substringAfterLast('\\').lowercase(Locale.ROOT)
     return when {
         base == "dockerfile" || base.startsWith("dockerfile.") -> SyntaxLanguage.SHELL
-        base == "makefile" || base == "gnumakefile" -> SyntaxLanguage.SHELL
+        base == "makefile" || base == "gnumakefile" || base == "makefile.am" || base == "makefile.in" || base == "cmakelists.txt" -> SyntaxLanguage.SHELL
+        base == "gradlew" -> SyntaxLanguage.SHELL
         base.startsWith(".env") -> SyntaxLanguage.SHELL
-        else -> resolveLanguage(base.substringAfterLast('.', ""))
+        base.startsWith(".") && base.indexOf('.', 1) < 0 -> SyntaxLanguage.PLAIN
+        else -> {
+            val ext = base.substringAfterLast('.', "")
+            if (ext == base) SyntaxLanguage.PLAIN else resolveLanguage(ext)
+        }
     }
 }
 
 private fun resolveLanguage(hint: String?): SyntaxLanguage {
-    val key = hint?.trim()?.lowercase()?.removePrefix(".") ?: return SyntaxLanguage.C_LIKE
+    val key = hint?.trim()?.lowercase(Locale.ROOT)?.removePrefix(".") ?: return SyntaxLanguage.PLAIN
     return when (key) {
         "", "txt", "text", "plain", "log" -> SyntaxLanguage.PLAIN
+        "rs", "rust" -> SyntaxLanguage.RUST
+        "hcl", "tf", "tfvars", "terraform" -> SyntaxLanguage.HCL
         "kt", "kts", "kotlin", "java", "js", "mjs", "cjs", "jsx", "ts", "mts", "cts", "tsx",
-        "c", "h", "cc", "cpp", "cxx", "hpp", "cs", "csharp", "go", "rs", "rust", "swift",
-        "dart", "scala", "groovy", "gradle", "php", "zig", "proto", "graphql", "gql", "sol",
-        "svelte", "vue", "astro", "prisma", "hcl", "tf", "terraform" -> SyntaxLanguage.C_LIKE
-        "py", "python", "rb", "ruby", "r", "pl", "perl", "ex", "exs", "elixir" -> SyntaxLanguage.PYTHON
-        "sh", "bash", "zsh", "shell", "shellscript", "fish", "ps1", "powershell",
-        "dockerfile", "docker", "makefile", "make", "env" -> SyntaxLanguage.SHELL
-        "json", "jsonc", "json5", "arb" -> SyntaxLanguage.JSON
+        "c", "h", "cc", "cpp", "cxx", "hh", "hpp", "hxx", "cs", "csx", "csharp", "go", "swift",
+        "dart", "scala", "sc", "groovy", "gradle", "php", "phtml", "zig", "proto", "graphql", "gql",
+        "sol", "prisma" -> SyntaxLanguage.C_LIKE
+        "py", "pyi", "pyw", "python", "rb", "ruby", "r", "pl", "perl", "ex", "exs", "elixir" -> SyntaxLanguage.PYTHON
+        "sh", "bash", "zsh", "shell", "shellscript", "fish", "ash", "dash", "ksh", "csh",
+        "ps1", "psm1", "psd1", "powershell", "dockerfile", "docker", "makefile", "make", "mk", "env" -> SyntaxLanguage.SHELL
+        "json", "jsonl", "ndjson", "arb" -> SyntaxLanguage.JSON
+        "jsonc", "json5" -> SyntaxLanguage.JSONC
         "yaml", "yml" -> SyntaxLanguage.YAML
-        "toml", "ini", "cfg", "conf", "properties" -> SyntaxLanguage.TOML
-        "xml", "html", "htm", "svg", "xhtml", "plist", "xaml" -> SyntaxLanguage.MARKUP
-        "css", "scss", "sass", "less" -> SyntaxLanguage.CSS
-        "sql", "psql", "sqlite" -> SyntaxLanguage.SQL
+        "toml" -> SyntaxLanguage.TOML
+        "ini", "cfg", "conf", "cnf", "properties" -> SyntaxLanguage.INI
+        "xml", "xsl", "xslt", "xsd", "html", "htm", "svg", "xhtml", "plist", "xaml",
+        "csproj", "fsproj", "vbproj", "svelte", "vue", "astro" -> SyntaxLanguage.MARKUP
+        "css", "pcss" -> SyntaxLanguage.CSS
+        "scss", "sass", "less" -> SyntaxLanguage.SCSS
+        "sql", "psql", "ddl", "dml" -> SyntaxLanguage.SQL
         "diff", "patch" -> SyntaxLanguage.DIFF
-        "md", "markdown", "mdx" -> SyntaxLanguage.MARKDOWN
-        else -> SyntaxLanguage.C_LIKE
+        "md", "markdown", "mdown", "mkdn", "mdx" -> SyntaxLanguage.MARKDOWN
+        else -> SyntaxLanguage.PLAIN
     }
 }
 
 private data class BlockState(
     var inBlockComment: Boolean = false,
     var inXmlComment: Boolean = false,
+    var inCdata: Boolean = false,
+    var inXmlTag: Boolean = false,
+    var inFence: Boolean = false,
+    var fenceChar: Char = '\u0000',
+    var fenceLength: Int = 0,
     var stringQuote: String? = null
 )
 
@@ -151,16 +180,21 @@ private fun highlightNormalizedLines(
     return lines.map { line ->
         when (lang) {
             SyntaxLanguage.DIFF -> highlightDiffLine(line)
-            SyntaxLanguage.MARKDOWN -> highlightMarkdownLine(line)
-            SyntaxLanguage.JSON -> highlightJsonLine(line)
+            SyntaxLanguage.MARKDOWN -> highlightMarkdownLine(line, state)
+            SyntaxLanguage.JSON -> highlightJsonLine(line, state, allowComments = false)
+            SyntaxLanguage.JSONC -> highlightJsonLine(line, state, allowComments = true)
             SyntaxLanguage.YAML -> highlightYamlLine(line)
             SyntaxLanguage.TOML -> highlightTomlLine(line)
+            SyntaxLanguage.INI -> highlightIniLine(line)
             SyntaxLanguage.MARKUP -> highlightMarkupLine(line, state)
-            SyntaxLanguage.CSS -> highlightCssLine(line, state)
+            SyntaxLanguage.CSS -> highlightCssLine(line, state, allowLineComments = false)
+            SyntaxLanguage.SCSS -> highlightCssLine(line, state, allowLineComments = true)
             SyntaxLanguage.SQL -> highlightSqlLine(line, state)
             SyntaxLanguage.SHELL -> highlightShellLine(line)
-            SyntaxLanguage.PYTHON -> highlightCodeLine(line, state, hashComments = true, slashComments = false)
-            SyntaxLanguage.C_LIKE -> highlightCodeLine(line, state, hashComments = false, slashComments = true)
+            SyntaxLanguage.PYTHON -> highlightCodeLine(line, state, hashComments = true, slashComments = false, isRust = false)
+            SyntaxLanguage.HCL -> highlightCodeLine(line, state, hashComments = true, slashComments = true, isRust = false)
+            SyntaxLanguage.RUST -> highlightCodeLine(line, state, hashComments = false, slashComments = true, isRust = true)
+            SyntaxLanguage.C_LIKE -> highlightCodeLine(line, state, hashComments = false, slashComments = true, isRust = false)
             SyntaxLanguage.PLAIN -> AnnotatedString(line)
         }
     }
@@ -169,7 +203,8 @@ private fun highlightNormalizedLines(
 private fun highlightDiffLine(line: String): AnnotatedString = buildAnnotatedString {
     append(line)
     val style = when {
-        line.startsWith("+++") || line.startsWith("---") || line.startsWith("diff ") -> TypeStyle
+        line.startsWith("+++ ") || line.startsWith("--- ") || line.startsWith("diff ") || line.startsWith("index ") -> TypeStyle
+        line == "+++" || line == "---" -> TypeStyle
         line.startsWith("@@") -> FunctionStyle
         line.startsWith("+") -> TagStyle
         line.startsWith("-") -> KeywordStyle
@@ -178,12 +213,30 @@ private fun highlightDiffLine(line: String): AnnotatedString = buildAnnotatedStr
     if (style != null) addStyle(style, 0, line.length)
 }
 
-private fun highlightMarkdownLine(line: String): AnnotatedString = buildAnnotatedString {
+private fun highlightMarkdownLine(line: String, state: BlockState): AnnotatedString = buildAnnotatedString {
     append(line)
     val trimmed = line.trimStart()
+    val fenceMarker = matchFenceMarker(trimmed)
+    if (state.inFence) {
+        if (fenceMarker != null && fenceMarker.first == state.fenceChar && fenceMarker.second >= state.fenceLength &&
+            trimmed.substring(fenceMarker.second).isBlank()
+        ) {
+            state.inFence = false
+            state.fenceChar = '\u0000'
+            state.fenceLength = 0
+        }
+        addStyle(CommentStyle, 0, line.length)
+        return@buildAnnotatedString
+    }
+    if (fenceMarker != null) {
+        state.inFence = true
+        state.fenceChar = fenceMarker.first
+        state.fenceLength = fenceMarker.second
+        addStyle(CommentStyle, 0, line.length)
+        return@buildAnnotatedString
+    }
     when {
-        trimmed.startsWith("#") -> addStyle(TagStyle, 0, line.length)
-        trimmed.startsWith("```") || trimmed.startsWith("~~~") -> addStyle(CommentStyle, 0, line.length)
+        isAtxHeading(trimmed) -> addStyle(TagStyle, 0, line.length)
         trimmed.startsWith(">") -> addStyle(CommentStyle, 0, line.length)
         trimmed.startsWith("- ") || trimmed.startsWith("* ") || trimmed.startsWith("+ ") -> {
             val idx = line.indexOfFirst { !it.isWhitespace() }
@@ -193,37 +246,99 @@ private fun highlightMarkdownLine(line: String): AnnotatedString = buildAnnotate
     var i = 0
     while (i < line.length) {
         if (line[i] == '`') {
-            val end = line.indexOf('`', i + 1)
-            if (end > i) {
-                addStyle(StringStyle, i, end + 1)
-                i = end + 1
+            var tickEnd = i
+            while (tickEnd < line.length && line[tickEnd] == '`') tickEnd++
+            val ticks = tickEnd - i
+            var search = tickEnd
+            var closeStart = -1
+            while (search < line.length) {
+                if (line[search] == '`') {
+                    var runEnd = search
+                    while (runEnd < line.length && line[runEnd] == '`') runEnd++
+                    if (runEnd - search == ticks) {
+                        closeStart = search
+                        break
+                    }
+                    search = runEnd
+                } else {
+                    search++
+                }
+            }
+            if (closeStart >= 0) {
+                addStyle(StringStyle, i, closeStart + ticks)
+                i = closeStart + ticks
                 continue
             }
+            i = tickEnd
+            continue
         }
         i++
     }
 }
 
-private fun highlightJsonLine(line: String): AnnotatedString = buildAnnotatedString {
+private fun matchFenceMarker(trimmed: String): Pair<Char, Int>? {
+    if (trimmed.length < 3) return null
+    val ch = trimmed[0]
+    if (ch != '`' && ch != '~') return null
+    var count = 0
+    while (count < trimmed.length && trimmed[count] == ch) count++
+    if (count < 3) return null
+    if (ch == '`' && trimmed.substring(count).contains('`')) return null
+    return ch to count
+}
+
+private fun isAtxHeading(trimmed: String): Boolean {
+    var count = 0
+    while (count < trimmed.length && trimmed[count] == '#') count++
+    if (count !in 1..6) return false
+    return count == trimmed.length || trimmed[count].isWhitespace()
+}
+
+private fun highlightJsonLine(
+    line: String,
+    state: BlockState,
+    allowComments: Boolean
+): AnnotatedString = buildAnnotatedString {
     append(line)
     val n = line.length
     var i = 0
     while (i < n) {
-        val c = line[i]
-        when {
-            c == '/' && i + 1 < n && line[i + 1] == '/' -> {
+        if (allowComments && state.inBlockComment) {
+            val end = line.indexOf("*/", i)
+            if (end < 0) {
                 addStyle(CommentStyle, i, n)
                 return@buildAnnotatedString
             }
+            addStyle(CommentStyle, i, end + 2)
+            state.inBlockComment = false
+            i = end + 2
+            continue
+        }
+        val c = line[i]
+        when {
+            allowComments && c == '/' && i + 1 < n && line[i + 1] == '/' -> {
+                addStyle(CommentStyle, i, n)
+                return@buildAnnotatedString
+            }
+            allowComments && c == '/' && i + 1 < n && line[i + 1] == '*' -> {
+                val end = line.indexOf("*/", i + 2)
+                if (end < 0) {
+                    addStyle(CommentStyle, i, n)
+                    state.inBlockComment = true
+                    return@buildAnnotatedString
+                }
+                addStyle(CommentStyle, i, end + 2)
+                i = end + 2
+            }
             c == '"' -> {
-                val end = scanQuoted(line, i, '"')
+                val end = scanQuoted(line, i, '"', allowEscapes = true)
                 var look = end
                 while (look < n && line[look].isWhitespace()) look++
                 val isKey = look < n && line[look] == ':'
                 addStyle(if (isKey) ConstantStyle else StringStyle, i, end)
                 i = end
             }
-            c == '-' && i + 1 < n && line[i + 1].isDigit() || c.isDigit() -> {
+            (c == '-' && i + 1 < n && line[i + 1].isDigit()) || c.isDigit() -> {
                 val end = scanNumber(line, i)
                 addStyle(ConstantStyle, i, end)
                 i = end
@@ -257,17 +372,22 @@ private fun highlightYamlLine(line: String): AnnotatedString = buildAnnotatedStr
         addStyle(PunctuationStyle, 0, n)
         return@buildAnnotatedString
     }
-    val colonIdx = findUnquotedChar(line, ':')
+    val colonIdx = findUnquotedChar(line, ':', hashComments = true, singleQuoteEscapes = false)
     val keyEnd = if (colonIdx > 0 && (colonIdx + 1 == n || line[colonIdx + 1].isWhitespace())) colonIdx else -1
     if (keyEnd > 0) {
-        val start = line.indexOfFirst { !it.isWhitespace() && it != '-' }.coerceAtLeast(0)
+        var start = line.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0)
+        if (start < keyEnd && line[start] == '-' && start + 1 < n && line[start + 1].isWhitespace()) {
+            addStyle(PunctuationStyle, start, start + 1)
+            start++
+            while (start < keyEnd && line[start].isWhitespace()) start++
+        }
         if (start < keyEnd) {
             addStyle(ConstantStyle, start, keyEnd)
         }
         addStyle(PunctuationStyle, keyEnd, keyEnd + 1)
     }
     val valueStart = if (keyEnd >= 0) keyEnd + 1 else 0
-    highlightSimpleValues(this, line, valueStart, hashComments = true)
+    highlightSimpleValues(this, line, valueStart, hashComments = true, singleQuoteEscapes = false)
 }
 
 private fun highlightTomlLine(line: String): AnnotatedString = buildAnnotatedString {
@@ -279,19 +399,63 @@ private fun highlightTomlLine(line: String): AnnotatedString = buildAnnotatedStr
         return@buildAnnotatedString
     }
     if (trimmed.startsWith("[")) {
-        val commentIdx = findUnquotedChar(line, '#')
+        val commentIdx = findUnquotedChar(line, '#', hashComments = true, singleQuoteEscapes = false)
         val headerEnd = if (commentIdx >= 0) commentIdx else line.length
         addStyle(TypeStyle, lead, headerEnd)
         if (commentIdx >= 0) addStyle(CommentStyle, commentIdx, line.length)
         return@buildAnnotatedString
     }
-    val eqIdx = findUnquotedChar(line, '=')
+    val eqIdx = findUnquotedChar(line, '=', hashComments = true, singleQuoteEscapes = false)
     if (eqIdx > 0) {
         addStyle(ConstantStyle, lead, eqIdx)
         addStyle(PunctuationStyle, eqIdx, eqIdx + 1)
-        highlightSimpleValues(this, line, eqIdx + 1, hashComments = true)
+        highlightSimpleValues(this, line, eqIdx + 1, hashComments = true, singleQuoteEscapes = false)
     } else {
-        highlightSimpleValues(this, line, 0, hashComments = true)
+        highlightSimpleValues(this, line, 0, hashComments = true, singleQuoteEscapes = false)
+    }
+}
+
+private fun highlightIniLine(line: String): AnnotatedString = buildAnnotatedString {
+    append(line)
+    val trimmed = line.trimStart()
+    val lead = line.length - trimmed.length
+    if (trimmed.startsWith("#") || trimmed.startsWith(";")) {
+        addStyle(CommentStyle, 0, line.length)
+        return@buildAnnotatedString
+    }
+    if (trimmed.startsWith("[")) {
+        val close = line.indexOf(']', lead + 1)
+        val end = if (close >= 0) close + 1 else line.length
+        addStyle(TypeStyle, lead, end)
+        if (end < line.length) {
+            val tail = line.substring(end).trimStart()
+            if (tail.startsWith("#") || tail.startsWith(";")) {
+                addStyle(CommentStyle, end, line.length)
+            }
+        }
+        return@buildAnnotatedString
+    }
+    val eqIdx = findUnquotedChar(line, '=', hashComments = true, singleQuoteEscapes = true)
+    if (eqIdx > 0) {
+        addStyle(ConstantStyle, lead, eqIdx)
+        addStyle(PunctuationStyle, eqIdx, eqIdx + 1)
+        val restStart = eqIdx + 1
+        var i = restStart
+        while (i < line.length) {
+            val c = line[i]
+            when {
+                (c == '#' || c == ';') && (i == restStart || line[i - 1].isWhitespace()) -> {
+                    addStyle(CommentStyle, i, line.length)
+                    return@buildAnnotatedString
+                }
+                c == '"' || c == '\'' -> {
+                    val end = scanQuoted(line, i, c, allowEscapes = true)
+                    addStyle(StringStyle, i, end)
+                    i = end
+                }
+                else -> i++
+            }
+        }
     }
 }
 
@@ -299,7 +463,8 @@ private fun highlightSimpleValues(
     builder: AnnotatedString.Builder,
     line: String,
     startIndex: Int,
-    hashComments: Boolean
+    hashComments: Boolean,
+    singleQuoteEscapes: Boolean
 ) {
     val n = line.length
     var i = startIndex
@@ -310,8 +475,17 @@ private fun highlightSimpleValues(
                 builder.addStyle(CommentStyle, i, n)
                 return
             }
-            c == '"' || c == '\'' -> {
-                val end = scanQuoted(line, i, c)
+            c == '"' -> {
+                val end = scanQuoted(line, i, '"', allowEscapes = true)
+                builder.addStyle(StringStyle, i, end)
+                i = end
+            }
+            c == '\'' -> {
+                val end = if (singleQuoteEscapes) {
+                    scanQuoted(line, i, '\'', allowEscapes = true)
+                } else {
+                    scanDoubledQuoted(line, i, '\'')
+                }
                 builder.addStyle(StringStyle, i, end)
                 i = end
             }
@@ -353,6 +527,21 @@ private fun highlightMarkupLine(line: String, state: BlockState): AnnotatedStrin
             i = end + 3
             continue
         }
+        if (state.inCdata) {
+            val end = line.indexOf("]]>", i)
+            if (end < 0) {
+                addStyle(StringStyle, i, n)
+                return@buildAnnotatedString
+            }
+            addStyle(StringStyle, i, end + 3)
+            state.inCdata = false
+            i = end + 3
+            continue
+        }
+        if (state.inXmlTag) {
+            i = scanMarkupTagBody(this, line, i, state)
+            continue
+        }
         if (line.startsWith("<!--", i)) {
             val end = line.indexOf("-->", i + 4)
             if (end < 0) {
@@ -364,48 +553,78 @@ private fun highlightMarkupLine(line: String, state: BlockState): AnnotatedStrin
             i = end + 3
             continue
         }
+        if (line.startsWith("<![CDATA[", i)) {
+            val end = line.indexOf("]]>", i + 9)
+            if (end < 0) {
+                addStyle(StringStyle, i, n)
+                state.inCdata = true
+                return@buildAnnotatedString
+            }
+            addStyle(StringStyle, i, end + 3)
+            i = end + 3
+            continue
+        }
         if (line[i] == '<') {
-            val close = line.indexOf('>', i + 1)
-            val tagEnd = if (close >= 0) close + 1 else n
             addStyle(PunctuationStyle, i, i + 1)
             var p = i + 1
-            if (p < tagEnd && (line[p] == '/' || line[p] == '?' || line[p] == '!')) {
+            if (p < n && (line[p] == '/' || line[p] == '?' || line[p] == '!')) {
                 addStyle(PunctuationStyle, p, p + 1)
                 p++
             }
             val nameStart = p
-            while (p < tagEnd && (line[p].isLetterOrDigit() || line[p] in ":-_.")) p++
+            while (p < n && (line[p].isLetterOrDigit() || line[p] in ":-_.")) p++
             if (p > nameStart) {
                 addStyle(TagStyle, nameStart, p)
             }
-            while (p < tagEnd) {
-                val ch = line[p]
-                when {
-                    ch == '"' || ch == '\'' -> {
-                        val end = scanQuoted(line, p, ch).coerceAtMost(tagEnd)
-                        addStyle(StringStyle, p, end)
-                        p = end
-                    }
-                    ch == '/' || ch == '=' || ch == '>' || ch == '?' -> {
-                        addStyle(PunctuationStyle, p, p + 1)
-                        p++
-                    }
-                    ch.isLetter() || ch == '_' -> {
-                        val attrStart = p
-                        while (p < tagEnd && (line[p].isLetterOrDigit() || line[p] in ":-_.")) p++
-                        addStyle(ConstantStyle, attrStart, p)
-                    }
-                    else -> p++
-                }
-            }
-            i = tagEnd
+            state.inXmlTag = true
+            i = scanMarkupTagBody(this, line, p, state)
         } else {
             i++
         }
     }
 }
 
-private fun highlightCssLine(line: String, state: BlockState): AnnotatedString = buildAnnotatedString {
+private fun scanMarkupTagBody(
+    builder: AnnotatedString.Builder,
+    line: String,
+    start: Int,
+    state: BlockState
+): Int {
+    val n = line.length
+    var p = start
+    while (p < n) {
+        val ch = line[p]
+        when {
+            ch == '>' -> {
+                builder.addStyle(PunctuationStyle, p, p + 1)
+                state.inXmlTag = false
+                return p + 1
+            }
+            ch == '"' || ch == '\'' -> {
+                val end = scanQuoted(line, p, ch, allowEscapes = false)
+                builder.addStyle(StringStyle, p, end)
+                p = end
+            }
+            ch == '/' || ch == '=' || ch == '?' -> {
+                builder.addStyle(PunctuationStyle, p, p + 1)
+                p++
+            }
+            ch.isLetter() || ch == '_' -> {
+                val attrStart = p
+                while (p < n && (line[p].isLetterOrDigit() || line[p] in ":-_.")) p++
+                builder.addStyle(ConstantStyle, attrStart, p)
+            }
+            else -> p++
+        }
+    }
+    return n
+}
+
+private fun highlightCssLine(
+    line: String,
+    state: BlockState,
+    allowLineComments: Boolean
+): AnnotatedString = buildAnnotatedString {
     append(line)
     val n = line.length
     var i = 0
@@ -433,12 +652,12 @@ private fun highlightCssLine(line: String, state: BlockState): AnnotatedString =
                 addStyle(CommentStyle, i, end + 2)
                 i = end + 2
             }
-            c == '/' && i + 1 < n && line[i + 1] == '/' -> {
+            allowLineComments && c == '/' && i + 1 < n && line[i + 1] == '/' -> {
                 addStyle(CommentStyle, i, n)
                 return@buildAnnotatedString
             }
             c == '"' || c == '\'' -> {
-                val end = scanQuoted(line, i, c)
+                val end = scanQuoted(line, i, c, allowEscapes = true)
                 addStyle(StringStyle, i, end)
                 i = end
             }
@@ -453,7 +672,7 @@ private fun highlightCssLine(line: String, state: BlockState): AnnotatedString =
                 addStyle(ConstantStyle, i, end)
                 i = end
             }
-            c.isDigit() -> {
+            (c == '-' && i + 1 < n && line[i + 1].isDigit()) || c.isDigit() -> {
                 var end = scanNumber(line, i)
                 while (end < n && (line[end].isLetter() || line[end] == '%')) end++
                 addStyle(ConstantStyle, i, end)
@@ -463,8 +682,10 @@ private fun highlightCssLine(line: String, state: BlockState): AnnotatedString =
                 val end = scanCssIdent(line, i)
                 var look = end
                 while (look < n && line[look].isWhitespace()) look++
+                val isProperty = look < n && line[look] == ':' &&
+                    (look + 1 == n || line[look + 1].isWhitespace())
                 val style = when {
-                    look < n && line[look] == ':' -> ConstantStyle
+                    isProperty -> ConstantStyle
                     look < n && line[look] == '(' -> FunctionStyle
                     else -> null
                 }
@@ -513,7 +734,7 @@ private fun highlightSqlLine(line: String, state: BlockState): AnnotatedString =
                 i = end + 2
             }
             c == '\'' || c == '"' -> {
-                val end = scanQuoted(line, i, c)
+                val end = scanDoubledQuoted(line, i, c)
                 addStyle(StringStyle, i, end)
                 i = end
             }
@@ -525,7 +746,7 @@ private fun highlightSqlLine(line: String, state: BlockState): AnnotatedString =
             c.isLetter() || c == '_' -> {
                 val end = scanIdentifier(line, i)
                 val word = line.substring(i, end)
-                val lower = word.lowercase()
+                val lower = word.lowercase(Locale.ROOT)
                 when {
                     lower in SQL_KEYWORDS -> addStyle(KeywordStyle, i, end)
                     end < n && line[end] == '(' -> addStyle(FunctionStyle, i, end)
@@ -552,20 +773,20 @@ private fun highlightShellLine(line: String): AnnotatedString = buildAnnotatedSt
                 addStyle(CommentStyle, i, n)
                 return@buildAnnotatedString
             }
-            c == '"' || c == '\'' || c == '`' -> {
-                val end = scanQuoted(line, i, c)
+            c == '\'' -> {
+                val end = scanQuoted(line, i, '\'', allowEscapes = false)
+                addStyle(StringStyle, i, end)
+                i = end
+            }
+            c == '"' || c == '`' -> {
+                val end = scanQuoted(line, i, c, allowEscapes = true)
                 addStyle(StringStyle, i, end)
                 i = end
             }
             c == '$' -> {
-                val end = if (i + 1 < n && line[i + 1] == '{') {
-                    val close = line.indexOf('}', i + 2)
-                    if (close >= 0) close + 1 else n
-                } else {
-                    scanIdentifier(line, i + 1)
-                }
-                addStyle(ConstantStyle, i, end.coerceAtLeast(i + 1))
-                i = end.coerceAtLeast(i + 1)
+                val end = scanShellVariableEnd(line, i)
+                addStyle(ConstantStyle, i, end)
+                i = end
             }
             c == '-' && (i == 0 || line[i - 1].isWhitespace()) && i + 1 < n && (line[i + 1].isLetter() || line[i + 1] == '-') -> {
                 var end = i + 1
@@ -597,11 +818,39 @@ private fun highlightShellLine(line: String): AnnotatedString = buildAnnotatedSt
     }
 }
 
+private fun scanShellVariableEnd(line: String, start: Int): Int {
+    val n = line.length
+    if (start + 1 >= n) return start + 1
+    val next = line[start + 1]
+    return when {
+        next == '{' -> {
+            val close = line.indexOf('}', start + 2)
+            if (close >= 0) close + 1 else n
+        }
+        next == '(' -> {
+            var depth = 1
+            var p = start + 2
+            while (p < n && depth > 0) {
+                when (line[p]) {
+                    '(' -> depth++
+                    ')' -> depth--
+                }
+                p++
+            }
+            p
+        }
+        next in "?$#!@*-0123456789" -> start + 2
+        next.isLetter() || next == '_' -> scanIdentifier(line, start + 1)
+        else -> start + 1
+    }
+}
+
 private fun highlightCodeLine(
     line: String,
     state: BlockState,
     hashComments: Boolean,
-    slashComments: Boolean
+    slashComments: Boolean,
+    isRust: Boolean
 ): AnnotatedString = buildAnnotatedString {
     append(line)
     val n = line.length
@@ -672,8 +921,18 @@ private fun highlightCodeLine(
                 addStyle(StringStyle, i, end)
                 i = end
             }
+            isRust && c == '\'' && i + 1 < n && (line[i + 1].isLetter() || line[i + 1] == '_') -> {
+                val identEnd = scanIdentifier(line, i + 1)
+                if (identEnd < n && line[identEnd] == '\'') {
+                    addStyle(StringStyle, i, identEnd + 1)
+                    i = identEnd + 1
+                } else {
+                    addStyle(TypeStyle, i, identEnd)
+                    i = identEnd
+                }
+            }
             c == '"' || c == '\'' -> {
-                val end = scanQuoted(line, i, c)
+                val end = scanQuoted(line, i, c, allowEscapes = true)
                 addStyle(StringStyle, i, end)
                 i = end
             }
@@ -690,13 +949,16 @@ private fun highlightCodeLine(
             c.isLetter() || c == '_' -> {
                 val end = scanIdentifier(line, i)
                 val word = line.substring(i, end)
+                val afterDot = prevNonWhitespace(line, i) == '.'
+                val isPascalType = word.length > 1 && word[0].isUpperCase() && word.any { it.isLowerCase() }
+                val isScreamingConst = word.length > 1 && word.all { it.isUpperCase() || it.isDigit() || it == '_' }
                 val style = when {
-                    word in COMMON_KEYWORDS -> KeywordStyle
+                    !afterDot && word in COMMON_KEYWORDS -> KeywordStyle
                     word in CONSTANTS -> ConstantStyle
                     word in BUILTIN_TYPES -> TypeStyle
+                    isPascalType -> TypeStyle
                     end < n && line[end] == '(' -> FunctionStyle
-                    word.length > 1 && word[0].isUpperCase() && word.any { it.isLowerCase() } -> TypeStyle
-                    word.length > 1 && word.all { it.isUpperCase() || it.isDigit() || it == '_' } -> ConstantStyle
+                    isScreamingConst -> ConstantStyle
                     else -> null
                 }
                 if (style != null) addStyle(style, i, end)
@@ -711,12 +973,21 @@ private fun highlightCodeLine(
     }
 }
 
-private fun scanQuoted(line: String, start: Int, quote: Char): Int {
+private fun prevNonWhitespace(line: String, index: Int): Char? {
+    var p = index - 1
+    while (p >= 0) {
+        if (!line[p].isWhitespace()) return line[p]
+        p--
+    }
+    return null
+}
+
+private fun scanQuoted(line: String, start: Int, quote: Char, allowEscapes: Boolean): Int {
     val n = line.length
     var i = start + 1
     while (i < n) {
         val c = line[i]
-        if (c == '\\' && i + 1 < n) {
+        if (allowEscapes && c == '\\' && i + 1 < n) {
             i += 2
             continue
         }
@@ -726,11 +997,27 @@ private fun scanQuoted(line: String, start: Int, quote: Char): Int {
     return n
 }
 
+private fun scanDoubledQuoted(line: String, start: Int, quote: Char): Int {
+    val n = line.length
+    var i = start + 1
+    while (i < n) {
+        if (line[i] == quote) {
+            if (i + 1 < n && line[i + 1] == quote) {
+                i += 2
+                continue
+            }
+            return i + 1
+        }
+        i++
+    }
+    return n
+}
+
 private fun findClosingDelimiter(line: String, start: Int, delim: String): Int {
     val n = line.length
     var i = start
     while (i < n) {
-        if (line[i] == '\\' && i + 1 < n && delim.length == 1) {
+        if (line[i] == '\\' && i + 1 < n) {
             i += 2
             continue
         }
@@ -746,10 +1033,24 @@ private fun scanNumber(line: String, start: Int): Int {
     val n = line.length
     var i = start
     if (i < n && line[i] == '-') i++
-    if (i + 1 < n && line[i] == '0' && (line[i + 1] == 'x' || line[i + 1] == 'X' || line[i + 1] == 'b' || line[i + 1] == 'B')) {
-        i += 2
-        while (i < n && (line[i].isHexDigit() || line[i] == '_')) i++
-        return i
+    if (i + 1 < n && line[i] == '0') {
+        when (line[i + 1]) {
+            'x', 'X' -> {
+                i += 2
+                while (i < n && (line[i].isHexDigit() || line[i] == '_')) i++
+                return consumeNumericSuffix(line, i)
+            }
+            'b', 'B' -> {
+                i += 2
+                while (i < n && (line[i] == '0' || line[i] == '1' || line[i] == '_')) i++
+                return consumeNumericSuffix(line, i)
+            }
+            'o', 'O' -> {
+                i += 2
+                while (i < n && (line[i] in '0'..'7' || line[i] == '_')) i++
+                return consumeNumericSuffix(line, i)
+            }
+        }
     }
     while (i < n && (line[i].isDigit() || line[i] == '_')) i++
     if (i + 1 < n && line[i] == '.' && line[i + 1].isDigit()) {
@@ -764,8 +1065,17 @@ private fun scanNumber(line: String, start: Int): Int {
             while (i < n && (line[i].isDigit() || line[i] == '_')) i++
         }
     }
-    while (i < n && line[i] in "lLfFdDuU") i++
-    return i
+    return consumeNumericSuffix(line, i)
+}
+
+private fun consumeNumericSuffix(line: String, index: Int): Int {
+    val n = line.length
+    if (index >= n) return index
+    return when {
+        index + 1 < n && (line[index] == 'u' || line[index] == 'U') && (line[index + 1] == 'l' || line[index + 1] == 'L') -> index + 2
+        line[index] in "lLfFdDuU" -> index + 1
+        else -> index
+    }
 }
 
 private fun scanIdentifier(line: String, start: Int): Int {
@@ -782,18 +1092,26 @@ private fun scanCssIdent(line: String, start: Int): Int {
     return i
 }
 
-private fun findUnquotedChar(line: String, target: Char): Int {
+private fun findUnquotedChar(
+    line: String,
+    target: Char,
+    hashComments: Boolean,
+    singleQuoteEscapes: Boolean
+): Int {
     var quote: Char? = null
     var i = 0
     while (i < line.length) {
         val c = line[i]
         if (quote != null) {
-            if (c == '\\' && i + 1 < line.length) {
+            if (c == '\\' && i + 1 < line.length && (quote == '"' || singleQuoteEscapes)) {
                 i += 2
                 continue
             }
             if (c == quote) quote = null
         } else {
+            if (hashComments && c == '#' && (i == 0 || line[i - 1].isWhitespace())) {
+                return if (target == '#') i else -1
+            }
             if (c == '"' || c == '\'') quote = c
             else if (c == target) return i
         }

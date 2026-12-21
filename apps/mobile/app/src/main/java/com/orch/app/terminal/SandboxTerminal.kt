@@ -31,8 +31,6 @@ class TerminalModifierController : ModifierManager {
         private set
     var altActive by mutableStateOf(false)
         private set
-    var shiftActive by mutableStateOf(false)
-        private set
 
     fun toggleCtrl() {
         ctrlActive = !ctrlActive
@@ -44,12 +42,28 @@ class TerminalModifierController : ModifierManager {
 
     override fun isCtrlActive(): Boolean = ctrlActive
     override fun isAltActive(): Boolean = altActive
-    override fun isShiftActive(): Boolean = shiftActive
+    override fun isShiftActive(): Boolean = false
+
+    fun applyAndClear(sequence: String): String {
+        val useCtrl = ctrlActive
+        val useAlt = altActive
+        clearTransients()
+        var out = sequence
+        if (useCtrl && out.length == 1) {
+            val ch = out[0].uppercaseChar()
+            if (ch in '@'..'_' || ch == ' ') {
+                out = (ch.code and 0x1F).toChar().toString()
+            }
+        }
+        if (useAlt && out.isNotEmpty() && !out.startsWith('\u001b')) {
+            out = "\u001b$out"
+        }
+        return out
+    }
 
     override fun clearTransients() {
         ctrlActive = false
         altActive = false
-        shiftActive = false
     }
 }
 
@@ -69,6 +83,8 @@ class SandboxTerminal(private val core: CoreBridge) {
     private val lock = Any()
 
     private var activeId: String? = null
+    private var lastCols = 0
+    private var lastRows = 0
     private var connectionGen = 0L
     private var closed = false
 
@@ -76,6 +92,13 @@ class SandboxTerminal(private val core: CoreBridge) {
         val clampedCols = cols.coerceIn(MIN_COLS, MAX_COLS)
         val clampedRows = rows.coerceIn(MIN_ROWS, MAX_ROWS)
 
+        val prevId: String?
+        val prevEmulator: TerminalEmulator?
+        val gen: Long
+        val sessionId = UUID.randomUUID().toString()
+        val modifiers = TerminalModifierController()
+
+        lateinit var emulator: TerminalEmulator
         synchronized(lock) {
             if (closed) return
             val current = _state.value
@@ -85,15 +108,15 @@ class SandboxTerminal(private val core: CoreBridge) {
             ) {
                 return
             }
+            connectionGen += 1
+            gen = connectionGen
+            prevId = activeId
+            prevEmulator = current.emulator
+            activeId = sessionId
+            lastCols = clampedCols
+            lastRows = clampedRows
         }
 
-        val prevId: String?
-        val prevEmulator: TerminalEmulator?
-        val gen: Long
-        val sessionId = UUID.randomUUID().toString()
-        val modifiers = TerminalModifierController()
-
-        lateinit var emulator: TerminalEmulator
         emulator = TerminalEmulatorFactory.create(
             looper = Looper.getMainLooper(),
             initialRows = clampedRows,
@@ -101,41 +124,46 @@ class SandboxTerminal(private val core: CoreBridge) {
             defaultForeground = OrchTextPrimary,
             defaultBackground = OrchObsidianDeep,
             onKeyboardInput = { bytes ->
-                synchronized(lock) {
-                    if (!closed && activeId == sessionId) {
-                        core.terminalSendBytes(sessionId, bytes)
-                    }
-                }
+                val targetId = synchronized(lock) {
+                    if (!closed && activeId == sessionId) sessionId else null
+                } ?: return@create
+                core.terminalSendBytes(targetId, bytes)
             },
             onResize = { dims ->
-                synchronized(lock) {
-                    if (!closed && activeId == sessionId) {
-                        core.terminalResize(sessionId, dims.columns, dims.rows)
+                val c = dims.columns.coerceIn(MIN_COLS, MAX_COLS)
+                val r = dims.rows.coerceIn(MIN_ROWS, MAX_ROWS)
+                val targetId = synchronized(lock) {
+                    if (closed || activeId != sessionId || (c == lastCols && r == lastRows)) {
+                        null
+                    } else {
+                        lastCols = c
+                        lastRows = r
+                        sessionId
                     }
-                }
+                } ?: return@create
+                core.terminalResize(targetId, c, r)
             },
         )
 
-        synchronized(lock) {
-            if (closed) {
-                runCatching { emulator.close() }
-                return
+        val published = synchronized(lock) {
+            if (closed || connectionGen != gen || activeId != sessionId) {
+                false
+            } else {
+                _state.value = TerminalUi(
+                    workspace = workspace,
+                    status = TerminalStatus.Connecting,
+                    emulator = emulator,
+                    modifiers = modifiers,
+                )
+                true
             }
-            prevId = activeId
-            prevEmulator = _state.value.emulator
-            activeId = sessionId
-            connectionGen += 1
-            gen = connectionGen
         }
         if (prevId != null) runCatching { core.terminalClose(prevId) }
         if (prevEmulator != null) runCatching { prevEmulator.close() }
-
-        _state.value = TerminalUi(
-            workspace = workspace,
-            status = TerminalStatus.Connecting,
-            emulator = emulator,
-            modifiers = modifiers,
-        )
+        if (!published) {
+            runCatching { emulator.close() }
+            return
+        }
 
         scope.launch {
             val res = runCatchingSuspend {
@@ -182,19 +210,28 @@ class SandboxTerminal(private val core: CoreBridge) {
                 )
             }
             res.onFailure { err ->
-                OrchSentry.captureError(
-                    err,
-                    area = "terminal",
-                    action = "connect",
-                    extras = mapOf("workspace" to workspace)
-                )
-                val valid = synchronized(lock) { !closed && connectionGen == gen }
-                if (valid) {
-                    synchronized(lock) {
+                val valid = synchronized(lock) {
+                    if (closed || connectionGen != gen) {
+                        false
+                    } else {
                         if (activeId == sessionId) activeId = null
+                        true
                     }
+                }
+                if (valid) {
+                    OrchSentry.captureError(
+                        err,
+                        area = "terminal",
+                        action = "connect",
+                        extras = mapOf("workspace" to workspace)
+                    )
+                    runCatching { emulator.close() }
                     _state.update {
-                        it.copy(status = TerminalStatus.Disconnected, error = err.toApiError().message)
+                        it.copy(
+                            status = TerminalStatus.Disconnected,
+                            emulator = null,
+                            error = err.toApiError().message
+                        )
                     }
                 }
             }
@@ -202,15 +239,24 @@ class SandboxTerminal(private val core: CoreBridge) {
     }
 
     fun sendInput(data: String) {
-        val id = synchronized(lock) { activeId } ?: return
-        core.terminalSendBytes(id, data.toByteArray(Charsets.UTF_8))
+        val id = synchronized(lock) { if (closed) null else activeId } ?: return
+        val transformed = _state.value.modifiers.applyAndClear(data)
+        core.terminalSendBytes(id, transformed.toByteArray(Charsets.UTF_8))
     }
 
     fun resize(cols: Int, rows: Int) {
         val c = cols.coerceIn(MIN_COLS, MAX_COLS)
         val r = rows.coerceIn(MIN_ROWS, MAX_ROWS)
-        val id = synchronized(lock) { activeId } ?: return
-        _state.value.emulator?.resize(r, c)
+        val (id, emulator) = synchronized(lock) {
+            val currentId = activeId
+            if (closed || currentId == null || (c == lastCols && r == lastRows)) {
+                return
+            }
+            lastCols = c
+            lastRows = r
+            currentId to _state.value.emulator
+        }
+        emulator?.resize(r, c)
         core.terminalResize(id, c, r)
     }
 
@@ -241,6 +287,7 @@ class SandboxTerminal(private val core: CoreBridge) {
             prevId = activeId
             activeId = null
             emulator = _state.value.emulator
+            _state.value = TerminalUi()
         }
         if (prevId != null) runCatching { core.terminalClose(prevId) }
         if (emulator != null) runCatching { emulator.close() }

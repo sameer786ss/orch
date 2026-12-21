@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -21,9 +22,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.core.net.toUri
 import com.orch.app.ui.components.OrchBanner
 import com.orch.app.ui.components.OrchBottomSheet
 import com.orch.app.ui.components.OrchPrimaryButton
@@ -31,6 +34,15 @@ import com.orch.app.ui.components.OrchSheetHeader
 import com.orch.app.ui.components.OrchTextField
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchDimens
+import java.util.Locale
+
+private fun isValidRepoUrl(raw: String): Boolean {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return true
+    val uri = runCatching { trimmed.toUri() }.getOrNull() ?: return false
+    val scheme = uri.scheme?.lowercase(Locale.ROOT)
+    return (scheme == "https" || scheme == "http") && !uri.host.isNullOrBlank()
+}
 
 @Composable
 fun NewWorkspaceSheet(
@@ -43,9 +55,14 @@ fun NewWorkspaceSheet(
     var workspaceLabel by rememberSaveable { mutableStateOf("") }
     var repoUrl by rememberSaveable { mutableStateOf("") }
     var initGit by rememberSaveable { mutableStateOf(false) }
+    var attemptedSubmit by rememberSaveable { mutableStateOf(false) }
+
+    val labelError = attemptedSubmit && workspaceLabel.isBlank()
+    val urlError = repoUrl.isNotBlank() && !isValidRepoUrl(repoUrl)
 
     val submit = {
-        if (workspaceLabel.isNotBlank() && !workspaceBusy) {
+        attemptedSubmit = true
+        if (workspaceLabel.isNotBlank() && !urlError && !workspaceBusy) {
             onCreateWorkspace(
                 workspaceLabel.trim(),
                 repoUrl.trim().takeIf { it.isNotEmpty() },
@@ -69,7 +86,12 @@ fun NewWorkspaceSheet(
                 .padding(OrchDimens.ScreenPadding)
         ) {
             workspaceError?.let { err ->
-                OrchBanner(text = err, isError = true)
+                OrchBanner(
+                    text = err,
+                    isError = true,
+                    actionLabel = "Dismiss",
+                    onAction = onClearError
+                )
             }
 
             OrchTextField(
@@ -79,12 +101,21 @@ fun NewWorkspaceSheet(
                     workspaceLabel = it
                     onClearError()
                 },
+                enabled = !workspaceBusy,
+                isError = labelError,
                 placeholder = "e.g. my-app",
                 keyboardOptions = KeyboardOptions(
                     capitalization = KeyboardCapitalization.None,
                     imeAction = ImeAction.Next
                 )
             )
+            if (labelError) {
+                Text(
+                    text = "Enter a workspace name.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
 
             OrchTextField(
                 label = "Git repository URL (optional)",
@@ -93,38 +124,57 @@ fun NewWorkspaceSheet(
                     repoUrl = it
                     onClearError()
                 },
+                enabled = !workspaceBusy,
+                isError = urlError,
                 placeholder = "https://github.com/org/repo",
                 keyboardOptions = KeyboardOptions(
                     capitalization = KeyboardCapitalization.None,
+                    keyboardType = KeyboardType.Uri,
                     imeAction = ImeAction.Done
                 ),
                 keyboardActions = KeyboardActions(onDone = { submit() })
             )
+            if (urlError) {
+                Text(
+                    text = "Enter a valid http or https URL.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
 
             if (repoUrl.isBlank()) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
+                    horizontalArrangement = Arrangement.spacedBy(OrchDimens.ItemGap),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .toggleable(
+                            value = initGit,
+                            enabled = !workspaceBusy,
+                            role = Role.Switch,
+                            onValueChange = { initGit = it }
+                        )
                 ) {
                     Text(
                         text = "Initialize empty Git repository",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
                     )
                     Switch(
                         checked = initGit,
-                        onCheckedChange = { initGit = it },
+                        enabled = !workspaceBusy,
+                        onCheckedChange = null,
                     )
                 }
             }
 
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(OrchDimens.TightGap))
 
             OrchPrimaryButton(
-                text = "Create workspace",
+                text = if (workspaceBusy) "Creating…" else "Create workspace",
                 onClick = submit,
-                enabled = workspaceLabel.isNotBlank(),
+                enabled = workspaceLabel.isNotBlank() && !urlError,
                 loading = workspaceBusy,
                 icon = Codicons.Add,
                 modifier = Modifier.fillMaxWidth()

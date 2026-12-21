@@ -15,7 +15,6 @@ val OrchTextPrimary = Color(0xFFF5F4F2)
 val OrchTextSecondary = Color(0xFFA39E9A)
 
 val OrchAccent = Color(0xFFFC461A)
-val OrchOnAccent = Color(0xFFFFFFFF)
 val OrchAccentGlow = Color(0xFFFF6D42)
 val OrchGlassHighlight = Color(0xFFF7F5F2)
 

@@ -13,7 +13,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -48,6 +50,8 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
@@ -57,8 +61,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import com.orch.app.BuildConfig
 import com.orch.app.R
+import com.orch.app.data.OrchSentry
 import com.orch.app.ui.components.OrchBanner
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchMotion
@@ -68,6 +74,7 @@ import com.orch.app.ui.theme.obsidianAmbientBackdrop
 import com.orch.app.ui.theme.obsidianGlass
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import java.util.Locale
 
 @Composable
 fun AuthScreen(
@@ -80,6 +87,10 @@ fun AuthScreen(
     val termsUrl = BuildConfig.ORCH_TERMS_URL
     val privacyUrl = BuildConfig.ORCH_PRIVACY_URL
     val hazeState = rememberHazeState()
+    var lastError by remember { mutableStateOf("") }
+    if (!errorMessage.isNullOrBlank()) {
+        lastError = errorMessage
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         val glassHighlight = OrchTheme.colors.glassHighlight
@@ -132,7 +143,7 @@ fun AuthScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(OrchDimens.SectionGap))
 
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -178,8 +189,8 @@ fun AuthScreen(
                         exit = OrchMotion.DisclosureExit
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
-                            errorMessage?.let { message ->
-                                OrchBanner(text = message, isError = true)
+                            if (lastError.isNotBlank()) {
+                                OrchBanner(text = lastError, isError = true)
                                 Spacer(modifier = Modifier.height(OrchDimens.ScreenPadding))
                             }
                         }
@@ -192,6 +203,7 @@ fun AuthScreen(
                         animationSpec = OrchMotion.SnappyFloat,
                         label = "signInScale"
                     )
+                    val buttonTextStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
 
                     Surface(
                         onClick = {
@@ -212,40 +224,43 @@ fun AuthScreen(
                                 tintAlpha = 0.16f,
                                 strongBorder = true
                             )
+                            .semantics {
+                                if (isLoading) stateDescription = "Signing in"
+                            }
                             .testTag("google_sign_in_button")
                     ) {
                         Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                             AnimatedContent(
-                            targetState = isLoading,
-                            transitionSpec = {
-                                fadeIn(tween(180)) togetherWith fadeOut(tween(140))
-                            },
-                            label = "signInContent"
-                        ) { loading ->
-                            if (loading) {
-                                OrchShimmerText(
-                                    text = "Signing in…",
-                                    style = MaterialTheme.typography.titleSmall
-                                )
-                            } else {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center
-                                ) {
-                                    Image(
-                                        painter = painterResource(id = R.drawable.ic_google_logo),
-                                        contentDescription = null,
-                                        modifier = Modifier.size(20.dp)
+                                targetState = isLoading,
+                                transitionSpec = {
+                                    fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+                                },
+                                label = "signInContent"
+                            ) { loading ->
+                                if (loading) {
+                                    OrchShimmerText(
+                                        text = "Signing in…",
+                                        style = buttonTextStyle
                                     )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Text(
-                                        text = stringResource(R.string.sign_in_with_google),
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
+                                } else {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        Image(
+                                            painter = painterResource(id = R.drawable.ic_google_logo),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Text(
+                                            text = stringResource(R.string.sign_in_with_google),
+                                            style = buttonTextStyle,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
                                 }
                             }
-                        }
                         }
                     }
 
@@ -262,7 +277,14 @@ fun AuthScreen(
                         )
                     }
                     val annotatedConsent = remember(termsUrl, privacyUrl, linkStyles, uriHandler) {
-                        val openUrl: (String) -> Unit = { url -> runCatching { uriHandler.openUri(url) } }
+                        val openUrl: (String) -> Unit = { url ->
+                            val scheme = runCatching { url.toUri().scheme?.lowercase(Locale.ROOT) }.getOrNull()
+                            if (scheme == "https" || scheme == "http") {
+                                runCatching { uriHandler.openUri(url) }.onFailure { err ->
+                                    OrchSentry.captureError(err, area = "auth", action = "open_legal_url")
+                                }
+                            }
+                        }
                         buildAnnotatedString {
                             append("By continuing, you agree to Orch's ")
                             withLink(LinkAnnotation.Url(url = termsUrl, styles = linkStyles, linkInteractionListener = { openUrl(termsUrl) })) {

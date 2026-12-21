@@ -58,10 +58,11 @@ object OrchSentry {
             scope.level = level
             scope.setTag("orch.area", area)
             scope.setTag("orch.action", action)
-            if (error is OrchApiException) {
-                scope.setTag("orch.error_code", error.code)
-                if (error.statusCode > 0) {
-                    scope.setTag("http.status_code", error.statusCode.toString())
+            val apiErr = generateSequence(error) { it.cause }.filterIsInstance<OrchApiException>().firstOrNull()
+            if (apiErr != null) {
+                scope.setTag("orch.error_code", apiErr.code)
+                if (apiErr.statusCode > 0) {
+                    scope.setTag("http.status_code", apiErr.statusCode.toString())
                 }
             }
             extras.forEach { (key, value) ->

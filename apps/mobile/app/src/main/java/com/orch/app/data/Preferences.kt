@@ -52,17 +52,22 @@ class OrchPreferences(context: Context) {
         store.edit { prefs ->
             prefs[PKCE_VERIFIER] = codeVerifier
             prefs[PKCE_STATE] = state
+            prefs[PKCE_CREATED_AT] = System.currentTimeMillis().toString()
         }
     }
 
-    suspend fun consumePendingPkce(): Pair<String, String>? {
+    suspend fun consumePendingPkce(maxAgeMs: Long = PKCE_TTL_MS): Pair<String, String>? {
         var result: Pair<String, String>? = null
+        val now = System.currentTimeMillis()
         store.edit { prefs ->
             val verifier = prefs[PKCE_VERIFIER]
             val state = prefs[PKCE_STATE]
+            val createdAt = prefs[PKCE_CREATED_AT]?.toLongOrNull()
             prefs.remove(PKCE_VERIFIER)
             prefs.remove(PKCE_STATE)
-            if (!verifier.isNullOrBlank() && !state.isNullOrBlank()) {
+            prefs.remove(PKCE_CREATED_AT)
+            val fresh = createdAt != null && now - createdAt in 0L..maxAgeMs
+            if (fresh && !verifier.isNullOrBlank() && !state.isNullOrBlank()) {
                 result = verifier to state
             }
         }
@@ -73,14 +78,17 @@ class OrchPreferences(context: Context) {
         store.edit { prefs ->
             prefs.remove(PKCE_VERIFIER)
             prefs.remove(PKCE_STATE)
+            prefs.remove(PKCE_CREATED_AT)
         }
     }
 
     private companion object {
+        const val PKCE_TTL_MS = 10 * 60 * 1000L
         val MODEL = stringPreferencesKey("default_model")
         val THINKING_EFFORT = stringPreferencesKey("thinking_effort")
         val ACTIVE_WORKSPACE_URI = stringPreferencesKey("active_workspace_uri")
         val PKCE_VERIFIER = stringPreferencesKey("pkce_code_verifier")
         val PKCE_STATE = stringPreferencesKey("pkce_state")
+        val PKCE_CREATED_AT = stringPreferencesKey("pkce_created_at")
     }
 }

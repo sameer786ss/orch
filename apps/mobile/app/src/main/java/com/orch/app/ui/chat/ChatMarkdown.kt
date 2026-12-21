@@ -3,7 +3,6 @@ package com.orch.app.ui.chat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -35,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.core.net.toUri
@@ -42,6 +42,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -61,10 +62,10 @@ import com.mikepenz.markdown.m3.markdownTypography
 import com.mikepenz.markdown.model.markdownPadding
 import com.mikepenz.markdown.model.rememberMarkdownState
 import com.mikepenz.markdown.model.rememberStreamingMarkdownState
+import com.orch.app.data.OrchSentry
 import com.orch.app.ui.components.OrchCopyButton
 import com.orch.app.ui.components.OrchDivider
 import com.orch.app.ui.components.highlightCodeBlock
-import com.orch.app.ui.theme.HubotSansFontFamily
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
 import kotlinx.coroutines.Dispatchers
@@ -74,6 +75,7 @@ import org.intellij.markdown.ast.ASTNode
 import org.intellij.markdown.ast.getTextInNode
 import org.intellij.markdown.flavours.gfm.GFMElementTypes
 import org.intellij.markdown.flavours.gfm.GFMTokenTypes
+import java.util.Locale
 
 @Immutable
 private data class CachedMarkdownStyles(
@@ -101,50 +103,64 @@ fun ChatMarkdown(
     val baseBodyLarge = MaterialTheme.typography.bodyLarge
     val baseBodyMedium = MaterialTheme.typography.bodyMedium
     val baseBodySmall = MaterialTheme.typography.bodySmall
+    val baseHeadlineSmall = MaterialTheme.typography.headlineSmall
+    val baseTitleLarge = MaterialTheme.typography.titleLarge
+    val baseTitleMedium = MaterialTheme.typography.titleMedium
+    val baseTitleSmall = MaterialTheme.typography.titleSmall
     val primaryColor = MaterialTheme.colorScheme.primary
+    val inlineCodeBg = MaterialTheme.colorScheme.surfaceContainerHigh
     val linkStyles = remember(primaryColor) {
         TextLinkStyles(
             style = SpanStyle(color = primaryColor, textDecoration = TextDecoration.Underline)
         )
     }
 
-    val styles = remember(color, compact, baseBodyLarge, baseBodyMedium, baseBodySmall) {
-        val body = if (compact) {
-            baseBodyMedium.copy(color = color)
-        } else {
-            baseBodyLarge.copy(color = color)
-        }
-        val heading = { size: Int ->
-            val scaled = if (compact) (size - 4).coerceAtLeast(13) else size
-            TextStyle(
-                fontFamily = HubotSansFontFamily,
+    val styles = remember(
+        color,
+        compact,
+        baseBodyLarge,
+        baseBodyMedium,
+        baseBodySmall,
+        baseHeadlineSmall,
+        baseTitleLarge,
+        baseTitleMedium,
+        baseTitleSmall
+    ) {
+        val body = (if (compact) baseBodyMedium else baseBodyLarge).copy(color = color)
+        val minHeading = body.fontSize.value
+        val codeStyle = (if (compact) baseBodySmall else baseBodyMedium).copy(
+            color = color,
+            fontFamily = FontFamily.Monospace
+        )
+        fun heading(base: TextStyle, sizeSp: Float): TextStyle {
+            val resolved = if (compact) (sizeSp - 2f).coerceAtLeast(minHeading) else sizeSp.coerceAtLeast(minHeading)
+            return base.copy(
                 fontWeight = FontWeight.SemiBold,
-                fontSize = scaled.sp,
-                lineHeight = (scaled + 6).sp,
+                fontSize = resolved.sp,
+                lineHeight = (resolved + 6f).sp,
                 color = color
             )
         }
-        val codeStyle = (if (compact) baseBodySmall else baseBodyMedium).copy(color = color)
         CachedMarkdownStyles(
-            h1 = heading(22),
-            h2 = heading(18),
-            h3 = heading(16),
-            h4 = heading(15),
-            h5 = heading(14),
-            h6 = heading(14),
+            h1 = heading(baseHeadlineSmall, 22f),
+            h2 = heading(baseTitleLarge, 19f),
+            h3 = heading(baseTitleMedium, 17f),
+            h4 = heading(baseTitleSmall, 16f),
+            h5 = heading(baseTitleSmall, 15f),
+            h6 = heading(baseTitleSmall, 14f),
             body = body,
             mono = codeStyle,
             inlineCode = codeStyle,
             quote = body.copy(color = color.copy(alpha = 0.78f)),
-            table = baseBodyMedium.copy(color = color)
+            table = (if (compact) baseBodySmall else baseBodyMedium).copy(color = color)
         )
     }
 
     val colors = markdownColor(
         text = color,
         codeBackground = MaterialTheme.colorScheme.surfaceVariant,
-        inlineCodeBackground = MaterialTheme.colorScheme.surfaceContainerHigh,
-        dividerColor = MaterialTheme.colorScheme.outline,
+        inlineCodeBackground = inlineCodeBg,
+        dividerColor = OrchGlass.DividerColor,
         tableBackground = MaterialTheme.colorScheme.surfaceVariant
     )
     val typography = markdownTypography(
@@ -173,7 +189,7 @@ fun ChatMarkdown(
         listIndent = 16.dp,
         blockQuote = PaddingValues(vertical = 2.dp),
         blockQuoteText = PaddingValues(vertical = 2.dp),
-        blockQuoteBar = PaddingValues.Absolute(left = 4.dp, top = 2.dp, right = 10.dp, bottom = 2.dp)
+        blockQuoteBar = PaddingValues(start = 4.dp, top = 2.dp, end = 10.dp, bottom = 2.dp)
     )
     val components = remember(incremental) {
         markdownComponents(
@@ -219,9 +235,11 @@ fun ChatMarkdown(
     val safeUriHandler = remember(baseUriHandler) {
         object : UriHandler {
             override fun openUri(uri: String) {
-                val scheme = runCatching { uri.toUri().scheme?.lowercase() }.getOrNull()
+                val scheme = runCatching { uri.toUri().scheme?.lowercase(Locale.ROOT) }.getOrNull()
                 if (scheme in SAFE_LINK_SCHEMES) {
-                    runCatching { baseUriHandler.openUri(uri) }
+                    runCatching { baseUriHandler.openUri(uri) }.onFailure { err ->
+                        OrchSentry.captureError(err, area = "ui", action = "markdown_open_uri")
+                    }
                 }
             }
         }
@@ -234,9 +252,11 @@ fun ChatMarkdown(
             val streamingState = key(generation) { rememberStreamingMarkdownState() }
             LaunchedEffect(generation) {
                 var synced = ""
+                var resetRequested = false
                 snapshotFlow { latestText }.collect { target ->
-                    if (target == synced) return@collect
+                    if (resetRequested || target == synced) return@collect
                     if (!target.startsWith(synced)) {
+                        resetRequested = true
                         generation += 1
                         return@collect
                     }
@@ -268,6 +288,11 @@ fun ChatMarkdown(
 
 private val SAFE_LINK_SCHEMES = setOf("http", "https", "mailto", "tel")
 
+private data class HighlightedCodeKey(
+    val code: String,
+    val language: String?
+)
+
 @Composable
 private fun ChatCodeBlockCard(
     code: String,
@@ -276,25 +301,25 @@ private fun ChatCodeBlockCard(
     incremental: Boolean
 ) {
     val trimmedCode = remember(code) { code.trimEnd('\n', '\r') }
+    val latestIncremental by rememberUpdatedState(incremental)
+    val cacheKey = remember(trimmedCode, language) { HighlightedCodeKey(trimmedCode, language) }
     val highlightedPair by produceState(
-        initialValue = "" to AnnotatedString(trimmedCode),
-        trimmedCode,
-        language,
-        incremental
+        initialValue = HighlightedCodeKey("", null) to AnnotatedString(trimmedCode),
+        cacheKey
     ) {
-        if (incremental) delay(40)
+        if (latestIncremental) delay(40)
         val styled = withContext(Dispatchers.Default) {
-            highlightCodeBlock(trimmedCode, language)
+            highlightCodeBlock(cacheKey.code, cacheKey.language)
         }
-        value = trimmedCode to styled
+        value = cacheKey to styled
     }
-    val highlighted = if (highlightedPair.first == trimmedCode) {
+    val highlighted = if (highlightedPair.first == cacheKey) {
         highlightedPair.second
     } else {
         AnnotatedString(trimmedCode)
     }
     val label = remember(language) {
-        language?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: "code"
+        language?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() } ?: "code"
     }
 
     Column(
@@ -306,12 +331,11 @@ private fun ChatCodeBlockCard(
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 40.dp)
+                .heightIn(min = OrchDimens.TouchTarget)
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.86f))
-                .padding(start = 12.dp, end = 4.dp)
+                .padding(start = 12.dp)
         ) {
             Text(
                 text = label,
@@ -326,16 +350,17 @@ private fun ChatCodeBlockCard(
                 clipLabel = "code",
                 contentDescription = "Copy code",
                 iconSize = 15.dp,
-                buttonSize = 32.dp
+                buttonSize = OrchDimens.TouchTarget
             )
         }
         OrchDivider()
         Text(
             text = highlighted,
-            style = style,
-            softWrap = true,
+            style = style.copy(fontFamily = FontFamily.Monospace),
+            softWrap = false,
             modifier = Modifier
                 .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         )
     }
@@ -378,7 +403,8 @@ private fun parseTableNode(content: String, tableNode: ASTNode): ParsedTable {
 
 private fun parseSeparatorAlignments(raw: String): List<TextAlign> =
     raw.trim()
-        .trim('|')
+        .removePrefix("|")
+        .removeSuffix("|")
         .split('|')
         .map { segment ->
             val s = segment.trim()
@@ -414,9 +440,10 @@ private fun ChatMarkdownTable(
         style.copy(fontWeight = FontWeight.SemiBold)
     }
     val dividerColor = OrchGlass.DividerColor
-    val cellDividerColor = dividerColor.copy(alpha = 0.72f)
+    val cellDividerColor = dividerColor.copy(alpha = dividerColor.alpha * 0.72f)
+    val fontScale = LocalDensity.current.fontScale
 
-    val naturalWidths: List<Dp> = remember(content, parsed) {
+    val naturalWidths: List<Dp> = remember(content, parsed, fontScale) {
         List(parsed.columnCount) { col ->
             val headerLen = parsed.headerCells.getOrNull(col)
                 ?.getTextInNode(content)?.toString()?.trim()?.length ?: 0
@@ -424,9 +451,10 @@ private fun ChatMarkdownTable(
                 row.getOrNull(col)?.getTextInNode(content)?.toString()?.trim()?.length ?: 0
             } ?: 0
             val chars = maxOf(headerLen, maxBodyLen)
-            (chars * 7.8f + 28f).dp.coerceIn(88.dp, 220.dp)
+            (chars * 7.8f * fontScale + 28f).dp.coerceIn(88.dp, 240.dp)
         }
     }
+    val scrollState = rememberScrollState()
 
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val verticalDividersWidth = OrchDimens.DividerThickness * (parsed.columnCount - 1).coerceAtLeast(0)
@@ -446,9 +474,10 @@ private fun ChatMarkdownTable(
                 .clip(MaterialTheme.shapes.medium)
                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f))
                 .border(OrchGlass.CardBorder, MaterialTheme.shapes.medium)
+                .padding(1.dp)
                 .then(
                     if (needsHorizontalScroll) {
-                        Modifier.horizontalScroll(rememberScrollState())
+                        Modifier.horizontalScroll(scrollState)
                     } else {
                         Modifier
                     }

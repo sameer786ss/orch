@@ -155,11 +155,11 @@ fun Modifier.obsidianGlass(
         shape(shape)
     }
     return this
+        .clip(shape)
         .hazeGlass(
             input = HazeInput.Sources(hazeState),
             style = style
         )
-        .clip(shape)
         .border(
             border = if (strongBorder) OrchGlass.GlassBorderStrong else OrchGlass.GlassBorderRegular,
             shape = shape
@@ -188,6 +188,9 @@ fun Modifier.drawerEndBorder(
     val strokeWidth = border.width.toPx()
     val inset = strokeWidth / 2f
     val r = cornerRadius.toPx().coerceAtMost(minOf(size.width, size.height / 2f))
+    if (r <= inset || size.width <= strokeWidth || size.height <= strokeWidth) {
+        return@drawWithCache onDrawWithContent { drawContent() }
+    }
     val path = Path().apply {
         if (layoutDirection == LayoutDirection.Ltr) {
             val left = size.width - 2f * r + inset
@@ -299,7 +302,7 @@ fun OrchShimmerText(
     Text(
         text = text,
         style = style,
-        color = baseColor,
+        color = Color.White,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = modifier
@@ -315,7 +318,7 @@ fun OrchShimmerText(
                         start = Offset(centerX - bandWidth, 0f),
                         end = Offset(centerX + bandWidth, 0f)
                     ),
-                    blendMode = BlendMode.SrcAtop
+                    blendMode = BlendMode.SrcIn
                 )
             }
     )
