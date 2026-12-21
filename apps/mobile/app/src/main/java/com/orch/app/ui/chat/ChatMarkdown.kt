@@ -189,7 +189,7 @@ fun ChatMarkdown(
         listIndent = 16.dp,
         blockQuote = PaddingValues(vertical = 2.dp),
         blockQuoteText = PaddingValues(vertical = 2.dp),
-        blockQuoteBar = PaddingValues(start = 4.dp, top = 2.dp, end = 10.dp, bottom = 2.dp)
+        blockQuoteBar = PaddingValues.Absolute(left = 4.dp, top = 2.dp, right = 10.dp, bottom = 2.dp)
     )
     val components = remember(incremental) {
         markdownComponents(

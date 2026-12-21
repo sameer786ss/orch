@@ -19,6 +19,7 @@ import io.sentry.KeyValueCollectionBehavior
 import io.sentry.SentryEvent
 import io.sentry.SentryOptions
 import io.sentry.android.core.SentryAndroid
+import io.sentry.protocol.SentrySpan
 
 private val SECRET_QUERY_REGEX = Regex("(?i)(^|[?&;\\s\"',])(ticket|token|code|code_verifier|code_challenge|refresh_token|access_token|id_token|api_key|apikey|secret|password|state|actionToken|fcmToken)=[^&\\s\"',;}\\])]+")
 private val BEARER_REGEX = Regex("(?i)Bearer\\s+[A-Za-z0-9._~+/=-]+")
@@ -103,6 +104,44 @@ private fun scrubEvent(event: SentryEvent): SentryEvent {
     return event
 }
 
+private fun scrubSpanData(data: Map<String, Any?>?): MutableMap<String, Any>? {
+    if (data == null) return null
+    val scrubbed = HashMap<String, Any>(data.size)
+    for ((k, v) in data) {
+        if (isSensitiveKey(k)) {
+            scrubbed[k] = "[REDACTED]"
+        } else {
+            val cleaned = scrubValue(v)
+            if (cleaned != null) scrubbed[k] = cleaned
+        }
+    }
+    return scrubbed
+}
+
+private fun scrubSpan(span: SentrySpan): SentrySpan {
+    val scrubbedData = scrubSpanData(span.data)
+    span.setData(scrubbedData)
+    val description = span.description
+    val scrubbedDescription = description?.let(::scrubSecretText)
+    if (scrubbedDescription == description) return span
+    return SentrySpan(
+        span.startTimestamp,
+        span.timestamp,
+        span.traceId,
+        span.spanId,
+        span.parentSpanId,
+        span.op,
+        scrubbedDescription,
+        span.status,
+        span.origin,
+        span.tags,
+        span.measurements,
+        scrubbedData
+    ).apply {
+        setUnknown(span.unknown)
+    }
+}
+
 class OrchApplication : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
@@ -137,21 +176,22 @@ class OrchApplication : Application(), SingletonImageLoader.Factory {
                 scrubBreadcrumb(breadcrumb)
             }
             options.beforeSendTransaction = SentryOptions.BeforeSendTransactionCallback { transaction, _ ->
-                transaction.transaction = transaction.transaction?.let(::scrubSecretText)
+                val txName = transaction.transaction
+                if (txName != null && scrubSecretText(txName) != txName) {
+                    return@BeforeSendTransactionCallback null
+                }
                 transaction.request?.let { req ->
                     req.url = req.url?.let(::scrubSecretText)
                     req.queryString = req.queryString?.let(::scrubSecretText)
                     req.cookies = null
                     scrubStringMap(req.headers)
                 }
-                transaction.spans?.forEach { span ->
-                    span.description = span.description?.let(::scrubSecretText)
-                    span.data.keys.toList().forEach { k ->
-                        if (isSensitiveKey(k)) {
-                            span.setData(k, "[REDACTED]")
-                        } else {
-                            scrubValue(span.getData(k))?.let { span.setData(k, it) }
-                        }
+                val spans = transaction.spans
+                for (i in spans.indices) {
+                    val span = spans[i]
+                    val scrubbed = scrubSpan(span)
+                    if (scrubbed !== span) {
+                        spans[i] = scrubbed
                     }
                 }
                 scrubStringMap(transaction.tags)

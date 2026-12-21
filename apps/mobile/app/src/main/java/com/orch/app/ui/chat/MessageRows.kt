@@ -548,7 +548,7 @@ private fun ToolRow(
     val expandable = output.isNotEmpty()
     val waitingApproval = item.status == WorkedToolCallStatus.WAITING_APPROVAL
     val live = item.status == WorkedToolCallStatus.RUNNING || waitingApproval
-    val isFailed = item.isError || item.status == WorkedToolCallStatus.ERROR || item.status == WorkedToolCallStatus.DENIED
+    val isFailed = item.isError == true || item.status == WorkedToolCallStatus.ERROR || item.status == WorkedToolCallStatus.DENIED
 
     val chevronRotation by animateFloatAsState(
         targetValue = if (expanded) 90f else 0f,
