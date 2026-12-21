@@ -421,6 +421,30 @@ export class CloudE2bManager {
     }
   }
 
+  async killSandbox(
+    userId: string,
+    workspaceUri: string,
+    knownSandboxId?: string | null,
+  ): Promise<void> {
+    const key = this.leaseKey(userId, workspaceUri);
+    const inflight = this.inflight.get(key);
+    if (inflight) {
+      await inflight.catch(() => undefined);
+    }
+    const lease = this.leases.get(key);
+    if (lease) {
+      this.leases.delete(key);
+    }
+    const sandboxId = lease?.sandbox.sandboxId ?? knownSandboxId ?? null;
+    if (!lease && !sandboxId) return;
+
+    if (lease) {
+      await lease.sandbox.kill();
+    } else if (sandboxId) {
+      await Sandbox.kill(sandboxId, { apiKey: this.config.e2bApiKey });
+    }
+  }
+
   async pauseAllActive(): Promise<void> {
     if (this.sweepTimer) {
       clearInterval(this.sweepTimer);

@@ -40,6 +40,7 @@ data class WorkspaceUi(
     val activeWorkspaceUri: String = OrchConstants.CLOUD_DEFAULT_WORKSPACE,
     val activeWorkspaceLabel: String = OrchConstants.DEFAULT_WORKSPACE_LABEL,
     val workspaceBusy: Boolean = false,
+    val deletingWorkspaceUri: String? = null,
     val workspaceError: String? = null,
     val sessions: List<ThreadSummary> = emptyList(),
     val sessionsFailed: Boolean = false,
@@ -228,6 +229,70 @@ class WorkspaceViewModel(
             onStartNewChat(nextUri, nextLabel)
         } else {
             onWorkspaceSelectedForChat(nextUri, nextLabel)
+        }
+    }
+
+    fun deleteWorkspace(workspaceUri: String) {
+        val targetUri = workspaceUri.trim()
+        if (targetUri.isEmpty() || isScratchWorkspace(targetUri) || workspaceState.value.deletingWorkspaceUri != null) {
+            return
+        }
+        workspaceState.update { it.copy(deletingWorkspaceUri = targetUri) }
+        scope.launch {
+            runCatchingSuspend { core.api.deleteWorkspace(targetUri) }
+                .onSuccess {
+                    workspaceState.update { it.copy(deletingWorkspaceUri = null) }
+                    applyWorkspaceDeleted(targetUri)
+                }
+                .onFailure { error ->
+                    OrchSentry.captureError(error, area = "workspace", action = "delete_workspace")
+                    workspaceState.update { it.copy(deletingWorkspaceUri = null) }
+                    emitNotice(error.toApiError().message)
+                }
+        }
+    }
+
+    fun applyWorkspaceDeleted(workspaceUri: String) {
+        val normTarget = normalizeWorkspacePath(workspaceUri)
+        val stateBefore = workspaceState.value
+        val activeDeleted = normalizeWorkspacePath(stateBefore.activeWorkspaceUri) == normTarget ||
+            normalizeWorkspacePath(currentWorkspaceUri()) == normTarget
+        workspaceState.update { state ->
+            val nextWorkspaces = state.workspaces.filterNot {
+                normalizeWorkspacePath(it.workspaceUri) == normTarget
+            }
+            val nextSessions = state.sessions.filterNot {
+                normalizeWorkspacePath(it.workspaceUri) == normTarget
+            }
+            if (activeDeleted) {
+                state.copy(
+                    workspaces = nextWorkspaces,
+                    sessions = nextSessions,
+                    activeWorkspaceUri = OrchConstants.CLOUD_DEFAULT_WORKSPACE,
+                    activeWorkspaceLabel = OrchConstants.DEFAULT_WORKSPACE_LABEL,
+                    deletingWorkspaceUri = state.deletingWorkspaceUri?.takeUnless {
+                        normalizeWorkspacePath(it) == normTarget
+                    },
+                )
+            } else {
+                state.copy(
+                    workspaces = nextWorkspaces,
+                    sessions = nextSessions,
+                    deletingWorkspaceUri = state.deletingWorkspaceUri?.takeUnless {
+                        normalizeWorkspacePath(it) == normTarget
+                    },
+                )
+            }
+        }
+        if (activeDeleted) {
+            selectionEpoch += 1
+            onChatWorkspaceChanged(OrchConstants.CLOUD_DEFAULT_WORKSPACE)
+            scope.launch { preferences.setActiveWorkspaceUri(null) }
+            if (isThreadStarted()) {
+                onStartNewChat(OrchConstants.CLOUD_DEFAULT_WORKSPACE, OrchConstants.DEFAULT_WORKSPACE_LABEL)
+            } else {
+                onWorkspaceSelectedForChat(OrchConstants.CLOUD_DEFAULT_WORKSPACE, OrchConstants.DEFAULT_WORKSPACE_LABEL)
+            }
         }
     }
 

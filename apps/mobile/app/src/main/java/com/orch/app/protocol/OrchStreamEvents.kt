@@ -339,6 +339,13 @@ sealed class UserEvent {
     ) : UserEvent()
 
     @Serializable
+    @SerialName("workspace_deleted")
+    data class WorkspaceDeleted(
+        override val seq: Long,
+        val workspaceUri: String,
+    ) : UserEvent()
+
+    @Serializable
     @SerialName("resync_required")
     data class ResyncRequired(override val seq: Long) : UserEvent()
 

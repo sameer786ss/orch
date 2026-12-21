@@ -1,18 +1,21 @@
 import { useState, type FormEvent } from "react";
+import type { WorkspaceRefDto } from "@orch/api-client";
 import { DEFAULT_WORKSPACE_LABEL } from "@orch/protocol";
 import { Checkbox as CheckboxPrimitive } from "radix-ui";
+import { useChatStore } from "../../lib/store";
 import { errorMessage } from "../../lib/transport";
 import {
   createCloudWorkspace,
+  deleteWorkspace,
   isDefaultWorkspace,
   pickAndOpenLocalWorkspace,
   selectWorkspace,
   useCurrentWorkspace,
 } from "../../lib/workspaces";
 import { Alert } from "../ui/Alert";
-import { Button } from "../ui/Button";
+import { Button, IconButton } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
-import { Dialog } from "../ui/Dialog";
+import { ConfirmDialog, Dialog } from "../ui/Dialog";
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from "../ui/Menu";
 
 export function WorkspacePicker() {
@@ -23,6 +26,9 @@ export function WorkspacePicker() {
   const [initGit, setInitGit] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<WorkspaceRefDto | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteErr, setDeleteErr] = useState<string | null>(null);
 
   const nonDefaultWorkspaces = workspaces.filter(
     (w) => w.workspaceUri && !isDefaultWorkspace(w.workspaceUri),
@@ -69,6 +75,25 @@ export function WorkspacePicker() {
     }
   };
 
+  const handleConfirmDelete = async () => {
+    if (!pendingDelete || deleting) return;
+    setDeleting(true);
+    setDeleteErr(null);
+    const targetUri = pendingDelete.workspaceUri;
+    try {
+      await deleteWorkspace(targetUri);
+      const chatState = useChatStore.getState();
+      if (chatState.thread?.workspaceUri === targetUri) {
+        chatState.newChat();
+      }
+      setPendingDelete(null);
+    } catch (error) {
+      setDeleteErr(errorMessage(error));
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   return (
     <>
       <Menu>
@@ -100,6 +125,23 @@ export function WorkspacePicker() {
               <span className="row-label">
                 {ws.label}
                 <span className="menu-hint truncate">{ws.repoUrl || ws.workspaceUri}</span>
+              </span>
+              <span
+                className="row-end"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <IconButton
+                  size="xs"
+                  label={`Delete ${ws.label}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setDeleteErr(null);
+                    setPendingDelete(ws);
+                  }}
+                >
+                  <Codicon name="trash" />
+                </IconButton>
               </span>
             </MenuItem>
           ))}
@@ -176,6 +218,26 @@ export function WorkspacePicker() {
           </div>
         </form>
       </Dialog>
+
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        onOpenChange={(next) => {
+          if (!next && !deleting) {
+            setPendingDelete(null);
+            setDeleteErr(null);
+          }
+        }}
+        title="Delete workspace?"
+        description={
+          __ORCH_IS_WEB__
+            ? `This permanently deletes ${pendingDelete?.label ?? "this workspace"}, all its conversations, workspace policies, and its cloud sandbox. This can't be undone.`
+            : `This removes ${pendingDelete?.label ?? "this workspace"} from Orch and permanently deletes all its conversations and workspace policies. Local files on disk are not deleted.`
+        }
+        confirmLabel="Delete"
+        pending={deleting}
+        error={deleteErr}
+        onConfirm={handleConfirmDelete}
+      />
     </>
   );
 }

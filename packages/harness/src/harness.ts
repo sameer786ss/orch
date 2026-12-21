@@ -258,6 +258,15 @@ export class OrchHarness {
     return ok;
   }
 
+  async cancelRunsForWorkspace(userId: string, workspaceUri: string): Promise<void> {
+    const matching = Array.from(this.activeRuns.values()).filter(
+      (state) => state.userId === userId && state.workspaceUri === workspaceUri,
+    );
+    if (matching.length === 0) return;
+    await Promise.allSettled(matching.map((state) => this.cancelRun(userId, state.run.id)));
+    await Promise.allSettled(matching.map((state) => state.runPromise));
+  }
+
   async startRun(
     userId: string,
     threadId: string,

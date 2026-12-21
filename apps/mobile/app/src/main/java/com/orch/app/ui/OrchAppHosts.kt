@@ -283,19 +283,23 @@ internal fun SheetsHost(
     when (sheet) {
         Sheet.None -> Unit
         Sheet.Workspaces -> {
-            val workspaces by remember(vm) {
-                vm.workspace.map { it.workspaces }.distinctUntilChanged()
-            }.collectAsStateWithLifecycle(initialValue = vm.workspace.value.workspaces)
+            val wsSlice by remember(vm) {
+                vm.workspace.map { it.workspaces to it.deletingWorkspaceUri }.distinctUntilChanged()
+            }.collectAsStateWithLifecycle(initialValue = vm.workspace.value.workspaces to vm.workspace.value.deletingWorkspaceUri)
             val chatWs by remember(vm) {
                 vm.chat.map { it.workspaceUri to (it.threadId != null) }.distinctUntilChanged()
             }.collectAsStateWithLifecycle(initialValue = vm.chat.value.workspaceUri to (vm.chat.value.threadId != null))
             WorkspacePickerSheet(
-                workspaces = workspaces,
+                workspaces = wsSlice.first,
                 activeWorkspaceUri = chatWs.first,
+                deletingWorkspaceUri = wsSlice.second,
                 startsNewChat = chatWs.second,
                 onSelectWorkspace = { workspaceUri ->
                     vm.workspaceController.selectWorkspace(workspaceUri)
                     onSheetChange(Sheet.None)
+                },
+                onDeleteWorkspace = { workspaceUri ->
+                    vm.workspaceController.deleteWorkspace(workspaceUri)
                 },
                 onNewWorkspace = {
                     vm.workspaceController.clearWorkspaceError()

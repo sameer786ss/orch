@@ -242,3 +242,29 @@ export async function createCloudWorkspace(input: {
   await selectWorkspace(data);
   return data;
 }
+
+export function applyWorkspaceDeleted(workspaceUri: string): void {
+  queryClient.setQueryData<WorkspaceRefDto[]>(queryKeys.workspaces, (prev) =>
+    (prev ?? []).filter((w) => w.workspaceUri !== workspaceUri),
+  );
+  queryClient.setQueryData<ThreadSummaryDto[]>(queryKeys.threads, (prev) =>
+    (prev ?? []).filter((t) => t.workspaceUri !== workspaceUri),
+  );
+  useWorkspaceSelection.setState((s) => {
+    delete s.warmedUris[workspaceUri];
+    if (s.selectedWorkspaceUri === workspaceUri) {
+      s.selectedWorkspaceUri = null;
+      s.selectedWorkspaceLabel = null;
+    }
+  });
+}
+
+export async function deleteWorkspace(workspaceUri: string): Promise<void> {
+  const { error } = await api.DELETE("/v1/workspaces", {
+    params: { query: { workspaceUri } },
+  });
+  if (error) {
+    throw new Error(errorMessage(error));
+  }
+  applyWorkspaceDeleted(workspaceUri);
+}

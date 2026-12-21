@@ -249,6 +249,27 @@ export const warmWorkspaceRoute = createRoute({
   },
 });
 
+export const deleteWorkspaceRoute = createRoute({
+  operationId: "deleteWorkspace",
+  method: "delete",
+  path: "/v1/workspaces",
+  tags: ["Workspaces"],
+  request: {
+    query: z.object({
+      workspaceUri: z.string().min(1),
+    }),
+  },
+  responses: {
+    200: {
+      description: "Workspace, associated threads, policies, and cloud sandbox deleted",
+      content: { "application/json": { schema: OkResponseSchema } },
+    },
+    400: jsonError,
+    401: jsonError,
+    404: jsonError,
+  },
+});
+
 export const listThreadsRoute = createRoute({
   operationId: "listThreads",
   method: "get",
@@ -738,6 +759,7 @@ export const ALL_OPENAPI_ROUTES = [
   listWorkspacesRoute,
   registerWorkspaceRoute,
   warmWorkspaceRoute,
+  deleteWorkspaceRoute,
   listThreadsRoute,
   createThreadRoute,
   getThreadRoute,

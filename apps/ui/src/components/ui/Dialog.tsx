@@ -4,6 +4,7 @@ import * as m from "motion/react-m";
 import { AlertDialog as AlertDialogPrimitive, Dialog as DialogPrimitive } from "radix-ui";
 import { MOTION_DIALOG, MOTION_FAST } from "../../lib/motion";
 import { cx } from "../../lib/utils";
+import { Alert } from "./Alert";
 import { Button, IconButton } from "./Button";
 import { Codicon, type CodiconName } from "./Codicon";
 import { LoadingSpinner } from "./Shimmer";
@@ -99,6 +100,7 @@ interface ConfirmDialogProps {
   cancelLabel?: string;
   variant?: "danger" | "primary";
   pending?: boolean;
+  error?: string | null;
   onConfirm: () => void | Promise<void>;
 }
 
@@ -111,6 +113,7 @@ export function ConfirmDialog({
   cancelLabel = "Cancel",
   variant = "danger",
   pending = false,
+  error,
   onConfirm,
 }: ConfirmDialogProps) {
   return (
@@ -161,6 +164,7 @@ export function ConfirmDialog({
                   </div>
                   <div className="dialog-body">
                     <AlertDialogPrimitive.Description className="dialog-copy">{description}</AlertDialogPrimitive.Description>
+                    {error && <Alert message={error} />}
                   </div>
                   <div className="dialog-foot">
                     <AlertDialogPrimitive.Cancel asChild>

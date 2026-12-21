@@ -63,6 +63,7 @@ export interface OrchStorage {
     sandboxId?: string | null;
   }): Promise<StoredWorkspaceRecord>;
   setWorkspaceSandboxId(userId: string, workspaceUri: string, sandboxId: string): Promise<void>;
+  deleteWorkspace(userId: string, workspaceUri: string): Promise<boolean>;
 
   // Threads
   listThreads(userId: string): Promise<StoredThreadRecord[]>;

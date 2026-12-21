@@ -337,30 +337,6 @@ export const MODEL_CATALOG: readonly StaticModelDefinition[] = [
     costInputPerM: 2.0,
     costOutputPerM: 8.0,
   },
-  {
-    id: "nvidia/nemotron-3.5-lightning-30b-a3b",
-    provider: "nvidia",
-    name: "Nemotron 3.5 Lightning 30B",
-    reasoning: true,
-    vision: false,
-    contextWindow: 1_048_576,
-    maxTokens: 32_768,
-    thinkingLevels: THINKING_LEVELS,
-    costInputPerM: 2.0,
-    costOutputPerM: 8.0,
-  },
-  {
-    id: "nvidia/nemotron-3-ultra-550b-a55b",
-    provider: "nvidia",
-    name: "Nemotron 3 Ultra 550B",
-    reasoning: true,
-    vision: false,
-    contextWindow: 1_048_576,
-    maxTokens: 32_768,
-    thinkingLevels: THINKING_LEVELS,
-    costInputPerM: 2.0,
-    costOutputPerM: 8.0,
-  },
 ] as const;
 
 export const DEFAULT_MODEL_ID = MODEL_CATALOG[0]!.id;

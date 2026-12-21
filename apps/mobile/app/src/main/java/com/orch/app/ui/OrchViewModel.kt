@@ -223,6 +223,9 @@ class OrchViewModel(
             is UserEvent.WorkspaceFilesChanged -> {
                 workspaceController.onFilesChanged(event.workspaceUri, event.paths)
             }
+            is UserEvent.WorkspaceDeleted -> {
+                workspaceController.applyWorkspaceDeleted(event.workspaceUri)
+            }
             is UserEvent.ResyncRequired -> {
                 OrchSentry.addBreadcrumb(
                     category = "sse.user_events",

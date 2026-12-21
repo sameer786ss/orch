@@ -192,6 +192,7 @@ fun ChatScreen(
             connectorIcons = connectorIcons,
             topContentPadding = topBarHeight + 8.dp,
             bottomContentPadding = composerBottomClearance + ChatTailGap,
+            emptyStateBottomPadding = composerBottomClearance + 24.dp,
             floatingBottomClearance = composerBottomClearance + 10.dp,
             snackbarLift = snackbarLift,
             onOpenFile = onOpenFile,
@@ -447,6 +448,7 @@ private fun MessageList(
     connectorIcons: Map<String, String>,
     topContentPadding: Dp,
     bottomContentPadding: Dp,
+    emptyStateBottomPadding: Dp,
     floatingBottomClearance: Dp,
     snackbarLift: Dp,
     onOpenFile: (String) -> Unit,
@@ -544,7 +546,7 @@ private fun MessageList(
                     EmptyState(
                         chat = chat,
                         topPadding = topContentPadding,
-                        bottomPadding = bottomContentPadding,
+                        bottomPadding = emptyStateBottomPadding,
                         onRetryLoad = onRetryLoad
                     )
                 } else {

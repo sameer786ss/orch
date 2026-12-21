@@ -53,9 +53,7 @@ object OrchConstants {
     const val DEFAULT_MODEL_ID = "nvidia/nemotron-3.5-super-vl-120b-a12b"
     val DEFAULT_THINKING_LEVEL: ThinkingLevel = ThinkingLevel.MEDIUM
     val MODEL_CATALOG: List<StaticModelDefinition> = listOf(
-        StaticModelDefinition(id = "nvidia/nemotron-3.5-super-vl-120b-a12b", provider = "nvidia", name = "Nemotron 3.5 Super VL 120B", reasoning = true, vision = true, contextWindow = 262144L, maxTokens = 32768L),
-        StaticModelDefinition(id = "nvidia/nemotron-3.5-lightning-30b-a3b", provider = "nvidia", name = "Nemotron 3.5 Lightning 30B", reasoning = true, vision = false, contextWindow = 1048576L, maxTokens = 32768L),
-        StaticModelDefinition(id = "nvidia/nemotron-3-ultra-550b-a55b", provider = "nvidia", name = "Nemotron 3 Ultra 550B", reasoning = true, vision = false, contextWindow = 1048576L, maxTokens = 32768L)
+        StaticModelDefinition(id = "nvidia/nemotron-3.5-super-vl-120b-a12b", provider = "nvidia", name = "Nemotron 3.5 Super VL 120B", reasoning = true, vision = true, contextWindow = 262144L, maxTokens = 32768L)
     )
     val RASTER_EXTENSIONS: Set<String> = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp", "ico", "tiff")
     val IMAGE_VIEWER_EXTENSIONS: Set<String> = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp", "ico", "tiff", "heic", "heif", "avif", "svg")

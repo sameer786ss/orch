@@ -516,6 +516,53 @@ export function createDrizzleOrchMethods(
         });
     },
 
+    async deleteWorkspace(userId: string, workspaceUri: string): Promise<boolean> {
+      return db.transaction(async (tx) => {
+        const deleted = await tx
+          .delete(t.workspaceSandboxes)
+          .where(
+            and(
+              eq(t.workspaceSandboxes.userId, userId),
+              eq(t.workspaceSandboxes.workspaceUri, workspaceUri),
+            ),
+          )
+          .returning();
+
+        const threadRows = await tx
+          .select({ id: t.threads.id })
+          .from(t.threads)
+          .where(and(eq(t.threads.userId, userId), eq(t.threads.workspaceUri, workspaceUri)));
+        const threadIds = threadRows.map((r) => (r as { id: string }).id);
+
+        if (deleted.length === 0 && threadIds.length === 0) {
+          return false;
+        }
+
+        if (threadIds.length > 0) {
+          // Explicit cascade deletes for drivers/schemas without ON DELETE CASCADE enforcement
+          await tx.delete(t.interactions).where(inArray(t.interactions.threadId, threadIds));
+          await tx.delete(t.llmMessages).where(inArray(t.llmMessages.threadId, threadIds));
+          await tx.delete(t.timelineBlocks).where(inArray(t.timelineBlocks.threadId, threadIds));
+          await tx.delete(t.runs).where(inArray(t.runs.threadId, threadIds));
+          await tx
+            .delete(t.threads)
+            .where(and(eq(t.threads.userId, userId), inArray(t.threads.id, threadIds)));
+        }
+
+        await tx
+          .delete(t.toolPolicies)
+          .where(
+            and(
+              eq(t.toolPolicies.userId, userId),
+              eq(t.toolPolicies.scope, "workspace"),
+              eq(t.toolPolicies.workspaceUri, workspaceUri),
+            ),
+          );
+
+        return true;
+      });
+    },
+
     async listThreads(userId: string): Promise<StoredThreadRecord[]> {
       const [threadRows, activeRunRows] = await Promise.all([
         db

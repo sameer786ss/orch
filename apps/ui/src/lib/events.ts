@@ -7,7 +7,7 @@ import { runtime } from "./runtime";
 import { addSentryBreadcrumb, captureSentryError } from "./sentry";
 import { useChatStore } from "./store";
 import { subscribeUserEvents } from "./transport";
-import { useWorkspaceSelection } from "./workspaces";
+import { applyWorkspaceDeleted, useWorkspaceSelection } from "./workspaces";
 
 const TREE_INVALIDATE_DEBOUNCE_MS = 500;
 const BASE_RETRY_MS = 1_000;
@@ -78,6 +78,15 @@ export function useCloudEvents() {
         invalidateContentQueries(ev.workspaceUri);
         useArtifactsStore.getState().filesWritten(ev.paths);
         scheduleTreeInvalidation(ev.workspaceUri);
+        return;
+      }
+
+      if (ev.type === "workspace_deleted") {
+        applyWorkspaceDeleted(ev.workspaceUri);
+        const chatState = useChatStore.getState();
+        if (chatState.thread?.workspaceUri === ev.workspaceUri) {
+          chatState.newChat();
+        }
         return;
       }
 

@@ -173,6 +173,11 @@ class OrchRemoteApi(
         if (resp.status.value !in 200..299) throw toApiErrorResponse(resp)
     }
 
+    suspend fun deleteWorkspace(workspaceUri: String): OkResponse =
+        http.delete("$cleanBaseUrl/v1/workspaces") {
+            parameter("workspaceUri", workspaceUri)
+        }.decodeOrThrow()
+
     suspend fun listThreads(): List<ThreadSummary> =
         http.get("$cleanBaseUrl/v1/threads").decodeOrThrow()
 

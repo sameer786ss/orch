@@ -21,6 +21,7 @@ export class SqliteOrchStorage implements OrchStorage {
   getWorkspace: OrchStorage["getWorkspace"];
   upsertWorkspace: OrchStorage["upsertWorkspace"];
   setWorkspaceSandboxId: OrchStorage["setWorkspaceSandboxId"];
+  deleteWorkspace: OrchStorage["deleteWorkspace"];
   listThreads: OrchStorage["listThreads"];
   getThread: OrchStorage["getThread"];
   createThread: OrchStorage["createThread"];
@@ -67,6 +68,7 @@ export class SqliteOrchStorage implements OrchStorage {
     this.getWorkspace = this.core.getWorkspace;
     this.upsertWorkspace = this.core.upsertWorkspace;
     this.setWorkspaceSandboxId = this.core.setWorkspaceSandboxId;
+    this.deleteWorkspace = this.core.deleteWorkspace;
     this.listThreads = this.core.listThreads;
     this.getThread = this.core.getThread;
     this.createThread = this.core.createThread;

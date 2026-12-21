@@ -274,6 +274,9 @@ async function main() {
       async warmWorkspace(userId, workspaceUri) {
         await resolveUserSandbox(userId, workspaceUri);
       },
+      async deleteWorkspace(userId, workspaceUri, sandboxId) {
+        await e2b.killSandbox(userId, workspaceUri, sandboxId);
+      },
       async resolveDriver(userId, workspaceUri) {
         return makeDriver(userId, workspaceUri);
       },

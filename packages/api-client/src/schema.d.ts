@@ -158,7 +158,7 @@ export interface paths {
         get: operations["listWorkspaces"];
         put?: never;
         post: operations["registerWorkspace"];
-        delete?: never;
+        delete: operations["deleteWorkspace"];
         options?: never;
         head?: never;
         patch?: never;
@@ -990,6 +990,11 @@ export interface components {
             paths: string[];
         } | {
             /** @enum {string} */
+            type: "workspace_deleted";
+            seq: number;
+            workspaceUri: string;
+        } | {
+            /** @enum {string} */
             type: "resync_required";
             seq: number;
         } | {
@@ -1471,6 +1476,55 @@ export interface operations {
             };
             /** @description API error */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    deleteWorkspace: {
+        parameters: {
+            query: {
+                workspaceUri: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Workspace, associated threads, policies, and cloud sandbox deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkResponse"];
+                };
+            };
+            /** @description API error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description API error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description API error */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

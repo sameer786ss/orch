@@ -28,6 +28,7 @@ import {
   createThreadRoute,
   deleteThreadRoute,
   deleteToolPolicyRoute,
+  deleteWorkspaceRoute,
   eventsStreamRoute,
   getThreadRoute,
   healthRoute,
@@ -64,6 +65,11 @@ export interface OrchHttpWorkspaceService {
     body: RegisterWorkspaceRequestDto,
   ): Promise<WorkspaceRefDto>;
   warmWorkspace?(userId: string, workspaceUri: string): Promise<void>;
+  deleteWorkspace?(
+    userId: string,
+    workspaceUri: string,
+    sandboxId: string | null,
+  ): Promise<void>;
   resolveDriver(userId: string, workspaceUri: string): Promise<ExecutionDriver>;
 }
 
@@ -349,6 +355,33 @@ export function createOrchHttpApp(deps: OrchHttpDeps): OpenAPIHono<OrchHttpBindi
       });
     }
     return c.json({ ok: true as const }, 202);
+  });
+
+  app.openapi(deleteWorkspaceRoute, async (c) => {
+    const user = c.get("user");
+    const workspaceUri = c.req.valid("query").workspaceUri.trim();
+    if (
+      !workspaceUri ||
+      workspaceUri === CLOUD_DEFAULT_WORKSPACE ||
+      workspaceUri === LOCAL_DEFAULT_WORKSPACE
+    ) {
+      throw OrchError.badRequest("The default workspace cannot be deleted.");
+    }
+    const existing = await storage.getWorkspace(user.id, workspaceUri);
+    if (!existing) {
+      throw OrchError.notFound(`Workspace not found: ${workspaceUri}`);
+    }
+    await deps.harness.cancelRunsForWorkspace(user.id, workspaceUri);
+    await deps.workspace.deleteWorkspace?.(user.id, workspaceUri, existing.sandboxId);
+    const ok = await storage.deleteWorkspace(user.id, workspaceUri);
+    if (!ok) {
+      throw OrchError.notFound(`Workspace not found: ${workspaceUri}`);
+    }
+    events.publishUser(user.id, {
+      type: "workspace_deleted",
+      workspaceUri,
+    });
+    return c.json({ ok: true as const }, 200);
   });
 
   app.openapi(listThreadsRoute, async (c) => {

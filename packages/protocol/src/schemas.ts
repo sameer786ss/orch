@@ -766,6 +766,11 @@ export const UserEventSchema = z
       paths: z.array(z.string()),
     }),
     z.object({
+      type: z.literal("workspace_deleted"),
+      seq: z.number().int(),
+      workspaceUri: z.string(),
+    }),
+    z.object({
       type: z.literal("resync_required"),
       seq: z.number().int(),
     }),
