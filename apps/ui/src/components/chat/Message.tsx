@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type {
   TimelineBlockDto,
   ToolDisplayDto,
@@ -399,6 +399,22 @@ export const UserBlockView = memo(function UserBlockView({
   block: Extract<TimelineBlockDto, { kind: "user" }>;
 }) {
   const files = block.attachments ?? [];
+  const [expanded, setExpanded] = useState(false);
+  const [hasOverflow, setHasOverflow] = useState(false);
+  const textRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const el = textRef.current;
+    if (!el || expanded) return;
+    const measure = () => {
+      const next = el.scrollHeight > el.clientHeight + 1;
+      setHasOverflow((prev) => (prev === next ? prev : next));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [block.text, expanded]);
 
   return (
     <m.div
@@ -419,7 +435,27 @@ export const UserBlockView = memo(function UserBlockView({
           ))}
         </div>
       )}
-      {block.text && <div className="msg-bubble selectable">{renderTextWithMentions(block.text)}</div>}
+      {block.text && (
+        <div className="msg-bubble">
+          <div
+            ref={textRef}
+            className={expanded ? "msg-bubble-text selectable" : "msg-bubble-text selectable clamped"}
+          >
+            {renderTextWithMentions(block.text)}
+          </div>
+          {(hasOverflow || expanded) && (
+            <button
+              type="button"
+              className="msg-bubble-toggle"
+              aria-expanded={expanded}
+              onClick={() => setExpanded((v) => !v)}
+            >
+              <span>{expanded ? "Show less" : "Show more"}</span>
+              <Codicon name="chevron-down" className="chevron" />
+            </button>
+          )}
+        </div>
+      )}
       <CopyAction text={block.text || undefined} startedAt={block.startedAt} label="Copy prompt" />
     </m.div>
   );

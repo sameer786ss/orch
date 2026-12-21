@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -159,7 +160,12 @@ private fun UserBubble(
             }
         }
         if (row.text.isNotBlank()) {
-            val bubbleShape = MaterialTheme.shapes.large
+            val bubbleShape = RoundedCornerShape(
+                topStart = 13.dp,
+                topEnd = 13.dp,
+                bottomEnd = 4.dp,
+                bottomStart = 13.dp
+            )
             var expanded by rememberSaveable(row.key) { mutableStateOf(false) }
             var hasOverflow by remember(row.key, row.text) { mutableStateOf(false) }
             val chevronRotation by animateFloatAsState(
@@ -169,7 +175,7 @@ private fun UserBubble(
             )
             Column(
                 modifier = Modifier
-                    .maxWidthFraction(0.85f, 460.dp)
+                    .maxWidthFraction(0.82f, 460.dp)
                     .clip(bubbleShape)
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f))
                     .border(

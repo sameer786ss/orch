@@ -34,6 +34,7 @@ export function MessageList() {
     (!lastBlock ||
       lastBlock.kind === "user" ||
       (lastBlock.kind === "response" && lastBlock.finishedAt != null) ||
+      (lastBlock.kind === "worked" && lastBlock.finishedAt != null) ||
       (lastBlock.kind === "compaction" && lastBlock.finishedAt != null));
 
   const [innerEl, setInnerEl] = useState<HTMLDivElement | null>(null);

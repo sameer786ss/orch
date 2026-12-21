@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -105,9 +106,11 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.roundToInt
 
-private val MessageGap = 16.dp
-private val BlockGap = 8.dp
-private val CopyGap = 8.dp
+private val MessageGap = 24.dp
+private val BlockGap = 12.dp
+private val CopyGap = 4.dp
+// Matches --chat-tail: 140px in apps/ui/src/global.css
+private val ChatTailGap = 140.dp
 
 @Composable
 fun ChatScreen(
@@ -188,7 +191,7 @@ fun ChatScreen(
             submittingInteractions = submittingInteractions,
             connectorIcons = connectorIcons,
             topContentPadding = topBarHeight + 8.dp,
-            bottomContentPadding = composerBottomClearance + 24.dp,
+            bottomContentPadding = composerBottomClearance + ChatTailGap,
             floatingBottomClearance = composerBottomClearance + 10.dp,
             snackbarLift = snackbarLift,
             onOpenFile = onOpenFile,
@@ -412,6 +415,23 @@ private fun gapAbove(above: ChatRow?, row: ChatRow): Dp = when {
     else -> BlockGap
 }
 
+private suspend fun LazyListState.scrollToBottomExact() {
+    val total = layoutInfo.totalItemsCount
+    if (total == 0) return
+    val lastIndex = total - 1
+    val last = layoutInfo.visibleItemsInfo.lastOrNull()
+    if (last == null || last.index < lastIndex) {
+        scrollToItem(lastIndex)
+    }
+    val updated = layoutInfo
+    val updatedLast = updated.visibleItemsInfo.lastOrNull() ?: return
+    val targetBottom = updated.viewportEndOffset - updated.afterContentPadding
+    val overflow = (updatedLast.offset + updatedLast.size) - targetBottom
+    if (overflow > 0) {
+        scrollBy(overflow.toFloat())
+    }
+}
+
 private data class AutoFollowSnap(
     val total: Int,
     val lastVisibleIndex: Int,
@@ -496,10 +516,8 @@ private fun MessageList(
                 )
             }.distinctUntilChanged().collect { snap ->
                 if (!autoFollow || snap == null || snap.scrolling) return@collect
-                if (snap.lastVisibleIndex < snap.total - 1) {
-                    listState.scrollToItem((snap.total - 1).coerceAtLeast(0))
-                } else if (snap.overflow > 0) {
-                    listState.scrollBy(snap.overflow.toFloat())
+                if (snap.lastVisibleIndex < snap.total - 1 || snap.overflow > 0) {
+                    listState.scrollToBottomExact()
                 }
             }
         }
@@ -551,6 +569,11 @@ private fun MessageList(
                                 contentAlignment = Alignment.TopCenter,
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .animateItem(
+                                        fadeInSpec = tween(160),
+                                        placementSpec = null,
+                                        fadeOutSpec = tween(120)
+                                    )
                                     .padding(top = gapAbove(rows.getOrNull(index - 1), row))
                             ) {
                                 Box(
@@ -589,8 +612,7 @@ private fun MessageList(
                         .clip(CircleShape)
                         .clickable(role = Role.Button) {
                             scope.launch {
-                                val lastIdx = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
-                                listState.animateScrollToItem(lastIdx)
+                                listState.scrollToBottomExact()
                                 autoFollow = true
                             }
                         }

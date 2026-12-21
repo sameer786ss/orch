@@ -336,6 +336,12 @@ html[data-resizing="true"] :is(.prose, .msg-bubble, .dialog-copy), .workspace:ha
 .msg-user { display: flex; flex-direction: column; align-items: flex-end; align-self: flex-end; gap: 3px; max-width: 82%; contain: layout style; }
 .msg-files { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .msg-bubble { padding: 8px 13px; border-radius: 13px 13px 4px 13px; background: var(--bubble-bg); border: 1px solid var(--line-2); color: var(--fg-hi); font-size: var(--fs-lg); line-height: 1.48; white-space: pre-wrap; word-break: break-word; text-wrap: pretty; }
+/* Matches USER_PROMPT_COLLAPSED_LINES = 6 on mobile */
+.msg-bubble-text.clamped { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; }
+.msg-bubble-toggle { --i: var(--icon-xs); display: inline-flex; align-items: center; gap: 4px; margin-top: 6px; padding: 2px 0; color: var(--fg-3); font-size: var(--fs-xs); font-weight: 500; line-height: 1.2; white-space: nowrap; transition: color 0.14s ease; }
+.msg-bubble-toggle:hover { color: var(--fg-hi); }
+.msg-bubble-toggle .chevron { transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1); }
+.msg-bubble-toggle[aria-expanded="true"] .chevron { transform: rotate(180deg); }
 .msg-bot { display: flex; flex-direction: column; gap: 12px; min-width: 0; contain: layout style; }
 .msg-bot > .prose + .prose { margin-top: 2px; }
 .msg-actions { display: inline-flex; align-items: center; gap: 6px; height: var(--h-sm); }

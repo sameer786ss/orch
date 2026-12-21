@@ -42,13 +42,17 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.toUpperCase
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.mikepenz.markdown.annotator.AnnotatorSettings
 import com.mikepenz.markdown.annotator.annotatorSettings
@@ -126,28 +130,47 @@ fun ChatMarkdown(
         baseTitleMedium,
         baseTitleSmall
     ) {
-        val body = (if (compact) baseBodyMedium else baseBodyLarge).copy(color = color)
+        val body = if (compact) {
+            baseBodyMedium.copy(
+                color = color,
+                fontSize = 13.sp,
+                lineHeight = 20.sp,
+                letterSpacing = 0.sp
+            )
+        } else {
+            baseBodyLarge.copy(
+                color = color,
+                lineHeight = 26.sp,
+                letterSpacing = 0.sp
+            )
+        }
         val minHeading = body.fontSize.value
         val codeStyle = (if (compact) baseBodySmall else baseBodyMedium).copy(
             color = color,
             fontFamily = FontFamily.Monospace
         )
-        fun heading(base: TextStyle, sizeSp: Float): TextStyle {
+        fun heading(
+            base: TextStyle,
+            sizeSp: Float,
+            weight: FontWeight = FontWeight.SemiBold,
+            textColor: Color = color
+        ): TextStyle {
             val resolved = if (compact) (sizeSp - 2f).coerceAtLeast(minHeading) else sizeSp.coerceAtLeast(minHeading)
             return base.copy(
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = weight,
                 fontSize = resolved.sp,
                 lineHeight = (resolved + 6f).sp,
-                color = color
+                color = textColor
             )
         }
+        val dimHeadingColor = color.copy(alpha = 0.78f)
         CachedMarkdownStyles(
-            h1 = heading(baseHeadlineSmall, 22f),
-            h2 = heading(baseTitleLarge, 19f),
-            h3 = heading(baseTitleMedium, 17f),
+            h1 = heading(baseHeadlineSmall, 24f, weight = FontWeight.Bold),
+            h2 = heading(baseTitleLarge, 20f, weight = FontWeight.Bold),
+            h3 = heading(baseTitleMedium, 18f),
             h4 = heading(baseTitleSmall, 16f),
-            h5 = heading(baseTitleSmall, 15f),
-            h6 = heading(baseTitleSmall, 14f),
+            h5 = heading(baseTitleSmall, 16f, textColor = dimHeadingColor),
+            h6 = heading(baseTitleSmall, 16f, textColor = dimHeadingColor),
             body = body,
             mono = codeStyle,
             inlineCode = codeStyle,
@@ -182,16 +205,21 @@ fun ChatMarkdown(
         table = styles.table
     )
     val padding = markdownPadding(
-        block = if (compact) 6.dp else 8.dp,
+        block = if (compact) 6.dp else 11.dp,
         list = if (compact) 2.dp else 4.dp,
-        listItemTop = 2.dp,
-        listItemBottom = 2.dp,
-        listIndent = 16.dp,
+        listItemTop = 2.5.dp,
+        listItemBottom = 2.5.dp,
+        listIndent = 22.dp,
         blockQuote = PaddingValues(vertical = 2.dp),
         blockQuoteText = PaddingValues(vertical = 2.dp),
-        blockQuoteBar = PaddingValues.Absolute(left = 4.dp, top = 2.dp, right = 10.dp, bottom = 2.dp)
+        blockQuoteBar = PaddingValues.Absolute(left = 4.dp, top = 2.dp, right = 12.dp, bottom = 2.dp)
     )
-    val components = remember(incremental) {
+    val stickyStreaming = remember { booleanArrayOf(false) }
+    if (incremental) stickyStreaming[0] = true
+    val useStreaming = incremental || stickyStreaming[0]
+    val latestIncremental by rememberUpdatedState(incremental)
+
+    val components = remember(useStreaming) {
         markdownComponents(
             codeFence = { model ->
                 MarkdownCodeFence(
@@ -203,7 +231,7 @@ fun ChatMarkdown(
                         code = code,
                         language = language,
                         style = style,
-                        incremental = incremental
+                        incremental = latestIncremental
                     )
                 }
             },
@@ -217,7 +245,7 @@ fun ChatMarkdown(
                         code = code,
                         language = language,
                         style = style,
-                        incremental = incremental
+                        incremental = latestIncremental
                     )
                 }
             },
@@ -246,7 +274,7 @@ fun ChatMarkdown(
     }
 
     CompositionLocalProvider(LocalUriHandler provides safeUriHandler) {
-        if (incremental) {
+        if (useStreaming) {
             var generation by remember { mutableIntStateOf(0) }
             val latestText by rememberUpdatedState(text)
             val streamingState = key(generation) { rememberStreamingMarkdownState() }
@@ -313,10 +341,18 @@ private fun ChatCodeBlockCard(
         }
         value = cacheKey to styled
     }
-    val highlighted = if (highlightedPair.first == cacheKey) {
-        highlightedPair.second
-    } else {
-        AnnotatedString(trimmedCode)
+    val highlighted = remember(highlightedPair, cacheKey) {
+        val (prevKey, prevStyled) = highlightedPair
+        when {
+            prevKey == cacheKey -> prevStyled
+            prevKey.language == cacheKey.language &&
+                prevKey.code.isNotEmpty() &&
+                cacheKey.code.startsWith(prevKey.code) -> buildAnnotatedString {
+                append(prevStyled)
+                append(cacheKey.code.substring(prevKey.code.length))
+            }
+            else -> AnnotatedString(cacheKey.code)
+        }
     }
     val label = remember(language) {
         language?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() } ?: "code"
@@ -339,7 +375,10 @@ private fun ChatCodeBlockCard(
         ) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp
+                ),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -361,7 +400,7 @@ private fun ChatCodeBlockCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .padding(horizontal = 14.dp, vertical = 12.dp)
         )
     }
 }
@@ -437,7 +476,11 @@ private fun ChatMarkdownTable(
 
     val annotator = annotatorSettings()
     val headerStyle = remember(style) {
-        style.copy(fontWeight = FontWeight.SemiBold)
+        style.copy(
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.04.em
+        )
     }
     val dividerColor = OrchGlass.DividerColor
     val cellDividerColor = dividerColor.copy(alpha = dividerColor.alpha * 0.72f)
@@ -494,7 +537,8 @@ private fun ChatMarkdownTable(
                         annotator = annotator,
                         dividerColor = dividerColor,
                         backgroundColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        centerVertically = true
+                        centerVertically = true,
+                        uppercase = true
                     )
                     if (parsed.bodyRows.isNotEmpty()) {
                         OrchDivider(
@@ -537,7 +581,8 @@ private fun TableRowView(
     annotator: AnnotatorSettings,
     dividerColor: Color,
     backgroundColor: Color,
-    centerVertically: Boolean
+    centerVertically: Boolean,
+    uppercase: Boolean = false
 ) {
     Row(
         modifier = Modifier
@@ -563,15 +608,16 @@ private fun TableRowView(
                 align == TextAlign.End -> Alignment.TopEnd
                 else -> Alignment.TopStart
             }
-            val annotated = remember(content, cellNode, style, annotator) {
+            val annotated = remember(content, cellNode, style, annotator, uppercase) {
                 if (cellNode != null) {
-                    trimAnnotatedString(
+                    val trimmed = trimAnnotatedString(
                         content.buildMarkdownAnnotatedString(
                             textNode = cellNode,
                             style = style,
                             annotatorSettings = annotator
                         )
                     )
+                    if (uppercase) trimmed.toUpperCase(LocaleList.current) else trimmed
                 } else {
                     AnnotatedString("")
                 }
