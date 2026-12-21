@@ -21,7 +21,7 @@ import { createParser } from "eventsource-parser";
 import type { BudgetService } from "./budget.ts";
 
 const TOOLKIT_CATALOG_TTL_MS = 15 * 60_000;
-const TOOLKIT_PAGE_LIMIT = 1000;
+const TOOLKIT_CATALOG_LIMIT = 50;
 const MAX_CATALOG_PAGES = 20;
 
 export interface GatewayProviderConfig {
@@ -105,36 +105,30 @@ export class CloudGateways {
       const client = this.composioClient.getClient();
       const seen = new Set<string>();
       const entries: CatalogToolkitEntry[] = [];
-      let cursor: string | undefined;
 
-      for (let page = 0; page < MAX_CATALOG_PAGES; page++) {
-        const response = await client.toolkits.list({
-          sort_by: "usage",
-          limit: TOOLKIT_PAGE_LIMIT,
-          ...(cursor ? { cursor } : {}),
-        });
-        for (const item of response.items ?? []) {
-          const slug = item.slug?.trim();
-          if (!slug) continue;
-          const key = slug.toLowerCase();
-          if (seen.has(key)) continue;
-          seen.add(key);
+      const response = await client.toolkits.list({
+        type: "native",
+        sort_by: "usage",
+        limit: TOOLKIT_CATALOG_LIMIT,
+      });
+      for (const item of response.items ?? []) {
+        if (entries.length >= TOOLKIT_CATALOG_LIMIT) break;
+        const slug = item.slug?.trim();
+        if (!slug) continue;
+        const key = slug.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
 
-          const rawCategories = item.meta?.categories ?? [];
-          const categories = rawCategories
-            .map((cat) => (typeof cat === "string" ? cat : cat?.name ?? cat?.id ?? "").trim())
-            .filter((name, idx, arr) => name.length > 0 && arr.indexOf(name) === idx);
+        const rawCategories = item.meta?.categories ?? [];
+        const categories = rawCategories
+          .map((cat) => (typeof cat === "string" ? cat : cat?.name ?? cat?.id ?? "").trim())
+          .filter((name, idx, arr) => name.length > 0 && arr.indexOf(name) === idx);
 
-          const name = item.name?.trim() || slug;
-          const description = item.meta?.description?.trim() || `${name} integration`;
-          const logo = item.meta?.logo?.trim() || null;
+        const name = item.name?.trim() || slug;
+        const description = item.meta?.description?.trim() || `${name} integration`;
+        const logo = item.meta?.logo?.trim() || null;
 
-          entries.push({ slug, name, description, logo, categories });
-        }
-
-        const nextCursor = response.next_cursor ?? undefined;
-        if (!nextCursor || nextCursor === cursor) break;
-        cursor = nextCursor;
+        entries.push({ slug, name, description, logo, categories });
       }
 
       this.toolkitCatalogCache = {

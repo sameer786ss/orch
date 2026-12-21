@@ -1,5 +1,5 @@
 import type { ToolDisplayDto, ToolIcon } from "./schemas.ts";
-import { basenameOfPath, createWorkspacePathNormalizer } from "./view.ts";
+import { basenameOfPath, classifyViewerKind, createWorkspacePathNormalizer } from "./view.ts";
 
 export type { ToolIcon };
 export type ToolDisplayInfo = ToolDisplayDto;
@@ -36,16 +36,18 @@ export function inferToolDisplay(
       : null;
 
   switch (toolName) {
-    case "view_file":
+    case "view_file": {
+      const isImage = Boolean(relPath && classifyViewerKind(relPath) === "image");
       return {
-        label: "Viewed",
-        activeLabel: "Viewing",
+        label: isImage ? "Viewed" : "Read",
+        activeLabel: isImage ? "Viewing" : "Reading",
         icon: "file",
         filename,
         fullPath: relPath,
         lineRange,
         opensArtifact: Boolean(relPath),
       };
+    }
     case "replace_file_content":
     case "multi_replace_file_content":
       return {
