@@ -106,9 +106,9 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.roundToInt
 
-private val MessageGap = 24.dp
-private val BlockGap = 12.dp
-private val CopyGap = 4.dp
+private val MessageGap = 18.dp
+private val BlockGap = 6.dp
+private val CopyGap = 2.dp
 // Matches --chat-tail: 140px in apps/ui/src/global.css
 private val ChatTailGap = 140.dp
 

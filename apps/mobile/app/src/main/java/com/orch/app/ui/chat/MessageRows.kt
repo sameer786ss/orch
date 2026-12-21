@@ -360,7 +360,7 @@ private fun WorkBlock(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
-                .heightIn(min = 32.dp)
+                .heightIn(min = 26.dp)
                 .clip(MaterialTheme.shapes.extraSmall)
                 .then(
                     if (hasItems) {
@@ -369,7 +369,7 @@ private fun WorkBlock(
                         Modifier
                     }
                 )
-                .padding(vertical = 4.dp)
+                .padding(vertical = 2.dp)
         ) {
             if (row.live) {
                 OrchShimmerText(
@@ -406,9 +406,9 @@ private fun WorkBlock(
             exit = OrchMotion.DisclosureExit
         ) {
             Column(
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
                 modifier = Modifier
-                    .padding(start = 6.dp, top = 4.dp, bottom = 4.dp)
+                    .padding(start = 6.dp, top = 2.dp, bottom = 2.dp)
                     .drawBehind {
                         drawLine(
                             color = dividerColor,
@@ -479,7 +479,7 @@ private fun ThinkingBlock(item: WorkedItem.Thought) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
-                .heightIn(min = 32.dp)
+                .heightIn(min = 26.dp)
                 .clip(MaterialTheme.shapes.extraSmall)
                 .then(
                     if (hasContent) {
@@ -488,7 +488,7 @@ private fun ThinkingBlock(item: WorkedItem.Thought) {
                         Modifier
                     }
                 )
-                .padding(vertical = 4.dp)
+                .padding(vertical = 2.dp)
         ) {
             if (active) {
                 OrchShimmerText(
@@ -568,7 +568,7 @@ private fun ToolRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
-                .heightIn(min = 32.dp)
+                .heightIn(min = 26.dp)
                 .clip(MaterialTheme.shapes.extraSmall)
                 .then(
                     if (expandable) {
@@ -577,7 +577,7 @@ private fun ToolRow(
                         Modifier
                     }
                 )
-                .padding(vertical = 4.dp)
+                .padding(vertical = 2.dp)
         ) {
             if (live) {
                 OrchShimmerText(

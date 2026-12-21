@@ -134,13 +134,13 @@ fun ChatMarkdown(
             baseBodyMedium.copy(
                 color = color,
                 fontSize = 13.sp,
-                lineHeight = 20.sp,
+                lineHeight = 19.sp,
                 letterSpacing = 0.sp
             )
         } else {
             baseBodyLarge.copy(
                 color = color,
-                lineHeight = 26.sp,
+                lineHeight = 23.sp,
                 letterSpacing = 0.sp
             )
         }
@@ -205,10 +205,10 @@ fun ChatMarkdown(
         table = styles.table
     )
     val padding = markdownPadding(
-        block = if (compact) 6.dp else 11.dp,
+        block = if (compact) 4.dp else 7.dp,
         list = if (compact) 2.dp else 4.dp,
-        listItemTop = 2.5.dp,
-        listItemBottom = 2.5.dp,
+        listItemTop = 1.5.dp,
+        listItemBottom = 1.5.dp,
         listIndent = 22.dp,
         blockQuote = PaddingValues(vertical = 2.dp),
         blockQuoteText = PaddingValues(vertical = 2.dp),
