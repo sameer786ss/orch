@@ -1,9 +1,10 @@
-import { lazy, Suspense, useEffect, type ReactNode } from "react";
+import { Suspense, useEffect, type ReactNode } from "react";
 import { domAnimation, LazyMotion, MotionConfig } from "motion/react";
 import { ErrorBoundary, type FallbackProps } from "react-error-boundary";
 import { useAuthStore } from "./lib/auth";
 import { handleConnectorsOAuthCallback } from "./lib/connectors";
 import { useCloudEvents } from "./lib/events";
+import { lazyWithReload } from "./lib/lazy";
 import { runtime } from "./lib/runtime";
 import { Sentry } from "./lib/sentry";
 import { useUpdaterStore } from "./lib/updater";
@@ -15,8 +16,8 @@ import { AccountDialog } from "./components/shell/AccountDialog";
 import { useShell } from "./components/shell/shellStore";
 import { TitleBar } from "./components/shell/TitleBar";
 
-const Frame = lazy(() => import("./components/shell/Frame").then((m) => ({ default: m.Frame })));
-const SignIn = lazy(() => import("./components/screens/SignIn").then((m) => ({ default: m.SignIn })));
+const Frame = lazyWithReload(() => import("./components/shell/Frame").then((m) => ({ default: m.Frame })));
+const SignIn = lazyWithReload(() => import("./components/screens/SignIn").then((m) => ({ default: m.SignIn })));
 
 function Shell() {
   useCloudEvents();

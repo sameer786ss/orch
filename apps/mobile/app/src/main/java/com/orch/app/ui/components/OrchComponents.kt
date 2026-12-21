@@ -31,8 +31,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActionScope
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.KeyboardActionHandler
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -60,7 +66,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -98,6 +106,7 @@ import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchMotion
 import com.orch.app.ui.theme.OrchTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -665,7 +674,53 @@ fun OrchSearchBar(
     keyboardOptions: KeyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
     keyboardActions: KeyboardActions = KeyboardActions.Default
 ) {
-    val hasQuery = query.isNotEmpty()
+    val textState = rememberTextFieldState(initialText = query)
+    val latestOnQueryChange by rememberUpdatedState(onQueryChange)
+    var lastSyncedQuery by remember { mutableStateOf(query) }
+
+    LaunchedEffect(query) {
+        if (query != lastSyncedQuery) {
+            lastSyncedQuery = query
+            if (textState.text.toString() != query) {
+                textState.setTextAndPlaceCursorAtEnd(query)
+            }
+        }
+    }
+    LaunchedEffect(textState) {
+        snapshotFlow { textState.text.toString() }
+            .distinctUntilChanged()
+            .collect { value ->
+                if (value != lastSyncedQuery) {
+                    lastSyncedQuery = value
+                    latestOnQueryChange(value)
+                }
+            }
+    }
+
+    val keyboardActionHandler = remember(keyboardActions, keyboardOptions.imeAction) {
+        val action = when (keyboardOptions.imeAction) {
+            ImeAction.Done -> keyboardActions.onDone
+            ImeAction.Go -> keyboardActions.onGo
+            ImeAction.Next -> keyboardActions.onNext
+            ImeAction.Previous -> keyboardActions.onPrevious
+            ImeAction.Search -> keyboardActions.onSearch
+            ImeAction.Send -> keyboardActions.onSend
+            else -> null
+        }
+        action?.let { callback ->
+            KeyboardActionHandler { performDefaultAction ->
+                callback(
+                    object : KeyboardActionScope {
+                        override fun defaultKeyboardAction(imeAction: ImeAction) {
+                            performDefaultAction()
+                        }
+                    }
+                )
+            }
+        }
+    }
+
+    val hasQuery = textState.text.isNotEmpty()
     val shape = MaterialTheme.shapes.medium
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -688,15 +743,14 @@ fun OrchSearchBar(
             size = 16.dp
         )
         BasicTextField(
-            value = query,
-            onValueChange = onQueryChange,
+            state = textState,
             enabled = enabled,
-            singleLine = true,
+            lineLimits = TextFieldLineLimits.SingleLine,
             textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
             keyboardOptions = keyboardOptions,
-            keyboardActions = keyboardActions,
-            decorationBox = { inner ->
+            onKeyboardAction = keyboardActionHandler,
+            decorator = { inner ->
                 Box(
                     contentAlignment = Alignment.CenterStart,
                     modifier = Modifier.padding(vertical = 10.dp)
@@ -718,7 +772,13 @@ fun OrchSearchBar(
                 .then(if (inputTestTag != null) Modifier.testTag(inputTestTag) else Modifier)
         )
         AnimatedVisibility(visible = hasQuery && enabled) {
-            IconButton(onClick = { onQueryChange("") }) {
+            IconButton(
+                onClick = {
+                    textState.clearText()
+                    lastSyncedQuery = ""
+                    onQueryChange("")
+                }
+            ) {
                 Codicon(
                     glyph = Codicons.Close,
                     contentDescription = "Clear search",

@@ -1,6 +1,7 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { Tabs as TabsPrimitive } from "radix-ui";
 import { activeTabId, useArtifactsStore, type ArtifactTab } from "../../lib/artifacts";
+import { lazyWithReload } from "../../lib/lazy";
 import { Sentry } from "../../lib/sentry";
 import { getBasename, getExt } from "../../lib/utils";
 import { FinderLogo } from "../common/BrandIcons";
@@ -12,13 +13,13 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/Menu";
 import { Tooltip } from "../ui/Tooltip";
 import { useFileFinder } from "./FileFinder";
 
-const TerminalView = lazy(() => import("./TerminalView").then((m) => ({ default: m.TerminalView })));
+const TerminalView = lazyWithReload(() => import("./TerminalView").then((m) => ({ default: m.TerminalView })));
 
-const FileViewer = lazy(() => import("./FileViewer").then((m) => ({ default: m.FileViewer })));
-const PdfViewer = lazy(() => import("./viewers/PdfViewer").then((m) => ({ default: m.PdfViewer })));
-const DocxViewer = lazy(() => import("./viewers/DocxViewer").then((m) => ({ default: m.DocxViewer })));
-const XlsxViewer = lazy(() => import("./viewers/XlsxViewer").then((m) => ({ default: m.XlsxViewer })));
-const PptxViewer = lazy(() => import("./viewers/PptxViewer").then((m) => ({ default: m.PptxViewer })));
+const FileViewer = lazyWithReload(() => import("./FileViewer").then((m) => ({ default: m.FileViewer })));
+const PdfViewer = lazyWithReload(() => import("./viewers/PdfViewer").then((m) => ({ default: m.PdfViewer })));
+const DocxViewer = lazyWithReload(() => import("./viewers/DocxViewer").then((m) => ({ default: m.DocxViewer })));
+const XlsxViewer = lazyWithReload(() => import("./viewers/XlsxViewer").then((m) => ({ default: m.XlsxViewer })));
+const PptxViewer = lazyWithReload(() => import("./viewers/PptxViewer").then((m) => ({ default: m.PptxViewer })));
 
 const LOADING = (
   <div className="center">

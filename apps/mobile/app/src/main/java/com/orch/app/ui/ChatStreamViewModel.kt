@@ -273,7 +273,7 @@ class ChatStreamViewModel(
                     }
                 }
 
-                val threadId = targetThreadId ?: return@runCatchingSuspend false
+                val threadId = targetThreadId
                 if (chatState.value.streaming) {
                     core.api.steerRun(
                         threadId = threadId,

@@ -51,7 +51,7 @@ internal fun InlineApprovalCard(
     onApprove: (interactionId: String, decision: ApprovalDecision) -> Unit,
 ) {
     val cardShape = MaterialTheme.shapes.large
-    val cwd = interaction.cwd?.trim()?.takeIf { it.isNotEmpty() }
+    val cwd = interaction.cwd.trim().takeIf { it.isNotEmpty() }
 
     Column(
         verticalArrangement = Arrangement.spacedBy(10.dp),

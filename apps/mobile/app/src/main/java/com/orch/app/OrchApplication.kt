@@ -68,7 +68,7 @@ private fun scrubStringMap(map: MutableMap<String, String>?) {
     map?.entries?.forEach { entry ->
         if (isSensitiveKey(entry.key)) {
             entry.setValue("[REDACTED]")
-        } else if (entry.value != null) {
+        } else {
             entry.setValue(scrubSecretText(entry.value))
         }
     }

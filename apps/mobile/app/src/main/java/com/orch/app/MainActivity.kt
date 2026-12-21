@@ -170,8 +170,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun drainPendingEvents() {
-        while (connectorCallbacks.tryReceive().isSuccess) Unit
-        while (openThreadRequests.tryReceive().isSuccess) Unit
+        while (connectorCallbacks.tryReceive().isSuccess) {}
+        while (openThreadRequests.tryReceive().isSuccess) {}
     }
 
     private fun handleIntentThread(intent: Intent?) {

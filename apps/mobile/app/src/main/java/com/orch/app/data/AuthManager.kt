@@ -344,6 +344,9 @@ class AuthManager private constructor(context: Context) {
         }
     }
 
+    // FCM registration token APIs are deprecated in favor of FIDs (register/onRegistered),
+    // which require backend push-target changes before migrating.
+    @Suppress("DEPRECATION")
     suspend fun getFcmToken(): String? =
         runCatchingSuspend { awaitTask(FirebaseMessaging.getInstance().token) }.getOrNull()
 

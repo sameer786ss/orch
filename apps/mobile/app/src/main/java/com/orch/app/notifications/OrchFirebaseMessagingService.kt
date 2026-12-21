@@ -28,6 +28,8 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 
 class OrchFirebaseMessagingService : FirebaseMessagingService() {
+    // Deprecated in favor of onRegistered(FID), which requires backend migration first.
+    @Suppress("DEPRECATION")
     override fun onNewToken(token: String) {
         val auth = AuthManager.get(applicationContext)
         if (auth.user.value == null) return

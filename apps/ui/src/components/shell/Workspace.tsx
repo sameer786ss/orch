@@ -1,12 +1,13 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { Group, Panel, Separator, useGroupRef, type Layout } from "react-resizable-panels";
 import { useArtifactsStore } from "../../lib/artifacts";
+import { lazyWithReload } from "../../lib/lazy";
 import { ChatView } from "../chat/ChatView";
 import { LoadingSpinner } from "../ui/Shimmer";
 import { useShell } from "./shellStore";
 
-const ArtifactPanel = lazy(() => import("../panel/ArtifactPanel").then((m) => ({ default: m.ArtifactPanel })));
-const Integrations = lazy(() => import("../screens/Integrations").then((m) => ({ default: m.Integrations })));
+const ArtifactPanel = lazyWithReload(() => import("../panel/ArtifactPanel").then((m) => ({ default: m.ArtifactPanel })));
+const Integrations = lazyWithReload(() => import("../screens/Integrations").then((m) => ({ default: m.Integrations })));
 
 const PANE_LOADING = (
   <div className="center">

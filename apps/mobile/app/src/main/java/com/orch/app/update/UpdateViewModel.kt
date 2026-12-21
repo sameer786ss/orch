@@ -112,7 +112,6 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
                         val existingCode = when (s) {
                             is UpdateState.Available -> s.info.versionCode
                             is UpdateState.Failed -> s.info.versionCode
-                            else -> Long.MAX_VALUE
                         }
                         if (info.versionCode > existingCode) {
                             UpdateUiSnapshot(

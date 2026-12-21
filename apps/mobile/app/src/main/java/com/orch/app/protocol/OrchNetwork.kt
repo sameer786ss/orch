@@ -18,6 +18,8 @@ import io.sentry.HttpStatusCodeRange
 import io.sentry.okhttp.SentryOkHttpEventListener
 import io.sentry.okhttp.SentryOkHttpInterceptor
 import kotlinx.coroutines.CancellationException
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import java.io.EOFException
 import java.io.IOException
@@ -86,6 +88,13 @@ object OrchNetwork {
             .build()
     }
 
+    // Ktor's OkHttpEngine.close() shuts down dispatcher.executorService and evicts connectionPool,
+    // so each Ktor client needs isolated instances instead of sharing okHttp/streamOkHttp's pool.
+    private fun isolatedClient(base: OkHttpClient): OkHttpClient = base.newBuilder()
+        .dispatcher(Dispatcher())
+        .connectionPool(ConnectionPool())
+        .build()
+
     private val targetUrlCache = java.util.concurrent.ConcurrentHashMap<String, Url>()
 
     fun authenticatedKtor(
@@ -95,7 +104,7 @@ object OrchNetwork {
     ): HttpClient {
         val targetUrl = targetUrlCache.getOrPut(baseUrl) { Url(baseUrl) }
         return HttpClient(OkHttp) {
-            engine { preconfigured = if (withStreaming) streamOkHttp else okHttp }
+            engine { preconfigured = isolatedClient(if (withStreaming) streamOkHttp else okHttp) }
             install(ContentNegotiation) { json(OrchJson) }
             if (withStreaming) {
                 install(SSE)
@@ -129,7 +138,7 @@ object OrchNetwork {
     }
 
     fun publicWsKtor(): HttpClient = HttpClient(OkHttp) {
-        engine { preconfigured = streamOkHttp }
+        engine { preconfigured = isolatedClient(streamOkHttp) }
         install(WebSockets)
         install(HttpTimeout) {
             connectTimeoutMillis = 15_000L
