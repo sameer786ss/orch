@@ -32,7 +32,6 @@ export function LoadingSpinner({
     >
       <circle className="loading-spinner-track" cx="12" cy="12" r="9.5" strokeWidth="2.25" />
       <circle
-        className="loading-spinner-arc"
         cx="12"
         cy="12"
         r="9.5"

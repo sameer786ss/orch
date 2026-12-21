@@ -39,7 +39,6 @@ export type CodiconName =
   | "layout-sidebar-right-off"
   | "link-external"
   | "list-tree"
-  | "loading"
   | "mic"
   | "new-folder"
   | "primitive-square"
@@ -56,14 +55,13 @@ export type CodiconName =
 
 export interface CodiconProps extends HTMLAttributes<HTMLElement> {
   name: CodiconName;
-  spin?: boolean;
 }
 
-export function Codicon({ name, spin, className, role, "aria-label": ariaLabel, ...rest }: CodiconProps) {
+export function Codicon({ name, className, role, "aria-label": ariaLabel, ...rest }: CodiconProps) {
   return (
     <i
       {...rest}
-      className={cx("codicon", `codicon-${name}`, spin && "codicon-modifier-spin", className)}
+      className={cx("codicon", `codicon-${name}`, className)}
       aria-label={ariaLabel}
       aria-hidden={ariaLabel ? undefined : true}
       role={role ?? (ariaLabel ? "img" : undefined)}
