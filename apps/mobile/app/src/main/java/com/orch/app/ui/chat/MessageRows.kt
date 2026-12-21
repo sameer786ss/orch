@@ -406,7 +406,7 @@ private fun WorkBlock(
             exit = OrchMotion.DisclosureExit
         ) {
             Column(
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
                 modifier = Modifier
                     .padding(start = 6.dp, top = 2.dp, bottom = 2.dp)
                     .drawBehind {
