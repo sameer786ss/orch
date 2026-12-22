@@ -4,7 +4,6 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import androidx.core.net.toUri
 import com.google.firebase.FirebaseApp
@@ -15,6 +14,7 @@ import coil3.SingletonImageLoader
 import coil3.asImage
 import coil3.decode.DecodeResult
 import coil3.decode.Decoder
+import coil3.decode.ImageSource
 import coil3.fetch.SourceFetchResult
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.Options
@@ -23,7 +23,9 @@ import coil3.svg.SvgDecoder
 import com.orch.app.protocol.OrchNetwork
 import io.sentry.Breadcrumb
 import io.sentry.KeyValueCollectionBehavior
+import io.sentry.SentryAttributeType
 import io.sentry.SentryEvent
+import io.sentry.SentryLogEventAttributeValue
 import io.sentry.SentryOptions
 import io.sentry.android.core.SentryAndroid
 import io.sentry.protocol.SentrySpan
@@ -171,11 +173,23 @@ class OrchApplication : Application(), SingletonImageLoader.Factory {
             options.logs.isEnabled = true
             options.logs.setBeforeSend { logEvent ->
                 logEvent.body = scrubSecretText(logEvent.body)
-                logEvent.attributes?.entries?.forEach { entry ->
-                    if (isSensitiveKey(entry.key)) {
-                        entry.value.value = "[REDACTED]"
-                    } else if (entry.value.value is String) {
-                        entry.value.value = scrubSecretText(entry.value.value as String)
+                logEvent.attributes?.toMap()?.forEach { (key, attr) ->
+                    if (isSensitiveKey(key)) {
+                        logEvent.setAttribute(
+                            key,
+                            SentryLogEventAttributeValue(SentryAttributeType.STRING, "[REDACTED]")
+                        )
+                    } else {
+                        val raw = attr.value as? String
+                        if (raw != null) {
+                            val clean = scrubSecretText(raw)
+                            if (clean != raw) {
+                                logEvent.setAttribute(
+                                    key,
+                                    SentryLogEventAttributeValue(attr.type, clean)
+                                )
+                            }
+                        }
                     }
                 }
                 logEvent
