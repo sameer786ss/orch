@@ -30,6 +30,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,6 +75,7 @@ import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import org.intellij.markdown.ast.ASTNode
 import org.intellij.markdown.ast.getTextInNode
@@ -280,16 +282,32 @@ fun ChatMarkdown(
             val streamingState = key(generation) { rememberStreamingMarkdownState() }
             LaunchedEffect(generation) {
                 var synced = ""
-                var resetRequested = false
-                snapshotFlow { latestText }.collect { target ->
-                    if (resetRequested || target == synced) return@collect
-                    if (!target.startsWith(synced)) {
-                        resetRequested = true
-                        generation += 1
-                        return@collect
+                val initial = latestText
+                if (initial.isNotEmpty()) {
+                    streamingState.append(initial)
+                    synced = initial
+                }
+                while (true) {
+                    val target = latestText
+                    if (target == synced) {
+                        snapshotFlow { latestText }.first { it != synced }
+                        continue
                     }
-                    streamingState.append(target.substring(synced.length))
-                    synced = target
+                    if (!target.startsWith(synced)) {
+                        generation += 1
+                        return@LaunchedEffect
+                    }
+                    if (!latestIncremental) {
+                        streamingState.append(target.substring(synced.length))
+                        synced = target
+                        continue
+                    }
+                    val nextEnd = nextStreamEndIndex(target, synced.length)
+                    streamingState.append(target.substring(synced.length, nextEnd))
+                    synced = target.substring(0, nextEnd)
+                    if (nextEnd < target.length) {
+                        withFrameNanos { }
+                    }
                 }
             }
             Markdown(
@@ -315,6 +333,18 @@ fun ChatMarkdown(
 }
 
 private val SAFE_LINK_SCHEMES = setOf("http", "https", "mailto", "tel")
+
+private fun nextStreamEndIndex(text: String, start: Int): Int {
+    val remaining = text.length - start
+    if (remaining <= 6) return text.length
+    val rawStep = (remaining / 5).coerceAtLeast(6)
+    var end = (start + rawStep).coerceAtMost(text.length)
+    val searchLimit = (end + 6).coerceAtMost(text.length)
+    while (end < searchLimit && !text[end - 1].isWhitespace()) {
+        end++
+    }
+    return end
+}
 
 private data class HighlightedCodeKey(
     val code: String,

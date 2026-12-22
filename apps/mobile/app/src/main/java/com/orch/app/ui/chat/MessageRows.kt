@@ -35,6 +35,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -524,15 +525,35 @@ private fun ThinkingBlock(item: WorkedItem.Thought) {
             enter = OrchMotion.DisclosureEnter,
             exit = OrchMotion.DisclosureExit
         ) {
+            val thinkingScroll = rememberScrollState()
+            var autoScroll by remember(item.id) { mutableStateOf(true) }
+            LaunchedEffect(thinkingScroll) {
+                snapshotFlow {
+                    Triple(thinkingScroll.isScrollInProgress, thinkingScroll.value, thinkingScroll.maxValue)
+                }.collect { (dragging, v, max) ->
+                    if (max > 0) {
+                        if (v >= max - 24) {
+                            autoScroll = true
+                        } else if (dragging) {
+                            autoScroll = false
+                        }
+                    }
+                }
+            }
+            LaunchedEffect(active, open, thinkingScroll.maxValue) {
+                if (active && open && autoScroll && thinkingScroll.maxValue > 0) {
+                    thinkingScroll.scrollTo(thinkingScroll.maxValue)
+                }
+            }
             SelectionContainer {
                 Box(
                     modifier = Modifier
                         .padding(start = 12.dp, top = 4.dp, bottom = 4.dp)
                         .heightIn(max = 220.dp)
-                        .verticalScroll(rememberScrollState())
+                        .verticalScroll(thinkingScroll)
                 ) {
                     ChatMarkdown(
-                        text = if (active) item.text.trimStart('\n') else item.text.trim(),
+                        text = item.text.trimStart('\n'),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         compact = true,
                         incremental = active

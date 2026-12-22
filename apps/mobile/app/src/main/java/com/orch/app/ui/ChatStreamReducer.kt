@@ -1,5 +1,6 @@
 package com.orch.app.ui
 
+import androidx.compose.runtime.Immutable
 import com.orch.app.chat.ChatRow
 import com.orch.app.chat.rowsOfTimeline
 import com.orch.app.protocol.Interaction
@@ -24,12 +25,14 @@ fun resolveThinkingEffort(model: ModelOption, preferred: ThinkingLevel?): Thinki
     return model.defaultThinkingEffort
 }
 
+@Immutable
 data class ModelUi(
     val models: List<ModelOption> = emptyList(),
     val selectedModelId: String = "",
     val thinkingEffort: ThinkingLevel = OrchConstants.DEFAULT_THINKING_LEVEL
 )
 
+@Immutable
 data class ChatUi(
     val threadId: String? = null,
     val thread: ThreadSummary? = null,

@@ -574,7 +574,7 @@ private fun MessageList(
                                     .animateItem(
                                         fadeInSpec = tween(160),
                                         placementSpec = null,
-                                        fadeOutSpec = tween(120)
+                                        fadeOutSpec = null
                                     )
                                     .padding(top = gapAbove(rows.getOrNull(index - 1), row))
                             ) {

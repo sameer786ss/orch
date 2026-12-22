@@ -85,7 +85,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -404,7 +403,28 @@ class CoreBridge(val authManager: AuthManager) {
     @Volatile
     private var eventsActive = false
     private val userEventChannel = Channel<UserEvent>(Channel.UNLIMITED)
-    val userEvents: Flow<UserEvent> = userEventChannel.receiveAsFlow()
+    val userEvents: Flow<UserEvent> = flow {
+        val buffered = ArrayList<UserEvent>()
+        while (true) {
+            val first = userEventChannel.receive()
+            buffered.clear()
+            buffered.add(first)
+            while (true) {
+                val next = userEventChannel.tryReceive().getOrNull() ?: break
+                val prev = buffered.last()
+                when {
+                    prev is UserEvent.BlockDelta && next is UserEvent.BlockDelta &&
+                        prev.threadId == next.threadId && prev.blockId == next.blockId ->
+                        buffered[buffered.lastIndex] = next.copy(delta = prev.delta + next.delta)
+                    prev is UserEvent.WorkedItemDelta && next is UserEvent.WorkedItemDelta &&
+                        prev.threadId == next.threadId && prev.blockId == next.blockId && prev.itemId == next.itemId ->
+                        buffered[buffered.lastIndex] = next.copy(delta = prev.delta + next.delta)
+                    else -> buffered.add(next)
+                }
+            }
+            for (ev in buffered) emit(ev)
+        }
+    }
 
     private val dictationLock = Any()
     private var dictationGen = 0L
