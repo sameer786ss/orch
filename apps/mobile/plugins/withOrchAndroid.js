@@ -92,6 +92,9 @@ const withOrchAndroid = (config) => {
   });
 
   config = withAndroidManifest(config, (mod) => {
+    mod.modResults.manifest.$["xmlns:tools"] =
+      mod.modResults.manifest.$["xmlns:tools"] || "http://schemas.android.com/tools";
+
     const app = AndroidConfig.Manifest.getMainApplicationOrThrow(mod.modResults);
     app.$["android:allowBackup"] = "false";
     app.$["android:enableOnBackInvokedCallback"] = "true";
@@ -118,6 +121,17 @@ const withOrchAndroid = (config) => {
       "com.google.firebase.messaging.default_notification_channel_id",
       "orch_runs",
     );
+
+    const replaceAttrs = new Map([
+      ["com.google.firebase.messaging.default_notification_color", "android:resource"],
+      ["com.google.firebase.messaging.default_notification_channel_id", "android:value"],
+    ]);
+    for (const item of app["meta-data"] ?? []) {
+      const replaceAttr = replaceAttrs.get(item.$?.["android:name"]);
+      if (replaceAttr) {
+        item.$["tools:replace"] = replaceAttr;
+      }
+    }
 
     const mainActivity = AndroidConfig.Manifest.getMainActivityOrThrow(mod.modResults);
     mainActivity.$["android:launchMode"] = "singleTask";
