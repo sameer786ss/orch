@@ -16,9 +16,13 @@ const desktopPkg = JSON.parse(
 ) as { version?: string };
 
 export default defineConfig(({ mode }) => {
-  const env = loadEnv(mode, resolve(__dirname, "../.."), ["SENTRY_DSN", "FIREBASE_API_KEY"]);
+  const env = loadEnv(mode, resolve(__dirname, "../.."), [
+    "SENTRY_DESKTOP_DSN",
+    "SENTRY_DSN",
+    "FIREBASE_API_KEY",
+  ]);
   const readVar = (key: string) => (process.env[key] ?? env[key] ?? "").trim();
-  const sentryDsn = readVar("SENTRY_DSN");
+  const sentryDsn = readVar("SENTRY_DESKTOP_DSN") || readVar("SENTRY_DSN");
 
   return {
   main: {
@@ -72,7 +76,10 @@ export default defineConfig(({ mode }) => {
     envDir: resolve(__dirname, "../.."),
     base: "/",
     envPrefix: RENDERER_ENV_PREFIX,
-    define: createRendererDefines(false, desktopPkg.version ?? "0.0.0"),
+    define: {
+      ...createRendererDefines(false, desktopPkg.version ?? "0.0.0"),
+      "import.meta.env.SENTRY_DSN": JSON.stringify(sentryDsn),
+    },
     resolve: {
       alias: {
         [resolve(__dirname, "../ui/src/lib/sentryPlatform.ts")]: resolve(

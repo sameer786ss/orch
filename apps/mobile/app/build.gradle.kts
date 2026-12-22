@@ -34,8 +34,10 @@ android {
     buildConfigField("String", "ORCH_WEB_BASE_URL", "\"https://orch.live\"")
     buildConfigField("String", "ORCH_TERMS_URL", "\"https://orch.live/terms\"")
     buildConfigField("String", "ORCH_PRIVACY_URL", "\"https://orch.live/privacy\"")
-    val sentryDsn = providers.environmentVariable("SENTRY_DSN").orNull?.trim()?.takeIf { it.isNotEmpty() }
-      ?: error("SENTRY_DSN is not set")
+    val sentryDsn = (
+      providers.environmentVariable("SENTRY_MOBILE_DSN").orNull?.trim()?.takeIf { it.isNotEmpty() }
+        ?: providers.environmentVariable("SENTRY_DSN").orNull?.trim()?.takeIf { it.isNotEmpty() }
+    ) ?: error("SENTRY_MOBILE_DSN or SENTRY_DSN is not set")
     buildConfigField("String", "SENTRY_DSN", "\"${sentryDsn.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
     val firebaseApiKey = providers.environmentVariable("FIREBASE_API_KEY").orNull?.trim()?.takeIf { it.isNotEmpty() }
       ?: error("FIREBASE_API_KEY is not set")
@@ -98,7 +100,10 @@ sentry {
   val hasSentryAuth = providers.environmentVariable("SENTRY_AUTH_TOKEN").orNull?.isNotBlank() == true
   ignoredBuildTypes.set(setOf("debug"))
   org.set(providers.environmentVariable("SENTRY_ORG"))
-  projectName.set(providers.environmentVariable("SENTRY_PROJECT"))
+  projectName.set(
+    providers.environmentVariable("SENTRY_MOBILE_PROJECT")
+      .orElse(providers.environmentVariable("SENTRY_PROJECT")),
+  )
   authToken.set(providers.environmentVariable("SENTRY_AUTH_TOKEN"))
   uploadNativeSymbols.set(hasSentryAuth)
   includeSourceContext.set(hasSentryAuth)

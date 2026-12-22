@@ -17,10 +17,10 @@ concurrency:
 
 env:
   FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
-  SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+  SENTRY_DSN: ${{ secrets.SENTRY_DESKTOP_DSN }}
   SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
   SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
-  SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT }}
+  SENTRY_PROJECT: ${{ secrets.SENTRY_DESKTOP_PROJECT }}
   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
   GH_REPO: ${{ github.repository }}
 
