@@ -3,7 +3,7 @@ import {
   onAuthStateChanged,
   signInWithCustomToken,
   signOut as firebaseSignOut,
-  type User,
+  type FirebaseAuthTypes,
 } from "@react-native-firebase/auth";
 import * as Crypto from "expo-crypto";
 import * as WebBrowser from "expo-web-browser";
@@ -55,7 +55,7 @@ function toBase64Url(bytes: Uint8Array): string {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-function fromFirebaseUser(fb: User): AuthUser {
+function fromFirebaseUser(fb: FirebaseAuthTypes.User): AuthUser {
   const displayName = fb.displayName?.trim() || null;
   const email = fb.email?.trim() || null;
   const photoUrl = fb.photoURL?.trim() || null;
