@@ -10,6 +10,7 @@ import { app, net, safeStorage, shell } from "electron";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { createElectronFetch } from "../shared/electronFetch.ts";
 import { startOneShotLoopback, type LoopbackListener } from "./loopback.ts";
 
 interface StoredVaultRecord {
@@ -41,11 +42,7 @@ function parseExpiresAt(expiresInRaw: string | undefined): number {
   return Date.now() + validSecs * 1000;
 }
 
-const electronFetch: typeof globalThis.fetch = (input, init) =>
-  net.fetch(
-    typeof input === "string" || input instanceof Request ? input : input.toString(),
-    init as Parameters<typeof net.fetch>[1],
-  ) as unknown as Promise<Response>;
+const electronFetch = createElectronFetch(net.fetch);
 
 async function signInWithCustomTokenRest(
   apiKey: string,

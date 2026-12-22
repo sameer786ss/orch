@@ -30,14 +30,11 @@ import * as pty from "node-pty";
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { createElectronFetch } from "../shared/electronFetch.ts";
 
 fixPath();
 
-const electronFetch: typeof globalThis.fetch = (input, init) =>
-  net.fetch(
-    typeof input === "string" || input instanceof Request ? input : input.toString(),
-    init as Parameters<typeof net.fetch>[1],
-  ) as unknown as Promise<Response>;
+const electronFetch = createElectronFetch(net.fetch);
 
 const utilityPino = createOrchPino("orch-desktop");
 
