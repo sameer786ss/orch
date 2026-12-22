@@ -28,6 +28,7 @@ function setGradleProperty(props, key, value) {
 const withOrchAndroid = (config) => {
   config = withGradleProperties(config, (mod) => {
     setGradleProperty(mod.modResults, "reactNativeArchitectures", "arm64-v8a");
+    setGradleProperty(mod.modResults, "android.kotlinVersion", "2.4.0");
     setGradleProperty(mod.modResults, "org.gradle.caching", "true");
     setGradleProperty(mod.modResults, "org.gradle.jvmargs", "-Xmx4096m -XX:MaxMetaspaceSize=1024m");
     setGradleProperty(mod.modResults, "android.enableMinifyInReleaseBuilds", "true");
