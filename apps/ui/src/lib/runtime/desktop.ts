@@ -245,20 +245,14 @@ export function createDesktopRuntime(): AppRuntime {
         signal.addEventListener("abort", onAbort, { once: true });
       }
 
-      const payload = {
+      port.postMessage({
         kind: "http-request",
         id,
         method: req.method,
         url: req.url,
         headers: Array.from(req.headers.entries()),
         body,
-      };
-
-      if (body) {
-        port.postMessage(payload, [body.buffer]);
-      } else {
-        port.postMessage(payload);
-      }
+      });
     });
   };
 
