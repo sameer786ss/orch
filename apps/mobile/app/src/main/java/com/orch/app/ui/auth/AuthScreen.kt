@@ -3,10 +3,6 @@ package com.orch.app.ui.auth
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -232,9 +228,7 @@ fun AuthScreen(
                         Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                             AnimatedContent(
                                 targetState = isLoading,
-                                transitionSpec = {
-                                    fadeIn(tween(180)) togetherWith fadeOut(tween(140))
-                                },
+                                transitionSpec = { OrchMotion.FadeThrough },
                                 label = "signInContent"
                             ) { loading ->
                                 if (loading) {

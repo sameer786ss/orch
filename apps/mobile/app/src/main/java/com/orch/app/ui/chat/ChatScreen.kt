@@ -1,6 +1,7 @@
 package com.orch.app.ui.chat
 
 import android.net.Uri
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
@@ -9,7 +10,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,14 +39,16 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -66,7 +69,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -319,45 +321,55 @@ private fun TopBar(
                 )
             }
 
-            Column(
+            Surface(
+                onClick = onPickWorkspace,
+                shape = RoundedCornerShape(14.dp),
+                color = Color.Transparent,
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = OrchDimens.TouchTarget)
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable(role = Role.Button, onClick = onPickWorkspace)
-                    .padding(horizontal = 6.dp, vertical = 4.dp)
-                    .testTag("topbar_workspace_picker"),
-                verticalArrangement = Arrangement.Center
+                    .testTag("topbar_workspace_picker")
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                Column(
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.Center
                 ) {
-                    Text(
-                        text = workspaceLabel,
-                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    Codicon(
-                        glyph = Codicons.ChevronDown,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        size = 13.dp
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = workspaceLabel,
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Codicon(
+                            glyph = Codicons.ChevronDown,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            size = 13.dp
+                        )
+                    }
+                    AnimatedContent(
+                        targetState = title,
+                        transitionSpec = { OrchMotion.FadeThrough },
+                        label = "topBarTitle"
+                    ) { activeTitle ->
+                        Text(
+                            text = activeTitle,
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                lineHeight = 20.sp
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        lineHeight = 20.sp
-                    ),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
             }
 
             Row(
@@ -388,12 +400,9 @@ private fun TopBarIconButton(
     modifier: Modifier = Modifier,
     iconSize: Dp = 20.dp
 ) {
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier
-            .size(OrchDimens.TouchTarget)
-            .clip(CircleShape)
-            .clickable(role = Role.Button, onClick = onClick)
+    IconButton(
+        onClick = onClick,
+        modifier = modifier.size(OrchDimens.TouchTarget)
     ) {
         Codicon(
             glyph = icon,
@@ -456,7 +465,11 @@ private fun MessageList(
     onApproveTool: ((String, ApprovalDecision) -> Unit)? = null,
     onRespondQuestion: ((String, String) -> Unit)? = null,
 ) {
-    key(chat.threadId ?: "new") {
+    AnimatedContent(
+        targetState = chat.threadId ?: "new",
+        transitionSpec = { OrchMotion.FadeThrough },
+        label = "chatThreadSwitch"
+    ) { _ ->
         val listState = rememberLazyListState()
         val scope = rememberCoroutineScope()
         val rows = chat.rows
@@ -542,55 +555,61 @@ private fun MessageList(
                     .hazeSource(state = hazeState)
                     .obsidianAmbientBackdrop(intensity = if (rows.isEmpty()) 1.15f else 0.72f)
             ) {
-                if (rows.isEmpty()) {
-                    EmptyState(
-                        chat = chat,
-                        topPadding = topContentPadding,
-                        bottomPadding = emptyStateBottomPadding,
-                        onRetryLoad = onRetryLoad
-                    )
-                } else {
-                    LazyColumn(
-                        state = listState,
-                        contentPadding = PaddingValues(
-                            start = OrchDimens.ScreenPadding,
-                            end = OrchDimens.ScreenPadding,
-                            top = topContentPadding,
-                            bottom = bottomContentPadding
-                        ),
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .nestedScroll(scrollIntentConnection)
-                    ) {
-                        itemsIndexed(
-                            items = rows,
-                            key = { _, row -> row.key },
-                            contentType = { _, row -> row::class }
-                        ) { index, row ->
-                            Box(
-                                contentAlignment = Alignment.TopCenter,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .animateItem(
-                                        fadeInSpec = tween(160),
-                                        placementSpec = null,
-                                        fadeOutSpec = null
-                                    )
-                                    .padding(top = gapAbove(rows.getOrNull(index - 1), row))
-                            ) {
+                AnimatedContent(
+                    targetState = rows.isEmpty(),
+                    transitionSpec = { OrchMotion.FadeThrough },
+                    label = "chatEmptyOrList"
+                ) { isEmpty ->
+                    if (isEmpty) {
+                        EmptyState(
+                            chat = chat,
+                            topPadding = topContentPadding,
+                            bottomPadding = emptyStateBottomPadding,
+                            onRetryLoad = onRetryLoad
+                        )
+                    } else {
+                        LazyColumn(
+                            state = listState,
+                            contentPadding = PaddingValues(
+                                start = OrchDimens.ScreenPadding,
+                                end = OrchDimens.ScreenPadding,
+                                top = topContentPadding,
+                                bottom = bottomContentPadding
+                            ),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .nestedScroll(scrollIntentConnection)
+                        ) {
+                            itemsIndexed(
+                                items = rows,
+                                key = { _, row -> row.key },
+                                contentType = { _, row -> row::class }
+                            ) { index, row ->
                                 Box(
+                                    contentAlignment = Alignment.TopCenter,
                                     modifier = Modifier
-                                        .widthIn(max = OrchDimens.ContentMaxWidth)
                                         .fillMaxWidth()
+                                        .animateItem(
+                                            fadeInSpec = tween(210, easing = OrchMotion.EmphasizedDecelerate),
+                                            placementSpec = null,
+                                            fadeOutSpec = null
+                                        )
+                                        .padding(top = gapAbove(rows.getOrNull(index - 1), row))
                                 ) {
-                                    ChatRowView(
-                                        row = row,
-                                        submittingInteractions = submittingInteractions,
-                                        connectorIcons = connectorIcons,
-                                        onOpenFile = onOpenFile,
-                                        onApproveTool = onApproveTool,
-                                        onRespondQuestion = onRespondQuestion,
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .widthIn(max = OrchDimens.ContentMaxWidth)
+                                            .fillMaxWidth()
+                                    ) {
+                                        ChatRowView(
+                                            row = row,
+                                            submittingInteractions = submittingInteractions,
+                                            connectorIcons = connectorIcons,
+                                            onOpenFile = onOpenFile,
+                                            onApproveTool = onApproveTool,
+                                            onRespondQuestion = onRespondQuestion,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -600,8 +619,11 @@ private fun MessageList(
 
             AnimatedVisibility(
                 visible = showPinToBottom,
-                enter = fadeIn(tween(160)) + scaleIn(initialScale = 0.85f, animationSpec = OrchMotion.SnappyFloat),
-                exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.85f),
+                enter = fadeIn(tween(180, easing = OrchMotion.EmphasizedDecelerate)) + scaleIn(
+                    initialScale = 0.85f,
+                    animationSpec = OrchMotion.SnappyFloat
+                ),
+                exit = fadeOut(tween(110, easing = OrchMotion.EmphasizedAccelerate)) + scaleOut(targetScale = 0.85f),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .offset { IntOffset(0, -lift.roundToPx()) }
@@ -609,19 +631,17 @@ private fun MessageList(
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(OrchDimens.TouchTarget)
-                        .clip(CircleShape)
-                        .clickable(role = Role.Button) {
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Surface(
+                        onClick = {
                             scope.launch {
                                 listState.scrollToBottomExact()
                                 autoFollow = true
                             }
-                        }
-                        .testTag("chat_scroll_to_bottom_button")
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
+                        },
+                        shape = CircleShape,
+                        color = Color.Transparent,
                         modifier = Modifier
                             .size(44.dp)
                             .obsidianGlass(
@@ -630,13 +650,19 @@ private fun MessageList(
                                 tintAlpha = 0.14f,
                                 strongBorder = true
                             )
+                            .testTag("chat_scroll_to_bottom_button")
                     ) {
-                        Codicon(
-                            glyph = Codicons.ArrowDown,
-                            contentDescription = "Scroll to latest",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            size = 19.dp
-                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            Codicon(
+                                glyph = Codicons.ArrowDown,
+                                contentDescription = "Scroll to latest",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                size = 19.dp
+                            )
+                        }
                     }
                 }
             }

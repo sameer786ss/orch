@@ -1,9 +1,9 @@
 package com.orch.app.ui.connectors
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,7 +29,10 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -206,12 +209,13 @@ fun ConnectorsScreen(
             .obsidianAmbientBackdrop(intensity = 0.72f)
             .imePadding()
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surfaceVariant)
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            tonalElevation = 2.dp,
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Row(
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
@@ -320,7 +324,8 @@ fun ConnectorsScreen(
                 }
             }
 
-            OrchDivider()
+                OrchDivider()
+            }
         }
 
         LazyVerticalGrid(
@@ -370,20 +375,23 @@ fun ConnectorsScreen(
                             .fillMaxWidth()
                             .padding(horizontal = 24.dp, vertical = 48.dp)
                     ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(OrchDimens.TouchTarget)
-                                .clip(MaterialTheme.shapes.medium)
-                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                                .border(OrchGlass.CardBorder, MaterialTheme.shapes.medium)
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            border = OrchGlass.CardBorder,
+                            modifier = Modifier.size(OrchDimens.TouchTarget)
                         ) {
-                            Codicon(
-                                glyph = Codicons.Extensions,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                size = 22.dp
-                            )
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                Codicon(
+                                    glyph = Codicons.Extensions,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    size = 22.dp
+                                )
+                            }
                         }
                         Text(
                             text = when {
@@ -530,15 +538,18 @@ private fun ConnectorCard(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(46.dp)
-                        .clip(MaterialTheme.shapes.medium)
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                        .border(OrchGlass.CardBorder, MaterialTheme.shapes.medium)
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = OrchGlass.CardBorder,
+                    modifier = Modifier.size(46.dp)
                 ) {
-                    ConnectorLogo(iconUrl = def.logo)
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        ConnectorLogo(iconUrl = def.logo)
+                    }
                 }
 
                 val categoryLabel = remember(def.categories) {
@@ -628,60 +639,76 @@ private fun ConnectorActionButton(
     testTag: String,
     onClick: () -> Unit
 ) {
-    val containerColor = if (connected) {
-        MaterialTheme.colorScheme.error.copy(alpha = 0.12f)
-    } else {
-        MaterialTheme.colorScheme.primary
-    }
-    val contentColor = if (connected) {
-        MaterialTheme.colorScheme.error
-    } else {
-        MaterialTheme.colorScheme.onPrimary
-    }
-    val border = if (connected) {
-        BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.28f))
-    } else {
-        null
-    }
-
-    Surface(
-        onClick = onClick,
-        enabled = !busy,
-        shape = CircleShape,
-        color = containerColor,
-        contentColor = contentColor,
-        border = border,
-        modifier = Modifier
-            .heightIn(min = OrchDimens.CompactButtonHeight)
-            .minimumInteractiveComponentSize()
-            .testTag(testTag)
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
-        ) {
-            if (busy) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    CodiconLoading(
-                        size = 14.dp,
-                        tint = contentColor
-                    )
-                    Text(
-                        text = if (connected) "Disconnecting…" else "Connecting…",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = contentColor
-                    )
-                }
-            } else {
+    val containerColor by animateColorAsState(
+        targetValue = if (connected) MaterialTheme.colorScheme.error.copy(alpha = 0.12f) else MaterialTheme.colorScheme.primary,
+        animationSpec = OrchMotion.ColorSpec,
+        label = "connectorBtnBg"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (connected) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onPrimary,
+        animationSpec = OrchMotion.ColorSpec,
+        label = "connectorBtnFg"
+    )
+    val actionContent: @Composable () -> Unit = {
+        if (busy) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                CodiconLoading(
+                    size = 14.dp,
+                    tint = contentColor
+                )
                 Text(
-                    text = if (connected) "Disconnect" else "Connect",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = contentColor
+                    text = if (connected) "Disconnecting…" else "Connecting…",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
                 )
             }
+        } else {
+            Text(
+                text = if (connected) "Disconnect" else "Connect",
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+            )
+        }
+    }
+    val btnModifier = Modifier
+        .heightIn(min = OrchDimens.CompactButtonHeight)
+        .minimumInteractiveComponentSize()
+        .testTag(testTag)
+    val padding = PaddingValues(horizontal = 16.dp, vertical = 9.dp)
+
+    if (connected) {
+        OutlinedButton(
+            onClick = onClick,
+            enabled = !busy,
+            shape = CircleShape,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.28f)),
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = containerColor,
+                contentColor = contentColor,
+                disabledContainerColor = containerColor.copy(alpha = 0.60f),
+                disabledContentColor = contentColor.copy(alpha = 0.60f)
+            ),
+            contentPadding = padding,
+            modifier = btnModifier
+        ) {
+            actionContent()
+        }
+    } else {
+        Button(
+            onClick = onClick,
+            enabled = !busy,
+            shape = CircleShape,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = containerColor,
+                contentColor = contentColor,
+                disabledContainerColor = containerColor.copy(alpha = 0.60f),
+                disabledContentColor = contentColor.copy(alpha = 0.60f)
+            ),
+            contentPadding = padding,
+            modifier = btnModifier
+        ) {
+            actionContent()
         }
     }
 }

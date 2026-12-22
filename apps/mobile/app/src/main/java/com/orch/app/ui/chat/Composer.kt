@@ -13,14 +13,12 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
@@ -39,8 +37,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -54,7 +52,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -64,7 +62,6 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -264,43 +261,49 @@ fun Composer(
                     if (index > 0) {
                         OrchDivider()
                     }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    Surface(
+                        onClick = {
+                            val token = activeMention ?: return@Surface
+                            state.edit {
+                                if (token.startIndex >= 0 && token.endIndex <= length) {
+                                    replace(token.startIndex, token.endIndex, "@${entry.path} ")
+                                }
+                            }
+                            mentionSuggestions = emptyList()
+                        },
+                        color = Color.Transparent,
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = OrchDimens.TouchTarget)
-                            .clickable(role = Role.Button) {
-                                val token = activeMention ?: return@clickable
-                                state.edit {
-                                    if (token.startIndex >= 0 && token.endIndex <= length) {
-                                        replace(token.startIndex, token.endIndex, "@${entry.path} ")
-                                    }
-                                }
-                                mentionSuggestions = emptyList()
-                            }
-                            .padding(horizontal = 14.dp, vertical = 10.dp)
                     ) {
-                        val fileName = entry.path.substringAfterLast('/').ifEmpty { entry.path }
-                        val parentDir = entry.path.substringBeforeLast('/', "").takeIf { it.isNotEmpty() && it != entry.path }
-                        FileIcon(name = fileName, size = 16.dp)
-                        Text(
-                            text = fileName,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        if (parentDir != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                        ) {
+                            val fileName = entry.path.substringAfterLast('/').ifEmpty { entry.path }
+                            val parentDir = entry.path.substringBeforeLast('/', "").takeIf { it.isNotEmpty() && it != entry.path }
+                            FileIcon(name = fileName, size = 16.dp)
                             Text(
-                                text = parentDir,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                text = fileName,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.weight(1f, fill = false)
                             )
+                            if (parentDir != null) {
+                                Text(
+                                    text = parentDir,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                         }
                     }
                 }
@@ -378,31 +381,36 @@ fun Composer(
                         )
                     }
                     Box(modifier = Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        Surface(
+                            onClick = onPickModel,
+                            enabled = controlsEnabled,
+                            shape = CircleShape,
+                            color = Color.Transparent,
                             modifier = Modifier
                                 .heightIn(min = OrchDimens.TouchTarget)
-                                .clip(CircleShape)
-                                .clickable(enabled = controlsEnabled, role = Role.Button, onClick = onPickModel)
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
                                 .testTag("composer_model_button")
                         ) {
-                            val modelTint = if (controlsEnabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                            Text(
-                                text = modelLabel,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = modelTint,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            Codicon(
-                                glyph = Codicons.ChevronDown,
-                                contentDescription = null,
-                                tint = modelTint,
-                                size = 15.dp
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                val modelTint = if (controlsEnabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                Text(
+                                    text = modelLabel,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = modelTint,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Codicon(
+                                    glyph = Codicons.ChevronDown,
+                                    contentDescription = null,
+                                    tint = modelTint,
+                                    size = 15.dp
+                                )
+                            }
                         }
                     }
                     if (contextRatio > 0f || compacting) {
@@ -411,27 +419,12 @@ fun Composer(
                             append("Context window $contextPercent% used")
                             if (compacting) append(", compacting context")
                         }
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(CircleShape)
-                                .then(
-                                    if (onOpenUsage != null) {
-                                        Modifier.clickable(role = Role.Button, onClick = onOpenUsage)
-                                    } else {
-                                        Modifier
-                                    }
-                                )
-                                .padding(horizontal = 6.dp, vertical = 6.dp)
-                                .semantics { contentDescription = usageDescription }
-                                .testTag("composer_context_ring")
-                        ) {
-                            val ringColor = when {
-                                contextRatio >= threshold -> MaterialTheme.colorScheme.error
-                                compacting -> MaterialTheme.colorScheme.primary
-                                else -> OrchTheme.colors.glassHighlight.copy(alpha = 0.72f)
-                            }
+                        val ringColor = when {
+                            contextRatio >= threshold -> MaterialTheme.colorScheme.error
+                            compacting -> MaterialTheme.colorScheme.primary
+                            else -> OrchTheme.colors.glassHighlight.copy(alpha = 0.72f)
+                        }
+                        val ringContent: @Composable () -> Unit = {
                             if (compacting && contextRatio == 0f) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(16.dp),
@@ -447,6 +440,25 @@ fun Composer(
                                     color = ringColor,
                                     trackColor = OrchTheme.colors.glassHighlight.copy(alpha = 0.14f)
                                 )
+                            }
+                        }
+                        if (onOpenUsage != null) {
+                            IconButton(
+                                onClick = onOpenUsage,
+                                modifier = Modifier
+                                    .semantics { contentDescription = usageDescription }
+                                    .testTag("composer_context_ring"),
+                                content = ringContent
+                            )
+                        } else {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .padding(horizontal = 6.dp, vertical = 6.dp)
+                                    .semantics { contentDescription = usageDescription }
+                                    .testTag("composer_context_ring")
+                            ) {
+                                ringContent()
                             }
                         }
                     }
@@ -553,79 +565,82 @@ private fun AttachmentStrip(
             androidx.compose.runtime.key(attachment.uri) {
                 if (attachment.isImage) {
                     Box(modifier = Modifier.padding(top = 8.dp, end = 8.dp)) {
-                        AsyncImage(
-                            model = attachment.uri,
-                            contentDescription = attachment.name,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(56.dp)
-                                .clip(MaterialTheme.shapes.small)
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                .border(OrchGlass.CardBorder, MaterialTheme.shapes.small)
-                        )
-                        Box(
-                            contentAlignment = Alignment.Center,
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = OrchGlass.CardBorder,
+                            modifier = Modifier.size(56.dp)
+                        ) {
+                            AsyncImage(
+                                model = attachment.uri,
+                                contentDescription = attachment.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        IconButton(
+                            onClick = { onRemove(attachment.uri) },
+                            enabled = enabled,
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
-                                .offset(x = 8.dp, y = (-8).dp)
-                                .size(OrchDimens.TouchTarget)
-                                .clip(CircleShape)
-                                .clickable(enabled = enabled, role = Role.Button) { onRemove(attachment.uri) }
+                                .offset(x = 14.dp, y = (-14).dp)
                         ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                    .border(OrchGlass.CardBorderHighlighted, CircleShape)
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = OrchGlass.CardBorderHighlighted,
+                                modifier = Modifier.size(22.dp)
                             ) {
-                                Codicon(
-                                    glyph = Codicons.Close,
-                                    contentDescription = "Remove ${attachment.name}",
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    size = 13.dp
-                                )
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.fillMaxSize()
+                                ) {
+                                    Codicon(
+                                        glyph = Codicons.Close,
+                                        contentDescription = "Remove ${attachment.name}",
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        size = 13.dp
+                                    )
+                                }
                             }
                         }
                     }
                 } else {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f))
-                            .border(OrchGlass.CardBorder, CircleShape)
-                            .padding(start = 10.dp, end = 2.dp)
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f),
+                        border = OrchGlass.CardBorder
                     ) {
-                        FileIcon(
-                            name = attachment.name,
-                            size = 15.dp
-                        )
-                        Text(
-                            text = attachment.name,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .widthIn(max = 160.dp)
-                                .padding(vertical = 8.dp)
-                        )
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(OrchDimens.TouchTarget)
-                                .clip(CircleShape)
-                                .clickable(enabled = enabled, role = Role.Button) { onRemove(attachment.uri) }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(start = 10.dp, end = 2.dp)
                         ) {
-                            Codicon(
-                                glyph = Codicons.Close,
-                                contentDescription = "Remove ${attachment.name}",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                size = 14.dp
+                            FileIcon(
+                                name = attachment.name,
+                                size = 15.dp
                             )
+                            Text(
+                                text = attachment.name,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .widthIn(max = 160.dp)
+                                    .padding(vertical = 8.dp)
+                            )
+                            IconButton(
+                                onClick = { onRemove(attachment.uri) },
+                                enabled = enabled
+                            ) {
+                                Codicon(
+                                    glyph = Codicons.Close,
+                                    contentDescription = "Remove ${attachment.name}",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    size = 14.dp
+                                )
+                            }
                         }
                     }
                 }

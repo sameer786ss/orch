@@ -1,7 +1,6 @@
 package com.orch.app.ui.chat
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -17,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -33,7 +33,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
@@ -388,50 +387,55 @@ private fun ChatCodeBlockCard(
         language?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() } ?: "code"
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(MaterialTheme.shapes.medium)
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f))
-            .border(OrchGlass.CardBorder, MaterialTheme.shapes.medium)
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f),
+        border = OrchGlass.CardBorder,
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = OrchDimens.TouchTarget)
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.86f))
-                .padding(start = 12.dp)
-        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.86f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = OrchDimens.TouchTarget)
+                        .padding(start = 12.dp)
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OrchCopyButton(
+                        text = trimmedCode,
+                        clipLabel = "code",
+                        contentDescription = "Copy code",
+                        iconSize = 15.dp,
+                        buttonSize = OrchDimens.TouchTarget
+                    )
+                }
+            }
+            OrchDivider()
             Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp
-                ),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            OrchCopyButton(
-                text = trimmedCode,
-                clipLabel = "code",
-                contentDescription = "Copy code",
-                iconSize = 15.dp,
-                buttonSize = OrchDimens.TouchTarget
+                text = highlighted,
+                style = style.copy(fontFamily = FontFamily.Monospace),
+                softWrap = false,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
             )
         }
-        OrchDivider()
-        Text(
-            text = highlighted,
-            style = style.copy(fontFamily = FontFamily.Monospace),
-            softWrap = false,
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 14.dp, vertical = 12.dp)
-        )
     }
 }
 
@@ -541,59 +545,63 @@ private fun ChatMarkdownTable(
         }
         val contentWidth = columnWidths.fold(0.dp) { acc, w -> acc + w } + verticalDividersWidth
 
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(MaterialTheme.shapes.medium)
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f))
-                .border(OrchGlass.CardBorder, MaterialTheme.shapes.medium)
-                .padding(1.dp)
-                .then(
-                    if (needsHorizontalScroll) {
-                        Modifier.horizontalScroll(scrollState)
-                    } else {
-                        Modifier
-                    }
-                )
+        Surface(
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f),
+            border = OrchGlass.CardBorder,
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Column(modifier = Modifier.width(contentWidth)) {
-                if (parsed.headerCells.isNotEmpty()) {
-                    TableRowView(
-                        content = content,
-                        cells = parsed.headerCells,
-                        alignments = parsed.alignments,
-                        columnWidths = columnWidths,
-                        style = headerStyle,
-                        annotator = annotator,
-                        dividerColor = dividerColor,
-                        backgroundColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        centerVertically = true,
-                        uppercase = true
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(1.dp)
+                    .then(
+                        if (needsHorizontalScroll) {
+                            Modifier.horizontalScroll(scrollState)
+                        } else {
+                            Modifier
+                        }
                     )
-                    if (parsed.bodyRows.isNotEmpty()) {
-                        OrchDivider(
-                            color = dividerColor,
-                            modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.width(contentWidth)) {
+                    if (parsed.headerCells.isNotEmpty()) {
+                        TableRowView(
+                            content = content,
+                            cells = parsed.headerCells,
+                            alignments = parsed.alignments,
+                            columnWidths = columnWidths,
+                            style = headerStyle,
+                            annotator = annotator,
+                            dividerColor = dividerColor,
+                            backgroundColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            centerVertically = true,
+                            uppercase = true
                         )
+                        if (parsed.bodyRows.isNotEmpty()) {
+                            OrchDivider(
+                                color = dividerColor,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                     }
-                }
-                parsed.bodyRows.forEachIndexed { rowIndex, rowCells ->
-                    TableRowView(
-                        content = content,
-                        cells = rowCells,
-                        alignments = parsed.alignments,
-                        columnWidths = columnWidths,
-                        style = style,
-                        annotator = annotator,
-                        dividerColor = cellDividerColor,
-                        backgroundColor = Color.Transparent,
-                        centerVertically = false
-                    )
-                    if (rowIndex < parsed.bodyRows.lastIndex) {
-                        OrchDivider(
-                            color = cellDividerColor,
-                            modifier = Modifier.fillMaxWidth()
+                    parsed.bodyRows.forEachIndexed { rowIndex, rowCells ->
+                        TableRowView(
+                            content = content,
+                            cells = rowCells,
+                            alignments = parsed.alignments,
+                            columnWidths = columnWidths,
+                            style = style,
+                            annotator = annotator,
+                            dividerColor = cellDividerColor,
+                            backgroundColor = Color.Transparent,
+                            centerVertically = false
                         )
+                        if (rowIndex < parsed.bodyRows.lastIndex) {
+                            OrchDivider(
+                                color = cellDividerColor,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                     }
                 }
             }

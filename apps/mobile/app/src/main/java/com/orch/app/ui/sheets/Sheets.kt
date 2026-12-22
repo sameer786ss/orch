@@ -1,12 +1,12 @@
 package com.orch.app.ui.sheets
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,8 +22,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -35,7 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -174,14 +175,10 @@ fun FilesPanelContent(
                         .padding(top = OrchDimens.TightGap)
                 ) {
                     if (files.currentPath.isNotEmpty()) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(MaterialTheme.shapes.small)
-                                .clickable(role = Role.Button, onClick = onNavigateUp)
-                                .padding(horizontal = 8.dp, vertical = 8.dp)
+                        TextButton(
+                            onClick = onNavigateUp,
+                            shape = MaterialTheme.shapes.small,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
                         ) {
                             Codicon(
                                 glyph = Codicons.ArrowLeft,
@@ -193,7 +190,8 @@ fun FilesPanelContent(
                             Text(
                                 text = "Parent folder",
                                 style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurface
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(start = 6.dp)
                             )
                         }
                     }
@@ -229,83 +227,95 @@ fun FilesPanelContent(
                     query.isNotBlank() -> LazyColumn {
                         items(files.searchEntries, key = { it.path }) { entry ->
                             val fileName = entry.path.substringAfterLast('/').ifEmpty { entry.path }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            Surface(
+                                onClick = {
+                                    if (!docked) onDismiss()
+                                    onOpen(entry.path)
+                                },
+                                shape = MaterialTheme.shapes.small,
+                                color = Color.Transparent,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = OrchDimens.TouchTarget)
-                                    .clip(MaterialTheme.shapes.small)
-                                    .clickable(role = Role.Button) {
-                                        if (!docked) onDismiss()
-                                        onOpen(entry.path)
-                                    }
-                                    .padding(horizontal = OrchDimens.ItemGap, vertical = 9.dp)
                             ) {
-                                FileIcon(
-                                    name = fileName,
-                                    isDir = false,
-                                    size = 18.dp
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = fileName,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = OrchDimens.ItemGap, vertical = 9.dp)
+                                ) {
+                                    FileIcon(
+                                        name = fileName,
+                                        isDir = false,
+                                        size = 18.dp
                                     )
-                                    Text(
-                                        text = entry.path,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = fileName,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = entry.path,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                     else -> LazyColumn {
                         items(files.treeEntries, key = { "${it.isDir}:${it.path}" }) { entry ->
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            Surface(
+                                onClick = {
+                                    if (entry.isDir) {
+                                        onBrowse(entry.path, "")
+                                    } else {
+                                        if (!docked) onDismiss()
+                                        onOpen(entry.path)
+                                    }
+                                },
+                                shape = MaterialTheme.shapes.small,
+                                color = Color.Transparent,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = OrchDimens.TouchTarget)
-                                    .clip(MaterialTheme.shapes.small)
-                                    .clickable(role = Role.Button) {
-                                        if (entry.isDir) {
-                                            onBrowse(entry.path, "")
-                                        } else {
-                                            if (!docked) onDismiss()
-                                            onOpen(entry.path)
-                                        }
-                                    }
-                                    .padding(horizontal = OrchDimens.ItemGap, vertical = 9.dp)
                             ) {
-                                FileIcon(
-                                    name = entry.name,
-                                    isDir = entry.isDir,
-                                    size = 18.dp
-                                )
-                                Text(
-                                    text = entry.name,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (entry.isDir) {
-                                    Codicon(
-                                        glyph = Codicons.ChevronRight,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        size = 16.dp,
-                                        autoMirror = true
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = OrchDimens.ItemGap, vertical = 9.dp)
+                                ) {
+                                    FileIcon(
+                                        name = entry.name,
+                                        isDir = entry.isDir,
+                                        size = 18.dp
                                     )
+                                    Text(
+                                        text = entry.name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (entry.isDir) {
+                                        Codicon(
+                                            glyph = Codicons.ChevronRight,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            size = 16.dp,
+                                            autoMirror = true
+                                        )
+                                    }
                                 }
                             }
                         }

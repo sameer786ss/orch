@@ -4,8 +4,6 @@ import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -174,55 +173,55 @@ private fun UserBubble(
                 animationSpec = OrchMotion.SnappyFloat,
                 label = "userPromptChevron"
             )
-            Column(
+            Surface(
+                shape = bubbleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
+                border = OrchGlass.CardBorderHighlighted,
                 modifier = Modifier
                     .maxWidthFraction(0.82f, 460.dp)
-                    .clip(bubbleShape)
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f))
-                    .border(
-                        border = OrchGlass.CardBorderHighlighted,
-                        shape = bubbleShape
-                    )
                     .animateContentSize(animationSpec = OrchMotion.GentleSize)
-                    .padding(horizontal = OrchDimens.CardPaddingH, vertical = OrchDimens.CardPaddingV)
             ) {
-                SelectionContainer {
-                    Text(
-                        text = row.text,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = if (expanded) Int.MAX_VALUE else USER_PROMPT_COLLAPSED_LINES,
-                        overflow = TextOverflow.Ellipsis,
-                        onTextLayout = { result ->
-                            if (!expanded) {
-                                hasOverflow = result.hasVisualOverflow
-                            }
-                        }
-                    )
-                }
-                if (hasOverflow || expanded) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier
-                            .padding(top = 4.dp)
-                            .minimumInteractiveComponentSize()
-                            .clip(MaterialTheme.shapes.extraSmall)
-                            .clickable(role = Role.Button) { expanded = !expanded }
-                            .padding(horizontal = 4.dp, vertical = 4.dp)
-                    ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = OrchDimens.CardPaddingH, vertical = OrchDimens.CardPaddingV)
+                ) {
+                    SelectionContainer {
                         Text(
-                            text = if (expanded) "Show less" else "Show more",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = row.text,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = if (expanded) Int.MAX_VALUE else USER_PROMPT_COLLAPSED_LINES,
+                            overflow = TextOverflow.Ellipsis,
+                            onTextLayout = { result ->
+                                if (!expanded) {
+                                    hasOverflow = result.hasVisualOverflow
+                                }
+                            }
                         )
-                        Codicon(
-                            glyph = Codicons.ChevronDown,
-                            contentDescription = if (expanded) "Collapse prompt" else "Expand prompt",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            size = 14.dp,
-                            modifier = Modifier.rotate(chevronRotation)
-                        )
+                    }
+                    if (hasOverflow || expanded) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .padding(top = 4.dp)
+                                .minimumInteractiveComponentSize()
+                                .clip(MaterialTheme.shapes.extraSmall)
+                                .clickable(role = Role.Button) { expanded = !expanded }
+                                .padding(horizontal = 4.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = if (expanded) "Show less" else "Show more",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Codicon(
+                                glyph = Codicons.ChevronDown,
+                                contentDescription = if (expanded) "Collapse prompt" else "Expand prompt",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                size = 14.dp,
+                                modifier = Modifier.rotate(chevronRotation)
+                            )
+                        }
                     }
                 }
             }
@@ -249,19 +248,20 @@ private fun AttachmentChip(
     val imageDescription = remember(attachment) {
         listOfNotNull(attachment.name, attachment.mime.takeIf { it.isNotBlank() }).joinToString(", ")
     }
-    val imageTileModifier = Modifier
-        .size(72.dp)
-        .clip(MaterialTheme.shapes.medium)
-        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.84f))
-        .border(OrchGlass.CardBorder, MaterialTheme.shapes.medium)
-
     when {
-        isImage -> AsyncImage(
-            model = imageModel,
-            contentDescription = imageDescription,
-            contentScale = ContentScale.Crop,
-            modifier = imageTileModifier
-        )
+        isImage -> Surface(
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.84f),
+            border = OrchGlass.CardBorder,
+            modifier = Modifier.size(72.dp)
+        ) {
+            AsyncImage(
+                model = imageModel,
+                contentDescription = imageDescription,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
         else -> {
             val detailLabel = remember(normalizedMime) {
                 normalizedMime
@@ -271,34 +271,36 @@ private fun AttachmentChip(
                     .takeIf { it.isNotEmpty() && it != "octet-stream" }
                     ?.uppercase(Locale.ROOT)
             }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier
-                    .clip(MaterialTheme.shapes.small)
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.84f))
-                    .border(OrchGlass.CardBorder, MaterialTheme.shapes.small)
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            Surface(
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.84f),
+                border = OrchGlass.CardBorder
             ) {
-                FileIcon(
-                    name = attachment.name,
-                    size = 15.dp
-                )
-                Text(
-                    text = attachment.name,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 200.dp)
-                )
-                if (detailLabel != null) {
-                    Text(
-                        text = detailLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    FileIcon(
+                        name = attachment.name,
+                        size = 15.dp
                     )
+                    Text(
+                        text = attachment.name,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 200.dp)
+                    )
+                    if (detailLabel != null) {
+                        Text(
+                            text = detailLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }
@@ -647,21 +649,26 @@ private fun ToolRow(
                     .padding(top = 4.dp, bottom = 6.dp)
             ) {
                 if (output.isNotEmpty()) {
-                    SelectionContainer {
-                        Text(
-                            text = output,
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 220.dp)
-                                .clip(MaterialTheme.shapes.small)
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f))
-                                .border(OrchGlass.CardBorder, MaterialTheme.shapes.small)
-                                .verticalScroll(rememberScrollState())
-                                .horizontalScroll(rememberScrollState())
-                                .padding(10.dp)
-                        )
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+                        border = OrchGlass.CardBorder,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 220.dp)
+                    ) {
+                        SelectionContainer {
+                            Text(
+                                text = output,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .verticalScroll(rememberScrollState())
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(10.dp)
+                            )
+                        }
                     }
                 }
             }

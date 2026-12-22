@@ -16,8 +16,7 @@ import androidx.browser.auth.AuthTabColorSchemeParams
 import androidx.browser.auth.AuthTabIntent
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -50,6 +49,7 @@ import com.orch.app.ui.OrchApp
 import com.orch.app.ui.auth.AuthScreen
 import com.orch.app.ui.theme.OrchBackground
 import com.orch.app.ui.theme.OrchDimens
+import com.orch.app.ui.theme.OrchMotion
 import com.orch.app.ui.theme.OrchTheme
 import com.orch.app.ui.theme.obsidianAmbientBackdrop
 import com.orch.app.update.UpdateDialog
@@ -259,9 +259,9 @@ private fun AppRoot(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        Crossfade(
+        AnimatedContent(
             targetState = stage,
-            animationSpec = tween(durationMillis = 220),
+            transitionSpec = { OrchMotion.FadeThrough },
             label = "appRootStage"
         ) { currentStage ->
             when (currentStage) {
@@ -274,7 +274,7 @@ private fun AppRoot(
                     )
                 }
                 RootStage.Workspace -> {
-                    val current = user ?: lastUser.value ?: return@Crossfade
+                    val current = user ?: lastUser.value ?: return@AnimatedContent
                     val owner = remember(current.id) { userScope.ownerFor(current.id) }
                     DisposableEffect(current.id) {
                         onDispose {

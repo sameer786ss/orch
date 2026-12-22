@@ -1,8 +1,9 @@
 package com.orch.app.ui.theme
 
+import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -13,11 +14,12 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -52,30 +54,46 @@ import dev.chrisbanes.haze.glass.GlassStyle
 import dev.chrisbanes.haze.glass.hazeGlass
 
 object OrchMotion {
+    val EmphasizedDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
+    val EmphasizedAccelerate = CubicBezierEasing(0.3f, 0.0f, 0.8f, 0.15f)
+    val StandardEasing = CubicBezierEasing(0.2f, 0.0f, 0.0f, 1.0f)
+
     val SnappyFloat = spring<Float>(
-        dampingRatio = 0.80f,
-        stiffness = 560f
+        dampingRatio = 0.78f,
+        stiffness = 700f
     )
     val GentleDp = spring<Dp>(
-        dampingRatio = 0.88f,
-        stiffness = 360f
+        dampingRatio = 0.86f,
+        stiffness = 420f
     )
     val GentleSize = spring<IntSize>(
-        dampingRatio = 0.90f,
-        stiffness = 380f
+        dampingRatio = 0.88f,
+        stiffness = 420f
     )
     val GentleOffset = spring<IntOffset>(
-        dampingRatio = 0.88f,
-        stiffness = 360f
+        dampingRatio = 0.86f,
+        stiffness = 420f
     )
-    val ColorSpec = tween<Color>(durationMillis = 180, easing = FastOutSlowInEasing)
+    val ColorSpec = tween<Color>(durationMillis = 180, easing = StandardEasing)
+
+    val FadeThroughEnter: EnterTransition =
+        fadeIn(tween(durationMillis = 210, delayMillis = 50, easing = EmphasizedDecelerate)) +
+            scaleIn(
+                initialScale = 0.95f,
+                animationSpec = tween(durationMillis = 210, delayMillis = 50, easing = EmphasizedDecelerate)
+            )
+
+    val FadeThroughExit: ExitTransition =
+        fadeOut(tween(durationMillis = 90, easing = EmphasizedAccelerate))
+
+    val FadeThrough: ContentTransform = FadeThroughEnter togetherWith FadeThroughExit
 
     val DisclosureEnter: EnterTransition =
-        fadeIn(tween(170, easing = FastOutSlowInEasing)) +
+        fadeIn(tween(durationMillis = 200, delayMillis = 40, easing = EmphasizedDecelerate)) +
             expandVertically(animationSpec = GentleSize)
 
     val DisclosureExit: ExitTransition =
-        fadeOut(tween(130, easing = FastOutSlowInEasing)) +
+        fadeOut(tween(durationMillis = 110, easing = EmphasizedAccelerate)) +
             shrinkVertically(animationSpec = GentleSize)
 }
 

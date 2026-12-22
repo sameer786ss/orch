@@ -1,12 +1,12 @@
 package com.orch.app.ui.chat
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -17,6 +17,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -25,9 +26,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -42,8 +41,10 @@ import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
+import com.orch.app.ui.theme.OrchMotion
 import com.orch.app.ui.theme.OrchTheme
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun InlineApprovalCard(
     interaction: Interaction.Approval,
@@ -53,94 +54,101 @@ internal fun InlineApprovalCard(
     val cardShape = MaterialTheme.shapes.large
     val cwd = interaction.cwd.trim().takeIf { it.isNotEmpty() }
 
-    Column(
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+    Surface(
+        shape = cardShape,
+        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f),
+        border = OrchGlass.CardBorderHighlighted,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(cardShape)
-            .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f))
-            .border(OrchGlass.CardBorderHighlighted, cardShape)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .animateContentSize(animationSpec = OrchMotion.GentleSize)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth(),
+        Column(
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
         ) {
-            Codicon(
-                glyph = Codicons.Terminal,
-                contentDescription = null,
-                tint = OrchTheme.colors.warning,
-                size = 16.dp,
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Run command",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Codicon(
+                    glyph = Codicons.Terminal,
+                    contentDescription = null,
+                    tint = OrchTheme.colors.warning,
+                    size = 16.dp,
                 )
-                if (cwd != null) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = cwd,
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = "Run command",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    if (cwd != null) {
+                        Text(
+                            text = cwd,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
-        }
 
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 200.dp)
-                .clip(MaterialTheme.shapes.small)
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f))
-                .border(OrchGlass.CardBorder, MaterialTheme.shapes.small)
-                .verticalScroll(rememberScrollState())
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-        ) {
-            SelectionContainer {
-                Text(
-                    text = interaction.command,
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    color = MaterialTheme.colorScheme.onSurface,
+            Surface(
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
+                border = OrchGlass.CardBorder,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 200.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                ) {
+                    SelectionContainer {
+                        Text(
+                            text = interaction.command,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                OrchPrimaryButton(
+                    text = "Allow once",
+                    enabled = !submitting,
+                    loading = submitting,
+                    onClick = { onApprove(interaction.id, ApprovalDecision.ALLOW_ONCE) },
+                )
+                OrchSecondaryButton(
+                    text = "Deny",
+                    enabled = !submitting,
+                    onClick = { onApprove(interaction.id, ApprovalDecision.DENY) },
+                )
+                OrchSecondaryButton(
+                    text = "Always allow",
+                    enabled = !submitting,
+                    onClick = { onApprove(interaction.id, ApprovalDecision.ALWAYS_ALLOW_COMMAND) },
+                )
+                OrchSecondaryButton(
+                    text = "Allow workspace",
+                    enabled = !submitting,
+                    onClick = { onApprove(interaction.id, ApprovalDecision.ALWAYS_ALLOW_WORKSPACE) },
                 )
             }
-        }
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-        ) {
-            OrchPrimaryButton(
-                text = "Allow once",
-                enabled = !submitting,
-                loading = submitting,
-                onClick = { onApprove(interaction.id, ApprovalDecision.ALLOW_ONCE) },
-            )
-            OrchSecondaryButton(
-                text = "Deny",
-                enabled = !submitting,
-                onClick = { onApprove(interaction.id, ApprovalDecision.DENY) },
-            )
-            OrchSecondaryButton(
-                text = "Always allow",
-                enabled = !submitting,
-                onClick = { onApprove(interaction.id, ApprovalDecision.ALWAYS_ALLOW_COMMAND) },
-            )
-            OrchSecondaryButton(
-                text = "Allow workspace",
-                enabled = !submitting,
-                onClick = { onApprove(interaction.id, ApprovalDecision.ALWAYS_ALLOW_WORKSPACE) },
-            )
         }
     }
 }
@@ -166,84 +174,92 @@ internal fun InlineQuestionCard(
         }
     }
 
-    Column(
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+    Surface(
+        shape = cardShape,
+        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f),
+        border = OrchGlass.CardBorderHighlighted,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(cardShape)
-            .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f))
-            .border(OrchGlass.CardBorderHighlighted, cardShape)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .animateContentSize(animationSpec = OrchMotion.GentleSize)
     ) {
-        Text(
-            text = interaction.question,
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
+        Column(
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+        ) {
+            Text(
+                text = interaction.question,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
 
-        if (hasOptions) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                interaction.options.forEach { opt ->
-                    Box(
-                        contentAlignment = Alignment.CenterStart,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = OrchDimens.TouchTarget)
-                            .clip(MaterialTheme.shapes.small)
-                            .background(
-                                MaterialTheme.colorScheme.surfaceContainerHigh.copy(
-                                    alpha = if (submitting) 0.42f else 0.72f
-                                )
-                            )
-                            .border(OrchGlass.CardBorder, MaterialTheme.shapes.small)
-                            .clickable(enabled = !submitting, role = Role.Button) {
+            if (hasOptions) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    interaction.options.forEach { opt ->
+                        Surface(
+                            onClick = {
                                 keyboardController?.hide()
                                 onRespond(interaction.id, opt)
-                            }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                    ) {
-                        Text(
-                            text = opt,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (submitting) {
+                            },
+                            enabled = !submitting,
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+                                alpha = if (submitting) 0.42f else 0.72f
+                            ),
+                            contentColor = if (submitting) {
                                 MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.50f)
                             } else {
                                 MaterialTheme.colorScheme.onSurface
                             },
-                        )
+                            border = OrchGlass.CardBorder,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = OrchDimens.TouchTarget),
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.CenterStart,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                            ) {
+                                Text(
+                                    text = opt,
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                            }
+                        }
                     }
                 }
             }
-        }
 
-        if (showFreeText) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                OrchTextField(
-                    value = answer,
-                    onValueChange = { answer = it },
-                    enabled = !submitting,
-                    placeholder = if (hasOptions) "Or type a response…" else "Type your response…",
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(
-                        capitalization = KeyboardCapitalization.Sentences,
-                        imeAction = ImeAction.Send
-                    ),
-                    keyboardActions = KeyboardActions(onSend = { if (canSubmit) submitAsk() }),
-                    modifier = Modifier.weight(1f),
-                )
-                OrchPrimaryButton(
-                    text = "Submit",
-                    enabled = canSubmit,
-                    loading = submitting,
-                    onClick = ::submitAsk,
-                )
+            if (showFreeText) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    OrchTextField(
+                        value = answer,
+                        onValueChange = { answer = it },
+                        enabled = !submitting,
+                        placeholder = if (hasOptions) "Or type a response…" else "Type your response…",
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Sentences,
+                            imeAction = ImeAction.Send
+                        ),
+                        keyboardActions = KeyboardActions(onSend = { if (canSubmit) submitAsk() }),
+                        modifier = Modifier.weight(1f),
+                    )
+                    OrchPrimaryButton(
+                        text = "Submit",
+                        enabled = canSubmit,
+                        loading = submitting,
+                        onClick = ::submitAsk,
+                    )
+                }
             }
         }
     }

@@ -1,14 +1,9 @@
 package com.orch.app.ui
 
-import androidx.activity.BackEventCompat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -24,7 +19,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -218,6 +212,12 @@ internal fun DockedInspectorHost(
         thickness = OrchDimens.DividerThickness,
         color = OrchGlass.DividerColor
     )
+    val panelKey = when {
+        artifactUi.state !is ArtifactState.Hidden -> "artifact"
+        sheet == Sheet.Files -> "files"
+        else -> "terminal"
+    }
+
     Box(
         modifier = Modifier
             .width(OrchDimens.SupportingPaneWidth)
@@ -227,41 +227,47 @@ internal fun DockedInspectorHost(
             .navigationBarsPadding()
             .imePadding()
     ) {
-        when {
-            artifactUi.state !is ArtifactState.Hidden -> {
-                ArtifactPanelContent(
-                    state = artifactUi.state,
-                    saving = artifactUi.saving,
-                    onSave = vm.workspaceController::saveArtifact,
-                    onDismiss = vm.workspaceController::closeArtifact
-                )
-            }
-            sheet == Sheet.Files -> {
-                val files by vm.files.collectAsStateWithLifecycle()
-                FilesPanelContent(
-                    repoName = workspaceMeta.first,
-                    workspace = workspaceMeta.second,
-                    files = files,
-                    docked = true,
-                    onBrowse = vm.workspaceController::browseFiles,
-                    onNavigateUp = vm.workspaceController::browseUp,
-                    onOpen = vm.workspaceController::openFile,
-                    onDismiss = onDismissSheet
-                )
-            }
-            sheet == Sheet.Terminal -> {
-                val terminal by vm.terminalState.collectAsStateWithLifecycle()
-                TerminalPanelContent(
-                    repoName = workspaceMeta.first,
-                    workspace = workspaceMeta.second,
-                    terminal = terminal,
-                    onConnect = vm.workspaceController::connectTerminal,
-                    onResize = vm.workspaceController::resizeTerminal,
-                    onInput = vm.workspaceController::sendTerminalInput,
-                    onClear = vm.workspaceController::clearTerminal,
-                    onDisconnect = vm.workspaceController::disconnectTerminal,
-                    onDismiss = onDismissSheet
-                )
+        AnimatedContent(
+            targetState = panelKey,
+            transitionSpec = { OrchMotion.FadeThrough },
+            label = "dockedInspectorPanel"
+        ) { target ->
+            when (target) {
+                "artifact" -> {
+                    ArtifactPanelContent(
+                        state = artifactUi.state,
+                        saving = artifactUi.saving,
+                        onSave = vm.workspaceController::saveArtifact,
+                        onDismiss = vm.workspaceController::closeArtifact
+                    )
+                }
+                "files" -> {
+                    val files by vm.files.collectAsStateWithLifecycle()
+                    FilesPanelContent(
+                        repoName = workspaceMeta.first,
+                        workspace = workspaceMeta.second,
+                        files = files,
+                        docked = true,
+                        onBrowse = vm.workspaceController::browseFiles,
+                        onNavigateUp = vm.workspaceController::browseUp,
+                        onOpen = vm.workspaceController::openFile,
+                        onDismiss = onDismissSheet
+                    )
+                }
+                else -> {
+                    val terminal by vm.terminalState.collectAsStateWithLifecycle()
+                    TerminalPanelContent(
+                        repoName = workspaceMeta.first,
+                        workspace = workspaceMeta.second,
+                        terminal = terminal,
+                        onConnect = vm.workspaceController::connectTerminal,
+                        onResize = vm.workspaceController::resizeTerminal,
+                        onInput = vm.workspaceController::sendTerminalInput,
+                        onClear = vm.workspaceController::clearTerminal,
+                        onDisconnect = vm.workspaceController::disconnectTerminal,
+                        onDismiss = onDismissSheet
+                    )
+                }
             }
         }
     }
@@ -431,7 +437,6 @@ private fun ConnectorsOverlay(
     onDisconnect: (id: String, accountId: String) -> Unit
 ) {
     var backProgress by remember { mutableFloatStateOf(0f) }
-    var swipeFromLeft by remember { mutableStateOf(true) }
 
     LaunchedEffect(visible) {
         if (visible) backProgress = 0f
@@ -441,7 +446,6 @@ private fun ConnectorsOverlay(
         try {
             backEvents.collect { event ->
                 backProgress = event.progress
-                swipeFromLeft = event.swipeEdge == BackEventCompat.EDGE_LEFT
             }
             onBack()
         } catch (_: CancellationException) {
@@ -451,14 +455,8 @@ private fun ConnectorsOverlay(
 
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(tween(220)) + slideInHorizontally(
-            animationSpec = OrchMotion.GentleOffset,
-            initialOffsetX = { full -> full / 5 }
-        ),
-        exit = fadeOut(tween(180)) + slideOutHorizontally(
-            animationSpec = OrchMotion.GentleOffset,
-            targetOffsetX = { full -> full / 5 }
-        ),
+        enter = OrchMotion.FadeThroughEnter,
+        exit = OrchMotion.FadeThroughExit,
         modifier = Modifier.fillMaxSize()
     ) {
         val cornerRadius = (backProgress * 28f).dp
@@ -469,8 +467,6 @@ private fun ConnectorsOverlay(
                     val scale = 1f - (backProgress * 0.08f)
                     scaleX = scale
                     scaleY = scale
-                    val dir = if (swipeFromLeft) 1f else -1f
-                    translationX = dir * backProgress * size.width * 0.14f
                     alpha = 1f - (backProgress * 0.20f)
                 }
                 .then(
