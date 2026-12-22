@@ -20,24 +20,35 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:
-      - name: Configure JDK 21
-        run: |
-          if [[ -n "${JAVA_HOME_21_X64:-}" ]]; then
-            echo "JAVA_HOME=${JAVA_HOME_21_X64}" >> "$GITHUB_ENV"
-            echo "${JAVA_HOME_21_X64}/bin" >> "$GITHUB_PATH"
-          fi
+      - uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
 
       - uses: actions/checkout@v5
         with:
           fetch-depth: 1
           persist-credentials: false
 
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "pnpm"
+
       - uses: gradle/actions/setup-gradle@v6
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
           cache-cleanup: on-success
 
-      - name: Build signed arm64-v8a release APK
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile --filter @orch/mobile...
+
+      - name: Typecheck mobile
+        run: pnpm --filter @orch/mobile typecheck
+
+      - name: Prebuild and build signed arm64-v8a release APK
         working-directory: apps/mobile
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
@@ -61,11 +72,12 @@ jobs:
           export VERSION_CODE=$(( major * 1000000 + minor * 1000 + patch ))
           echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
           export KEYSTORE_PATH="$RUNNER_TEMP/release.jks"
-          trap 'rm -f "$RUNNER_TEMP/release.jks"' EXIT
+          trap 'rm -f "$RUNNER_TEMP/release.jks" .generated/google-services.json' EXIT
 
-          gradle :app:assembleRelease --no-daemon
+          pnpm exec expo prebuild --platform android --no-install
+          (cd android && ./gradlew :app:assembleRelease --no-daemon)
 
-          src="app/build/outputs/apk/release/app-release.apk"
+          src="android/app/build/outputs/apk/release/app-release.apk"
           test -s "$src"
           cp "$src" Orch.apk
 
