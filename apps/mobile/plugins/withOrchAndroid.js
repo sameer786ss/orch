@@ -53,7 +53,9 @@ const withOrchAndroid = (config) => {
     }
 
     if (contents.includes("buildTypes {")) {
-      contents = contents.replace(
+      const buildTypesIdx = contents.indexOf("buildTypes {");
+      const before = contents.slice(0, buildTypesIdx);
+      const after = contents.slice(buildTypesIdx).replace(
         /release\s*\{[\s\S]*?signingConfig\s+signingConfigs\.debug/,
         (match) =>
           match.replace(
@@ -61,6 +63,7 @@ const withOrchAndroid = (config) => {
             'signingConfig System.getenv("KEYSTORE_PATH") ? signingConfigs.release : signingConfigs.debug',
           ),
       );
+      contents = before + after;
     }
 
     mod.modResults.contents = contents;
