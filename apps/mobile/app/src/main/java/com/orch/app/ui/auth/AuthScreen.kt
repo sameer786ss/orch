@@ -194,7 +194,7 @@ fun AuthScreen(
                         animationSpec = OrchMotion.SnappyFloat,
                         label = "signInScale"
                     )
-                    val buttonTextStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                    val buttonTextStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
 
                     Surface(
                         onClick = {

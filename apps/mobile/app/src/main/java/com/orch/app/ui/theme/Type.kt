@@ -21,76 +21,78 @@ val HubotSansFontFamily = FontFamily(
     variableFont(R.font.hubot_sans, FontWeight.Normal),
     variableFont(R.font.hubot_sans, FontWeight.Medium),
     variableFont(R.font.hubot_sans, FontWeight.SemiBold),
-    variableFont(R.font.hubot_sans, FontWeight.Bold)
+    variableFont(R.font.hubot_sans, FontWeight.Bold),
+    variableFont(R.font.hubot_sans, FontWeight.ExtraBold)
 )
 
 val MonaSansFontFamily = FontFamily(
     variableFont(R.font.mona_sans, FontWeight.Normal),
     variableFont(R.font.mona_sans, FontWeight.Medium),
     variableFont(R.font.mona_sans, FontWeight.SemiBold),
-    variableFont(R.font.mona_sans, FontWeight.Bold)
+    variableFont(R.font.mona_sans, FontWeight.Bold),
+    variableFont(R.font.mona_sans, FontWeight.ExtraBold)
 )
 
 val Typography = Typography(
     displayLarge = TextStyle(
         fontFamily = HubotSansFontFamily,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Bold,
         fontSize = 57.sp,
         lineHeight = 64.sp,
         letterSpacing = (-0.25).sp
     ),
     displayMedium = TextStyle(
         fontFamily = HubotSansFontFamily,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Bold,
         fontSize = 45.sp,
         lineHeight = 52.sp,
         letterSpacing = (-0.25).sp
     ),
     displaySmall = TextStyle(
         fontFamily = HubotSansFontFamily,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Bold,
         fontSize = 36.sp,
         lineHeight = 44.sp,
         letterSpacing = (-0.5).sp
     ),
     headlineLarge = TextStyle(
         fontFamily = HubotSansFontFamily,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Bold,
         fontSize = 32.sp,
         lineHeight = 40.sp,
         letterSpacing = (-0.4).sp
     ),
     headlineMedium = TextStyle(
         fontFamily = HubotSansFontFamily,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Bold,
         fontSize = 28.sp,
         lineHeight = 36.sp,
         letterSpacing = (-0.25).sp
     ),
     headlineSmall = TextStyle(
         fontFamily = HubotSansFontFamily,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Bold,
         fontSize = 24.sp,
         lineHeight = 32.sp,
         letterSpacing = (-0.15).sp
     ),
     titleLarge = TextStyle(
         fontFamily = HubotSansFontFamily,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Bold,
         fontSize = 20.sp,
         lineHeight = 28.sp,
         letterSpacing = 0.sp
     ),
     titleMedium = TextStyle(
         fontFamily = HubotSansFontFamily,
-        fontWeight = FontWeight.Medium,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 16.sp,
         lineHeight = 24.sp,
         letterSpacing = 0.15.sp
     ),
     titleSmall = TextStyle(
         fontFamily = HubotSansFontFamily,
-        fontWeight = FontWeight.Medium,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 14.sp,
         lineHeight = 20.sp,
         letterSpacing = 0.1.sp
@@ -118,7 +120,7 @@ val Typography = Typography(
     ),
     labelLarge = TextStyle(
         fontFamily = MonaSansFontFamily,
-        fontWeight = FontWeight.Medium,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 14.sp,
         lineHeight = 20.sp,
         letterSpacing = 0.1.sp

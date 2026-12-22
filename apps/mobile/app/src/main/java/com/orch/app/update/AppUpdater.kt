@@ -112,7 +112,7 @@ class AppUpdater(private val context: Context) {
                 return@withLock target
             }
 
-            val partial = File(directory, "${target.name}.${UUID.randomUUID()}.part")
+            val partial = File(directory, "Orch-${info.versionCode}.${UUID.randomUUID()}$PART_SUFFIX")
             val digest = MessageDigest.getInstance("SHA-256")
             try {
                 http.newCall(Request.Builder().url(info.apkUrl).build()).awaitResponse().use { response ->
@@ -174,7 +174,7 @@ class AppUpdater(private val context: Context) {
     suspend fun cleanStale() = withContext(Dispatchers.IO) {
         dirMutex.withLock {
             directory.listFiles()?.forEach { file ->
-                val version = archiveVersion(file)
+                val version = if (file.name.endsWith(PART_SUFFIX)) null else archiveVersion(file)
                 if (version == null || version <= installedVersion) file.delete()
             }
         }
@@ -265,6 +265,7 @@ class AppUpdater(private val context: Context) {
 
     private companion object {
         const val BUFFER_BYTES = 64 * 1024
+        const val PART_SUFFIX = ".part.apk"
         const val MAX_MANIFEST_BYTES = 256 * 1024L
         const val MAX_APK_BYTES = 250L * 1024L * 1024L
         const val ALLOWED_GITHUB_PREFIX = "/sameer786ss/orch/"

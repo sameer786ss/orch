@@ -375,7 +375,7 @@ fun OrchSelectableRow(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleSmall.copy(
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                     ),
                     color = titleColor,
                     maxLines = 1,
@@ -929,9 +929,9 @@ fun OrchPrimaryButton(
         PaddingValues(horizontal = 20.dp, vertical = 12.dp)
     }
     val textStyle = if (compact) {
-        MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+        MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
     } else {
-        MaterialTheme.typography.labelLarge
+        MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
     }
     val iconSize = if (compact) 15.dp else 18.dp
     Button(

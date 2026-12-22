@@ -460,7 +460,7 @@ private fun SessionItem(
                 modifier = Modifier.weight(1f)
             ) {
                 val titleStyle = MaterialTheme.typography.titleSmall.copy(
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                 )
                 val titleText = session.title.ifBlank { "New chat" }
                 if (session.isRunning()) {
