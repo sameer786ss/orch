@@ -509,7 +509,7 @@ class LocalUtilityService {
             value.byteOffset === 0 && value.byteLength === value.buffer.byteLength
               ? value
               : value.slice();
-          port.postMessage({ kind: "http-chunk", id: msg.id, chunk }, [chunk.buffer as ArrayBuffer]);
+          port.postMessage({ kind: "http-chunk", id: msg.id, chunk });
         }
       }
 
@@ -518,6 +518,7 @@ class LocalUtilityService {
       }
     } catch (err) {
       if (!controller.signal.aborted) {
+        utilityPino.error({ err, method: msg.method, url: msg.url }, "Local request failed");
         const base = err instanceof Error ? err.message : "Local request failed";
         const cause = err instanceof Error ? (err as { cause?: unknown }).cause : undefined;
         const causeDetail =
