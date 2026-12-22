@@ -1,7 +1,6 @@
-import type { ComponentProps, ReactNode } from "react";
+import type { ComponentProps } from "react";
 import { DropdownMenu as Primitive } from "radix-ui";
 import { cx } from "../../lib/utils";
-import { Codicon } from "./Codicon";
 import { OverlayPresence } from "./overlay";
 
 export function Menu(props: ComponentProps<typeof Primitive.Root>) {
@@ -12,7 +11,7 @@ export const MenuTrigger = Primitive.Trigger;
 export function MenuContent({
   className,
   children,
-  sideOffset = 8,
+  sideOffset = 6,
   ...props
 }: ComponentProps<typeof Primitive.Content>) {
   return (
@@ -40,19 +39,10 @@ export function MenuItem({
   return (
     <Primitive.Item className={cx("row", className)} data-selected={selected || undefined} {...props}>
       {children}
-      {selected && (
-        <span className="row-end" aria-hidden="true">
-          <Codicon name="check" />
-        </span>
-      )}
     </Primitive.Item>
   );
 }
 
 export function MenuSeparator() {
   return <Primitive.Separator className="menu-sep" />;
-}
-
-export function MenuLabel({ children }: { children: ReactNode }) {
-  return <Primitive.Label className="menu-label">{children}</Primitive.Label>;
 }

@@ -168,12 +168,11 @@ const ToolStep = memo(function ToolStep({ item }: { item: WorkedToolCallItemDto 
         {open && (
           <CollapsiblePrimitive.Content forceMount asChild>
             <m.div
-              className="step-body"
+              className="step-body collapse-body"
               initial={{ height: 0, opacity: 0 }}
               animate={{ height: "auto", opacity: 1 }}
               exit={{ height: 0, opacity: 0 }}
               transition={MOTION_SMOOTH}
-              style={{ overflow: "hidden" }}
             >
               <pre ref={outputScroll.ref} onScroll={outputScroll.onScroll} className="step-output selectable">
                 {output}
@@ -215,11 +214,11 @@ const ThinkingStep = memo(function ThinkingStep({
         {open && (
           <CollapsiblePrimitive.Content forceMount asChild>
             <m.div
+              className="collapse-body"
               initial={{ height: 0, opacity: 0 }}
               animate={{ height: "auto", opacity: 1 }}
               exit={{ height: 0, opacity: 0 }}
               transition={MOTION_SMOOTH}
-              style={{ overflow: "hidden" }}
             >
               <div ref={scroll.ref} onScroll={scroll.onScroll} className="thinking">
                 <Markdown streaming={live}>{item.text.trim()}</Markdown>
@@ -284,11 +283,11 @@ export const WorkedBlockView = memo(function WorkedBlockView({
         {open && (
           <CollapsiblePrimitive.Content forceMount asChild>
             <m.div
+              className="collapse-body"
               initial={{ height: 0, opacity: 0 }}
               animate={{ height: "auto", opacity: 1 }}
               exit={{ height: 0, opacity: 0 }}
               transition={MOTION_SMOOTH}
-              style={{ overflow: "hidden" }}
             >
               <div ref={stepsScroll.ref} onScroll={stepsScroll.onScroll} className="steps">
                 {block.items.map((item) =>
@@ -345,11 +344,11 @@ export const CompactionBlockView = memo(function CompactionBlockView({
         {open && (
           <CollapsiblePrimitive.Content forceMount asChild>
             <m.div
+              className="collapse-body"
               initial={{ height: 0, opacity: 0 }}
               animate={{ height: "auto", opacity: 1 }}
               exit={{ height: 0, opacity: 0 }}
               transition={MOTION_SMOOTH}
-              style={{ overflow: "hidden" }}
             >
               <div className="thinking">
                 <Markdown>{block.summary.trim()}</Markdown>

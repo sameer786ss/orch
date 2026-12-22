@@ -16,10 +16,11 @@ import { Alert } from "../ui/Alert";
 import { Button, IconButton } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
 import { ConfirmDialog, Dialog } from "../ui/Dialog";
-import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from "../ui/Menu";
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "../ui/Menu";
 
 export function WorkspacePicker() {
   const { workspaces, workspacePath, label, isDefault } = useCurrentWorkspace();
+  const [menuOpen, setMenuOpen] = useState(false);
   const [cloudOpen, setCloudOpen] = useState(false);
   const [newLabel, setNewLabel] = useState("");
   const [repoUrl, setRepoUrl] = useState("");
@@ -96,36 +97,28 @@ export function WorkspacePicker() {
 
   return (
     <>
-      <Menu>
+      <Menu open={menuOpen} onOpenChange={setMenuOpen}>
         <MenuTrigger asChild>
-          <Button size="sm" variant="subtle" className="ws-picker-btn" disabled={busy}>
+          <Button size="sm" className="composer-control ws-picker-btn" disabled={busy}>
             <Codicon name={isDefault ? "folder" : "folder-opened"} />
             <span className="truncate">{isDefault ? DEFAULT_WORKSPACE_LABEL : label}</span>
             <Codicon name="chevron-down" className="chevron" />
           </Button>
         </MenuTrigger>
-        <MenuContent align="center" side="bottom">
-          <MenuLabel>Active workspace</MenuLabel>
+        <MenuContent align="start" side="top">
           <MenuItem selected={isDefault} onSelect={() => void selectWorkspace(null)}>
             <Codicon name="folder" />
-            <span className="row-label">
-              {DEFAULT_WORKSPACE_LABEL}
-              <span className="menu-hint">
-                {__ORCH_IS_WEB__ ? "/home/user/workspace" : "App default workspace"}
-              </span>
-            </span>
+            <span className="row-label">{DEFAULT_WORKSPACE_LABEL}</span>
           </MenuItem>
           {nonDefaultWorkspaces.map((ws) => (
             <MenuItem
               key={ws.workspaceUri}
+              title={ws.repoUrl || ws.workspaceUri}
               selected={ws.workspaceUri === workspacePath}
               onSelect={() => void selectWorkspace(ws)}
             >
               <Codicon name="folder-opened" />
-              <span className="row-label">
-                {ws.label}
-                <span className="menu-hint truncate">{ws.repoUrl || ws.workspaceUri}</span>
-              </span>
+              <span className="row-label">{ws.label}</span>
               <span
                 className="row-end"
                 onPointerDown={(e) => e.stopPropagation()}
@@ -136,6 +129,7 @@ export function WorkspacePicker() {
                   label={`Delete ${ws.label}`}
                   onClick={(e) => {
                     e.stopPropagation();
+                    setMenuOpen(false);
                     setDeleteErr(null);
                     setPendingDelete(ws);
                   }}
@@ -169,7 +163,7 @@ export function WorkspacePicker() {
         title="New cloud workspace"
       >
         <form onSubmit={(e) => void handleCreateCloud(e)}>
-          <div className="form-stack">
+          <div className="dialog-body">
             <label className="form-field">
               <span className="form-label">Workspace name</span>
               <input
@@ -209,10 +203,10 @@ export function WorkspacePicker() {
             {err && <Alert message={err} />}
           </div>
           <div className="dialog-foot">
-            <Button type="button" variant="subtle" onClick={() => setCloudOpen(false)} disabled={busy}>
+            <Button type="button" size="sm" variant="subtle" onClick={() => setCloudOpen(false)} disabled={busy}>
               Cancel
             </Button>
-            <Button type="submit" variant="primary" disabled={busy || !newLabel.trim()}>
+            <Button type="submit" size="sm" variant="primary" disabled={busy || !newLabel.trim()}>
               {busy ? "Creating…" : "Create workspace"}
             </Button>
           </div>

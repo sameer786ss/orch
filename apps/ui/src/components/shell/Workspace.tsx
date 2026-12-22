@@ -74,7 +74,7 @@ export function Workspace() {
         else if (chat === 0) store.toggleMaximized();
       }}
     >
-      <Panel id="chat" className="pane" style={{ overflow: "hidden" }} minSize={minPaneSize} collapsible collapsedSize={0}>
+      <Panel id="chat" className="pane" minSize={minPaneSize} collapsible collapsedSize={0}>
         <section className="col">
           <div className="stage">
             <div
@@ -96,7 +96,7 @@ export function Workspace() {
         </section>
       </Panel>
       <Separator className="gutter" disabled={!split} />
-      <Panel id="artifacts" className="pane" style={{ overflow: "hidden" }} minSize={minPaneSize} collapsible collapsedSize={0}>
+      <Panel id="artifacts" className="pane" minSize={minPaneSize} collapsible collapsedSize={0}>
         <section className="col" inert={!panelShown}>
           {panelMounted ? (
             <Suspense fallback={PANE_LOADING}>

@@ -3,6 +3,7 @@ import type { ThreadSummaryDto } from "@orch/api-client";
 import { Progress as ProgressPrimitive } from "radix-ui";
 import { useAuthStore } from "../../lib/auth";
 import { useChatStore } from "../../lib/store";
+import { errorMessage } from "../../lib/transport";
 import { formatRelativeTime, formatUsd } from "../../lib/utils";
 import { useBudgetQuery, useThreadsQuery } from "../../lib/workspaces";
 import { Avatar } from "../common/Avatar";
@@ -94,18 +95,17 @@ const ThreadRow = memo(function ThreadRow({
       )}
       <span className="row-actions">
         <Menu>
-          <MenuTrigger asChild>
-            <Button icon size="xs" aria-label="Conversation options">
-              <Codicon name="ellipsis" />
-            </Button>
-          </MenuTrigger>
+          <Tooltip content="Conversation options" side="top">
+            <MenuTrigger asChild>
+              <Button icon size="xs" aria-label="Conversation options">
+                <Codicon name="ellipsis" />
+              </Button>
+            </MenuTrigger>
+          </Tooltip>
           <MenuContent align="start" side="right">
             <MenuItem data-danger="" onSelect={() => onRequestDelete(thread)}>
               <Codicon name="trash" />
-              <span className="row-label">
-                Delete conversation
-                <span className="menu-hint">This can't be undone</span>
-              </span>
+              <span className="row-label">Delete conversation</span>
             </MenuItem>
           </MenuContent>
         </Menu>
@@ -123,6 +123,7 @@ function ThreadList() {
   const [query, setQuery] = useState("");
   const [pendingDelete, setPendingDelete] = useState<ThreadSummaryDto | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [deleteErr, setDeleteErr] = useState<string | null>(null);
 
   useMinuteTick(sidebarOpen);
 
@@ -139,10 +140,12 @@ function ThreadList() {
   const confirmDelete = async () => {
     if (!pendingDelete) return;
     setDeleting(true);
+    setDeleteErr(null);
     try {
       await deleteThread(pendingDelete.id);
       setPendingDelete(null);
-    } catch {
+    } catch (error) {
+      setDeleteErr(errorMessage(error));
     } finally {
       setDeleting(false);
     }
@@ -181,7 +184,10 @@ function ThreadList() {
               key={thread.id}
               thread={thread}
               active={view === "chat" && thread.id === currentThreadId}
-              onRequestDelete={setPendingDelete}
+              onRequestDelete={(t) => {
+                setDeleteErr(null);
+                setPendingDelete(t);
+              }}
             />
           ))}
         </nav>
@@ -189,11 +195,17 @@ function ThreadList() {
 
       <ConfirmDialog
         open={pendingDelete !== null}
-        onOpenChange={(next) => !next && setPendingDelete(null)}
+        onOpenChange={(next) => {
+          if (!next && !deleting) {
+            setPendingDelete(null);
+            setDeleteErr(null);
+          }
+        }}
         title="Delete conversation?"
         description="This permanently deletes this conversation and its history. This action can't be undone."
         confirmLabel="Delete"
         pending={deleting}
+        error={deleteErr}
         onConfirm={confirmDelete}
       />
     </>

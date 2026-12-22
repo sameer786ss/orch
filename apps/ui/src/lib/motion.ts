@@ -12,12 +12,6 @@ export const MOTION_SMOOTH: Transition = {
   ease: EASE_OUT,
 };
 
-export const MOTION_HOME_LOWER: Transition = {
-  duration: 0.2,
-  delay: 0.04,
-  ease: EASE_OUT,
-};
-
 export const MOTION_DIALOG: Transition = {
   duration: 0.16,
   ease: EASE_OUT,

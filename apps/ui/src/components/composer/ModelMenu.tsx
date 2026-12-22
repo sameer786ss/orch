@@ -1,13 +1,7 @@
 import { useChatStore, useSelectedModel } from "../../lib/store";
 import { Button } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
-import { Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger } from "../ui/Menu";
-
-function formatContext(tokens?: number | null): string | null {
-  if (!tokens || tokens <= 0) return null;
-  if (tokens >= 1_000_000) return `${Math.round(tokens / 1_000_000)}M context`;
-  return `${Math.round(tokens / 1_000)}K context`;
-}
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/Menu";
 
 export function ModelMenu() {
   const { models, selectedModel: selected } = useSelectedModel();
@@ -22,19 +16,12 @@ export function ModelMenu() {
         </Button>
       </MenuTrigger>
       <MenuContent align="start" side="top">
-        <MenuLabel>Model</MenuLabel>
         {models.length === 0 && <MenuItem disabled>No models available</MenuItem>}
-        {models.map((model) => {
-          const ctx = formatContext(model.contextWindow);
-          return (
-            <MenuItem key={model.id} selected={model.id === selected?.id} onSelect={() => setModel(model.id)}>
-              <span className="row-label">
-                {model.name}
-                {ctx && <span className="menu-hint">{ctx}</span>}
-              </span>
-            </MenuItem>
-          );
-        })}
+        {models.map((model) => (
+          <MenuItem key={model.id} selected={model.id === selected?.id} onSelect={() => setModel(model.id)}>
+            <span className="row-label">{model.name}</span>
+          </MenuItem>
+        ))}
       </MenuContent>
     </Menu>
   );

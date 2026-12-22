@@ -52,9 +52,18 @@ export function Dialog({
                 asChild
                 forceMount
                 aria-describedby={undefined}
-                onOpenAutoFocus={onOpenAutoFocus}
+                onOpenAutoFocus={(event) => {
+                  onOpenAutoFocus?.(event);
+                  if (event.defaultPrevented) return;
+                  const host = event.currentTarget as HTMLElement | null;
+                  const active = document.activeElement;
+                  if (host && active && host.contains(active) && active !== host) return;
+                  event.preventDefault();
+                  host?.focus();
+                }}
               >
                 <m.div
+                  tabIndex={-1}
                   className={cx("dialog", className)}
                   initial={{ opacity: 0, scale: 0.97, y: 8 }}
                   animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -154,13 +163,6 @@ export function ConfirmDialog({
                         <AlertDialogPrimitive.Title>{title}</AlertDialogPrimitive.Title>
                       </div>
                     </div>
-                    {!pending && (
-                      <AlertDialogPrimitive.Cancel asChild>
-                        <IconButton label="Close" size="sm">
-                          <Codicon name="close" />
-                        </IconButton>
-                      </AlertDialogPrimitive.Cancel>
-                    )}
                   </div>
                   <div className="dialog-body">
                     <AlertDialogPrimitive.Description className="dialog-copy">{description}</AlertDialogPrimitive.Description>
@@ -168,12 +170,13 @@ export function ConfirmDialog({
                   </div>
                   <div className="dialog-foot">
                     <AlertDialogPrimitive.Cancel asChild>
-                      <Button variant="subtle" disabled={pending}>
+                      <Button size="sm" variant="subtle" disabled={pending}>
                         {cancelLabel}
                       </Button>
                     </AlertDialogPrimitive.Cancel>
                     <AlertDialogPrimitive.Action asChild>
                       <Button
+                        size="sm"
                         variant={variant}
                         className={variant === "danger" ? "btn-danger-solid" : undefined}
                         disabled={pending}

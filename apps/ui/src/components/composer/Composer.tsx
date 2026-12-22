@@ -7,7 +7,7 @@ import Placeholder from "@tiptap/extension-placeholder";
 import { useArtifactsStore } from "../../lib/artifacts";
 import { useConnectorsQuery } from "../../lib/connectors";
 import { attachmentsToInputDtos, revokeAttachmentPreviews } from "../../lib/files";
-import { MOTION_FAST, MOTION_HOME_LOWER, MOTION_SMOOTH } from "../../lib/motion";
+import { MOTION_FAST } from "../../lib/motion";
 import { isRunActive, useChatStore, useSelectedModel } from "../../lib/store";
 import { getBasename } from "../../lib/utils";
 import {
@@ -16,10 +16,8 @@ import {
   warmWorkspace,
 } from "../../lib/workspaces";
 import { Attachment } from "../common/Attachment";
-import { FinderLogo } from "../common/BrandIcons";
-import { useFileFinder } from "../panel/FileFinder";
 import { Button, IconButton } from "../ui/Button";
-import { Codicon, type CodiconName } from "../ui/Codicon";
+import { Codicon } from "../ui/Codicon";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/Menu";
 import { Tooltip } from "../ui/Tooltip";
 import { ContextRing } from "./ContextRing";
@@ -34,33 +32,9 @@ import { useSuggestions } from "./hooks/useSuggestions";
 
 const PLACEHOLDER = "Ask Orch… (@ to mention files)";
 
-const STARTERS: { icon?: CodiconName; brand?: "finder"; title: string; prompt: string }[] = [
-  {
-    brand: "finder",
-    title: "Map workspace architecture",
-    prompt: "Explore this repository and summarize the main modules, entry points, and data flow.",
-  },
-  {
-    icon: "diff",
-    title: "Review recent git changes",
-    prompt: "Inspect recent git changes or uncommitted diffs in this workspace and flag any bugs or edge cases.",
-  },
-  {
-    icon: "code",
-    title: "Run tests & fix failures",
-    prompt: "Run the project's test suite and typechecker, diagnose any issues, and propose minimal fixes.",
-  },
-  {
-    icon: "flame",
-    title: "Audit dependencies & build",
-    prompt: "Check build configuration, package dependencies, and scripts for redundant setup or potential issues.",
-  },
-];
-
 export function Composer({ home }: { home: boolean }) {
   const send = useChatStore((s) => s.send);
   const cancel = useChatStore((s) => s.cancel);
-  const selectThread = useChatStore((s) => s.selectThread);
   const activeRun = useChatStore((s) => s.activeRun);
   const running = isRunActive(activeRun);
   const promptTokens = useChatStore((s) => s.promptTokens);
@@ -69,12 +43,10 @@ export function Composer({ home }: { home: boolean }) {
 
   const { selectedModel } = useSelectedModel();
 
-  const { workspacePath, label: workspaceLabel, isDefault } = useCurrentWorkspace();
+  const { workspacePath } = useCurrentWorkspace();
   const { data: threads = [] } = useThreadsQuery();
   const { data: connectors = [] } = useConnectorsQuery();
   const connectedCount = connectors.reduce((n, c) => n + (c.connected ? 1 : 0), 0);
-  const setFinderOpen = useFileFinder((s) => s.setOpen);
-  const openTerminal = useArtifactsStore((s) => s.openTerminal);
   const imagesSupported = selectedModel?.vision ?? false;
   const [notice, setNotice] = useState<string | null>(null);
   const [hasContent, setHasContent] = useState(false);
@@ -158,16 +130,6 @@ export function Composer({ home }: { home: boolean }) {
     [editor, suggestions],
   );
 
-  const prefillPrompt = useCallback(
-    (prompt: string) => {
-      if (!editor) return;
-      editor.commands.setContent(prompt);
-      editor.commands.focus("end");
-      setHasContent(true);
-    },
-    [editor],
-  );
-
   const doSend = useCallback(async () => {
     if (!editor || useChatStore.getState().sending) return;
     const text = extractPromptFromDoc(editor.state.doc).trim();
@@ -198,7 +160,6 @@ export function Composer({ home }: { home: boolean }) {
   });
 
   const canSend = hasContent || attachments.length > 0;
-  const latestThread = threads[0] ?? null;
   const contextWindow = eventContextWindow || selectedModel?.contextWindow;
   const workspaceMeta = [
     __ORCH_IS_WEB__ ? "Cloud sandbox" : "Local workspace",
@@ -286,17 +247,11 @@ export function Composer({ home }: { home: boolean }) {
               onSelect={() => imagesSupported && void pickFiles(true)}
             >
               <Codicon name="file-media" />
-              <span className="row-label">
-                Image
-                <span className="menu-hint">Attach screenshots or mockups</span>
-              </span>
+              <span className="row-label">Image</span>
             </MenuItem>
             <MenuItem onSelect={() => void pickFiles(false)}>
               <Codicon name="file-text" />
-              <span className="row-label">
-                File
-                <span className="menu-hint">Attach code, logs, or documents</span>
-              </span>
+              <span className="row-label">File</span>
             </MenuItem>
           </MenuContent>
         </Menu>
@@ -328,11 +283,11 @@ export function Composer({ home }: { home: boolean }) {
           {running && (
             <m.div
               key="composer-stop"
+              className="composer-action"
               initial={{ opacity: 0, scale: 0.85 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.85 }}
               transition={MOTION_FAST}
-              style={{ display: "inline-flex" }}
             >
               <IconButton
                 size="sm"
@@ -351,11 +306,11 @@ export function Composer({ home }: { home: boolean }) {
           {(!running || canSend) && (
             <m.div
               key="composer-send"
+              className="composer-action"
               initial={{ opacity: 0, scale: 0.85 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.85 }}
               transition={MOTION_FAST}
-              style={{ display: "inline-flex" }}
             >
               <IconButton
                 size="sm"
@@ -377,84 +332,18 @@ export function Composer({ home }: { home: boolean }) {
   );
 
   return (
-    <div className={home ? "dock-inner home-stage" : "dock-inner"}>
-      {home && (
-        <m.div
-          className="home-hero"
-          initial={{ opacity: 0, y: 6 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={MOTION_SMOOTH}
-        >
-          <img src="/icon.png" alt="Orch" className="home-logo" />
-          <h1 className="home-title">
-            {isDefault ? "What would you like to build?" : `Build in ${workspaceLabel}`}
-          </h1>
-          <div className="home-context">
-            <WorkspacePicker />
-            <span className="home-meta">{workspaceMeta}</span>
-          </div>
-        </m.div>
-      )}
-
+    <div className="dock-inner composer-stack">
       {composerEl}
 
       {home && (
-        <m.div
-          className="home-lower"
-          initial={{ opacity: 0, y: 6 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={MOTION_HOME_LOWER}
-        >
-          <div className="home-prompts" role="group" aria-label="Suggested prompts">
-            {STARTERS.map((starter) => (
-              <button
-                key={starter.title}
-                type="button"
-                className="prompt-row"
-                onClick={() => prefillPrompt(starter.prompt)}
-              >
-                <span className="prompt-icon">
-                  {starter.brand === "finder" ? (
-                    <FinderLogo />
-                  ) : starter.icon ? (
-                    <Codicon name={starter.icon} />
-                  ) : null}
-                </span>
-                <span className="prompt-title truncate">{starter.title}</span>
-                <Codicon name="chevron-right" className="prompt-arrow" />
-              </button>
-            ))}
-          </div>
-
-          <div className="home-quickbar">
-            <div className="home-quick-actions">
-              <button type="button" className="home-action-link" onClick={() => setFinderOpen(true)}>
-                <FinderLogo />
-                <span>Browse files</span>
-              </button>
-              <span className="home-dot" aria-hidden="true">·</span>
-              <button type="button" className="home-action-link" onClick={openTerminal}>
-                <Codicon name="terminal" />
-                <span>Open terminal</span>
-              </button>
-            </div>
-
-            {latestThread && (
-              <button
-                type="button"
-                className="home-resume"
-                title={latestThread.title || "Resume latest conversation"}
-                onClick={() => void selectThread(latestThread.id)}
-              >
-                <span className="home-resume-label">Resume</span>
-                <span className="home-resume-title truncate">
-                  {latestThread.title || "Recent thread"}
-                </span>
-                <Codicon name="chevron-right" />
-              </button>
-            )}
-          </div>
-        </m.div>
+        <div className="composer-subbar">
+          <WorkspacePicker />
+          {workspaceMeta && (
+            <Tooltip content={workspaceMeta} side="top">
+              <span className="composer-meta truncate">{workspaceMeta}</span>
+            </Tooltip>
+          )}
+        </div>
       )}
     </div>
   );

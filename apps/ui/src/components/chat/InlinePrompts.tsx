@@ -5,6 +5,8 @@ import { MOTION_FAST } from "../../lib/motion";
 import { useChatStore } from "../../lib/store";
 import { Button } from "../ui/Button";
 import { Codicon } from "../ui/Codicon";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/Menu";
+import { LoadingSpinner } from "../ui/Shimmer";
 
 export function InlineApprovalCard({
   interaction,
@@ -12,19 +14,20 @@ export function InlineApprovalCard({
   interaction: Extract<InteractionDto, { kind: "approval" }>;
 }) {
   const respond = useChatStore((s) => s.respondInteraction);
-  const [busy, setBusy] = useState(false);
+  const [busyDecision, setBusyDecision] = useState<ApprovalDecision | null>(null);
+  const busy = busyDecision !== null;
 
   useEffect(() => {
-    setBusy(false);
+    setBusyDecision(null);
   }, [interaction.id]);
 
   const act = async (decision: ApprovalDecision) => {
     if (busy) return;
-    setBusy(true);
+    setBusyDecision(decision);
     try {
       await respond(interaction.id, { decision });
     } finally {
-      setBusy(false);
+      setBusyDecision(null);
     }
   };
 
@@ -41,37 +44,53 @@ export function InlineApprovalCard({
     >
       <div className="prompt-card-body">
         <div className="prompt-card-head">
-          <Codicon name="terminal" />
+          <span className="prompt-card-icon" aria-hidden="true">
+            <Codicon name="terminal" />
+          </span>
           <strong className="prompt-card-title truncate">Run command</strong>
-          {interaction.cwd && <span className="prompt-card-cwd truncate">{interaction.cwd}</span>}
+          {interaction.cwd && (
+            <span className="prompt-card-cwd truncate" title={interaction.cwd}>
+              {interaction.cwd}
+            </span>
+          )}
         </div>
-        <pre className="prompt-card-code selectable">{interaction.command}</pre>
+        <pre className="prompt-card-code selectable">
+          <span className="prompt-card-sigil" aria-hidden="true">$</span>
+          <code>{interaction.command}</code>
+        </pre>
       </div>
       <div className="prompt-card-foot">
-        <span className="prompt-card-hint">Approve execution?</span>
-        <span className="grow" />
-        <Button size="sm" variant="subtle" disabled={busy} onClick={() => void act("deny")}>
-          Deny
+        <Button size="sm" variant="danger" disabled={busy} onClick={() => void act("deny")}>
+          {busyDecision === "deny" && <LoadingSpinner />}
+          <span>Deny</span>
         </Button>
-        <Button
-          size="sm"
-          variant="subtle"
-          disabled={busy}
-          onClick={() => void act("always_allow_command")}
-        >
-          Always allow
-        </Button>
-        <Button
-          size="sm"
-          variant="subtle"
-          disabled={busy}
-          onClick={() => void act("always_allow_workspace")}
-        >
-          Allow in workspace
-        </Button>
-        <Button size="sm" variant="primary" disabled={busy} onClick={() => void act("allow_once")}>
-          Allow once
-        </Button>
+        <div className="prompt-actions">
+          <Menu>
+            <MenuTrigger asChild>
+              <Button size="sm" variant="subtle" disabled={busy}>
+                {(busyDecision === "always_allow_workspace" || busyDecision === "always_allow_command") && (
+                  <LoadingSpinner />
+                )}
+                <span>Always allow</span>
+                <Codicon name="chevron-down" className="chevron" />
+              </Button>
+            </MenuTrigger>
+            <MenuContent align="end" side="top">
+              <MenuItem onSelect={() => void act("always_allow_workspace")}>
+                <Codicon name="folder-opened" />
+                <span className="row-label">In this workspace</span>
+              </MenuItem>
+              <MenuItem onSelect={() => void act("always_allow_command")}>
+                <Codicon name="globe" />
+                <span className="row-label">Across all workspaces</span>
+              </MenuItem>
+            </MenuContent>
+          </Menu>
+          <Button size="sm" variant="primary" disabled={busy} onClick={() => void act("allow_once")}>
+            {busyDecision === "allow_once" && <LoadingSpinner />}
+            <span>Allow once</span>
+          </Button>
+        </div>
       </div>
     </m.div>
   );
@@ -84,23 +103,26 @@ export function InlineQuestionCard({
 }) {
   const respond = useChatStore((s) => s.respondInteraction);
   const [answer, setAnswer] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [pendingAnswer, setPendingAnswer] = useState<string | null>(null);
+  const busy = pendingAnswer !== null;
 
   useEffect(() => {
     setAnswer("");
-    setBusy(false);
+    setPendingAnswer(null);
   }, [interaction.id]);
 
   const submitAnswer = async (value: string) => {
     const trimmed = value.trim();
     if (busy || !trimmed) return;
-    setBusy(true);
+    setPendingAnswer(trimmed);
     try {
       await respond(interaction.id, { answer: trimmed });
     } finally {
-      setBusy(false);
+      setPendingAnswer(null);
     }
   };
+
+  const submittingCustom = pendingAnswer !== null && !interaction.options.includes(pendingAnswer);
 
   return (
     <m.div
@@ -115,66 +137,70 @@ export function InlineQuestionCard({
     >
       <div className="prompt-card-body">
         <div className="prompt-card-head">
-          <Codicon name="comment" />
+          <span className="prompt-card-icon" aria-hidden="true">
+            <Codicon name="comment" />
+          </span>
           <strong className="prompt-card-title">Question</strong>
+          <span className="prompt-card-meta">
+            {interaction.options.length > 0 ? "Select an option" : "Reply required"}
+          </span>
         </div>
         <div className="prompt-card-question selectable">{interaction.question}</div>
         {interaction.options.length > 0 && (
           <div className="prompt-options">
-            {interaction.options.map((option) => (
-              <button
-                key={option}
-                type="button"
-                disabled={busy}
-                className="prompt-option"
-                onClick={() => void submitAnswer(option)}
-              >
-                <span className="prompt-option-row">
+            {interaction.options.map((option, index) => {
+              const selected = pendingAnswer === option;
+              return (
+                <button
+                  key={option}
+                  type="button"
+                  disabled={busy}
+                  className="prompt-option"
+                  data-selected={selected || undefined}
+                  onClick={() => void submitAnswer(option)}
+                >
+                  <span className="prompt-option-index">{index + 1}</span>
                   <span className="prompt-option-label">{option}</span>
-                </span>
-              </button>
-            ))}
+                  <span className="prompt-option-end" aria-hidden="true">
+                    {selected ? <LoadingSpinner /> : <Codicon name="chevron-right" className="prompt-option-arrow" />}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         )}
         {interaction.allowFreeText && (
-          <input
-            type="text"
-            className="prompt-card-input"
-            value={answer}
-            disabled={busy}
-            onChange={(e) => setAnswer(e.target.value)}
-            placeholder={
-              interaction.options.length > 0
-                ? "Or type a custom response…"
-                : "Type your response…"
-            }
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.nativeEvent.isComposing && answer.trim()) {
-                e.preventDefault();
-                void submitAnswer(answer);
-              }
+          <form
+            className="prompt-reply"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void submitAnswer(answer);
             }}
-          />
+          >
+            <input
+              type="text"
+              className="field"
+              value={answer}
+              disabled={busy}
+              onChange={(e) => setAnswer(e.target.value)}
+              placeholder={
+                interaction.options.length > 0
+                  ? "Or type a custom response…"
+                  : "Type your response…"
+              }
+            />
+            <Button
+              size="sm"
+              variant="primary"
+              type="submit"
+              disabled={busy || !answer.trim()}
+            >
+              {submittingCustom ? <LoadingSpinner /> : <Codicon name="arrow-up" />}
+              <span>Send</span>
+            </Button>
+          </form>
         )}
       </div>
-      {interaction.allowFreeText && (
-        <div className="prompt-card-foot">
-          <span className="prompt-card-hint">
-            {interaction.options.length > 0
-              ? "Click an option or type a reply"
-              : "Press Enter to submit"}
-          </span>
-          <span className="grow" />
-          <Button
-            size="sm"
-            variant="primary"
-            disabled={busy || !answer.trim()}
-            onClick={() => void submitAnswer(answer)}
-          >
-            Submit
-          </Button>
-        </div>
-      )}
     </m.div>
   );
 }
