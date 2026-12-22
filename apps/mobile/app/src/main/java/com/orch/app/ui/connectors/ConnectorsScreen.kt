@@ -75,7 +75,6 @@ import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchMotion
 import com.orch.app.ui.theme.OrchTheme
-import com.orch.app.ui.theme.obsidianAmbientBackdrop
 import java.util.Locale
 
 private data class CategoryFilterUi(
@@ -203,7 +202,7 @@ fun ConnectorsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .obsidianAmbientBackdrop(intensity = 0.72f)
+            .background(MaterialTheme.colorScheme.background)
     ) {
         Surface(
             color = MaterialTheme.colorScheme.surfaceVariant,

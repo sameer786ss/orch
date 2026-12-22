@@ -51,7 +51,6 @@ import com.orch.app.ui.auth.AuthScreen
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchMotion
 import com.orch.app.ui.theme.OrchTheme
-import com.orch.app.ui.theme.obsidianAmbientBackdrop
 import com.orch.app.update.UpdateDialog
 import com.orch.app.update.UpdateViewModel
 import io.sentry.Sentry
@@ -322,7 +321,7 @@ private fun OrchSplashScreen() {
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .fillMaxSize()
-            .obsidianAmbientBackdrop(intensity = 0.85f)
+            .background(MaterialTheme.colorScheme.background)
     ) {
         Image(
             painter = painterResource(id = R.drawable.ic_orch_logo),

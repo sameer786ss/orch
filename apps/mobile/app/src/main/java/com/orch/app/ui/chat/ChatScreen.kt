@@ -96,7 +96,6 @@ import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchMotion
-import com.orch.app.ui.theme.obsidianAmbientBackdrop
 import com.orch.app.ui.theme.obsidianGlass
 import com.orch.app.ui.theme.obsidianTopScrim
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -291,7 +290,6 @@ private fun TopBar(
                 .heightIn(min = OrchDimens.TopBarHeight)
                 .obsidianGlass(
                     shape = CircleShape,
-                    tintAlpha = 0.12f,
                     strongBorder = true
                 )
                 .padding(
@@ -513,9 +511,7 @@ private fun MessageList(
 
         Box(modifier = Modifier.fillMaxSize()) {
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .obsidianAmbientBackdrop(intensity = if (rows.isEmpty()) 1.15f else 0.72f)
+                modifier = Modifier.fillMaxSize()
             ) {
                 AnimatedContent(
                     targetState = rows.isEmpty(),
@@ -608,7 +604,6 @@ private fun MessageList(
                             .size(44.dp)
                             .obsidianGlass(
                                 shape = CircleShape,
-                                tintAlpha = 0.14f,
                                 strongBorder = true
                             )
                             .testTag("chat_scroll_to_bottom_button")

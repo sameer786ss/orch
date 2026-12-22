@@ -35,9 +35,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -64,8 +62,6 @@ import com.orch.app.ui.components.openExternalUri
 import com.orch.app.ui.icons.CodiconLoading
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchMotion
-import com.orch.app.ui.theme.OrchTheme
-import com.orch.app.ui.theme.obsidianAmbientBackdrop
 import com.orch.app.ui.theme.obsidianGlass
 
 @Composable
@@ -85,40 +81,6 @@ fun AuthScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        val glassHighlight = OrchTheme.colors.glassHighlight
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .obsidianAmbientBackdrop(intensity = 0.75f)
-                .drawWithCache {
-                    val w = size.width
-                    val h = size.height
-                    val focalCenter = Offset(x = w * 0.50f, y = h * 0.34f)
-                    val fadeRadius = size.maxDimension * 0.58f
-                    val step = 36.dp.toPx()
-                    val dotRadius = 1.dp.toPx()
-                    val dots = ArrayList<Pair<Offset, Color>>()
-                    var y = step * 0.5f
-                    while (y < h) {
-                        var x = step * 0.5f
-                        while (x < w) {
-                            val dist = Offset(x - focalCenter.x, y - focalCenter.y).getDistance()
-                            val proximity = (1f - (dist / fadeRadius)).coerceIn(0f, 1f)
-                            if (proximity > 0.05f) {
-                                dots.add(Offset(x, y) to glassHighlight.copy(alpha = 0.06f * proximity))
-                            }
-                            x += step
-                        }
-                        y += step
-                    }
-                    onDrawBehind {
-                        for ((center, color) in dots) {
-                            drawCircle(color = color, radius = dotRadius, center = center)
-                        }
-                    }
-                }
-        )
-
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
@@ -211,7 +173,6 @@ fun AuthScreen(
                             .height(OrchDimens.ButtonHeight)
                             .obsidianGlass(
                                 shape = CircleShape,
-                                tintAlpha = 0.16f,
                                 strongBorder = true
                             )
                             .semantics {

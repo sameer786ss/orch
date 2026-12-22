@@ -19,7 +19,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -122,25 +121,15 @@ private val TopScrimBrush = Brush.verticalGradient(
     )
 )
 
-private val DrawerTintBrush = Brush.verticalGradient(
-    colors = listOf(
-        OrchObsidianGlow.copy(alpha = 0.24f),
-        OrchBackground.copy(alpha = 0.42f),
-        OrchObsidianDeep.copy(alpha = 0.56f)
-    )
-)
-
 fun Modifier.obsidianGlass(
     shape: RoundedCornerShape = RoundedCornerShape(OrchDimens.ComposerCapsuleRadius),
     clear: Boolean = false,
-    tintAlpha: Float = 0.12f,
     strongBorder: Boolean = false
 ): Modifier {
-    val baseAlpha = if (clear) 0.78f else 0.90f
+    val container = if (clear) OrchSurface else OrchSurfaceElevated
     return this
         .clip(shape)
-        .background(OrchSurface.copy(alpha = baseAlpha), shape)
-        .background(OrchGlassHighlight.copy(alpha = tintAlpha * 0.55f), shape)
+        .background(container, shape)
         .border(
             border = if (strongBorder) OrchGlass.GlassBorderStrong else OrchGlass.GlassBorderRegular,
             shape = shape
@@ -150,9 +139,7 @@ fun Modifier.obsidianGlass(
 fun Modifier.obsidianTopScrim(): Modifier = this.background(brush = TopScrimBrush)
 
 fun Modifier.obsidianFrostedDrawer(): Modifier =
-    this
-        .background(OrchBackground.copy(alpha = 0.94f))
-        .background(DrawerTintBrush)
+    this.background(OrchBackground)
 
 fun Modifier.drawerEndBorder(
     cornerRadius: Dp = OrchDimens.DrawerCornerRadius,
@@ -201,49 +188,5 @@ fun Modifier.drawerEndBorder(
     onDrawWithContent {
         drawContent()
         drawPath(path = path, brush = border.brush, style = stroke)
-    }
-}
-
-fun Modifier.obsidianAmbientBackdrop(intensity: Float = 1f): Modifier = this.drawWithCache {
-    val topCenter = Offset(size.width * 0.5f, size.height * 0.08f)
-    val topRadius = size.maxDimension * 0.66f
-    val topBrush = Brush.radialGradient(
-        colors = listOf(
-            OrchAccent.copy(alpha = 0.075f * intensity),
-            OrchObsidianGlow.copy(alpha = 0.34f * intensity),
-            Color.Transparent
-        ),
-        center = topCenter,
-        radius = topRadius
-    )
-
-    val lowerCenter = Offset(size.width * 0.86f, size.height * 0.86f)
-    val lowerRadius = size.maxDimension * 0.56f
-    val lowerBrush = Brush.radialGradient(
-        colors = listOf(
-            OrchAccentGlow.copy(alpha = 0.045f * intensity),
-            OrchObsidianGlow.copy(alpha = 0.22f * intensity),
-            Color.Transparent
-        ),
-        center = lowerCenter,
-        radius = lowerRadius
-    )
-
-    val leftCenter = Offset(size.width * 0.08f, size.height * 0.52f)
-    val leftRadius = size.maxDimension * 0.44f
-    val leftBrush = Brush.radialGradient(
-        colors = listOf(
-            OrchGlassHighlight.copy(alpha = 0.03f * intensity),
-            Color.Transparent
-        ),
-        center = leftCenter,
-        radius = leftRadius
-    )
-
-    onDrawBehind {
-        drawRect(color = OrchBackground)
-        drawCircle(brush = topBrush, radius = topRadius, center = topCenter)
-        drawCircle(brush = lowerBrush, radius = lowerRadius, center = lowerCenter)
-        drawCircle(brush = leftBrush, radius = leftRadius, center = leftCenter)
     }
 }

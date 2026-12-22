@@ -249,7 +249,6 @@ fun Composer(
                     .heightIn(max = 240.dp)
                     .obsidianGlass(
                         shape = RoundedCornerShape(20.dp),
-                        tintAlpha = 0.14f,
                         strongBorder = true
                     )
                     .verticalScroll(rememberScrollState())
@@ -318,7 +317,6 @@ fun Composer(
                     .animateContentSize(animationSpec = OrchMotion.GentleSize)
                     .obsidianGlass(
                         shape = capsuleShape,
-                        tintAlpha = if (micActive) 0.16f else 0.12f,
                         strongBorder = micActive
                     )
                     .padding(horizontal = 6.dp, vertical = 6.dp)
