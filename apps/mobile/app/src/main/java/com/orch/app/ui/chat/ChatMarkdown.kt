@@ -73,6 +73,7 @@ import com.orch.app.ui.components.highlightCodeBlock
 import com.orch.app.ui.components.openExternalUri
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first

@@ -42,15 +42,11 @@ Sentry.init({
   dsn: process.env.SENTRY_DSN?.trim() || undefined,
   release: `orch-desktop@${desktopVersion}`,
   environment: isProd ? "production" : "development",
-  sendDefaultPii: true,
-  enableLogs: true,
   tracesSampleRate: 1.0,
   attachStacktrace: true,
   includeLocalVariables: true,
   integrations: [
     Sentry.pinoIntegration({ log: { levels: ["info", "warn", "error", "fatal"] } }),
-    Sentry.honoIntegration(),
-    Sentry.openAIIntegration(),
   ],
 });
 

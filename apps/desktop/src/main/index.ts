@@ -66,8 +66,6 @@ Sentry.init({
   dsn: process.env.SENTRY_DSN?.trim() || undefined,
   release: `orch-desktop@${app.getVersion()}`,
   environment: app.isPackaged ? "production" : "development",
-  sendDefaultPii: true,
-  enableLogs: true,
   tracesSampleRate: 1.0,
   attachStacktrace: true,
   includeLocalVariables: true,

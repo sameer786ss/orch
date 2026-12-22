@@ -12,8 +12,6 @@ export function createWebSentryOptions(
   | 'dsn'
   | 'release'
   | 'environment'
-  | 'sendDefaultPii'
-  | 'enableLogs'
   | 'attachStacktrace'
   | 'tracesSampleRate'
   | 'initialScope'
@@ -23,8 +21,6 @@ export function createWebSentryOptions(
     dsn,
     release: `orch-site@${ORCH_VERSION}`,
     environment: isProd ? 'production' : 'development',
-    sendDefaultPii: true,
-    enableLogs: true,
     attachStacktrace: true,
     tracesSampleRate: 1.0,
     initialScope: {
