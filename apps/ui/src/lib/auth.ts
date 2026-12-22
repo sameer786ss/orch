@@ -52,7 +52,6 @@ async function finalizeAuthenticatedUser(
   queryClient.setQueryData(queryKeys.bootstrap, data);
   queryClient.setQueryData(queryKeys.threads, data.threads);
   queryClient.setQueryData(queryKeys.workspaces, data.workspaces);
-  queryClient.setQueryData(queryKeys.budget, data.budget);
 
   if (
     runtime.kind === "web" &&

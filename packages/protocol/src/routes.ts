@@ -170,7 +170,7 @@ export const bootstrapRoute = createRoute({
   tags: ["System"],
   responses: {
     200: {
-      description: "Models, limits, monthly budget, threads, workspaces, and Web Push key",
+      description: "Models, limits, threads, workspaces, and Web Push key",
       content: { "application/json": { schema: BootstrapResponseSchema } },
     },
     401: jsonError,

@@ -720,7 +720,6 @@ export interface components {
             user: components["schemas"]["AuthUser"];
             models: components["schemas"]["ModelOption"][];
             limits: components["schemas"]["ClientLimits"];
-            budget: components["schemas"]["BudgetStatus"];
             threads: components["schemas"]["ThreadSummary"][];
             workspaces: components["schemas"]["WorkspaceRef"][];
             vapidPublicKey?: string | null;

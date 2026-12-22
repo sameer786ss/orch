@@ -166,14 +166,13 @@ class OrchViewModel(
     private fun bootstrapAll() {
         if (bootstrapJob?.isActive == true) return
         connectorsController.loadConnectors()
-        val startBudgetEpoch = budgetEpoch
+        refreshBudget()
         bootstrapJob = viewModelScope.launch {
             val savedModelIdDeferred = async { preferences.modelId.first().takeIf { it.isNotBlank() } }
             val savedEffortDeferred = async { preferences.thinkingEffort.first() }
             val boot = runCatchingSuspend { core.api.bootstrap() }
                 .onFailure { err ->
                     OrchSentry.captureError(err, area = "bootstrap", action = "bootstrap_all")
-                    _budget.value = BudgetUi(loading = false, error = err.toApiError().message)
                     _workspace.value = _workspace.value.copy(
                         workspacesFailed = _workspace.value.workspaces.isEmpty(),
                         sessionsFailed = _workspace.value.sessions.isEmpty(),
@@ -183,9 +182,6 @@ class OrchViewModel(
 
             bootstrapped = true
             chatController.setLimits(boot.limits)
-            if (budgetEpoch == startBudgetEpoch) {
-                _budget.value = BudgetUi(budget = boot.budget, loading = false)
-            }
             chatController.applyModels(boot.models, savedModelIdDeferred.await(), savedEffortDeferred.await())
             workspaceController.applyWorkspaces(boot.workspaces)
             sessionsController.applyInitialThreads(boot.threads)

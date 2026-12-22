@@ -24,6 +24,7 @@ import {
 import { SqliteOrchStorage } from "@orch/storage/sqlite";
 import * as Sentry from "@sentry/electron/utility";
 import chokidar, { type FSWatcher } from "chokidar";
+import { net } from "electron/utility";
 import fixPath from "fix-path";
 import * as pty from "node-pty";
 import { existsSync, mkdirSync } from "node:fs";
@@ -31,6 +32,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 fixPath();
+
+const electronFetch: typeof globalThis.fetch = (input, init) =>
+  net.fetch(
+    typeof input === "string" || input instanceof Request ? input : input.toString(),
+    init as Parameters<typeof net.fetch>[1],
+  ) as unknown as Promise<Response>;
 
 const utilityPino = createOrchPino("orch-desktop");
 
@@ -135,6 +142,7 @@ class LocalUtilityService {
     this.cloudClient = createOrchClient({
       baseUrl: this.cloudApiUrl,
       getToken: () => this.requireFreshToken(),
+      fetch: electronFetch,
     });
 
     this.events = new UserEventHub();

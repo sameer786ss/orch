@@ -422,7 +422,6 @@ export const BootstrapResponseSchema = z
     user: AuthUserSchema,
     models: z.array(ModelOptionSchema),
     limits: ClientLimitsSchema,
-    budget: BudgetStatusSchema,
     threads: z.array(ThreadSummarySchema),
     workspaces: z.array(WorkspaceRefSchema),
     vapidPublicKey: z.string().nullable().optional(),

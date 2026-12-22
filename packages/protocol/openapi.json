@@ -823,9 +823,6 @@
           "limits": {
             "$ref": "#/components/schemas/ClientLimits"
           },
-          "budget": {
-            "$ref": "#/components/schemas/BudgetStatus"
-          },
           "threads": {
             "type": "array",
             "items": {
@@ -847,7 +844,6 @@
           "user",
           "models",
           "limits",
-          "budget",
           "threads",
           "workspaces"
         ]
@@ -2605,7 +2601,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Models, limits, monthly budget, threads, workspaces, and Web Push key",
+            "description": "Models, limits, threads, workspaces, and Web Push key",
             "content": {
               "application/json": {
                 "schema": {

@@ -6,7 +6,7 @@ import {
   type DesktopAuthTokens,
 } from "@orch/protocol";
 import * as Sentry from "@sentry/electron/main";
-import { app, safeStorage, shell } from "electron";
+import { app, net, safeStorage, shell } from "electron";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -41,11 +41,17 @@ function parseExpiresAt(expiresInRaw: string | undefined): number {
   return Date.now() + validSecs * 1000;
 }
 
+const electronFetch: typeof globalThis.fetch = (input, init) =>
+  net.fetch(
+    typeof input === "string" || input instanceof Request ? input : input.toString(),
+    init as Parameters<typeof net.fetch>[1],
+  ) as unknown as Promise<Response>;
+
 async function signInWithCustomTokenRest(
   apiKey: string,
   customToken: string,
 ): Promise<{ idToken: string; refreshToken: string; expiresAt: number }> {
-  const res = await fetch(
+  const res = await electronFetch(
     `https://identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken?key=${encodeURIComponent(apiKey)}`,
     {
       method: "POST",
@@ -78,7 +84,7 @@ async function refreshIdTokenRest(
   expiresAt: number;
   revoked?: boolean;
 }> {
-  const res = await fetch(
+  const res = await electronFetch(
     `https://securetoken.googleapis.com/v1/token?key=${encodeURIComponent(apiKey)}`,
     {
       method: "POST",
@@ -86,7 +92,7 @@ async function refreshIdTokenRest(
       body: new URLSearchParams({
         grant_type: "refresh_token",
         refresh_token: refreshToken,
-      }),
+      }).toString(),
     },
   );
   const body = (await res.json()) as {
@@ -133,6 +139,7 @@ export class DesktopAuthVault {
     this.cloudClient = createOrchClient({
       baseUrl: this.cloudApiUrl.replace(/\/+$/, ""),
       getToken: async () => null,
+      fetch: electronFetch,
     });
 
     this.readyPromise = this.loadFromDisk();

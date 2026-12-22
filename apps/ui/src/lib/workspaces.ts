@@ -101,7 +101,6 @@ export function useBootstrapQuery() {
       }
       queryClient.setQueryData(queryKeys.threads, data.threads);
       queryClient.setQueryData(queryKeys.workspaces, data.workspaces);
-      queryClient.setQueryData(queryKeys.budget, data.budget);
       return data;
     },
     enabled: authStatus === "signedIn",

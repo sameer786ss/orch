@@ -293,8 +293,7 @@ export function createOrchHttpApp(deps: OrchHttpDeps): OpenAPIHono<OrchHttpBindi
 
   app.openapi(bootstrapRoute, async (c) => {
     const user = c.get("user");
-    const [budget, threads, workspaces] = await Promise.all([
-      deps.getBudget(user.id),
+    const [threads, workspaces] = await Promise.all([
       storage.listThreads(user.id),
       storage.listWorkspaces(user.id),
     ]);
@@ -307,7 +306,6 @@ export function createOrchHttpApp(deps: OrchHttpDeps): OpenAPIHono<OrchHttpBindi
           maxAttachmentFileBytes: MAX_ATTACHMENT_SOURCE_BYTES,
           imageExtensions: [...RASTER_EXTENSIONS],
         },
-        budget,
         threads: threads.map(({ summary: _s, summaryUpToSeq: _u, userId: _uid, ...dto }) => dto),
         workspaces: workspaces.map(({ userId: _uid, sandboxId: _sid, ...dto }) => dto),
         vapidPublicKey: deps.vapidPublicKey ?? null,
