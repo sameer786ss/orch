@@ -87,7 +87,6 @@ import com.orch.app.ui.theme.OrchShimmerText
 import com.orch.app.ui.theme.OrchTheme
 import com.orch.app.ui.theme.obsidianGlass
 import com.orch.app.voice.VoicePromptRecorder
-import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -124,7 +123,6 @@ private fun extractActiveMention(text: CharSequence, selectionEnd: Int): Mention
 
 @Composable
 fun Composer(
-    hazeState: HazeState,
     threadId: String? = null,
     placeholder: String,
     streaming: Boolean,
@@ -250,7 +248,6 @@ fun Composer(
                     .padding(bottom = 8.dp)
                     .heightIn(max = 240.dp)
                     .obsidianGlass(
-                        hazeState = hazeState,
                         shape = RoundedCornerShape(20.dp),
                         tintAlpha = 0.14f,
                         strongBorder = true
@@ -320,7 +317,6 @@ fun Composer(
                     .fillMaxWidth()
                     .animateContentSize(animationSpec = OrchMotion.GentleSize)
                     .obsidianGlass(
-                        hazeState = hazeState,
                         shape = capsuleShape,
                         tintAlpha = if (micActive) 0.16f else 0.12f,
                         strongBorder = micActive

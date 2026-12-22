@@ -2,6 +2,8 @@ import {
   DEFAULT_CLOUD_API_URL,
   scrubSentryBreadcrumb,
   scrubSentryEvent,
+  scrubSentryLog,
+  scrubSentrySpan,
   type DesktopAuthTokens,
   type InteractionDto,
 } from "@orch/protocol";
@@ -70,6 +72,16 @@ Sentry.init({
   environment: app.isPackaged ? "production" : "development",
   tracesSampleRate: app.isPackaged ? 0.2 : 1.0,
   attachStacktrace: true,
+  enableRendererProfiling: true,
+  dataCollection: {
+    userInfo: false,
+    cookies: false,
+    httpHeaders: false,
+    httpBodies: [],
+  },
+  integrations: [
+    Sentry.consoleLoggingIntegration({ levels: ["warn", "error"] }),
+  ],
   initialScope: {
     tags: {
       platform: process.platform,
@@ -82,6 +94,12 @@ Sentry.init({
   },
   beforeBreadcrumb(breadcrumb) {
     return scrubSentryBreadcrumb(breadcrumb);
+  },
+  beforeSendSpan(span) {
+    return scrubSentrySpan(span);
+  },
+  beforeSendLog(log) {
+    return scrubSentryLog(log);
   },
 });
 
@@ -103,10 +121,7 @@ function syncMainSentryUser(tokens: DesktopAuthTokens | null): void {
     Sentry.setUser(null);
     return;
   }
-  Sentry.setUser({
-    id: tokens.user.id,
-    email: tokens.user.email ?? undefined,
-  });
+  Sentry.setUser({ id: tokens.user.id });
 }
 
 let authSyncSeq = 0;

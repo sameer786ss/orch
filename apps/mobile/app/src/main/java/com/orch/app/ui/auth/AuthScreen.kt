@@ -68,8 +68,6 @@ import com.orch.app.ui.theme.OrchMotion
 import com.orch.app.ui.theme.OrchTheme
 import com.orch.app.ui.theme.obsidianAmbientBackdrop
 import com.orch.app.ui.theme.obsidianGlass
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
 import java.util.Locale
 
 @Composable
@@ -82,7 +80,6 @@ fun AuthScreen(
     val uriHandler = LocalUriHandler.current
     val termsUrl = BuildConfig.ORCH_TERMS_URL
     val privacyUrl = BuildConfig.ORCH_PRIVACY_URL
-    val hazeState = rememberHazeState()
     var lastError by remember { mutableStateOf("") }
     if (!errorMessage.isNullOrBlank()) {
         lastError = errorMessage
@@ -93,7 +90,6 @@ fun AuthScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .hazeSource(state = hazeState)
                 .obsidianAmbientBackdrop(intensity = 0.75f)
                 .drawWithCache {
                     val w = size.width
@@ -215,7 +211,6 @@ fun AuthScreen(
                             .scale(scale)
                             .height(OrchDimens.ButtonHeight)
                             .obsidianGlass(
-                                hazeState = hazeState,
                                 shape = CircleShape,
                                 tintAlpha = 0.16f,
                                 strongBorder = true

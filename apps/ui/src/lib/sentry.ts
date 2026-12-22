@@ -5,6 +5,7 @@ import {
   scrubSecretValue,
   scrubSentryBreadcrumb,
   scrubSentryEvent,
+  scrubSentryLog,
   scrubSentrySpan,
 } from "@orch/protocol";
 import type { AppRuntime } from "./runtime/types";
@@ -39,6 +40,7 @@ export function initSentry(
           failedRequestStatusCodes: [[500, 599]],
           failedRequestTargets: traceTargets,
         }),
+        Sentry.consoleLoggingIntegration({ levels: ["warn", "error"] }),
       ],
       dataCollection: {
         userInfo: false,
@@ -55,6 +57,9 @@ export function initSentry(
       },
       beforeSendSpan(span) {
         return scrubSentrySpan(span);
+      },
+      beforeSendLog(log) {
+        return scrubSentryLog(log);
       },
     },
     Sentry.init,

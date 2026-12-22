@@ -7,11 +7,14 @@ import {
   DEFAULT_WORKSPACE_LABEL,
   ERROR_CODES,
   LOCAL_DEFAULT_WORKSPACE,
+  ORCH_VERSION,
   OrchError,
   SKIP_DIRS,
   isBilledModel,
   scrubSentryBreadcrumb,
   scrubSentryEvent,
+  scrubSentryLog,
+  scrubSentrySpan,
   type ApprovalDecision,
   type DesktopAuthTokens,
 } from "@orch/protocol";
@@ -23,11 +26,10 @@ import {
 } from "@orch/protocol/routes";
 import { SqliteOrchStorage } from "@orch/storage/sqlite";
 import * as Sentry from "@sentry/electron/utility";
-import chokidar, { type FSWatcher } from "chokidar";
 import { net } from "electron/utility";
 import fixPath from "fix-path";
 import * as pty from "node-pty";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, watch, type FSWatcher } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createElectronFetch } from "../shared/electronFetch.ts";
@@ -37,13 +39,30 @@ fixPath();
 const electronFetch = createElectronFetch(net.fetch);
 
 const utilityPino = createOrchPino("orch-desktop");
+const isProd = process.env.NODE_ENV === "production";
+const desktopVersion = process.env.ORCH_APP_VERSION?.trim() || ORCH_VERSION;
 
 Sentry.init({
+  release: `orch-desktop@${desktopVersion}`,
+  environment: isProd ? "production" : "development",
+  tracesSampleRate: isProd ? 0.2 : 1.0,
+  attachStacktrace: true,
+  integrations: [
+    Sentry.pinoIntegration({ log: { levels: ["info", "warn", "error", "fatal"] } }),
+    Sentry.honoIntegration(),
+    Sentry.openAIIntegration(),
+  ],
   beforeSend(event) {
     return scrubSentryEvent(event);
   },
   beforeBreadcrumb(breadcrumb) {
     return scrubSentryBreadcrumb(breadcrumb);
+  },
+  beforeSendSpan(span) {
+    return scrubSentrySpan(span);
+  },
+  beforeSendLog(log) {
+    return scrubSentryLog(log);
   },
 });
 
@@ -706,22 +725,17 @@ class LocalUtilityService {
       timer: NodeJS.Timeout | null;
     } = {
       refCount: 1,
-      watcher: chokidar.watch(cwd, {
-        ignoreInitial: true,
-        followSymlinks: false,
-        usePolling: false,
-        ignorePermissionErrors: true,
-        depth: 6,
-        ignored: (filePath: string) =>
-          filePath.split(/[/\\]/).some((seg) => extraIgnored.has(seg)),
-      }),
+      watcher: null as unknown as FSWatcher,
       pending,
       timer: null,
     };
 
-    const scheduleEmit = (changedPath: string) => {
-      const rel = path.relative(cwd, changedPath).split(path.sep).join("/");
-      if (!rel || rel.split("/").some((seg) => extraIgnored.has(seg))) return;
+    const scheduleEmit = (filename: string | Buffer | null) => {
+      if (!filename) return;
+      const rel = String(filename).replace(/\\/g, "/").replace(/^\.\//, "");
+      if (!rel) return;
+      const segments = rel.split("/");
+      if (segments.length > 6 || segments.some((seg) => extraIgnored.has(seg))) return;
       if (pending.size < 64) pending.add(rel);
       if (state.timer) clearTimeout(state.timer);
       state.timer = setTimeout(() => {
@@ -737,12 +751,18 @@ class LocalUtilityService {
       state.timer.unref();
     };
 
-    state.watcher.on("add", scheduleEmit);
-    state.watcher.on("change", scheduleEmit);
-    state.watcher.on("unlink", scheduleEmit);
-    state.watcher.on("error", (err) => {
-      reportUtilityError(err, "watcher", { workspaceUri: trimmed });
-    });
+    try {
+      const watcher = watch(cwd, { recursive: true, persistent: false }, (_eventType, filename) => {
+        scheduleEmit(filename);
+      });
+      watcher.on("error", (err) => {
+        reportUtilityError(err, "watcher", { workspaceUri: trimmed });
+      });
+      state.watcher = watcher;
+    } catch (err) {
+      reportUtilityError(err, "watcher_init", { workspaceUri: trimmed });
+      return () => undefined;
+    }
 
     this.watchers.set(trimmed, state);
     return () => this.releaseWatcher(trimmed);
@@ -755,7 +775,10 @@ class LocalUtilityService {
     if (entry.refCount > 0) return;
     this.watchers.delete(workspaceUri);
     if (entry.timer) clearTimeout(entry.timer);
-    void entry.watcher.close().catch(() => undefined);
+    try {
+      entry.watcher.close();
+    } catch {
+    }
   }
 
   async shutdown(): Promise<void> {
@@ -769,7 +792,10 @@ class LocalUtilityService {
     this.execRegistry.killAll();
     for (const w of this.watchers.values()) {
       if (w.timer) clearTimeout(w.timer);
-      await w.watcher.close().catch(() => undefined);
+      try {
+        w.watcher.close();
+      } catch {
+      }
     }
     this.watchers.clear();
     await this.harness?.disposeAll().catch(() => undefined);

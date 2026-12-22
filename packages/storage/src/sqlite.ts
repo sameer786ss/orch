@@ -1,5 +1,5 @@
-import { createClient, type Client } from "@libsql/client";
-import { drizzle, type LibSQLDatabase } from "drizzle-orm/libsql";
+import { drizzle, type SqliteRemoteDatabase } from "drizzle-orm/sqlite-proxy";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import {
   sqInteractions,
   sqLlmMessages,
@@ -12,9 +12,15 @@ import {
 import { createDrizzleOrchMethods, type DrizzleQueryExecutor } from "./shared.ts";
 import type { OrchStorage } from "./types.ts";
 
+function toSqlInput(value: unknown): SQLInputValue {
+  if (value === undefined || value === null) return null;
+  if (typeof value === "boolean") return value ? 1 : 0;
+  return value as SQLInputValue;
+}
+
 export class SqliteOrchStorage implements OrchStorage {
-  readonly client: Client;
-  readonly db: LibSQLDatabase;
+  readonly client: DatabaseSync;
+  readonly db: SqliteRemoteDatabase;
   private readonly core: Omit<OrchStorage, "init" | "close">;
 
   listWorkspaces: OrchStorage["listWorkspaces"];
@@ -48,8 +54,30 @@ export class SqliteOrchStorage implements OrchStorage {
   hasMatchingCommandPolicy: OrchStorage["hasMatchingCommandPolicy"];
 
   constructor(dbPath: string) {
-    this.client = createClient({ url: `file:${dbPath}` });
-    this.db = drizzle(this.client);
+    this.client = new DatabaseSync(dbPath, { timeout: 5000 });
+    const rawDb = drizzle(async (sqlText, params, method) => {
+      const stmt = this.client.prepare(sqlText);
+      const bound = params.map(toSqlInput);
+      if (method === "run") {
+        stmt.run(...bound);
+        return { rows: [] };
+      }
+      stmt.setReturnArrays(true);
+      if (method === "get") {
+        return { rows: stmt.get(...bound) as unknown[] };
+      }
+      return { rows: stmt.all(...bound) as unknown[] };
+    });
+
+    let txChain: Promise<unknown> = Promise.resolve();
+    const runTx = rawDb.transaction.bind(rawDb);
+    rawDb.transaction = ((fn, config) => {
+      const next = txChain.then(() => runTx(fn, config));
+      txChain = next.catch(() => undefined);
+      return next;
+    }) as typeof rawDb.transaction;
+
+    this.db = rawDb;
     this.core = createDrizzleOrchMethods({
       db: this.db as unknown as DrizzleQueryExecutor,
       tables: {
@@ -96,7 +124,7 @@ export class SqliteOrchStorage implements OrchStorage {
   }
 
   async init(): Promise<void> {
-    await this.client.executeMultiple(`
+    this.client.exec(`
       PRAGMA journal_mode = WAL;
       PRAGMA busy_timeout = 5000;
       PRAGMA foreign_keys = ON;
@@ -183,6 +211,8 @@ export class SqliteOrchStorage implements OrchStorage {
   }
 
   async close(): Promise<void> {
-    this.client.close();
+    if (this.client.isOpen) {
+      this.client.close();
+    }
   }
 }

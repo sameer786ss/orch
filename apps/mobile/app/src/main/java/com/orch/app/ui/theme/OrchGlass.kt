@@ -46,12 +46,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import dev.chrisbanes.haze.HazeInput
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.blur.HazeBlurStyle
-import dev.chrisbanes.haze.blur.hazeBlur
-import dev.chrisbanes.haze.glass.GlassStyle
-import dev.chrisbanes.haze.glass.hazeGlass
 
 object OrchMotion {
     val EmphasizedDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
@@ -146,36 +140,23 @@ private val TopScrimBrush = Brush.verticalGradient(
 
 private val DrawerTintBrush = Brush.verticalGradient(
     colors = listOf(
-        OrchObsidianGlow.copy(alpha = 0.30f),
-        OrchBackground.copy(alpha = 0.36f),
-        OrchObsidianDeep.copy(alpha = 0.44f)
+        OrchObsidianGlow.copy(alpha = 0.24f),
+        OrchBackground.copy(alpha = 0.42f),
+        OrchObsidianDeep.copy(alpha = 0.56f)
     )
 )
 
-private val DrawerBlurStyle = HazeBlurStyle {
-    blurRadius(28.dp)
-    backgroundColor(OrchBackground.copy(alpha = 0.56f))
-}
-
 fun Modifier.obsidianGlass(
-    hazeState: HazeState,
     shape: RoundedCornerShape = RoundedCornerShape(OrchDimens.ComposerCapsuleRadius),
     clear: Boolean = false,
     tintAlpha: Float = 0.12f,
     strongBorder: Boolean = false
 ): Modifier {
-    val base = if (clear) GlassStyle.clear else GlassStyle.regular
-    val style = base.then {
-        backgroundColor(OrchSurface.copy(alpha = 0.48f))
-        tint(OrchGlassHighlight.copy(alpha = tintAlpha))
-        shape(shape)
-    }
+    val baseAlpha = if (clear) 0.78f else 0.90f
     return this
         .clip(shape)
-        .hazeGlass(
-            input = HazeInput.Sources(hazeState),
-            style = style
-        )
+        .background(OrchSurface.copy(alpha = baseAlpha), shape)
+        .background(OrchGlassHighlight.copy(alpha = tintAlpha * 0.55f), shape)
         .border(
             border = if (strongBorder) OrchGlass.GlassBorderStrong else OrchGlass.GlassBorderRegular,
             shape = shape
@@ -184,18 +165,10 @@ fun Modifier.obsidianGlass(
 
 fun Modifier.obsidianTopScrim(): Modifier = this.background(brush = TopScrimBrush)
 
-fun Modifier.obsidianFrostedDrawer(
-    hazeState: HazeState?
-): Modifier = if (hazeState == null) {
-    this.obsidianAmbientBackdrop(intensity = 0.65f)
-} else {
+fun Modifier.obsidianFrostedDrawer(): Modifier =
     this
-        .hazeBlur(
-            input = HazeInput.Sources(hazeState),
-            style = DrawerBlurStyle
-        )
+        .background(OrchBackground.copy(alpha = 0.94f))
         .background(DrawerTintBrush)
-}
 
 fun Modifier.drawerEndBorder(
     cornerRadius: Dp = OrchDimens.DrawerCornerRadius,

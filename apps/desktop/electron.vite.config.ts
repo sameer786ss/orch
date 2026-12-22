@@ -23,6 +23,7 @@ export default defineConfig(({ mode }) => {
   return {
   main: {
     define: {
+      "process.env.ORCH_APP_VERSION": JSON.stringify(desktopPkg.version ?? "0.0.0"),
       "process.env.SENTRY_DSN": JSON.stringify(sentryDsn),
       "process.env.FIREBASE_API_KEY": JSON.stringify(readVar("FIREBASE_API_KEY")),
     },

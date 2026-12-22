@@ -69,7 +69,6 @@ import com.orch.app.ui.theme.OrchMotion
 import com.orch.app.ui.theme.OrchShimmerText
 import com.orch.app.ui.theme.OrchTheme
 import com.orch.app.ui.theme.obsidianFrostedDrawer
-import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.delay
 
 @Composable
@@ -88,8 +87,7 @@ fun SessionsDrawer(
     onConnectors: () -> Unit,
     onOpen: (String) -> Unit,
     onDelete: (String) -> Unit,
-    onAccount: () -> Unit,
-    drawerHazeState: HazeState? = null
+    onAccount: () -> Unit
 ) {
     var pendingDeleteId by rememberSaveable { mutableStateOf<String?>(null) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
@@ -129,7 +127,7 @@ fun SessionsDrawer(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .obsidianFrostedDrawer(drawerHazeState)
+            .obsidianFrostedDrawer()
             .imePadding()
     ) {
         Column(

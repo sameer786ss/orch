@@ -61,11 +61,7 @@ class AuthManager private constructor(context: Context) {
     private val stateLock = Any()
     private val preferences = OrchPreferences(appContext)
     private val authedClient = OrchRemoteApi(
-        http = OrchNetwork.authenticatedKtor(
-            baseUrl = BuildConfig.CLOUD_API_URL,
-            tokenLoader = { forceRefresh -> getValidToken(forceRefresh) },
-            withStreaming = false,
-        )
+        tokenLoader = { forceRefresh -> getValidToken(forceRefresh) },
     )
     private val firebaseAuth: FirebaseAuth
 

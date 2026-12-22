@@ -1,8 +1,16 @@
 appId: dev.orch.desktop
 productName: Orch
 compression: maximum
+asar: true
 electronLanguages:
   - en
+electronFuses:
+  runAsNode: false
+  enableCookieEncryption: true
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
 directories:
   buildResources: resources
   output: dist-release
@@ -14,13 +22,13 @@ files:
   - "!node_modules/**/*.d.ts"
   - "!node_modules/**/*.d.mts"
   - "!node_modules/**/*.d.cts"
-  - "!node_modules/**/*.{md,markdown}"
+  - "!node_modules/**/*.{md,markdown,ts,tsx,c,cc,cpp,h,hpp,gyp,gypi,o,a,pdb}"
   - "!node_modules/**/{test,tests,__tests__,example,examples,docs}/**"
+  - "!node_modules/node-pty/{deps,src,third_party,scripts,typings}/**"
+  - "!node_modules/node-pty/build/Release/obj*/**"
 asarUnpack:
   - node_modules/node-pty/**
   - node_modules/@vscode/ripgrep/**
-  - node_modules/@libsql/**
-  - node_modules/libsql/**
 mac:
   category: public.app-category.developer-tools
   icon: resources/icon.icns
@@ -29,8 +37,7 @@ mac:
   files:
     - "!node_modules/node-pty/prebuilds/win32-*/**"
     - "!node_modules/node-pty/prebuilds/linux-*/**"
-    - "!node_modules/@libsql/win32-*/**"
-    - "!node_modules/@libsql/linux-*/**"
+    - "!node_modules/node-pty/prebuilds/darwin-!(${arch})/**"
     - "!node_modules/@vscode/ripgrep/bin/rg.exe"
   extendInfo:
     NSUserNotificationAlertStyle: alert
@@ -66,8 +73,7 @@ win:
   files:
     - "!node_modules/node-pty/prebuilds/darwin-*/**"
     - "!node_modules/node-pty/prebuilds/linux-*/**"
-    - "!node_modules/@libsql/darwin-*/**"
-    - "!node_modules/@libsql/linux-*/**"
+    - "!node_modules/node-pty/prebuilds/win32-!(${arch})/**"
     - "!node_modules/@vscode/ripgrep/bin/rg"
   artifactName: Orch-Windows-Setup.${ext}
   target:

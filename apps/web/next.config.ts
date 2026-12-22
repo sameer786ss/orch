@@ -1,8 +1,13 @@
+import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { withSentryConfig } from '@sentry/nextjs/config'
 import type { NextConfig } from 'next'
 
 const monorepoRoot = path.resolve(import.meta.dirname, '../..')
+const webPkg = JSON.parse(
+  readFileSync(path.resolve(import.meta.dirname, 'package.json'), 'utf8'),
+) as { version?: string }
+const sentryReleaseName = `orch-site@${webPkg.version ?? '1.1.0'}`
 
 const isDev = process.env.NODE_ENV !== 'production'
 const cloudApiOrigin = 'https://api.orch.live'
@@ -143,6 +148,9 @@ export default withSentryConfig(config, {
   org: process.env.SENTRY_ORG?.trim() || undefined,
   project: process.env.SENTRY_PROJECT?.trim() || undefined,
   authToken: sentryAuthToken,
+  release: {
+    name: sentryReleaseName,
+  },
   silent: !process.env.CI,
   sourcemaps: sentryAuthToken ? { deleteSourcemapsAfterUpload: true } : { disable: true },
   bundleSizeOptimizations: {

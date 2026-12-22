@@ -34,26 +34,19 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
         val auth = AuthManager.get(applicationContext)
         if (auth.user.value == null) return
         runBlocking {
-            val http = OrchNetwork.authenticatedKtor(
-                baseUrl = BuildConfig.CLOUD_API_URL,
+            val api = OrchRemoteApi(
                 tokenLoader = { forceRefresh -> auth.getValidToken(forceRefresh) },
-                withStreaming = false,
             )
-            try {
-                val api = OrchRemoteApi(http = http)
-                runCatchingSuspend {
-                    api.registerPush(
-                        PushRegisterRequest(
-                            platform = PushPlatform.ANDROID_FCM,
-                            fcmToken = token,
-                            deviceLabel = Build.MODEL,
-                        )
+            runCatchingSuspend {
+                api.registerPush(
+                    PushRegisterRequest(
+                        platform = PushPlatform.ANDROID_FCM,
+                        fcmToken = token,
+                        deviceLabel = Build.MODEL,
                     )
-                }.onFailure { err ->
-                    OrchSentry.captureError(err, area = "notifications", action = "register_new_token")
-                }
-            } finally {
-                http.close()
+                )
+            }.onFailure { err ->
+                OrchSentry.captureError(err, area = "notifications", action = "register_new_token")
             }
         }
     }

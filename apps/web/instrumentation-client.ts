@@ -14,6 +14,7 @@ if (dsn && !Sentry.getClient()) {
         failedRequestStatusCodes: [[500, 599]],
         failedRequestTargets: [cloudApiOrigin, /^\//],
       }),
+      Sentry.consoleLoggingIntegration({ levels: ['warn', 'error'] }),
     ],
   })
 }

@@ -1,26 +1,21 @@
 package com.orch.app.protocol
 
-import com.orch.app.BuildConfig
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.okhttp.OkHttp
-import io.ktor.client.plugins.HttpTimeout
-import io.ktor.client.plugins.HttpTimeoutConfig
-import io.ktor.client.plugins.auth.Auth
-import io.ktor.client.plugins.auth.providers.BearerTokens
-import io.ktor.client.plugins.auth.providers.bearer
-import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
-import io.ktor.client.plugins.sse.SSE
-import io.ktor.client.plugins.websocket.WebSockets
-import io.ktor.http.Url
-import io.ktor.http.encodedPath
-import io.ktor.serialization.kotlinx.json.json
 import io.sentry.HttpStatusCodeRange
 import io.sentry.okhttp.SentryOkHttpEventListener
 import io.sentry.okhttp.SentryOkHttpInterceptor
 import kotlinx.coroutines.CancellationException
-import okhttp3.ConnectionPool
-import okhttp3.Dispatcher
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
+import okio.ByteString.Companion.toByteString
 import java.io.EOFException
 import java.io.IOException
 import java.net.ConnectException
@@ -28,6 +23,8 @@ import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 class OrchApiException(
     val statusCode: Int,
@@ -64,6 +61,30 @@ fun Throwable.toApiError(): OrchApiException {
     }
 }
 
+sealed interface WsFrame {
+    data class Text(val text: String) : WsFrame
+    data class Binary(val bytes: ByteArray) : WsFrame
+}
+
+class OkHttpWebSocketSession internal constructor(
+    private val socket: WebSocket,
+    val incoming: Channel<WsFrame>,
+) {
+    fun sendText(text: String): Boolean = socket.send(text)
+
+    fun sendBytes(bytes: ByteArray): Boolean = socket.send(bytes.toByteString())
+
+    fun close(code: Int = 1000, reason: String = "Closed") {
+        socket.close(code, reason)
+        incoming.close()
+    }
+
+    fun cancel() {
+        socket.cancel()
+        incoming.close()
+    }
+}
+
 object OrchNetwork {
     val okHttp: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -88,61 +109,80 @@ object OrchNetwork {
             .build()
     }
 
-    // Ktor's OkHttpEngine.close() shuts down dispatcher.executorService and evicts connectionPool,
-    // so each Ktor client needs isolated instances instead of sharing okHttp/streamOkHttp's pool.
-    private fun isolatedClient(base: OkHttpClient): OkHttpClient = base.newBuilder()
-        .dispatcher(Dispatcher())
-        .connectionPool(ConnectionPool())
-        .build()
-
-    private val targetUrlCache = java.util.concurrent.ConcurrentHashMap<String, Url>()
-
-    fun authenticatedKtor(
-        baseUrl: String = BuildConfig.CLOUD_API_URL,
-        tokenLoader: suspend (forceRefresh: Boolean) -> String,
-        withStreaming: Boolean = true,
-    ): HttpClient {
-        val targetUrl = targetUrlCache.getOrPut(baseUrl) { Url(baseUrl) }
-        return HttpClient(OkHttp) {
-            engine { preconfigured = isolatedClient(if (withStreaming) streamOkHttp else okHttp) }
-            install(ContentNegotiation) { json(OrchJson) }
-            if (withStreaming) {
-                install(SSE)
-                install(WebSockets)
+    suspend fun Call.awaitResponse(): Response = suspendCancellableCoroutine { cont ->
+        cont.invokeOnCancellation { cancel() }
+        enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (cont.isActive) cont.resumeWithException(e)
             }
-            install(HttpTimeout) {
-                connectTimeoutMillis = 15_000L
-                socketTimeoutMillis = 60_000L
-                requestTimeoutMillis = 60_000L
-            }
-            install(Auth) {
-                bearer {
-                    loadTokens {
-                        BearerTokens(tokenLoader(false), "")
-                    }
-                    refreshTokens {
-                        BearerTokens(tokenLoader(true), "")
-                    }
-                    sendWithoutRequest { request ->
-                        val path = request.url.encodedPath
-                        request.url.protocol == targetUrl.protocol &&
-                            request.url.host == targetUrl.host &&
-                            request.url.port == targetUrl.port &&
-                            path != "/health" &&
-                            path != "/v1/auth/exchange" &&
-                            path != "/v1/auth/logout"
-                    }
+
+            override fun onResponse(call: Call, response: Response) {
+                if (!cont.isActive) {
+                    response.close()
+                    return
                 }
+                cont.resume(response)
             }
-        }
+        })
     }
 
-    fun publicWsKtor(): HttpClient = HttpClient(OkHttp) {
-        engine { preconfigured = isolatedClient(streamOkHttp) }
-        install(WebSockets)
-        install(HttpTimeout) {
-            connectTimeoutMillis = 15_000L
-            socketTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
+    suspend fun openWebSocket(
+        client: OkHttpClient,
+        request: Request,
+    ): OkHttpWebSocketSession {
+        val opened = CompletableDeferred<OkHttpWebSocketSession>()
+        val incoming = Channel<WsFrame>(Channel.UNLIMITED)
+        val socket = client.newWebSocket(
+            request,
+            object : WebSocketListener() {
+                private lateinit var session: OkHttpWebSocketSession
+
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    response.close()
+                    session = OkHttpWebSocketSession(webSocket, incoming)
+                    if (!opened.complete(session)) {
+                        session.cancel()
+                    }
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    incoming.trySend(WsFrame.Text(text))
+                }
+
+                override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                    incoming.trySend(WsFrame.Binary(bytes.toByteArray()))
+                }
+
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    webSocket.close(code, reason)
+                }
+
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    incoming.close()
+                }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    val failure = if (response != null) {
+                        val code = response.code
+                        response.close()
+                        OrchApiException(code, "HTTP_$code", "WebSocket handshake failed ($code)")
+                    } else {
+                        t
+                    }
+                    if (!opened.isCompleted) {
+                        opened.completeExceptionally(failure)
+                    } else {
+                        incoming.close(failure)
+                    }
+                }
+            },
+        )
+        try {
+            return opened.await()
+        } catch (ce: CancellationException) {
+            socket.cancel()
+            incoming.close()
+            throw ce
         }
     }
 }

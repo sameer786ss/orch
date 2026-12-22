@@ -3,12 +3,15 @@ package com.orch.app.data
 import com.orch.app.BuildConfig
 import com.orch.app.protocol.DictationEvent
 import com.orch.app.protocol.Interaction
+import com.orch.app.protocol.OkHttpWebSocketSession
 import com.orch.app.protocol.OrchApiException
 import com.orch.app.protocol.OrchJson
 import com.orch.app.protocol.OrchNetwork
+import com.orch.app.protocol.OrchNetwork.awaitResponse
 import com.orch.app.protocol.TerminalClientFrame
 import com.orch.app.protocol.TerminalServerFrame
 import com.orch.app.protocol.UserEvent
+import com.orch.app.protocol.WsFrame
 import com.orch.app.protocol.model.ApiError
 import com.orch.app.protocol.model.AuthExchangeRequest
 import com.orch.app.protocol.model.AuthExchangeResponse
@@ -37,40 +40,6 @@ import com.orch.app.protocol.model.TranscribeTokenResponse
 import com.orch.app.protocol.model.UpdateThreadRequest
 import com.orch.app.protocol.model.WorkspaceRef
 import com.orch.app.protocol.runCatchingSuspend
-import io.ktor.client.HttpClient
-import io.ktor.client.call.body
-import io.ktor.client.plugins.HttpTimeoutConfig
-import io.ktor.client.plugins.ResponseException
-import io.ktor.client.plugins.auth.clearAuthTokens
-import io.ktor.client.plugins.sse.SSEClientException
-import io.ktor.client.plugins.sse.sse
-import io.ktor.client.plugins.timeout
-import io.ktor.client.plugins.websocket.ClientWebSocketSession
-import io.ktor.client.plugins.websocket.webSocketSession
-import io.ktor.client.request.HttpRequestBuilder
-import io.ktor.client.request.delete
-import io.ktor.client.request.get
-import io.ktor.client.request.header
-import io.ktor.client.request.parameter
-import io.ktor.client.request.patch
-import io.ktor.client.request.post
-import io.ktor.client.request.prepareGet
-import io.ktor.client.request.setBody
-import io.ktor.client.request.url
-import io.ktor.client.statement.HttpResponse
-import io.ktor.client.statement.bodyAsChannel
-import io.ktor.client.statement.bodyAsText
-import io.ktor.http.ContentType
-import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpMethod
-import io.ktor.http.contentType
-import io.ktor.utils.io.ByteReadChannel
-import io.ktor.utils.io.jvm.javaio.copyTo
-import io.ktor.websocket.CloseReason
-import io.ktor.websocket.Frame
-import io.ktor.websocket.close
-import io.ktor.websocket.readBytes
-import io.ktor.websocket.readText
 import io.sentry.SentryLevel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -81,14 +50,15 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.consumeEach
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.random.Random
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonObject
@@ -97,11 +67,24 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
+import kotlinx.serialization.serializer
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import java.io.File
 import java.net.URLEncoder
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.random.Random
+
+private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+private val EMPTY_BODY = ByteArray(0).toRequestBody(null, 0, 0)
 
 private fun JsonObject.str(key: String): String? =
     (this[key] as? JsonPrimitive)?.contentOrNull
@@ -110,8 +93,9 @@ private fun JsonObject.bool(key: String): Boolean? =
     (this[key] as? JsonPrimitive)?.booleanOrNull
 
 class OrchRemoteApi(
-    private val http: HttpClient,
-    private val wsHttp: HttpClient = http,
+    private val http: OkHttpClient = OrchNetwork.okHttp,
+    private val streamHttp: OkHttpClient = OrchNetwork.streamOkHttp,
+    private val tokenLoader: (suspend (forceRefresh: Boolean) -> String)? = null,
     private val baseUrlProvider: () -> String = { BuildConfig.CLOUD_API_URL },
 ) {
     private val cleanBaseUrl: String get() = baseUrlProvider().trimEnd('/')
@@ -120,272 +104,386 @@ class OrchRemoteApi(
         URLEncoder.encode(segment, "UTF-8").replace("+", "%20")
 
     fun clearAuthCache() {
-        http.clearAuthTokens()
+        // Tokens are resolved dynamically from FirebaseAuth via tokenLoader.
     }
 
-    private suspend fun toApiErrorResponse(resp: HttpResponse): OrchApiException {
-        val raw = runCatching { resp.bodyAsText() }.getOrDefault("")
+    private fun requiresAuth(url: HttpUrl): Boolean {
+        if (tokenLoader == null) return false
+        val base = cleanBaseUrl.toHttpUrl()
+        if (url.scheme != base.scheme || url.host != base.host || url.port != base.port) {
+            return false
+        }
+        val path = url.encodedPath
+        return path != "/health" &&
+            path != "/v1/auth/exchange" &&
+            path != "/v1/auth/logout"
+    }
+
+    private suspend fun executeAuthed(
+        client: OkHttpClient = http,
+        buildUrl: () -> HttpUrl,
+        configure: Request.Builder.(HttpUrl) -> Unit,
+    ): Response {
+        val url = buildUrl()
+        val needsAuth = requiresAuth(url)
+
+        suspend fun send(forceRefresh: Boolean): Response {
+            val builder = Request.Builder().url(url)
+            builder.configure(url)
+            if (needsAuth) {
+                val token = tokenLoader!!.invoke(forceRefresh)
+                builder.header("Authorization", "Bearer $token")
+            }
+            return client.newCall(builder.build()).awaitResponse()
+        }
+
+        val first = send(false)
+        if (first.code == 401 && needsAuth) {
+            first.close()
+            return send(true)
+        }
+        return first
+    }
+
+    private fun toApiErrorResponse(resp: Response): OrchApiException {
+        val raw = runCatching { resp.body.string() }.getOrDefault("")
         val parsed = runCatching { OrchJson.decodeFromString(ApiError.serializer(), raw) }.getOrNull()
         val isHtml = raw.trimStart().startsWith("<", ignoreCase = true) ||
-            resp.headers[HttpHeaders.ContentType]?.contains("text/html", ignoreCase = true) == true
+            resp.header("Content-Type")?.contains("text/html", ignoreCase = true) == true
         return OrchApiException(
-            statusCode = resp.status.value,
-            code = parsed?.code ?: "HTTP_${resp.status.value}",
-            message = parsed?.error ?: if (isHtml) "HTTP ${resp.status.value}" else raw.trim().ifBlank { "HTTP ${resp.status.value}" },
+            statusCode = resp.code,
+            code = parsed?.code ?: "HTTP_${resp.code}",
+            message = parsed?.error ?: if (isHtml) "HTTP ${resp.code}" else raw.trim().ifBlank { "HTTP ${resp.code}" },
         )
     }
 
-    private suspend inline fun <reified T : Any> HttpResponse.decodeOrThrow(): T {
-        if (status.value !in 200..299) throw toApiErrorResponse(this)
-        return body()
+    private suspend inline fun <reified T : Any> requestJson(
+        method: String,
+        path: String,
+        noinline query: (HttpUrl.Builder.() -> Unit)? = null,
+        bodyJson: String? = null,
+    ): T {
+        val resp = executeAuthed(
+            buildUrl = {
+                val builder = "$cleanBaseUrl$path".toHttpUrl().newBuilder()
+                query?.invoke(builder)
+                builder.build()
+            },
+            configure = {
+                val reqBody: RequestBody? = when {
+                    bodyJson != null -> bodyJson.toRequestBody(JSON_MEDIA_TYPE)
+                    method == "POST" || method == "PATCH" || method == "PUT" -> EMPTY_BODY
+                    else -> null
+                }
+                method(method, reqBody)
+            },
+        )
+        return resp.use {
+            if (!it.isSuccessful) throw toApiErrorResponse(it)
+            val text = it.body.string()
+            OrchJson.decodeFromString(OrchJson.serializersModule.serializer<T>(), text)
+        }
+    }
+
+    private suspend fun requestUnit(
+        method: String,
+        path: String,
+        bodyJson: String? = null,
+    ) {
+        val resp = executeAuthed(
+            buildUrl = { "$cleanBaseUrl$path".toHttpUrl() },
+            configure = {
+                val reqBody: RequestBody? = when {
+                    bodyJson != null -> bodyJson.toRequestBody(JSON_MEDIA_TYPE)
+                    method == "POST" || method == "PATCH" || method == "PUT" -> EMPTY_BODY
+                    else -> null
+                }
+                method(method, reqBody)
+            },
+        )
+        resp.use {
+            if (!it.isSuccessful) throw toApiErrorResponse(it)
+        }
     }
 
     suspend fun exchangeAuth(req: AuthExchangeRequest): AuthExchangeResponse =
-        http.post("$cleanBaseUrl/v1/auth/exchange") {
-            contentType(ContentType.Application.Json)
-            setBody(req)
-        }.decodeOrThrow()
+        requestJson(
+            method = "POST",
+            path = "/v1/auth/exchange",
+            bodyJson = OrchJson.encodeToString(AuthExchangeRequest.serializer(), req),
+        )
 
     suspend fun authMe(): AuthUser =
-        http.get("$cleanBaseUrl/v1/auth/me").decodeOrThrow()
+        requestJson(method = "GET", path = "/v1/auth/me")
 
     suspend fun bootstrap(): BootstrapResponse =
-        http.get("$cleanBaseUrl/v1/bootstrap").decodeOrThrow()
+        requestJson(method = "GET", path = "/v1/bootstrap")
 
     suspend fun budget(): BudgetStatus =
-        http.get("$cleanBaseUrl/v1/budget").decodeOrThrow()
+        requestJson(method = "GET", path = "/v1/budget")
 
     suspend fun listWorkspaces(): List<WorkspaceRef> =
-        http.get("$cleanBaseUrl/v1/workspaces").decodeOrThrow()
+        requestJson(method = "GET", path = "/v1/workspaces")
 
     suspend fun registerWorkspace(req: RegisterWorkspaceRequest): WorkspaceRef =
-        http.post("$cleanBaseUrl/v1/workspaces") {
-            contentType(ContentType.Application.Json)
-            setBody(req)
-        }.decodeOrThrow()
+        requestJson(
+            method = "POST",
+            path = "/v1/workspaces",
+            bodyJson = OrchJson.encodeToString(RegisterWorkspaceRequest.serializer(), req),
+        )
 
     suspend fun warmWorkspace(workspaceUri: String) {
-        val resp = http.post("$cleanBaseUrl/v1/workspaces/warm") {
-            contentType(ContentType.Application.Json)
-            setBody(buildJsonObject { put("workspaceUri", workspaceUri) })
-        }
-        if (resp.status.value !in 200..299) throw toApiErrorResponse(resp)
+        requestUnit(
+            method = "POST",
+            path = "/v1/workspaces/warm",
+            bodyJson = buildJsonObject { put("workspaceUri", workspaceUri) }.toString(),
+        )
     }
 
     suspend fun deleteWorkspace(workspaceUri: String): OkResponse =
-        http.delete("$cleanBaseUrl/v1/workspaces") {
-            parameter("workspaceUri", workspaceUri)
-        }.decodeOrThrow()
+        requestJson(
+            method = "DELETE",
+            path = "/v1/workspaces",
+            query = { addQueryParameter("workspaceUri", workspaceUri) },
+        )
 
     suspend fun listThreads(): List<ThreadSummary> =
-        http.get("$cleanBaseUrl/v1/threads").decodeOrThrow()
+        requestJson(method = "GET", path = "/v1/threads")
 
     suspend fun createThread(req: CreateThreadRequest): ThreadSummary =
-        http.post("$cleanBaseUrl/v1/threads") {
-            contentType(ContentType.Application.Json)
-            setBody(req)
-        }.decodeOrThrow()
+        requestJson(
+            method = "POST",
+            path = "/v1/threads",
+            bodyJson = OrchJson.encodeToString(CreateThreadRequest.serializer(), req),
+        )
 
     suspend fun getThread(id: String): ThreadSnapshotResponse =
-        http.get("$cleanBaseUrl/v1/threads/${encodePathSegment(id)}").decodeOrThrow()
+        requestJson(method = "GET", path = "/v1/threads/${encodePathSegment(id)}")
 
     suspend fun updateThread(id: String, req: UpdateThreadRequest): ThreadSummary =
-        http.patch("$cleanBaseUrl/v1/threads/${encodePathSegment(id)}") {
-            contentType(ContentType.Application.Json)
-            setBody(req)
-        }.decodeOrThrow()
+        requestJson(
+            method = "PATCH",
+            path = "/v1/threads/${encodePathSegment(id)}",
+            bodyJson = OrchJson.encodeToString(UpdateThreadRequest.serializer(), req),
+        )
 
     suspend fun deleteThread(id: String): OkResponse =
-        http.delete("$cleanBaseUrl/v1/threads/${encodePathSegment(id)}").decodeOrThrow()
+        requestJson(method = "DELETE", path = "/v1/threads/${encodePathSegment(id)}")
 
     suspend fun startRun(threadId: String, req: SendPromptRequest): StartRunResponse =
-        http.post("$cleanBaseUrl/v1/threads/${encodePathSegment(threadId)}/runs") {
-            contentType(ContentType.Application.Json)
-            setBody(req)
-        }.decodeOrThrow()
+        requestJson(
+            method = "POST",
+            path = "/v1/threads/${encodePathSegment(threadId)}/runs",
+            bodyJson = OrchJson.encodeToString(SendPromptRequest.serializer(), req),
+        )
 
     suspend fun steerRun(threadId: String, req: SteerRunRequest): OkResponse =
-        http.post("$cleanBaseUrl/v1/threads/${encodePathSegment(threadId)}/steer") {
-            contentType(ContentType.Application.Json)
-            setBody(req)
-        }.decodeOrThrow()
+        requestJson(
+            method = "POST",
+            path = "/v1/threads/${encodePathSegment(threadId)}/steer",
+            bodyJson = OrchJson.encodeToString(SteerRunRequest.serializer(), req),
+        )
 
     suspend fun cancelRun(runId: String): OkResponse =
-        http.post("$cleanBaseUrl/v1/runs/${encodePathSegment(runId)}/cancel").decodeOrThrow()
+        requestJson(method = "POST", path = "/v1/runs/${encodePathSegment(runId)}/cancel")
 
     suspend fun respondInteraction(interactionId: String, req: RespondInteractionRequest): Interaction =
-        http.post("$cleanBaseUrl/v1/interactions/${encodePathSegment(interactionId)}/respond") {
-            contentType(ContentType.Application.Json)
-            setBody(req)
-        }.decodeOrThrow()
+        requestJson(
+            method = "POST",
+            path = "/v1/interactions/${encodePathSegment(interactionId)}/respond",
+            bodyJson = OrchJson.encodeToString(RespondInteractionRequest.serializer(), req),
+        )
 
     suspend fun registerPush(req: PushRegisterRequest): OkResponse =
-        http.post("$cleanBaseUrl/v1/push/register") {
-            contentType(ContentType.Application.Json)
-            setBody(req)
-        }.decodeOrThrow()
+        requestJson(
+            method = "POST",
+            path = "/v1/push/register",
+            bodyJson = OrchJson.encodeToString(PushRegisterRequest.serializer(), req),
+        )
 
     suspend fun composioToolkits(): ComposioToolkitsResponse =
-        http.get("$cleanBaseUrl/v1/gateway/composio/toolkits").decodeOrThrow()
+        requestJson(method = "GET", path = "/v1/gateway/composio/toolkits")
 
     suspend fun composioConnect(req: ComposioConnectRequest): ComposioConnectResponse =
-        http.post("$cleanBaseUrl/v1/gateway/composio/connect") {
-            contentType(ContentType.Application.Json)
-            setBody(req)
-        }.decodeOrThrow()
+        requestJson(
+            method = "POST",
+            path = "/v1/gateway/composio/connect",
+            bodyJson = OrchJson.encodeToString(ComposioConnectRequest.serializer(), req),
+        )
 
     suspend fun composioDisconnect(id: String) {
-        val resp = http.delete("$cleanBaseUrl/v1/gateway/composio/connections/${encodePathSegment(id)}")
-        if (resp.status.value !in 200..299) throw toApiErrorResponse(resp)
+        requestUnit(
+            method = "DELETE",
+            path = "/v1/gateway/composio/connections/${encodePathSegment(id)}",
+        )
     }
 
     suspend fun listFiles(workspaceUri: String, dir: String? = null): FileListResponse =
-        http.get("$cleanBaseUrl/v1/files") {
-            parameter("workspaceUri", workspaceUri)
-            if (dir != null) parameter("dir", dir)
-        }.decodeOrThrow()
+        requestJson(
+            method = "GET",
+            path = "/v1/files",
+            query = {
+                addQueryParameter("workspaceUri", workspaceUri)
+                if (dir != null) addQueryParameter("dir", dir)
+            },
+        )
 
     suspend fun searchFiles(workspaceUri: String, query: String): FileSearchResponse =
-        http.get("$cleanBaseUrl/v1/files/search") {
-            parameter("workspaceUri", workspaceUri)
-            parameter("query", query)
-        }.decodeOrThrow()
+        requestJson(
+            method = "GET",
+            path = "/v1/files/search",
+            query = {
+                addQueryParameter("workspaceUri", workspaceUri)
+                addQueryParameter("query", query)
+            },
+        )
 
     suspend fun readFileContent(workspaceUri: String, path: String): FileContentResponse =
-        http.get("$cleanBaseUrl/v1/files/content") {
-            parameter("workspaceUri", workspaceUri)
-            parameter("path", path)
-        }.decodeOrThrow()
+        requestJson(
+            method = "GET",
+            path = "/v1/files/content",
+            query = {
+                addQueryParameter("workspaceUri", workspaceUri)
+                addQueryParameter("path", path)
+            },
+        )
 
     suspend fun createTranscribeToken(): TranscribeTokenResponse =
-        http.post("$cleanBaseUrl/v1/gateway/transcribe/token").decodeOrThrow()
+        requestJson(method = "POST", path = "/v1/gateway/transcribe/token")
 
-    private suspend fun streamBytesToChannel(
-        requestBuilder: HttpRequestBuilder.() -> Unit,
-        block: suspend (ByteReadChannel) -> Unit,
-    ) {
-        try {
-            http.prepareGet {
-                timeout {
-                    socketTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
-                    requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
+    suspend fun downloadFile(workspaceUri: String, path: String, destFile: File) {
+        val resp = executeAuthed(
+            client = streamHttp,
+            buildUrl = {
+                "$cleanBaseUrl/v1/files/content".toHttpUrl().newBuilder()
+                    .addQueryParameter("workspaceUri", workspaceUri)
+                    .addQueryParameter("path", path)
+                    .addQueryParameter("raw", "true")
+                    .build()
+            },
+            configure = { get() },
+        )
+        resp.use {
+            if (!it.isSuccessful) throw toApiErrorResponse(it)
+            withContext(Dispatchers.IO) {
+                it.body.byteStream().use { input ->
+                    destFile.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
                 }
-                requestBuilder()
-            }.execute { resp ->
-                if (resp.status.value !in 200..299) throw toApiErrorResponse(resp)
-                block(resp.bodyAsChannel())
             }
-        } catch (e: ResponseException) {
-            throw toApiErrorResponse(e.response)
         }
     }
-
-    suspend fun readFileToChannel(
-        workspaceUri: String,
-        path: String,
-        block: suspend (ByteReadChannel) -> Unit,
-    ) = streamBytesToChannel({
-        url("$cleanBaseUrl/v1/files/content")
-        parameter("workspaceUri", workspaceUri)
-        parameter("path", path)
-        parameter("raw", "true")
-    }, block)
 
     private fun <T> streamSse(
         serializer: KSerializer<T>,
-        requestBuilder: HttpRequestBuilder.() -> Unit,
+        path: String,
+        lastEventId: String?,
     ): Flow<T> = flow {
-        try {
-            http.sse(
-                request = {
-                    timeout {
-                        socketTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
-                        requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
-                    }
-                    requestBuilder()
+        val resp = executeAuthed(
+            client = streamHttp,
+            buildUrl = { "$cleanBaseUrl$path".toHttpUrl() },
+            configure = {
+                get()
+                header("Accept", "text/event-stream")
+                if (!lastEventId.isNullOrBlank()) {
+                    header("Last-Event-ID", lastEventId)
                 }
-            ) {
-                incoming.collect { event ->
-                    val data = event.data
-                    if (data.isNullOrBlank() || data == "heartbeat" || event.event == "heartbeat") {
-                        return@collect
-                    }
-                    try {
-                        emit(OrchJson.decodeFromString(serializer, data))
-                    } catch (e: SerializationException) {
-                        throw OrchApiException(0, "PROTOCOL_ERROR", "Malformed SSE frame: ${e.message}")
+            },
+        )
+        resp.use { response ->
+            if (!response.isSuccessful) throw toApiErrorResponse(response)
+            val source = response.body.source()
+            var eventName = ""
+            val dataBuf = StringBuilder()
+
+            suspend fun dispatchEvent() {
+                if (dataBuf.isEmpty()) {
+                    eventName = ""
+                    return
+                }
+                val data = dataBuf.toString()
+                val ev = eventName
+                dataBuf.setLength(0)
+                eventName = ""
+                if (data.isBlank() || data == "heartbeat" || ev == "heartbeat") return
+                try {
+                    emit(OrchJson.decodeFromString(serializer, data))
+                } catch (e: SerializationException) {
+                    throw OrchApiException(0, "PROTOCOL_ERROR", "Malformed SSE frame: ${e.message}")
+                }
+            }
+
+            while (currentCoroutineContext().isActive) {
+                val line = source.readUtf8Line() ?: break
+                when {
+                    line.isEmpty() -> dispatchEvent()
+                    line.startsWith(":") -> Unit
+                    line.startsWith("event:") -> eventName = line.substring(6).trim()
+                    line.startsWith("data:") -> {
+                        if (dataBuf.isNotEmpty()) dataBuf.append('\n')
+                        dataBuf.append(line.substring(5).trimStart())
                     }
                 }
             }
-        } catch (e: SSEClientException) {
-            val resp = e.response
-            if (resp != null) throw toApiErrorResponse(resp)
-            throw e.cause ?: e
+            dispatchEvent()
         }
-    }
+    }.flowOn(Dispatchers.IO)
 
     fun streamUserEvents(lastEventId: String? = null): Flow<UserEvent> =
-        streamSse(UserEvent.serializer()) {
-            url("$cleanBaseUrl/v1/events")
-            if (!lastEventId.isNullOrBlank()) header(HttpHeaders.LastEventID, lastEventId)
-        }
+        streamSse(UserEvent.serializer(), "/v1/events", lastEventId)
 
-    private fun wsBaseUrl(): String = when {
-        cleanBaseUrl.startsWith("https://", ignoreCase = true) -> "wss://${cleanBaseUrl.substring(8)}"
-        cleanBaseUrl.startsWith("http://", ignoreCase = true) -> "ws://${cleanBaseUrl.substring(7)}"
-        else -> cleanBaseUrl
+    suspend fun openAssemblyAiSession(token: String): OkHttpWebSocketSession {
+        val url = "https://streaming.assemblyai.com/v3/ws".toHttpUrl().newBuilder()
+            .addQueryParameter("sample_rate", "16000")
+            .addQueryParameter("format_turns", "true")
+            .addQueryParameter("token", token)
+            .build()
+        return OrchNetwork.openWebSocket(streamHttp, Request.Builder().url(url).build())
     }
-
-    suspend fun openAssemblyAiSession(token: String): ClientWebSocketSession =
-        wsHttp.webSocketSession {
-            method = HttpMethod.Get
-            timeout {
-                socketTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
-                requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
-            }
-            url("wss://streaming.assemblyai.com/v3/ws")
-            parameter("sample_rate", 16000)
-            parameter("format_turns", true)
-            parameter("token", token)
-        }
 
     suspend fun openTerminalSession(
         workspaceUri: String,
         cols: Int,
         rows: Int,
-    ): ClientWebSocketSession =
-        http.webSocketSession {
-            method = HttpMethod.Get
-            timeout {
-                socketTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
-                requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
+    ): OkHttpWebSocketSession {
+        val url = "$cleanBaseUrl/v1/terminal/ws".toHttpUrl().newBuilder()
+            .addQueryParameter("workspaceUri", workspaceUri)
+            .addQueryParameter("cols", cols.toString())
+            .addQueryParameter("rows", rows.toString())
+            .build()
+        val loader = tokenLoader
+        suspend fun connect(forceRefresh: Boolean): OkHttpWebSocketSession {
+            val builder = Request.Builder().url(url)
+            if (loader != null) {
+                builder.header("Authorization", "Bearer ${loader(forceRefresh)}")
             }
-            url("${wsBaseUrl()}/v1/terminal/ws")
-            parameter("workspaceUri", workspaceUri)
-            parameter("cols", cols.toString())
-            parameter("rows", rows.toString())
+            return OrchNetwork.openWebSocket(streamHttp, builder.build())
         }
+        return try {
+            connect(false)
+        } catch (err: OrchApiException) {
+            if (err.statusCode == 401 && loader != null) {
+                connect(true)
+            } else {
+                throw err
+            }
+        }
+    }
 }
 
 class CoreBridge(val authManager: AuthManager) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private val authedHttp: HttpClient = OrchNetwork.authenticatedKtor(
-        baseUrl = BuildConfig.CLOUD_API_URL,
-        tokenLoader = { forceRefresh -> authManager.getValidToken(forceRefresh) },
-    )
-    private val publicWsHttp: HttpClient = OrchNetwork.publicWsKtor()
-
     val api = OrchRemoteApi(
-        http = authedHttp,
-        wsHttp = publicWsHttp,
+        tokenLoader = { forceRefresh -> authManager.getValidToken(forceRefresh) },
         baseUrlProvider = { BuildConfig.CLOUD_API_URL },
     )
 
     private data class TerminalConnection(
         val gen: Long,
-        val session: ClientWebSocketSession,
-        val outgoing: Channel<Frame>,
+        val session: OkHttpWebSocketSession,
+        val outgoing: Channel<WsFrame>,
         val readJob: Job,
         val writeJob: Job,
     )
@@ -428,8 +526,8 @@ class CoreBridge(val authManager: AuthManager) {
 
     private val dictationLock = Any()
     private var dictationGen = 0L
-    private var dictationSession: ClientWebSocketSession? = null
-    private var dictationOut: Channel<Frame>? = null
+    private var dictationSession: OkHttpWebSocketSession? = null
+    private var dictationOut: Channel<WsFrame>? = null
     private var dictationReadJob: Job? = null
     private var dictationWriteJob: Job? = null
 
@@ -559,21 +657,15 @@ class CoreBridge(val authManager: AuthManager) {
     suspend fun fileBinaryToFile(workspace: String, path: String, destPath: String) {
         val out = File(destPath)
         out.parentFile?.mkdirs()
-        api.readFileToChannel(normalizeWorkspacePath(workspace), path) { channel ->
-            withContext(Dispatchers.IO) {
-                out.outputStream().use { output ->
-                    channel.copyTo(output)
-                }
-            }
-        }
+        api.downloadFile(normalizeWorkspacePath(workspace), path, out)
     }
 
     suspend fun dictationStart(onEvent: (DictationEvent) -> Unit) {
         val gen: Long
         val prevRead: Job?
         val prevWrite: Job?
-        val prevOut: Channel<Frame>?
-        val prevSession: ClientWebSocketSession?
+        val prevOut: Channel<WsFrame>?
+        val prevSession: OkHttpWebSocketSession?
         synchronized(dictationLock) {
             if (shutdownStarted) return
             gen = ++dictationGen
@@ -589,19 +681,17 @@ class CoreBridge(val authManager: AuthManager) {
         prevRead?.cancel()
         prevWrite?.cancel()
         prevOut?.close()
-        if (prevSession != null) {
-            scope.launch { runCatchingSuspend { prevSession.close(CloseReason(CloseReason.Codes.NORMAL, "Cancelled")) } }
-        }
+        prevSession?.close(1000, "Cancelled")
 
         val tokenResp = api.createTranscribeToken()
         if (synchronized(dictationLock) { shutdownStarted || dictationGen != gen }) return
         val session = api.openAssemblyAiSession(tokenResp.token)
         if (synchronized(dictationLock) { shutdownStarted || dictationGen != gen }) {
-            runCatchingSuspend { session.close(CloseReason(CloseReason.Codes.NORMAL, "Cancelled")) }
+            session.close(1000, "Cancelled")
             return
         }
 
-        val outgoing = Channel<Frame>(Channel.UNLIMITED)
+        val outgoing = Channel<WsFrame>(Channel.UNLIMITED)
         val stoppedEmitted = AtomicBoolean(false)
         fun emitStoppedOnce() {
             if (stoppedEmitted.compareAndSet(false, true)) {
@@ -613,7 +703,10 @@ class CoreBridge(val authManager: AuthManager) {
         val writeJob = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 for (frame in outgoing) {
-                    session.send(frame)
+                    when (frame) {
+                        is WsFrame.Text -> session.sendText(frame.text)
+                        is WsFrame.Binary -> session.sendBytes(frame.bytes)
+                    }
                 }
             } catch (ce: CancellationException) {
                 throw ce
@@ -621,15 +714,15 @@ class CoreBridge(val authManager: AuthManager) {
                 OrchSentry.captureError(err, area = "dictation", action = "ws_write")
                 onEvent(DictationEvent.Error(err.message ?: "Dictation stream disconnected"))
                 readJob.cancel()
-                runCatchingSuspend { session.close(CloseReason(CloseReason.Codes.INTERNAL_ERROR, "Write failed")) }
+                session.close(1011, "Write failed")
             }
         }
         readJob = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 session.incoming.consumeEach { frame ->
-                    if (frame is Frame.Text) {
+                    if (frame is WsFrame.Text) {
                         val obj = try {
-                            OrchJson.decodeFromString(JsonObject.serializer(), frame.readText())
+                            OrchJson.decodeFromString(JsonObject.serializer(), frame.text)
                         } catch (e: SerializationException) {
                             OrchSentry.captureError(e, area = "dictation", action = "ws_decode")
                             return@consumeEach
@@ -645,7 +738,7 @@ class CoreBridge(val authManager: AuthManager) {
                             }
                             "Termination" -> {
                                 emitStoppedOnce()
-                                runCatchingSuspend { session.close(CloseReason(CloseReason.Codes.NORMAL, "Terminated")) }
+                                session.close(1000, "Terminated")
                             }
                             "Error" -> onEvent(DictationEvent.Error(obj.str("error") ?: "Transcription error"))
                         }
@@ -685,7 +778,7 @@ class CoreBridge(val authManager: AuthManager) {
             outgoing.close()
             writeJob.cancel()
             readJob.cancel()
-            runCatchingSuspend { session.close(CloseReason(CloseReason.Codes.NORMAL, "Cancelled")) }
+            session.close(1000, "Cancelled")
             return
         }
         writeJob.start()
@@ -694,25 +787,25 @@ class CoreBridge(val authManager: AuthManager) {
 
     fun dictationPushPcm(pcm16: ByteArray) {
         val outgoing = synchronized(dictationLock) { dictationOut }
-        outgoing?.trySend(Frame.Binary(true, pcm16))
+        outgoing?.trySend(WsFrame.Binary(pcm16))
     }
 
     fun dictationStop() {
-        val outgoing: Channel<Frame>?
+        val outgoing: Channel<WsFrame>?
         synchronized(dictationLock) {
             if (dictationSession == null) return
             outgoing = dictationOut
             dictationOut = null
         }
-        outgoing?.trySend(Frame.Text("""{"type":"Terminate"}"""))
+        outgoing?.trySend(WsFrame.Text("""{"type":"Terminate"}"""))
         outgoing?.close()
     }
 
     fun dictationCancel() {
         val readJob: Job?
         val writeJob: Job?
-        val outgoing: Channel<Frame>?
-        val session: ClientWebSocketSession?
+        val outgoing: Channel<WsFrame>?
+        val session: OkHttpWebSocketSession?
         synchronized(dictationLock) {
             dictationGen += 1
             readJob = dictationReadJob
@@ -728,7 +821,7 @@ class CoreBridge(val authManager: AuthManager) {
         writeJob?.cancel()
         outgoing?.close()
         if (session != null && !shutdownStarted) {
-            scope.launch { runCatchingSuspend { session.close(CloseReason(CloseReason.Codes.NORMAL, "Cancelled")) } }
+            session.close(1000, "Cancelled")
         }
     }
 
@@ -754,15 +847,18 @@ class CoreBridge(val authManager: AuthManager) {
         val normWorkspace = normalizeWorkspacePath(workspace)
         val session = api.openTerminalSession(normWorkspace, cols, rows)
         if (synchronized(terminalLock) { shutdownStarted || terminalGens[id] != gen }) {
-            runCatchingSuspend { session.close(CloseReason(CloseReason.Codes.NORMAL, "Cancelled")) }
+            session.close(1000, "Cancelled")
             return
         }
 
-        val outgoing = Channel<Frame>(Channel.UNLIMITED)
+        val outgoing = Channel<WsFrame>(Channel.UNLIMITED)
         val writeJob = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 for (frame in outgoing) {
-                    session.send(frame)
+                    when (frame) {
+                        is WsFrame.Text -> session.sendText(frame.text)
+                        is WsFrame.Binary -> session.sendBytes(frame.bytes)
+                    }
                 }
             } catch (ce: CancellationException) {
                 throw ce
@@ -782,10 +878,10 @@ class CoreBridge(val authManager: AuthManager) {
                 session.incoming.consumeEach { frame ->
                     if (exitReceived) return@consumeEach
                     when (frame) {
-                        is Frame.Binary -> onData(frame.readBytes())
-                        is Frame.Text -> {
+                        is WsFrame.Binary -> onData(frame.bytes)
+                        is WsFrame.Text -> {
                             val ctrl = try {
-                                OrchJson.decodeFromString(TerminalServerFrame.serializer(), frame.readText())
+                                OrchJson.decodeFromString(TerminalServerFrame.serializer(), frame.text)
                             } catch (e: SerializationException) {
                                 OrchSentry.captureError(e, area = "terminal", action = "ws_decode", extras = mapOf("workspace" to normWorkspace))
                                 onError("Malformed terminal frame")
@@ -794,7 +890,7 @@ class CoreBridge(val authManager: AuthManager) {
                             when (ctrl) {
                                 is TerminalServerFrame.Exit -> {
                                     exitReceived = true
-                                    runCatchingSuspend { session.close(CloseReason(CloseReason.Codes.NORMAL, "Exited")) }
+                                    session.close(1000, "Exited")
                                 }
                                 is TerminalServerFrame.Error -> {
                                     OrchSentry.captureMessage(
@@ -807,7 +903,6 @@ class CoreBridge(val authManager: AuthManager) {
                                 }
                             }
                         }
-                        else -> Unit
                     }
                 }
             } catch (ce: CancellationException) {
@@ -840,7 +935,7 @@ class CoreBridge(val authManager: AuthManager) {
             outgoing.close()
             writeJob.cancel()
             readJob.cancel()
-            runCatchingSuspend { session.close(CloseReason(CloseReason.Codes.NORMAL, "Cancelled")) }
+            session.close(1000, "Cancelled")
             return
         }
         onOpen()
@@ -849,7 +944,7 @@ class CoreBridge(val authManager: AuthManager) {
     }
 
     fun terminalSendBytes(id: String, data: ByteArray) {
-        terminalConnections[id]?.outgoing?.trySend(Frame.Binary(true, data))
+        terminalConnections[id]?.outgoing?.trySend(WsFrame.Binary(data))
     }
 
     fun terminalResize(id: String, cols: Int, rows: Int) {
@@ -857,7 +952,7 @@ class CoreBridge(val authManager: AuthManager) {
             TerminalClientFrame.serializer(),
             TerminalClientFrame.Resize(cols = cols.toLong(), rows = rows.toLong()),
         )
-        terminalConnections[id]?.outgoing?.trySend(Frame.Text(payload))
+        terminalConnections[id]?.outgoing?.trySend(WsFrame.Text(payload))
     }
 
     private fun closeTerminalConn(conn: TerminalConnection) {
@@ -865,9 +960,7 @@ class CoreBridge(val authManager: AuthManager) {
         conn.writeJob.cancel()
         conn.outgoing.close()
         if (!shutdownStarted) {
-            scope.launch {
-                runCatchingSuspend { conn.session.close(CloseReason(CloseReason.Codes.NORMAL, "Closed")) }
-            }
+            conn.session.close(1000, "Closed")
         }
     }
 
@@ -950,8 +1043,6 @@ class CoreBridge(val authManager: AuthManager) {
         userEventChannel.close()
         dictationCancel()
         terminalConnections.keys.toList().forEach(::terminalClose)
-        authedHttp.close()
-        publicWsHttp.close()
         scope.cancel()
     }
 }

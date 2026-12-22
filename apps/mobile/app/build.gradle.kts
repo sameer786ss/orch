@@ -95,12 +95,13 @@ android {
 }
 
 sentry {
+  val hasSentryAuth = providers.environmentVariable("SENTRY_AUTH_TOKEN").orNull?.isNotBlank() == true
   ignoredBuildTypes.set(setOf("debug"))
   org.set(providers.environmentVariable("SENTRY_ORG"))
   projectName.set(providers.environmentVariable("SENTRY_PROJECT"))
   authToken.set(providers.environmentVariable("SENTRY_AUTH_TOKEN"))
-  uploadNativeSymbols.set(true)
-  includeSourceContext.set(false)
+  uploadNativeSymbols.set(hasSentryAuth)
+  includeSourceContext.set(hasSentryAuth)
   includeDependenciesReport.set(false)
   autoInstallation {
     enabled.set(false)
@@ -113,7 +114,7 @@ sentry {
 
 openApiGenerate {
   generatorName.set("kotlin")
-  library.set("jvm-ktor")
+  library.set("jvm-okhttp4")
   inputSpec.set("${rootProject.projectDir}/../../packages/protocol/openapi.json")
   outputDir.set("${layout.buildDirectory.get().asFile}/generated/openapi")
   cleanupOutput.set(true)
@@ -191,23 +192,13 @@ dependencies {
   implementation(libs.androidx.compose.material3)
   implementation(libs.androidx.compose.material3.adaptive)
   implementation(libs.androidx.window.core)
-  implementation(libs.androidx.pdf.compose)
-  implementation(libs.androidx.pdf.viewer)
-  implementation(libs.androidx.pdf.document.service)
   implementation(libs.androidx.datastore.preferences)
   implementation(libs.androidx.lifecycle.runtime.compose)
   implementation(libs.androidx.lifecycle.viewmodel.compose)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.serialization.json)
-  implementation(libs.ktor.client.core)
-  implementation(libs.ktor.client.okhttp)
-  implementation(libs.ktor.client.auth)
-  implementation(libs.ktor.client.content.negotiation)
-  implementation(libs.ktor.serialization.kotlinx.json)
-  implementation(libs.ktor.client.websockets)
   implementation(libs.okhttp)
   implementation(libs.coil.compose)
-  implementation(libs.coil.gif)
   implementation(libs.coil.svg)
   implementation(libs.coil.network.okhttp)
   implementation(libs.telephoto.zoomable.image.coil3)
@@ -216,8 +207,5 @@ dependencies {
   implementation(platform(libs.firebase.bom))
   implementation(libs.firebase.auth)
   implementation(libs.firebase.messaging)
-  implementation(libs.haze)
-  implementation(libs.haze.blur)
-  implementation(libs.haze.glass)
   debugImplementation(libs.androidx.compose.ui.tooling)
 }

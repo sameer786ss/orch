@@ -44,7 +44,6 @@ import com.orch.app.ui.sheets.WorkspacePickerSheet
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchMotion
-import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -58,7 +57,6 @@ internal fun DrawerHost(
     userName: String?,
     userPhotoUrl: String?,
     onConnectorsScreen: Boolean,
-    drawerHazeState: HazeState?,
     onNewChat: () -> Unit,
     onConnectors: () -> Unit,
     onOpen: (String) -> Unit,
@@ -98,8 +96,7 @@ internal fun DrawerHost(
         onConnectors = onConnectors,
         onOpen = onOpen,
         onDelete = vm.chatController::deleteThread,
-        onAccount = onAccount,
-        drawerHazeState = drawerHazeState
+        onAccount = onAccount
     )
 }
 

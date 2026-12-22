@@ -173,3 +173,32 @@ export function scrubSentrySpan<T extends SentryScrubSpan>(
   }
   return span;
 }
+
+export interface SentryScrubLog {
+  body?: unknown;
+  message?: unknown;
+  attributes?: Record<string, unknown>;
+}
+
+export function scrubSentryLog<T extends SentryScrubLog>(
+  log: T,
+  urlFallbackOrigin?: string,
+): T {
+  if (typeof log.body === "string") {
+    log.body = scrubSecretText(log.body);
+  }
+  if (typeof log.message === "string") {
+    log.message = scrubSecretText(log.message);
+  }
+  if (log.attributes) {
+    const cleaned = scrubSecretValue(log.attributes) as Record<string, unknown>;
+    for (const key of ["url.full", "http.url", "url.query", "http.query"] as const) {
+      if (typeof cleaned[key] === "string") {
+        cleaned[key] = scrubSentryUrl(cleaned[key], urlFallbackOrigin);
+      }
+    }
+    log.attributes = cleaned;
+  }
+  return log;
+}
+

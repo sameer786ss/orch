@@ -3,16 +3,23 @@ package com.orch.app.ui.components
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color as AndroidColor
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,11 +31,13 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -40,18 +49,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
-import androidx.pdf.ExperimentalPdfApi
-import androidx.pdf.PdfDocument
-import androidx.pdf.SandboxedPdfLoader
-import androidx.pdf.compose.PdfViewer
-import androidx.pdf.compose.PdfViewerState
+import androidx.core.graphics.createBitmap
 import coil3.request.ImageRequest
 import com.orch.app.data.ArtifactContent
 import com.orch.app.data.ArtifactState
@@ -64,9 +70,12 @@ import com.orch.app.ui.icons.FileIcon
 import com.orch.app.ui.theme.OrchDimens
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
 import java.io.File
+import kotlin.math.roundToInt
 
 @Composable
 fun ArtifactModalBottomSheet(
@@ -222,7 +231,7 @@ private fun ArtifactViewerContent(
                 )
                 is ArtifactState.Ready -> when (val content = state.content) {
                     is ArtifactContent.Image -> ImageViewer(content.file, name, state.sourceKey)
-                    is ArtifactContent.Pdf -> AndroidXPdfViewer(
+                    is ArtifactContent.Pdf -> NativePdfViewer(
                         file = content.file,
                         sourceKey = state.sourceKey,
                         sizeBytes = state.sizeBytes,
@@ -371,51 +380,73 @@ private fun ImageViewer(file: File, name: String, sourceKey: String) {
     }
 }
 
+private class PdfHandle(
+    private val pfd: ParcelFileDescriptor,
+    val renderer: PdfRenderer,
+    val pageCount: Int,
+    val mutex: Mutex = Mutex(),
+) : AutoCloseable {
+    override fun close() {
+        runCatching { renderer.close() }
+        runCatching { pfd.close() }
+    }
+}
+
 private sealed interface PdfLoadState {
     data object Loading : PdfLoadState
-    data class Ready(val document: PdfDocument) : PdfLoadState
+    data class Ready(val handle: PdfHandle) : PdfLoadState
     data class Failed(val message: String) : PdfLoadState
 }
 
-@OptIn(ExperimentalPdfApi::class)
 @Composable
-private fun AndroidXPdfViewer(
+private fun NativePdfViewer(
     file: File,
     sourceKey: String,
     sizeBytes: Long?,
     onDownload: () -> Unit
 ) {
-    val context = LocalContext.current
-    val pdfLoader = remember(context) { SandboxedPdfLoader(context) }
     val fileKey = remember(sourceKey, sizeBytes, file.path) { "$sourceKey:${sizeBytes ?: -1L}:${file.path}" }
-    val pdfViewerState = remember(fileKey) { PdfViewerState() }
 
     val loadState by produceState<PdfLoadState>(PdfLoadState.Loading, fileKey) {
         value = PdfLoadState.Loading
-        var openedDoc: PdfDocument? = null
+        var handle: PdfHandle? = null
         value = try {
-            val contentUri = withContext(Dispatchers.IO) {
-                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            withContext(Dispatchers.IO) {
+                val pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+                val renderer = try {
+                    PdfRenderer(pfd)
+                } catch (t: Throwable) {
+                    runCatching { pfd.close() }
+                    throw t
+                }
+                val count = renderer.pageCount
+                val opened = PdfHandle(pfd = pfd, renderer = renderer, pageCount = count)
+                handle = opened
+                if (count <= 0) {
+                    opened.close()
+                    PdfLoadState.Failed("This PDF has no pages.")
+                } else {
+                    PdfLoadState.Ready(opened)
+                }
             }
-            val doc = pdfLoader.openDocument(uri = contentUri, password = null)
-            openedDoc = doc
-            PdfLoadState.Ready(doc)
         } catch (ce: CancellationException) {
-            runCatching { (openedDoc as? AutoCloseable)?.close() }
+            handle?.close()
             throw ce
         } catch (se: SecurityException) {
+            handle?.close()
             OrchSentry.captureError(se, area = "ui", action = "open_pdf_security")
             PdfLoadState.Failed("This PDF is password protected. Download it to open it elsewhere.")
         } catch (err: Throwable) {
+            handle?.close()
             OrchSentry.captureError(err, area = "ui", action = "open_pdf")
             PdfLoadState.Failed("This PDF can't be displayed. Download it to open it elsewhere.")
         }
     }
 
     DisposableEffect(loadState) {
-        val doc = (loadState as? PdfLoadState.Ready)?.document
+        val handle = (loadState as? PdfLoadState.Ready)?.handle
         onDispose {
-            runCatching { (doc as? AutoCloseable)?.close() }
+            handle?.close()
         }
     }
 
@@ -427,10 +458,96 @@ private fun AndroidXPdfViewer(
             actionLabel = "Download",
             onAction = onDownload
         )
-        is PdfLoadState.Ready -> PdfViewer(
-            pdfDocument = current.document,
-            state = pdfViewerState,
-            modifier = Modifier.fillMaxSize()
+        is PdfLoadState.Ready -> BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val density = LocalDensity.current
+            val targetWidthPx = remember(maxWidth, density) {
+                with(density) { (maxWidth - 24.dp).toPx() * 1.5f }
+                    .roundToInt()
+                    .coerceIn(720, 2048)
+            }
+            LazyColumn(
+                contentPadding = PaddingValues(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                items(current.handle.pageCount, key = { it }) { pageIndex ->
+                    PdfPageCard(
+                        handle = current.handle,
+                        pageIndex = pageIndex,
+                        pageCount = current.handle.pageCount,
+                        targetWidthPx = targetWidthPx
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PdfPageCard(
+    handle: PdfHandle,
+    pageIndex: Int,
+    pageCount: Int,
+    targetWidthPx: Int
+) {
+    val pageState by produceState<Pair<Bitmap, Float>?>(null, handle, pageIndex, targetWidthPx) {
+        value = try {
+            withContext(Dispatchers.IO) {
+                handle.mutex.withLock {
+                    handle.renderer.openPage(pageIndex).use { page ->
+                        val ratio = (page.width.coerceAtLeast(1).toFloat() / page.height.coerceAtLeast(1).toFloat())
+                            .coerceIn(0.25f, 4f)
+                        val w = targetWidthPx
+                        val h = (w / ratio).roundToInt().coerceAtLeast(1)
+                        val bmp = createBitmap(w, h)
+                        bmp.eraseColor(AndroidColor.WHITE)
+                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        bmp to ratio
+                    }
+                }
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = Color.White,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            val rendered = pageState
+            if (rendered != null) {
+                Image(
+                    bitmap = rendered.first.asImageBitmap(),
+                    contentDescription = "PDF page ${pageIndex + 1} of $pageCount",
+                    contentScale = ContentScale.FillWidth,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(rendered.second)
+                )
+            } else {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(360.dp)
+                ) {
+                    OrchCenteredShimmer()
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = "${pageIndex + 1} / $pageCount",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }

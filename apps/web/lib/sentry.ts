@@ -4,6 +4,7 @@ import {
   scrubSecretValue,
   scrubSentryBreadcrumb,
   scrubSentryEvent,
+  scrubSentryLog,
   scrubSentrySpan,
 } from '@orch/protocol'
 import * as Sentry from '@sentry/nextjs'
@@ -26,6 +27,7 @@ export function createWebSentryOptions(
   | 'beforeSend'
   | 'beforeBreadcrumb'
   | 'beforeSendSpan'
+  | 'beforeSendLog'
 > {
   const isProd = process.env.NODE_ENV === 'production'
   return {
@@ -49,13 +51,19 @@ export function createWebSentryOptions(
     beforeSendSpan(span) {
       return scrubSentrySpan(span)
     },
+    beforeSendLog(log) {
+      return scrubSentryLog(log)
+    },
   }
 }
 
 export function initWebRuntimeSentry(runtimeTag: 'nextjs-server' | 'nextjs-edge'): void {
   const dsn = resolveWebSentryDsn()
   if (!dsn || Sentry.getClient()) return
-  Sentry.init(createWebSentryOptions(runtimeTag, dsn))
+  Sentry.init({
+    ...createWebSentryOptions(runtimeTag, dsn),
+    integrations: [Sentry.consoleLoggingIntegration({ levels: ['warn', 'error'] })],
+  })
 }
 
 export interface WebSentryContext {

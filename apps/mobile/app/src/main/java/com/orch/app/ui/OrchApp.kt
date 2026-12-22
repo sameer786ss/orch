@@ -57,8 +57,6 @@ import com.orch.app.ui.theme.LocalOrchAdaptiveInfo
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.drawerEndBorder
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 
@@ -90,7 +88,6 @@ fun OrchApp(
     val focusManager = LocalFocusManager.current
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     var drawerHasFocus by remember { mutableStateOf(false) }
-    val drawerHazeState = rememberHazeState()
     val snackbar = remember { SnackbarHostState() }
     var sheet by rememberSaveable { mutableStateOf(Sheet.None) }
     var screen by rememberSaveable { mutableStateOf(AppScreen.Chat) }
@@ -163,7 +160,6 @@ fun OrchApp(
             userName = userName,
             userPhotoUrl = userPhotoUrl,
             onConnectorsScreen = screen == AppScreen.Connectors,
-            drawerHazeState = if (isExpanded) null else drawerHazeState,
             onNewChat = {
                 val targetUri = vm.workspace.value.activeWorkspaceUri
                 val targetLabel = vm.workspace.value.activeWorkspaceLabel
@@ -199,9 +195,7 @@ fun OrchApp(
 
     val mainBody: @Composable () -> Unit = {
         Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .then(if (isExpanded) Modifier else Modifier.hazeSource(state = drawerHazeState))
+            modifier = Modifier.fillMaxSize()
         ) {
             Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                 ChatPaneHost(

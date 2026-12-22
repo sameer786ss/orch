@@ -12,7 +12,6 @@ import {
   type FileSearchMatchDto,
 } from "@orch/protocol";
 import { rgPath as bundledRgPath } from "@vscode/ripgrep";
-import fg from "fast-glob";
 import ignore from "ignore";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
@@ -316,38 +315,42 @@ export class LocalExecDriver implements ExecutionDriver {
     }
     await assertNoSymlinkEscape(rootReal, fullPath);
     const ig = await createIgnoreFilter(rootReal);
-    const ignorePatterns = Array.from(SKIP_DIRS).map((d) => `**/${d}/**`);
-
-    const rawEntries = await fg("**/*", {
-      cwd: fullPath,
-      dot: true,
-      deep: depth ?? (dir && dir !== "." ? 2 : 6),
-      onlyFiles: false,
-      markDirectories: false,
-      followSymbolicLinks: false,
-      stats: true,
-      ignore: ignorePatterns,
-    });
-
+    const maxDepth = depth ?? (dir && dir !== "." ? 2 : 6);
     const entries: DirEntryDto[] = [];
     let truncated = false;
-    for (const item of rawEntries) {
-      const absItem = path.join(fullPath, item.path);
-      const relFromRoot = normalizeRel(path.relative(rootReal, absItem));
-      const isDir = item.dirent.isDirectory();
-      if (!relFromRoot || ig.ignores(isDir ? `${relFromRoot}/` : relFromRoot)) continue;
-      entries.push({
-        name: item.name,
-        path: relFromRoot,
-        isDir,
-        sizeBytes: isDir ? null : item.stats?.size ?? null,
-        modifiedAt: item.stats?.mtime ? item.stats.mtime.toISOString() : null,
-      });
-      if (entries.length >= MAX_DIR_ENTRIES) {
-        truncated = true;
-        break;
+
+    const walk = async (currentDir: string, currentDepth: number): Promise<void> => {
+      if (truncated || currentDepth > maxDepth) return;
+      const dirents = await fs.readdir(currentDir, { withFileTypes: true }).catch(() => []);
+      for (const dirent of dirents) {
+        if (truncated) return;
+        if (dirent.isSymbolicLink()) continue;
+        const isDir = dirent.isDirectory();
+        if (isDir && SKIP_DIRS.has(dirent.name)) continue;
+        const absItem = path.join(currentDir, dirent.name);
+        const relFromRoot = normalizeRel(path.relative(rootReal, absItem));
+        if (!relFromRoot || ig.ignores(isDir ? `${relFromRoot}/` : relFromRoot)) continue;
+
+        const st = await fs.lstat(absItem).catch(() => null);
+        if (!st || st.isSymbolicLink()) continue;
+        entries.push({
+          name: dirent.name,
+          path: relFromRoot,
+          isDir,
+          sizeBytes: isDir ? null : st.size,
+          modifiedAt: st.mtime.toISOString(),
+        });
+        if (entries.length >= MAX_DIR_ENTRIES) {
+          truncated = true;
+          return;
+        }
+        if (isDir && currentDepth < maxDepth) {
+          await walk(absItem, currentDepth + 1);
+        }
       }
-    }
+    };
+
+    await walk(fullPath, 1);
     return { entries: sortDirEntries(entries), truncated };
   }
 

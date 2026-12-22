@@ -100,9 +100,6 @@ import com.orch.app.ui.theme.OrchMotion
 import com.orch.app.ui.theme.obsidianAmbientBackdrop
 import com.orch.app.ui.theme.obsidianGlass
 import com.orch.app.ui.theme.obsidianTopScrim
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -146,7 +143,6 @@ fun ChatScreen(
     onNotify: (String) -> Unit = {},
     onComposerClearanceChanged: (Dp) -> Unit = {}
 ) {
-    val hazeState = rememberHazeState()
     val density = LocalDensity.current
     var topBarHeightPx by remember { mutableIntStateOf(0) }
     var capsuleHeightPx by remember { mutableIntStateOf(0) }
@@ -188,7 +184,6 @@ fun ChatScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         MessageList(
-            hazeState = hazeState,
             chat = chat,
             submittingInteractions = submittingInteractions,
             connectorIcons = connectorIcons,
@@ -204,7 +199,6 @@ fun ChatScreen(
         )
 
         TopBar(
-            hazeState = hazeState,
             title = title,
             workspaceLabel = chat.workspaceName,
             showMenuButton = showMenuButton,
@@ -224,7 +218,6 @@ fun ChatScreen(
                 .fillMaxWidth()
         ) {
             Composer(
-                hazeState = hazeState,
                 threadId = chat.threadId,
                 placeholder = when {
                     chat.loading -> "Loading chat…"
@@ -275,7 +268,6 @@ fun ChatScreen(
 
 @Composable
 private fun TopBar(
-    hazeState: HazeState,
     title: String,
     workspaceLabel: String,
     showMenuButton: Boolean,
@@ -300,7 +292,6 @@ private fun TopBar(
                 .fillMaxWidth()
                 .heightIn(min = OrchDimens.TopBarHeight)
                 .obsidianGlass(
-                    hazeState = hazeState,
                     shape = CircleShape,
                     tintAlpha = 0.12f,
                     strongBorder = true
@@ -451,7 +442,6 @@ private data class AutoFollowSnap(
 
 @Composable
 private fun MessageList(
-    hazeState: HazeState,
     chat: ChatUi,
     submittingInteractions: Set<String>,
     connectorIcons: Map<String, String>,
@@ -552,7 +542,6 @@ private fun MessageList(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .hazeSource(state = hazeState)
                     .obsidianAmbientBackdrop(intensity = if (rows.isEmpty()) 1.15f else 0.72f)
             ) {
                 AnimatedContent(
@@ -645,7 +634,6 @@ private fun MessageList(
                         modifier = Modifier
                             .size(44.dp)
                             .obsidianGlass(
-                                hazeState = hazeState,
                                 shape = CircleShape,
                                 tintAlpha = 0.14f,
                                 strongBorder = true
