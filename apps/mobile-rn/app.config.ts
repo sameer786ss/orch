@@ -97,7 +97,6 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     ],
     "@config-plugins/react-native-blob-util",
     "@config-plugins/react-native-pdf",
-    "@notifee/react-native",
     "./plugins/withOrchAndroid",
   ];
 
@@ -169,10 +168,6 @@ export default ({ config }: ConfigContext): ExpoConfig => {
           category: ["BROWSABLE", "DEFAULT"],
         },
       ],
-    },
-    notification: {
-      icon: "./assets/images/notification-icon.png",
-      color: "#FC461A",
     },
     plugins,
     extra: {
