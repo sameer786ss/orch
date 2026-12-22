@@ -6,7 +6,7 @@ const dsn = resolveWebSentryDsn()
 if (dsn && !Sentry.getClient()) {
   const cloudApiOrigin = new URL(DEFAULT_CLOUD_API_URL).origin
   Sentry.init({
-    ...createWebSentryOptions('web-auth', dsn),
+    ...createWebSentryOptions(dsn),
     tracePropagationTargets: [cloudApiOrigin, /^\//],
     integrations: [
       Sentry.browserTracingIntegration(),

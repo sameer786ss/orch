@@ -5,26 +5,12 @@ import io.sentry.Breadcrumb
 import io.sentry.Sentry
 import io.sentry.SentryLevel
 import kotlinx.coroutines.CancellationException
-import java.io.EOFException
-import java.net.ConnectException
-import java.net.SocketException
-import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 
-private fun Throwable.isTransientNetworkFailure(): Boolean {
-    for (cause in generateSequence(this) { it.cause }) {
-        when (cause) {
-            is CancellationException,
-            is UnknownHostException,
-            is SocketException,
-            is ConnectException,
-            is SocketTimeoutException,
-            is EOFException -> return true
-            is OrchApiException -> if (cause.code == "OFFLINE" || cause.code == "TIMEOUT") return true
-        }
+private fun Throwable.shouldIgnoreSentryReport(): Boolean =
+    generateSequence(this) { it.cause }.any {
+        it is CancellationException || it is UnknownHostException
     }
-    return false
-}
 
 object OrchSentry {
     fun addBreadcrumb(
@@ -52,7 +38,7 @@ object OrchSentry {
         extras: Map<String, Any?> = emptyMap(),
         level: SentryLevel = SentryLevel.ERROR,
     ) {
-        if (error.isTransientNetworkFailure()) return
+        if (error.shouldIgnoreSentryReport()) return
 
         Sentry.withScope { scope ->
             scope.level = level

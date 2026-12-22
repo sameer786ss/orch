@@ -68,13 +68,13 @@ import com.orch.app.protocol.model.ToolIcon
 import com.orch.app.protocol.model.WorkedToolCallStatus
 import com.orch.app.ui.components.OrchBanner
 import com.orch.app.ui.components.OrchCopyButton
+import com.orch.app.ui.components.OrchShimmerText
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.icons.FileIcon
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchMotion
-import com.orch.app.ui.theme.OrchShimmerText
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -317,7 +317,7 @@ private fun liveWorkStatus(items: List<WorkedItem>): String {
                 .replace(Whitespace, " ")
                 .trim()
             val prefix = if (item.status == WorkedToolCallStatus.WAITING_APPROVAL) {
-                "Waiting approval: ${item.display.activeLabel}"
+                "Waiting approval: ${item.display.label}"
             } else {
                 item.display.activeLabel
             }
@@ -340,13 +340,14 @@ private fun WorkBlock(
     val open = toggled ?: row.live
     val liveMs = rememberLiveDurationMs(row.live, row.startedAt, row.finishedAt, row.durationMs)
     val dur = formatDurationSeconds(liveMs, live = row.live)
+    val stepCount = if (row.items.isNotEmpty()) "${row.items.size} ${if (row.items.size == 1) "step" else "steps"}" else null
     val title = when {
         row.live -> {
             val status = liveWorkStatus(row.items)
             if (dur != null) "$status · $dur" else status
         }
-        row.stopped -> if (dur != null) "Stopped · $dur" else "Stopped"
-        else -> if (dur != null) "Worked for $dur" else "Worked"
+        row.stopped -> listOfNotNull("Stopped", dur, stepCount).joinToString(" · ")
+        else -> listOfNotNull(if (dur != null) "Worked for $dur" else "Worked", stepCount).joinToString(" · ")
     }
 
     val chevronRotation by animateFloatAsState(
@@ -452,8 +453,65 @@ private fun CompactionBanner(block: TimelineBlock.Compaction) {
     }
     if (live) {
         OrchShimmerText(text = label)
-    } else {
+        return
+    }
+    val summary = block.summary?.trim()?.takeIf { it.isNotEmpty() }
+    if (summary == null) {
         OrchBanner(text = label, isError = block.status == "failed")
+        return
+    }
+    var expanded by rememberSaveable(block.id) { mutableStateOf(false) }
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 90f else 0f,
+        animationSpec = OrchMotion.SnappyFloat,
+        label = "compactionChevron"
+    )
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .heightIn(min = 26.dp)
+                .clip(MaterialTheme.shapes.extraSmall)
+                .clickable(role = Role.Button) { expanded = !expanded }
+                .padding(vertical = 2.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontWeight = FontWeight.Medium,
+                    fontFeatureSettings = "tnum"
+                ),
+                color = if (block.status == "failed") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            Codicon(
+                glyph = Codicons.ChevronRight,
+                contentDescription = if (expanded) "Collapse summary" else "Expand summary",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                size = 15.dp,
+                autoMirror = true,
+                modifier = Modifier.rotate(chevronRotation)
+            )
+        }
+        AnimatedVisibility(
+            visible = expanded,
+            enter = OrchMotion.DisclosureEnter,
+            exit = OrchMotion.DisclosureExit
+        ) {
+            SelectionContainer {
+                Box(modifier = Modifier.padding(start = 12.dp, top = 4.dp, bottom = 4.dp)) {
+                    ChatMarkdown(
+                        text = summary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        compact = true,
+                        incremental = false
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -609,7 +667,7 @@ private fun ToolRow(
                 )
             } else {
                 Text(
-                    text = display.label,
+                    text = display.label.ifBlank { item.toolName },
                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

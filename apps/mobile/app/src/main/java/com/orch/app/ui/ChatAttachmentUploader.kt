@@ -5,8 +5,9 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Base64
 import android.util.Base64OutputStream
-import android.webkit.MimeTypeMap
 import com.orch.app.data.OrchSentry
+import com.orch.app.data.extractFileExtension
+import com.orch.app.data.resolveFileMime
 import com.orch.app.protocol.apiError
 import com.orch.app.protocol.model.AttachmentInput
 import com.orch.app.protocol.model.ClientLimits
@@ -39,10 +40,8 @@ class ChatAttachmentUploader(
         }
         if (size < 0) size = resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
         if (size < 0) resolver.openInputStream(uri)?.use { } ?: return null
-        val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
-        val mime = (resolver.getType(uri)?.takeIf { it.isNotBlank() }
-            ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
-            ?: "").lowercase(Locale.ROOT)
+        val ext = extractFileExtension(name)
+        val mime = resolveFileMime(ext, resolver.getType(uri)).lowercase(Locale.ROOT)
         val isImage = activeLimits.imageExtensions.any { it.equals(ext, ignoreCase = true) } || mime.startsWith("image/")
         PendingAttachment(uri, name, size.coerceAtLeast(0L), isImage)
     }.onFailure { err ->
@@ -90,10 +89,8 @@ class ChatAttachmentUploader(
                         }
                     }
                 }
-                val ext = item.name.substringAfterLast('.', "").lowercase(Locale.ROOT)
-                val mimeType = resolver.getType(item.uri)?.takeIf { it.isNotBlank() }
-                    ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
-                    ?: "application/octet-stream"
+                val ext = extractFileExtension(item.name)
+                val mimeType = resolveFileMime(ext, resolver.getType(item.uri))
                 val base64 = bos.toString(Charsets.US_ASCII.name())
                 out += AttachmentInput(
                     name = item.name,

@@ -1,12 +1,4 @@
-import {
-  ORCH_VERSION,
-  scrubSecretText,
-  scrubSecretValue,
-  scrubSentryBreadcrumb,
-  scrubSentryEvent,
-  scrubSentryLog,
-  scrubSentrySpan,
-} from '@orch/protocol'
+import { ORCH_VERSION } from '@orch/protocol'
 import * as Sentry from '@sentry/nextjs'
 
 export function resolveWebSentryDsn(): string {
@@ -14,56 +6,34 @@ export function resolveWebSentryDsn(): string {
 }
 
 export function createWebSentryOptions(
-  runtimeTag: string,
   dsn: string,
 ): Pick<
   Sentry.BrowserOptions,
   | 'dsn'
   | 'release'
   | 'environment'
+  | 'sendDefaultPii'
+  | 'enableLogs'
   | 'attachStacktrace'
   | 'tracesSampleRate'
   | 'initialScope'
-  | 'beforeSend'
-  | 'beforeBreadcrumb'
-  | 'beforeSendSpan'
-  | 'beforeSendLog'
 > {
   const isProd = process.env.NODE_ENV === 'production'
   return {
     dsn,
     release: `orch-site@${ORCH_VERSION}`,
     environment: isProd ? 'production' : 'development',
+    sendDefaultPii: true,
+    enableLogs: true,
     attachStacktrace: true,
-    tracesSampleRate: isProd ? 0.2 : 1.0,
+    tracesSampleRate: 1.0,
     initialScope: {
       tags: {
-        runtime: runtimeTag,
+        runtime: 'web-auth',
         surface: 'orch.live',
       },
     },
-    beforeSend(event) {
-      return scrubSentryEvent(event)
-    },
-    beforeBreadcrumb(breadcrumb) {
-      return scrubSentryBreadcrumb(breadcrumb)
-    },
-    beforeSendSpan(span) {
-      return scrubSentrySpan(span)
-    },
-    beforeSendLog(log) {
-      return scrubSentryLog(log)
-    },
   }
-}
-
-export function initWebRuntimeSentry(runtimeTag: 'nextjs-server' | 'nextjs-edge'): void {
-  const dsn = resolveWebSentryDsn()
-  if (!dsn || Sentry.getClient()) return
-  Sentry.init({
-    ...createWebSentryOptions(runtimeTag, dsn),
-    integrations: [Sentry.consoleLoggingIntegration({ levels: ['warn', 'error'] })],
-  })
 }
 
 export interface WebSentryContext {
@@ -84,7 +54,7 @@ export function addWebBreadcrumb(
   Sentry.addBreadcrumb({
     category,
     message,
-    data: data ? (scrubSecretValue(data) as Record<string, unknown>) : undefined,
+    data,
     level,
   })
 }
@@ -92,7 +62,7 @@ export function addWebBreadcrumb(
 export function captureWebError(err: unknown, context: WebSentryContext): void {
   if (!Sentry.getClient()) return
   if (err instanceof DOMException && err.name === 'AbortError') return
-  const errorObj = err instanceof Error ? err : new Error(String(err))
+  const errorObj = err instanceof Error ? err : new Error(String(err), { cause: err })
   const code =
     typeof (err as { code?: unknown })?.code === 'string'
       ? (err as { code: string }).code
@@ -108,6 +78,9 @@ export function captureWebError(err: unknown, context: WebSentryContext): void {
     scope.setTag('orch.action', context.action)
     if (code) scope.setTag('orch.error_code', code)
     if (status !== undefined) scope.setTag('http.status_code', String(status))
+    if (!(err instanceof Error) && err !== undefined) {
+      scope.setExtra('rawError', err)
+    }
     if (context.tags) {
       for (const [k, v] of Object.entries(context.tags)) {
         if (v !== undefined) scope.setTag(k, String(v))
@@ -115,7 +88,7 @@ export function captureWebError(err: unknown, context: WebSentryContext): void {
     }
     if (context.extra) {
       for (const [k, v] of Object.entries(context.extra)) {
-        scope.setExtra(k, scrubSecretValue(v))
+        scope.setExtra(k, v)
       }
     }
     Sentry.captureException(errorObj)
@@ -135,9 +108,9 @@ export function captureWebMessage(message: string, context: WebSentryContext): v
     }
     if (context.extra) {
       for (const [k, v] of Object.entries(context.extra)) {
-        scope.setExtra(k, scrubSecretValue(v))
+        scope.setExtra(k, v)
       }
     }
-    Sentry.captureMessage(scrubSecretText(message))
+    Sentry.captureMessage(message)
   })
 }

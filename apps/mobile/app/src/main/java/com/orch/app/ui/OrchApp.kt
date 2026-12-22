@@ -11,10 +11,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.MaterialTheme
@@ -158,6 +161,7 @@ fun OrchApp(
         DrawerHost(
             vm = vm,
             userName = userName,
+            userEmail = userEmail,
             userPhotoUrl = userPhotoUrl,
             onConnectorsScreen = screen == AppScreen.Connectors,
             onNewChat = {
@@ -317,7 +321,7 @@ fun OrchApp(
             Modifier
                 .align(Alignment.BottomCenter)
                 .widthIn(max = OrchDimens.ContentMaxWidth)
-                .navigationBarsPadding()
+                .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
                 .padding(horizontal = OrchDimens.ScreenPadding, vertical = 12.dp)
         }
 

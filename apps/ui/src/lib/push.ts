@@ -53,7 +53,7 @@ export async function registerWebPush(
       },
     });
     if (error) {
-      captureSentryError(new Error(errorMessage(error)), {
+      captureSentryError(new Error(errorMessage(error), { cause: error }), {
         area: "push",
         action: "register",
         level: "warning",

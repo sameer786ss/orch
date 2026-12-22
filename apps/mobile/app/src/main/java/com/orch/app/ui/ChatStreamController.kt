@@ -34,14 +34,14 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-class ChatStreamViewModel(
+class ChatStreamController(
     private val scope: CoroutineScope,
     private val core: CoreBridge,
     private val preferences: OrchPreferences,
     resolver: ContentResolver,
     private val workspaceState: MutableStateFlow<WorkspaceUi>,
     private val chatState: MutableStateFlow<ChatUi>,
-    private val sessionsVm: SessionsViewModel,
+    private val sessionsController: SessionsController,
     private val onWorkspaceResolved: (workspaceUri: String, workspaceLabel: String) -> Unit,
     private val emitNotice: (String) -> Unit,
     private val reportError: (Throwable) -> Unit
@@ -64,6 +64,8 @@ class ChatStreamViewModel(
     private var loadingThreadId: String? = null
     private var userChangedModel = false
     private var userChangedEffort = false
+    private var defaultModelId: String? = null
+    private var defaultThinkingEffort: ThinkingLevel? = null
     private val pendingLoadEvents = mutableListOf<UserEvent>()
 
     private fun activeLimits(): ClientLimits = limits ?: ClientLimits(
@@ -83,6 +85,8 @@ class ChatStreamViewModel(
         val selected = list.firstOrNull { it.id == preferredId } ?: list.first()
         val preferredEffort = if (userChangedEffort) current.thinkingEffort else (savedEffort ?: current.thinkingEffort)
         val effort = resolveThinkingEffort(selected, preferredEffort)
+        if (!userChangedModel) defaultModelId = selected.id
+        if (!userChangedEffort) defaultThinkingEffort = effort
         _modelUi.value = ModelUi(models = list, selectedModelId = selected.id, thinkingEffort = effort)
     }
 
@@ -107,6 +111,8 @@ class ChatStreamViewModel(
         val model = current.models.firstOrNull { it.id == id } ?: return
         val nextEffort = resolveThinkingEffort(model, current.thinkingEffort)
         userChangedModel = true
+        defaultModelId = model.id
+        defaultThinkingEffort = nextEffort
         _modelUi.value = current.copy(selectedModelId = model.id, thinkingEffort = nextEffort)
         persistModelConfig(chatState.value.threadId)
     }
@@ -116,6 +122,7 @@ class ChatStreamViewModel(
         val model = current.models.firstOrNull { it.id == current.selectedModelId } ?: return
         val resolved = resolveThinkingEffort(model, effort)
         userChangedEffort = true
+        defaultThinkingEffort = resolved
         _modelUi.value = current.copy(thinkingEffort = resolved)
         persistModelConfig(chatState.value.threadId)
     }
@@ -125,7 +132,7 @@ class ChatStreamViewModel(
         chatState.update {
             it.copy(
                 workspaceUri = workspaceUri.ifBlank { OrchConstants.CLOUD_DEFAULT_WORKSPACE },
-                workspaceLabel = workspaceLabel.ifBlank { DEFAULT_WORKSPACE_NAME },
+                workspaceLabel = workspaceLabel.ifBlank { OrchConstants.DEFAULT_WORKSPACE_LABEL },
             )
         }
     }
@@ -138,20 +145,28 @@ class ChatStreamViewModel(
         loadingThreadId = null
         pendingLoadEvents.clear()
         val uri = workspaceUri.ifBlank { OrchConstants.CLOUD_DEFAULT_WORKSPACE }
-        val label = workspaceLabel.ifBlank { DEFAULT_WORKSPACE_NAME }
+        val label = workspaceLabel.ifBlank { OrchConstants.DEFAULT_WORKSPACE_LABEL }
         chatState.value = ChatUi(
             workspaceUri = uri,
             workspaceLabel = label,
         )
         _attachments.value = emptyList()
+        _modelUi.update { cur ->
+            if (cur.models.isEmpty()) return@update cur
+            val selected = defaultModelId?.let { id -> cur.models.firstOrNull { it.id == id } }
+                ?: cur.models.first()
+            val effort = resolveThinkingEffort(selected, defaultThinkingEffort ?: cur.thinkingEffort)
+            cur.copy(selectedModelId = selected.id, thinkingEffort = effort)
+        }
     }
 
     fun openThread(id: String, force: Boolean = false) {
         val cleanId = id.trim()
         if (cleanId.isEmpty()) return
-        if (!force && chatState.value.threadId == cleanId && !chatState.value.loading && !chatState.value.loadFailed) return
+        val previous = chatState.value
+        if (!force && previous.threadId == cleanId && !previous.loading && !previous.loadFailed) return
         loadJob?.cancel()
-        if (chatState.value.threadId != cleanId) {
+        if (previous.threadId != cleanId) {
             _attachments.value = emptyList()
         }
         val cached = workspaceState.value.sessions.firstOrNull { it.id == cleanId }
@@ -159,19 +174,30 @@ class ChatStreamViewModel(
         val fallbackLabel = cached?.workspaceLabel ?: workspaceState.value.activeWorkspaceLabel
         loadingThreadId = cleanId
         pendingLoadEvents.clear()
-        chatState.value = ChatUi(
-            threadId = cleanId,
-            thread = cached,
-            workspaceUri = fallbackUri,
-            workspaceLabel = fallbackLabel,
-            loading = true,
-        )
+        chatState.value = if (previous.threadId == cleanId) {
+            ChatUi(
+                conversationKey = previous.conversationKey,
+                threadId = cleanId,
+                thread = cached,
+                workspaceUri = fallbackUri,
+                workspaceLabel = fallbackLabel,
+                loading = true,
+            )
+        } else {
+            ChatUi(
+                threadId = cleanId,
+                thread = cached,
+                workspaceUri = fallbackUri,
+                workspaceLabel = fallbackLabel,
+                loading = true,
+            )
+        }
 
         loadJob = scope.launch {
             runCatchingSuspend { core.api.getThread(cleanId) }
                 .onSuccess { snap ->
                     if (chatState.value.threadId != cleanId) return@onSuccess
-                    sessionsVm.upsertThread(snap.thread)
+                    sessionsController.upsertThread(snap.thread)
                     onWorkspaceResolved(snap.thread.workspaceUri, snap.thread.workspaceLabel)
                     applyRemoteModelChange(snap.thread.modelId, snap.thread.thinkingLevel)
                     val buffered = pendingLoadEvents.toList()
@@ -265,7 +291,7 @@ class ChatStreamViewModel(
                             thinkingLevel = thinking,
                         )
                     )
-                    sessionsVm.upsertThread(created)
+                    sessionsController.upsertThread(created)
                     if (chatState.value.threadId != null) {
                         return@runCatchingSuspend false
                     }
@@ -396,17 +422,17 @@ class ChatStreamViewModel(
     }
 
     fun deleteThread(threadId: String) {
-        if (!sessionsVm.markDeleting(threadId)) return
+        if (!sessionsController.markDeleting(threadId)) return
         scope.launch {
             runCatchingSuspend { core.api.deleteThread(threadId) }
                 .onSuccess {
-                    sessionsVm.removeDeleted(threadId)
+                    sessionsController.removeDeleted(threadId)
                     if (chatState.value.threadId == threadId) {
                         newChat()
                     }
                 }
                 .onFailure { err ->
-                    sessionsVm.unmarkDeleting(threadId)
+                    sessionsController.unmarkDeleting(threadId)
                     reportError(err)
                 }
         }
@@ -476,10 +502,10 @@ class ChatStreamViewModel(
         }
         when (ev) {
             is UserEvent.ThreadCreated -> {
-                sessionsVm.upsertThread(ev.thread)
+                sessionsController.upsertThread(ev.thread)
             }
             is UserEvent.ThreadUpdated -> {
-                sessionsVm.upsertThread(ev.thread)
+                sessionsController.upsertThread(ev.thread)
                 if (chatState.value.threadId == ev.thread.id) {
                     if (threadConfigJob?.isActive != true) {
                         applyRemoteModelChange(ev.thread.modelId, ev.thread.thinkingLevel)
@@ -499,7 +525,7 @@ class ChatStreamViewModel(
                 }
             }
             is UserEvent.ThreadDeleted -> {
-                sessionsVm.removeDeleted(ev.threadId)
+                sessionsController.removeDeleted(ev.threadId)
                 if (chatState.value.threadId == ev.threadId) {
                     newChat()
                 }

@@ -11,10 +11,6 @@ import {
   OrchError,
   SKIP_DIRS,
   isBilledModel,
-  scrubSentryBreadcrumb,
-  scrubSentryEvent,
-  scrubSentryLog,
-  scrubSentrySpan,
   type ApprovalDecision,
   type DesktopAuthTokens,
 } from "@orch/protocol";
@@ -43,28 +39,32 @@ const isProd = process.env.NODE_ENV === "production";
 const desktopVersion = process.env.ORCH_APP_VERSION?.trim() || ORCH_VERSION;
 
 Sentry.init({
+  dsn: process.env.SENTRY_DSN?.trim() || undefined,
   release: `orch-desktop@${desktopVersion}`,
   environment: isProd ? "production" : "development",
-  tracesSampleRate: isProd ? 0.2 : 1.0,
+  sendDefaultPii: true,
+  enableLogs: true,
+  tracesSampleRate: 1.0,
   attachStacktrace: true,
+  includeLocalVariables: true,
   integrations: [
     Sentry.pinoIntegration({ log: { levels: ["info", "warn", "error", "fatal"] } }),
     Sentry.honoIntegration(),
     Sentry.openAIIntegration(),
   ],
-  beforeSend(event) {
-    return scrubSentryEvent(event);
-  },
-  beforeBreadcrumb(breadcrumb) {
-    return scrubSentryBreadcrumb(breadcrumb);
-  },
-  beforeSendSpan(span) {
-    return scrubSentrySpan(span);
-  },
-  beforeSendLog(log) {
-    return scrubSentryLog(log);
-  },
 });
+
+function syncUtilitySentryUser(tokens: DesktopAuthTokens | null): void {
+  if (!tokens) {
+    Sentry.setUser(null);
+    return;
+  }
+  Sentry.setUser({
+    id: tokens.user.id,
+    email: tokens.user.email,
+    username: tokens.user.name ?? undefined,
+  });
+}
 
 function reportUtilityError(
   err: unknown,
@@ -72,11 +72,16 @@ function reportUtilityError(
   extra?: Record<string, unknown>,
 ): void {
   utilityPino.error({ err, context, extra }, "utility error");
+  const normalized =
+    err instanceof Error ? err : new Error(String(err), { cause: err });
   Sentry.withScope((scope) => {
     scope.setTag("orch.area", "utility");
     scope.setTag("orch.context", context);
     if (extra) scope.setExtras(extra);
-    Sentry.captureException(err);
+    if (!(err instanceof Error) && err !== undefined) {
+      scope.setExtra("rawError", err);
+    }
+    Sentry.captureException(normalized);
   });
 }
 
@@ -145,6 +150,7 @@ class LocalUtilityService {
     this.defaultWorkspaceDir = cfg.defaultWorkspaceDir;
     this.cloudApiUrl = cfg.cloudApiUrl.replace(/\/+$/, "");
     this.tokens = cfg.tokens;
+    syncUtilitySentryUser(cfg.tokens);
 
     if (this.initialized) return;
     this.initialized = true;
@@ -375,10 +381,12 @@ class LocalUtilityService {
 
   setTokens(tokens: DesktopAuthTokens | null): void {
     this.tokens = tokens;
+    syncUtilitySentryUser(tokens);
   }
 
   handleRefreshReply(requestId: number | undefined, tokens: DesktopAuthTokens | null): void {
     this.tokens = tokens;
+    syncUtilitySentryUser(tokens);
     if (typeof requestId !== "number") return;
     const pending = this.pendingRefreshes.get(requestId);
     if (!pending) return;
@@ -801,6 +809,7 @@ class LocalUtilityService {
     this.watchers.clear();
     await this.harness?.disposeAll().catch(() => undefined);
     await this.storage?.close().catch(() => undefined);
+    await Sentry.flush(1500).catch(() => undefined);
     if (this.activePort) {
       try {
         this.activePort.close();

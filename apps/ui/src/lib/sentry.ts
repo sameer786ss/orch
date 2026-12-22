@@ -1,23 +1,8 @@
 import * as Sentry from "@sentry/react";
-import {
-  DEFAULT_CLOUD_API_URL,
-  scrubSecretText,
-  scrubSecretValue,
-  scrubSentryBreadcrumb,
-  scrubSentryEvent,
-  scrubSentryLog,
-  scrubSentrySpan,
-} from "@orch/protocol";
+import { DEFAULT_CLOUD_API_URL } from "@orch/protocol";
 import type { AppRuntime } from "./runtime/types";
 import { initPlatformSentry } from "./sentryPlatform";
 import { errorMessage } from "./transport";
-
-const TRANSIENT_NETWORK_ERROR_RE =
-  /^(?:TypeError: )?(?:Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.|network error)$/;
-
-function isTransientNetworkError(error: unknown): boolean {
-  return error instanceof TypeError && TRANSIENT_NETWORK_ERROR_RE.test(error.message);
-}
 
 export function initSentry(
   runtime: Pick<AppRuntime, "sentryRelease" | "sentryPlatform" | "sentryRuntime">,
@@ -30,37 +15,28 @@ export function initSentry(
       dsn,
       release: runtime.sentryRelease,
       environment: import.meta.env.PROD ? "production" : "development",
+      sendDefaultPii: true,
+      enableLogs: true,
       attachStacktrace: true,
-      ignoreErrors: [TRANSIENT_NETWORK_ERROR_RE],
-      tracesSampleRate: import.meta.env.PROD ? 0.2 : 1.0,
+      tracesSampleRate: 1.0,
+      profilesSampleRate: 1.0,
+      replaysSessionSampleRate: 0,
+      replaysOnErrorSampleRate: 1.0,
       tracePropagationTargets: traceTargets,
       integrations: [
         Sentry.browserTracingIntegration(),
+        Sentry.browserProfilingIntegration(),
+        Sentry.replayIntegration({
+          maskAllText: false,
+          blockAllMedia: false,
+        }),
         Sentry.httpClientIntegration({
           failedRequestStatusCodes: [[500, 599]],
           failedRequestTargets: traceTargets,
         }),
         Sentry.consoleLoggingIntegration({ levels: ["warn", "error"] }),
       ],
-      dataCollection: {
-        userInfo: false,
-        cookies: false,
-        httpHeaders: false,
-        httpBodies: [],
-      },
       maxBreadcrumbs: 100,
-      beforeBreadcrumb(breadcrumb) {
-        return scrubSentryBreadcrumb(breadcrumb);
-      },
-      beforeSend(event) {
-        return scrubSentryEvent(event);
-      },
-      beforeSendSpan(span) {
-        return scrubSentrySpan(span);
-      },
-      beforeSendLog(log) {
-        return scrubSentryLog(log);
-      },
     },
     Sentry.init,
   );
@@ -68,8 +44,18 @@ export function initSentry(
   Sentry.setTag("runtime", runtime.sentryRuntime);
 }
 
-export function setSentryUser(id: string | null): void {
-  Sentry.setUser(id ? { id } : null);
+export function setSentryUser(
+  user: { id: string; email?: string | null; name?: string | null } | null,
+): void {
+  Sentry.setUser(
+    user
+      ? {
+          id: user.id,
+          email: user.email ?? undefined,
+          username: user.name ?? undefined,
+        }
+      : null,
+  );
 }
 
 export function addSentryBreadcrumb(
@@ -101,7 +87,7 @@ function isAbortError(error: unknown): boolean {
 }
 
 export function captureSentryError(error: unknown, context: CaptureErrorContext): void {
-  if (isAbortError(error) || isTransientNetworkError(error)) return;
+  if (isAbortError(error)) return;
 
   let normalized: Error;
   let errorCode: string | undefined;
@@ -115,7 +101,7 @@ export function captureSentryError(error: unknown, context: CaptureErrorContext)
       inferredStatus = maybeObj.status;
     }
   } else {
-    normalized = new Error(errorMessage(error));
+    normalized = new Error(errorMessage(error), { cause: error });
     if (typeof error === "object" && error !== null) {
       const obj = error as { code?: unknown; status?: unknown };
       if (typeof obj.code === "string" && obj.code) errorCode = obj.code;
@@ -131,8 +117,11 @@ export function captureSentryError(error: unknown, context: CaptureErrorContext)
     scope.setTag("orch.action", context.action);
     if (errorCode) scope.setTag("orch.error_code", errorCode);
     if (inferredStatus !== undefined) scope.setTag("http.status_code", String(inferredStatus));
+    if (!(error instanceof Error) && error !== undefined) {
+      scope.setExtra("rawError", error);
+    }
     if (context.extra) {
-      scope.setExtras(scrubSecretValue(context.extra) as Record<string, unknown>);
+      scope.setExtras(context.extra);
     }
     Sentry.captureException(normalized);
   });
@@ -148,9 +137,9 @@ export function captureSentryMessage(
     scope.setTag("orch.action", context.action);
     if (context.status !== undefined) scope.setTag("http.status_code", String(context.status));
     if (context.extra) {
-      scope.setExtras(scrubSecretValue(context.extra) as Record<string, unknown>);
+      scope.setExtras(context.extra);
     }
-    Sentry.captureMessage(scrubSecretText(message));
+    Sentry.captureMessage(message);
   });
 }
 

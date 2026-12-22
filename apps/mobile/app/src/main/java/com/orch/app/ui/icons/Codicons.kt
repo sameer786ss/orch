@@ -55,7 +55,6 @@ object Codicons {
     const val FolderOpened: String = "\uEAF7"
     const val Globe: String = "\uEB01"
     const val Graph: String = "\uEB03"
-    const val Loading: String = "\uEB19"
     const val Menu: String = "\uEB94"
     const val Mic: String = "\uEC12"
     const val NewFolder: String = "\uEA80"

@@ -18,7 +18,7 @@ export async function fetchConnectors(): Promise<ComposioToolkitDto[]> {
   const res = await api.GET("/v1/gateway/composio/toolkits");
   if (res.error || !res.data) {
     const err = Object.assign(
-      new Error(errorMessage(res.error ?? "Failed to load connectors")),
+      new Error(errorMessage(res.error ?? "Failed to load connectors"), { cause: res.error }),
       { status: res.response.status },
     );
     captureSentryError(err, { area: "connectors", action: "refresh" });
@@ -84,7 +84,9 @@ export function useConnectToolkitMutation() {
         body: { toolkit: toolkitSlug, callbackUrl },
       });
       if (res.error || !res.data) {
-        const err = new Error(errorMessage(res.error ?? "Failed to start OAuth"));
+        const err = new Error(errorMessage(res.error ?? "Failed to start OAuth"), {
+          cause: res.error,
+        });
         captureSentryError(err, {
           area: "connectors",
           action: "connect_toolkit",
@@ -111,7 +113,7 @@ export function useDisconnectToolkitMutation() {
         params: { path: { id: input.connectionId } },
       });
       if (res.error) {
-        const err = new Error(errorMessage(res.error));
+        const err = new Error(errorMessage(res.error), { cause: res.error });
         captureSentryError(err, {
           area: "connectors",
           action: "disconnect_toolkit",

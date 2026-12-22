@@ -23,9 +23,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -33,13 +31,13 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -49,6 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -88,11 +87,11 @@ import com.orch.app.protocol.model.ApprovalDecision
 import com.orch.app.protocol.model.FileSearchMatch
 import com.orch.app.protocol.model.ModelOption
 import com.orch.app.ui.ChatUi
-import com.orch.app.ui.DEFAULT_WORKSPACE_NAME
 import com.orch.app.ui.PendingAttachment
 import com.orch.app.ui.components.OrchAlertDialog
 import com.orch.app.ui.components.OrchCenteredShimmer
 import com.orch.app.ui.components.OrchEmptyMessage
+import com.orch.app.ui.components.OrchIconButton
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchDimens
@@ -249,8 +248,7 @@ fun ChatScreen(
                 modifier = Modifier
                     .widthIn(max = OrchDimens.ContentMaxWidth + OrchDimens.ScreenPadding * 2)
                     .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .imePadding()
+                    .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
             )
         }
     }
@@ -304,9 +302,9 @@ private fun TopBar(
                 )
         ) {
             if (showMenuButton) {
-                TopBarIconButton(
+                OrchIconButton(
                     icon = Codicons.Menu,
-                    contentDescription = "Threads and workspaces",
+                    contentDescription = "Chats and workspaces",
                     onClick = onMenu,
                     modifier = Modifier.testTag("topbar_menu_button")
                 )
@@ -366,13 +364,13 @@ private fun TopBar(
             Row(
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TopBarIconButton(
+                OrchIconButton(
                     icon = Codicons.FolderOpened,
                     contentDescription = "File explorer",
                     onClick = onOpenExplorer,
                     modifier = Modifier.testTag("topbar_explorer_button")
                 )
-                TopBarIconButton(
+                OrchIconButton(
                     icon = Codicons.Terminal,
                     contentDescription = "Terminal",
                     onClick = onOpenTerminal,
@@ -380,27 +378,6 @@ private fun TopBar(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun TopBarIconButton(
-    icon: String,
-    contentDescription: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    iconSize: Dp = 20.dp
-) {
-    IconButton(
-        onClick = onClick,
-        modifier = modifier.size(OrchDimens.TouchTarget)
-    ) {
-        Codicon(
-            glyph = icon,
-            contentDescription = contentDescription,
-            tint = MaterialTheme.colorScheme.onSurface,
-            size = iconSize
-        )
     }
 }
 
@@ -455,11 +432,7 @@ private fun MessageList(
     onApproveTool: ((String, ApprovalDecision) -> Unit)? = null,
     onRespondQuestion: ((String, String) -> Unit)? = null,
 ) {
-    AnimatedContent(
-        targetState = chat.threadId ?: "new",
-        transitionSpec = { OrchMotion.FadeThrough },
-        label = "chatThreadSwitch"
-    ) { _ ->
+    key(chat.conversationKey) {
         val listState = rememberLazyListState()
         val scope = rememberCoroutineScope()
         val rows = chat.rows
@@ -686,7 +659,7 @@ private fun EmptyState(
             )
         }
         else -> {
-            val headline = if (chat.workspaceName != DEFAULT_WORKSPACE_NAME) {
+            val headline = if (chat.workspaceName != OrchConstants.DEFAULT_WORKSPACE_LABEL) {
                 "What should we work on in ${chat.workspaceName}?"
             } else {
                 "What should we work on?"

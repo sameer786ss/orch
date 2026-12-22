@@ -8,12 +8,12 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.orch.app.BuildConfig
 import com.orch.app.data.ArtifactLoader
 import com.orch.app.data.AuthManager
 import com.orch.app.data.CoreBridge
 import com.orch.app.data.OrchPreferences
 import com.orch.app.data.OrchSentry
+import com.orch.app.protocol.OrchConstants
 import com.orch.app.protocol.UserEvent
 import com.orch.app.protocol.model.BudgetStatus
 import com.orch.app.protocol.model.PushPlatform
@@ -59,22 +59,27 @@ class OrchViewModel(
     private val _notices = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val notices: SharedFlow<String> = _notices.asSharedFlow()
 
-    val connectorsController = ConnectorsViewModel(
+    val connectorsController = ConnectorsController(
         scope = viewModelScope,
         core = core,
         reportError = ::report
     )
 
-    val sessionsController = SessionsViewModel(
+    val sessionsController = SessionsController(
         scope = viewModelScope,
         core = core,
         workspaceState = _workspace,
     )
 
-    private var onWorkspaceSelectedForChat: ((String, String) -> Unit)? = null
-    private var onStartNewChat: ((String, String) -> Unit)? = null
+    private fun handleWorkspaceSelectedForChat(uri: String, label: String) {
+        chatController.onWorkspaceSelected(uri, label)
+    }
 
-    val workspaceController = WorkspaceViewModel(
+    private fun handleStartNewChat(uri: String, label: String) {
+        chatController.newChat(uri, label)
+    }
+
+    val workspaceController = WorkspaceController(
         scope = viewModelScope,
         core = core,
         preferences = preferences,
@@ -83,19 +88,19 @@ class OrchViewModel(
         workspaceState = _workspace,
         currentWorkspaceUri = { _chat.value.workspaceUri },
         isThreadStarted = { _chat.value.threadId != null },
-        onWorkspaceSelectedForChat = { uri, label -> onWorkspaceSelectedForChat?.invoke(uri, label) },
-        onStartNewChat = { uri, label -> onStartNewChat?.invoke(uri, label) },
+        onWorkspaceSelectedForChat = ::handleWorkspaceSelectedForChat,
+        onStartNewChat = ::handleStartNewChat,
         emitNotice = ::emitNotice,
     )
 
-    val chatController = ChatStreamViewModel(
+    val chatController = ChatStreamController(
         scope = viewModelScope,
         core = core,
         preferences = preferences,
         resolver = resolver,
         workspaceState = _workspace,
         chatState = _chat,
-        sessionsVm = sessionsController,
+        sessionsController = sessionsController,
         onWorkspaceResolved = { uri, label -> workspaceController.syncActiveWorkspace(uri, label) },
         emitNotice = ::emitNotice,
         reportError = ::report
@@ -110,9 +115,6 @@ class OrchViewModel(
     private var pushRegistered = false
 
     init {
-        onWorkspaceSelectedForChat = chatController::onWorkspaceSelected
-        onStartNewChat = chatController::newChat
-
         bootstrapAll()
         viewModelScope.launch {
             core.userEvents.collect(::handleUserEvent)
@@ -228,6 +230,7 @@ class OrchViewModel(
                     message = "User event stream requested full resync",
                     level = SentryLevel.WARNING
                 )
+                core.clearLastEventId()
                 workspaceController.refreshWorkspaces()
                 sessionsController.refreshSessions()
                 refreshBudget()
@@ -259,7 +262,7 @@ class OrchViewModel(
     }
 
     fun onOAuthRedirect(uri: Uri) {
-        val expectedHost = BuildConfig.ORCH_WEB_BASE_URL.toUri().host
+        val expectedHost = OrchConstants.DEFAULT_WEB_APP_URL.toUri().host
         if (!uri.scheme.equals("https", ignoreCase = true)) return
         if (expectedHost.isNullOrBlank() || !uri.host.equals(expectedHost, ignoreCase = true)) return
         if (uri.path?.trim('/') != "oauth/composio") return

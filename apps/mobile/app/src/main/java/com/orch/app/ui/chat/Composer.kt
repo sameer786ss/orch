@@ -77,13 +77,13 @@ import com.orch.app.protocol.runCatchingSuspend
 import com.orch.app.ui.PendingAttachment
 import com.orch.app.ui.components.OrchCircleIconButton
 import com.orch.app.ui.components.OrchDivider
+import com.orch.app.ui.components.OrchShimmerText
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.icons.FileIcon
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchMotion
-import com.orch.app.ui.theme.OrchShimmerText
 import com.orch.app.ui.theme.OrchTheme
 import com.orch.app.ui.theme.obsidianGlass
 import com.orch.app.voice.VoicePromptRecorder

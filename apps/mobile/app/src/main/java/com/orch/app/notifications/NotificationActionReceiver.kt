@@ -7,11 +7,12 @@ import android.content.Intent
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
-import com.orch.app.BuildConfig
 import com.orch.app.OrchApplication
 import com.orch.app.R
 import com.orch.app.data.OrchSentry
+import com.orch.app.protocol.OrchConstants
 import com.orch.app.protocol.OrchNetwork
+import com.orch.app.protocol.OrchNetwork.awaitResponse
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -73,15 +74,14 @@ class NotificationActionReceiver : BroadcastReceiver() {
         receiverScope.launch {
             try {
                 withTimeout(BROADCAST_TIMEOUT_MS) {
-                    val cleanBase = BuildConfig.CLOUD_API_URL.trimEnd('/')
+                    val cleanBase = OrchConstants.DEFAULT_CLOUD_API_URL.trimEnd('/')
                     val encodedId = URLEncoder.encode(interactionId, "UTF-8").replace("+", "%20")
-                    val body = payload.toString().toRequestBody("application/json".toMediaType())
+                    val body = payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
                     val req = Request.Builder()
                         .url("$cleanBase/v1/interactions/$encodedId/respond")
                         .post(body)
                         .build()
-                    val call = actionOkHttp.newCall(req)
-                    call.execute().use { resp ->
+                    actionOkHttp.newCall(req).awaitResponse().use { resp ->
                         if (resp.isSuccessful || resp.code == 404 || resp.code == 409) {
                             manager?.cancel(notificationTag, OrchFirebaseMessagingService.NOTIF_ID_INTERACTION)
                             manager?.cancel("err:$notificationTag", OrchFirebaseMessagingService.NOTIF_ID_INTERACTION)

@@ -83,7 +83,6 @@ fun UpdateDialog(
         onDismiss = onLater,
         confirmLabel = confirmLabel,
         onConfirm = onConfirm,
-        confirmColor = MaterialTheme.colorScheme.primary,
         dismissLabel = dismissLabel,
         cancellable = cancellable
     ) {

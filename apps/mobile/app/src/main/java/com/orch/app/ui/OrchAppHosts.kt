@@ -6,12 +6,15 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.VerticalDivider
@@ -55,6 +58,7 @@ internal enum class Sheet { None, Attach, Workspaces, NewWorkspace, Files, Termi
 internal fun DrawerHost(
     vm: OrchViewModel,
     userName: String?,
+    userEmail: String?,
     userPhotoUrl: String?,
     onConnectorsScreen: Boolean,
     onNewChat: () -> Unit,
@@ -88,6 +92,7 @@ internal fun DrawerHost(
         onRetry = vm::retryBootstrapIfNeeded,
         activeId = activeThreadId,
         userName = userName,
+        userEmail = userEmail,
         userPhotoUrl = userPhotoUrl,
         budget = budget,
         onConnectorsScreen = onConnectorsScreen,
@@ -221,8 +226,7 @@ internal fun DockedInspectorHost(
             .fillMaxHeight()
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
-            .navigationBarsPadding()
-            .imePadding()
+            .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
     ) {
         AnimatedContent(
             targetState = panelKey,

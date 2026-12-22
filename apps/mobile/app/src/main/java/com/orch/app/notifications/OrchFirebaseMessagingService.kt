@@ -11,15 +11,12 @@ import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
-import com.orch.app.BuildConfig
 import com.orch.app.MainActivity
 import com.orch.app.OrchApplication
 import com.orch.app.R
 import com.orch.app.data.AuthManager
-import com.orch.app.data.OrchRemoteApi
 import com.orch.app.data.OrchSentry
 import com.orch.app.protocol.OrchJson
-import com.orch.app.protocol.OrchNetwork
 import com.orch.app.protocol.model.PushPlatform
 import com.orch.app.protocol.model.PushRegisterRequest
 import com.orch.app.protocol.runCatchingSuspend
@@ -28,17 +25,13 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 
 class OrchFirebaseMessagingService : FirebaseMessagingService() {
-    // Deprecated in favor of onRegistered(FID), which requires backend migration first.
     @Suppress("DEPRECATION")
     override fun onNewToken(token: String) {
         val auth = AuthManager.get(applicationContext)
         if (auth.user.value == null) return
         runBlocking {
-            val api = OrchRemoteApi(
-                tokenLoader = { forceRefresh -> auth.getValidToken(forceRefresh) },
-            )
             runCatchingSuspend {
-                api.registerPush(
+                auth.api.registerPush(
                     PushRegisterRequest(
                         platform = PushPlatform.ANDROID_FCM,
                         fcmToken = token,

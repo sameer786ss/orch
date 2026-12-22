@@ -64,7 +64,7 @@ async function finalizeAuthenticatedUser(
 
   clearDesktopSignInWait();
   const display = toUserDisplay(user);
-  setSentryUser(display.id);
+  setSentryUser(display);
   set((s) => {
     s.status = "signedIn";
     s.user = display;

@@ -9,11 +9,10 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthInvalidUserException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.messaging.FirebaseMessaging
-import com.orch.app.BuildConfig
 import com.orch.app.OrchApplication
 import com.orch.app.protocol.OrchApiException
+import com.orch.app.protocol.OrchConstants
 import com.orch.app.protocol.OrchErrorCodes
-import com.orch.app.protocol.OrchNetwork
 import com.orch.app.protocol.apiError
 import com.orch.app.protocol.model.AuthExchangeRequest
 import com.orch.app.protocol.runCatchingSuspend
@@ -60,7 +59,7 @@ class AuthManager private constructor(context: Context) {
     private val pkceMutex = Mutex()
     private val stateLock = Any()
     private val preferences = OrchPreferences(appContext)
-    private val authedClient = OrchRemoteApi(
+    val api = OrchRemoteApi(
         tokenLoader = { forceRefresh -> getValidToken(forceRefresh) },
     )
     private val firebaseAuth: FirebaseAuth
@@ -152,7 +151,7 @@ class AuthManager private constructor(context: Context) {
                 return null
             }
             buildSigninUri(
-                webBase = BuildConfig.ORCH_WEB_BASE_URL,
+                webBase = OrchConstants.DEFAULT_WEB_APP_URL,
                 platform = "android",
                 redirectUri = callbackUri(),
                 codeChallenge = pkce.codeChallenge,
@@ -247,7 +246,7 @@ class AuthManager private constructor(context: Context) {
             var signedInFirebase = false
             runCatchingSuspend {
                 val exchanged = withContext(Dispatchers.IO) {
-                    authedClient.exchangeAuth(
+                    api.exchangeAuth(
                         AuthExchangeRequest(code = code, codeVerifier = attempt.codeVerifier)
                     )
                 }
@@ -267,7 +266,6 @@ class AuthManager private constructor(context: Context) {
                     if (signedInFirebase) firebaseAuth.signOut()
                     return@onSuccess
                 }
-                authedClient.clearAuthCache()
                 profileSynced = true
                 withContext(Dispatchers.Main.immediate) {
                     if (authEpoch != epoch) {
@@ -322,7 +320,7 @@ class AuthManager private constructor(context: Context) {
             val epoch = authEpoch
             val current = _user.value ?: return
             val fetchedDto = runCatchingSuspend {
-                withContext(Dispatchers.IO) { authedClient.authMe() }
+                withContext(Dispatchers.IO) { api.authMe() }
             }.onFailure { err ->
                 OrchSentry.captureError(err, area = "auth", action = "sync_profile")
             }.getOrNull() ?: return
@@ -340,8 +338,6 @@ class AuthManager private constructor(context: Context) {
         }
     }
 
-    // FCM registration token APIs are deprecated in favor of FIDs (register/onRegistered),
-    // which require backend push-target changes before migrating.
     @Suppress("DEPRECATION")
     suspend fun getFcmToken(): String? =
         runCatchingSuspend { awaitTask(FirebaseMessaging.getInstance().token) }.getOrNull()
@@ -356,7 +352,6 @@ class AuthManager private constructor(context: Context) {
         }
         scheduleClearPendingPkce()
         firebaseAuth.signOut()
-        authedClient.clearAuthCache()
         onSessionResetListener?.invoke()
     }
 
@@ -401,7 +396,7 @@ class AuthManager private constructor(context: Context) {
 
     companion object {
         private fun callbackUri(): String =
-            "${BuildConfig.ORCH_WEB_BASE_URL.trimEnd('/')}/auth/android-callback"
+            "${OrchConstants.DEFAULT_WEB_APP_URL.trimEnd('/')}/auth/android-callback"
 
         private val rng = SecureRandom()
 

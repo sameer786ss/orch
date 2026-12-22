@@ -109,7 +109,7 @@ class ArtifactLoader(
 
         val normWorkspace = normalizeWorkspacePath(workspace)
         val extension = extractFileExtension(name)
-        val mime = resolveMime(extension, null)
+        val mime = resolveFileMime(extension)
         when (classifyKind(extension, mime)) {
             ViewerKind.IMAGE -> {
                 val file = cachedOrFetch(normWorkspace, path, name)
@@ -186,29 +186,6 @@ class ArtifactLoader(
         }
     }
 
-    private fun extractFileExtension(name: String): String {
-        val base = name.substringAfterLast('/').substringAfterLast('\\')
-        val dot = base.lastIndexOf('.')
-        return if (dot in 1 until base.lastIndex) base.substring(dot + 1).lowercase(Locale.ROOT) else ""
-    }
-
-    private fun resolveMime(extension: String, overrideMime: String?): String {
-        val codeMime = OrchConstants.CODE_MIME_TYPES[extension]
-        if (codeMime != null) return codeMime
-        if (!overrideMime.isNullOrBlank()) return overrideMime
-        val osMime = if (extension.isNotEmpty()) {
-            MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
-        } else {
-            null
-        }
-        return when {
-            !osMime.isNullOrBlank() -> osMime
-            extension in OrchConstants.MARKDOWN_EXTENSIONS -> "text/markdown"
-            extension in OrchConstants.TEXT_EXTENSIONS -> "text/plain"
-            else -> "application/octet-stream"
-        }
-    }
-
     private fun classifyKind(extension: String, mime: String): ViewerKind {
         val lowerMime = mime.lowercase(Locale.ROOT)
         return when {
@@ -231,7 +208,7 @@ class ArtifactLoader(
         mimeOverride: String? = null
     ): ArtifactState.Ready {
         val extension = extractFileExtension(name)
-        val mime = resolveMime(extension, mimeOverride)
+        val mime = resolveFileMime(extension, mimeOverride)
         val kind = classifyKind(extension, mime)
         return when (kind) {
             ViewerKind.IMAGE -> ArtifactState.Ready(
@@ -414,4 +391,27 @@ fun normalizeFilePath(path: String): String =
 fun artifactDisplayName(path: String): String = when {
     path.startsWith("content://") -> Uri.decode(path.substringAfter("#name=", "file")).ifBlank { "file" }
     else -> path.trimEnd('/').substringAfterLast('/').ifEmpty { "file" }
+}
+
+fun extractFileExtension(name: String): String {
+    val base = name.substringAfterLast('/').substringAfterLast('\\')
+    val dot = base.lastIndexOf('.')
+    return if (dot in 1 until base.lastIndex) base.substring(dot + 1).lowercase(Locale.ROOT) else ""
+}
+
+fun resolveFileMime(extension: String, overrideMime: String? = null): String {
+    val codeMime = OrchConstants.CODE_MIME_TYPES[extension]
+    if (codeMime != null) return codeMime
+    if (!overrideMime.isNullOrBlank()) return overrideMime
+    val osMime = if (extension.isNotEmpty()) {
+        MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
+    } else {
+        null
+    }
+    return when {
+        !osMime.isNullOrBlank() -> osMime
+        extension in OrchConstants.MARKDOWN_EXTENSIONS -> "text/markdown"
+        extension in OrchConstants.TEXT_EXTENSIONS -> "text/plain"
+        else -> "application/octet-stream"
+    }
 }

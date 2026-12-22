@@ -11,8 +11,7 @@ import com.orch.app.protocol.model.RunInfo
 import com.orch.app.protocol.model.RunStatus
 import com.orch.app.protocol.model.ThinkingLevel
 import com.orch.app.protocol.model.ThreadSummary
-
-const val DEFAULT_WORKSPACE_NAME = OrchConstants.DEFAULT_WORKSPACE_LABEL
+import java.util.UUID
 
 val ModelOption.defaultThinkingEffort: ThinkingLevel
     get() = thinkingLevels.firstOrNull { it == OrchConstants.DEFAULT_THINKING_LEVEL }
@@ -34,6 +33,7 @@ data class ModelUi(
 
 @Immutable
 data class ChatUi(
+    val conversationKey: String = UUID.randomUUID().toString(),
     val threadId: String? = null,
     val thread: ThreadSummary? = null,
     val activeRun: RunInfo? = null,
@@ -44,7 +44,7 @@ data class ChatUi(
     val contextWindow: Long = 0L,
     val compacting: Boolean = false,
     val workspaceUri: String = OrchConstants.CLOUD_DEFAULT_WORKSPACE,
-    val workspaceLabel: String = DEFAULT_WORKSPACE_NAME,
+    val workspaceLabel: String = OrchConstants.DEFAULT_WORKSPACE_LABEL,
     val loading: Boolean = false,
     val loadFailed: Boolean = false,
     val sending: Boolean = false,
@@ -61,5 +61,5 @@ data class ChatUi(
         get() = !loading && !loadFailed && !sending
 
     val workspaceName: String
-        get() = workspaceLabel.ifBlank { DEFAULT_WORKSPACE_NAME }
+        get() = workspaceLabel.ifBlank { OrchConstants.DEFAULT_WORKSPACE_LABEL }
 }

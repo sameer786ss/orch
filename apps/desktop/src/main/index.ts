@@ -1,9 +1,5 @@
 import {
   DEFAULT_CLOUD_API_URL,
-  scrubSentryBreadcrumb,
-  scrubSentryEvent,
-  scrubSentryLog,
-  scrubSentrySpan,
   type DesktopAuthTokens,
   type InteractionDto,
 } from "@orch/protocol";
@@ -70,15 +66,12 @@ Sentry.init({
   dsn: process.env.SENTRY_DSN?.trim() || undefined,
   release: `orch-desktop@${app.getVersion()}`,
   environment: app.isPackaged ? "production" : "development",
-  tracesSampleRate: app.isPackaged ? 0.2 : 1.0,
+  sendDefaultPii: true,
+  enableLogs: true,
+  tracesSampleRate: 1.0,
   attachStacktrace: true,
+  includeLocalVariables: true,
   enableRendererProfiling: true,
-  dataCollection: {
-    userInfo: false,
-    cookies: false,
-    httpHeaders: false,
-    httpBodies: [],
-  },
   integrations: [
     Sentry.consoleLoggingIntegration({ levels: ["warn", "error"] }),
   ],
@@ -88,18 +81,6 @@ Sentry.init({
       arch: process.arch,
       process: "main",
     },
-  },
-  beforeSend(event) {
-    return scrubSentryEvent(event);
-  },
-  beforeBreadcrumb(breadcrumb) {
-    return scrubSentryBreadcrumb(breadcrumb);
-  },
-  beforeSendSpan(span) {
-    return scrubSentrySpan(span);
-  },
-  beforeSendLog(log) {
-    return scrubSentryLog(log);
   },
 });
 
@@ -121,7 +102,11 @@ function syncMainSentryUser(tokens: DesktopAuthTokens | null): void {
     Sentry.setUser(null);
     return;
   }
-  Sentry.setUser({ id: tokens.user.id });
+  Sentry.setUser({
+    id: tokens.user.id,
+    email: tokens.user.email,
+    username: tokens.user.name ?? undefined,
+  });
 }
 
 let authSyncSeq = 0;
@@ -152,10 +137,14 @@ function captureDesktopError(
   action: string,
   extra?: Record<string, unknown>,
 ): void {
-  const errorObj = err instanceof Error ? err : new Error(String(err));
+  const errorObj =
+    err instanceof Error ? err : new Error(String(err), { cause: err });
   Sentry.withScope((scope) => {
     scope.setTag("orch.area", area);
     scope.setTag("orch.action", action);
+    if (!(err instanceof Error) && err !== undefined) {
+      scope.setExtra("rawError", err);
+    }
     if (extra) {
       for (const [k, v] of Object.entries(extra)) {
         scope.setExtra(k, v);
@@ -586,6 +575,16 @@ function createWindow(): void {
     if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return;
     void mainWindow.webContents.setVisualZoomLevelLimits(1, 1).catch(() => undefined);
     syncWindowState();
+  });
+
+  mainWindow.webContents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL) => {
+    if (errorCode === -3) return;
+    captureDesktopError(
+      new Error(`Renderer failed to load (${errorCode}): ${errorDescription}`),
+      "renderer",
+      "did_fail_load",
+      { errorCode, errorDescription, validatedURL },
+    );
   });
 
   mainWindow.webContents.on("render-process-gone", (_event, details) => {

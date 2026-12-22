@@ -1,10 +1,10 @@
 package com.orch.app.data
 
-import com.orch.app.BuildConfig
 import com.orch.app.protocol.DictationEvent
 import com.orch.app.protocol.Interaction
 import com.orch.app.protocol.OkHttpWebSocketSession
 import com.orch.app.protocol.OrchApiException
+import com.orch.app.protocol.OrchConstants
 import com.orch.app.protocol.OrchJson
 import com.orch.app.protocol.OrchNetwork
 import com.orch.app.protocol.OrchNetwork.awaitResponse
@@ -56,6 +56,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -96,16 +97,12 @@ class OrchRemoteApi(
     private val http: OkHttpClient = OrchNetwork.okHttp,
     private val streamHttp: OkHttpClient = OrchNetwork.streamOkHttp,
     private val tokenLoader: (suspend (forceRefresh: Boolean) -> String)? = null,
-    private val baseUrlProvider: () -> String = { BuildConfig.CLOUD_API_URL },
+    private val baseUrlProvider: () -> String = { OrchConstants.DEFAULT_CLOUD_API_URL },
 ) {
     private val cleanBaseUrl: String get() = baseUrlProvider().trimEnd('/')
 
     private fun encodePathSegment(segment: String): String =
         URLEncoder.encode(segment, "UTF-8").replace("+", "%20")
-
-    fun clearAuthCache() {
-        // Tokens are resolved dynamically from FirebaseAuth via tokenLoader.
-    }
 
     private fun requiresAuth(url: HttpUrl): Boolean {
         if (tokenLoader == null) return false
@@ -475,10 +472,7 @@ class OrchRemoteApi(
 class CoreBridge(val authManager: AuthManager) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    val api = OrchRemoteApi(
-        tokenLoader = { forceRefresh -> authManager.getValidToken(forceRefresh) },
-        baseUrlProvider = { BuildConfig.CLOUD_API_URL },
-    )
+    val api: OrchRemoteApi get() = authManager.api
 
     private data class TerminalConnection(
         val gen: Long,
@@ -501,28 +495,7 @@ class CoreBridge(val authManager: AuthManager) {
     @Volatile
     private var eventsActive = false
     private val userEventChannel = Channel<UserEvent>(Channel.UNLIMITED)
-    val userEvents: Flow<UserEvent> = flow {
-        val buffered = ArrayList<UserEvent>()
-        while (true) {
-            val first = userEventChannel.receive()
-            buffered.clear()
-            buffered.add(first)
-            while (true) {
-                val next = userEventChannel.tryReceive().getOrNull() ?: break
-                val prev = buffered.last()
-                when {
-                    prev is UserEvent.BlockDelta && next is UserEvent.BlockDelta &&
-                        prev.threadId == next.threadId && prev.blockId == next.blockId ->
-                        buffered[buffered.lastIndex] = next.copy(delta = prev.delta + next.delta)
-                    prev is UserEvent.WorkedItemDelta && next is UserEvent.WorkedItemDelta &&
-                        prev.threadId == next.threadId && prev.blockId == next.blockId && prev.itemId == next.itemId ->
-                        buffered[buffered.lastIndex] = next.copy(delta = prev.delta + next.delta)
-                    else -> buffered.add(next)
-                }
-            }
-            for (ev in buffered) emit(ev)
-        }
-    }
+    val userEvents: Flow<UserEvent> = userEventChannel.receiveAsFlow()
 
     private val dictationLock = Any()
     private var dictationGen = 0L
@@ -548,12 +521,15 @@ class CoreBridge(val authManager: AuthManager) {
             lastEventId = null
             dictationCancel()
             terminalConnections.keys.toList().forEach(::terminalClose)
-            api.clearAuthCache()
             synchronized(fileCacheLock) {
                 fileIndexCache.clear()
                 fileCacheEpochs.clear()
             }
         }
+    }
+
+    fun clearLastEventId() {
+        lastEventId = null
     }
 
     fun currentUserId(): String? = authManager.user.value?.id

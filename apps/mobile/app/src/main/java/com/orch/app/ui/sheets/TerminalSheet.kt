@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,22 +32,21 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.net.toUri
-import com.orch.app.data.OrchSentry
 import com.orch.app.terminal.TerminalStatus
 import com.orch.app.terminal.TerminalUi
 import com.orch.app.ui.components.OrchActionChip
 import com.orch.app.ui.components.OrchBanner
 import com.orch.app.ui.components.OrchBottomSheet
 import com.orch.app.ui.components.OrchDivider
+import com.orch.app.ui.components.OrchIconButton
 import com.orch.app.ui.components.OrchSheetHeader
+import com.orch.app.ui.components.openExternalUri
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.CodiconLoading
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchTheme
 import org.connectbot.terminal.Terminal
-import java.util.Locale
 
 private data class QuickKey(val label: String, val sequence: String)
 
@@ -65,8 +63,6 @@ private val QUICK_KEYS = listOf(
     QuickKey("→", "\u001B[C"),
     QuickKey("Enter", "\r")
 )
-
-private val SAFE_TERMINAL_SCHEMES = setOf("http", "https", "mailto")
 
 private const val INITIAL_FONT_SP = 12f
 private const val MONOSPACE_WIDTH_RATIO = 0.6f
@@ -193,39 +189,31 @@ fun TerminalPanelContent(
             },
             onClose = onDismiss,
             actions = {
-                IconButton(
+                OrchIconButton(
                     onClick = onClear,
-                    enabled = terminal.emulator != null
-                ) {
-                    Codicon(
-                        glyph = Codicons.ClearAll,
-                        contentDescription = "Clear output",
-                        tint = if (terminal.emulator != null) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                        }
-                    )
-                }
+                    enabled = terminal.emulator != null,
+                    icon = Codicons.ClearAll,
+                    contentDescription = "Clear output",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    disabledTint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                )
                 if (terminal.status == TerminalStatus.Connected || terminal.status == TerminalStatus.Connecting) {
-                    IconButton(onClick = {
-                        userDisconnected = true
-                        onDisconnect()
-                    }) {
-                        Codicon(
-                            glyph = Codicons.PrimitiveSquare,
-                            contentDescription = "Disconnect",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    OrchIconButton(
+                        onClick = {
+                            userDisconnected = true
+                            onDisconnect()
+                        },
+                        icon = Codicons.PrimitiveSquare,
+                        contentDescription = "Disconnect",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 } else {
-                    IconButton(onClick = reconnect) {
-                        Codicon(
-                            glyph = Codicons.Refresh,
-                            contentDescription = if (terminal.emulator == null) "Connect" else "Reconnect",
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
+                    OrchIconButton(
+                        onClick = reconnect,
+                        icon = Codicons.Refresh,
+                        contentDescription = if (terminal.emulator == null) "Connect" else "Reconnect",
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
                 }
             }
         )
@@ -272,12 +260,7 @@ fun TerminalPanelContent(
                     focusRequester = focusRequester,
                     modifierManager = terminal.modifiers,
                     onHyperlinkClick = { url ->
-                        val scheme = runCatching { url.toUri().scheme?.lowercase(Locale.ROOT) }.getOrNull()
-                        if (scheme in SAFE_TERMINAL_SCHEMES) {
-                            runCatching { uriHandler.openUri(url) }.onFailure { err ->
-                                OrchSentry.captureError(err, area = "ui", action = "terminal_open_uri")
-                            }
-                        }
+                        openExternalUri(uriHandler, url, area = "ui", action = "terminal_open_uri")
                     },
                 )
             } else {

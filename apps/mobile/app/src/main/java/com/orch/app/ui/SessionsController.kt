@@ -19,7 +19,7 @@ fun sessionUpdatedMillis(iso: String?): Long =
 fun ThreadSummary.isRunning(): Boolean =
     activeRunStatus == RunStatus.RUNNING || activeRunStatus == RunStatus.WAITING_INTERACTION
 
-class SessionsViewModel(
+class SessionsController(
     private val scope: CoroutineScope,
     private val core: CoreBridge,
     private val workspaceState: MutableStateFlow<WorkspaceUi>,

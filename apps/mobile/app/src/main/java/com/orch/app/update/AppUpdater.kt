@@ -9,15 +9,15 @@ import android.net.ConnectivityManager
 import android.os.Build
 import android.provider.Settings
 import androidx.core.net.toUri
+import com.orch.app.protocol.OrchJson
 import com.orch.app.protocol.OrchNetwork
+import com.orch.app.protocol.OrchNetwork.awaitResponse
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -61,39 +61,33 @@ class AppUpdater(private val context: Context) {
     }
 
     suspend fun checkLatest(): UpdateInfo? = withContext(Dispatchers.IO) {
-        val call = http.newCall(Request.Builder().url(LATEST_MANIFEST_URL).build())
-        val cancelHandle = coroutineContext[Job]?.invokeOnCompletion { call.cancel() }
-        try {
-            call.execute().use { response ->
-                if (!response.isSuccessful) return@withContext null
-                if (!isAllowedDownloadUrl(response.request.url.toString())) return@withContext null
-                val raw = response.body.source().use { source ->
-                    if (source.request(MAX_MANIFEST_BYTES + 1L)) return@withContext null
-                    source.readUtf8()
-                }
-                if (raw.isBlank()) return@withContext null
-                val manifest = ManifestJson.decodeFromString<GitHubAndroidManifest>(raw)
-                if (manifest.abi != null && manifest.abi != "arm64-v8a") return@withContext null
-                if (manifest.versionCode <= 0L) return@withContext null
-                if (!isAllowedDownloadUrl(manifest.apkUrl) || !SHA256_RE.matches(manifest.sha256)) {
-                    return@withContext null
-                }
-                val trimmedVersion = manifest.versionName.trim()
-                val label = trimmedVersion.takeIf { it.isNotEmpty() }?.let {
-                    if (it.startsWith("v", ignoreCase = true)) it else "v$it"
-                }
-                    ?: manifest.tag.trim().takeIf { it.isNotEmpty() }
-                    ?: displayVersion(manifest.versionCode)
-                UpdateInfo(
-                    versionCode = manifest.versionCode,
-                    tag = label,
-                    apkUrl = manifest.apkUrl,
-                    sha256 = manifest.sha256.lowercase(),
-                    sizeBytes = manifest.sizeBytes
-                )
+        http.newCall(Request.Builder().url(LATEST_MANIFEST_URL).build()).awaitResponse().use { response ->
+            if (!response.isSuccessful) return@withContext null
+            if (!isAllowedDownloadUrl(response.request.url.toString())) return@withContext null
+            val raw = response.body.source().use { source ->
+                if (source.request(MAX_MANIFEST_BYTES + 1L)) return@withContext null
+                source.readUtf8()
             }
-        } finally {
-            cancelHandle?.dispose()
+            if (raw.isBlank()) return@withContext null
+            val manifest = OrchJson.decodeFromString<GitHubAndroidManifest>(raw)
+            if (manifest.abi != null && manifest.abi != "arm64-v8a") return@withContext null
+            if (manifest.versionCode <= 0L) return@withContext null
+            if (!isAllowedDownloadUrl(manifest.apkUrl) || !SHA256_RE.matches(manifest.sha256)) {
+                return@withContext null
+            }
+            val trimmedVersion = manifest.versionName.trim()
+            val label = trimmedVersion.takeIf { it.isNotEmpty() }?.let {
+                if (it.startsWith("v", ignoreCase = true)) it else "v$it"
+            }
+                ?: manifest.tag.trim().takeIf { it.isNotEmpty() }
+                ?: displayVersion(manifest.versionCode)
+            UpdateInfo(
+                versionCode = manifest.versionCode,
+                tag = label,
+                apkUrl = manifest.apkUrl,
+                sha256 = manifest.sha256.lowercase(),
+                sizeBytes = manifest.sizeBytes
+            )
         }
     }
 
@@ -121,38 +115,32 @@ class AppUpdater(private val context: Context) {
             val partial = File(directory, "${target.name}.${UUID.randomUUID()}.part")
             val digest = MessageDigest.getInstance("SHA-256")
             try {
-                val call = http.newCall(Request.Builder().url(info.apkUrl).build())
-                val cancelHandle = coroutineContext[Job]?.invokeOnCompletion { call.cancel() }
-                try {
-                    call.execute().use { response ->
-                        if (!response.isSuccessful) throw IOException("Download failed (HTTP ${response.code}).")
-                        if (!isAllowedDownloadUrl(response.request.url.toString())) {
-                            throw IOException("Blocked update download redirect.")
-                        }
-                        val body = response.body
-                        val total = body.contentLength().takeIf { it > 0 } ?: info.sizeBytes
-                        val maxBytes = if (info.sizeBytes > 0L) minOf(info.sizeBytes, MAX_APK_BYTES) else MAX_APK_BYTES
-                        var copied = 0L
-                        body.byteStream().use { input ->
-                            partial.outputStream().use { output ->
-                                val buffer = ByteArray(BUFFER_BYTES)
-                                while (true) {
-                                    val read = input.read(buffer)
-                                    if (read < 0) break
-                                    ensureActive()
-                                    copied += read
-                                    if (copied > maxBytes) {
-                                        throw IOException("The downloaded update exceeded its expected size.")
-                                    }
-                                    digest.update(buffer, 0, read)
-                                    output.write(buffer, 0, read)
-                                    if (total > 0) onProgress((copied.toFloat() / total).coerceIn(0f, 1f))
+                http.newCall(Request.Builder().url(info.apkUrl).build()).awaitResponse().use { response ->
+                    if (!response.isSuccessful) throw IOException("Download failed (HTTP ${response.code}).")
+                    if (!isAllowedDownloadUrl(response.request.url.toString())) {
+                        throw IOException("Blocked update download redirect.")
+                    }
+                    val body = response.body
+                    val total = body.contentLength().takeIf { it > 0 } ?: info.sizeBytes
+                    val maxBytes = if (info.sizeBytes > 0L) minOf(info.sizeBytes, MAX_APK_BYTES) else MAX_APK_BYTES
+                    var copied = 0L
+                    body.byteStream().use { input ->
+                        partial.outputStream().use { output ->
+                            val buffer = ByteArray(BUFFER_BYTES)
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read < 0) break
+                                ensureActive()
+                                copied += read
+                                if (copied > maxBytes) {
+                                    throw IOException("The downloaded update exceeded its expected size.")
                                 }
+                                digest.update(buffer, 0, read)
+                                output.write(buffer, 0, read)
+                                if (total > 0) onProgress((copied.toFloat() / total).coerceIn(0f, 1f))
                             }
                         }
                     }
-                } finally {
-                    cancelHandle?.dispose()
                 }
                 val actualSha = digest.toHex()
                 if (actualSha != info.sha256) {
@@ -282,8 +270,6 @@ class AppUpdater(private val context: Context) {
         const val ALLOWED_GITHUB_PREFIX = "/sameer786ss/orch/"
         const val LATEST_MANIFEST_URL =
             "https://github.com/sameer786ss/orch/releases/download/android-latest/app-latest.json"
-
-        val ManifestJson = Json { ignoreUnknownKeys = true }
 
         val ALLOWED_DOWNLOAD_HOSTS = setOf(
             "github.com",

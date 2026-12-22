@@ -62,7 +62,7 @@ data class FilesUi(
     val error: String? = null
 )
 
-class WorkspaceViewModel(
+class WorkspaceController(
     private val scope: CoroutineScope,
     private val core: CoreBridge,
     private val preferences: OrchPreferences,

@@ -1,8 +1,8 @@
 package com.orch.app.ui
 
-import com.orch.app.BuildConfig
 import com.orch.app.data.CoreBridge
 import com.orch.app.data.OrchSentry
+import com.orch.app.protocol.OrchConstants
 import com.orch.app.protocol.model.ComposioConnectRequest
 import com.orch.app.protocol.model.ComposioToolkit
 import com.orch.app.protocol.runCatchingSuspend
@@ -28,7 +28,7 @@ data class ConnectorsUi(
     val error: String? = null
 )
 
-class ConnectorsViewModel(
+class ConnectorsController(
     private val scope: CoroutineScope,
     private val core: CoreBridge,
     private val reportError: (Throwable) -> Unit
@@ -94,7 +94,7 @@ class ConnectorsViewModel(
                 core.api.composioConnect(
                     ComposioConnectRequest(
                         toolkit = slug,
-                        callbackUrl = "${BuildConfig.ORCH_WEB_BASE_URL.trimEnd('/')}/oauth/composio"
+                        callbackUrl = "${OrchConstants.DEFAULT_WEB_APP_URL.trimEnd('/')}/oauth/composio"
                     )
                 ).redirectUrl
             }

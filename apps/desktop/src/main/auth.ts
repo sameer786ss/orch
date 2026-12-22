@@ -298,7 +298,7 @@ export class DesktopAuthVault {
       Sentry.withScope((scope) => {
         scope.setTag("orch.area", "auth");
         scope.setTag("orch.action", "loopback_callback");
-        Sentry.captureException(err instanceof Error ? err : new Error(message));
+        Sentry.captureException(err instanceof Error ? err : new Error(message, { cause: err }));
       });
       this.events.onSignInError?.(message);
     }
@@ -347,7 +347,9 @@ export class DesktopAuthVault {
         Sentry.withScope((scope) => {
           scope.setTag("orch.area", "auth");
           scope.setTag("orch.action", "firebase_get_id_token");
-          Sentry.captureException(err instanceof Error ? err : new Error(String(err)));
+          Sentry.captureException(
+            err instanceof Error ? err : new Error(String(err), { cause: err }),
+          );
         });
         return this.toTokens(this.stored);
       }

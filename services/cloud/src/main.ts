@@ -108,7 +108,11 @@ async function main() {
     events,
     (err, context) => {
       pinoLogger.error({ err, context }, "gateway error");
-      Sentry.captureException(err);
+      Sentry.withScope((scope) => {
+        scope.setTag("orch.area", "gateway");
+        scope.setTag("orch.context", context);
+        Sentry.captureException(err);
+      });
     },
   );
   const push = new CloudPushService(
@@ -237,7 +241,11 @@ async function main() {
     isPublicPath: (path) => GATEWAY_PUBLIC_PATHS.has(path),
     authenticate: async (c) => {
       const user = await auth.authenticateHonoContext(c);
-      Sentry.setUser({ id: user.id });
+      Sentry.getIsolationScope().setUser({
+        id: user.id,
+        email: user.email,
+        username: user.name ?? undefined,
+      });
       return user;
     },
     verifyInteractionActionToken: (interactionId, token) =>
@@ -369,6 +377,16 @@ async function main() {
 
         ws.on("error", (err) => {
           pinoLogger.warn({ err }, "terminal websocket error");
+          Sentry.withScope((scope) => {
+            scope.setUser({
+              id: user.id,
+              email: user.email,
+              username: user.name ?? undefined,
+            });
+            scope.setTag("orch.area", "terminal");
+            scope.setTag("orch.action", "ws_error");
+            Sentry.captureException(err);
+          });
           releaseTerminal();
         });
 
@@ -434,7 +452,16 @@ async function main() {
         } catch (err) {
           releaseTerminal();
           pinoLogger.error({ err }, "failed to create E2B PTY");
-          Sentry.captureException(err);
+          Sentry.withScope((scope) => {
+            scope.setUser({
+              id: user.id,
+              email: user.email,
+              username: user.name ?? undefined,
+            });
+            scope.setTag("orch.area", "terminal");
+            scope.setTag("orch.action", "pty_create");
+            Sentry.captureException(err);
+          });
           if (ws.readyState === WebSocket.OPEN) {
             ws.close(1011, "Failed to open terminal");
           }
@@ -444,7 +471,11 @@ async function main() {
       const status = err instanceof OrchError ? err.status : 500;
       if (!(err instanceof OrchError) || err.reportable) {
         pinoLogger.error({ err }, "websocket upgrade error");
-        Sentry.captureException(err);
+        Sentry.withScope((scope) => {
+          scope.setTag("orch.area", "terminal");
+          scope.setTag("orch.action", "ws_upgrade");
+          Sentry.captureException(err);
+        });
       }
       if (!socket.destroyed) {
         socket.write(`HTTP/1.1 ${httpStatusLine(status)}\r\n\r\n`);

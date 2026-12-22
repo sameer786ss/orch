@@ -30,10 +30,6 @@ android {
     versionCode = providers.environmentVariable("VERSION_CODE").orNull?.toIntOrNull() ?: 1_001_000
     versionName = providers.environmentVariable("VERSION_NAME").orNull ?: "1.1.0"
 
-    buildConfigField("String", "CLOUD_API_URL", "\"https://api.orch.live\"")
-    buildConfigField("String", "ORCH_WEB_BASE_URL", "\"https://orch.live\"")
-    buildConfigField("String", "ORCH_TERMS_URL", "\"https://orch.live/terms\"")
-    buildConfigField("String", "ORCH_PRIVACY_URL", "\"https://orch.live/privacy\"")
     val sentryDsn = (
       providers.environmentVariable("SENTRY_MOBILE_DSN").orNull?.trim()?.takeIf { it.isNotEmpty() }
         ?: providers.environmentVariable("SENTRY_DSN").orNull?.trim()?.takeIf { it.isNotEmpty() }
@@ -107,12 +103,12 @@ sentry {
   authToken.set(providers.environmentVariable("SENTRY_AUTH_TOKEN"))
   uploadNativeSymbols.set(hasSentryAuth)
   includeSourceContext.set(hasSentryAuth)
-  includeDependenciesReport.set(false)
+  includeDependenciesReport.set(true)
   autoInstallation {
     enabled.set(false)
   }
   tracingInstrumentation {
-    enabled.set(false)
+    enabled.set(true)
   }
   telemetry.set(false)
 }

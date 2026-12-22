@@ -9,21 +9,21 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -53,20 +53,22 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.orch.app.R
+import com.orch.app.protocol.OrchConstants
 import com.orch.app.protocol.model.BudgetStatus
 import com.orch.app.protocol.model.RunStatus
 import com.orch.app.protocol.model.ThreadSummary
 import com.orch.app.ui.components.OrchAlertDialog
 import com.orch.app.ui.components.OrchBanner
 import com.orch.app.ui.components.OrchDivider
+import com.orch.app.ui.components.OrchPrimaryButton
 import com.orch.app.ui.components.OrchSearchBar
+import com.orch.app.ui.components.OrchShimmerText
 import com.orch.app.ui.components.OrchUserAvatar
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
 import com.orch.app.ui.theme.OrchMotion
-import com.orch.app.ui.theme.OrchShimmerText
 import com.orch.app.ui.theme.OrchTheme
 import com.orch.app.ui.theme.obsidianFrostedDrawer
 import kotlinx.coroutines.delay
@@ -79,6 +81,7 @@ fun SessionsDrawer(
     onRetry: () -> Unit,
     activeId: String?,
     userName: String?,
+    userEmail: String? = null,
     userPhotoUrl: String? = null,
     budget: BudgetStatus? = null,
     onConnectorsScreen: Boolean,
@@ -115,20 +118,19 @@ fun SessionsDrawer(
         } else {
             sessions.filter { session ->
                 val title = session.title.ifBlank { "New chat" }
-                val workspace = session.workspaceLabel.ifBlank { DEFAULT_WORKSPACE_NAME }
+                val workspace = session.workspaceLabel.ifBlank { OrchConstants.DEFAULT_WORKSPACE_LABEL }
                 title.contains(trimmedQuery, ignoreCase = true) ||
                     workspace.contains(trimmedQuery, ignoreCase = true)
             }
         }
     }
     val successColor = OrchTheme.colors.success
-    val displayUserName = userName?.trim()?.takeIf { it.isNotEmpty() } ?: "Account"
+    val displayUserName = userName?.trim()?.takeIf { it.isNotEmpty() } ?: "Signed in"
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .obsidianFrostedDrawer()
-            .imePadding()
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -154,29 +156,13 @@ fun SessionsDrawer(
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f)
                 )
-                Button(
+                OrchPrimaryButton(
+                    text = "New",
                     onClick = onNewChat,
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    ),
-                    contentPadding = PaddingValues(horizontal = 13.dp, vertical = 8.dp),
-                    modifier = Modifier
-                        .heightIn(min = OrchDimens.CompactButtonHeight)
-                        .testTag("drawer_new_chat_button")
-                ) {
-                    Codicon(
-                        glyph = Codicons.Add,
-                        contentDescription = null,
-                        size = 15.dp
-                    )
-                    Text(
-                        text = "New",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                        modifier = Modifier.padding(start = 5.dp)
-                    )
-                }
+                    compact = true,
+                    icon = Codicons.Add,
+                    modifier = Modifier.testTag("drawer_new_chat_button")
+                )
             }
 
             OrchSearchBar(
@@ -326,7 +312,7 @@ fun SessionsDrawer(
                 items(filteredSessions, key = { it.id }) { session ->
                     SessionItem(
                         session = session,
-                        workspaceName = session.workspaceLabel.ifBlank { DEFAULT_WORKSPACE_NAME },
+                        workspaceName = session.workspaceLabel.ifBlank { OrchConstants.DEFAULT_WORKSPACE_LABEL },
                         nowMillis = nowMillis,
                         selected = !onConnectorsScreen && session.id == activeId,
                         onClick = { onOpen(session.id) },
@@ -346,7 +332,7 @@ fun SessionsDrawer(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
+                .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
             Surface(
@@ -366,7 +352,7 @@ fun SessionsDrawer(
                 ) {
                     OrchUserAvatar(
                         photoUrl = userPhotoUrl,
-                        fallbackLabel = userName?.takeIf { it.isNotBlank() },
+                        fallbackLabel = userName?.takeIf { it.isNotBlank() } ?: userEmail?.trim()?.takeIf { it.isNotEmpty() },
                         size = OrchDimens.AvatarSmall,
                         initialStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
                     )
@@ -404,7 +390,7 @@ fun SessionsDrawer(
             title = "Delete chat?",
             onDismiss = { pendingDeleteId = null },
             confirmLabel = "Delete",
-            confirmColor = MaterialTheme.colorScheme.error,
+            destructive = true,
             onConfirm = {
                 pendingDeleteId = null
                 onDelete(id)

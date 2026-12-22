@@ -116,6 +116,9 @@ data class OrchExtendedColors(
     val accentGlow: Color = OrchAccentGlow,
     val success: Color = OrchSuccess,
     val warning: Color = OrchWarning,
+    val officeWord: Color = OrchOfficeWord,
+    val officeExcel: Color = OrchOfficeExcel,
+    val officePowerPoint: Color = OrchOfficePowerPoint,
 )
 
 val LocalOrchColors = staticCompositionLocalOf { OrchExtendedColors() }

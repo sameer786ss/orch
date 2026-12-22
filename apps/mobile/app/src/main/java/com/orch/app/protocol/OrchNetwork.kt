@@ -30,10 +30,11 @@ class OrchApiException(
     val statusCode: Int,
     val code: String,
     override val message: String,
-) : IOException(message)
+    cause: Throwable? = null,
+) : IOException(message, cause)
 
-fun apiError(status: Int, message: String, code: String = "HTTP_$status"): OrchApiException =
-    OrchApiException(statusCode = status, code = code, message = message)
+fun apiError(status: Int, message: String, code: String = "HTTP_$status", cause: Throwable? = null): OrchApiException =
+    OrchApiException(statusCode = status, code = code, message = message, cause = cause)
 
 inline fun <T> runCatchingSuspend(block: () -> T): Result<T> = try {
     Result.success(block())
@@ -48,16 +49,16 @@ fun Throwable.toApiError(): OrchApiException {
     for (cause in generateSequence(this) { it.cause }) {
         when (cause) {
             is OrchApiException -> return cause
-            is UnknownHostException -> return apiError(0, "No internet connection.", "OFFLINE")
-            is SocketTimeoutException -> return apiError(0, "Request timed out.", "TIMEOUT")
+            is UnknownHostException -> return apiError(0, "No internet connection.", "OFFLINE", cause)
+            is SocketTimeoutException -> return apiError(0, "Request timed out.", "TIMEOUT", cause)
             is ConnectException,
             is SocketException,
-            is EOFException -> return apiError(0, "Connection lost. Please check your network.", "OFFLINE")
+            is EOFException -> return apiError(0, "Connection lost. Please check your network.", "OFFLINE", cause)
         }
     }
     return when (this) {
-        is IOException -> apiError(0, message ?: "Connection lost.", "IO_ERROR")
-        else -> apiError(-1, message ?: "Something went wrong.", "UNKNOWN")
+        is IOException -> apiError(0, message ?: "Connection lost.", "IO_ERROR", this)
+        else -> apiError(-1, message ?: "Something went wrong.", "UNKNOWN", this)
     }
 }
 
@@ -165,7 +166,7 @@ object OrchNetwork {
                     val failure = if (response != null) {
                         val code = response.code
                         response.close()
-                        OrchApiException(code, "HTTP_$code", "WebSocket handshake failed ($code)")
+                        OrchApiException(code, "HTTP_$code", "WebSocket handshake failed ($code)", t)
                     } else {
                         t
                     }

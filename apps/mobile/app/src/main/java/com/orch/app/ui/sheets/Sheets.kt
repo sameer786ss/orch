@@ -48,7 +48,6 @@ import com.orch.app.protocol.model.ModelOption
 import com.orch.app.protocol.model.ThinkingLevel
 import com.orch.app.protocol.model.WorkspaceRef
 import com.orch.app.ui.BudgetUi
-import com.orch.app.ui.DEFAULT_WORKSPACE_NAME
 import com.orch.app.ui.FilesUi
 import com.orch.app.ui.isScratchWorkspace
 import com.orch.app.ui.components.OrchActionChip
@@ -369,7 +368,7 @@ fun WorkspacePickerSheet(
                 OrchBanner(text = "Choosing another workspace starts a new chat.")
             }
             OrchSelectableRow(
-                title = DEFAULT_WORKSPACE_NAME,
+                title = OrchConstants.DEFAULT_WORKSPACE_LABEL,
                 subtitle = OrchConstants.CLOUD_DEFAULT_WORKSPACE,
                 selected = isDefaultSelected,
                 enabled = deletingWorkspaceUri == null,
@@ -436,7 +435,7 @@ fun WorkspacePickerSheet(
             title = "Delete workspace?",
             onDismiss = { pendingDeleteWorkspace = null },
             confirmLabel = "Delete",
-            confirmColor = MaterialTheme.colorScheme.error,
+            destructive = true,
             onConfirm = {
                 onDeleteWorkspace(ws.workspaceUri)
                 pendingDeleteWorkspace = null
@@ -712,7 +711,7 @@ fun AccountSheet(
             title = "Sign out?",
             onDismiss = { confirmSignOut = false },
             confirmLabel = "Sign out",
-            confirmColor = MaterialTheme.colorScheme.error,
+            destructive = true,
             onConfirm = {
                 confirmSignOut = false
                 onSignOut()

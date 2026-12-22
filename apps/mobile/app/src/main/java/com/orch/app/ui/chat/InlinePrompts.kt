@@ -139,7 +139,7 @@ internal fun InlineApprovalCard(
                     onClick = { onApprove(interaction.id, ApprovalDecision.DENY) },
                 )
                 OrchSecondaryButton(
-                    text = "Always allow",
+                    text = "Allow everywhere",
                     enabled = !submitting,
                     onClick = { onApprove(interaction.id, ApprovalDecision.ALWAYS_ALLOW_COMMAND) },
                 )

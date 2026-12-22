@@ -22,9 +22,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -37,7 +39,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
-import androidx.core.net.toUri
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
@@ -66,10 +67,10 @@ import com.mikepenz.markdown.m3.markdownTypography
 import com.mikepenz.markdown.model.markdownPadding
 import com.mikepenz.markdown.model.rememberMarkdownState
 import com.mikepenz.markdown.model.rememberStreamingMarkdownState
-import com.orch.app.data.OrchSentry
 import com.orch.app.ui.components.OrchCopyButton
 import com.orch.app.ui.components.OrchDivider
 import com.orch.app.ui.components.highlightCodeBlock
+import com.orch.app.ui.components.openExternalUri
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchGlass
 import kotlinx.coroutines.Dispatchers
@@ -80,7 +81,6 @@ import org.intellij.markdown.ast.ASTNode
 import org.intellij.markdown.ast.getTextInNode
 import org.intellij.markdown.flavours.gfm.GFMElementTypes
 import org.intellij.markdown.flavours.gfm.GFMTokenTypes
-import java.util.Locale
 
 @Immutable
 private data class CachedMarkdownStyles(
@@ -215,9 +215,11 @@ fun ChatMarkdown(
         blockQuoteText = PaddingValues(vertical = 2.dp),
         blockQuoteBar = PaddingValues.Absolute(left = 4.dp, top = 2.dp, right = 12.dp, bottom = 2.dp)
     )
-    val stickyStreaming = remember { booleanArrayOf(false) }
-    if (incremental) stickyStreaming[0] = true
-    val useStreaming = incremental || stickyStreaming[0]
+    var stickyStreaming by remember { mutableStateOf(incremental) }
+    SideEffect {
+        if (incremental && !stickyStreaming) stickyStreaming = true
+    }
+    val useStreaming = incremental || stickyStreaming
     val latestIncremental by rememberUpdatedState(incremental)
 
     val components = remember(useStreaming) {
@@ -264,12 +266,7 @@ fun ChatMarkdown(
     val safeUriHandler = remember(baseUriHandler) {
         object : UriHandler {
             override fun openUri(uri: String) {
-                val scheme = runCatching { uri.toUri().scheme?.lowercase(Locale.ROOT) }.getOrNull()
-                if (scheme in SAFE_LINK_SCHEMES) {
-                    runCatching { baseUriHandler.openUri(uri) }.onFailure { err ->
-                        OrchSentry.captureError(err, area = "ui", action = "markdown_open_uri")
-                    }
-                }
+                openExternalUri(baseUriHandler, uri, area = "ui", action = "markdown_open_uri")
             }
         }
     }
@@ -330,8 +327,6 @@ fun ChatMarkdown(
         }
     }
 }
-
-private val SAFE_LINK_SCHEMES = setOf("http", "https", "mailto", "tel")
 
 private fun nextStreamEndIndex(text: String, start: Int): Int {
     val remaining = text.length - start

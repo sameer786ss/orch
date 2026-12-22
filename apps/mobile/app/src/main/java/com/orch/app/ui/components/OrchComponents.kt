@@ -6,6 +6,11 @@ import android.text.format.Formatter
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -27,12 +32,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -80,16 +88,22 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -104,6 +118,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.net.toUri
 import coil3.compose.AsyncImage
 import com.orch.app.data.OrchSentry
 import com.orch.app.ui.icons.Codicon
@@ -118,7 +133,72 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.util.Locale
 
+private val SAFE_EXTERNAL_SCHEMES = setOf("http", "https", "mailto", "tel")
+
+fun openExternalUri(
+    uriHandler: UriHandler,
+    rawUrl: String,
+    area: String,
+    action: String,
+) {
+    val scheme = runCatching { rawUrl.toUri().scheme?.lowercase(Locale.ROOT) }.getOrNull()
+    if (scheme in SAFE_EXTERNAL_SCHEMES) {
+        runCatching { uriHandler.openUri(rawUrl) }.onFailure { err ->
+            OrchSentry.captureError(err, area = area, action = action)
+        }
+    }
+}
+
 fun formatByteSize(context: Context, bytes: Long): String = Formatter.formatShortFileSize(context, bytes)
+
+@Composable
+fun OrchShimmerText(
+    text: String,
+    modifier: Modifier = Modifier,
+    style: TextStyle = MaterialTheme.typography.bodyMedium.copy(
+        fontWeight = FontWeight.Medium,
+        fontFeatureSettings = "tnum"
+    ),
+    baseColor: Color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+    highlightColor: Color = MaterialTheme.colorScheme.onSurface
+) {
+    val transition = rememberInfiniteTransition(label = "shimmerText")
+    val progress = transition.animateFloat(
+        initialValue = -0.5f,
+        targetValue = 1.5f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1400, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "shimmerTextProgress"
+    )
+    val shimmerColors = remember(baseColor, highlightColor) {
+        listOf(baseColor, highlightColor, baseColor)
+    }
+    Text(
+        text = text,
+        style = style,
+        color = Color.White,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier
+            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+            .drawWithContent {
+                drawContent()
+                val widthPx = size.width.coerceAtLeast(1f)
+                val bandWidth = (widthPx * 0.45f).coerceAtLeast(80f)
+                val centerX = progress.value * widthPx
+                drawRect(
+                    brush = Brush.linearGradient(
+                        colors = shimmerColors,
+                        start = Offset(centerX - bandWidth, 0f),
+                        end = Offset(centerX + bandWidth, 0f)
+                    ),
+                    blendMode = BlendMode.SrcIn
+                )
+            }
+    )
+}
 
 @Composable
 fun OrchDivider(
@@ -444,8 +524,7 @@ fun OrchBottomSheet(
                 Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .imePadding()
+                    .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
             } else {
                 Modifier
                     .fillMaxWidth()
@@ -500,13 +579,12 @@ fun OrchSheetHeader(
                 }
             }
             actions()
-            IconButton(onClick = onClose) {
-                Codicon(
-                    glyph = Codicons.Close,
-                    contentDescription = "Close",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            OrchIconButton(
+                onClick = onClose,
+                icon = Codicons.Close,
+                contentDescription = "Close",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
         OrchDivider()
     }
@@ -640,6 +718,33 @@ fun OrchCircleIconButton(
                 }
             }
         }
+    }
+}
+
+@Composable
+fun OrchIconButton(
+    onClick: () -> Unit,
+    icon: String,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    tint: Color = MaterialTheme.colorScheme.onSurface,
+    disabledTint: Color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+    iconSize: Dp = 20.dp,
+    autoMirror: Boolean = false
+) {
+    IconButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.size(OrchDimens.TouchTarget)
+    ) {
+        Codicon(
+            glyph = icon,
+            contentDescription = contentDescription,
+            tint = if (enabled) tint else disabledTint,
+            size = iconSize,
+            autoMirror = autoMirror
+        )
     }
 }
 
@@ -814,8 +919,21 @@ fun OrchPrimaryButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     loading: Boolean = false,
+    compact: Boolean = false,
     icon: String? = null
 ) {
+    val minHeight = if (compact) OrchDimens.CompactButtonHeight else OrchDimens.ButtonHeight
+    val contentPadding = if (compact) {
+        PaddingValues(horizontal = 16.dp, vertical = 9.dp)
+    } else {
+        PaddingValues(horizontal = 20.dp, vertical = 12.dp)
+    }
+    val textStyle = if (compact) {
+        MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+    } else {
+        MaterialTheme.typography.labelLarge
+    }
+    val iconSize = if (compact) 15.dp else 18.dp
     Button(
         onClick = onClick,
         enabled = enabled && !loading,
@@ -826,29 +944,29 @@ fun OrchPrimaryButton(
             disabledContainerColor = if (loading) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
             disabledContentColor = if (loading) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
         ),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-        modifier = modifier.heightIn(min = OrchDimens.ButtonHeight)
+        contentPadding = contentPadding,
+        modifier = modifier.heightIn(min = minHeight)
     ) {
         if (loading) {
             CodiconLoading(
-                size = 16.dp,
+                size = if (compact) 14.dp else 16.dp,
                 tint = MaterialTheme.colorScheme.onPrimary
             )
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(if (compact) 6.dp else 8.dp))
             Text(
                 text = text,
-                style = MaterialTheme.typography.labelLarge,
+                style = textStyle,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         } else {
             if (icon != null) {
-                Codicon(glyph = icon, contentDescription = null, size = 18.dp)
-                Spacer(Modifier.width(8.dp))
+                Codicon(glyph = icon, contentDescription = null, size = iconSize)
+                Spacer(Modifier.width(if (compact) 6.dp else 8.dp))
             }
             Text(
                 text = text,
-                style = MaterialTheme.typography.labelLarge,
+                style = textStyle,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -862,30 +980,65 @@ fun OrchSecondaryButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    loading: Boolean = false,
+    compact: Boolean = false,
+    destructive: Boolean = false,
     icon: String? = null
 ) {
-    val border = if (enabled) OrchGlass.ButtonBorder else OrchGlass.CardBorder
+    val minHeight = if (compact) OrchDimens.CompactButtonHeight else OrchDimens.ButtonHeight
+    val contentPadding = if (compact) {
+        PaddingValues(horizontal = 16.dp, vertical = 9.dp)
+    } else {
+        PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+    }
+    val textStyle = if (compact) {
+        MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+    } else {
+        MaterialTheme.typography.labelLarge
+    }
+    val iconSize = if (compact) 15.dp else 18.dp
+    val containerColor = if (destructive) {
+        MaterialTheme.colorScheme.error.copy(alpha = 0.14f)
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+    val contentColor = if (destructive) {
+        MaterialTheme.colorScheme.error
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    val border = when {
+        destructive -> BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = if (enabled || loading) 0.36f else 0.18f))
+        enabled -> OrchGlass.ButtonBorder
+        else -> OrchGlass.CardBorder
+    }
     OutlinedButton(
         onClick = onClick,
-        enabled = enabled,
+        enabled = enabled && !loading,
         shape = CircleShape,
         border = border,
         colors = ButtonDefaults.outlinedButtonColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-            disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.45f),
-            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+            containerColor = containerColor,
+            contentColor = contentColor,
+            disabledContainerColor = if (loading) containerColor else containerColor.copy(alpha = 0.45f),
+            disabledContentColor = if (loading) contentColor else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
         ),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        modifier = modifier.heightIn(min = OrchDimens.ButtonHeight)
+        contentPadding = contentPadding,
+        modifier = modifier.heightIn(min = minHeight)
     ) {
-        if (icon != null) {
-            Codicon(glyph = icon, contentDescription = null, size = 18.dp, tint = LocalContentColor.current)
-            Spacer(Modifier.width(8.dp))
+        if (loading) {
+            CodiconLoading(
+                size = if (compact) 14.dp else 16.dp,
+                tint = contentColor
+            )
+            Spacer(Modifier.width(if (compact) 6.dp else 8.dp))
+        } else if (icon != null) {
+            Codicon(glyph = icon, contentDescription = null, size = iconSize, tint = LocalContentColor.current)
+            Spacer(Modifier.width(if (compact) 6.dp else 8.dp))
         }
         Text(
             text = text,
-            style = MaterialTheme.typography.labelLarge,
+            style = textStyle,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -938,8 +1091,9 @@ fun OrchTextField(
             colors = OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
                 unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.75f),
-                focusedBorderColor = MaterialTheme.colorScheme.outline,
+                focusedBorderColor = OrchTheme.colors.glassHighlight.copy(alpha = 0.48f),
                 unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                errorBorderColor = MaterialTheme.colorScheme.error,
                 cursorColor = MaterialTheme.colorScheme.primary
             ),
             modifier = Modifier.fillMaxWidth()
@@ -1058,7 +1212,7 @@ fun OrchAlertDialog(
     modifier: Modifier = Modifier,
     confirmLabel: String? = null,
     onConfirm: (() -> Unit)? = null,
-    confirmColor: Color = MaterialTheme.colorScheme.primary,
+    destructive: Boolean = false,
     dismissLabel: String? = "Cancel",
     cancellable: Boolean = true,
     content: @Composable ColumnScope.() -> Unit
@@ -1114,22 +1268,16 @@ fun OrchAlertDialog(
                             }
                         }
                         if (confirmLabel != null && onConfirm != null) {
-                            Button(
-                                onClick = onConfirm,
-                                shape = CircleShape,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = confirmColor.copy(alpha = 0.16f),
-                                    contentColor = confirmColor
-                                ),
-                                border = BorderStroke(1.dp, confirmColor.copy(alpha = 0.42f)),
-                                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
-                                modifier = Modifier.heightIn(min = OrchDimens.ButtonHeight)
-                            ) {
-                                Text(
+                            if (destructive) {
+                                OrchSecondaryButton(
                                     text = confirmLabel,
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    onClick = onConfirm,
+                                    destructive = true
+                                )
+                            } else {
+                                OrchPrimaryButton(
+                                    text = confirmLabel,
+                                    onClick = onConfirm
                                 )
                             }
                         }

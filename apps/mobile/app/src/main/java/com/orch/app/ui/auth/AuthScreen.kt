@@ -57,18 +57,16 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
-import androidx.core.net.toUri
-import com.orch.app.BuildConfig
 import com.orch.app.R
-import com.orch.app.data.OrchSentry
+import com.orch.app.protocol.OrchConstants
 import com.orch.app.ui.components.OrchBanner
+import com.orch.app.ui.components.openExternalUri
 import com.orch.app.ui.icons.CodiconLoading
 import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchMotion
 import com.orch.app.ui.theme.OrchTheme
 import com.orch.app.ui.theme.obsidianAmbientBackdrop
 import com.orch.app.ui.theme.obsidianGlass
-import java.util.Locale
 
 @Composable
 fun AuthScreen(
@@ -78,8 +76,9 @@ fun AuthScreen(
 ) {
     val haptics = LocalHapticFeedback.current
     val uriHandler = LocalUriHandler.current
-    val termsUrl = BuildConfig.ORCH_TERMS_URL
-    val privacyUrl = BuildConfig.ORCH_PRIVACY_URL
+    val webBase = OrchConstants.DEFAULT_WEB_APP_URL.trimEnd('/')
+    val termsUrl = "$webBase/terms"
+    val privacyUrl = "$webBase/privacy"
     var lastError by remember { mutableStateOf("") }
     if (!errorMessage.isNullOrBlank()) {
         lastError = errorMessage
@@ -278,12 +277,7 @@ fun AuthScreen(
                     }
                     val annotatedConsent = remember(termsUrl, privacyUrl, linkStyles, uriHandler) {
                         val openUrl: (String) -> Unit = { url ->
-                            val scheme = runCatching { url.toUri().scheme?.lowercase(Locale.ROOT) }.getOrNull()
-                            if (scheme == "https" || scheme == "http") {
-                                runCatching { uriHandler.openUri(url) }.onFailure { err ->
-                                    OrchSentry.captureError(err, area = "auth", action = "open_legal_url")
-                                }
-                            }
+                            openExternalUri(uriHandler, url, area = "auth", action = "open_legal_url")
                         }
                         buildAnnotatedString {
                             append("By continuing, you agree to Orch's ")

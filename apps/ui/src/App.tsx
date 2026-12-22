@@ -1,6 +1,5 @@
 import { Suspense, useEffect, type ReactNode } from "react";
 import { domAnimation, LazyMotion, MotionConfig } from "motion/react";
-import { ErrorBoundary, type FallbackProps } from "react-error-boundary";
 import { useAuthStore } from "./lib/auth";
 import { handleConnectorsOAuthCallback } from "./lib/connectors";
 import { useCloudEvents } from "./lib/events";
@@ -46,7 +45,13 @@ function Loading() {
   );
 }
 
-function Fatal({ error, resetErrorBoundary }: FallbackProps) {
+function Fatal({
+  error,
+  resetErrorBoundary,
+}: {
+  error: unknown;
+  resetErrorBoundary: () => void;
+}) {
   const err = error instanceof Error ? error : new Error(String(error));
 
   return (
@@ -127,13 +132,10 @@ function Root() {
 
 export default function App() {
   return (
-    <ErrorBoundary
-      FallbackComponent={Fatal}
-      onError={(error, info) => {
-        Sentry.captureException(error, {
-          extra: { componentStack: info.componentStack },
-        });
-      }}
+    <Sentry.ErrorBoundary
+      fallback={({ error, resetError }) => (
+        <Fatal error={error} resetErrorBoundary={resetError} />
+      )}
     >
       <MotionConfig reducedMotion="user">
         <LazyMotion features={domAnimation} strict>
@@ -142,6 +144,6 @@ export default function App() {
           </TooltipProvider>
         </LazyMotion>
       </MotionConfig>
-    </ErrorBoundary>
+    </Sentry.ErrorBoundary>
   );
 }

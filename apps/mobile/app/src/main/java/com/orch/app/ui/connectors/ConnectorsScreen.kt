@@ -1,8 +1,6 @@
 package com.orch.app.ui.connectors
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -17,11 +15,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -29,14 +28,10 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -69,7 +64,9 @@ import com.orch.app.ui.components.OrchBanner
 import com.orch.app.ui.components.OrchCenteredShimmer
 import com.orch.app.ui.components.OrchDivider
 import com.orch.app.ui.components.OrchHeaderIconButton
+import com.orch.app.ui.components.OrchPrimaryButton
 import com.orch.app.ui.components.OrchSearchBar
+import com.orch.app.ui.components.OrchSecondaryButton
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.CodiconLoading
 import com.orch.app.ui.icons.Codicons
@@ -124,7 +121,7 @@ fun ConnectorsScreen(
     var pendingDisconnectSlug by rememberSaveable { mutableStateOf<String?>(null) }
     var disconnectError by rememberSaveable { mutableStateOf<String?>(null) }
 
-    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val bottomInset = WindowInsets.ime.union(WindowInsets.navigationBars).asPaddingValues().calculateBottomPadding()
 
     val connectedCount = remember(connectors.items) {
         connectors.items.count { it.connected }
@@ -207,7 +204,6 @@ fun ConnectorsScreen(
         modifier = Modifier
             .fillMaxSize()
             .obsidianAmbientBackdrop(intensity = 0.72f)
-            .imePadding()
     ) {
         Surface(
             color = MaterialTheme.colorScheme.surfaceVariant,
@@ -334,7 +330,7 @@ fun ConnectorsScreen(
                 start = adaptive.horizontalMargin,
                 end = adaptive.horizontalMargin,
                 top = 14.dp,
-                bottom = navBottom + 24.dp
+                bottom = bottomInset + 24.dp
             ),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -454,7 +450,7 @@ fun ConnectorsScreen(
             title = "Disconnect ${def.name}?",
             onDismiss = { pendingDisconnectSlug = null },
             confirmLabel = "Disconnect",
-            confirmColor = MaterialTheme.colorScheme.error,
+            destructive = true,
             onConfirm = {
                 val accountId = item.accountId
                 pendingDisconnectSlug = null
@@ -639,77 +635,25 @@ private fun ConnectorActionButton(
     testTag: String,
     onClick: () -> Unit
 ) {
-    val containerColor by animateColorAsState(
-        targetValue = if (connected) MaterialTheme.colorScheme.error.copy(alpha = 0.12f) else MaterialTheme.colorScheme.primary,
-        animationSpec = OrchMotion.ColorSpec,
-        label = "connectorBtnBg"
-    )
-    val contentColor by animateColorAsState(
-        targetValue = if (connected) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onPrimary,
-        animationSpec = OrchMotion.ColorSpec,
-        label = "connectorBtnFg"
-    )
-    val actionContent: @Composable () -> Unit = {
-        if (busy) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                CodiconLoading(
-                    size = 14.dp,
-                    tint = contentColor
-                )
-                Text(
-                    text = if (connected) "Disconnecting…" else "Connecting…",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
-                )
-            }
-        } else {
-            Text(
-                text = if (connected) "Disconnect" else "Connect",
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
-            )
-        }
-    }
-    val btnModifier = Modifier
-        .heightIn(min = OrchDimens.CompactButtonHeight)
-        .minimumInteractiveComponentSize()
-        .testTag(testTag)
-    val padding = PaddingValues(horizontal = 16.dp, vertical = 9.dp)
-
     if (connected) {
-        OutlinedButton(
+        OrchSecondaryButton(
+            text = if (busy) "Disconnecting…" else "Disconnect",
             onClick = onClick,
             enabled = !busy,
-            shape = CircleShape,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.28f)),
-            colors = ButtonDefaults.outlinedButtonColors(
-                containerColor = containerColor,
-                contentColor = contentColor,
-                disabledContainerColor = containerColor.copy(alpha = 0.60f),
-                disabledContentColor = contentColor.copy(alpha = 0.60f)
-            ),
-            contentPadding = padding,
-            modifier = btnModifier
-        ) {
-            actionContent()
-        }
+            loading = busy,
+            compact = true,
+            destructive = true,
+            modifier = Modifier.testTag(testTag)
+        )
     } else {
-        Button(
+        OrchPrimaryButton(
+            text = if (busy) "Connecting…" else "Connect",
             onClick = onClick,
             enabled = !busy,
-            shape = CircleShape,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = containerColor,
-                contentColor = contentColor,
-                disabledContainerColor = containerColor.copy(alpha = 0.60f),
-                disabledContentColor = contentColor.copy(alpha = 0.60f)
-            ),
-            contentPadding = padding,
-            modifier = btnModifier
-        ) {
-            actionContent()
-        }
+            loading = busy,
+            compact = true,
+            modifier = Modifier.testTag(testTag)
+        )
     }
 }
 
