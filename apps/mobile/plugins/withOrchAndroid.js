@@ -28,6 +28,8 @@ function setGradleProperty(props, key, value) {
 const withOrchAndroid = (config) => {
   config = withGradleProperties(config, (mod) => {
     setGradleProperty(mod.modResults, "reactNativeArchitectures", "arm64-v8a");
+    setGradleProperty(mod.modResults, "org.gradle.caching", "true");
+    setGradleProperty(mod.modResults, "org.gradle.jvmargs", "-Xmx4096m -XX:MaxMetaspaceSize=1024m");
     setGradleProperty(mod.modResults, "android.enableMinifyInReleaseBuilds", "true");
     setGradleProperty(mod.modResults, "android.enableShrinkResourcesInReleaseBuilds", "true");
     return mod;
@@ -35,6 +37,16 @@ const withOrchAndroid = (config) => {
 
   config = withAppBuildGradle(config, (mod) => {
     let contents = mod.modResults.contents;
+
+    if (!contents.includes('abiFilters "arm64-v8a"')) {
+      contents = contents.replace(
+        "defaultConfig {",
+        `defaultConfig {
+        ndk {
+            abiFilters "arm64-v8a"
+        }`,
+      );
+    }
 
     if (!contents.includes('System.getenv("KEYSTORE_PATH")')) {
       contents = contents.replace(

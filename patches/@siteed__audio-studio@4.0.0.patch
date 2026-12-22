@@ -1,0 +1,16 @@
+diff --git a/android/build.gradle b/android/build.gradle
+index 7f4b7b433408659c093c3186964f0a5a53a7711b..f4f67c7086228e80505d6c7658cfa53b9a0de77d 100644
+--- a/android/build.gradle
++++ b/android/build.gradle
+@@ -99,7 +99,10 @@ android {
+       cmake {
+         cppFlags "-frtti -fexceptions -Wall"
+         arguments "-DANDROID_STL=c++_shared"
+-        abiFilters "x86", "x86_64", "arm64-v8a"
++        def archs = rootProject.hasProperty("reactNativeArchitectures")
++          ? rootProject.getProperty("reactNativeArchitectures").split(",").collect { it.trim() }.findAll { it }
++          : ["x86", "x86_64", "arm64-v8a"]
++        abiFilters(*archs)
+       }
+     }
+   }

@@ -23,7 +23,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: "temurin"
-          java-version: "17"
+          java-version: "21"
 
       - uses: actions/checkout@v5
         with:
@@ -51,6 +51,7 @@ jobs:
       - name: Prebuild and build signed arm64-v8a release APK
         working-directory: apps/mobile
         env:
+          NODE_ENV: production
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
@@ -79,7 +80,7 @@ jobs:
 
           src="android/app/build/outputs/apk/release/app-release.apk"
           test -s "$src"
-          cp "$src" Orch.apk
+          mv "$src" Orch.apk
 
           sha256="$(sha256sum Orch.apk | awk '{print $1}')"
           size_bytes="$(stat -c%s Orch.apk)"

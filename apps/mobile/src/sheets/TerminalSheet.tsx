@@ -1,6 +1,14 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ForwardRefExoticComponent, type RefAttributes } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { WebView, type WebViewMessageEvent } from "react-native-webview";
+import { WebView, type WebViewMessageEvent, type WebViewProps } from "react-native-webview";
+
+type TerminalWebViewHandle = {
+  injectJavaScript: (script: string) => void;
+};
+
+const TerminalWebView = WebView as unknown as ForwardRefExoticComponent<
+  WebViewProps & RefAttributes<TerminalWebViewHandle>
+>;
 import { Codicons } from "../components/Codicon";
 import {
   OrchActionChip,
@@ -35,7 +43,7 @@ export function TerminalPanelContent({
   workspaceUri: string;
   onDismiss: () => void;
 }) {
-  const webViewRef = useRef<WebView>(null);
+  const webViewRef = useRef<TerminalWebViewHandle>(null);
   const readySizeRef = useRef<{ cols: number; rows: number } | null>(null);
   const status = useTerminalStore((s) => s.status);
   const error = useTerminalStore((s) => s.error);
@@ -133,7 +141,7 @@ export function TerminalPanelContent({
           )
         }
       >
-        <WebView
+        <TerminalWebView
           ref={webViewRef}
           source={{ uri: "file:///android_asset/xterm/terminal.html" }}
           originWhitelist={["*"]}

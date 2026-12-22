@@ -75,6 +75,14 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     "expo-web-browser",
     "expo-sqlite",
     [
+      "expo-splash-screen",
+      {
+        image: "./assets/images/orch-logo.png",
+        resizeMode: "contain",
+        backgroundColor: "#0A0A0A",
+      },
+    ],
+    [
       "expo-image-picker",
       {
         photosPermission: "Allow Orch to attach photos from your library.",
@@ -86,6 +94,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       "expo-audio",
       {
         microphonePermission: false,
+        enableBackgroundPlayback: false,
       },
     ],
     [
@@ -93,6 +102,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       {
         enablePhoneStateHandling: false,
         enableNotifications: false,
+        enableBackgroundAudio: false,
       },
     ],
     "@config-plugins/react-native-blob-util",
@@ -127,11 +137,6 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     userInterfaceStyle: "dark",
     backgroundColor: "#0A0A0A",
     icon: "./assets/images/icon.png",
-    splash: {
-      image: "./assets/images/orch-logo.png",
-      resizeMode: "contain",
-      backgroundColor: "#0A0A0A",
-    },
     updates: {
       fallbackToCacheTimeout: 0,
     },

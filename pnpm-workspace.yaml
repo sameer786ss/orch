@@ -15,10 +15,6 @@ allowBuilds:
   "sd-notify": true
 
 overrides:
-  "@types/react": "^19.1.8"
-  "@types/react-dom": "^19.1.6"
-  react: "19.1.1"
-  react-dom: "19.1.1"
   typescript: "~5.8.3"
 patchedDependencies:
-  '@siteed/audio-studio@3.2.2': patches/@siteed__audio-studio@3.2.2.patch
+  '@siteed/audio-studio@4.0.0': patches/@siteed__audio-studio@4.0.0.patch

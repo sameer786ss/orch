@@ -35,7 +35,7 @@ function VideoArtifactView({ uri }: { uri: string }) {
         player={player}
         style={styles.video}
         nativeControls
-        allowsFullscreen
+        fullscreenOptions={{ enable: true }}
       />
     </View>
   );
