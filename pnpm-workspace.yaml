@@ -2,6 +2,7 @@ packages:
   - "apps/ui"
   - "apps/web"
   - "apps/desktop"
+  - "apps/mobile-rn"
   - "packages/*"
   - "services/*"
 

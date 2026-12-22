@@ -1,0 +1,9 @@
+node_modules/
+.expo/
+android/
+dist/
+.generated/
+google-services.json
+*.jks
+*.keystore
+.env*.local

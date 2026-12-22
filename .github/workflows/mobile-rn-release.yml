@@ -1,0 +1,134 @@
+name: Mobile RN Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (e.g. 1.1.0)"
+        required: true
+        type: string
+      tag:
+        description: "GitHub release tag"
+        required: false
+        default: "android-latest"
+        type: string
+
+concurrency:
+  group: mobile-release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "pnpm"
+
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          cache-cleanup: on-success
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile --filter @orch/mobile-rn...
+
+      - name: Typecheck mobile-rn
+        run: pnpm --filter @orch/mobile-rn typecheck
+
+      - name: Prebuild and build signed arm64-v8a release APK
+        working-directory: apps/mobile-rn
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT }}
+          FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
+          FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
+          FIREBASE_APP_ID: ${{ secrets.FIREBASE_APP_ID }}
+          FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.FIREBASE_MESSAGING_SENDER_ID }}
+        run: |
+          set -euo pipefail
+          version="${{ inputs.version }}"
+          tag="${{ inputs.tag || 'android-latest' }}"
+          IFS='.' read -r major minor patch <<< "$version"
+          export VERSION_NAME="$version"
+          export VERSION_CODE=$(( major * 1000000 + minor * 1000 + patch ))
+          echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          export KEYSTORE_PATH="$RUNNER_TEMP/release.jks"
+          trap 'rm -f "$RUNNER_TEMP/release.jks" .generated/google-services.json' EXIT
+
+          pnpm exec expo prebuild --platform android --no-install
+          (cd android && ./gradlew :app:assembleRelease --no-daemon)
+
+          src="android/app/build/outputs/apk/release/app-release.apk"
+          test -s "$src"
+          cp "$src" Orch.apk
+
+          sha256="$(sha256sum Orch.apk | awk '{print $1}')"
+          size_bytes="$(stat -c%s Orch.apk)"
+
+          cat > app-latest.json <<EOF
+          {
+            "versionCode": ${VERSION_CODE},
+            "versionName": "${VERSION_NAME}",
+            "tag": "${tag}",
+            "abi": "arm64-v8a",
+            "apkUrl": "https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}/Orch.apk",
+            "sha256": "${sha256}",
+            "sizeBytes": ${size_bytes}
+          }
+          EOF
+
+      - name: Publish rolling release
+        working-directory: apps/mobile-rn
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          version="${{ inputs.version }}"
+          tag="${{ inputs.tag || 'android-latest' }}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" Orch.apk app-latest.json --clobber
+            gh release edit "$tag" --title "Orch Mobile v${version}" --notes "" --latest=false
+          else
+            gh release create "$tag" \
+              Orch.apk \
+              app-latest.json \
+              --draft \
+              --target "$GITHUB_SHA" \
+              --title "Orch Mobile v${version}" \
+              --notes ""
+            gh release edit "$tag" --draft=false --latest=false
+          fi
+          assets="$(gh release view "$tag" --json assets --jq '.assets[].name')"
+          for required in Orch.apk app-latest.json; do
+            case $'\n'"$assets"$'\n' in
+              *$'\n'"$required"$'\n'*) ;;
+              *)
+                echo "Missing required release asset: $required" >&2
+                exit 1
+                ;;
+            esac
+          done
