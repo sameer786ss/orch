@@ -6,6 +6,7 @@ import android.text.format.Formatter
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -315,8 +316,8 @@ fun OrchSelectableRow(
             } else {
                 AnimatedVisibility(
                     visible = selected,
-                    enter = fadeIn(OrchMotion.ColorSpec) + scaleIn(initialScale = 0.7f, animationSpec = OrchMotion.SnappyFloat),
-                    exit = fadeOut(OrchMotion.ColorSpec) + scaleOut(targetScale = 0.7f)
+                    enter = fadeIn(tween(180, easing = OrchMotion.StandardEasing)) + scaleIn(initialScale = 0.7f, animationSpec = OrchMotion.SnappyFloat),
+                    exit = fadeOut(tween(120, easing = OrchMotion.StandardEasing)) + scaleOut(targetScale = 0.7f)
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
