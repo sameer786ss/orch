@@ -1,16 +1,16 @@
 package com.orch.app.ui
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.SizeTransform
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -18,14 +18,15 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,13 +37,15 @@ import com.orch.app.data.ArtifactState
 import com.orch.app.data.normalizeFilePath
 import com.orch.app.data.normalizeWorkspacePath
 import com.orch.app.ui.chat.ChatScreen
+import com.orch.app.ui.chat.ChatScreenActions
+import com.orch.app.ui.chat.ComposerActions
 import com.orch.app.ui.chat.ComposerRequest
 import com.orch.app.ui.chat.WorkPanelContent
 import com.orch.app.ui.chat.WorkSheet
 import com.orch.app.ui.chat.changedFiles
 import com.orch.app.ui.components.ArtifactPanelContent
 import com.orch.app.ui.components.ArtifactSheet
-import com.orch.app.ui.components.OrchLoader
+import com.orch.app.ui.components.OrchCenteredLoader
 import com.orch.app.ui.connectors.ConnectorsScreen
 import com.orch.app.ui.home.LaunchAction
 import com.orch.app.ui.home.UserIdentity
@@ -60,7 +63,6 @@ import com.orch.app.ui.sheets.TerminalPanelContent
 import com.orch.app.ui.sheets.TerminalSheet
 import com.orch.app.ui.sheets.WorkspacePickerSheet
 import com.orch.app.ui.theme.OrchDimens
-import com.orch.app.ui.theme.OrchTheme
 import com.orch.app.ui.theme.ThemeMode
 import com.orch.app.ui.workspaces.WorkspaceEntry
 import com.orch.app.ui.workspaces.WorkspaceScreen
@@ -68,6 +70,7 @@ import com.orch.app.ui.workspaces.WorkspacesScreen
 import com.orch.app.ui.workspaces.findEntry
 import com.orch.app.ui.workspaces.sessionsInWorkspace
 import com.orch.app.ui.workspaces.workspaceEntries
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -192,9 +195,7 @@ internal fun WorkspaceRouteHost(
         if (workspace.workspacesLoaded) {
             LaunchedEffect(uri) { onBack() }
         } else {
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                OrchLoader(size = 44.dp, color = OrchTheme.colors.accent)
-            }
+            OrchCenteredLoader()
         }
         return
     }
@@ -234,6 +235,7 @@ internal fun ChatPaneHost(
     val attachments by vm.attachments.collectAsStateWithLifecycle()
     val submittingInteractions by vm.chatController.submittingInteractions.collectAsStateWithLifecycle()
     val modelUi by vm.modelUi.collectAsStateWithLifecycle()
+    val dictation by vm.dictationUi.collectAsStateWithLifecycle()
     val title by remember(vm) {
         combine(
             vm.workspace.map { it.sessions }.distinctUntilChanged(),
@@ -251,6 +253,42 @@ internal fun ChatPaneHost(
         }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = null)
 
+    val actions = remember(
+        vm,
+        onBack,
+        onAttach,
+        onPickModel,
+        onPickWorkspace,
+        onOpenFiles,
+        onOpenTerminal,
+        onOpenWork
+    ) {
+        ChatScreenActions(
+            onBack = onBack,
+            onPickWorkspace = onPickWorkspace,
+            onOpenFiles = onOpenFiles,
+            onOpenTerminal = onOpenTerminal,
+            onOpenWork = onOpenWork,
+            onOpenFile = { path -> vm.workspaceController.openFile(vm.chat.value.workspaceUri, path) },
+            onRetryLoad = { vm.chat.value.threadId?.let { vm.chatController.openThread(it, force = true) } },
+            composer = ComposerActions(
+                onSend = vm.chatController::send,
+                onStop = vm.chatController::stop,
+                onAttach = onAttach,
+                onPickModel = onPickModel,
+                onSelectEffort = vm.chatController::selectThinkingEffort,
+                onApproveTool = vm.chatController::respondApproval,
+                onRespondQuestion = vm.chatController::respondQuestion,
+                onRemoveAttachment = vm.chatController::removeAttachment,
+                onBeginDictation = vm.chatController::beginDictation,
+                onFinishDictation = vm.chatController::finishDictation,
+                onCancelDictation = vm.chatController::cancelDictation,
+                onSearchFiles = vm.workspaceController::searchWorkspaceFiles,
+                onNotify = vm::emitNotice
+            )
+        )
+    }
+
     ChatScreen(
         title = title,
         chat = chat,
@@ -261,29 +299,11 @@ internal fun ChatPaneHost(
         selectedModelId = modelUi.selectedModelId,
         thinkingEffort = modelUi.thinkingEffort,
         submittingInteractions = submittingInteractions,
+        dictation = dictation,
+        dictationCommands = vm.dictationCommands,
         composerRequests = composerRequests,
         snackbarHostState = snackbarHostState,
-        onBack = onBack,
-        onSend = vm.chatController::send,
-        onStop = vm.chatController::stop,
-        onAttach = onAttach,
-        onPickModel = onPickModel,
-        onSelectEffort = vm.chatController::selectThinkingEffort,
-        onPickWorkspace = onPickWorkspace,
-        onOpenFiles = onOpenFiles,
-        onOpenTerminal = onOpenTerminal,
-        onOpenWork = onOpenWork,
-        onOpenFile = { path -> vm.workspaceController.openFile(chat.workspaceUri, path) },
-        onApproveTool = vm.chatController::respondApproval,
-        onRespondQuestion = vm.chatController::respondQuestion,
-        onRemoveAttachment = vm.chatController::removeAttachment,
-        onRetryLoad = { chat.threadId?.let { vm.chatController.openThread(it, force = true) } },
-        onStartDictation = vm.chatController::startDictation,
-        onPushDictationPcm = vm.chatController::pushDictationPcm,
-        onStopDictation = vm.chatController::stopDictation,
-        onCancelDictation = vm.chatController::cancelDictation,
-        onSearchFiles = vm.workspaceController::searchWorkspaceFiles,
-        onNotify = vm::emitNotice
+        actions = actions
     )
 }
 
@@ -352,21 +372,29 @@ internal fun DockedInspectorHost(
         sheet == Sheet.Work && workRow != null -> DockedPanel.Work
         else -> null
     }
+    var lastPanel by remember { mutableStateOf<DockedPanel?>(null) }
+    if (panel != null) lastPanel = panel
 
-    BackHandler(enabled = panel != null) {
-        if (panel == DockedPanel.Artifact) vm.workspaceController.closeArtifact() else onDismissSheet()
+    PredictiveBackHandler(enabled = panel != null) { progress ->
+        try {
+            progress.collect { }
+            if (panel == DockedPanel.Artifact) vm.workspaceController.closeArtifact() else onDismissSheet()
+        } catch (_: CancellationException) {
+        }
     }
 
     val motion = MaterialTheme.motionScheme
-    AnimatedContent(
-        targetState = panel,
-        transitionSpec = {
-            fadeIn(motion.defaultEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec()) using
-                SizeTransform(clip = true) { _, _ -> motion.defaultSpatialSpec() }
-        },
+    AnimatedVisibility(
+        visible = panel != null,
+        enter = fadeIn(motion.fastEffectsSpec()) + expandHorizontally(animationSpec = tween(220), expandFrom = Alignment.End),
+        exit = fadeOut(motion.fastEffectsSpec()) + shrinkHorizontally(animationSpec = tween(180), shrinkTowards = Alignment.End),
         label = "dockedPanel"
-    ) { current ->
-        if (current == null) return@AnimatedContent
+    ) {
+        val activePanel = panel ?: lastPanel ?: return@AnimatedVisibility
+        val chatWorkspace by remember(vm) {
+            vm.chat.map { it.workspaceUri to it.workspaceName }.distinctUntilChanged()
+        }.collectAsStateWithLifecycle(initialValue = vm.chat.value.workspaceUri to vm.chat.value.workspaceName)
+
         Box(
             modifier = Modifier
                 .width(OrchDimens.SupportingPaneWidth)
@@ -374,10 +402,10 @@ internal fun DockedInspectorHost(
                 .statusBarsPadding()
                 .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
                 .padding(end = 10.dp, bottom = 10.dp)
-                .clip(RoundedCornerShape(28.dp))
-                .background(OrchTheme.colors.container)
+                .clip(MaterialTheme.shapes.extraLarge)
+                .background(MaterialTheme.colorScheme.surfaceContainer)
         ) {
-            when (current) {
+            when (activePanel) {
                 DockedPanel.Artifact -> ArtifactPanelContent(
                     state = artifactUi.state,
                     saving = artifactUi.saving,
@@ -387,26 +415,24 @@ internal fun DockedInspectorHost(
                     onDismiss = vm.workspaceController::closeArtifact
                 )
                 DockedPanel.Files -> {
-                    val tools = rememberToolsTarget(vm, null)
                     val files by vm.files.collectAsStateWithLifecycle()
                     FilesPanelContent(
-                        workspaceLabel = tools.label,
-                        workspaceUri = tools.uri,
+                        workspaceLabel = chatWorkspace.second,
+                        workspaceUri = chatWorkspace.first,
                         files = files,
                         changedPaths = rememberChangedPaths(vm),
                         docked = true,
-                        onBrowse = { path, query -> vm.workspaceController.browseFiles(tools.uri, path, query) },
+                        onBrowse = { path, query -> vm.workspaceController.browseFiles(chatWorkspace.first, path, query) },
                         onNavigateUp = vm.workspaceController::browseUp,
-                        onOpen = { path -> vm.workspaceController.openFile(tools.uri, path) },
+                        onOpen = { path -> vm.workspaceController.openFile(chatWorkspace.first, path) },
                         onDismiss = onDismissSheet
                     )
                 }
                 DockedPanel.Terminal -> {
-                    val tools = rememberToolsTarget(vm, null)
                     val terminal by vm.terminalState.collectAsStateWithLifecycle()
                     TerminalPanelContent(
-                        workspaceLabel = tools.label,
-                        workspaceUri = tools.uri,
+                        workspaceLabel = chatWorkspace.second,
+                        workspaceUri = chatWorkspace.first,
                         terminal = terminal,
                         onConnect = vm.workspaceController::connectTerminal,
                         onResize = vm.workspaceController::resizeTerminal,

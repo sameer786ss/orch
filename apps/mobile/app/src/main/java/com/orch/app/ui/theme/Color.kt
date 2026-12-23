@@ -17,7 +17,6 @@ data class SyntaxPalette(
 
 @Immutable
 data class OrchColors(
-    val isDark: Boolean,
     val background: Color,
     val container: Color,
     val containerHigh: Color,
@@ -46,7 +45,6 @@ data class OrchColors(
 )
 
 val DarkOrchColors = OrchColors(
-    isDark = true,
     background = Color(0xFF0E0D0C),
     container = Color(0xFF191715),
     containerHigh = Color(0xFF24211F),
@@ -84,7 +82,6 @@ val DarkOrchColors = OrchColors(
 )
 
 val LightOrchColors = OrchColors(
-    isDark = false,
     background = Color(0xFFFBF9F7),
     container = Color(0xFFF0ECE8),
     containerHigh = Color(0xFFE6E1DC),

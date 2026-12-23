@@ -1,16 +1,12 @@
 package com.orch.app.ui.runs
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -19,7 +15,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.orch.app.protocol.model.ThreadSummary
@@ -27,8 +22,8 @@ import com.orch.app.protocol.model.WorkspaceRef
 import com.orch.app.ui.components.OrchChip
 import com.orch.app.ui.components.OrchEmptyState
 import com.orch.app.ui.components.OrchIconButton
+import com.orch.app.ui.components.OrchListScaffold
 import com.orch.app.ui.components.OrchNotice
-import com.orch.app.ui.components.OrchSnackbarHost
 import com.orch.app.ui.home.HomeTopBar
 import com.orch.app.ui.home.LaunchAction
 import com.orch.app.ui.home.LauncherPill
@@ -42,6 +37,7 @@ import com.orch.app.ui.workspaces.findEntry
 import com.orch.app.ui.workspaces.sessionsInWorkspace
 import com.orch.app.ui.workspaces.workspaceEntries
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun RunsScreen(
     workspaces: List<WorkspaceRef>,
@@ -76,59 +72,9 @@ fun RunsScreen(
     }
     val groups = remember(visible) { groupRuns(visible) }
 
-    val topBarInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + OrchDimens.BarHeight
-
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.fillMaxSize()
-    ) {
-        Box(
-            contentAlignment = Alignment.TopCenter,
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-        ) {
-            when {
-                visible.isEmpty() && loadFailed -> OrchEmptyState(
-                    title = "Couldn't load your runs",
-                    body = "Check your connection and try again.",
-                    glyph = Symbols.Warning,
-                    isError = true,
-                    actionLabel = "Try again",
-                    onAction = onRetry,
-                    modifier = Modifier.padding(top = topBarInset)
-                )
-                visible.isEmpty() -> OrchEmptyState(
-                    title = if (filterEntry != null) "No runs in ${filterEntry.label}" else "No runs yet",
-                    body = "Describe a task below. Orch works on it in a cloud sandbox and pings you when it needs a decision.",
-                    glyph = Symbols.Stacks,
-                    modifier = Modifier.padding(top = topBarInset)
-                )
-                else -> LazyColumn(
-                    contentPadding = PaddingValues(top = topBarInset, bottom = 12.dp),
-                    modifier = Modifier
-                        .widthIn(max = OrchDimens.ContentMaxWidth)
-                        .fillMaxSize()
-                ) {
-                    if (loadFailed) {
-                        item(key = "refresh-failed") {
-                            OrchNotice(
-                                text = "Couldn't refresh everything",
-                                actionLabel = "Retry",
-                                onAction = onRetry,
-                                modifier = Modifier.padding(horizontal = 22.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-                    runSections(
-                        groups = groups,
-                        nowMillis = nowMillis,
-                        showWorkspace = filterEntry == null,
-                        onOpen = onOpenRun,
-                        onRequestDelete = { pendingDelete = it.id }
-                    )
-                }
-            }
+    OrchListScaffold(
+        snackbarHostState = snackbarHostState,
+        topBar = {
             HomeTopBar(
                 user = user,
                 onAccount = onAccount,
@@ -142,18 +88,59 @@ fun RunsScreen(
                 },
                 actions = {
                     OrchIconButton(glyph = Symbols.Search, contentDescription = "Search runs", onClick = onSearch)
-                },
-                modifier = Modifier.align(Alignment.TopCenter)
+                }
             )
-            if (snackbarHostState != null) {
-                OrchSnackbarHost(hostState = snackbarHostState, modifier = Modifier.align(Alignment.BottomCenter))
+        },
+        bottomBar = {
+            LauncherPill(
+                placeholder = "Start a run in $launchWorkspaceLabel",
+                onLaunch = onLaunch,
+                modifier = Modifier.widthIn(max = OrchDimens.ContentMaxWidth + 20.dp)
+            )
+        }
+    ) { topBarInset ->
+        when {
+            visible.isEmpty() && loadFailed -> OrchEmptyState(
+                title = "Couldn't load your runs",
+                body = "Check your connection and try again.",
+                glyph = Symbols.Warning,
+                isError = true,
+                actionLabel = "Try again",
+                onAction = onRetry,
+                modifier = Modifier.padding(top = topBarInset)
+            )
+            visible.isEmpty() -> OrchEmptyState(
+                title = if (filterEntry != null) "No runs in ${filterEntry.label}" else "No runs yet",
+                body = "Describe a task below. Orch works on it in a cloud sandbox and pings you when it needs a decision.",
+                glyph = Symbols.Stacks,
+                modifier = Modifier.padding(top = topBarInset)
+            )
+            else -> LazyColumn(
+                cacheWindow = LazyLayoutCacheWindow(aheadFraction = 0.5f, behindFraction = 0.25f),
+                contentPadding = PaddingValues(top = topBarInset, bottom = 12.dp),
+                modifier = Modifier
+                    .widthIn(max = OrchDimens.ContentMaxWidth)
+                    .fillMaxSize()
+            ) {
+                if (loadFailed) {
+                    item(key = "refresh-failed") {
+                        OrchNotice(
+                            text = "Couldn't refresh everything",
+                            actionLabel = "Retry",
+                            onAction = onRetry,
+                            modifier = Modifier.padding(horizontal = 22.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                runSections(
+                    groups = groups,
+                    nowMillis = nowMillis,
+                    showWorkspace = filterEntry == null,
+                    onOpen = onOpenRun,
+                    onRequestDelete = { pendingDelete = it.id }
+                )
             }
         }
-        LauncherPill(
-            placeholder = "Start a run in $launchWorkspaceLabel",
-            onLaunch = onLaunch,
-            modifier = Modifier.widthIn(max = OrchDimens.ContentMaxWidth + 20.dp)
-        )
     }
 
     if (showFilter) {

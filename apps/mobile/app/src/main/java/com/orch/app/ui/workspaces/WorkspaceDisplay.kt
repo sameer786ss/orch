@@ -41,8 +41,7 @@ data class WorkspaceActivity(
     val running: Int = 0
 )
 
-val DefaultWorkspaceKey: String
-    get() = normalizeWorkspacePath(OrchConstants.CLOUD_DEFAULT_WORKSPACE)
+val DefaultWorkspaceKey: String = normalizeWorkspacePath(OrchConstants.CLOUD_DEFAULT_WORKSPACE)
 
 fun workspaceEntries(workspaces: List<WorkspaceRef>): List<WorkspaceEntry> = buildList {
     add(

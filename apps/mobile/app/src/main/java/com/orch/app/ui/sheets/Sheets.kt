@@ -2,7 +2,6 @@ package com.orch.app.ui.sheets
 
 import android.content.Intent
 import android.provider.Settings
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +18,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
@@ -27,6 +28,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -40,9 +42,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -76,9 +75,12 @@ import com.orch.app.ui.components.OrchTile
 import com.orch.app.ui.components.OrchWavyProgress
 import com.orch.app.ui.components.formatTokenCount
 import com.orch.app.ui.components.openExternalUri
+import com.orch.app.ui.filesRequestKey
 import com.orch.app.ui.icons.FileIcon
 import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
+import com.orch.app.ui.isScratchWorkspace
+import com.orch.app.ui.theme.OrchTextStyles
 import com.orch.app.ui.theme.OrchTheme
 import com.orch.app.ui.theme.ThemeMode
 import com.orch.app.ui.workspaces.WorkspaceGlyph
@@ -130,9 +132,10 @@ fun FilesPanelContent(
     onDismiss: () -> Unit
 ) {
     val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
     val normalizedWorkspace = remember(workspaceUri) { normalizeWorkspacePath(workspaceUri) }
     val searchState = key(normalizedWorkspace) { rememberTextFieldState() }
-    val query = searchState.text.toString()
+    val query by remember(searchState) { derivedStateOf { searchState.text.toString() } }
     var debouncing by remember(normalizedWorkspace) { mutableStateOf(false) }
     val latestFiles by rememberUpdatedState(files)
     val latestOnBrowse by rememberUpdatedState(onBrowse)
@@ -140,31 +143,30 @@ fun FilesPanelContent(
     LaunchedEffect(normalizedWorkspace, query) {
         val current = latestFiles
         val sameWorkspace = normalizeWorkspacePath(current.workspace) == normalizedWorkspace
+        val dir = if (sameWorkspace) current.currentPath else ""
         if (query.isNotEmpty()) {
             debouncing = true
             delay(250)
             debouncing = false
-            latestOnBrowse(if (sameWorkspace) current.currentPath else "", query)
+            latestOnBrowse(dir, query)
         } else {
             debouncing = false
-            if (!sameWorkspace || current.treeEntries.isEmpty() || current.query.isNotEmpty()) {
-                latestOnBrowse(if (sameWorkspace) current.currentPath else "", "")
+            val targetKey = filesRequestKey(normalizedWorkspace, dir, "")
+            if (current.loadedKey != targetKey) {
+                latestOnBrowse(dir, "")
             }
         }
-    }
-
-    BackHandler(enabled = files.currentPath.isNotEmpty() && query.isBlank()) {
-        onNavigateUp()
     }
 
     val segments = remember(files.currentPath) {
         files.currentPath.trim('/').split('/').filter { it.isNotEmpty() }
     }
+    val subtitle = if (isScratchWorkspace(workspaceUri)) "Cloud workspace" else "$workspaceLabel · cloud sandbox"
 
     Column(modifier = Modifier.fillMaxWidth()) {
         OrchSheetHeader(
             title = "Files",
-            subtitle = "$workspaceLabel · cloud sandbox",
+            subtitle = subtitle,
             onClose = onDismiss
         )
         Row(
@@ -175,6 +177,21 @@ fun FilesPanelContent(
                 .horizontalScroll(rememberScrollState())
                 .padding(start = 20.dp, end = 20.dp, bottom = 12.dp)
         ) {
+            if (segments.isNotEmpty() && query.isBlank()) {
+                Surface(
+                    onClick = onNavigateUp,
+                    shape = RoundedCornerShape(16.dp),
+                    color = colors.sheetContainer,
+                    contentColor = scheme.onSurface
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                    ) {
+                        Symbol(Symbols.ArrowBack, contentDescription = "Up a folder", size = 16.dp, autoMirror = true)
+                    }
+                }
+            }
             Crumb(label = workspaceLabel, current = segments.isEmpty() && query.isBlank(), onClick = { onBrowse("", "") })
             segments.forEachIndexed { index, segment ->
                 Symbol(Symbols.ChevronRight, contentDescription = null, size = 16.dp, tint = colors.textTertiary, autoMirror = true)
@@ -207,7 +224,7 @@ fun FilesPanelContent(
             val isEmpty = if (query.isNotBlank()) files.searchEntries.isEmpty() else files.treeEntries.isEmpty()
             when {
                 files.loading || debouncing -> Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                    OrchLoader(size = 36.dp, color = colors.accent)
+                    OrchLoader(size = 36.dp, color = scheme.primary)
                 }
                 files.error != null -> OrchEmptyState(
                     title = files.error,
@@ -261,12 +278,13 @@ fun FilesPanelContent(
 @Composable
 private fun Crumb(label: String, current: Boolean, onClick: () -> Unit) {
     val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
     Surface(
         onClick = onClick,
         enabled = !current,
         shape = RoundedCornerShape(16.dp),
-        color = if (current) colors.inverse else colors.sheetContainer,
-        contentColor = if (current) colors.onInverse else colors.text
+        color = if (current) scheme.inverseSurface else colors.sheetContainer,
+        contentColor = if (current) scheme.inverseOnSurface else scheme.onSurface
     ) {
         Text(
             text = label,
@@ -286,6 +304,7 @@ private fun FileRow(
     onClick: () -> Unit
 ) {
     val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -300,7 +319,7 @@ private fun FileRow(
             Text(
                 text = name,
                 style = MaterialTheme.typography.bodyMedium,
-                color = colors.text,
+                color = scheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -333,6 +352,7 @@ fun ModelSheet(
     onDismiss: () -> Unit
 ) {
     val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
     val selectedModel = models.firstOrNull { it.id == selectedId }
     OrchSheet(onDismiss = onDismiss) {
         OrchSheetHeader(title = "Model", subtitle = "Applies from your next message", onClose = onDismiss)
@@ -347,49 +367,48 @@ fun ModelSheet(
                     OrchEmptyState(title = "No models available", glyph = Symbols.Memory)
                 }
             }
-            models.forEach { model ->
-                val isSelected = model.id == selectedId
-                Surface(
-                    onClick = { onSelectModel(model.id) },
-                    shape = RoundedCornerShape(24.dp),
-                    color = if (isSelected) colors.sheetContainer else colors.sheet,
-                    contentColor = colors.text,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 2.dp)
-                        .semantics {
-                            this.selected = isSelected
-                            role = Role.RadioButton
-                        }
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp)
+            Column(modifier = Modifier.selectableGroup()) {
+                models.forEach { model ->
+                    val isSelected = model.id == selectedId
+                    Surface(
+                        color = if (isSelected) colors.sheetContainer else colors.sheet,
+                        contentColor = scheme.onSurface,
+                        shape = RoundedCornerShape(24.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 2.dp)
+                            .clip(RoundedCornerShape(24.dp))
+                            .selectable(selected = isSelected, role = Role.RadioButton) { onSelectModel(model.id) }
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(text = model.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(
-                                text = modelDetails(model),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.textSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (isSelected) {
-                            Symbol(Symbols.Check, contentDescription = null, size = 22.dp, tint = colors.accent)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(text = model.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    text = modelDetails(model),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = scheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (isSelected) {
+                                Symbol(Symbols.Check, contentDescription = null, size = 22.dp, tint = scheme.primary)
+                            }
                         }
                     }
                 }
             }
             if (selectedModel != null && selectedModel.thinkingLevels.size > 1) {
                 Column(modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 10.dp)) {
-                    Text(text = "Thinking effort", style = MaterialTheme.typography.titleMedium, color = colors.text)
+                    Text(text = "Thinking effort", style = MaterialTheme.typography.titleMedium, color = scheme.onSurface)
                     Text(
                         text = "How long Orch thinks before it acts",
                         style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary
+                        color = scheme.onSurfaceVariant
                     )
                 }
                 OrchSegmentedControl(
@@ -448,13 +467,13 @@ fun AccountSheet(
         ) {
             UsageBlock(budgetUi = budgetUi, onRetry = onRetryBudget)
             Spacer(Modifier.height(8.dp))
-            SettingsRow(
+            AccountRow(
                 glyph = Symbols.Extension,
                 title = "Connectors",
                 value = if (connectedConnectors > 0) "$connectedConnectors on" else null,
                 onClick = onOpenConnectors
             )
-            SettingsRow(
+            AccountRow(
                 glyph = Symbols.Notifications,
                 title = "Notifications",
                 value = "Approvals, live progress",
@@ -466,13 +485,13 @@ fun AccountSheet(
                     )
                 }
             )
-            SettingsRow(
+            AccountRow(
                 glyph = Symbols.Palette,
                 title = "Appearance",
                 value = themeMode.label,
                 onClick = onOpenAppearance
             )
-            SettingsRow(
+            AccountRow(
                 glyph = Symbols.Logout,
                 title = "Sign out",
                 destructive = true,
@@ -513,13 +532,55 @@ fun AccountSheet(
 }
 
 @Composable
+private fun AccountRow(
+    glyph: String,
+    title: String,
+    onClick: () -> Unit,
+    value: String? = null,
+    destructive: Boolean = false,
+    showChevron: Boolean = true
+) {
+    val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
+    val tint = if (destructive) scheme.error else scheme.onSurfaceVariant
+    OrchRow(
+        onClick = onClick,
+        minHeight = 56.dp,
+        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp),
+        leading = {
+            Symbol(glyph = glyph, contentDescription = null, size = 22.dp, tint = tint)
+        },
+        trailing = {
+            if (value != null) {
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textTertiary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (showChevron) {
+                Symbol(Symbols.ChevronRight, contentDescription = null, size = 18.dp, tint = colors.textTertiary, autoMirror = true)
+            }
+        }
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (destructive) scheme.error else scheme.onSurface
+        )
+    }
+}
+
+@Composable
 private fun FooterLink(label: String, onClick: () -> Unit) {
     Text(
         text = "  ·  $label",
         style = MaterialTheme.typography.labelSmall,
         color = OrchTheme.colors.textTertiary,
         modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
+            .clip(MaterialTheme.shapes.extraSmall)
             .clickable(role = Role.Button, onClick = onClick)
             .padding(vertical = 6.dp)
     )
@@ -534,6 +595,7 @@ private fun resetDateLabel(monthStart: String): String? = runCatching {
 @Composable
 private fun UsageBlock(budgetUi: BudgetUi, onRetry: () -> Unit) {
     val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
     val budget = budgetUi.budget
     Column(modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 6.dp)) {
         if (budgetUi.error != null) {
@@ -542,13 +604,13 @@ private fun UsageBlock(budgetUi: BudgetUi, onRetry: () -> Unit) {
         }
         Text(
             text = if (budgetUi.loading && budget != null) "Refreshing usage…" else "Usage this month",
-            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = colors.textSecondary
+            style = OrchTextStyles.SectionLabel,
+            color = scheme.onSurfaceVariant
         )
         if (budget == null) {
             if (budgetUi.loading) {
                 Box(contentAlignment = Alignment.CenterStart, modifier = Modifier.height(64.dp)) {
-                    OrchLoader(size = 28.dp, color = colors.accent)
+                    OrchLoader(size = 28.dp, color = scheme.primary)
                 }
             }
             return@Column
@@ -564,20 +626,20 @@ private fun UsageBlock(budgetUi: BudgetUi, onRetry: () -> Unit) {
         ) {
             Text(
                 text = String.format(Locale.US, "$%.2f", spent),
-                style = MaterialTheme.typography.headlineLarge.copy(fontSize = MaterialTheme.typography.headlineMedium.fontSize * 1.2f),
-                color = if (nearLimit) colors.error else colors.text
+                style = MaterialTheme.typography.displayMedium,
+                color = if (nearLimit) scheme.error else scheme.onSurface
             )
             if (limit > 0) {
                 Text(
                     text = String.format(Locale.US, "of $%.2f", limit),
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Normal),
-                    color = colors.textSecondary,
+                    color = scheme.onSurfaceVariant,
                     modifier = Modifier.padding(bottom = 6.dp)
                 )
             }
         }
         if (limit > 0) {
-            OrchWavyProgress(progress = ratio, color = if (nearLimit) colors.error else colors.accent)
+            OrchWavyProgress(progress = ratio, color = if (nearLimit) scheme.error else scheme.primary)
         }
         Row(
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -588,7 +650,7 @@ private fun UsageBlock(budgetUi: BudgetUi, onRetry: () -> Unit) {
             Text(
                 text = if (limit > 0) String.format(Locale.US, "$%.2f left", budget.remainingUsd.coerceAtLeast(0.0)) else "No monthly limit",
                 style = MaterialTheme.typography.bodySmall,
-                color = if (nearLimit) colors.error else colors.textSecondary
+                color = if (nearLimit) scheme.error else scheme.onSurfaceVariant
             )
             resetDateLabel(budget.monthStart)?.let { reset ->
                 Text(text = "Resets $reset", style = MaterialTheme.typography.bodySmall, color = colors.textTertiary)
@@ -602,86 +664,47 @@ private fun UsageBlock(budgetUi: BudgetUi, onRetry: () -> Unit) {
 }
 
 @Composable
-internal fun SettingsRow(
-    glyph: String,
-    title: String,
-    onClick: () -> Unit,
-    value: String? = null,
-    destructive: Boolean = false,
-    showChevron: Boolean = true
-) {
-    val colors = OrchTheme.colors
-    val tint = if (destructive) colors.error else colors.textSecondary
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 24.dp)
-    ) {
-        Symbol(glyph = glyph, contentDescription = null, size = 22.dp, tint = tint)
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (destructive) colors.error else colors.text,
-            modifier = Modifier.weight(1f)
-        )
-        if (value != null) {
-            Text(
-                text = value,
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.textTertiary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        if (showChevron) {
-            Symbol(Symbols.ChevronRight, contentDescription = null, size = 18.dp, tint = colors.textTertiary, autoMirror = true)
-        }
-    }
-}
-
-@Composable
 fun AppearanceSheet(
     mode: ThemeMode,
     onSelect: (ThemeMode) -> Unit,
     onDismiss: () -> Unit
 ) {
     val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
     OrchSheet(onDismiss = onDismiss) {
         OrchSheetHeader(title = "Appearance", onClose = onDismiss)
-        ThemeMode.entries.forEach { option ->
-            val isSelected = option == mode
-            OrchRow(
-                onClick = { onSelect(option) },
-                minHeight = 58.dp,
-                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp),
-                leading = {
-                    Symbol(
-                        glyph = when (option) {
-                            ThemeMode.System -> Symbols.Contrast
-                            ThemeMode.Light -> Symbols.LightMode
-                            ThemeMode.Dark -> Symbols.DarkMode
-                        },
-                        contentDescription = null,
-                        size = 22.dp,
-                        tint = colors.textSecondary
-                    )
-                },
-                trailing = {
-                    Symbol(
-                        glyph = if (isSelected) Symbols.RadioButtonChecked else Symbols.RadioButtonUnchecked,
-                        contentDescription = if (isSelected) "Selected" else null,
-                        size = 22.dp,
-                        tint = if (isSelected) colors.accent else colors.textTertiary
-                    )
-                }
-            ) {
-                OrchRowTitle(text = option.label)
-                if (option == ThemeMode.System) {
-                    OrchRowSubtitle(text = "Match your device")
+        Column(modifier = Modifier.selectableGroup()) {
+            ThemeMode.entries.forEach { option ->
+                val isSelected = option == mode
+                OrchRow(
+                    minHeight = 58.dp,
+                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp),
+                    modifier = Modifier.selectable(selected = isSelected, role = Role.RadioButton) { onSelect(option) },
+                    leading = {
+                        Symbol(
+                            glyph = when (option) {
+                                ThemeMode.System -> Symbols.Contrast
+                                ThemeMode.Light -> Symbols.LightMode
+                                ThemeMode.Dark -> Symbols.DarkMode
+                            },
+                            contentDescription = null,
+                            size = 22.dp,
+                            tint = scheme.onSurfaceVariant
+                        )
+                    },
+                    trailing = {
+                        Symbol(
+                            glyph = if (isSelected) Symbols.RadioButtonChecked else Symbols.RadioButtonUnchecked,
+                            contentDescription = if (isSelected) "Selected" else null,
+                            size = 22.dp,
+                            tint = if (isSelected) scheme.primary else colors.textTertiary
+                        )
+                    }
+                ) {
+                    OrchRowTitle(text = option.label)
+                    if (option == ThemeMode.System) {
+                        OrchRowSubtitle(text = "Match your device")
+                    }
                 }
             }
         }
@@ -705,7 +728,7 @@ fun WorkspacePickerSheet(
     val entries = remember(workspaces) { workspaceEntries(workspaces) }
     val activity = remember(sessions, entries) { workspaceActivity(sessions, entries) }
     val searchState = rememberTextFieldState()
-    val query = searchState.text.toString().trim()
+    val query by remember(searchState) { derivedStateOf { searchState.text.toString().trim() } }
     val filtered = remember(entries, query) {
         if (query.isEmpty()) entries else entries.filter {
             it.label.contains(query, ignoreCase = true) || (it.repoUrl?.contains(query, ignoreCase = true) == true)
@@ -754,7 +777,7 @@ fun WorkspacePickerSheet(
                     minHeight = 58.dp,
                     contentPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp),
                     leading = {
-                        OrchTile(color = colors.accentContainer, contentColor = colors.accentInk) {
+                        OrchTile(color = MaterialTheme.colorScheme.primaryContainer, contentColor = colors.accentInk) {
                             Symbol(Symbols.Add, contentDescription = null, size = 22.dp)
                         }
                     }
@@ -777,6 +800,7 @@ private fun PickerRow(
     onClick: () -> Unit
 ) {
     val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
     OrchRow(
         onClick = onClick,
         minHeight = 62.dp,
@@ -790,7 +814,7 @@ private fun PickerRow(
                 running -> OrchLoader(size = 16.dp)
             }
             if (selected) {
-                Symbol(Symbols.Check, contentDescription = "Selected", size = 22.dp, tint = colors.accent)
+                Symbol(Symbols.Check, contentDescription = "Selected", size = 22.dp, tint = scheme.primary)
             }
         }
     ) {
@@ -807,7 +831,7 @@ fun UsageSheet(
     compacting: Boolean,
     onDismiss: () -> Unit
 ) {
-    val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
     val threshold = OrchConstants.COMPACTION_THRESHOLD_RATIO.toFloat()
     OrchSheet(onDismiss = onDismiss) {
         OrchSheetHeader(title = "Context", onClose = onDismiss)
@@ -818,21 +842,21 @@ fun UsageSheet(
             ) {
                 Text(
                     text = formatTokenCount(promptTokens),
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = if (ratio >= threshold) colors.error else colors.text
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = if (ratio >= threshold) scheme.error else scheme.onSurface
                 )
                 if (contextWindow > 0L) {
                     Text(
                         text = "of ${formatTokenCount(contextWindow, compactWhole = true)} tokens",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = colors.textSecondary,
+                        color = scheme.onSurfaceVariant,
                         modifier = Modifier.padding(bottom = 4.dp)
                     )
                 }
             }
             if (contextWindow > 0L) {
                 Spacer(Modifier.height(14.dp))
-                OrchWavyProgress(progress = ratio, color = if (ratio >= threshold) colors.error else colors.accent)
+                OrchWavyProgress(progress = ratio, color = if (ratio >= threshold) scheme.error else scheme.primary)
             }
             Spacer(Modifier.height(14.dp))
             Text(
@@ -842,7 +866,7 @@ fun UsageSheet(
                     "Orch summarizes older turns automatically at ${OrchConstants.COMPACTION_THRESHOLD_PCT}%. Your messages and files are kept."
                 },
                 style = MaterialTheme.typography.bodyMedium,
-                color = colors.textSecondary,
+                color = scheme.onSurfaceVariant,
                 textAlign = TextAlign.Start
             )
         }

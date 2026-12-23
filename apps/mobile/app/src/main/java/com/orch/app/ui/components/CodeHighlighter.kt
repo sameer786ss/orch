@@ -92,7 +92,7 @@ private class SyntaxHighlighter(palette: SyntaxPalette) {
     private val punctuationStyle = SpanStyle(color = palette.punctuation)
 
     fun block(code: String, language: String?): AnnotatedString {
-        val normalized = code.replace("\r\n", "\n").replace('\r', '\n').replace("\t", "    ")
+        val normalized = normalizeCode(code)
         if (normalized.isEmpty()) return AnnotatedString("")
         val rawLines = normalized.split('\n')
         if (normalized.length > MAX_HIGHLIGHT_CHARS || rawLines.size > MAX_HIGHLIGHT_LINES) {
@@ -109,7 +109,7 @@ private class SyntaxHighlighter(palette: SyntaxPalette) {
     }
 
     fun lines(code: String, fileName: String): List<AnnotatedString> {
-        val normalized = code.replace("\r\n", "\n").replace('\r', '\n').replace("\t", "    ")
+        val normalized = normalizeCode(code)
         val rawLines = normalized.split('\n')
         if (normalized.length > MAX_HIGHLIGHT_CHARS || rawLines.size > MAX_HIGHLIGHT_LINES) {
             return rawLines.map { AnnotatedString(it) }.ifEmpty { listOf(AnnotatedString("")) }
@@ -117,6 +117,9 @@ private class SyntaxHighlighter(palette: SyntaxPalette) {
         val lang = resolveLanguageFromFileName(fileName)
         return highlightNormalizedLines(rawLines, lang).ifEmpty { listOf(AnnotatedString("")) }
     }
+
+    private fun normalizeCode(code: String): String =
+        code.replace("\r\n", "\n").replace('\r', '\n').replace("\t", "    ")
 
     private fun resolveLanguageFromFileName(fileName: String): SyntaxLanguage {
         val base = fileName.substringAfterLast('/').substringAfterLast('\\').lowercase(Locale.ROOT)

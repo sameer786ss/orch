@@ -42,7 +42,7 @@ import com.orch.app.ui.components.OrchCopyButton
 import com.orch.app.ui.components.highlightCodeBlock
 import com.orch.app.ui.components.openExternalUri
 import com.orch.app.ui.theme.CodeTextStyle
-import com.orch.app.ui.theme.OrchShapes
+import com.orch.app.ui.theme.OrchTextStyles
 import com.orch.app.ui.theme.OrchTheme
 import com.orch.app.ui.theme.SyntaxPalette
 import kotlinx.coroutines.Dispatchers
@@ -66,10 +66,11 @@ private data class MarkdownStyles(
 fun ChatMarkdown(
     text: String,
     modifier: Modifier = Modifier,
-    color: Color = OrchTheme.colors.text,
+    color: Color = MaterialTheme.colorScheme.onSurface,
     compact: Boolean = false
 ) {
     val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
     val linkStyles = remember(colors.accentInk) {
         TextLinkStyles(style = SpanStyle(color = colors.accentInk, textDecoration = TextDecoration.Underline))
@@ -78,7 +79,7 @@ fun ChatMarkdown(
         val body = if (compact) {
             typography.bodyMedium.copy(color = color, fontSize = 14.sp, lineHeight = 20.sp)
         } else {
-            typography.bodyMedium.copy(color = color, fontSize = 15.sp, lineHeight = 22.sp)
+            typography.bodyMedium.copy(color = color)
         }
         fun heading(size: Float, weight: FontWeight) = body.copy(
             fontWeight = weight,
@@ -97,14 +98,18 @@ fun ChatMarkdown(
             table = typography.bodyMedium.copy(color = color)
         )
     }
-    val markdownColors = markdownColor(
+    val containerColor = scheme.surfaceContainer
+    val dividerColor = scheme.surfaceContainerHigh
+    val defaultColors = markdownColor(
         text = color,
-        codeBackground = colors.container,
+        codeBackground = containerColor,
         inlineCodeBackground = Color.Transparent,
-        dividerColor = colors.containerHigh,
-        tableBackground = colors.container
+        dividerColor = dividerColor,
+        tableBackground = containerColor
     )
-    val markdownTypography = markdownTypography(
+    val markdownColors = remember(color, containerColor, dividerColor) { defaultColors }
+
+    val defaultTypography = markdownTypography(
         h1 = styles.h1,
         h2 = styles.h2,
         h3 = styles.h3,
@@ -122,7 +127,9 @@ fun ChatMarkdown(
         textLink = linkStyles,
         table = styles.table
     )
-    val padding = markdownPadding(
+    val markdownTypography = remember(styles, linkStyles) { defaultTypography }
+
+    val defaultPadding = markdownPadding(
         block = if (compact) 4.dp else 6.dp,
         list = if (compact) 2.dp else 3.dp,
         listItemTop = if (compact) 1.dp else 2.dp,
@@ -132,6 +139,8 @@ fun ChatMarkdown(
         blockQuoteText = PaddingValues(vertical = 2.dp),
         blockQuoteBar = PaddingValues.Absolute(left = 4.dp, top = 2.dp, right = 12.dp, bottom = 2.dp)
     )
+    val padding = remember(compact) { defaultPadding }
+
     val syntax = colors.syntax
     val components = remember(syntax) {
         markdownComponents(
@@ -186,6 +195,7 @@ private fun CodeBlock(
     palette: SyntaxPalette
 ) {
     val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
     val trimmed = remember(code) { code.trimEnd('\n', '\r') }
     val highlighted by produceState(initialValue = AnnotatedString(trimmed), trimmed, language, palette) {
         value = withContext(Dispatchers.Default) { highlightCodeBlock(trimmed, language, palette) }
@@ -194,8 +204,8 @@ private fun CodeBlock(
         language?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() } ?: "code"
     }
     Surface(
-        shape = OrchShapes.Code,
-        color = colors.container,
+        shape = MaterialTheme.shapes.large,
+        color = scheme.surfaceContainer,
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp)
@@ -209,7 +219,7 @@ private fun CodeBlock(
             ) {
                 Text(
                     text = label,
-                    style = CodeTextStyle.copy(fontSize = 12.sp),
+                    style = OrchTextStyles.CodeSmall,
                     color = colors.textTertiary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -225,7 +235,7 @@ private fun CodeBlock(
             }
             Text(
                 text = highlighted,
-                style = style.merge(CodeTextStyle).copy(color = colors.text),
+                style = style.merge(CodeTextStyle).copy(color = scheme.onSurface),
                 softWrap = false,
                 modifier = Modifier
                     .fillMaxWidth()

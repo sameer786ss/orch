@@ -90,6 +90,10 @@ private object SymbolIconRegistry {
     }
 }
 
+suspend fun preloadSymbolIcons(context: Context) {
+    SymbolIconRegistry.get(context)
+}
+
 private fun extractBaseName(rawName: String): String =
     rawName
         .trim()
@@ -141,16 +145,10 @@ fun FileIcon(
         }
     }
 
-    val context = LocalContext.current
-    val index by produceState(
-        initialValue = SymbolIconRegistry.peek(),
-        context
-    ) {
-        if (value == null) {
-            value = SymbolIconRegistry.get(context)
-        }
-    }
-    val resolved = index
+    val appContext = LocalContext.current.applicationContext
+    val resolved = SymbolIconRegistry.peek() ?: produceState<SymbolIconIndex?>(null, appContext) {
+        value = SymbolIconRegistry.get(appContext)
+    }.value
     if (resolved == null) {
         Box(modifier = modifier.size(size))
         return
@@ -158,8 +156,8 @@ fun FileIcon(
     val slug = remember(resolved, name, isDir, opened) {
         SymbolIconRegistry.resolveSlug(resolved, name, isDir, opened)
     }
-    val request = remember(slug, context) {
-        ImageRequest.Builder(context)
+    val request = remember(slug, appContext) {
+        ImageRequest.Builder(appContext)
             .data("file:///android_asset/symbols/$slug.svg")
             .build()
     }

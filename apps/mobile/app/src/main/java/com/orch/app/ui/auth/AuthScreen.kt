@@ -1,6 +1,8 @@
 package com.orch.app.ui.auth
 
-import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -63,11 +65,12 @@ fun AuthScreen(
     onSignIn: () -> Unit
 ) {
     val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
     val haptics = LocalHapticFeedback.current
     val uriHandler = LocalUriHandler.current
     val webBase = OrchNetwork.webAppBaseUrl
-    val linkStyles = remember(colors.textSecondary) {
-        TextLinkStyles(style = SpanStyle(color = colors.textSecondary, textDecoration = TextDecoration.Underline))
+    val linkStyles = remember(scheme.onSurfaceVariant) {
+        TextLinkStyles(style = SpanStyle(color = scheme.onSurfaceVariant, textDecoration = TextDecoration.Underline))
     }
     val consent = remember(webBase, linkStyles, uriHandler) {
         val terms = "$webBase/terms"
@@ -118,19 +121,19 @@ fun AuthScreen(
                 Text(
                     text = stringResource(R.string.app_name),
                     style = MaterialTheme.typography.headlineSmall,
-                    color = colors.text
+                    color = scheme.onSurface
                 )
             }
             Spacer(Modifier.height(70.dp))
             Text(
                 text = "Your cloud coding workspace, everywhere.",
-                style = MaterialTheme.typography.headlineLarge,
-                color = colors.text
+                style = MaterialTheme.typography.displayMedium,
+                color = scheme.onSurface
             )
             Text(
                 text = "Start a run, approve commands and read the result from your phone. Agents keep working while you're away.",
-                style = MaterialTheme.typography.bodyLarge.copy(lineHeight = MaterialTheme.typography.titleLarge.lineHeight),
-                color = colors.textSecondary,
+                style = MaterialTheme.typography.bodyLarge,
+                color = scheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 14.dp)
             )
             Column(
@@ -143,7 +146,7 @@ fun AuthScreen(
                         horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         Symbol(glyph = feature.glyph, contentDescription = null, size = 20.dp, tint = colors.accentInk)
-                        Text(text = feature.text, style = MaterialTheme.typography.bodyMedium, color = colors.text)
+                        Text(text = feature.text, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface)
                     }
                 }
             }
@@ -154,13 +157,15 @@ fun AuthScreen(
                 .fillMaxWidth()
                 .padding(start = 20.dp, end = 20.dp, bottom = 16.dp)
         ) {
-            AnimatedContent(
-                targetState = errorMessage?.takeIf { it.isNotBlank() },
-                label = "authError"
-            ) { message ->
-                if (message != null) {
+            val activeError = errorMessage?.takeIf { it.isNotBlank() }
+            AnimatedVisibility(
+                visible = activeError != null,
+                enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+                exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec())
+            ) {
+                if (activeError != null) {
                     OrchNotice(
-                        text = message,
+                        text = activeError,
                         isError = true,
                         modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 12.dp)
                     )
@@ -188,10 +193,7 @@ fun AuthScreen(
             )
             Text(
                 text = consent,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = MaterialTheme.typography.bodySmall.fontWeight,
-                    lineHeight = MaterialTheme.typography.bodySmall.lineHeight
-                ),
+                style = MaterialTheme.typography.bodySmall,
                 color = colors.textTertiary,
                 textAlign = TextAlign.Center,
                 modifier = Modifier

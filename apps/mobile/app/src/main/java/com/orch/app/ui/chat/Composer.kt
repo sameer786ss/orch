@@ -5,8 +5,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -22,29 +21,27 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -56,6 +53,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
@@ -69,21 +69,19 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
 import coil3.compose.AsyncImage
-import com.orch.app.protocol.DictationEvent
 import com.orch.app.protocol.Interaction
 import com.orch.app.protocol.model.ApprovalDecision
 import com.orch.app.protocol.model.FileSearchMatch
 import com.orch.app.protocol.model.ThinkingLevel
 import com.orch.app.protocol.model.ThreadStatus
 import com.orch.app.protocol.runCatchingSuspend
+import com.orch.app.ui.DictationCommand
+import com.orch.app.ui.DictationUi
 import com.orch.app.ui.PendingAttachment
 import com.orch.app.ui.components.OrchIconButton
 import com.orch.app.ui.components.OrchLoader
@@ -94,23 +92,36 @@ import com.orch.app.ui.components.stackShape
 import com.orch.app.ui.icons.FileIcon
 import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
-import com.orch.app.ui.theme.CodeTextStyle
+import com.orch.app.ui.theme.OrchShapes
+import com.orch.app.ui.theme.OrchTextStyles
 import com.orch.app.ui.theme.OrchTheme
-import com.orch.app.voice.VoicePromptRecorder
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import java.util.Locale
-import kotlin.math.sqrt
 
 sealed interface ComposerRequest {
     data object Focus : ComposerRequest
     data object Dictate : ComposerRequest
     data class Insert(val text: String) : ComposerRequest
 }
+
+@Immutable
+data class ComposerActions(
+    val onSend: suspend (String) -> Boolean,
+    val onStop: () -> Unit,
+    val onAttach: () -> Unit,
+    val onPickModel: () -> Unit,
+    val onSelectEffort: (ThinkingLevel) -> Unit,
+    val onApproveTool: (String, ApprovalDecision) -> Unit,
+    val onRespondQuestion: (String, String) -> Unit,
+    val onRemoveAttachment: (Uri) -> Unit,
+    val onBeginDictation: () -> Unit,
+    val onFinishDictation: () -> Unit,
+    val onCancelDictation: () -> Unit,
+    val onSearchFiles: (suspend (String) -> List<FileSearchMatch>)?,
+    val onNotify: (String) -> Unit,
+)
 
 private data class MentionToken(
     val startIndex: Int,
@@ -123,8 +134,6 @@ private data class DictationSpan(
     val endExclusive: Int,
     val inserted: String
 )
-
-private const val LevelBars = 22
 
 private fun extractActiveMention(text: CharSequence, selectionEnd: Int): MentionToken? {
     if (text.isEmpty()) return null
@@ -140,25 +149,11 @@ private fun extractActiveMention(text: CharSequence, selectionEnd: Int): Mention
     return null
 }
 
-private fun pcmLevel(bytes: ByteArray): Float {
-    var sum = 0.0
-    var count = 0
-    var i = 0
-    while (i + 1 < bytes.size) {
-        val sample = ((bytes[i + 1].toInt() shl 8) or (bytes[i].toInt() and 0xFF)).toShort() / 32768.0
-        sum += sample * sample
-        count++
-        i += 2
-    }
-    if (count == 0) return 0f
-    return (sqrt(sum / count) * 5.0).toFloat().coerceIn(0f, 1f)
-}
-
 fun ThinkingLevel.label(): String = value.replaceFirstChar { it.titlecase(Locale.ROOT) }
 
 @Composable
 fun Composer(
-    threadId: String?,
+    conversationKey: String,
     placeholder: String,
     streaming: Boolean,
     loading: Boolean,
@@ -173,56 +168,33 @@ fun Composer(
     modelLabel: String,
     effort: ThinkingLevel?,
     effortOptions: List<ThinkingLevel>,
+    dictation: DictationUi,
+    dictationCommands: Flow<DictationCommand>,
     requests: Flow<ComposerRequest>,
-    onSend: suspend (String) -> Boolean,
-    onStop: () -> Unit,
-    onAttach: () -> Unit,
-    onPickModel: () -> Unit,
-    onSelectEffort: (ThinkingLevel) -> Unit,
-    onApproveTool: (String, ApprovalDecision) -> Unit,
-    onRespondQuestion: (String, String) -> Unit,
-    onRemoveAttachment: (Uri) -> Unit,
-    onStartDictation: suspend ((DictationEvent) -> Unit) -> Result<Unit>,
-    onPushDictationPcm: (ByteArray) -> Unit,
-    onStopDictation: () -> Unit,
-    onCancelDictation: () -> Unit,
-    onSearchFiles: (suspend (String) -> List<FileSearchMatch>)?,
-    onNotify: (String) -> Unit,
+    actions: ComposerActions,
     modifier: Modifier = Modifier
 ) {
     val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusRequester = remember { FocusRequester() }
-    val state = rememberTextFieldState()
-    val hasText by remember { derivedStateOf { state.text.isNotBlank() } }
+    val state = key(conversationKey) { rememberTextFieldState() }
+    val isTextEmpty by remember(state) { derivedStateOf { state.text.isEmpty() } }
+    val hasText by remember(state) { derivedStateOf { state.text.isNotBlank() } }
     val hasContent = hasText || attachments.isNotEmpty()
     val controlsEnabled = !loading && !loadFailed && !sending
     val sendEnabled = canSend && hasContent && controlsEnabled
-    var partialSpan by remember { mutableStateOf<DictationSpan?>(null) }
-    var sendingFromNewChat by remember { mutableStateOf(false) }
-    var prevThreadId by remember { mutableStateOf(threadId) }
-    var resetSignal by remember { mutableIntStateOf(0) }
-    val activeMention by remember { derivedStateOf { extractActiveMention(state.text, state.selection.end) } }
-    var mentionSuggestions by remember { mutableStateOf<List<FileSearchMatch>>(emptyList()) }
+    var partialSpan by remember(conversationKey) { mutableStateOf<DictationSpan?>(null) }
+    val activeMention by remember(state) { derivedStateOf { extractActiveMention(state.text, state.selection.end) } }
+    var mentionSuggestions by remember(conversationKey) { mutableStateOf<List<FileSearchMatch>>(emptyList()) }
 
-    LaunchedEffect(threadId) {
-        val prev = prevThreadId
-        prevThreadId = threadId
-        if (prev != threadId && !(prev == null && threadId != null && sendingFromNewChat)) {
-            mentionSuggestions = emptyList()
-            partialSpan = null
-            state.clearText()
-            resetSignal += 1
-        }
-    }
-
-    LaunchedEffect(activeMention?.query, onSearchFiles, controlsEnabled) {
+    LaunchedEffect(activeMention?.query, actions.onSearchFiles, controlsEnabled) {
         val token = activeMention
-        val searcher = onSearchFiles
+        val searcher = actions.onSearchFiles
         if (!controlsEnabled || token == null || searcher == null) {
             mentionSuggestions = emptyList()
             return@LaunchedEffect
@@ -265,38 +237,38 @@ fun Composer(
         }
     }
 
-    val dictation = rememberDictation(
-        resetSignal = resetSignal,
-        onStartDictation = onStartDictation,
-        onPushDictationPcm = onPushDictationPcm,
-        onStopDictation = onStopDictation,
-        onCancelDictation = onCancelDictation,
-        onPartial = { applyDictationText(it, isFinal = false) },
-        onFinal = { applyDictationText(it, isFinal = true) },
-        onResetPartial = ::clearPartial,
-        onNotify = onNotify
-    )
+    LaunchedEffect(dictationCommands, state) {
+        dictationCommands.collect { cmd ->
+            when (cmd) {
+                is DictationCommand.Partial -> applyDictationText(cmd.text, isFinal = false)
+                is DictationCommand.Final -> applyDictationText(cmd.text, isFinal = true)
+                is DictationCommand.ClearPartial -> clearPartial(cmd.removeText)
+            }
+        }
+    }
+
     val dictationAllowed = canSend && controlsEnabled
     val latestDictationAllowed by rememberUpdatedState(dictationAllowed)
+    val latestActions by rememberUpdatedState(actions)
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted && latestDictationAllowed) {
-            dictation.begin()
+            latestActions.onBeginDictation()
         } else if (!granted) {
-            onNotify("Microphone permission is required for dictation.")
+            latestActions.onNotify("Microphone permission is required for dictation.")
         }
     }
     val startDictation: () -> Unit = {
         if (latestDictationAllowed && !dictation.listening) {
             haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
             if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                dictation.begin()
+                latestActions.onBeginDictation()
             } else {
                 permission.launch(Manifest.permission.RECORD_AUDIO)
             }
         }
     }
 
-    LaunchedEffect(requests) {
+    LaunchedEffect(requests, state) {
         requests.collect { request ->
             when (request) {
                 ComposerRequest.Focus -> {
@@ -324,19 +296,13 @@ fun Composer(
     val submit: () -> Unit = {
         haptics.performHapticFeedback(HapticFeedbackType.Confirm)
         val promptText = state.text.toString()
-        val isNewChat = threadId == null
-        if (isNewChat) sendingFromNewChat = true
         scope.launch {
-            try {
-                if (onSend(promptText)) {
-                    if (state.text.toString() == promptText) state.clearText()
-                    partialSpan = null
-                    mentionSuggestions = emptyList()
-                    focusManager.clearFocus(force = true)
-                    keyboardController?.hide()
-                }
-            } finally {
-                if (isNewChat) sendingFromNewChat = false
+            if (actions.onSend(promptText)) {
+                if (state.text.toString() == promptText) state.clearText()
+                partialSpan = null
+                mentionSuggestions = emptyList()
+                focusManager.clearFocus(force = true)
+                keyboardController?.hide()
             }
         }
     }
@@ -351,7 +317,6 @@ fun Composer(
         modifier = modifier
             .fillMaxWidth()
             .padding(start = 10.dp, end = 10.dp, bottom = 6.dp)
-            .animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec())
     ) {
         if (showMentions) {
             MentionSegment(
@@ -374,7 +339,7 @@ fun Composer(
             TaskSegment(
                 status = taskStatus,
                 shape = stackShape(stackPosition(segmentIndex++, segmentCount)),
-                resetKey = threadId
+                resetKey = conversationKey
             )
         }
         pendingInteractions.forEach { interaction ->
@@ -384,29 +349,29 @@ fun Composer(
                     submitting = interaction.id in submittingInteractions,
                     workspaceName = workspaceName,
                     shape = stackShape(stackPosition(segmentIndex++, segmentCount)),
-                    onApprove = onApproveTool,
-                    onRespond = onRespondQuestion
+                    onApprove = actions.onApproveTool,
+                    onRespond = actions.onRespondQuestion
                 )
             }
         }
         Surface(
             shape = stackShape(stackPosition(segmentIndex, segmentCount)),
-            color = colors.container,
-            contentColor = colors.text,
+            color = scheme.surfaceContainer,
+            contentColor = scheme.onSurface,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(8.dp)) {
                 if (attachments.isNotEmpty()) {
-                    AttachmentStrip(attachments, enabled = controlsEnabled, onRemove = onRemoveAttachment)
+                    AttachmentStrip(attachments, enabled = controlsEnabled, onRemove = actions.onRemoveAttachment)
                 }
                 BasicTextField(
                     state = state,
                     enabled = controlsEnabled,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(
                         lineHeight = 22.sp,
-                        color = if (controlsEnabled) colors.text else colors.textTertiary
+                        color = if (controlsEnabled) scheme.onSurface else colors.textTertiary
                     ),
-                    cursorBrush = SolidColor(colors.accent),
+                    cursorBrush = SolidColor(scheme.primary),
                     lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 6),
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                     decorator = { inner ->
@@ -417,7 +382,7 @@ fun Composer(
                                 .heightIn(min = 42.dp)
                                 .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 4.dp)
                         ) {
-                            if (state.text.isEmpty()) {
+                            if (isTextEmpty) {
                                 Text(
                                     text = placeholder,
                                     style = MaterialTheme.typography.bodyLarge,
@@ -438,16 +403,16 @@ fun Composer(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(40.dp)
+                        .heightIn(min = 44.dp)
                 ) {
                     if (dictation.listening) {
                         OrchIconButton(
                             glyph = Symbols.Close,
                             contentDescription = "Cancel dictation",
-                            onClick = dictation::cancel,
+                            onClick = actions.onCancelDictation,
                             size = 40.dp,
                             iconSize = 20.dp,
-                            containerColor = colors.containerHigh
+                            containerColor = scheme.surfaceContainerHigh
                         )
                         LevelBars(
                             levels = dictation.levels,
@@ -459,7 +424,7 @@ fun Composer(
                         if (dictation.recording) {
                             Text(
                                 text = String.format(Locale.US, "%d:%02d", dictation.elapsedSeconds / 60, dictation.elapsedSeconds % 60),
-                                style = CodeTextStyle.copy(fontSize = 13.sp),
+                                style = OrchTextStyles.CodeTabular.copy(fontSize = 13.sp),
                                 color = colors.accentInk
                             )
                         }
@@ -467,31 +432,31 @@ fun Composer(
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .size(40.dp)
+                                    .size(48.dp)
                                     .semantics { contentDescription = if (dictation.connecting) "Connecting" else "Finishing" }
                             ) {
-                                OrchLoader(size = 22.dp, color = colors.accent)
+                                OrchLoader(size = 22.dp, color = scheme.primary)
                             }
                         } else {
                             OrchIconButton(
                                 glyph = Symbols.Check,
                                 contentDescription = "Finish dictation",
-                                onClick = dictation::finish,
+                                onClick = actions.onFinishDictation,
                                 size = 40.dp,
                                 iconSize = 22.dp,
-                                containerColor = colors.accent,
-                                contentColor = colors.onAccent
+                                containerColor = scheme.primary,
+                                contentColor = scheme.onPrimary
                             )
                         }
                     } else {
                         OrchIconButton(
                             glyph = Symbols.Add,
                             contentDescription = "Add to run",
-                            onClick = onAttach,
+                            onClick = actions.onAttach,
                             enabled = controlsEnabled,
                             size = 40.dp,
                             iconSize = 22.dp,
-                            containerColor = colors.containerHigh
+                            containerColor = scheme.surfaceContainerHigh
                         )
                         if (modelLabel.isNotBlank()) {
                             ModelGroup(
@@ -499,8 +464,8 @@ fun Composer(
                                 effort = effort,
                                 effortOptions = effortOptions,
                                 enabled = controlsEnabled,
-                                onPickModel = onPickModel,
-                                onSelectEffort = onSelectEffort,
+                                onPickModel = actions.onPickModel,
+                                onSelectEffort = actions.onSelectEffort,
                                 modifier = Modifier.weight(1f)
                             )
                         } else {
@@ -515,7 +480,7 @@ fun Composer(
                                 size = 40.dp,
                                 iconSize = 22.dp,
                                 containerColor = Color.Transparent,
-                                contentColor = colors.textSecondary
+                                contentColor = scheme.onSurfaceVariant
                             )
                         } else if (sending) {
                             Box(
@@ -523,10 +488,10 @@ fun Composer(
                                 modifier = Modifier
                                     .size(40.dp)
                                     .clip(CircleShape)
-                                    .background(colors.accent)
+                                    .background(scheme.primary)
                                     .semantics { contentDescription = "Sending" }
                             ) {
-                                OrchLoader(size = 20.dp, color = colors.onAccent)
+                                OrchLoader(size = 20.dp, color = scheme.onPrimary)
                             }
                         } else {
                             OrchIconButton(
@@ -536,8 +501,8 @@ fun Composer(
                                 enabled = sendEnabled,
                                 size = 40.dp,
                                 iconSize = 22.dp,
-                                containerColor = if (sendEnabled) colors.accent else colors.containerHigh,
-                                contentColor = if (sendEnabled) colors.onAccent else colors.textTertiary
+                                containerColor = if (sendEnabled) scheme.primary else scheme.surfaceContainerHigh,
+                                contentColor = if (sendEnabled) scheme.onPrimary else colors.textTertiary
                             )
                         }
                         if (streaming) {
@@ -546,12 +511,12 @@ fun Composer(
                                 contentDescription = "Stop",
                                 onClick = {
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onStop()
+                                    actions.onStop()
                                 },
                                 size = 40.dp,
                                 iconSize = 20.dp,
-                                containerColor = colors.inverse,
-                                contentColor = colors.onInverse,
+                                containerColor = scheme.inverseSurface,
+                                contentColor = scheme.inverseOnSurface,
                                 filled = true
                             )
                         }
@@ -562,6 +527,7 @@ fun Composer(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ModelGroup(
     modelLabel: String,
@@ -573,18 +539,19 @@ private fun ModelGroup(
     modifier: Modifier = Modifier
 ) {
     val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
     var menuOpen by remember { mutableStateOf(false) }
     val showEffort = effort != null && effortOptions.size > 1
     Row(
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
         modifier = modifier
     ) {
         Surface(
             onClick = onPickModel,
             enabled = enabled,
             shape = segmentShape(if (showEffort) SegmentPosition.Leading else SegmentPosition.Single, 18.dp, 6.dp),
-            color = colors.containerHigh,
-            contentColor = if (enabled) colors.text else colors.textTertiary,
+            color = scheme.surfaceContainerHigh,
+            contentColor = if (enabled) scheme.onSurface else colors.textTertiary,
             modifier = Modifier
                 .height(36.dp)
                 .weight(1f, fill = false)
@@ -604,8 +571,8 @@ private fun ModelGroup(
                     onClick = { menuOpen = true },
                     enabled = enabled,
                     shape = segmentShape(SegmentPosition.Trailing, 18.dp, 6.dp),
-                    color = colors.containerHigh,
-                    contentColor = if (enabled) colors.textSecondary else colors.textTertiary,
+                    color = scheme.surfaceContainerHigh,
+                    contentColor = if (enabled) scheme.onSurfaceVariant else colors.textTertiary,
                     modifier = Modifier.height(36.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
@@ -615,20 +582,20 @@ private fun ModelGroup(
                 DropdownMenu(
                     expanded = menuOpen,
                     onDismissRequest = { menuOpen = false },
-                    shape = RoundedCornerShape(20.dp),
+                    shape = OrchShapes.Menu,
                     containerColor = colors.menu,
                     shadowElevation = 0.dp,
                     tonalElevation = 0.dp
                 ) {
                     effortOptions.forEach { option ->
                         DropdownMenuItem(
-                            text = { Text(text = option.label(), style = MaterialTheme.typography.bodyMedium, color = colors.text) },
+                            text = { Text(text = option.label(), style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface) },
                             onClick = {
                                 menuOpen = false
                                 onSelectEffort(option)
                             },
                             trailingIcon = if (option == effort) {
-                                { Symbol(Symbols.Check, contentDescription = "Selected", size = 18.dp, tint = colors.accent) }
+                                { Symbol(Symbols.Check, contentDescription = "Selected", size = 18.dp, tint = scheme.primary) }
                             } else {
                                 null
                             }
@@ -646,11 +613,11 @@ private fun MentionSegment(
     shape: Shape,
     onPick: (FileSearchMatch) -> Unit
 ) {
-    val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
     Surface(
         shape = shape,
-        color = colors.container,
-        contentColor = colors.text,
+        color = scheme.surfaceContainer,
+        contentColor = scheme.onSurface,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(6.dp)) {
@@ -662,18 +629,18 @@ private fun MentionSegment(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
+                        .clip(MaterialTheme.shapes.large)
                         .clickable(role = Role.Button) { onPick(entry) }
                         .padding(horizontal = 12.dp, vertical = 9.dp)
                 ) {
                     FileIcon(name = name, size = 18.dp)
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(text = name, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(text = name, style = OrchTextStyles.StatusPlain, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (parent != null) {
                             Text(
                                 text = parent,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = colors.textSecondary,
+                                color = scheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.StartEllipsis
                             )
@@ -691,7 +658,7 @@ private fun AttachmentStrip(
     enabled: Boolean,
     onRemove: (Uri) -> Unit
 ) {
-    val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
     Row(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.Bottom,
@@ -706,8 +673,8 @@ private fun AttachmentStrip(
                     Box(
                         modifier = Modifier
                             .size(60.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(colors.containerHighest)
+                            .clip(MaterialTheme.shapes.large)
+                            .background(scheme.surfaceContainerHighest)
                     ) {
                         AsyncImage(
                             model = attachment.uri,
@@ -720,10 +687,11 @@ private fun AttachmentStrip(
                             contentDescription = "Remove ${attachment.name}",
                             onClick = { onRemove(attachment.uri) },
                             enabled = enabled,
-                            size = 22.dp,
+                            size = 24.dp,
                             iconSize = 14.dp,
-                            containerColor = colors.inverse,
-                            contentColor = colors.onInverse,
+                            containerColor = scheme.inverseSurface,
+                            contentColor = scheme.inverseOnSurface,
+                            enforceMinTouchTarget = false,
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .offset(x = (-4).dp, y = 4.dp)
@@ -732,8 +700,8 @@ private fun AttachmentStrip(
                 } else {
                     Surface(
                         shape = CircleShape,
-                        color = colors.containerHigh,
-                        contentColor = colors.text
+                        color = scheme.surfaceContainerHigh,
+                        contentColor = scheme.onSurface
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -756,7 +724,8 @@ private fun AttachmentStrip(
                                 size = 32.dp,
                                 iconSize = 16.dp,
                                 containerColor = Color.Transparent,
-                                contentColor = colors.textSecondary
+                                contentColor = scheme.onSurfaceVariant,
+                                enforceMinTouchTarget = false
                             )
                         }
                     }
@@ -772,221 +741,32 @@ private fun LevelBars(
     active: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val colors = OrchTheme.colors
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically,
+    val scheme = MaterialTheme.colorScheme
+    val barColor = if (active) scheme.primary else scheme.outline
+    Canvas(
         modifier = modifier
             .height(32.dp)
             .semantics { contentDescription = if (active) "Listening" else "Starting microphone" }
     ) {
-        levels.forEach { level ->
-            val height by animateDpAsState(
-                targetValue = 4.dp + 24.dp * (if (active) level else 0f),
-                animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
-                label = "level"
+        val count = levels.size
+        if (count == 0) return@Canvas
+        val barWidth = 3.dp.toPx()
+        val gap = 3.dp.toPx()
+        val minHeight = 4.dp.toPx()
+        val extraHeight = 24.dp.toPx()
+        val radius = CornerRadius(barWidth / 2f, barWidth / 2f)
+        val totalWidth = count * barWidth + (count - 1) * gap
+        val startX = ((size.width - totalWidth) / 2f).coerceAtLeast(0f)
+        for (i in 0 until count) {
+            val h = (minHeight + extraHeight * (if (active) levels[i] else 0f)).coerceAtMost(size.height)
+            val x = startX + i * (barWidth + gap)
+            val y = (size.height - h) / 2f
+            drawRoundRect(
+                color = barColor,
+                topLeft = Offset(x, y),
+                size = Size(barWidth, h),
+                cornerRadius = radius
             )
-            Box(
-                modifier = Modifier
-                    .width(3.dp)
-                    .height(height.coerceAtLeast(3.dp))
-                    .clip(CircleShape)
-                    .background(if (active) colors.accent else colors.outline)
-            )
         }
     }
-}
-
-@Stable
-private class DictationController(
-    private val scope: CoroutineScope,
-    private val recorder: VoicePromptRecorder,
-    private val callbacks: () -> DictationCallbacks,
-) {
-    var recording by mutableStateOf(false)
-        private set
-    var connecting by mutableStateOf(false)
-        private set
-    var stopping by mutableStateOf(false)
-        private set
-    var elapsedSeconds by mutableIntStateOf(0)
-    var levels by mutableStateOf(List(LevelBars) { 0f })
-        private set
-
-    val listening: Boolean
-        get() = recording || connecting || stopping
-
-    private var sessionToken = 0
-    private var startJob: Job? = null
-    private var stopDrainJob: Job? = null
-
-    private fun reset(notifyCancel: Boolean, removeText: Boolean = notifyCancel) {
-        val wasActive = listening
-        sessionToken += 1
-        startJob?.cancel()
-        startJob = null
-        stopDrainJob?.cancel()
-        stopDrainJob = null
-        recorder.stop()
-        if (notifyCancel && wasActive) callbacks().cancel()
-        recording = false
-        connecting = false
-        stopping = false
-        levels = List(LevelBars) { 0f }
-        callbacks().resetPartial(removeText)
-    }
-
-    fun cancel() = reset(notifyCancel = true, removeText = true)
-
-    fun shutdown() {
-        cancel()
-        recorder.shutdown()
-    }
-
-    fun finish() {
-        if (!recording) return
-        val token = sessionToken
-        recording = false
-        stopping = true
-        recorder.stop()
-        callbacks().stop()
-        stopDrainJob?.cancel()
-        stopDrainJob = scope.launch {
-            delay(1500)
-            if (sessionToken == token && stopping) cancel()
-        }
-    }
-
-    fun begin() {
-        if (listening) return
-        val token = ++sessionToken
-        connecting = true
-        callbacks().resetPartial(false)
-        startJob = scope.launch {
-            val started = callbacks().start { event ->
-                scope.launch(Dispatchers.Main.immediate) {
-                    if (sessionToken != token) return@launch
-                    when (event) {
-                        is DictationEvent.Partial -> callbacks().partial(event.text)
-                        is DictationEvent.Final -> callbacks().final(event.text)
-                        is DictationEvent.Stopped -> reset(notifyCancel = false)
-                        is DictationEvent.Error -> {
-                            reset(notifyCancel = false)
-                            callbacks().notify(event.message)
-                        }
-                    }
-                }
-            }
-            if (sessionToken != token) {
-                if (started.isSuccess) callbacks().cancel()
-                return@launch
-            }
-            if (started.isFailure) {
-                reset(notifyCancel = false)
-                callbacks().notify(started.exceptionOrNull()?.message ?: "Dictation connection failed.")
-                return@launch
-            }
-            val result = recorder.start(
-                onChunk = { bytes ->
-                    callbacks().push(bytes)
-                    val level = pcmLevel(bytes)
-                    scope.launch(Dispatchers.Main.immediate) {
-                        if (sessionToken == token && recording) levels = levels.drop(1) + level
-                    }
-                },
-                onLimit = {
-                    scope.launch(Dispatchers.Main.immediate) {
-                        if (sessionToken == token) finish()
-                    }
-                },
-                onError = { message ->
-                    scope.launch(Dispatchers.Main.immediate) {
-                        if (sessionToken == token) {
-                            cancel()
-                            callbacks().notify(message)
-                        }
-                    }
-                }
-            )
-            if (sessionToken != token) {
-                recorder.stop()
-                callbacks().cancel()
-                return@launch
-            }
-            connecting = false
-            result
-                .onSuccess { recording = true }
-                .onFailure {
-                    callbacks().cancel()
-                    callbacks().notify(it.message ?: "Microphone unavailable")
-                }
-        }
-    }
-}
-
-private class DictationCallbacks(
-    var start: suspend ((DictationEvent) -> Unit) -> Result<Unit>,
-    var push: (ByteArray) -> Unit,
-    var stop: () -> Unit,
-    var cancel: () -> Unit,
-    var partial: (String) -> Unit,
-    var final: (String) -> Unit,
-    var resetPartial: (Boolean) -> Unit,
-    var notify: (String) -> Unit,
-)
-
-@Composable
-private fun rememberDictation(
-    resetSignal: Int,
-    onStartDictation: suspend ((DictationEvent) -> Unit) -> Result<Unit>,
-    onPushDictationPcm: (ByteArray) -> Unit,
-    onStopDictation: () -> Unit,
-    onCancelDictation: () -> Unit,
-    onPartial: (String) -> Unit,
-    onFinal: (String) -> Unit,
-    onResetPartial: (Boolean) -> Unit,
-    onNotify: (String) -> Unit,
-): DictationController {
-    val scope = rememberCoroutineScope()
-    val callbacks = remember {
-        DictationCallbacks(
-            start = onStartDictation,
-            push = onPushDictationPcm,
-            stop = onStopDictation,
-            cancel = onCancelDictation,
-            partial = onPartial,
-            final = onFinal,
-            resetPartial = onResetPartial,
-            notify = onNotify,
-        )
-    }.apply {
-        start = onStartDictation
-        push = onPushDictationPcm
-        stop = onStopDictation
-        cancel = onCancelDictation
-        partial = onPartial
-        final = onFinal
-        resetPartial = onResetPartial
-        notify = onNotify
-    }
-    val controller = remember(scope) {
-        DictationController(scope = scope, recorder = VoicePromptRecorder(), callbacks = { callbacks })
-    }
-    DisposableEffect(controller) {
-        onDispose { controller.shutdown() }
-    }
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
-        if (controller.listening) controller.cancel()
-    }
-    LaunchedEffect(resetSignal) {
-        if (resetSignal > 0) controller.cancel()
-    }
-    LaunchedEffect(controller.recording) {
-        controller.elapsedSeconds = 0
-        while (controller.recording) {
-            delay(1000)
-            controller.elapsedSeconds += 1
-        }
-    }
-    return controller
 }

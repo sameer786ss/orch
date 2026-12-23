@@ -1,11 +1,5 @@
 package com.orch.app.ui.home
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -14,15 +8,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ShortNavigationBar
+import androidx.compose.material3.ShortNavigationBarItem
+import androidx.compose.material3.ShortNavigationBarItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -51,10 +47,9 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.orch.app.R
 import com.orch.app.ui.components.OrchAvatar
 import com.orch.app.ui.components.OrchIconButton
-import com.orch.app.ui.components.orchTopBarFade
+import com.orch.app.ui.components.OrchTopBar
 import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
-import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchTheme
 import kotlinx.coroutines.delay
 
@@ -99,36 +94,33 @@ fun HomeTopBar(
     leading: @Composable RowScope.() -> Unit = {},
     actions: @Composable RowScope.() -> Unit = {}
 ) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = modifier
-            .fillMaxWidth()
-            .orchTopBarFade(OrchTheme.colors.background)
-            .statusBarsPadding()
-            .height(OrchDimens.BarHeight)
-            .padding(horizontal = 14.dp)
-    ) {
-        Image(
-            painter = painterResource(R.drawable.ic_orch_logo),
-            contentDescription = stringResource(R.string.app_name),
-            contentScale = ContentScale.Fit,
-            modifier = Modifier
-                .padding(start = 6.dp, end = 4.dp)
-                .size(30.dp)
-        )
-        leading()
-        Spacer(Modifier.weight(1f))
-        actions()
-        OrchAvatar(
-            photoUrl = user.photoUrl,
-            fallbackLabel = user.label,
-            modifier = Modifier
-                .clip(CircleShape)
-                .clickable(onClickLabel = "Account", role = Role.Button, onClick = onAccount)
-                .semantics(mergeDescendants = true) { contentDescription = "Account" }
-        )
-    }
+    OrchTopBar(
+        modifier = modifier,
+        leading = {
+            Image(
+                painter = painterResource(R.drawable.ic_orch_logo),
+                contentDescription = stringResource(R.string.app_name),
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .padding(start = 6.dp, end = 4.dp)
+                    .size(30.dp)
+            )
+            leading()
+            Spacer(Modifier.weight(1f))
+        },
+        actions = {
+            actions()
+            OrchAvatar(
+                photoUrl = user.photoUrl,
+                fallbackLabel = user.label,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(CircleShape)
+                    .clickable(onClickLabel = "Account", role = Role.Button, onClick = onAccount)
+                    .semantics(mergeDescendants = true) { contentDescription = "Account" }
+            )
+        }
+    )
 }
 
 @Composable
@@ -137,7 +129,7 @@ fun LargeTitle(
     subtitle: AnnotatedString?,
     modifier: Modifier = Modifier
 ) {
-    val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -145,16 +137,16 @@ fun LargeTitle(
     ) {
         Text(
             text = title,
-            style = MaterialTheme.typography.headlineMedium,
-            color = colors.text,
+            style = MaterialTheme.typography.headlineLarge,
+            color = scheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
         if (subtitle != null) {
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = MaterialTheme.typography.labelLarge.fontSize),
-                color = colors.textSecondary,
+                style = MaterialTheme.typography.bodyLarge,
+                color = scheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 3.dp)
@@ -178,7 +170,7 @@ fun BottomPill(
             .padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 4.dp)
             .height(56.dp)
             .clip(CircleShape)
-            .background(OrchTheme.colors.container)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
             .then(
                 if (onClick != null) {
                     Modifier.clickable(onClickLabel = onClickLabel, role = Role.Button, onClick = onClick)
@@ -198,6 +190,7 @@ fun LauncherPill(
     modifier: Modifier = Modifier
 ) {
     val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
     BottomPill(
         onClick = { onLaunch(LaunchAction.Type) },
         onClickLabel = "Start a run",
@@ -209,7 +202,7 @@ fun LauncherPill(
             onClick = { onLaunch(LaunchAction.Attach) },
             size = 40.dp,
             containerColor = Color.Transparent,
-            contentColor = colors.textSecondary
+            contentColor = scheme.onSurfaceVariant
         )
         Text(
             text = placeholder,
@@ -227,70 +220,51 @@ fun LauncherPill(
             onClick = { onLaunch(LaunchAction.Dictate) },
             size = 40.dp,
             containerColor = Color.Transparent,
-            contentColor = colors.textSecondary
+            contentColor = scheme.onSurfaceVariant
         )
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun OrchTabBar(
     selected: HomeTab,
     onSelect: (HomeTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Row(
-        horizontalArrangement = Arrangement.SpaceAround,
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier
-            .fillMaxWidth()
-            .height(58.dp)
-            .padding(horizontal = 30.dp)
-            .selectableGroup()
+    val scheme = MaterialTheme.colorScheme
+    ShortNavigationBar(
+        containerColor = scheme.background,
+        windowInsets = WindowInsets(0),
+        modifier = modifier.fillMaxWidth()
     ) {
         HomeTab.entries.forEach { tab ->
-            TabItem(tab = tab, selected = tab == selected, onClick = { onSelect(tab) })
-        }
-    }
-}
-
-@Composable
-private fun TabItem(tab: HomeTab, selected: Boolean, onClick: () -> Unit) {
-    val colors = OrchTheme.colors
-    val motion = MaterialTheme.motionScheme
-    val background by animateColorAsState(
-        targetValue = if (selected) colors.container else Color.Transparent,
-        animationSpec = motion.fastEffectsSpec(),
-        label = "tabBackground"
-    )
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .height(40.dp)
-            .clip(CircleShape)
-            .background(background)
-            .selectable(selected = selected, role = Role.Tab, onClick = onClick)
-            .semantics(mergeDescendants = true) { contentDescription = tab.label }
-            .padding(horizontal = 13.dp)
-    ) {
-        Symbol(
-            glyph = tab.glyph,
-            contentDescription = null,
-            size = 22.dp,
-            tint = if (selected) colors.text else colors.textSecondary,
-            filled = selected
-        )
-        AnimatedVisibility(
-            visible = selected,
-            enter = fadeIn(motion.fastEffectsSpec()) + expandHorizontally(motion.fastSpatialSpec()),
-            exit = fadeOut(motion.fastEffectsSpec()) + shrinkHorizontally(motion.fastSpatialSpec())
-        ) {
-            Text(
-                text = tab.label,
-                style = MaterialTheme.typography.labelLarge.copy(fontSize = MaterialTheme.typography.labelMedium.fontSize),
-                color = colors.text,
-                maxLines = 1,
-                modifier = Modifier.padding(start = 8.dp)
+            val isSelected = tab == selected
+            ShortNavigationBarItem(
+                selected = isSelected,
+                onClick = { onSelect(tab) },
+                icon = {
+                    Symbol(
+                        glyph = tab.glyph,
+                        contentDescription = null,
+                        size = 22.dp,
+                        filled = isSelected
+                    )
+                },
+                label = {
+                    Text(
+                        text = tab.label,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                colors = ShortNavigationBarItemDefaults.colors(
+                    selectedIconColor = scheme.onSurface,
+                    unselectedIconColor = scheme.onSurfaceVariant,
+                    selectedTextColor = scheme.onSurface,
+                    unselectedTextColor = scheme.onSurfaceVariant,
+                    selectedIndicatorColor = scheme.surfaceContainerHigh
+                )
             )
         }
     }

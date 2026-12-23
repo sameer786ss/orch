@@ -3,6 +3,7 @@ package com.orch.app.ui
 import android.app.Application
 import android.net.Uri
 import android.os.Build
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
@@ -23,15 +24,16 @@ import com.orch.app.terminal.TerminalUi
 import io.sentry.SentryLevel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
+@Immutable
 data class BudgetUi(
     val budget: BudgetStatus? = null,
     val loading: Boolean = true,
@@ -47,16 +49,11 @@ class OrchViewModel(
     private val resolver = application.contentResolver
     private val artifactLoader = ArtifactLoader(core, application.cacheDir, resolver)
 
-    private val _workspace = MutableStateFlow(WorkspaceUi())
-    val workspace: StateFlow<WorkspaceUi> = _workspace.asStateFlow()
+    private val workspaceState = MutableStateFlow(WorkspaceUi())
+    val workspace: StateFlow<WorkspaceUi> = workspaceState.asStateFlow()
 
-    private val _chat = MutableStateFlow(ChatUi())
-
-    private val _budget = MutableStateFlow(BudgetUi())
-    val budget: StateFlow<BudgetUi> = _budget.asStateFlow()
-
-    private val _notices = MutableSharedFlow<String>(extraBufferCapacity = 16)
-    val notices: SharedFlow<String> = _notices.asSharedFlow()
+    val budget: StateFlow<BudgetUi> field = MutableStateFlow(BudgetUi())
+    val notices: SharedFlow<String> field = MutableSharedFlow(extraBufferCapacity = 16)
 
     val connectorsController = ConnectorsController(
         scope = viewModelScope,
@@ -67,29 +64,7 @@ class OrchViewModel(
     val sessionsController = SessionsController(
         scope = viewModelScope,
         core = core,
-        workspaceState = _workspace,
-    )
-
-    private fun handleWorkspaceSelectedForChat(uri: String, label: String) {
-        chatController.onWorkspaceSelected(uri, label)
-    }
-
-    private fun handleStartNewChat(uri: String, label: String) {
-        chatController.newChat(uri, label)
-    }
-
-    val workspaceController = WorkspaceController(
-        scope = viewModelScope,
-        core = core,
-        preferences = preferences,
-        artifactLoader = artifactLoader,
-        resolver = resolver,
-        workspaceState = _workspace,
-        currentWorkspaceUri = { _chat.value.workspaceUri },
-        isThreadStarted = { _chat.value.threadId != null },
-        onWorkspaceSelectedForChat = ::handleWorkspaceSelectedForChat,
-        onStartNewChat = ::handleStartNewChat,
-        emitNotice = ::emitNotice,
+        workspaceState = workspaceState,
     )
 
     val chatController = ChatStreamController(
@@ -97,12 +72,25 @@ class OrchViewModel(
         core = core,
         preferences = preferences,
         resolver = resolver,
-        workspaceState = _workspace,
-        chatState = _chat,
+        workspaceState = workspaceState,
         sessionsController = sessionsController,
         onWorkspaceResolved = { uri, label -> workspaceController.syncActiveWorkspace(uri, label) },
         emitNotice = ::emitNotice,
         reportError = ::report
+    )
+
+    val workspaceController = WorkspaceController(
+        scope = viewModelScope,
+        core = core,
+        preferences = preferences,
+        artifactLoader = artifactLoader,
+        resolver = resolver,
+        workspaceState = workspaceState,
+        currentWorkspaceUri = { chatController.chat.value.workspaceUri },
+        isThreadStarted = { chatController.chat.value.threadId != null },
+        onWorkspaceSelectedForChat = chatController::onWorkspaceSelected,
+        onStartNewChat = chatController::newChat,
+        emitNotice = ::emitNotice,
     )
 
     private var bootstrapJob: Job? = null
@@ -123,13 +111,15 @@ class OrchViewModel(
     val modelUi: StateFlow<ModelUi> get() = chatController.modelUi
     val chat: StateFlow<ChatUi> get() = chatController.chat
     val attachments: StateFlow<List<PendingAttachment>> get() = chatController.attachments
+    val dictationUi: StateFlow<DictationUi> get() = chatController.dictationUi
+    val dictationCommands: Flow<DictationCommand> get() = chatController.dictationCommands
     val files: StateFlow<FilesUi> get() = workspaceController.files
     val connectors: StateFlow<ConnectorsUi> get() = connectorsController.connectors
     val artifactUi: StateFlow<ArtifactUi> get() = workspaceController.artifactUi
     val terminalState: StateFlow<TerminalUi> get() = workspaceController.terminalState
 
     fun emitNotice(message: String) {
-        _notices.tryEmit(message)
+        notices.tryEmit(message)
     }
 
     private fun report(error: Throwable) {
@@ -146,6 +136,8 @@ class OrchViewModel(
                 if (!pushRegistered) registerFcmPushToken()
                 if (!core.hasLastEventId()) refreshAll()
             }
+        } else {
+            chatController.cancelDictation()
         }
     }
 
@@ -181,9 +173,9 @@ class OrchViewModel(
                         return@onFailure
                     }
                     OrchSentry.captureError(err, area = "bootstrap", action = "bootstrap_all")
-                    _workspace.value = _workspace.value.copy(
-                        workspacesFailed = _workspace.value.workspaces.isEmpty(),
-                        sessionsFailed = _workspace.value.sessions.isEmpty(),
+                    workspaceState.value = workspaceState.value.copy(
+                        workspacesFailed = workspaceState.value.workspaces.isEmpty(),
+                        sessionsFailed = workspaceState.value.sessions.isEmpty(),
                     )
                 }
                 .getOrNull() ?: return@launch
@@ -222,7 +214,7 @@ class OrchViewModel(
             is UserEvent.BudgetUpdated -> {
                 budgetEpoch += 1
                 budgetJob?.cancel()
-                _budget.value = BudgetUi(budget = event.budget, loading = false)
+                budget.value = BudgetUi(budget = event.budget, loading = false)
             }
             is UserEvent.WorkspaceFilesChanged -> {
                 workspaceController.onFilesChanged(event.workspaceUri, event.paths)
@@ -247,17 +239,17 @@ class OrchViewModel(
         budgetJob?.cancel()
         val epoch = ++budgetEpoch
         budgetJob = viewModelScope.launch {
-            _budget.value = _budget.value.copy(loading = true, error = null)
+            budget.value = budget.value.copy(loading = true, error = null)
             runCatchingSuspend { core.api.budget() }
                 .onSuccess {
                     if (budgetEpoch == epoch) {
-                        _budget.value = BudgetUi(budget = it, loading = false)
+                        budget.value = BudgetUi(budget = it, loading = false)
                     }
                 }
                 .onFailure { err ->
                     OrchSentry.captureError(err, area = "budget", action = "refresh")
                     if (budgetEpoch == epoch) {
-                        _budget.value = _budget.value.copy(loading = false, error = err.toApiError().message)
+                        budget.value = budget.value.copy(loading = false, error = err.toApiError().message)
                     }
                 }
         }

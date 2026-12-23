@@ -16,7 +16,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonShapes
@@ -26,7 +26,6 @@ import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.ToggleButtonShapes
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -38,10 +37,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -63,10 +62,8 @@ import com.orch.app.ui.components.OrchStatusDot
 import com.orch.app.ui.components.openExternalUri
 import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
-import com.orch.app.ui.theme.CodeTextStyle
-import com.orch.app.ui.theme.DarkOrchColors
-import com.orch.app.ui.theme.LocalOrchColors
 import com.orch.app.ui.theme.OrchDimens
+import com.orch.app.ui.theme.OrchTextStyles
 import com.orch.app.ui.theme.OrchTheme
 import com.orch.app.ui.theme.TerminalBackground
 import com.orch.app.ui.theme.TerminalForeground
@@ -105,7 +102,7 @@ fun TerminalSheet(
     onDisconnect: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    CompositionLocalProvider(LocalOrchColors provides DarkOrchColors) {
+    OrchTheme(darkTheme = true) {
         OrchSheet(onDismiss = onDismiss, fullScreen = true, containerColor = TerminalBackground) {
             TerminalContent(
                 workspaceLabel = workspaceLabel,
@@ -134,7 +131,7 @@ fun TerminalPanelContent(
     onDisconnect: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    CompositionLocalProvider(LocalOrchColors provides DarkOrchColors) {
+    OrchTheme(darkTheme = true) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -168,8 +165,10 @@ private fun TerminalContent(
     onDismiss: () -> Unit
 ) {
     val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
+    val fontScale = LocalDensity.current.fontScale
     val focusRequester = remember { FocusRequester() }
     val typeface = remember(context) {
         ResourcesCompat.getFont(context, R.font.monaspace_neon_regular) ?: Typeface.MONOSPACE
@@ -226,7 +225,7 @@ private fun TerminalContent(
                 Text(
                     text = "Terminal",
                     style = MaterialTheme.typography.titleMedium,
-                    color = colors.text,
+                    color = scheme.onSurface,
                     maxLines = 1
                 )
                 Row(
@@ -234,7 +233,7 @@ private fun TerminalContent(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     when (activeTerminal.status) {
-                        TerminalStatus.Connecting -> OrchLoader(size = 12.dp, color = colors.textSecondary)
+                        TerminalStatus.Connecting -> OrchLoader(size = 12.dp, color = scheme.onSurfaceVariant)
                         TerminalStatus.Connected -> OrchStatusDot(color = colors.success, size = 7.dp)
                         else -> OrchStatusDot(color = colors.textTertiary, size = 7.dp)
                     }
@@ -292,9 +291,10 @@ private fun TerminalContent(
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 4.dp)
         ) {
-            val estCols = (maxWidth.value / (InitialFontSp * CellWidthRatio)).toInt()
+            val scaledFontDp = (InitialFontSp * fontScale).coerceAtLeast(8f)
+            val estCols = (maxWidth.value / (scaledFontDp * CellWidthRatio)).toInt()
                 .coerceIn(SandboxTerminal.MIN_COLS, SandboxTerminal.MAX_COLS)
-            val estRows = (maxHeight.value / (InitialFontSp * CellHeightRatio)).toInt()
+            val estRows = (maxHeight.value / (scaledFontDp * CellHeightRatio)).toInt()
                 .coerceIn(SandboxTerminal.MIN_ROWS, SandboxTerminal.MAX_ROWS)
             LaunchedEffect(estCols, estRows) {
                 measuredCols = estCols
@@ -323,7 +323,7 @@ private fun TerminalContent(
                 Text(
                     text = if (activeTerminal.status == TerminalStatus.Connecting) "Starting a shell in $workspaceLabel…" else "Not connected",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = colors.textSecondary,
+                    color = scheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.align(Alignment.Center)
                 )
@@ -352,12 +352,14 @@ private fun QuickKeyBar(
     onInput: (String) -> Unit
 ) {
     val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
+    val keyShapes = ButtonShapes(shape = CircleShape, pressedShape = MaterialTheme.shapes.small)
     Row(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .background(colors.container)
+            .background(scheme.surfaceContainer)
             .horizontalScroll(rememberScrollState())
             .padding(horizontal = 8.dp, vertical = 8.dp)
     ) {
@@ -367,11 +369,11 @@ private fun QuickKeyBar(
             Button(
                 onClick = { onInput(key.sequence) },
                 enabled = enabled,
-                shapes = ButtonShapes(shape = RoundedCornerShape(KeyHeight / 2), pressedShape = RoundedCornerShape(10.dp)),
+                shapes = keyShapes,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.containerHighest,
-                    contentColor = colors.text,
-                    disabledContainerColor = colors.containerHigh,
+                    containerColor = scheme.surfaceContainerHighest,
+                    contentColor = scheme.onSurface,
+                    disabledContainerColor = scheme.surfaceContainerHigh,
                     disabledContentColor = colors.textTertiary
                 ),
                 elevation = null,
@@ -382,7 +384,7 @@ private fun QuickKeyBar(
             ) {
                 Text(
                     text = key.label,
-                    style = KeyLabelStyle,
+                    style = OrchTextStyles.KeyLabel,
                     modifier = Modifier.clearAndSetSemantics { contentDescription = key.description }
                 )
             }
@@ -393,22 +395,23 @@ private fun QuickKeyBar(
 @Composable
 private fun ModifierKey(label: String, checked: Boolean, enabled: Boolean, onToggle: () -> Unit) {
     val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
     ToggleButton(
         checked = checked,
         onCheckedChange = { onToggle() },
         enabled = enabled,
         shapes = ToggleButtonShapes(
-            shape = RoundedCornerShape(KeyHeight / 2),
-            pressedShape = RoundedCornerShape(10.dp),
-            checkedShape = RoundedCornerShape(12.dp)
+            shape = CircleShape,
+            pressedShape = MaterialTheme.shapes.small,
+            checkedShape = MaterialTheme.shapes.medium
         ),
-        colors = ToggleButtonDefaults.colors(
-            containerColor = colors.containerHighest,
-            contentColor = colors.text,
-            disabledContainerColor = colors.containerHigh,
+        colors = ToggleButtonDefaults.toggleButtonColors(
+            containerColor = scheme.surfaceContainerHighest,
+            contentColor = scheme.onSurface,
+            disabledContainerColor = scheme.surfaceContainerHigh,
             disabledContentColor = colors.textTertiary,
-            checkedContainerColor = colors.accent,
-            checkedContentColor = colors.onAccent
+            checkedContainerColor = scheme.primary,
+            checkedContentColor = scheme.onPrimary
         ),
         elevation = null,
         contentPadding = PaddingValues(horizontal = 12.dp),
@@ -416,8 +419,6 @@ private fun ModifierKey(label: String, checked: Boolean, enabled: Boolean, onTog
             .heightIn(min = KeyHeight)
             .widthIn(min = 44.dp)
     ) {
-        Text(text = label, style = KeyLabelStyle)
+        Text(text = label, style = OrchTextStyles.KeyLabel)
     }
 }
-
-private val KeyLabelStyle = CodeTextStyle.copy(fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)

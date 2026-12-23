@@ -11,7 +11,9 @@ import android.os.ParcelFileDescriptor
 import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -27,8 +29,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -52,9 +54,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.createBitmap
 import coil3.request.ImageRequest
@@ -67,6 +69,7 @@ import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
 import com.orch.app.ui.theme.CodeTextStyle
 import com.orch.app.ui.theme.OrchDimens
+import com.orch.app.ui.theme.OrchTextStyles
 import com.orch.app.ui.theme.OrchTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -78,9 +81,15 @@ import java.io.File
 import kotlin.math.roundToInt
 
 private const val DefaultMime = "application/octet-stream"
-private const val MaxSelectableLines = 400
+private const val CodeChunkLines = 40
 
 private enum class MarkdownMode(val label: String) { Preview("Preview"), Source("Source") }
+
+private data class CodeChunk(
+    val startLineNumber: Int,
+    val gutter: String,
+    val code: AnnotatedString,
+)
 
 @Composable
 fun ArtifactSheet(
@@ -115,6 +124,7 @@ fun ArtifactPanelContent(
     if (state is ArtifactState.Hidden) return
     val context = LocalContext.current
     val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
     val ready = state as? ArtifactState.Ready
     var pendingSave by remember { mutableStateOf<ArtifactState.Ready?>(null) }
     var launchError by remember(state) { mutableStateOf<String?>(null) }
@@ -185,7 +195,7 @@ fun ArtifactPanelContent(
                     Text(
                         text = name,
                         style = MaterialTheme.typography.titleMedium,
-                        color = colors.text,
+                        color = scheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -209,7 +219,7 @@ fun ArtifactPanelContent(
                             contentDescription = if (textContent.truncated) "Copy preview" else "Copy file",
                             size = 40.dp,
                             iconSize = 20.dp,
-                            tint = colors.text,
+                            tint = scheme.onSurface,
                             resetKey = ready.sourceKey
                         )
                     }
@@ -219,7 +229,7 @@ fun ArtifactPanelContent(
                         enabled = !saving
                     ) {
                         if (saving) {
-                            OrchLoader(size = 18.dp, color = colors.text)
+                            OrchLoader(size = 18.dp, color = scheme.onSurface)
                         } else {
                             Symbol(Symbols.Download, contentDescription = null, size = 20.dp)
                         }
@@ -241,7 +251,7 @@ fun ArtifactPanelContent(
                 label = { it.label },
                 onSelect = { markdownMode = it },
                 height = 40.dp,
-                containerColor = colors.container,
+                containerColor = scheme.surfaceContainer,
                 modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 8.dp)
             )
         }
@@ -260,7 +270,7 @@ fun ArtifactPanelContent(
                 .fillMaxWidth()
         ) {
             when (state) {
-                is ArtifactState.Loading -> CenteredLoader()
+                is ArtifactState.Loading -> OrchCenteredLoader()
                 is ArtifactState.Failed -> OrchEmptyState(
                     title = "Couldn't open $name",
                     body = state.message,
@@ -300,15 +310,8 @@ fun ArtifactPanelContent(
 }
 
 @Composable
-private fun CenteredLoader() {
-    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-        OrchLoader(size = 44.dp, color = OrchTheme.colors.accent)
-    }
-}
-
-@Composable
 private fun DownloadPanel(fileName: String, saving: Boolean, onDownload: () -> Unit) {
-    val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -316,21 +319,21 @@ private fun DownloadPanel(fileName: String, saving: Boolean, onDownload: () -> U
             .fillMaxSize()
             .padding(horizontal = 40.dp)
     ) {
-        OrchTile(size = 64.dp, shape = RoundedCornerShape(22.dp)) {
+        OrchTile(size = 64.dp, shape = MaterialTheme.shapes.largeIncreased) {
             FileIcon(name = fileName, size = 30.dp)
         }
         Spacer(Modifier.height(16.dp))
         Text(
             text = fileName,
             style = MaterialTheme.typography.titleMedium,
-            color = colors.text,
+            color = scheme.onSurface,
             textAlign = TextAlign.Center
         )
         Spacer(Modifier.height(6.dp))
         Text(
             text = "This file type can't be previewed here.",
             style = MaterialTheme.typography.bodyMedium,
-            color = colors.textSecondary,
+            color = scheme.onSurfaceVariant,
             textAlign = TextAlign.Center
         )
         Spacer(Modifier.height(20.dp))
@@ -386,7 +389,7 @@ private fun ImageViewer(file: File, name: String, sourceKey: String) {
                 .padding(16.dp)
         )
         when {
-            loading -> CenteredLoader()
+            loading -> OrchCenteredLoader()
             failed -> OrchEmptyState(title = "This image can't be displayed", glyph = Symbols.Warning, isError = true)
         }
     }
@@ -410,6 +413,7 @@ private sealed interface PdfLoadState {
     data class Failed(val message: String) : PdfLoadState
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PdfViewer(
     file: File,
@@ -462,7 +466,7 @@ private fun PdfViewer(
     }
 
     when (val current = loadState) {
-        PdfLoadState.Loading -> CenteredLoader()
+        PdfLoadState.Loading -> OrchCenteredLoader()
         is PdfLoadState.Failed -> OrchEmptyState(
             title = current.message,
             glyph = Symbols.Warning,
@@ -478,6 +482,7 @@ private fun PdfViewer(
                     .coerceIn(720, 1440)
             }
             LazyColumn(
+                cacheWindow = LazyLayoutCacheWindow(aheadFraction = 0.5f, behindFraction = 0.25f),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 modifier = Modifier.fillMaxSize()
@@ -529,7 +534,7 @@ private fun PdfPage(
         modifier = Modifier.fillMaxWidth()
     ) {
         Surface(
-            shape = RoundedCornerShape(10.dp),
+            shape = MaterialTheme.shapes.small,
             color = Color.White,
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -550,7 +555,7 @@ private fun PdfPage(
                         .fillMaxWidth()
                         .height(360.dp)
                 ) {
-                    OrchLoader(size = 32.dp, color = OrchTheme.colors.accent)
+                    OrchLoader(size = 32.dp, color = MaterialTheme.colorScheme.primary)
                 }
             }
         }
@@ -572,75 +577,80 @@ private fun MarkdownPreview(text: String, bottomInset: Boolean) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun CodeView(text: String, fileName: String, artifactKey: String, bottomInset: Boolean) {
     val palette = OrchTheme.colors.syntax
-    val lines by produceState<List<AnnotatedString>?>(null, artifactKey, text, fileName, palette) {
+    val chunks by produceState<Pair<Int, List<CodeChunk>>?>(null, artifactKey, text, fileName, palette) {
         value = null
-        value = withContext(Dispatchers.Default) { highlightCodeLines(text, fileName, palette) }
-    }
-    val ready = lines
-    if (ready == null) {
-        CenteredLoader()
-        return
-    }
-    val fontScale = LocalDensity.current.fontScale
-    val digits = ready.size.toString().length.coerceAtLeast(2)
-    val gutterWidth = remember(digits, fontScale) { (digits * 8f * fontScale + 14f).dp }
-    val padding = PaddingValues(start = 6.dp, end = 16.dp, top = 4.dp, bottom = if (bottomInset) 96.dp else 16.dp)
-    key(artifactKey) {
-        if (ready.size <= MaxSelectableLines) {
-            SelectionContainer {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(padding)
-                ) {
-                    ready.forEachIndexed { index, line ->
-                        CodeLine(index = index, line = line, gutterWidth = gutterWidth, selectable = false)
+        value = withContext(Dispatchers.Default) {
+            val lines = highlightCodeLines(text, fileName, palette)
+            val built = ArrayList<CodeChunk>((lines.size + CodeChunkLines - 1) / CodeChunkLines)
+            var offset = 0
+            while (offset < lines.size) {
+                val end = minOf(offset + CodeChunkLines, lines.size)
+                val gutter = buildString {
+                    for (i in offset until end) {
+                        if (i > offset) append('\n')
+                        append(i + 1)
                     }
                 }
-            }
-        } else {
-            LazyColumn(
-                contentPadding = padding,
-                modifier = Modifier.fillMaxSize()
-            ) {
-                itemsIndexed(ready, key = { index, _ -> index }) { index, line ->
-                    CodeLine(index = index, line = line, gutterWidth = gutterWidth, selectable = true)
+                val code = buildAnnotatedString {
+                    for (i in offset until end) {
+                        if (i > offset) append('\n')
+                        val line = lines[i]
+                        if (line.isEmpty()) append(' ') else append(line)
+                    }
                 }
+                built += CodeChunk(startLineNumber = offset + 1, gutter = gutter, code = code)
+                offset = end
             }
+            lines.size to built
         }
     }
-}
-
-@Composable
-private fun CodeLine(
-    index: Int,
-    line: AnnotatedString,
-    gutterWidth: Dp,
-    selectable: Boolean
-) {
+    val ready = chunks
+    if (ready == null) {
+        OrchCenteredLoader()
+        return
+    }
+    val (lineCount, chunkList) = ready
+    val fontScale = LocalDensity.current.fontScale
+    val digits = lineCount.toString().length.coerceAtLeast(2)
+    val gutterWidth = remember(digits, fontScale) { (digits * 8f * fontScale + 14f).dp }
+    val horizontalScroll = key(artifactKey) { rememberScrollState() }
     val colors = OrchTheme.colors
-    val content = if (line.isEmpty()) AnnotatedString(" ") else line
-    Row(modifier = Modifier.fillMaxWidth()) {
-        DisableSelection {
-            Text(
-                text = (index + 1).toString(),
-                style = CodeTextStyle.copy(fontFeatureSettings = "tnum"),
-                color = colors.textTertiary.copy(alpha = 0.7f),
-                textAlign = TextAlign.End,
-                modifier = Modifier.width(gutterWidth)
-            )
-        }
-        Spacer(Modifier.width(14.dp))
-        if (selectable) {
-            SelectionContainer(modifier = Modifier.weight(1f)) {
-                Text(text = content, style = CodeTextStyle, color = colors.text, modifier = Modifier.fillMaxWidth())
+    val scheme = MaterialTheme.colorScheme
+    val gutterColor = colors.textTertiary.copy(alpha = 0.7f)
+
+    SelectionContainer {
+        LazyColumn(
+            cacheWindow = LazyLayoutCacheWindow(aheadFraction = 0.5f, behindFraction = 0.3f),
+            contentPadding = PaddingValues(start = 6.dp, end = 16.dp, top = 4.dp, bottom = if (bottomInset) 96.dp else 16.dp),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            itemsIndexed(chunkList, key = { _, chunk -> chunk.startLineNumber }) { _, chunk ->
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    DisableSelection {
+                        Text(
+                            text = chunk.gutter,
+                            style = OrchTextStyles.CodeTabular,
+                            color = gutterColor,
+                            textAlign = TextAlign.End,
+                            modifier = Modifier.width(gutterWidth)
+                        )
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Text(
+                        text = chunk.code,
+                        style = CodeTextStyle,
+                        color = scheme.onSurface,
+                        softWrap = false,
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(horizontalScroll)
+                    )
+                }
             }
-        } else {
-            Text(text = content, style = CodeTextStyle, color = colors.text, modifier = Modifier.weight(1f))
         }
     }
 }

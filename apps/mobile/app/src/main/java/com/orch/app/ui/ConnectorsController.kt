@@ -1,5 +1,6 @@
 package com.orch.app.ui
 
+import androidx.compose.runtime.Immutable
 import com.orch.app.data.CoreBridge
 import com.orch.app.data.OrchSentry
 import com.orch.app.protocol.OrchNetwork
@@ -11,10 +12,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+@Immutable
 data class ConnectorItemUi(
     val definition: ComposioToolkit,
     val accountId: String? = definition.connectionId,
@@ -22,6 +23,7 @@ data class ConnectorItemUi(
     val busy: Boolean = false
 )
 
+@Immutable
 data class ConnectorsUi(
     val items: List<ConnectorItemUi> = emptyList(),
     val loading: Boolean = false,
@@ -33,8 +35,7 @@ class ConnectorsController(
     private val core: CoreBridge,
     private val reportError: (Throwable) -> Unit
 ) {
-    private val _connectors = MutableStateFlow(ConnectorsUi())
-    val connectors: StateFlow<ConnectorsUi> = _connectors.asStateFlow()
+    val connectors: StateFlow<ConnectorsUi> field = MutableStateFlow(ConnectorsUi())
 
     private var connectorsJob: Job? = null
     private val disconnectedDuringLoad = HashSet<String>()
@@ -48,17 +49,17 @@ class ConnectorsController(
         }
         disconnectedDuringLoad.clear()
         loadingActive = true
-        _connectors.update { it.copy(loading = true, error = null) }
+        connectors.update { it.copy(loading = true, error = null) }
         connectorsJob = scope.launch {
             runCatchingSuspend { core.api.composioToolkits().toolkits }
                 .onSuccess { toolkits ->
                     loadingActive = false
-                    val busySlugs = _connectors.value.items
+                    val busySlugs = connectors.value.items
                         .filter { it.busy }
                         .mapTo(HashSet()) { it.definition.slug }
                     val disconnected = HashSet(disconnectedDuringLoad)
                     disconnectedDuringLoad.clear()
-                    _connectors.value = ConnectorsUi(
+                    connectors.value = ConnectorsUi(
                         items = toolkits.map { toolkit ->
                             val wasDisconnected = toolkit.slug in disconnected
                             val effective = if (wasDisconnected) {
@@ -80,13 +81,13 @@ class ConnectorsController(
                     loadingActive = false
                     disconnectedDuringLoad.clear()
                     OrchSentry.captureError(error, area = "connectors", action = "load")
-                    _connectors.update { it.copy(loading = false, error = error.toApiError().message) }
+                    connectors.update { it.copy(loading = false, error = error.toApiError().message) }
                 }
         }
     }
 
     fun connectConnector(slug: String, onOpenUrl: (String) -> Unit) {
-        val current = _connectors.value.items.firstOrNull { it.definition.slug == slug } ?: return
+        val current = connectors.value.items.firstOrNull { it.definition.slug == slug } ?: return
         if (current.busy) return
         setConnectorBusy(slug, true)
         scope.launch {
@@ -114,7 +115,7 @@ class ConnectorsController(
     }
 
     fun disconnectConnector(slug: String, accountId: String) {
-        val current = _connectors.value.items.firstOrNull { it.definition.slug == slug } ?: return
+        val current = connectors.value.items.firstOrNull { it.definition.slug == slug } ?: return
         if (current.busy) return
         setConnectorBusy(slug, true)
         scope.launch {
@@ -123,7 +124,7 @@ class ConnectorsController(
                     if (loadingActive) {
                         disconnectedDuringLoad.add(slug)
                     }
-                    _connectors.update { state ->
+                    connectors.update { state ->
                         state.copy(
                             items = state.items.map { item ->
                                 if (item.definition.slug == slug) {
@@ -148,7 +149,7 @@ class ConnectorsController(
     }
 
     private fun setConnectorBusy(slug: String, busy: Boolean) {
-        _connectors.update { state ->
+        connectors.update { state ->
             state.copy(items = state.items.map { if (it.definition.slug == slug) it.copy(busy = busy) else it })
         }
     }

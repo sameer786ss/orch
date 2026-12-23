@@ -2,7 +2,6 @@ package com.orch.app.ui.chat
 
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,11 +16,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -60,7 +59,7 @@ import com.orch.app.ui.components.formatTokenCount
 import com.orch.app.ui.icons.FileIcon
 import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
-import com.orch.app.ui.theme.OrchShapes
+import com.orch.app.ui.theme.OrchTextStyles
 import com.orch.app.ui.theme.OrchTheme
 import kotlinx.coroutines.delay
 import java.text.DateFormat
@@ -117,16 +116,17 @@ internal fun ActiveStatusRow(
     accent: Boolean = false
 ) {
     val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = modifier
     ) {
-        OrchLoader(size = 16.dp, color = colors.accent)
+        OrchLoader(size = 16.dp, color = scheme.primary)
         Text(
             text = label,
-            style = MaterialTheme.typography.labelMedium.copy(fontSize = MaterialTheme.typography.bodyMedium.fontSize, fontFeatureSettings = "tnum"),
-            color = if (accent) colors.accentInk else colors.textSecondary,
+            style = OrchTextStyles.Status,
+            color = if (accent) colors.accentInk else scheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -145,9 +145,9 @@ private fun Modifier.maxWidthFraction(fraction: Float, maxCap: Dp) =
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun UserMessage(row: UserRow) {
-    val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
     Column(
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
         horizontalAlignment = Alignment.End,
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -164,12 +164,10 @@ private fun UserMessage(row: UserRow) {
             var expanded by rememberSaveable(row.key) { mutableStateOf(false) }
             var overflowing by remember(row.key, row.text) { mutableStateOf(false) }
             Surface(
-                shape = OrchShapes.Bubble,
-                color = colors.containerHigh,
-                contentColor = colors.text,
-                modifier = Modifier
-                    .maxWidthFraction(0.84f, 480.dp)
-                    .animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec())
+                shape = MaterialTheme.shapes.largeIncreased,
+                color = scheme.surfaceContainerHigh,
+                contentColor = scheme.onSurface,
+                modifier = Modifier.maxWidthFraction(0.84f, 480.dp)
             ) {
                 SelectionContainer {
                     Text(
@@ -186,11 +184,12 @@ private fun UserMessage(row: UserRow) {
                 Text(
                     text = if (expanded) "Show less" else "Show more",
                     style = MaterialTheme.typography.labelMedium,
-                    color = colors.textSecondary,
+                    color = scheme.onSurfaceVariant,
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .clip(CircleShape)
                         .clickable(role = Role.Button) { expanded = !expanded }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
                 )
             }
         }
@@ -199,7 +198,7 @@ private fun UserMessage(row: UserRow) {
 
 @Composable
 private fun SentAttachment(attachment: AttachmentInput) {
-    val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
     val mime = attachment.mime.trim().lowercase(Locale.ROOT)
     if (mime.startsWith("image/")) {
         AsyncImage(
@@ -208,13 +207,13 @@ private fun SentAttachment(attachment: AttachmentInput) {
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .size(64.dp)
-                .clip(RoundedCornerShape(16.dp))
+                .clip(MaterialTheme.shapes.large)
         )
     } else {
         Surface(
             shape = CircleShape,
-            color = colors.container,
-            contentColor = colors.text
+            color = scheme.surfaceContainer,
+            contentColor = scheme.onSurface
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -296,6 +295,7 @@ private fun WorkLine(
     onOpenFile: (String) -> Unit
 ) {
     val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
     val liveMs = rememberLiveDurationMs(row.live, row.startedAt, row.finishedAt, row.durationMs)
     val duration = formatDurationSeconds(liveMs, live = row.live)
     val title = formatWorkHeader(row, duration).inlineSummary
@@ -309,25 +309,25 @@ private fun WorkLine(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
-                .heightIn(min = 32.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .heightIn(min = 36.dp)
+                .clip(MaterialTheme.shapes.small)
                 .then(if (hasItems) Modifier.clickable(role = Role.Button) { onOpenWork(row) } else Modifier)
                 .padding(vertical = 4.dp)
         ) {
             if (row.live) {
-                OrchLoader(size = 16.dp, color = colors.accent)
+                OrchLoader(size = 16.dp, color = scheme.primary)
             } else {
                 Symbol(
                     glyph = if (row.stopped) Symbols.Stop else Symbols.Checklist,
                     contentDescription = null,
                     size = 18.dp,
-                    tint = colors.textSecondary
+                    tint = scheme.onSurfaceVariant
                 )
             }
             Text(
                 text = title,
-                style = MaterialTheme.typography.labelMedium.copy(fontSize = MaterialTheme.typography.bodyMedium.fontSize, fontFeatureSettings = "tnum"),
-                color = colors.textSecondary,
+                style = OrchTextStyles.Status,
+                color = scheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false)
@@ -364,18 +364,18 @@ internal fun FileChip(
     onClick: () -> Unit,
     showIcon: Boolean = true
 ) {
-    val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
     Surface(
         onClick = onClick,
         shape = CircleShape,
-        color = colors.container,
-        contentColor = colors.text
+        color = scheme.surfaceContainer,
+        contentColor = scheme.onSurface
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
-                .heightIn(min = 32.dp)
+                .heightIn(min = 34.dp)
                 .padding(start = if (showIcon) 9.dp else 12.dp, end = 12.dp)
         ) {
             if (showIcon) FileIcon(name = name, size = 16.dp)
@@ -393,6 +393,7 @@ internal fun FileChip(
 @Composable
 private fun CompactionLine(block: TimelineBlock.Compaction) {
     val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
     val live = block.status == "running"
     val liveMs = rememberLiveDurationMs(live, block.startedAt, block.finishedAt, block.durationMs)
     val duration = formatDurationSeconds(liveMs, live = live)
@@ -418,16 +419,16 @@ private fun CompactionLine(block: TimelineBlock.Compaction) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
-                .heightIn(min = 32.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .heightIn(min = 36.dp)
+                .clip(MaterialTheme.shapes.small)
                 .then(if (summary != null) Modifier.clickable(role = Role.Button) { expanded = !expanded } else Modifier)
                 .padding(vertical = 4.dp)
         ) {
-            Symbol(glyph = Symbols.Compress, contentDescription = null, size = 18.dp, tint = colors.textSecondary)
+            Symbol(glyph = Symbols.Compress, contentDescription = null, size = 18.dp, tint = scheme.onSurfaceVariant)
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium.copy(fontSize = MaterialTheme.typography.bodyMedium.fontSize, fontFeatureSettings = "tnum"),
-                color = colors.textSecondary,
+                style = OrchTextStyles.Status,
+                color = scheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false)
@@ -445,7 +446,7 @@ private fun CompactionLine(block: TimelineBlock.Compaction) {
             AnimatedVisibility(visible = expanded) {
                 SelectionContainer {
                     Box(modifier = Modifier.padding(start = 26.dp, top = 4.dp, bottom = 4.dp)) {
-                        ChatMarkdown(text = summary, color = colors.textSecondary, compact = true)
+                        ChatMarkdown(text = summary, color = scheme.onSurfaceVariant, compact = true)
                     }
                 }
             }
@@ -470,7 +471,7 @@ private fun TurnActions(text: String, ts: Long?) {
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .offset(x = (-8).dp)
+            .offset(x = if (text.isNotBlank()) (-14).dp else 0.dp)
     ) {
         if (text.isNotBlank()) {
             OrchCopyButton(
@@ -484,9 +485,8 @@ private fun TurnActions(text: String, ts: Long?) {
         if (time != null) {
             Text(
                 text = time,
-                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                color = colors.textTertiary,
-                modifier = Modifier.padding(start = if (text.isNotBlank()) 0.dp else 8.dp)
+                style = OrchTextStyles.LabelSmallTabular,
+                color = colors.textTertiary
             )
         }
     }

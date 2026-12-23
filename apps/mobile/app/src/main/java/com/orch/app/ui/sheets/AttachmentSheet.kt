@@ -1,31 +1,29 @@
 package com.orch.app.ui.sheets
 
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.orch.app.ui.components.OrchRow
 import com.orch.app.ui.components.OrchSheet
 import com.orch.app.ui.components.OrchSheetHeader
-import com.orch.app.ui.components.animateCorner
 import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
 import com.orch.app.ui.theme.OrchTheme
@@ -39,6 +37,9 @@ fun AttachmentSheet(
     onOpenConnectors: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
+    val summary = connectorSummary(connectedConnectors)
     OrchSheet(onDismiss = onDismiss) {
         OrchSheetHeader(title = "Add to run", onClose = onDismiss)
         Row(
@@ -51,12 +52,28 @@ fun AttachmentSheet(
             SourceTarget(glyph = Symbols.Description, label = "Files", onClick = onPickFiles)
             SourceTarget(glyph = Symbols.AlternateEmail, label = "Mention file", onClick = onMentionFile)
         }
-        SettingsRow(
-            glyph = Symbols.Extension,
-            title = "Connectors",
-            value = connectorSummary(connectedConnectors),
-            onClick = onOpenConnectors
-        )
+        OrchRow(
+            onClick = onOpenConnectors,
+            minHeight = 56.dp,
+            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp),
+            leading = {
+                Symbol(glyph = Symbols.Extension, contentDescription = null, size = 22.dp, tint = scheme.onSurfaceVariant)
+            },
+            trailing = {
+                if (summary != null) {
+                    Text(
+                        text = summary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textTertiary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Symbol(Symbols.ChevronRight, contentDescription = null, size = 18.dp, tint = colors.textTertiary, autoMirror = true)
+            }
+        ) {
+            Text(text = "Connectors", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface)
+        }
     }
 }
 
@@ -66,33 +83,34 @@ private fun connectorSummary(names: List<String>): String? = when {
     else -> names.take(2).joinToString(", ") + " +${names.size - 2}"
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun SourceTarget(glyph: String, label: String, onClick: () -> Unit) {
     val colors = OrchTheme.colors
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val corner = animateCorner(if (pressed) 20.dp else 32.dp)
+    val scheme = MaterialTheme.colorScheme
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.width(96.dp)
     ) {
-        Surface(
+        FilledTonalIconButton(
             onClick = onClick,
-            shape = RoundedCornerShape(corner),
-            color = colors.sheetContainer,
-            contentColor = colors.text,
-            interactionSource = interactionSource,
+            shapes = IconButtonDefaults.shapes(
+                shape = CircleShape,
+                pressedShape = MaterialTheme.shapes.largeIncreased
+            ),
+            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                containerColor = colors.sheetContainer,
+                contentColor = scheme.onSurface
+            ),
             modifier = Modifier.size(64.dp)
         ) {
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                Symbol(glyph = glyph, contentDescription = label, size = 26.dp)
-            }
+            Symbol(glyph = glyph, contentDescription = label, size = 26.dp)
         }
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
-            color = colors.text,
+            color = scheme.onSurface,
             textAlign = TextAlign.Center,
             maxLines = 1,
             modifier = Modifier.clearAndSetSemantics {}

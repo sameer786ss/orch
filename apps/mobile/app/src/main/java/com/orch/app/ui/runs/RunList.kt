@@ -3,6 +3,7 @@ package com.orch.app.ui.runs
 import androidx.compose.foundation.background
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -87,6 +88,7 @@ fun RunRow(
     query: String = ""
 ) {
     val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
     val group = session.runGroup()
     val updatedMs = remember(session.updatedAt) { sessionUpdatedMillis(session.updatedAt) }
     val time = if (updatedMs > 0L) formatRelativeTime(updatedMs, nowMillis) else null
@@ -95,7 +97,7 @@ fun RunRow(
     val title = remember(session.title, query, highlight) { highlightMatches(session.displayTitle(), query.trim(), highlight) }
     OrchRow(
         onClick = onClick,
-        modifier = modifier.background(colors.background),
+        modifier = modifier.background(scheme.background),
         trailing = {
             if (time != null) OrchMeta(text = time)
             when (group) {
@@ -109,7 +111,7 @@ fun RunRow(
         if (subtitle != null) {
             OrchRowSubtitle(
                 text = subtitle,
-                color = if (group == RunGroup.NeedsYou) colors.accentInk else colors.textSecondary
+                color = if (group == RunGroup.NeedsYou) colors.accentInk else scheme.onSurfaceVariant
             )
         }
     }
@@ -128,14 +130,12 @@ fun LazyListScope.runSections(
         item(key = "section:${group.name}", contentType = "section") {
             OrchSectionLabel(
                 text = group.label,
-                count = if (group == RunGroup.NeedsYou) runs.size else null,
-                modifier = Modifier.animateItem()
+                count = if (group == RunGroup.NeedsYou) runs.size else null
             )
         }
         items(runs, key = { "run:${it.id}" }, contentType = { "run" }) { session ->
             OrchSwipeToDelete(
-                onRequestDelete = { onRequestDelete(session) },
-                modifier = Modifier.animateItem()
+                onRequestDelete = { onRequestDelete(session) }
             ) {
                 RunRow(
                     session = session,

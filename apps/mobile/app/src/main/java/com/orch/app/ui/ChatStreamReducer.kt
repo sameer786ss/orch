@@ -2,7 +2,6 @@ package com.orch.app.ui
 
 import androidx.compose.runtime.Immutable
 import com.orch.app.chat.ChatRow
-import com.orch.app.chat.rowsOfTimeline
 import com.orch.app.protocol.Interaction
 import com.orch.app.protocol.OrchConstants
 import com.orch.app.protocol.TimelineBlock
@@ -40,6 +39,7 @@ data class ChatUi(
     val activeRun: RunInfo? = null,
     val taskStatus: ThreadStatus? = null,
     val blocks: List<TimelineBlock> = emptyList(),
+    val rows: List<ChatRow> = emptyList(),
     val pendingInteractions: List<Interaction> = emptyList(),
     val appliedSeq: Long = 0L,
     val promptTokens: Long = 0L,
@@ -55,13 +55,30 @@ data class ChatUi(
     val streaming: Boolean
         get() = activeRun?.status == RunStatus.RUNNING || activeRun?.status == RunStatus.WAITING_INTERACTION
 
-    val rows: List<ChatRow> by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        rowsOfTimeline(blocks, activeRun?.status, errorMessage)
-    }
-
     val canSend: Boolean
         get() = !loading && !loadFailed && !sending
 
     val workspaceName: String
         get() = workspaceLabel.ifBlank { OrchConstants.DEFAULT_WORKSPACE_LABEL }
+}
+
+internal const val DICTATION_LEVEL_BARS = 22
+private val EmptyDictationLevels = List(DICTATION_LEVEL_BARS) { 0f }
+
+@Immutable
+data class DictationUi(
+    val recording: Boolean = false,
+    val connecting: Boolean = false,
+    val stopping: Boolean = false,
+    val elapsedSeconds: Int = 0,
+    val levels: List<Float> = EmptyDictationLevels,
+) {
+    val listening: Boolean
+        get() = recording || connecting || stopping
+}
+
+sealed interface DictationCommand {
+    data class Partial(val text: String) : DictationCommand
+    data class Final(val text: String) : DictationCommand
+    data class ClearPartial(val removeText: Boolean) : DictationCommand
 }

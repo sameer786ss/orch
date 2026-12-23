@@ -2,13 +2,17 @@ package com.orch.app.ui
 
 import android.app.Application
 import android.net.Uri
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -27,7 +31,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.SaveableStateHolder
@@ -35,9 +41,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -52,9 +60,10 @@ import com.orch.app.ui.home.HomeTab
 import com.orch.app.ui.home.LaunchAction
 import com.orch.app.ui.home.OrchTabBar
 import com.orch.app.ui.home.UserIdentity
+import com.orch.app.ui.icons.preloadSymbolIcons
 import com.orch.app.ui.theme.LocalOrchAdaptiveInfo
-import com.orch.app.ui.theme.OrchTheme
 import com.orch.app.ui.theme.ThemeMode
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -123,6 +132,7 @@ fun OrchApp(
     var selectedWorkKey by rememberSaveable { mutableStateOf<String?>(null) }
     var toolsWorkspaceUri by rememberSaveable { mutableStateOf<String?>(null) }
     var newWorkspaceUrl by rememberSaveable { mutableStateOf<String?>(null) }
+    var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
 
     val route: Route = when {
         chatOpen -> Route.Chat
@@ -229,7 +239,12 @@ fun OrchApp(
         }
     }
 
+    LaunchedEffect(Unit) {
+        preloadSymbolIcons(context)
+    }
+
     LaunchedEffect(route.key, tab, sheet) {
+        predictiveBackProgress = 0f
         if (route != Route.Chat) focusManager.clearFocus()
         OrchSentry.addBreadcrumb(
             category = "navigation",
@@ -245,8 +260,8 @@ fun OrchApp(
     }
     LaunchedEffect(openThreadRequests, vm) {
         openThreadRequests.collect { threadId ->
+            closeChatTools()
             sheet = Sheet.None
-            selectedWorkKey = null
             vm.workspaceController.closeArtifact()
             routeStates.removeState(Route.Chat.key)
             vm.chatController.openThread(threadId, force = true)
@@ -254,8 +269,25 @@ fun OrchApp(
         }
     }
 
-    BackHandler(enabled = route == Route.Tabs && tab != HomeTab.Runs) { tab = HomeTab.Runs }
-    BackHandler(enabled = route != Route.Tabs) { goBack() }
+    PredictiveBackHandler(enabled = route == Route.Tabs && tab != HomeTab.Runs) { progress ->
+        try {
+            progress.collect { }
+            tab = HomeTab.Runs
+        } catch (_: CancellationException) {
+        }
+    }
+    PredictiveBackHandler(enabled = route != Route.Tabs) { progress ->
+        try {
+            progress.collect { event ->
+                predictiveBackProgress = event.progress.coerceIn(0f, 1f)
+            }
+            predictiveBackProgress = 0f
+            goBack()
+        } catch (ce: CancellationException) {
+            predictiveBackProgress = 0f
+            throw ce
+        }
+    }
 
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) {
         vm.chatController.addAttachments(it)
@@ -278,11 +310,12 @@ fun OrchApp(
         null
     }
 
+    val scheme = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(OrchTheme.colors.background)
+            .background(scheme.background)
     ) {
         AnimatedContent(
             targetState = route,
@@ -290,20 +323,34 @@ fun OrchApp(
             transitionSpec = {
                 val forward = targetState.depth >= initialState.depth
                 val enter = fadeIn(motion.defaultEffectsSpec()) +
-                    slideInHorizontally(motion.defaultSpatialSpec()) { width -> if (forward) width / 5 else -width / 5 }
+                    slideInHorizontally(tween(220)) { width -> if (forward) width / 6 else -width / 6 }
                 val exit = fadeOut(motion.fastEffectsSpec()) +
-                    slideOutHorizontally(motion.defaultSpatialSpec()) { width -> if (forward) -width / 8 else width / 8 }
+                    slideOutHorizontally(tween(180)) { width -> if (forward) -width / 8 else width / 8 }
                 (enter togetherWith exit).apply { targetContentZIndex = targetState.depth.toFloat() }
             },
             label = "route",
             modifier = Modifier.fillMaxSize()
         ) { current ->
             val hostSnackbar = snackbar.takeIf { current == route }
+            val backPreviewModifier = if (current == route && current != Route.Tabs) {
+                Modifier.graphicsLayer {
+                    val p = predictiveBackProgress
+                    if (p > 0f) {
+                        val scale = 1f - 0.05f * p
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = p * 36.dp.toPx()
+                    }
+                }
+            } else {
+                Modifier
+            }
             routeStates.SaveableStateProvider(current.key) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(OrchTheme.colors.background)
+                        .then(backPreviewModifier)
+                        .background(scheme.background)
                 ) {
                     when (current) {
                         Route.Tabs -> HomeTabs(
@@ -447,7 +494,11 @@ private fun HomeTabs(
     onLaunch: (LaunchAction) -> Unit
 ) {
     val tabStates: SaveableStateHolder = rememberSaveableStateHolder()
-    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val density = LocalDensity.current
+    val imeInsets = WindowInsets.ime
+    val imeVisible by remember(density, imeInsets) {
+        derivedStateOf { imeInsets.getBottom(density) > 0 }
+    }
     val motion = MaterialTheme.motionScheme
     Column(
         modifier = Modifier
@@ -456,7 +507,7 @@ private fun HomeTabs(
     ) {
         AnimatedContent(
             targetState = tab,
-            transitionSpec = { fadeIn(motion.defaultEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec()) },
+            transitionSpec = { fadeIn(motion.fastEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec()) },
             label = "homeTab",
             modifier = Modifier.weight(1f)
         ) { current ->
@@ -492,7 +543,11 @@ private fun HomeTabs(
                 }
             }
         }
-        if (!imeVisible) {
+        AnimatedVisibility(
+            visible = !imeVisible,
+            enter = fadeIn(motion.fastEffectsSpec()) + expandVertically(tween(180)),
+            exit = fadeOut(motion.fastEffectsSpec()) + shrinkVertically(tween(140))
+        ) {
             OrchTabBar(selected = tab, onSelect = onTabChange)
         }
     }

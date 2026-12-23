@@ -2,15 +2,12 @@ package com.orch.app.ui.components
 
 import android.content.ClipData
 import android.text.format.DateUtils
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -18,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,6 +25,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
@@ -42,10 +41,13 @@ import androidx.compose.foundation.text.input.clearText
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ButtonShapes
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.LocalContentColor
@@ -59,11 +61,16 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
+import androidx.compose.material3.ToggleButtonShapes
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -82,6 +89,7 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ClipEntry
@@ -105,8 +113,9 @@ import coil3.compose.AsyncImage
 import com.orch.app.data.OrchSentry
 import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
-import com.orch.app.ui.theme.CodeTextStyle
+import com.orch.app.ui.theme.OrchDimens
 import com.orch.app.ui.theme.OrchShapes
+import com.orch.app.ui.theme.OrchTextStyles
 import com.orch.app.ui.theme.OrchTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -179,31 +188,84 @@ fun stackPosition(index: Int, count: Int): StackPosition = when {
     else -> StackPosition.Middle
 }
 
-fun segmentPosition(index: Int, count: Int): SegmentPosition = when {
-    count <= 1 -> SegmentPosition.Single
-    index == 0 -> SegmentPosition.Leading
-    index == count - 1 -> SegmentPosition.Trailing
-    else -> SegmentPosition.Middle
-}
-
-@Composable
-fun animateCorner(target: Dp): Dp {
-    val corner by animateDpAsState(
-        targetValue = target,
-        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
-        label = "corner"
-    )
-    return corner.coerceAtLeast(0.dp)
-}
-
 fun Modifier.orchTopBarFade(color: Color): Modifier = background(
     Brush.verticalGradient(
-        0f to color.copy(alpha = 0.78f),
-        0.65f to color.copy(alpha = 0.36f),
+        0f to color.copy(alpha = 0.94f),
+        0.72f to color.copy(alpha = 0.68f),
         1f to Color.Transparent
     )
 )
 
+@Composable
+fun OrchTopBar(
+    modifier: Modifier = Modifier,
+    leading: @Composable RowScope.() -> Unit = {},
+    title: @Composable RowScope.() -> Unit = {},
+    actions: @Composable RowScope.() -> Unit = {},
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .orchTopBarFade(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
+            .height(OrchDimens.BarHeight)
+            .padding(horizontal = 14.dp)
+    ) {
+        leading()
+        title()
+        actions()
+    }
+}
+
+@Composable
+fun OrchListScaffold(
+    topBar: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    snackbarHostState: SnackbarHostState? = null,
+    imeInsets: Boolean = false,
+    bottomBar: @Composable () -> Unit = {},
+    content: @Composable BoxScope.(topPadding: Dp) -> Unit
+) {
+    val topBarInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + OrchDimens.BarHeight
+    val insetsModifier = if (imeInsets) {
+        Modifier.windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
+    } else {
+        Modifier
+    }
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
+            .fillMaxSize()
+            .then(insetsModifier)
+    ) {
+        Box(
+            contentAlignment = Alignment.TopCenter,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            content(topBarInset)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+            ) {
+                topBar()
+            }
+            if (snackbarHostState != null) {
+                OrchSnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                )
+            }
+        }
+        bottomBar()
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun OrchIconButton(
     glyph: String,
@@ -213,45 +275,56 @@ fun OrchIconButton(
     enabled: Boolean = true,
     size: Dp = 44.dp,
     iconSize: Dp = 22.dp,
-    containerColor: Color = OrchTheme.colors.container,
-    contentColor: Color = OrchTheme.colors.text,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
+    contentColor: Color = MaterialTheme.colorScheme.onSurface,
     filled: Boolean = false,
-    autoMirror: Boolean = false
+    autoMirror: Boolean = false,
+    enforceMinTouchTarget: Boolean = true,
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val corner = animateCorner(if (pressed) size * 0.32f else size / 2)
-    Surface(
+    val sizedModifier = if (enforceMinTouchTarget) {
+        modifier.minimumInteractiveComponentSize().size(size)
+    } else {
+        modifier.size(size)
+    }
+    FilledIconButton(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(corner),
-        color = containerColor,
-        contentColor = if (enabled) contentColor else contentColor.copy(alpha = 0.38f),
-        interactionSource = interactionSource,
-        modifier = modifier.size(size)
+        shapes = IconButtonDefaults.shapes(
+            shape = CircleShape,
+            pressedShape = RoundedCornerShape(size * 0.32f)
+        ),
+        colors = IconButtonDefaults.filledIconButtonColors(
+            containerColor = containerColor,
+            contentColor = contentColor,
+            disabledContainerColor = if (containerColor == Color.Transparent) {
+                Color.Transparent
+            } else {
+                containerColor.copy(alpha = 0.4f)
+            },
+            disabledContentColor = contentColor.copy(alpha = 0.38f)
+        ),
+        modifier = sizedModifier
     ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-            Symbol(
-                glyph = glyph,
-                contentDescription = contentDescription,
-                size = iconSize,
-                filled = filled,
-                autoMirror = autoMirror
-            )
-        }
+        Symbol(
+            glyph = glyph,
+            contentDescription = contentDescription,
+            size = iconSize,
+            filled = filled,
+            autoMirror = autoMirror
+        )
     }
 }
 
 @Composable
 fun OrchIconGroup(
     modifier: Modifier = Modifier,
-    containerColor: Color = OrchTheme.colors.container,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
     content: @Composable RowScope.() -> Unit
 ) {
     Surface(
         shape = CircleShape,
         color = containerColor,
-        contentColor = OrchTheme.colors.text,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         modifier = modifier.height(44.dp)
     ) {
         Row(
@@ -273,13 +346,14 @@ fun OrchIconGroupItem(
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
+            .minimumInteractiveComponentSize()
             .size(width = 40.dp, height = 44.dp)
             .clip(CircleShape)
             .clickable(enabled = enabled, onClickLabel = contentDescription, role = Role.Button, onClick = onClick)
             .semantics { this.contentDescription = contentDescription }
     ) {
         CompositionLocalProvider(
-            LocalContentColor provides if (enabled) colors.text else colors.textTertiary,
+            LocalContentColor provides if (enabled) MaterialTheme.colorScheme.onSurface else colors.textTertiary,
             content = content
         )
     }
@@ -299,15 +373,15 @@ fun OrchButton(
     leadingIcon: (@Composable () -> Unit)? = null,
     height: Dp = 48.dp,
     position: SegmentPosition = SegmentPosition.Single,
-    tonalColor: Color = OrchTheme.colors.containerHigh
+    tonalColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh
 ) {
-    val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
     val (container, content) = when (style) {
-        OrchButtonStyle.Primary -> colors.accent to colors.onAccent
-        OrchButtonStyle.Tonal -> tonalColor to colors.text
-        OrchButtonStyle.Inverse -> colors.inverse to colors.onInverse
-        OrchButtonStyle.Text -> Color.Transparent to colors.text
-        OrchButtonStyle.Danger -> colors.error to colors.onError
+        OrchButtonStyle.Primary -> scheme.primary to scheme.onPrimary
+        OrchButtonStyle.Tonal -> tonalColor to scheme.onSurface
+        OrchButtonStyle.Inverse -> scheme.inverseSurface to scheme.inverseOnSurface
+        OrchButtonStyle.Text -> Color.Transparent to scheme.onSurface
+        OrchButtonStyle.Danger -> scheme.error to scheme.onError
     }
     val outer = height / 2
     val pressedOuter = height * 0.3f
@@ -357,19 +431,19 @@ fun OrchChip(
     count: Int? = null,
     leading: (@Composable () -> Unit)? = null,
     trailingGlyph: String? = null,
-    containerColor: Color = OrchTheme.colors.container
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainer
 ) {
     val colors = OrchTheme.colors
-    val corner = animateCorner(if (selected) 12.dp else 17.dp)
+    val scheme = MaterialTheme.colorScheme
     val background by animateColorAsState(
-        targetValue = if (selected) colors.inverse else containerColor,
+        targetValue = if (selected) scheme.inverseSurface else containerColor,
         animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
         label = "chipColor"
     )
-    val contentColor = if (selected) colors.onInverse else colors.text
+    val contentColor = if (selected) scheme.inverseOnSurface else scheme.onSurface
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(corner),
+        shape = if (selected) MaterialTheme.shapes.medium else CircleShape,
         color = background,
         contentColor = contentColor,
         modifier = modifier
@@ -398,6 +472,7 @@ fun OrchChip(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun <T> OrchSegmentedControl(
     options: List<T>,
@@ -408,37 +483,43 @@ fun <T> OrchSegmentedControl(
     height: Dp = 52.dp,
     containerColor: Color = OrchTheme.colors.sheetContainer
 ) {
-    val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
     Row(
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
         modifier = modifier.fillMaxWidth()
     ) {
         options.forEachIndexed { index, option ->
             val isSelected = option == selected
-            val position = segmentPosition(index, options.size)
-            val outer = height / 2
-            val start = animateCorner(
-                if (isSelected || position == SegmentPosition.Leading || position == SegmentPosition.Single) outer else OrchShapes.SegmentInner
-            )
-            val end = animateCorner(
-                if (isSelected || position == SegmentPosition.Trailing || position == SegmentPosition.Single) outer else OrchShapes.SegmentInner
-            )
-            Surface(
-                onClick = { onSelect(option) },
-                shape = RoundedCornerShape(topStart = start, bottomStart = start, topEnd = end, bottomEnd = end),
-                color = if (isSelected) colors.inverse else containerColor,
-                contentColor = if (isSelected) colors.onInverse else colors.text,
+            val shapes = if (options.size <= 1) {
+                ToggleButtonShapes(
+                    shape = CircleShape,
+                    pressedShape = MaterialTheme.shapes.medium,
+                    checkedShape = CircleShape
+                )
+            } else {
+                when (index) {
+                    0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                    options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                }
+            }
+            ToggleButton(
+                checked = isSelected,
+                onCheckedChange = { if (it) onSelect(option) },
+                shapes = shapes,
+                colors = ToggleButtonDefaults.toggleButtonColors(
+                    containerColor = containerColor,
+                    contentColor = scheme.onSurface,
+                    checkedContainerColor = scheme.inverseSurface,
+                    checkedContentColor = scheme.inverseOnSurface
+                ),
+                elevation = null,
+                contentPadding = PaddingValues(horizontal = 12.dp),
                 modifier = Modifier
                     .weight(1f)
                     .height(height)
-                    .semantics {
-                        this.selected = isSelected
-                        role = Role.RadioButton
-                    }
             ) {
-                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                    Text(text = label(option), style = MaterialTheme.typography.labelLarge, maxLines = 1)
-                }
+                Text(text = label(option), style = MaterialTheme.typography.labelLarge, maxLines = 1)
             }
         }
     }
@@ -449,7 +530,7 @@ fun <T> OrchSegmentedControl(
 fun OrchLoader(
     modifier: Modifier = Modifier,
     size: Dp = 16.dp,
-    color: Color = OrchTheme.colors.textSecondary
+    color: Color = MaterialTheme.colorScheme.onSurfaceVariant
 ) {
     LoadingIndicator(
         color = color,
@@ -458,9 +539,20 @@ fun OrchLoader(
 }
 
 @Composable
+fun OrchCenteredLoader(
+    modifier: Modifier = Modifier,
+    size: Dp = 44.dp,
+    color: Color = MaterialTheme.colorScheme.primary
+) {
+    Box(contentAlignment = Alignment.Center, modifier = modifier.fillMaxSize()) {
+        OrchLoader(size = size, color = color)
+    }
+}
+
+@Composable
 fun OrchStatusDot(
     modifier: Modifier = Modifier,
-    color: Color = OrchTheme.colors.accent,
+    color: Color = MaterialTheme.colorScheme.primary,
     size: Dp = 8.dp
 ) {
     Box(
@@ -479,12 +571,12 @@ fun OrchContextRing(
     color: Color? = null,
     warnAt: Float = 0.8f
 ) {
-    val colors = OrchTheme.colors
-    val arc = color ?: if (ratio >= warnAt) colors.error else colors.textSecondary
+    val scheme = MaterialTheme.colorScheme
+    val arc = color ?: if (ratio >= warnAt) scheme.error else scheme.onSurfaceVariant
     CircularProgressIndicator(
         progress = { ratio.coerceIn(0f, 1f) },
         color = arc,
-        trackColor = colors.outline,
+        trackColor = scheme.outline,
         strokeWidth = 2.6.dp,
         strokeCap = StrokeCap.Round,
         gapSize = 0.dp,
@@ -496,19 +588,19 @@ fun OrchContextRing(
 fun OrchWavyProgress(
     progress: Float?,
     modifier: Modifier = Modifier,
-    color: Color = OrchTheme.colors.accent
+    color: Color = MaterialTheme.colorScheme.primary
 ) {
     if (progress == null) {
         LinearWavyProgressIndicator(
             color = color,
-            trackColor = OrchTheme.colors.outline,
+            trackColor = MaterialTheme.colorScheme.outline,
             modifier = modifier.fillMaxWidth()
         )
     } else {
         LinearWavyProgressIndicator(
             progress = { progress.coerceIn(0f, 1f) },
             color = color,
-            trackColor = OrchTheme.colors.outline,
+            trackColor = MaterialTheme.colorScheme.outline,
             modifier = modifier.fillMaxWidth()
         )
     }
@@ -518,9 +610,9 @@ fun OrchWavyProgress(
 fun OrchTile(
     modifier: Modifier = Modifier,
     size: Dp = 42.dp,
-    shape: Shape = OrchShapes.Tile,
-    color: Color = OrchTheme.colors.container,
-    contentColor: Color = OrchTheme.colors.text,
+    shape: Shape = MaterialTheme.shapes.medium,
+    color: Color = MaterialTheme.colorScheme.surfaceContainer,
+    contentColor: Color = MaterialTheme.colorScheme.onSurface,
     content: @Composable () -> Unit
 ) {
     Surface(
@@ -602,6 +694,7 @@ fun OrchCopyButton(
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .size(size)
             .clip(CircleShape)
             .clickable(onClickLabel = if (copied) "Copied" else contentDescription, role = Role.Button) {
@@ -617,14 +710,12 @@ fun OrchCopyButton(
                 }
             }
     ) {
-        AnimatedContent(targetState = copied, label = "copyState") { isCopied ->
-            Symbol(
-                glyph = if (isCopied) Symbols.Check else Symbols.ContentCopy,
-                contentDescription = null,
-                tint = if (isCopied) successColor else tint,
-                size = iconSize
-            )
-        }
+        Symbol(
+            glyph = if (copied) Symbols.Check else Symbols.ContentCopy,
+            contentDescription = null,
+            tint = if (copied) successColor else tint,
+            size = iconSize
+        )
     }
 }
 
@@ -634,6 +725,7 @@ fun OrchSectionLabel(
     modifier: Modifier = Modifier,
     count: Int? = null
 ) {
+    val scheme = MaterialTheme.colorScheme
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -643,8 +735,8 @@ fun OrchSectionLabel(
     ) {
         Text(
             text = text,
-            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = OrchTheme.colors.textSecondary
+            style = OrchTextStyles.SectionLabel,
+            color = scheme.onSurfaceVariant
         )
         if (count != null && count > 0) {
             Box(
@@ -652,16 +744,13 @@ fun OrchSectionLabel(
                 modifier = Modifier
                     .heightIn(min = 20.dp)
                     .clip(CircleShape)
-                    .background(OrchTheme.colors.accent)
+                    .background(scheme.primary)
                     .padding(horizontal = 7.dp)
             ) {
                 Text(
                     text = count.toString(),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontFeatureSettings = "tnum"
-                    ),
-                    color = OrchTheme.colors.onAccent
+                    style = OrchTextStyles.LabelSmallTabular.copy(fontWeight = FontWeight.Bold),
+                    color = scheme.onPrimary
                 )
             }
         }
@@ -707,7 +796,7 @@ fun OrchRow(
 fun OrchRowTitle(
     text: String,
     modifier: Modifier = Modifier,
-    color: Color = OrchTheme.colors.text
+    color: Color = MaterialTheme.colorScheme.onSurface
 ) {
     OrchRowTitle(text = AnnotatedString(text), modifier = modifier, color = color)
 }
@@ -716,11 +805,11 @@ fun OrchRowTitle(
 fun OrchRowTitle(
     text: AnnotatedString,
     modifier: Modifier = Modifier,
-    color: Color = OrchTheme.colors.text
+    color: Color = MaterialTheme.colorScheme.onSurface
 ) {
     Text(
         text = text,
-        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+        style = OrchTextStyles.RowTitle,
         color = color,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
@@ -732,7 +821,7 @@ fun OrchRowTitle(
 fun OrchRowSubtitle(
     text: String,
     modifier: Modifier = Modifier,
-    color: Color = OrchTheme.colors.textSecondary,
+    color: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     glyph: String? = null,
     filledGlyph: Boolean = false
 ) {
@@ -762,7 +851,7 @@ fun OrchMeta(
 ) {
     Text(
         text = text,
-        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+        style = OrchTextStyles.MetaTabular,
         color = color,
         maxLines = 1,
         modifier = modifier
@@ -779,32 +868,36 @@ fun OrchMenuItem(
     monoDetail: Boolean = false,
     destructive: Boolean = false
 ) {
-    val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
     Row(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = if (detail == null) Alignment.CenterVertically else Alignment.Top,
         modifier = modifier
             .padding(horizontal = 6.dp, vertical = 2.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .clip(MaterialTheme.shapes.large)
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 11.dp)
     ) {
-        Symbol(glyph = glyph, contentDescription = null, size = 20.dp, tint = if (destructive) colors.error else colors.textSecondary)
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Symbol(
+            glyph = glyph,
+            contentDescription = null,
+            size = 20.dp,
+            tint = if (destructive) scheme.error else scheme.onSurfaceVariant
+        )
+        Column(
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier.weight(1f)
+        ) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-                color = if (destructive) colors.error else colors.text
+                style = OrchTextStyles.StatusPlain,
+                color = if (destructive) scheme.error else scheme.onSurface
             )
             if (detail != null) {
                 Text(
                     text = detail,
-                    style = if (monoDetail) {
-                        CodeTextStyle.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize)
-                    } else {
-                        MaterialTheme.typography.labelSmall
-                    },
-                    color = colors.textSecondary,
+                    style = if (monoDetail) OrchTextStyles.CodeSmall else MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -821,8 +914,8 @@ fun OrchNotice(
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null
 ) {
-    val colors = OrchTheme.colors
-    val tint = if (isError) colors.error else colors.textSecondary
+    val scheme = MaterialTheme.colorScheme
+    val tint = if (isError) scheme.error else scheme.onSurfaceVariant
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -863,7 +956,7 @@ fun OrchEmptyState(
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null
 ) {
-    val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -872,15 +965,20 @@ fun OrchEmptyState(
             .padding(horizontal = 32.dp)
     ) {
         if (glyph != null) {
-            OrchTile(size = 52.dp, shape = RoundedCornerShape(18.dp)) {
-                Symbol(glyph = glyph, contentDescription = null, size = 24.dp, tint = if (isError) colors.error else colors.textSecondary)
+            OrchTile(size = 52.dp, shape = MaterialTheme.shapes.large) {
+                Symbol(
+                    glyph = glyph,
+                    contentDescription = null,
+                    size = 24.dp,
+                    tint = if (isError) scheme.error else scheme.onSurfaceVariant
+                )
             }
             Spacer(Modifier.height(16.dp))
         }
         Text(
             text = title,
             style = MaterialTheme.typography.titleMedium,
-            color = if (isError) colors.error else colors.text,
+            color = if (isError) scheme.error else scheme.onSurface,
             textAlign = TextAlign.Center
         )
         if (body != null) {
@@ -888,7 +986,7 @@ fun OrchEmptyState(
             Text(
                 text = body,
                 style = MaterialTheme.typography.bodyMedium,
-                color = colors.textSecondary,
+                color = scheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
         }
@@ -904,17 +1002,19 @@ fun OrchSearchField(
     state: TextFieldState,
     placeholder: String,
     modifier: Modifier = Modifier,
-    containerColor: Color = OrchTheme.colors.container,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
     height: Dp = 48.dp,
     focusRequester: FocusRequester? = null,
     onSubmit: (() -> Unit)? = null
 ) {
     val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
+    val isEmpty by remember(state) { derivedStateOf { state.text.isEmpty() } }
     BasicTextField(
         state = state,
         lineLimits = TextFieldLineLimits.SingleLine,
-        textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.text),
-        cursorBrush = SolidColor(colors.accent),
+        textStyle = MaterialTheme.typography.bodyMedium.copy(color = scheme.onSurface),
+        cursorBrush = SolidColor(scheme.primary),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         onKeyboardAction = KeyboardActionHandler { onSubmit?.invoke() },
         decorator = { inner ->
@@ -930,7 +1030,7 @@ fun OrchSearchField(
             ) {
                 Symbol(glyph = Symbols.Search, contentDescription = null, size = 20.dp, tint = colors.textTertiary)
                 Box(contentAlignment = Alignment.CenterStart, modifier = Modifier.weight(1f)) {
-                    if (state.text.isEmpty()) {
+                    if (isEmpty) {
                         Text(
                             text = placeholder,
                             style = MaterialTheme.typography.bodyMedium,
@@ -941,7 +1041,7 @@ fun OrchSearchField(
                     }
                     inner()
                 }
-                if (state.text.isNotEmpty()) {
+                if (!isEmpty) {
                     OrchIconButton(
                         glyph = Symbols.Close,
                         contentDescription = "Clear search",
@@ -949,7 +1049,7 @@ fun OrchSearchField(
                         size = 36.dp,
                         iconSize = 18.dp,
                         containerColor = Color.Transparent,
-                        contentColor = colors.textSecondary
+                        contentColor = scheme.onSurfaceVariant
                     )
                 }
             }
@@ -967,10 +1067,10 @@ fun OrchSheet(
     modifier: Modifier = Modifier,
     fullScreen: Boolean = false,
     dismissible: Boolean = true,
-    containerColor: Color = if (fullScreen) OrchTheme.colors.background else OrchTheme.colors.sheet,
+    containerColor: Color = if (fullScreen) MaterialTheme.colorScheme.background else OrchTheme.colors.sheet,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
     val latestDismissible by rememberUpdatedState(dismissible)
     val sheetState = rememberBottomSheetState(
         initialValue = SheetValue.Hidden,
@@ -988,8 +1088,8 @@ fun OrchSheet(
         ),
         shape = if (fullScreen) RectangleShape else OrchShapes.Sheet,
         containerColor = containerColor,
-        contentColor = colors.text,
-        scrimColor = colors.scrim,
+        contentColor = scheme.onSurface,
+        scrimColor = scheme.scrim,
         dragHandle = if (fullScreen) null else {
             {
                 Box(
@@ -997,7 +1097,7 @@ fun OrchSheet(
                         .padding(top = 10.dp, bottom = 4.dp)
                         .size(width = 36.dp, height = 4.dp)
                         .clip(CircleShape)
-                        .background(colors.outline)
+                        .background(scheme.outline)
                 )
             }
         },
@@ -1033,7 +1133,7 @@ fun OrchSheetHeader(
     leading: (@Composable () -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {}
 ) {
-    val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1046,7 +1146,7 @@ fun OrchSheetHeader(
             Text(
                 text = title,
                 style = MaterialTheme.typography.headlineSmall,
-                color = colors.text,
+                color = scheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -1056,7 +1156,7 @@ fun OrchSheetHeader(
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = colors.textSecondary,
+                    color = scheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1070,7 +1170,7 @@ fun OrchSheetHeader(
                 onClick = onClose,
                 size = 38.dp,
                 iconSize = 20.dp,
-                containerColor = colors.sheetContainer
+                containerColor = OrchTheme.colors.sheetContainer
             )
         }
     }
@@ -1086,7 +1186,7 @@ fun OrchConfirmSheet(
     glyph: String = Symbols.Delete,
     destructive: Boolean = true
 ) {
-    val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
     OrchSheet(onDismiss = onDismiss) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -1097,8 +1197,8 @@ fun OrchConfirmSheet(
             OrchTile(
                 size = 56.dp,
                 shape = CircleShape,
-                color = if (destructive) colors.errorContainer else colors.sheetContainer,
-                contentColor = if (destructive) colors.error else colors.text
+                color = if (destructive) scheme.errorContainer else OrchTheme.colors.sheetContainer,
+                contentColor = if (destructive) scheme.error else scheme.onSurface
             ) {
                 Symbol(glyph = glyph, contentDescription = null, size = 24.dp)
             }
@@ -1106,14 +1206,14 @@ fun OrchConfirmSheet(
             Text(
                 text = title,
                 style = MaterialTheme.typography.headlineSmall,
-                color = colors.text,
+                color = scheme.onSurface,
                 textAlign = TextAlign.Center
             )
             Spacer(Modifier.height(6.dp))
             Text(
                 text = body,
                 style = MaterialTheme.typography.bodyMedium,
-                color = colors.textSecondary,
+                color = scheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
         }
@@ -1151,7 +1251,7 @@ fun OrchSwipeToDelete(
 ) {
     val scope = rememberCoroutineScope()
     val dismissState = rememberSwipeToDismissBoxState()
-    val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
     SwipeToDismissBox(
         state = dismissState,
         enableDismissFromStartToEnd = false,
@@ -1169,30 +1269,29 @@ fun OrchSwipeToDelete(
             val container by animateColorAsState(
                 targetValue = when {
                     !swiping -> Color.Transparent
-                    armed -> colors.error
-                    else -> colors.errorContainer
+                    armed -> scheme.error
+                    else -> scheme.errorContainer
                 },
                 animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
                 label = "swipeDelete"
             )
-            val tint = if (armed) colors.onError else colors.error
+            val tint = if (armed) scheme.onError else scheme.error
             Box(
                 contentAlignment = Alignment.CenterEnd,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 12.dp, vertical = 4.dp)
-                    .clip(RoundedCornerShape(20.dp))
+                    .clip(MaterialTheme.shapes.largeIncreased)
                     .background(container)
                     .padding(horizontal = 20.dp)
             ) {
-                if (swiping) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Symbol(glyph = Symbols.Delete, contentDescription = null, size = 18.dp, tint = tint)
-                        Text(text = "Delete", style = MaterialTheme.typography.labelLarge, color = tint)
-                    }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.graphicsLayer { alpha = if (swiping) 1f else 0f }
+                ) {
+                    Symbol(glyph = Symbols.Delete, contentDescription = null, size = 18.dp, tint = tint)
+                    Text(text = "Delete", style = MaterialTheme.typography.labelLarge, color = tint)
                 }
             }
         },
@@ -1206,11 +1305,12 @@ fun OrchSnackbarHost(
     hostState: SnackbarHostState,
     modifier: Modifier = Modifier
 ) {
+    val scheme = MaterialTheme.colorScheme
     SnackbarHost(hostState = hostState, modifier = modifier) { data ->
         Surface(
             shape = CircleShape,
-            color = OrchTheme.colors.inverse,
-            contentColor = OrchTheme.colors.onInverse,
+            color = scheme.inverseSurface,
+            contentColor = scheme.inverseOnSurface,
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
         ) {
             Text(

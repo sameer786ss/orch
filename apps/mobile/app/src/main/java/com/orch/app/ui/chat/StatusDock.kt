@@ -37,6 +37,7 @@ import com.orch.app.ui.components.OrchContextRing
 import com.orch.app.ui.components.OrchLoader
 import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
+import com.orch.app.ui.theme.OrchTextStyles
 import com.orch.app.ui.theme.OrchTheme
 
 @Composable
@@ -49,6 +50,7 @@ fun TaskSegment(
     val steps = status.steps
     if (steps.isEmpty()) return
     val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
     var expanded by rememberSaveable(resetKey) { mutableStateOf(false) }
     val activeStep = steps.firstOrNull { it.status == TaskStepStatus.IN_PROGRESS }
     val failedStep = steps.firstOrNull { it.status == TaskStepStatus.FAILED }
@@ -59,13 +61,13 @@ fun TaskSegment(
         ?: steps.last().title
     val rotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
-        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
         label = "taskChevron"
     )
     Surface(
         shape = shape,
-        color = colors.container,
-        contentColor = colors.text,
+        color = scheme.surfaceContainer,
+        contentColor = scheme.onSurface,
         modifier = modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -78,24 +80,24 @@ fun TaskSegment(
                         role = Role.Button,
                         onClickLabel = if (expanded) "Collapse steps" else "Expand steps"
                     ) { expanded = !expanded }
-                    .padding(start = 14.dp, end = 14.dp, top = 13.dp, bottom = 13.dp)
+                    .padding(horizontal = 14.dp, vertical = 13.dp)
                     .semantics { contentDescription = "$summary, $completed of ${steps.size} steps done" }
             ) {
                 OrchContextRing(
                     ratio = completed.toFloat() / steps.size,
-                    color = if (failedStep != null) colors.error else colors.accent,
+                    color = if (failedStep != null) scheme.error else scheme.primary,
                     warnAt = 2f
                 )
                 Text(
                     text = summary,
-                    style = MaterialTheme.typography.labelMedium.copy(fontSize = MaterialTheme.typography.bodyMedium.fontSize),
+                    style = OrchTextStyles.StatusPlain,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
                 Text(
                     text = "$completed/${steps.size}",
-                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    style = OrchTextStyles.MetaTabular,
                     color = colors.textTertiary
                 )
                 Symbol(
@@ -124,14 +126,16 @@ fun TaskSegment(
                             StepGlyph(step.status)
                             Text(
                                 text = step.title,
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontWeight = if (step.status == TaskStepStatus.IN_PROGRESS) FontWeight.Medium else FontWeight.Normal
-                                ),
+                                style = if (step.status == TaskStepStatus.IN_PROGRESS) {
+                                    MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium)
+                                } else {
+                                    MaterialTheme.typography.bodySmall
+                                },
                                 color = when (step.status) {
-                                    TaskStepStatus.IN_PROGRESS -> colors.text
-                                    TaskStepStatus.FAILED -> colors.error
+                                    TaskStepStatus.IN_PROGRESS -> scheme.onSurface
+                                    TaskStepStatus.FAILED -> scheme.error
                                     TaskStepStatus.COMPLETED -> colors.textTertiary
-                                    TaskStepStatus.PENDING -> colors.textSecondary
+                                    TaskStepStatus.PENDING -> scheme.onSurfaceVariant
                                 },
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
@@ -148,11 +152,12 @@ fun TaskSegment(
 @Composable
 private fun StepGlyph(status: TaskStepStatus) {
     val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
     Box(contentAlignment = Alignment.Center, modifier = Modifier.size(20.dp)) {
         when (status) {
             TaskStepStatus.COMPLETED -> Symbol(Symbols.CheckCircle, contentDescription = "Done", size = 18.dp, tint = colors.success, filled = true)
-            TaskStepStatus.IN_PROGRESS -> OrchLoader(size = 16.dp, color = colors.accent)
-            TaskStepStatus.FAILED -> Symbol(Symbols.Warning, contentDescription = "Failed", size = 18.dp, tint = colors.error)
+            TaskStepStatus.IN_PROGRESS -> OrchLoader(size = 16.dp, color = scheme.primary)
+            TaskStepStatus.FAILED -> Symbol(Symbols.Warning, contentDescription = "Failed", size = 18.dp, tint = scheme.error)
             TaskStepStatus.PENDING -> Symbol(Symbols.RadioButtonUnchecked, contentDescription = "Pending", size = 18.dp, tint = colors.textTertiary)
         }
     }

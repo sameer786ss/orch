@@ -1,6 +1,7 @@
 package com.orch.app.ui.chat
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -16,9 +17,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -38,7 +39,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -55,7 +55,7 @@ import com.orch.app.ui.components.OrchSheetHeader
 import com.orch.app.ui.icons.FileIcon
 import com.orch.app.ui.icons.Symbol
 import com.orch.app.ui.icons.Symbols
-import com.orch.app.ui.theme.CodeTextStyle
+import com.orch.app.ui.theme.OrchTextStyles
 import com.orch.app.ui.theme.OrchTheme
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -89,6 +89,7 @@ fun WorkSheet(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun WorkPanelContent(
     row: WorkRow,
@@ -110,7 +111,7 @@ fun WorkPanelContent(
             subtitle = header.sheetSubtitle,
             onClose = onDismiss,
             leading = if (row.live) {
-                { OrchLoader(size = 22.dp, color = OrchTheme.colors.accent) }
+                { OrchLoader(size = 22.dp, color = MaterialTheme.colorScheme.primary) }
             } else {
                 null
             }
@@ -130,6 +131,7 @@ fun WorkPanelContent(
                 OrchEmptyState(title = "No steps recorded")
             } else {
                 LazyColumn(
+                    cacheWindow = LazyLayoutCacheWindow(aheadFraction = 0.5f, behindFraction = 0.25f),
                     contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 20.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -175,7 +177,7 @@ private fun TimelineStep(
         Box(
             modifier = Modifier
                 .weight(1f)
-                .padding(top = 6.dp)
+                .padding(top = 2.dp)
         ) {
             body()
         }
@@ -190,15 +192,16 @@ private fun StepIcon(
     imageUrl: String? = null
 ) {
     val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
     Surface(
         shape = CircleShape,
-        color = if (failed) colors.errorContainer else colors.sheetContainer,
-        contentColor = if (failed) colors.error else colors.textSecondary,
+        color = if (failed) scheme.errorContainer else colors.sheetContainer,
+        contentColor = if (failed) scheme.error else scheme.onSurfaceVariant,
         modifier = Modifier.size(32.dp)
     ) {
         Box(contentAlignment = Alignment.Center) {
             when {
-                running -> OrchLoader(size = 18.dp, color = colors.accent)
+                running -> OrchLoader(size = 18.dp, color = scheme.primary)
                 imageUrl != null && !failed -> AsyncImage(
                     model = imageUrl,
                     contentDescription = null,
@@ -213,7 +216,7 @@ private fun StepIcon(
 
 @Composable
 private fun ThoughtStep(item: WorkedItem.Thought, isLast: Boolean) {
-    val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
     val active = item.finishedAt == null
     val hasContent = item.text.isNotBlank()
     var toggled by rememberSaveable(item.id) { mutableStateOf<Boolean?>(null) }
@@ -237,15 +240,15 @@ private fun ThoughtStep(item: WorkedItem.Thought, isLast: Boolean) {
                 ) {
                     Text(
                         text = label,
-                        style = MaterialTheme.typography.labelMedium.copy(fontSize = MaterialTheme.typography.bodyMedium.fontSize, fontFeatureSettings = "tnum"),
-                        color = colors.textSecondary,
+                        style = OrchTextStyles.Status,
+                        color = scheme.onSurfaceVariant,
                         maxLines = 1
                     )
                 }
                 AnimatedVisibility(visible = open) {
                     SelectionContainer {
                         Box(modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)) {
-                            ChatMarkdown(text = item.text.trimStart('\n'), color = colors.textSecondary, compact = true)
+                            ChatMarkdown(text = item.text.trimStart('\n'), color = scheme.onSurfaceVariant, compact = true)
                         }
                     }
                 }
@@ -267,9 +270,10 @@ private fun StepHeader(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .heightIn(min = 32.dp)
+            .clip(MaterialTheme.shapes.small)
             .then(if (expandable) Modifier.clickable(role = Role.Button, onClick = onToggle) else Modifier)
-            .heightIn(min = 22.dp)
+            .padding(vertical = 4.dp)
     ) {
         Box(modifier = Modifier.weight(1f, fill = false)) { content() }
         if (expandable) {
@@ -303,6 +307,7 @@ private fun ToolStep(
     onOpenFile: (String) -> Unit
 ) {
     val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
     var expanded by rememberSaveable(item.id) { mutableStateOf(false) }
     val output = remember(item.result) { stringifyElement(item.result).trim() }
     val display = item.display
@@ -337,8 +342,8 @@ private fun ToolStep(
                                 running -> display.activeLabel
                                 else -> display.label.ifBlank { item.toolName }
                             },
-                            style = MaterialTheme.typography.labelMedium.copy(fontSize = MaterialTheme.typography.bodyMedium.fontSize),
-                            color = if (failed) colors.error else colors.textSecondary,
+                            style = OrchTextStyles.StatusPlain,
+                            color = if (failed) scheme.error else scheme.onSurfaceVariant,
                             maxLines = 1
                         )
                         StepTarget(display = display, onOpenFile = onOpenFile, modifier = Modifier.weight(1f, fill = false))
@@ -346,9 +351,9 @@ private fun ToolStep(
                 }
                 AnimatedVisibility(visible = expanded && output.isNotEmpty()) {
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = colors.sheetContainer,
-                        contentColor = colors.text,
+                        contentColor = scheme.onSurface,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = 8.dp)
@@ -357,7 +362,7 @@ private fun ToolStep(
                         SelectionContainer {
                             Text(
                                 text = output,
-                                style = CodeTextStyle.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize, lineHeight = MaterialTheme.typography.bodySmall.lineHeight),
+                                style = OrchTextStyles.CodeSmall,
                                 softWrap = false,
                                 modifier = Modifier
                                     .verticalScroll(rememberScrollState())
@@ -379,6 +384,7 @@ private fun StepTarget(
     modifier: Modifier
 ) {
     val colors = OrchTheme.colors
+    val scheme = MaterialTheme.colorScheme
     val filename = display.filename
     if (display.connector == null && filename != null) {
         val path = display.fullPath
@@ -387,21 +393,22 @@ private fun StepTarget(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
             modifier = modifier
-                .clip(RoundedCornerShape(8.dp))
+                .clip(MaterialTheme.shapes.extraSmall)
                 .then(if (clickable && path != null) Modifier.clickable(role = Role.Button) { onOpenFile(path) } else Modifier)
+                .padding(vertical = 2.dp)
         ) {
             FileIcon(name = filename, size = 15.dp)
             Text(
                 text = filename,
-                style = MaterialTheme.typography.labelMedium.copy(fontSize = MaterialTheme.typography.bodyMedium.fontSize, fontWeight = FontWeight.Medium),
-                color = colors.text,
+                style = OrchTextStyles.StatusPlain,
+                color = scheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false)
             )
             display.lineRange?.let {
                 Spacer(Modifier.width(2.dp))
-                Text(text = it, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"), color = colors.textTertiary, maxLines = 1)
+                Text(text = it, style = OrchTextStyles.MetaTabular, color = colors.textTertiary, maxLines = 1)
             }
         }
         return
@@ -410,8 +417,8 @@ private fun StepTarget(
     val mono = display.icon == ToolIcon.TERMINAL || display.connector != null
     Text(
         text = target,
-        style = if (mono) CodeTextStyle.copy(fontSize = MaterialTheme.typography.labelMedium.fontSize) else MaterialTheme.typography.labelMedium.copy(fontSize = MaterialTheme.typography.bodyMedium.fontSize),
-        color = colors.text,
+        style = if (mono) OrchTextStyles.CodeSmall else OrchTextStyles.StatusPlain,
+        color = scheme.onSurface,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = modifier
