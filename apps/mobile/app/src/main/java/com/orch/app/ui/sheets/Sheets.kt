@@ -327,7 +327,6 @@ fun FilesPanelContent(
     }
 }
 
-@Composable
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ModelSheet(
