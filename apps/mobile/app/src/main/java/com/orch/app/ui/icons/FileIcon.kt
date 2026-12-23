@@ -17,7 +17,9 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import com.orch.app.data.OrchSentry
 import com.orch.app.protocol.OrchJson
-import com.orch.app.ui.theme.OrchTheme
+import com.orch.app.ui.theme.OrchOfficeExcel
+import com.orch.app.ui.theme.OrchOfficePowerPoint
+import com.orch.app.ui.theme.OrchOfficeWord
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -115,7 +117,7 @@ fun FileIcon(
                 Codicon(
                     glyph = Codicons.FileText,
                     contentDescription = contentDescription,
-                    tint = OrchTheme.colors.officeWord,
+                    tint = OrchOfficeWord,
                     size = size,
                     modifier = modifier
                 )
@@ -125,7 +127,7 @@ fun FileIcon(
                 Codicon(
                     glyph = Codicons.Table,
                     contentDescription = contentDescription,
-                    tint = OrchTheme.colors.officeExcel,
+                    tint = OrchOfficeExcel,
                     size = size,
                     modifier = modifier
                 )
@@ -135,7 +137,7 @@ fun FileIcon(
                 Codicon(
                     glyph = Codicons.Graph,
                     contentDescription = contentDescription,
-                    tint = OrchTheme.colors.officePowerPoint,
+                    tint = OrchOfficePowerPoint,
                     size = size,
                     modifier = modifier
                 )

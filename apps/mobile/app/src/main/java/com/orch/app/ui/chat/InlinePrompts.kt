@@ -1,6 +1,7 @@
 package com.orch.app.ui.chat
 
 import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,18 +13,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.KeyboardActionHandler
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -40,9 +40,7 @@ import com.orch.app.ui.components.OrchTextField
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchDimens
-import com.orch.app.ui.theme.OrchGlass
-import com.orch.app.ui.theme.OrchMotion
-import com.orch.app.ui.theme.OrchTheme
+import com.orch.app.ui.theme.OrchWarning
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -51,16 +49,13 @@ internal fun InlineApprovalCard(
     submitting: Boolean = false,
     onApprove: (interactionId: String, decision: ApprovalDecision) -> Unit,
 ) {
-    val cardShape = MaterialTheme.shapes.large
     val cwd = interaction.cwd.trim().takeIf { it.isNotEmpty() }
 
-    Surface(
-        shape = cardShape,
-        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f),
-        border = OrchGlass.CardBorderHighlighted,
+    OutlinedCard(
+        shape = MaterialTheme.shapes.large,
         modifier = Modifier
             .fillMaxWidth()
-            .animateContentSize(animationSpec = OrchMotion.GentleSize)
+            .animateContentSize()
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -74,7 +69,7 @@ internal fun InlineApprovalCard(
                 Codicon(
                     glyph = Codicons.Terminal,
                     contentDescription = null,
-                    tint = OrchTheme.colors.warning,
+                    tint = OrchWarning,
                     size = 16.dp,
                 )
                 Column(modifier = Modifier.weight(1f)) {
@@ -99,8 +94,8 @@ internal fun InlineApprovalCard(
 
             Surface(
                 shape = MaterialTheme.shapes.small,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
-                border = OrchGlass.CardBorder,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 200.dp),
@@ -160,27 +155,24 @@ internal fun InlineQuestionCard(
     onRespond: (interactionId: String, answer: String) -> Unit,
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
-    var answer by rememberSaveable(interaction.id) { mutableStateOf("") }
-    val cardShape = MaterialTheme.shapes.large
-    val canSubmit = !submitting && answer.isNotBlank()
+    val answerState = key(interaction.id) { rememberTextFieldState() }
+    val canSubmit = !submitting && answerState.text.isNotBlank()
     val hasOptions = interaction.options.isNotEmpty()
     val showFreeText = interaction.allowFreeText || !hasOptions
 
     fun submitAsk() {
-        val custom = answer.trim()
+        val custom = answerState.text.toString().trim()
         if (!submitting && custom.isNotEmpty()) {
             keyboardController?.hide()
             onRespond(interaction.id, custom)
         }
     }
 
-    Surface(
-        shape = cardShape,
-        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f),
-        border = OrchGlass.CardBorderHighlighted,
+    OutlinedCard(
+        shape = MaterialTheme.shapes.large,
         modifier = Modifier
             .fillMaxWidth()
-            .animateContentSize(animationSpec = OrchMotion.GentleSize)
+            .animateContentSize()
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -198,22 +190,13 @@ internal fun InlineQuestionCard(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     interaction.options.forEach { opt ->
-                        Surface(
+                        OutlinedCard(
                             onClick = {
                                 keyboardController?.hide()
                                 onRespond(interaction.id, opt)
                             },
                             enabled = !submitting,
                             shape = MaterialTheme.shapes.small,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(
-                                alpha = if (submitting) 0.42f else 0.72f
-                            ),
-                            contentColor = if (submitting) {
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.50f)
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            },
-                            border = OrchGlass.CardBorder,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = OrchDimens.TouchTarget),
@@ -241,8 +224,7 @@ internal fun InlineQuestionCard(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     OrchTextField(
-                        value = answer,
-                        onValueChange = { answer = it },
+                        state = answerState,
                         enabled = !submitting,
                         placeholder = if (hasOptions) "Or type a response…" else "Type your response…",
                         singleLine = true,
@@ -250,7 +232,7 @@ internal fun InlineQuestionCard(
                             capitalization = KeyboardCapitalization.Sentences,
                             imeAction = ImeAction.Send
                         ),
-                        keyboardActions = KeyboardActions(onSend = { if (canSubmit) submitAsk() }),
+                        onKeyboardAction = KeyboardActionHandler { if (canSubmit) submitAsk() },
                         modifier = Modifier.weight(1f),
                     )
                     OrchPrimaryButton(

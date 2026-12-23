@@ -1,24 +1,11 @@
 package com.orch.app.ui.auth
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,12 +18,18 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -59,10 +52,7 @@ import com.orch.app.R
 import com.orch.app.protocol.OrchConstants
 import com.orch.app.ui.components.OrchBanner
 import com.orch.app.ui.components.openExternalUri
-import com.orch.app.ui.icons.CodiconLoading
 import com.orch.app.ui.theme.OrchDimens
-import com.orch.app.ui.theme.OrchMotion
-import com.orch.app.ui.theme.obsidianGlass
 
 @Composable
 fun AuthScreen(
@@ -136,11 +126,7 @@ fun AuthScreen(
                         .widthIn(max = 420.dp)
                         .fillMaxWidth()
                 ) {
-                    AnimatedVisibility(
-                        visible = !errorMessage.isNullOrBlank(),
-                        enter = OrchMotion.DisclosureEnter,
-                        exit = OrchMotion.DisclosureExit
-                    ) {
+                    AnimatedVisibility(visible = !errorMessage.isNullOrBlank()) {
                         Column(modifier = Modifier.fillMaxWidth()) {
                             if (lastError.isNotBlank()) {
                                 OrchBanner(text = lastError, isError = true)
@@ -149,78 +135,35 @@ fun AuthScreen(
                         }
                     }
 
-                    val interactionSource = remember { MutableInteractionSource() }
-                    val pressed by interactionSource.collectIsPressedAsState()
-                    val scale by animateFloatAsState(
-                        targetValue = if (pressed && !isLoading) 0.975f else 1f,
-                        animationSpec = OrchMotion.SnappyFloat,
-                        label = "signInScale"
-                    )
-                    val buttonTextStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-
-                    Surface(
+                    OutlinedButton(
                         onClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
                             onSignIn()
                         },
                         enabled = !isLoading,
-                        interactionSource = interactionSource,
-                        shape = CircleShape,
-                        color = Color.Transparent,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .scale(scale)
-                            .height(OrchDimens.ButtonHeight)
-                            .obsidianGlass(
-                                shape = CircleShape,
-                                strongBorder = true
-                            )
+                            .heightIn(min = OrchDimens.ButtonHeight)
                             .semantics {
                                 if (isLoading) stateDescription = "Signing in"
                             }
                             .testTag("google_sign_in_button")
                     ) {
-                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                            AnimatedContent(
-                                targetState = isLoading,
-                                transitionSpec = { OrchMotion.FadeThrough },
-                                label = "signInContent"
-                            ) { loading ->
-                                if (loading) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.Center
-                                    ) {
-                                        CodiconLoading(
-                                            size = 18.dp,
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        Spacer(modifier = Modifier.width(10.dp))
-                                        Text(
-                                            text = "Signing in…",
-                                            style = buttonTextStyle,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                } else {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.Center
-                                    ) {
-                                        Image(
-                                            painter = painterResource(id = R.drawable.ic_google_logo),
-                                            contentDescription = null,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(12.dp))
-                                        Text(
-                                            text = stringResource(R.string.sign_in_with_google),
-                                            style = buttonTextStyle,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                    }
-                                }
-                            }
+                        if (isLoading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(text = "Signing in…")
+                        } else {
+                            Image(
+                                painter = painterResource(id = R.drawable.ic_google_logo),
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(text = stringResource(R.string.sign_in_with_google))
                         }
                     }
 

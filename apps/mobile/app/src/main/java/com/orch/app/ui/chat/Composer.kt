@@ -8,11 +8,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,7 +23,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -35,8 +30,14 @@ import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -75,17 +76,10 @@ import com.orch.app.protocol.OrchConstants
 import com.orch.app.protocol.model.FileSearchMatch
 import com.orch.app.protocol.runCatchingSuspend
 import com.orch.app.ui.PendingAttachment
-import com.orch.app.ui.components.OrchCircleIconButton
-import com.orch.app.ui.components.OrchDivider
-import com.orch.app.ui.components.OrchShimmerText
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.icons.FileIcon
 import com.orch.app.ui.theme.OrchDimens
-import com.orch.app.ui.theme.OrchGlass
-import com.orch.app.ui.theme.OrchMotion
-import com.orch.app.ui.theme.OrchTheme
-import com.orch.app.ui.theme.obsidianGlass
 import com.orch.app.voice.VoicePromptRecorder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -228,7 +222,6 @@ fun Composer(
         }
     }
 
-    val capsuleShape = RoundedCornerShape(OrchDimens.ComposerCapsuleRadius)
     val threshold = OrchConstants.COMPACTION_THRESHOLD_RATIO.toFloat()
 
     Column(
@@ -238,67 +231,63 @@ fun Composer(
             .onSizeChanged { onCapsuleHeightChanged(it.height) }
     ) {
         AnimatedVisibility(
-            visible = controlsEnabled && activeMention != null && mentionSuggestions.isNotEmpty(),
-            enter = OrchMotion.DisclosureEnter,
-            exit = OrchMotion.DisclosureExit
+            visible = controlsEnabled && activeMention != null && mentionSuggestions.isNotEmpty()
         ) {
-            Column(
+            OutlinedCard(
+                shape = MaterialTheme.shapes.large,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 8.dp)
                     .heightIn(max = 240.dp)
-                    .obsidianGlass(
-                        shape = RoundedCornerShape(20.dp),
-                        strongBorder = true
-                    )
-                    .verticalScroll(rememberScrollState())
             ) {
-                mentionSuggestions.forEachIndexed { index, entry ->
-                    if (index > 0) {
-                        OrchDivider()
-                    }
-                    Surface(
-                        onClick = {
-                            val token = activeMention ?: return@Surface
-                            state.edit {
-                                if (token.startIndex >= 0 && token.endIndex <= length) {
-                                    replace(token.startIndex, token.endIndex, "@${entry.path} ")
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    mentionSuggestions.forEachIndexed { index, entry ->
+                        if (index > 0) {
+                            HorizontalDivider()
+                        }
+                        Surface(
+                            onClick = {
+                                val token = activeMention ?: return@Surface
+                                state.edit {
+                                    if (token.startIndex >= 0 && token.endIndex <= length) {
+                                        replace(token.startIndex, token.endIndex, "@${entry.path} ")
+                                    }
                                 }
-                            }
-                            mentionSuggestions = emptyList()
-                        },
-                        color = Color.Transparent,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = OrchDimens.TouchTarget)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                mentionSuggestions = emptyList()
+                            },
+                            color = Color.Transparent,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                                .heightIn(min = OrchDimens.TouchTarget)
                         ) {
-                            val fileName = entry.path.substringAfterLast('/').ifEmpty { entry.path }
-                            val parentDir = entry.path.substringBeforeLast('/', "").takeIf { it.isNotEmpty() && it != entry.path }
-                            FileIcon(name = fileName, size = 16.dp)
-                            Text(
-                                text = fileName,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            if (parentDir != null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                            ) {
+                                val fileName = entry.path.substringAfterLast('/').ifEmpty { entry.path }
+                                val parentDir = entry.path.substringBeforeLast('/', "").takeIf { it.isNotEmpty() && it != entry.path }
+                                FileIcon(name = fileName, size = 16.dp)
                                 Text(
-                                    text = parentDir,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    text = fileName,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
+                                if (parentDir != null) {
+                                    Text(
+                                        text = parentDir,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
                             }
                         }
                     }
@@ -306,19 +295,22 @@ fun Composer(
             }
         }
 
-        Box(
+        Surface(
+            shape = MaterialTheme.shapes.extraLarge,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shadowElevation = 2.dp,
+            border = BorderStroke(
+                width = 1.dp,
+                color = if (micActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+            ),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 4.dp, bottom = 10.dp)
+                .animateContentSize()
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .animateContentSize(animationSpec = OrchMotion.GentleSize)
-                    .obsidianGlass(
-                        shape = capsuleShape,
-                        strongBorder = micActive
-                    )
                     .padding(horizontal = 6.dp, vertical = 6.dp)
             ) {
                 if (attachments.isNotEmpty()) {
@@ -416,23 +408,21 @@ fun Composer(
                         val ringColor = when {
                             contextRatio >= threshold -> MaterialTheme.colorScheme.error
                             compacting -> MaterialTheme.colorScheme.primary
-                            else -> OrchTheme.colors.glassHighlight.copy(alpha = 0.72f)
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
                         }
                         val ringContent: @Composable () -> Unit = {
                             if (compacting && contextRatio == 0f) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(16.dp),
                                     strokeWidth = 2.dp,
-                                    color = ringColor,
-                                    trackColor = OrchTheme.colors.glassHighlight.copy(alpha = 0.14f)
+                                    color = ringColor
                                 )
                             } else {
                                 CircularProgressIndicator(
                                     progress = { contextRatio },
                                     modifier = Modifier.size(16.dp),
                                     strokeWidth = 2.dp,
-                                    color = ringColor,
-                                    trackColor = OrchTheme.colors.glassHighlight.copy(alpha = 0.14f)
+                                    color = ringColor
                                 )
                             }
                         }
@@ -459,29 +449,30 @@ fun Composer(
                     val showMic = (canSend || micActive) && !sending && (micActive || !hasContent)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier.padding(end = 2.dp)
                     ) {
                         if (streaming) {
-                            OrchCircleIconButton(
+                            FilledIconButton(
                                 onClick = {
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     onStop()
                                 },
-                                enabled = true,
-                                icon = Codicons.PrimitiveSquare,
-                                contentDescription = "Stop",
-                                containerColor = MaterialTheme.colorScheme.error,
-                                contentColor = MaterialTheme.colorScheme.onError,
+                                colors = IconButtonDefaults.filledIconButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.error,
+                                    contentColor = MaterialTheme.colorScheme.onError
+                                ),
                                 modifier = Modifier.testTag("composer_stop_button")
-                            )
+                            ) {
+                                Codicon(
+                                    glyph = Codicons.PrimitiveSquare,
+                                    contentDescription = "Stop",
+                                    size = 18.dp
+                                )
+                            }
                         }
                         AnimatedContent(
                             targetState = showMic,
-                            transitionSpec = {
-                                (fadeIn() + scaleIn(initialScale = 0.82f, animationSpec = OrchMotion.SnappyFloat)) togetherWith
-                                    (fadeOut() + scaleOut(targetScale = 0.82f))
-                            },
                             label = "composerAction"
                         ) { isMic ->
                             if (isMic) {
@@ -499,7 +490,7 @@ fun Composer(
                                     onNotify = onNotify
                                 )
                             } else {
-                                OrchCircleIconButton(
+                                FilledIconButton(
                                     onClick = {
                                         haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
                                         val promptText = state.text.toString()
@@ -520,18 +511,25 @@ fun Composer(
                                             }
                                         }
                                     },
-                                    enabled = sendEnabled,
-                                    loading = sending,
-                                    icon = Codicons.ArrowUp,
-                                    contentDescription = when {
-                                        sending -> "Sending"
-                                        streaming -> "Steer"
-                                        else -> "Send"
-                                    },
-                                    containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    enabled = sendEnabled && !sending,
                                     modifier = Modifier.testTag("composer_send_button")
-                                )
+                                ) {
+                                    if (sending) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier
+                                                .size(18.dp)
+                                                .semantics { contentDescription = "Sending" },
+                                            strokeWidth = 2.dp,
+                                            color = LocalContentColor.current
+                                        )
+                                    } else {
+                                        Codicon(
+                                            glyph = Codicons.ArrowUp,
+                                            contentDescription = if (streaming) "Steer" else "Send",
+                                            size = 20.dp
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -561,8 +559,8 @@ private fun AttachmentStrip(
                     Box(modifier = Modifier.padding(top = 8.dp, end = 8.dp)) {
                         Surface(
                             shape = MaterialTheme.shapes.small,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = OrchGlass.CardBorder,
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier.size(56.dp)
                         ) {
                             AsyncImage(
@@ -581,8 +579,8 @@ private fun AttachmentStrip(
                         ) {
                             Surface(
                                 shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                border = OrchGlass.CardBorderHighlighted,
+                                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                                 modifier = Modifier.size(22.dp)
                             ) {
                                 Box(
@@ -602,8 +600,8 @@ private fun AttachmentStrip(
                 } else {
                     Surface(
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f),
-                        border = OrchGlass.CardBorder
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -816,46 +814,57 @@ private fun MicButton(
 
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         if (recording) {
-            OrchShimmerText(
+            Text(
                 text = String.format(Locale.US, "%d:%02d", elapsedSeconds / 60, elapsedSeconds % 60),
                 style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                baseColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
-                highlightColor = OrchTheme.colors.glassHighlight
+                color = MaterialTheme.colorScheme.primary
             )
         }
         val activeCanStopOrCancel = recording || connecting
-        OrchCircleIconButton(
-            onClick = {
-                haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
-                when {
-                    connecting -> cancelSession()
-                    recording -> finish()
-                    context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
-                        PackageManager.PERMISSION_GRANTED -> begin()
-                    else -> permission.launch(Manifest.permission.RECORD_AUDIO)
-                }
-            },
+        val contentDesc = when {
+            connecting -> "Cancel dictation"
+            stopping -> "Stopping dictation"
+            recording -> "Stop recording"
+            else -> "Dictate"
+        }
+        val onClickAction = {
+            haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+            when {
+                connecting -> cancelSession()
+                recording -> finish()
+                context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+                    PackageManager.PERMISSION_GRANTED -> begin()
+                else -> permission.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        }
+        FilledTonalIconButton(
+            onClick = { onClickAction() },
             enabled = (enabled || activeCanStopOrCancel) && !stopping,
-            loading = connecting || stopping,
-            allowClickWhenLoading = connecting,
-            icon = if (recording || connecting) Codicons.PrimitiveSquare else Codicons.Mic,
-            contentDescription = when {
-                connecting -> "Cancel dictation"
-                stopping -> "Stopping dictation"
-                recording -> "Stop recording"
-                else -> "Dictate"
-            },
-            containerColor = if (recording) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+            colors = if (recording) {
+                IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.primary
+                )
             } else {
-                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.86f)
-            },
-            contentColor = if (recording) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
+                IconButtonDefaults.filledTonalIconButtonColors()
             },
             modifier = Modifier.testTag("composer_mic_button")
-        )
+        ) {
+            if (connecting || stopping) {
+                CircularProgressIndicator(
+                    modifier = Modifier
+                        .size(18.dp)
+                        .semantics { contentDescription = contentDesc },
+                    strokeWidth = 2.dp,
+                    color = LocalContentColor.current
+                )
+            } else {
+                Codicon(
+                    glyph = if (recording) Codicons.PrimitiveSquare else Codicons.Mic,
+                    contentDescription = contentDesc,
+                    size = 20.dp
+                )
+            }
+        }
     }
 }

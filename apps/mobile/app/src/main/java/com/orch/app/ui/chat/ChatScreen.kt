@@ -4,11 +4,6 @@ import android.net.Uri
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
@@ -21,14 +16,11 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -37,12 +29,15 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -63,7 +58,6 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -89,15 +83,11 @@ import com.orch.app.protocol.model.ModelOption
 import com.orch.app.ui.ChatUi
 import com.orch.app.ui.PendingAttachment
 import com.orch.app.ui.components.OrchAlertDialog
-import com.orch.app.ui.components.OrchCenteredShimmer
 import com.orch.app.ui.components.OrchEmptyMessage
-import com.orch.app.ui.components.OrchIconButton
+import com.orch.app.ui.components.OrchLoadingIndicator
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchDimens
-import com.orch.app.ui.theme.OrchMotion
-import com.orch.app.ui.theme.obsidianGlass
-import com.orch.app.ui.theme.obsidianTopScrim
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -106,9 +96,8 @@ import kotlin.math.roundToInt
 private val MessageGap = 18.dp
 private val BlockGap = 6.dp
 private val CopyGap = 6.dp
-// Matches --chat-tail: 140px in apps/ui/src/global.css
-private val ChatTailGap = 140.dp
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatScreen(
     title: String,
@@ -142,15 +131,8 @@ fun ChatScreen(
     onComposerClearanceChanged: (Dp) -> Unit = {}
 ) {
     val density = LocalDensity.current
-    var topBarHeightPx by remember { mutableIntStateOf(0) }
     var capsuleHeightPx by remember { mutableIntStateOf(0) }
 
-    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val topBarHeight = if (topBarHeightPx > 0) {
-        with(density) { topBarHeightPx.toDp() }
-    } else {
-        statusBarTop + OrchDimens.TopBarHeight + 16.dp
-    }
     val capsuleHeight = if (capsuleHeightPx > 0) {
         with(density) { capsuleHeightPx.toDp() }
     } else {
@@ -180,75 +162,161 @@ fun ChatScreen(
 
     var showUsageDialog by remember(chat.threadId) { mutableStateOf(false) }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        MessageList(
-            chat = chat,
-            submittingInteractions = submittingInteractions,
-            connectorIcons = connectorIcons,
-            topContentPadding = topBarHeight + 8.dp,
-            bottomContentPadding = composerBottomClearance + ChatTailGap,
-            emptyStateBottomPadding = composerBottomClearance + 24.dp,
-            floatingBottomClearance = composerBottomClearance + 10.dp,
-            snackbarLift = snackbarLift,
-            onOpenFile = onOpenFile,
-            onRetryLoad = onRetryLoad,
-            onApproveTool = onApproveTool,
-            onRespondQuestion = onRespondQuestion,
-        )
-
-        TopBar(
-            title = title,
-            workspaceLabel = chat.workspaceName,
-            showMenuButton = showMenuButton,
-            onMenu = onMenu,
-            onPickWorkspace = onPickWorkspace,
-            onOpenExplorer = onOpenExplorer,
-            onOpenTerminal = onOpenTerminal,
+    Scaffold(
+        topBar = {
+            Surface(shadowElevation = 2.dp) {
+                TopAppBar(
+                    navigationIcon = {
+                        if (showMenuButton) {
+                            IconButton(
+                                onClick = onMenu,
+                                modifier = Modifier.testTag("topbar_menu_button")
+                            ) {
+                                Codicon(
+                                    glyph = Codicons.Menu,
+                                    contentDescription = "Chats and workspaces"
+                                )
+                            }
+                        }
+                    },
+                    title = {
+                        Surface(
+                            onClick = onPickWorkspace,
+                            shape = MaterialTheme.shapes.small,
+                            color = Color.Transparent,
+                            modifier = Modifier.testTag("topbar_workspace_picker")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = chat.workspaceName,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    Codicon(
+                                        glyph = Codicons.ChevronDown,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        size = 13.dp
+                                    )
+                                }
+                                AnimatedContent(
+                                    targetState = title,
+                                    label = "topBarTitle"
+                                ) { activeTitle ->
+                                    Text(
+                                        text = activeTitle,
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            lineHeight = 20.sp
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    actions = {
+                        IconButton(
+                            onClick = onOpenExplorer,
+                            modifier = Modifier.testTag("topbar_explorer_button")
+                        ) {
+                            Codicon(
+                                glyph = Codicons.FolderOpened,
+                                contentDescription = "File explorer"
+                            )
+                        }
+                        IconButton(
+                            onClick = onOpenTerminal,
+                            modifier = Modifier.testTag("topbar_terminal_button")
+                        ) {
+                            Codicon(
+                                glyph = Codicons.Terminal,
+                                contentDescription = "Terminal"
+                            )
+                        }
+                    }
+                )
+            }
+        },
+        contentWindowInsets = WindowInsets(0)
+    ) { innerPadding ->
+        Column(
             modifier = Modifier
-                .align(Alignment.TopCenter)
-                .onSizeChanged { topBarHeightPx = it.height }
-        )
-
-        Box(
-            contentAlignment = Alignment.BottomCenter,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
+                .fillMaxSize()
+                .padding(top = innerPadding.calculateTopPadding())
         ) {
-            Composer(
-                threadId = chat.threadId,
-                placeholder = when {
-                    chat.loading -> "Loading chat…"
-                    chat.loadFailed -> "This chat could not be loaded"
-                    else -> "Ask anything"
-                },
-                streaming = chat.streaming,
-                loading = chat.loading,
-                loadFailed = chat.loadFailed,
-                sending = chat.sending,
-                canSend = chat.canSend,
-                attachments = attachments,
-                modelLabel = modelLabel,
-                contextRatio = contextRatio,
-                compacting = chat.compacting,
-                onOpenUsage = { showUsageDialog = true },
-                onSend = onSend,
-                onStop = onStop,
-                onAttach = onAttach,
-                onPickModel = onPickModel,
-                onRemoveAttachment = onRemoveAttachment,
-                onStartDictation = onStartDictation,
-                onPushDictationPcm = onPushDictationPcm,
-                onStopDictation = onStopDictation,
-                onCancelDictation = onCancelDictation,
-                onSearchFiles = onSearchFiles,
-                onNotify = onNotify,
-                onCapsuleHeightChanged = { capsuleHeightPx = it },
+            Box(
                 modifier = Modifier
-                    .widthIn(max = OrchDimens.ContentMaxWidth + OrchDimens.ScreenPadding * 2)
+                    .weight(1f)
                     .fillMaxWidth()
-                    .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
-            )
+            ) {
+                MessageList(
+                    chat = chat,
+                    submittingInteractions = submittingInteractions,
+                    connectorIcons = connectorIcons,
+                    topContentPadding = 8.dp,
+                    bottomContentPadding = 16.dp,
+                    emptyStateBottomPadding = 16.dp,
+                    floatingBottomClearance = 12.dp,
+                    snackbarLift = snackbarLift,
+                    onOpenFile = onOpenFile,
+                    onRetryLoad = onRetryLoad,
+                    onApproveTool = onApproveTool,
+                    onRespondQuestion = onRespondQuestion,
+                )
+            }
+
+            Box(
+                contentAlignment = Alignment.BottomCenter,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Composer(
+                    threadId = chat.threadId,
+                    placeholder = when {
+                        chat.loading -> "Loading chat…"
+                        chat.loadFailed -> "This chat could not be loaded"
+                        else -> "Ask anything"
+                    },
+                    streaming = chat.streaming,
+                    loading = chat.loading,
+                    loadFailed = chat.loadFailed,
+                    sending = chat.sending,
+                    canSend = chat.canSend,
+                    attachments = attachments,
+                    modelLabel = modelLabel,
+                    contextRatio = contextRatio,
+                    compacting = chat.compacting,
+                    onOpenUsage = { showUsageDialog = true },
+                    onSend = onSend,
+                    onStop = onStop,
+                    onAttach = onAttach,
+                    onPickModel = onPickModel,
+                    onRemoveAttachment = onRemoveAttachment,
+                    onStartDictation = onStartDictation,
+                    onPushDictationPcm = onPushDictationPcm,
+                    onStopDictation = onStopDictation,
+                    onCancelDictation = onCancelDictation,
+                    onSearchFiles = onSearchFiles,
+                    onNotify = onNotify,
+                    onCapsuleHeightChanged = { capsuleHeightPx = it },
+                    modifier = Modifier
+                        .widthIn(max = OrchDimens.ContentMaxWidth + OrchDimens.ScreenPadding * 2)
+                        .fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
+                )
+            }
         }
     }
 
@@ -260,122 +328,6 @@ fun ChatScreen(
             contextRatio = contextRatio,
             onDismiss = { showUsageDialog = false }
         )
-    }
-}
-
-@Composable
-private fun TopBar(
-    title: String,
-    workspaceLabel: String,
-    showMenuButton: Boolean,
-    onMenu: () -> Unit,
-    onPickWorkspace: () -> Unit,
-    onOpenExplorer: () -> Unit,
-    onOpenTerminal: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier
-            .fillMaxWidth()
-            .obsidianTopScrim()
-            .statusBarsPadding()
-            .padding(horizontal = OrchDimens.ScreenPadding, vertical = 8.dp)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .widthIn(max = OrchDimens.ContentMaxWidth)
-                .fillMaxWidth()
-                .heightIn(min = OrchDimens.TopBarHeight)
-                .obsidianGlass(
-                    shape = CircleShape,
-                    strongBorder = true
-                )
-                .padding(
-                    start = if (showMenuButton) 6.dp else 14.dp,
-                    end = 6.dp,
-                    top = 6.dp,
-                    bottom = 6.dp
-                )
-        ) {
-            if (showMenuButton) {
-                OrchIconButton(
-                    icon = Codicons.Menu,
-                    contentDescription = "Chats and workspaces",
-                    onClick = onMenu,
-                    modifier = Modifier.testTag("topbar_menu_button")
-                )
-            }
-
-            Surface(
-                onClick = onPickWorkspace,
-                shape = RoundedCornerShape(14.dp),
-                color = Color.Transparent,
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = OrchDimens.TouchTarget)
-                    .testTag("topbar_workspace_picker")
-            ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text(
-                            text = workspaceLabel,
-                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        Codicon(
-                            glyph = Codicons.ChevronDown,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            size = 13.dp
-                        )
-                    }
-                    AnimatedContent(
-                        targetState = title,
-                        transitionSpec = { OrchMotion.FadeThrough },
-                        label = "topBarTitle"
-                    ) { activeTitle ->
-                        Text(
-                            text = activeTitle,
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.SemiBold,
-                                lineHeight = 20.sp
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OrchIconButton(
-                    icon = Codicons.FolderOpened,
-                    contentDescription = "File explorer",
-                    onClick = onOpenExplorer,
-                    modifier = Modifier.testTag("topbar_explorer_button")
-                )
-                OrchIconButton(
-                    icon = Codicons.Terminal,
-                    contentDescription = "Terminal",
-                    onClick = onOpenTerminal,
-                    modifier = Modifier.testTag("topbar_terminal_button")
-                )
-            }
-        }
     }
 }
 
@@ -505,7 +457,6 @@ private fun MessageList(
         }
         val lift by animateDpAsState(
             targetValue = snackbarLift,
-            animationSpec = OrchMotion.GentleDp,
             label = "snackbarLift"
         )
 
@@ -515,7 +466,6 @@ private fun MessageList(
             ) {
                 AnimatedContent(
                     targetState = rows.isEmpty(),
-                    transitionSpec = { OrchMotion.FadeThrough },
                     label = "chatEmptyOrList"
                 ) { isEmpty ->
                     if (isEmpty) {
@@ -547,11 +497,7 @@ private fun MessageList(
                                     contentAlignment = Alignment.TopCenter,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .animateItem(
-                                            fadeInSpec = tween(210, easing = OrchMotion.EmphasizedDecelerate),
-                                            placementSpec = null,
-                                            fadeOutSpec = null
-                                        )
+                                        .animateItem()
                                         .padding(top = gapAbove(rows.getOrNull(index - 1), row))
                                 ) {
                                     Box(
@@ -577,49 +523,26 @@ private fun MessageList(
 
             AnimatedVisibility(
                 visible = showPinToBottom,
-                enter = fadeIn(tween(180, easing = OrchMotion.EmphasizedDecelerate)) + scaleIn(
-                    initialScale = 0.85f,
-                    animationSpec = OrchMotion.SnappyFloat
-                ),
-                exit = fadeOut(tween(110, easing = OrchMotion.EmphasizedAccelerate)) + scaleOut(targetScale = 0.85f),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .offset { IntOffset(0, -lift.roundToPx()) }
                     .padding(bottom = floatingBottomClearance)
             ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.minimumInteractiveComponentSize()
-                ) {
-                    Surface(
-                        onClick = {
-                            scope.launch {
-                                listState.scrollToBottomExact()
-                                autoFollow = true
-                            }
-                        },
-                        shape = CircleShape,
-                        color = Color.Transparent,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .obsidianGlass(
-                                shape = CircleShape,
-                                strongBorder = true
-                            )
-                            .testTag("chat_scroll_to_bottom_button")
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            Codicon(
-                                glyph = Codicons.ArrowDown,
-                                contentDescription = "Scroll to latest",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                size = 19.dp
-                            )
+                SmallFloatingActionButton(
+                    onClick = {
+                        scope.launch {
+                            listState.scrollToBottomExact()
+                            autoFollow = true
                         }
-                    }
+                    },
+                    shape = CircleShape,
+                    modifier = Modifier.testTag("chat_scroll_to_bottom_button")
+                ) {
+                    Codicon(
+                        glyph = Codicons.ArrowDown,
+                        contentDescription = "Scroll to latest",
+                        size = 19.dp
+                    )
                 }
             }
         }
@@ -639,7 +562,7 @@ private fun EmptyState(
                 .fillMaxSize()
                 .padding(top = topPadding, bottom = bottomPadding)
         ) {
-            OrchCenteredShimmer()
+            OrchLoadingIndicator()
         }
         chat.loadFailed -> Box(
             modifier = Modifier
@@ -761,4 +684,3 @@ internal fun formatTokenCount(tokens: Long): String = when {
     tokens >= 1_000L -> String.format(Locale.US, "%.1fK", tokens / 1_000.0)
     else -> tokens.toString()
 }
-

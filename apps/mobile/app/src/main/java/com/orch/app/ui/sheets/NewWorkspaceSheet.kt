@@ -9,17 +9,21 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.KeyboardActionHandler
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -34,6 +38,8 @@ import com.orch.app.ui.components.OrchSheetHeader
 import com.orch.app.ui.components.OrchTextField
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchDimens
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import java.util.Locale
 
 private fun isValidRepoUrl(raw: String): Boolean {
@@ -52,10 +58,20 @@ fun NewWorkspaceSheet(
     onClearError: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    var workspaceLabel by rememberSaveable { mutableStateOf("") }
-    var repoUrl by rememberSaveable { mutableStateOf("") }
+    val workspaceLabelState = rememberTextFieldState()
+    val repoUrlState = rememberTextFieldState()
+    val workspaceLabel = workspaceLabelState.text.toString()
+    val repoUrl = repoUrlState.text.toString()
     var initGit by rememberSaveable { mutableStateOf(false) }
     var attemptedSubmit by rememberSaveable { mutableStateOf(false) }
+    val latestOnClearError by rememberUpdatedState(onClearError)
+
+    LaunchedEffect(workspaceLabelState, repoUrlState) {
+        snapshotFlow { workspaceLabelState.text.toString() to repoUrlState.text.toString() }
+            .distinctUntilChanged()
+            .drop(1)
+            .collect { latestOnClearError() }
+    }
 
     val labelError = attemptedSubmit && workspaceLabel.isBlank()
     val urlError = repoUrl.isNotBlank() && !isValidRepoUrl(repoUrl)
@@ -95,12 +111,8 @@ fun NewWorkspaceSheet(
             }
 
             OrchTextField(
+                state = workspaceLabelState,
                 label = "Workspace name",
-                value = workspaceLabel,
-                onValueChange = {
-                    workspaceLabel = it
-                    onClearError()
-                },
                 enabled = !workspaceBusy,
                 isError = labelError,
                 placeholder = "e.g. my-app",
@@ -118,12 +130,8 @@ fun NewWorkspaceSheet(
             }
 
             OrchTextField(
+                state = repoUrlState,
                 label = "Git repository URL (optional)",
-                value = repoUrl,
-                onValueChange = {
-                    repoUrl = it
-                    onClearError()
-                },
                 enabled = !workspaceBusy,
                 isError = urlError,
                 placeholder = "https://github.com/org/repo",
@@ -132,7 +140,7 @@ fun NewWorkspaceSheet(
                     keyboardType = KeyboardType.Uri,
                     imeAction = ImeAction.Done
                 ),
-                keyboardActions = KeyboardActions(onDone = { submit() })
+                onKeyboardAction = KeyboardActionHandler { submit() }
             )
             if (urlError) {
                 Text(

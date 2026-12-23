@@ -1,8 +1,6 @@
 package com.orch.app.ui
 
 import android.text.format.DateUtils
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -25,7 +23,15 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.material3.Badge
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.NavigationDrawerItemDefaults
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -60,18 +66,13 @@ import com.orch.app.protocol.model.RunStatus
 import com.orch.app.protocol.model.ThreadSummary
 import com.orch.app.ui.components.OrchAlertDialog
 import com.orch.app.ui.components.OrchBanner
-import com.orch.app.ui.components.OrchDivider
 import com.orch.app.ui.components.OrchPrimaryButton
 import com.orch.app.ui.components.OrchSearchBar
-import com.orch.app.ui.components.OrchShimmerText
 import com.orch.app.ui.components.OrchUserAvatar
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchDimens
-import com.orch.app.ui.theme.OrchGlass
-import com.orch.app.ui.theme.OrchMotion
-import com.orch.app.ui.theme.OrchTheme
-import com.orch.app.ui.theme.obsidianFrostedDrawer
+import com.orch.app.ui.theme.OrchWarning
 import kotlinx.coroutines.delay
 
 @Composable
@@ -94,7 +95,7 @@ fun SessionsDrawer(
     onAccount: () -> Unit
 ) {
     var pendingDeleteId by rememberSaveable { mutableStateOf<String?>(null) }
-    var searchQuery by rememberSaveable { mutableStateOf("") }
+    val searchState = rememberTextFieldState()
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -110,7 +111,7 @@ fun SessionsDrawer(
         }
     }
 
-    val trimmedQuery = searchQuery.trim()
+    val trimmedQuery = searchState.text.toString().trim()
     val isSearching = trimmedQuery.isNotEmpty()
 
     val filteredSessions = remember(sessions, trimmedQuery) {
@@ -125,14 +126,9 @@ fun SessionsDrawer(
             }
         }
     }
-    val successColor = OrchTheme.colors.success
     val displayUserName = userName?.trim()?.takeIf { it.isNotEmpty() } ?: "Signed in"
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .obsidianFrostedDrawer()
-    ) {
+    Column(modifier = Modifier.fillMaxSize()) {
         Column(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier
@@ -167,88 +163,41 @@ fun SessionsDrawer(
             }
 
             OrchSearchBar(
-                query = searchQuery,
-                onQueryChange = { searchQuery = it },
+                state = searchState,
                 placeholder = "Search chats…",
                 inputTestTag = "drawer_search_input"
             )
 
-            val connectorsBg by animateColorAsState(
-                targetValue = if (onConnectorsScreen) {
-                    OrchTheme.colors.glassHighlight.copy(alpha = 0.12f)
-                } else {
-                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.84f)
-                },
-                animationSpec = OrchMotion.ColorSpec,
-                label = "drawerConnectorsBg"
-            )
-            Surface(
+            NavigationDrawerItem(
+                label = { Text("Connectors") },
+                selected = onConnectorsScreen,
                 onClick = onConnectors,
-                shape = MaterialTheme.shapes.medium,
-                color = connectorsBg,
-                border = OrchGlass.cardBorder(highlighted = onConnectorsScreen),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = OrchDimens.TouchTarget)
-                    .testTag("drawer_connectors_button")
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-                ) {
+                icon = {
                     Codicon(
                         glyph = Codicons.Extensions,
                         contentDescription = null,
-                        tint = if (onConnectorsScreen) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            OrchTheme.colors.glassHighlight.copy(alpha = 0.80f)
-                        },
                         size = 18.dp
                     )
-                    Text(
-                        text = "Connectors",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (connectedConnectorCount > 0) {
-                        Surface(
-                            shape = CircleShape,
-                            color = successColor.copy(alpha = 0.15f),
-                            contentColor = successColor
+                },
+                badge = if (connectedConnectorCount > 0) {
+                    {
+                        Badge(
+                            containerColor = MaterialTheme.colorScheme.tertiary,
+                            contentColor = MaterialTheme.colorScheme.onTertiary
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(6.dp)
-                                        .clip(CircleShape)
-                                        .background(successColor)
-                                )
-                                Text(
-                                    text = "$connectedConnectorCount",
-                                    style = MaterialTheme.typography.labelMedium
-                                )
-                            }
+                            Text("$connectedConnectorCount")
                         }
                     }
-                    Codicon(
-                        glyph = Codicons.ChevronRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        size = 14.dp,
-                        autoMirror = true
-                    )
-                }
-            }
+                } else {
+                    null
+                },
+                modifier = Modifier
+                    .padding(NavigationDrawerItemDefaults.ItemPadding)
+                    .testTag("drawer_connectors_button")
+            )
         }
 
-        OrchDivider()
+        HorizontalDivider()
 
         LazyColumn(
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
@@ -288,10 +237,9 @@ fun SessionsDrawer(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
                         )
-                        TextButton(onClick = { searchQuery = "" }) {
+                        TextButton(onClick = { searchState.clearText() }) {
                             Text(
                                 text = "Clear search",
-                                style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
@@ -318,17 +266,13 @@ fun SessionsDrawer(
                         selected = !onConnectorsScreen && session.id == activeId,
                         onClick = { onOpen(session.id) },
                         onLongClick = { pendingDeleteId = session.id },
-                        modifier = Modifier.animateItem(
-                            fadeInSpec = tween(180),
-                            placementSpec = OrchMotion.GentleOffset,
-                            fadeOutSpec = tween(140)
-                        )
+                        modifier = Modifier.animateItem()
                     )
                 }
             }
         }
 
-        OrchDivider()
+        HorizontalDivider()
 
         Box(
             modifier = Modifier
@@ -336,20 +280,19 @@ fun SessionsDrawer(
                 .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
-            Surface(
+            OutlinedCard(
                 onClick = onAccount,
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.84f),
-                border = OrchGlass.CardBorder,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 54.dp)
                     .testTag("drawer_account_row")
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 54.dp)
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
                 ) {
                     OrchUserAvatar(
                         photoUrl = userPhotoUrl,
@@ -416,21 +359,19 @@ private fun SessionItem(
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val shape = MaterialTheme.shapes.medium
     val updatedMs = remember(session.updatedAt) { sessionUpdatedMillis(session.updatedAt) }
     val relativeTime = remember(updatedMs, nowMillis) {
         if (updatedMs > 0L) formatRelativeTime(updatedMs, nowMillis) else null
     }
     val waitingApproval = session.activeRunStatus == RunStatus.WAITING_INTERACTION
-    val itemBg by animateColorAsState(
-        targetValue = if (selected) OrchTheme.colors.glassHighlight.copy(alpha = 0.11f) else Color.Transparent,
-        animationSpec = OrchMotion.ColorSpec,
-        label = "sessionItemBg"
-    )
+    val running = session.isRunning()
+    val itemBg = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent
+    val contentColor = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
+
     Surface(
-        shape = shape,
+        shape = CircleShape,
         color = itemBg,
-        border = if (selected) OrchGlass.CardBorderHighlighted else null,
+        contentColor = contentColor,
         modifier = modifier.fillMaxWidth()
     ) {
         Row(
@@ -445,14 +386,19 @@ private fun SessionItem(
                     onLongClick = onLongClick,
                     onLongClickLabel = "Delete chat"
                 )
-                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
-            if (waitingApproval) {
+            if (running) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(14.dp),
+                    strokeWidth = 1.5.dp
+                )
+            } else if (waitingApproval) {
                 Box(
                     modifier = Modifier
                         .size(6.dp)
                         .clip(CircleShape)
-                        .background(OrchTheme.colors.warning)
+                        .background(OrchWarning)
                 )
             }
             Column(
@@ -462,29 +408,17 @@ private fun SessionItem(
                 val titleStyle = MaterialTheme.typography.titleSmall.copy(
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                 )
-                val titleText = session.title.ifBlank { "New chat" }
-                if (session.isRunning()) {
-                    OrchShimmerText(
-                        text = titleText,
-                        style = titleStyle
-                    )
-                } else {
-                    Text(
-                        text = titleText,
-                        style = titleStyle,
-                        color = if (selected) {
-                            MaterialTheme.colorScheme.onSurface
-                        } else {
-                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.90f)
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Text(
+                    text = session.title.ifBlank { "New chat" },
+                    style = titleStyle,
+                    color = contentColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
                 Text(
                     text = if (waitingApproval) "$workspaceName · Waiting" else workspaceName,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (waitingApproval) OrchTheme.colors.warning else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (waitingApproval) OrchWarning else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -493,7 +427,7 @@ private fun SessionItem(
                 Text(
                     text = relativeTime,
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.80f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1
                 )
             }

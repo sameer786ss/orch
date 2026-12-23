@@ -35,6 +35,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -54,6 +57,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -64,7 +69,6 @@ import com.orch.app.data.ArtifactState
 import com.orch.app.data.OrchSentry
 import com.orch.app.ui.chat.ChatMarkdown
 import com.orch.app.ui.icons.Codicon
-import com.orch.app.ui.icons.CodiconLoading
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.icons.FileIcon
 import com.orch.app.ui.theme.OrchDimens
@@ -194,10 +198,11 @@ private fun ArtifactViewerContent(
                         enabled = !saving
                     ) {
                         if (saving) {
-                            CodiconLoading(
-                                size = 18.dp,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                contentDescription = "Downloading"
+                            CircularProgressIndicator(
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .semantics { contentDescription = "Downloading" },
+                                strokeWidth = 2.dp
                             )
                         } else {
                             Codicon(
@@ -224,7 +229,7 @@ private fun ArtifactViewerContent(
                 .background(MaterialTheme.colorScheme.background)
         ) {
             when (state) {
-                is ArtifactState.Loading -> OrchCenteredShimmer()
+                is ArtifactState.Loading -> OrchLoadingIndicator()
                 is ArtifactState.Failed -> OrchEmptyMessage(
                     text = state.message,
                     isError = true
@@ -265,18 +270,18 @@ private fun PreviewModeToolbar(
                 .background(MaterialTheme.colorScheme.background)
                 .padding(horizontal = OrchDimens.ScreenPadding, vertical = 6.dp)
         ) {
-            OrchActionChip(
-                label = "Preview",
+            FilterChip(
                 selected = !showSource,
-                onClick = { onToggle(false) }
+                onClick = { onToggle(false) },
+                label = { Text("Preview") }
             )
-            OrchActionChip(
-                label = "Source",
+            FilterChip(
                 selected = showSource,
-                onClick = { onToggle(true) }
+                onClick = { onToggle(true) },
+                label = { Text("Source") }
             )
         }
-        OrchDivider()
+        HorizontalDivider()
     }
 }
 
@@ -371,7 +376,7 @@ private fun ImageViewer(file: File, name: String, sourceKey: String) {
                 .padding(16.dp)
         )
         when {
-            loading -> OrchCenteredShimmer()
+            loading -> OrchLoadingIndicator()
             failed -> OrchEmptyMessage(
                 text = "This image can't be displayed.",
                 isError = true
@@ -451,7 +456,7 @@ private fun NativePdfViewer(
     }
 
     when (val current = loadState) {
-        PdfLoadState.Loading -> OrchCenteredShimmer()
+        PdfLoadState.Loading -> OrchLoadingIndicator()
         is PdfLoadState.Failed -> OrchEmptyMessage(
             text = current.message,
             isError = true,
@@ -539,7 +544,7 @@ private fun PdfPageCard(
                         .fillMaxWidth()
                         .height(360.dp)
                 ) {
-                    OrchCenteredShimmer()
+                    OrchLoadingIndicator()
                 }
             }
         }
@@ -603,7 +608,7 @@ private fun CodeView(text: String, fileName: String, artifactKey: String) {
     }
     val ready = lines
     if (ready == null) {
-        OrchCenteredShimmer()
+        OrchLoadingIndicator()
         return
     }
     val style = MaterialTheme.typography.bodyMedium

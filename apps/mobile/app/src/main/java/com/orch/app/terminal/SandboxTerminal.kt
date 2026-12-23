@@ -8,7 +8,7 @@ import com.orch.app.data.CoreBridge
 import com.orch.app.data.OrchSentry
 import com.orch.app.protocol.runCatchingSuspend
 import com.orch.app.protocol.toApiError
-import com.orch.app.ui.theme.OrchObsidianDeep
+import com.orch.app.ui.theme.OrchSurfaceLowest
 import com.orch.app.ui.theme.OrchTextPrimary
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -122,7 +122,7 @@ class SandboxTerminal(private val core: CoreBridge) {
             initialRows = clampedRows,
             initialCols = clampedCols,
             defaultForeground = OrchTextPrimary,
-            defaultBackground = OrchObsidianDeep,
+            defaultBackground = OrchSurfaceLowest,
             onKeyboardInput = { bytes ->
                 val targetId = synchronized(lock) {
                     if (!closed && activeId == sessionId) sessionId else null

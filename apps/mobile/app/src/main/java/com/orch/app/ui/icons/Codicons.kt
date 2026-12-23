@@ -3,14 +3,12 @@ package com.orch.app.ui.icons
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
@@ -114,29 +112,4 @@ fun Codicon(
             softWrap = false
         )
     }
-}
-
-@Composable
-fun CodiconLoading(
-    modifier: Modifier = Modifier,
-    size: Dp = 20.dp,
-    tint: Color = LocalContentColor.current,
-    contentDescription: String? = null
-) {
-    val strokeWidth = if (size >= 24.dp) 2.5.dp else 2.dp
-    CircularProgressIndicator(
-        modifier = modifier
-            .size(size)
-            .then(
-                if (contentDescription != null) {
-                    Modifier.clearAndSetSemantics { this.contentDescription = contentDescription }
-                } else {
-                    Modifier
-                }
-            ),
-        color = tint,
-        trackColor = tint.copy(alpha = 0.18f),
-        strokeWidth = strokeWidth,
-        strokeCap = StrokeCap.Round
-    )
 }

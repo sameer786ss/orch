@@ -1,14 +1,11 @@
 package com.orch.app.ui.theme
 
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Shapes
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
@@ -51,12 +48,8 @@ object OrchDimens {
     val ButtonHeight = 48.dp
     val CompactButtonHeight = 40.dp
     val TouchTarget = 48.dp
-    val TopBarHeight = 60.dp
-    val DividerThickness = 0.75.dp
+    val TopBarHeight = 64.dp
     val BrandLogoSize = 72.dp
-    val ComposerActionVisualSize = 40.dp
-    val ComposerCapsuleRadius = 28.dp
-    val DrawerCornerRadius = 24.dp
     val AvatarSmall = 34.dp
     val AvatarLarge = 44.dp
     val ContentMaxWidth = 720.dp
@@ -64,14 +57,6 @@ object OrchDimens {
     val PermanentDrawerWidth = 292.dp
     val ModalDrawerMaxWidth = 324.dp
 }
-
-val OrchShapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(14.dp),
-    large = RoundedCornerShape(20.dp),
-    extraLarge = RoundedCornerShape(26.dp)
-)
 
 private val OrchColorScheme = darkColorScheme(
     primary = OrchAccent,
@@ -94,56 +79,31 @@ private val OrchColorScheme = darkColorScheme(
     inverseSurface = OrchTextPrimary,
     inverseOnSurface = OrchBackground,
     inversePrimary = OrchAccent,
-    surfaceContainerLowest = OrchObsidianDeep,
-    surfaceContainerLow = OrchObsidianDeep,
+    surfaceContainerLowest = OrchSurfaceLowest,
+    surfaceContainerLow = OrchSurfaceLowest,
     surfaceContainer = OrchSurface,
     surfaceContainerHigh = OrchSurfaceElevated,
     surfaceContainerHighest = OrchSurfaceRaised,
     outline = OrchBorder,
     outlineVariant = OrchBorderSubtle,
-    scrim = OrchObsidianDeep,
+    scrim = OrchSurfaceLowest,
     error = OrchError,
     onError = OrchBackground,
     errorContainer = OrchErrorContainer,
     onErrorContainer = OrchOnErrorContainer
 )
 
-@Immutable
-data class OrchExtendedColors(
-    val glassHighlight: Color = OrchGlassHighlight,
-    val obsidianDeep: Color = OrchObsidianDeep,
-    val obsidianGlow: Color = OrchObsidianGlow,
-    val accentGlow: Color = OrchAccentGlow,
-    val success: Color = OrchSuccess,
-    val warning: Color = OrchWarning,
-    val officeWord: Color = OrchOfficeWord,
-    val officeExcel: Color = OrchOfficeExcel,
-    val officePowerPoint: Color = OrchOfficePowerPoint,
-)
-
-val LocalOrchColors = staticCompositionLocalOf { OrchExtendedColors() }
-
-object OrchTheme {
-    val colors: OrchExtendedColors
-        @Composable
-        @ReadOnlyComposable
-        get() = LocalOrchColors.current
-}
-
 @Composable
 fun OrchTheme(
     content: @Composable () -> Unit
 ) {
     val adaptiveInfo = rememberOrchAdaptiveInfo()
-    val extendedColors = remember { OrchExtendedColors() }
     CompositionLocalProvider(
-        LocalOrchAdaptiveInfo provides adaptiveInfo,
-        LocalOrchColors provides extendedColors
+        LocalOrchAdaptiveInfo provides adaptiveInfo
     ) {
         MaterialTheme(
             colorScheme = OrchColorScheme,
             typography = Typography,
-            shapes = OrchShapes,
             content = content
         )
     }

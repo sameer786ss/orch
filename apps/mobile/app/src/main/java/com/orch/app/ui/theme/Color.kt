@@ -3,8 +3,7 @@ package com.orch.app.ui.theme
 import androidx.compose.ui.graphics.Color
 
 val OrchBackground = Color(0xFF0A0A0A)
-val OrchObsidianDeep = Color(0xFF060606)
-val OrchObsidianGlow = Color(0xFF21100A)
+val OrchSurfaceLowest = Color(0xFF060606)
 val OrchSurface = Color(0xFF141313)
 val OrchSurfaceElevated = Color(0xFF1C1A19)
 val OrchSurfaceRaised = Color(0xFF242120)
@@ -16,7 +15,6 @@ val OrchTextSecondary = Color(0xFFA39E9A)
 
 val OrchAccent = Color(0xFFFC461A)
 val OrchAccentGlow = Color(0xFFFF6D42)
-val OrchGlassHighlight = Color(0xFFF7F5F2)
 
 val OrchSuccess = Color(0xFF4ADE80)
 val OrchWarning = Color(0xFFFF9F43)

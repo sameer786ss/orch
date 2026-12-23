@@ -1,6 +1,6 @@
 package com.orch.app.ui.connectors
 
-import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -14,12 +14,10 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -28,10 +26,20 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -58,23 +66,16 @@ import coil3.compose.AsyncImagePainter
 import com.orch.app.protocol.model.ComposioToolkit
 import com.orch.app.ui.ConnectorItemUi
 import com.orch.app.ui.ConnectorsUi
-import com.orch.app.ui.components.OrchActionChip
 import com.orch.app.ui.components.OrchAlertDialog
 import com.orch.app.ui.components.OrchBanner
-import com.orch.app.ui.components.OrchCenteredShimmer
-import com.orch.app.ui.components.OrchDivider
-import com.orch.app.ui.components.OrchHeaderIconButton
+import com.orch.app.ui.components.OrchLoadingIndicator
 import com.orch.app.ui.components.OrchPrimaryButton
 import com.orch.app.ui.components.OrchSearchBar
 import com.orch.app.ui.components.OrchSecondaryButton
 import com.orch.app.ui.icons.Codicon
-import com.orch.app.ui.icons.CodiconLoading
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.LocalOrchAdaptiveInfo
 import com.orch.app.ui.theme.OrchDimens
-import com.orch.app.ui.theme.OrchGlass
-import com.orch.app.ui.theme.OrchMotion
-import com.orch.app.ui.theme.OrchTheme
 import java.util.Locale
 
 private data class CategoryFilterUi(
@@ -100,6 +101,7 @@ private fun formatCategoryLabel(raw: String): String =
             part.replaceFirstChar { ch -> if (ch.isLowerCase()) ch.titlecase(Locale.ROOT) else ch.toString() }
         }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ConnectorsScreen(
     connectors: ConnectorsUi,
@@ -116,7 +118,7 @@ fun ConnectorsScreen(
 
     val adaptive = LocalOrchAdaptiveInfo.current
     var selectedFilter by rememberSaveable { mutableStateOf("all") }
-    var searchQuery by rememberSaveable { mutableStateOf("") }
+    val searchState = rememberTextFieldState()
     var pendingDisconnectSlug by rememberSaveable { mutableStateOf<String?>(null) }
     var disconnectError by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -154,7 +156,7 @@ fun ConnectorsScreen(
             selectedFilter = "all"
         }
     }
-    val trimmedQuery = searchQuery.trim()
+    val trimmedQuery = searchState.text.toString().trim()
 
     val filteredItems = remember(connectors.items, selectedFilter, trimmedQuery) {
         val byCategory = when (selectedFilter) {
@@ -194,135 +196,130 @@ fun ConnectorsScreen(
     } else {
         GridCells.Fixed(1)
     }
-    val successColor = OrchTheme.colors.success
+    val successColor = MaterialTheme.colorScheme.tertiary
     val pendingDisconnect = remember(connectors.items, pendingDisconnectSlug) {
         pendingDisconnectSlug?.let { slug -> connectors.items.firstOrNull { it.definition.slug == slug } }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-    ) {
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            tonalElevation = 2.dp,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .height(OrchDimens.TopBarHeight)
-                    .padding(horizontal = 8.dp)
-            ) {
-                OrchHeaderIconButton(
-                    onClick = onBack,
-                    icon = Codicons.ArrowLeft,
-                    contentDescription = "Back to chat",
-                    autoMirror = true,
-                    modifier = Modifier.testTag("connectors_back_button")
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Connectors",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+    Scaffold(
+        topBar = {
+            Surface(shadowElevation = 2.dp) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    TopAppBar(
+                        navigationIcon = {
+                            IconButton(
+                                onClick = onBack,
+                                modifier = Modifier.testTag("connectors_back_button")
+                            ) {
+                                Codicon(
+                                    glyph = Codicons.ArrowLeft,
+                                    contentDescription = "Back to chat",
+                                    autoMirror = true
+                                )
+                            }
+                        },
+                        title = {
+                            Column {
+                                Text(
+                                    text = "Connectors",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val subtitle = when {
+                                    connectors.items.isEmpty() && connectors.loading -> "Loading integrations…"
+                                    connectedCount > 0 -> "$connectedCount of ${connectors.items.size} connected"
+                                    connectors.items.isNotEmpty() -> "${connectors.items.size} apps ready to connect"
+                                    else -> "Connect external apps"
+                                }
+                                Text(
+                                    text = subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (connectedCount > 0) successColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        },
+                        actions = {
+                            if (connectors.loading) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(OrchDimens.TouchTarget)
+                                        .semantics { contentDescription = "Loading connectors" }
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                }
+                            } else {
+                                IconButton(
+                                    onClick = onRefresh,
+                                    modifier = Modifier.testTag("connectors_refresh_button")
+                                ) {
+                                    Codicon(
+                                        glyph = Codicons.Refresh,
+                                        contentDescription = "Refresh connectors"
+                                    )
+                                }
+                            }
+                        }
                     )
-                    val subtitle = when {
-                        connectors.items.isEmpty() && connectors.loading -> "Loading integrations…"
-                        connectedCount > 0 -> "$connectedCount of ${connectors.items.size} connected"
-                        connectors.items.isNotEmpty() -> "${connectors.items.size} apps ready to connect"
-                        else -> "Connect external apps"
-                    }
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (connectedCount > 0) successColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (connectors.loading) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(OrchDimens.TouchTarget)
-                            .semantics { contentDescription = "Loading connectors" }
-                    ) {
-                        CodiconLoading(
-                            size = 18.dp,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                } else {
-                    OrchHeaderIconButton(
-                        onClick = onRefresh,
-                        icon = Codicons.Refresh,
-                        contentDescription = "Refresh connectors",
-                        modifier = Modifier.testTag("connectors_refresh_button")
-                    )
-                }
-            }
 
-            Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 12.dp)
-            ) {
-                OrchSearchBar(
-                    query = searchQuery,
-                    onQueryChange = { searchQuery = it },
-                    placeholder = "Search apps, tools, categories…",
-                    inputTestTag = "connectors_search_input",
-                    modifier = Modifier.padding(horizontal = adaptive.horizontalMargin)
-                )
-
-                if (connectors.items.isNotEmpty()) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = adaptive.horizontalMargin)
+                            .padding(top = 4.dp, bottom = 12.dp)
                     ) {
-                        CategoryFilterPill(
-                            label = "All",
-                            count = connectors.items.size,
-                            selected = selectedFilter == "all",
-                            onClick = { selectedFilter = "all" }
+                        OrchSearchBar(
+                            state = searchState,
+                            placeholder = "Search apps, tools, categories…",
+                            inputTestTag = "connectors_search_input",
+                            modifier = Modifier.padding(horizontal = adaptive.horizontalMargin)
                         )
-                        if (connectedCount > 0) {
-                            CategoryFilterPill(
-                                label = "Connected",
-                                count = connectedCount,
-                                selected = selectedFilter == "connected",
-                                accentDotColor = successColor,
-                                onClick = { selectedFilter = "connected" }
-                            )
-                        }
-                        categoryFilters.forEach { category ->
-                            CategoryFilterPill(
-                                label = category.label,
-                                count = category.count,
-                                selected = selectedFilter == category.id,
-                                onClick = { selectedFilter = category.id }
-                            )
+
+                        if (connectors.items.isNotEmpty()) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = adaptive.horizontalMargin)
+                            ) {
+                                CategoryFilterPill(
+                                    label = "All",
+                                    count = connectors.items.size,
+                                    selected = selectedFilter == "all",
+                                    onClick = { selectedFilter = "all" }
+                                )
+                                if (connectedCount > 0) {
+                                    CategoryFilterPill(
+                                        label = "Connected",
+                                        count = connectedCount,
+                                        selected = selectedFilter == "connected",
+                                        accentDotColor = successColor,
+                                        onClick = { selectedFilter = "connected" }
+                                    )
+                                }
+                                categoryFilters.forEach { category ->
+                                    CategoryFilterPill(
+                                        label = category.label,
+                                        count = category.count,
+                                        selected = selectedFilter == category.id,
+                                        onClick = { selectedFilter = category.id }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
-
-                OrchDivider()
-            }
-        }
-
+        },
+        contentWindowInsets = WindowInsets(0)
+    ) { innerPadding ->
         LazyVerticalGrid(
             columns = gridCells,
             contentPadding = PaddingValues(
@@ -334,114 +331,106 @@ fun ConnectorsScreen(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
+                .fillMaxSize()
+                .padding(innerPadding)
         ) {
-            val activeError = disconnectError ?: connectors.error
-            activeError?.let { err ->
-                item(key = "error", span = { GridItemSpan(maxLineSpan) }) {
-                    OrchBanner(
-                        text = err,
-                        isError = true,
-                        actionLabel = if (disconnectError != null) "Dismiss" else "Retry",
-                        onAction = {
-                            if (disconnectError != null) {
-                                disconnectError = null
-                            } else {
-                                onRefresh()
-                            }
-                        }
-                    )
-                }
-            }
-
-            if (connectors.loading && connectors.items.isEmpty()) {
-                item(key = "loading", span = { GridItemSpan(maxLineSpan) }) {
-                    OrchCenteredShimmer(
-                        modifier = Modifier.padding(vertical = 48.dp)
-                    )
-                }
-            } else if (filteredItems.isEmpty() && !(connectors.items.isEmpty() && connectors.error != null)) {
-                item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 24.dp, vertical = 48.dp)
-                    ) {
-                        Surface(
-                            shape = MaterialTheme.shapes.medium,
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            border = OrchGlass.CardBorder,
-                            modifier = Modifier.size(OrchDimens.TouchTarget)
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.fillMaxSize()
-                            ) {
-                                Codicon(
-                                    glyph = Codicons.Extensions,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    size = 22.dp
-                                )
-                            }
-                        }
-                        Text(
-                            text = when {
-                                trimmedQuery.isNotEmpty() -> "No connectors matching \"$trimmedQuery\""
-                                selectedFilter == "connected" -> "No connected apps yet"
-                                selectedFilter != "all" -> "No connectors in this category"
-                                else -> "No connectors available"
-                            },
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            textAlign = TextAlign.Center
-                        )
-                        Text(
-                            text = if (trimmedQuery.isNotEmpty() || selectedFilter != "all") {
-                                "Try a different search or category filter."
-                            } else {
-                                "Connected apps are automatically available across all your conversations."
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center
-                        )
-                        if (trimmedQuery.isNotEmpty() || selectedFilter != "all") {
-                            TextButton(
-                                onClick = {
-                                    searchQuery = ""
-                                    selectedFilter = "all"
+                val activeError = disconnectError ?: connectors.error
+                activeError?.let { err ->
+                    item(key = "error", span = { GridItemSpan(maxLineSpan) }) {
+                        OrchBanner(
+                            text = err,
+                            isError = true,
+                            actionLabel = if (disconnectError != null) "Dismiss" else "Retry",
+                            onAction = {
+                                if (disconnectError != null) {
+                                    disconnectError = null
+                                } else {
+                                    onRefresh()
                                 }
+                            }
+                        )
+                    }
+                }
+
+                if (connectors.loading && connectors.items.isEmpty()) {
+                    item(key = "loading", span = { GridItemSpan(maxLineSpan) }) {
+                        OrchLoadingIndicator(
+                            modifier = Modifier.padding(vertical = 48.dp)
+                        )
+                    }
+                } else if (filteredItems.isEmpty() && !(connectors.items.isEmpty() && connectors.error != null)) {
+                    item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 48.dp)
+                        ) {
+                            Surface(
+                                shape = MaterialTheme.shapes.medium,
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.size(OrchDimens.TouchTarget)
                             ) {
-                                Text(
-                                    text = "Reset filters",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.fillMaxSize()
+                                ) {
+                                    Codicon(
+                                        glyph = Codicons.Extensions,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        size = 22.dp
+                                    )
+                                }
+                            }
+                            Text(
+                                text = when {
+                                    trimmedQuery.isNotEmpty() -> "No connectors matching \"$trimmedQuery\""
+                                    selectedFilter == "connected" -> "No connected apps yet"
+                                    selectedFilter != "all" -> "No connectors in this category"
+                                    else -> "No connectors available"
+                                },
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                text = if (trimmedQuery.isNotEmpty() || selectedFilter != "all") {
+                                    "Try a different search or category filter."
+                                } else {
+                                    "Connected apps are automatically available across all your conversations."
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                            if (trimmedQuery.isNotEmpty() || selectedFilter != "all") {
+                                TextButton(
+                                    onClick = {
+                                        searchState.clearText()
+                                        selectedFilter = "all"
+                                    }
+                                ) {
+                                    Text(text = "Reset filters")
+                                }
                             }
                         }
                     }
-                }
-            } else {
-                items(filteredItems, key = { it.definition.slug }) { item ->
-                    ConnectorCard(
-                        item = item,
-                        multiColumn = adaptive.isMediumOrWider,
-                        onConnect = { onConnect(item.definition.slug) },
-                        onRequestDisconnect = { pendingDisconnectSlug = item.definition.slug },
-                        modifier = Modifier.animateItem(
-                            fadeInSpec = tween(180),
-                            placementSpec = OrchMotion.GentleOffset,
-                            fadeOutSpec = tween(140)
+                } else {
+                    items(filteredItems, key = { it.definition.slug }) { item ->
+                        ConnectorCard(
+                            item = item,
+                            multiColumn = adaptive.isMediumOrWider,
+                            onConnect = { onConnect(item.definition.slug) },
+                            onRequestDisconnect = { pendingDisconnectSlug = item.definition.slug },
+                            modifier = Modifier.animateItem()
                         )
-                    )
+                    }
                 }
             }
         }
-    }
 
     pendingDisconnect?.let { item ->
         val def = item.definition
@@ -478,12 +467,10 @@ private fun CategoryFilterPill(
     accentDotColor: Color? = null,
     onClick: () -> Unit
 ) {
-    OrchActionChip(
-        label = label,
+    FilterChip(
         selected = selected,
         onClick = onClick,
-        labelStyle = MaterialTheme.typography.labelMedium,
-        leading = accentDotColor?.let { dotColor ->
+        leadingIcon = accentDotColor?.let { dotColor ->
             {
                 Box(
                     modifier = Modifier
@@ -493,11 +480,9 @@ private fun CategoryFilterPill(
                 )
             }
         },
-        trailing = { contentColor ->
+        label = {
             Text(
-                text = "$count",
-                style = MaterialTheme.typography.labelSmall,
-                color = contentColor.copy(alpha = if (selected) 0.80f else 0.60f),
+                text = "$label · $count",
                 maxLines = 1
             )
         }
@@ -514,13 +499,14 @@ private fun ConnectorCard(
 ) {
     val def = item.definition
     val haptics = LocalHapticFeedback.current
-    val cardShape = MaterialTheme.shapes.large
-    val successColor = OrchTheme.colors.success
+    val successColor = MaterialTheme.colorScheme.tertiary
 
-    Surface(
-        shape = cardShape,
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        border = if (item.connected) OrchGlass.ConnectedBorder else OrchGlass.CardBorder,
+    OutlinedCard(
+        border = if (item.connected) {
+            BorderStroke(1.dp, successColor)
+        } else {
+            CardDefaults.outlinedCardBorder()
+        },
         modifier = modifier.fillMaxWidth()
     ) {
         Column(
@@ -536,7 +522,7 @@ private fun ConnectorCard(
                 Surface(
                     shape = MaterialTheme.shapes.medium,
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = OrchGlass.CardBorder,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.size(46.dp)
                 ) {
                     Box(
@@ -674,7 +660,7 @@ private fun ConnectorLogo(iconUrl: String?) {
         Codicon(
             glyph = Codicons.Extensions,
             contentDescription = null,
-            tint = OrchTheme.colors.glassHighlight.copy(alpha = 0.78f),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
             size = 22.dp
         )
     }

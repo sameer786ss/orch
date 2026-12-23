@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -23,8 +23,6 @@ import com.orch.app.ui.components.OrchSheetHeader
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchDimens
-import com.orch.app.ui.theme.OrchGlass
-import com.orch.app.ui.theme.OrchTheme
 
 @Composable
 fun AttachmentSheet(
@@ -75,11 +73,9 @@ private fun AttachmentSourceTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
+    OutlinedCard(
         onClick = onClick,
         shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.76f),
-        border = OrchGlass.CardBorder,
         modifier = modifier
     ) {
         Column(
@@ -90,7 +86,7 @@ private fun AttachmentSourceTile(
                 glyph = icon,
                 contentDescription = null,
                 size = 20.dp,
-                tint = OrchTheme.colors.glassHighlight
+                tint = MaterialTheme.colorScheme.primary
             )
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(

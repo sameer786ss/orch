@@ -1,5 +1,6 @@
 package com.orch.app.ui.chat
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
@@ -15,6 +16,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.DividerDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -68,11 +71,9 @@ import com.mikepenz.markdown.model.markdownPadding
 import com.mikepenz.markdown.model.rememberMarkdownState
 import com.mikepenz.markdown.model.rememberStreamingMarkdownState
 import com.orch.app.ui.components.OrchCopyButton
-import com.orch.app.ui.components.OrchDivider
 import com.orch.app.ui.components.highlightCodeBlock
 import com.orch.app.ui.components.openExternalUri
 import com.orch.app.ui.theme.OrchDimens
-import com.orch.app.ui.theme.OrchGlass
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -185,7 +186,7 @@ fun ChatMarkdown(
         text = color,
         codeBackground = MaterialTheme.colorScheme.surfaceVariant,
         inlineCodeBackground = inlineCodeBg,
-        dividerColor = OrchGlass.DividerColor,
+        dividerColor = MaterialTheme.colorScheme.outlineVariant,
         tableBackground = MaterialTheme.colorScheme.surfaceVariant
     )
     val typography = markdownTypography(
@@ -385,13 +386,13 @@ private fun ChatCodeBlockCard(
 
     Surface(
         shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f),
-        border = OrchGlass.CardBorder,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.86f),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -421,7 +422,7 @@ private fun ChatCodeBlockCard(
                     )
                 }
             }
-            OrchDivider()
+            HorizontalDivider()
             Text(
                 text = highlighted,
                 style = style.copy(fontFamily = FontFamily.Monospace),
@@ -512,8 +513,9 @@ private fun ChatMarkdownTable(
             letterSpacing = 0.04.em
         )
     }
-    val dividerColor = OrchGlass.DividerColor
-    val cellDividerColor = dividerColor.copy(alpha = dividerColor.alpha * 0.72f)
+    val dividerColor = MaterialTheme.colorScheme.outlineVariant
+    val cellDividerColor = dividerColor.copy(alpha = 0.72f)
+    val dividerThickness = DividerDefaults.Thickness
     val fontScale = LocalDensity.current.fontScale
 
     val naturalWidths: List<Dp> = remember(content, parsed, fontScale) {
@@ -530,7 +532,7 @@ private fun ChatMarkdownTable(
     val scrollState = rememberScrollState()
 
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        val verticalDividersWidth = OrchDimens.DividerThickness * (parsed.columnCount - 1).coerceAtLeast(0)
+        val verticalDividersWidth = dividerThickness * (parsed.columnCount - 1).coerceAtLeast(0)
         val availableWidth = (maxWidth - 2.dp - verticalDividersWidth).coerceAtLeast(0.dp)
         val totalNatural = naturalWidths.fold(0.dp) { acc, w -> acc + w }
         val needsHorizontalScroll = totalNatural > availableWidth && availableWidth > 0.dp
@@ -543,8 +545,8 @@ private fun ChatMarkdownTable(
 
         Surface(
             shape = MaterialTheme.shapes.medium,
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f),
-            border = OrchGlass.CardBorder,
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            border = BorderStroke(1.dp, dividerColor),
             modifier = Modifier.fillMaxWidth()
         ) {
             Box(
@@ -574,7 +576,7 @@ private fun ChatMarkdownTable(
                             uppercase = true
                         )
                         if (parsed.bodyRows.isNotEmpty()) {
-                            OrchDivider(
+                            HorizontalDivider(
                                 color = dividerColor,
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -593,7 +595,7 @@ private fun ChatMarkdownTable(
                             centerVertically = false
                         )
                         if (rowIndex < parsed.bodyRows.lastIndex) {
-                            OrchDivider(
+                            HorizontalDivider(
                                 color = cellDividerColor,
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -628,7 +630,7 @@ private fun TableRowView(
                 Box(
                     modifier = Modifier
                         .fillMaxHeight()
-                        .width(OrchDimens.DividerThickness)
+                        .width(DividerDefaults.Thickness)
                         .background(dividerColor)
                 )
             }

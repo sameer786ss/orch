@@ -1,7 +1,6 @@
 package com.orch.app.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
@@ -15,20 +14,13 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.orch.app.data.ArtifactState
 import com.orch.app.ui.chat.ChatScreen
@@ -45,9 +37,6 @@ import com.orch.app.ui.sheets.TerminalPanelContent
 import com.orch.app.ui.sheets.TerminalSheet
 import com.orch.app.ui.sheets.WorkspacePickerSheet
 import com.orch.app.ui.theme.OrchDimens
-import com.orch.app.ui.theme.OrchGlass
-import com.orch.app.ui.theme.OrchMotion
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -210,10 +199,7 @@ internal fun DockedInspectorHost(
         vm.chat.map { it.workspaceName to it.workspaceUri }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = vm.chat.value.workspaceName to vm.chat.value.workspaceUri)
 
-    VerticalDivider(
-        thickness = OrchDimens.DividerThickness,
-        color = OrchGlass.DividerColor
-    )
+    VerticalDivider()
     val panelKey = when {
         artifactUi.state !is ArtifactState.Hidden -> "artifact"
         sheet == Sheet.Files -> "files"
@@ -230,7 +216,6 @@ internal fun DockedInspectorHost(
     ) {
         AnimatedContent(
             targetState = panelKey,
-            transitionSpec = { OrchMotion.FadeThrough },
             label = "dockedInspectorPanel"
         ) { target ->
             when (target) {
@@ -437,46 +422,15 @@ private fun ConnectorsOverlay(
     onConnect: (String) -> Unit,
     onDisconnect: (id: String, accountId: String) -> Unit
 ) {
-    var backProgress by remember { mutableFloatStateOf(0f) }
-
-    LaunchedEffect(visible) {
-        if (visible) backProgress = 0f
-    }
-
-    PredictiveBackHandler(enabled = visible) { backEvents ->
-        try {
-            backEvents.collect { event ->
-                backProgress = event.progress
-            }
-            onBack()
-        } catch (_: CancellationException) {
-            backProgress = 0f
-        }
-    }
+    BackHandler(enabled = visible, onBack = onBack)
 
     AnimatedVisibility(
         visible = visible,
-        enter = OrchMotion.FadeThroughEnter,
-        exit = OrchMotion.FadeThroughExit,
         modifier = Modifier.fillMaxSize()
     ) {
-        val cornerRadius = (backProgress * 28f).dp
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer {
-                    val scale = 1f - (backProgress * 0.08f)
-                    scaleX = scale
-                    scaleY = scale
-                    alpha = 1f - (backProgress * 0.20f)
-                }
-                .then(
-                    if (backProgress > 0.001f) {
-                        Modifier.clip(RoundedCornerShape(cornerRadius))
-                    } else {
-                        Modifier
-                    }
-                )
                 .background(MaterialTheme.colorScheme.background)
         ) {
             ConnectorsScreen(

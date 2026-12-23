@@ -18,13 +18,12 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.PermanentDrawerSheet
 import androidx.compose.material3.PermanentNavigationDrawer
+import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.rememberDrawerState
@@ -39,10 +38,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -55,11 +52,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.orch.app.data.ArtifactState
 import com.orch.app.data.AuthManager
 import com.orch.app.data.OrchSentry
-import com.orch.app.ui.components.OrchSnackbarHost
 import com.orch.app.ui.theme.LocalOrchAdaptiveInfo
 import com.orch.app.ui.theme.OrchDimens
-import com.orch.app.ui.theme.OrchGlass
-import com.orch.app.ui.theme.drawerEndBorder
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 
@@ -254,7 +248,6 @@ fun OrchApp(
             PermanentNavigationDrawer(
                 drawerContent = {
                     PermanentDrawerSheet(
-                        drawerContainerColor = MaterialTheme.colorScheme.background,
                         windowInsets = WindowInsets(0),
                         modifier = Modifier.width(OrchDimens.PermanentDrawerWidth)
                     ) {
@@ -262,10 +255,7 @@ fun OrchApp(
                             Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                                 drawerContent()
                             }
-                            VerticalDivider(
-                                thickness = OrchDimens.DividerThickness,
-                                color = OrchGlass.DividerColor
-                            )
+                            VerticalDivider()
                         }
                     }
                 }
@@ -273,29 +263,17 @@ fun OrchApp(
                 mainBody()
             }
         } else {
-            val drawerShape = RoundedCornerShape(
-                topEnd = OrchDimens.DrawerCornerRadius,
-                bottomEnd = OrchDimens.DrawerCornerRadius
-            )
             ModalNavigationDrawer(
                 drawerState = drawerState,
                 gesturesEnabled = screen == AppScreen.Chat,
-                scrimColor = MaterialTheme.colorScheme.background.copy(alpha = 0.45f),
                 drawerContent = {
                     ModalDrawerSheet(
-                        drawerContainerColor = Color.Transparent,
-                        drawerShape = drawerShape,
                         windowInsets = WindowInsets(0),
                         modifier = Modifier.width(OrchDimens.ModalDrawerMaxWidth)
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .clip(drawerShape)
-                                .drawerEndBorder(
-                                    cornerRadius = OrchDimens.DrawerCornerRadius,
-                                    border = OrchGlass.CardBorderHighlighted
-                                )
                                 .onFocusChanged { drawerHasFocus = it.hasFocus }
                                 .focusTarget()
                         ) {
@@ -325,7 +303,7 @@ fun OrchApp(
                 .padding(horizontal = OrchDimens.ScreenPadding, vertical = 12.dp)
         }
 
-        OrchSnackbarHost(
+        SnackbarHost(
             hostState = snackbar,
             modifier = snackbarModifier.onSizeChanged { snackbarHeightPx = it.height }
         )

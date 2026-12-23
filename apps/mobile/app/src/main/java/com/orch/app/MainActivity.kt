@@ -49,7 +49,6 @@ import com.orch.app.protocol.OrchConstants
 import com.orch.app.ui.OrchApp
 import com.orch.app.ui.auth.AuthScreen
 import com.orch.app.ui.theme.OrchDimens
-import com.orch.app.ui.theme.OrchMotion
 import com.orch.app.ui.theme.OrchTheme
 import com.orch.app.update.UpdateDialog
 import com.orch.app.update.UpdateViewModel
@@ -266,7 +265,6 @@ private fun AppRoot(
     ) {
         AnimatedContent(
             targetState = stage,
-            transitionSpec = { OrchMotion.FadeThrough },
             label = "appRootStage"
         ) { currentStage ->
             when (currentStage) {

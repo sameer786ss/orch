@@ -18,16 +18,21 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -37,6 +42,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -49,15 +56,11 @@ import com.orch.app.protocol.model.ThinkingLevel
 import com.orch.app.protocol.model.WorkspaceRef
 import com.orch.app.ui.BudgetUi
 import com.orch.app.ui.FilesUi
-import com.orch.app.ui.isScratchWorkspace
-import com.orch.app.ui.components.OrchActionChip
 import com.orch.app.ui.components.OrchAlertDialog
 import com.orch.app.ui.components.OrchBanner
 import com.orch.app.ui.components.OrchBottomSheet
-import com.orch.app.ui.components.OrchCard
-import com.orch.app.ui.components.OrchCenteredShimmer
-import com.orch.app.ui.components.OrchDivider
 import com.orch.app.ui.components.OrchEmptyMessage
+import com.orch.app.ui.components.OrchLoadingIndicator
 import com.orch.app.ui.components.OrchPrimaryButton
 import com.orch.app.ui.components.OrchSearchBar
 import com.orch.app.ui.components.OrchSecondaryButton
@@ -65,12 +68,11 @@ import com.orch.app.ui.components.OrchSelectableRow
 import com.orch.app.ui.components.OrchSheetHeader
 import com.orch.app.ui.components.OrchUserAvatar
 import com.orch.app.ui.icons.Codicon
-import com.orch.app.ui.icons.CodiconLoading
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.icons.FileIcon
+import com.orch.app.ui.isScratchWorkspace
 import com.orch.app.ui.theme.OrchDimens
-import com.orch.app.ui.theme.OrchGlass
-import com.orch.app.ui.theme.OrchTheme
+import com.orch.app.ui.theme.OrchWarning
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -110,7 +112,8 @@ fun FilesPanelContent(
     onDismiss: () -> Unit
 ) {
     val normalizedWorkspace = remember(workspace) { normalizeWorkspacePath(workspace) }
-    var query by rememberSaveable(normalizedWorkspace) { mutableStateOf("") }
+    val searchState = key(normalizedWorkspace) { rememberTextFieldState() }
+    val query = searchState.text.toString()
     var loadedWorkspace by rememberSaveable { mutableStateOf(normalizedWorkspace) }
     var debouncingSearch by remember(normalizedWorkspace) { mutableStateOf(false) }
     val latestFiles by rememberUpdatedState(files)
@@ -161,8 +164,7 @@ fun FilesPanelContent(
                 .padding(OrchDimens.ScreenPadding)
         ) {
             OrchSearchBar(
-                query = query,
-                onQueryChange = { query = it },
+                state = searchState,
                 placeholder = "Search files"
             )
             if (query.isBlank() && (files.currentPath.isNotEmpty() || files.treeTruncated)) {
@@ -199,7 +201,7 @@ fun FilesPanelContent(
                         Text(
                             text = "Truncated",
                             style = MaterialTheme.typography.labelMedium,
-                            color = OrchTheme.colors.warning
+                            color = OrchWarning
                         )
                     }
                 }
@@ -215,7 +217,7 @@ fun FilesPanelContent(
             ) {
                 val isEmpty = if (query.isNotBlank()) files.searchEntries.isEmpty() else files.treeEntries.isEmpty()
                 when {
-                    files.loading || debouncingSearch -> OrchCenteredShimmer()
+                    files.loading || debouncingSearch -> OrchLoadingIndicator()
                     files.error != null -> OrchEmptyMessage(
                         text = files.error,
                         isError = true,
@@ -379,7 +381,7 @@ fun WorkspacePickerSheet(
                     Codicon(
                         glyph = Codicons.Folder,
                         contentDescription = null,
-                        tint = if (isDefaultSelected) OrchTheme.colors.glassHighlight else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = if (isDefaultSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         size = 18.dp
                     )
                 }
@@ -402,7 +404,7 @@ fun WorkspacePickerSheet(
                         Codicon(
                             glyph = Codicons.Folder,
                             contentDescription = null,
-                            tint = if (selected) OrchTheme.colors.glassHighlight else MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             size = 18.dp
                         )
                     },
@@ -498,7 +500,7 @@ fun ModelSheet(
                 }
             }
             if (selectedModel != null && selectedModel.thinkingLevels.isNotEmpty()) {
-                OrchDivider(modifier = Modifier.padding(vertical = 14.dp))
+                HorizontalDivider(modifier = Modifier.padding(vertical = 14.dp))
                 Column(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.padding(bottom = 4.dp)
@@ -514,10 +516,12 @@ fun ModelSheet(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         selectedModel.thinkingLevels.forEach { effort ->
-                            OrchActionChip(
-                                label = effort.value.replaceFirstChar { it.titlecase(Locale.ROOT) },
+                            FilterChip(
                                 selected = effort == thinkingEffort,
-                                onClick = { onSelectThinkingEffort(effort) }
+                                onClick = { onSelectThinkingEffort(effort) },
+                                label = {
+                                    Text(text = effort.value.replaceFirstChar { it.titlecase(Locale.ROOT) })
+                                }
                             )
                         }
                     }
@@ -552,13 +556,11 @@ fun AccountSheet(
                 .verticalScroll(rememberScrollState())
                 .padding(OrchDimens.ScreenPadding)
         ) {
-            OrchCard(
-                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.76f),
-                border = OrchGlass.CardBorderHighlighted
-            ) {
+            OutlinedCard(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(OrchDimens.CardPaddingH)
+                    horizontalArrangement = Arrangement.spacedBy(OrchDimens.CardPaddingH),
+                    modifier = Modifier.padding(horizontal = OrchDimens.CardPaddingH, vertical = OrchDimens.CardPaddingV)
                 ) {
                     OrchUserAvatar(
                         photoUrl = photoUrl,
@@ -601,20 +603,18 @@ fun AccountSheet(
 
             val budget = budgetUi.budget
             if (budgetUi.loading && budget == null) {
-                OrchCard(
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.76f),
-                    border = OrchGlass.CardBorder
-                ) {
+                OutlinedCard(modifier = Modifier.fillMaxWidth()) {
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 12.dp)
+                            .padding(horizontal = OrchDimens.CardPaddingH, vertical = 20.dp)
                     ) {
-                        CodiconLoading(
-                            size = 20.dp,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            contentDescription = "Loading usage"
+                        CircularProgressIndicator(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .semantics { contentDescription = "Loading usage" },
+                            strokeWidth = 2.dp
                         )
                     }
                 }
@@ -623,11 +623,11 @@ fun AccountSheet(
                 val limit = budget.limitUsd.coerceAtLeast(0.0)
                 val ratio = if (limit > 0) (spent / limit).toFloat().coerceIn(0f, 1f) else 0f
                 val nearLimit = budget.exceeded || (limit > 0 && ratio > 0.9f)
-                OrchCard(
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.76f),
-                    border = OrchGlass.CardBorder
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(horizontal = OrchDimens.CardPaddingH, vertical = OrchDimens.CardPaddingV)
+                    ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth()

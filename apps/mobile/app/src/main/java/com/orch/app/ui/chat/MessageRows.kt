@@ -3,7 +3,7 @@ package com.orch.app.ui.chat
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -19,10 +19,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DividerDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -68,13 +70,10 @@ import com.orch.app.protocol.model.ToolIcon
 import com.orch.app.protocol.model.WorkedToolCallStatus
 import com.orch.app.ui.components.OrchBanner
 import com.orch.app.ui.components.OrchCopyButton
-import com.orch.app.ui.components.OrchShimmerText
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.icons.FileIcon
 import com.orch.app.ui.theme.OrchDimens
-import com.orch.app.ui.theme.OrchGlass
-import com.orch.app.ui.theme.OrchMotion
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -104,7 +103,7 @@ fun ChatRowView(
         is WorkRow -> WorkBlock(row, connectorIcons, onOpenFile)
         is TextRow -> SelectionContainer { ChatMarkdown(row.text, incremental = row.live) }
         is CompactionRow -> CompactionBanner(row.block)
-        is PendingRow -> OrchShimmerText(row.label)
+        is PendingRow -> ActiveStatusRow(label = row.label)
         is NoticeRow -> OrchBanner(text = row.text, isError = row.isError)
         is CopyRow -> CopyAction(row.text, ts = row.ts)
         is ApprovalRow -> if (onApproveTool != null) {
@@ -121,6 +120,33 @@ fun ChatRowView(
                 onRespond = onRespondQuestion
             )
         }
+    }
+}
+
+@Composable
+private fun ActiveStatusRow(
+    label: String,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier
+    ) {
+        CircularProgressIndicator(
+            modifier = Modifier.size(14.dp),
+            strokeWidth = 1.5.dp
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontWeight = FontWeight.Medium,
+                fontFeatureSettings = "tnum"
+            ),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -160,26 +186,15 @@ private fun UserBubble(
             }
         }
         if (row.text.isNotBlank()) {
-            val bubbleShape = RoundedCornerShape(
-                topStart = 13.dp,
-                topEnd = 13.dp,
-                bottomEnd = 4.dp,
-                bottomStart = 13.dp
-            )
             var expanded by rememberSaveable(row.key) { mutableStateOf(false) }
             var hasOverflow by remember(row.key, row.text) { mutableStateOf(false) }
-            val chevronRotation by animateFloatAsState(
-                targetValue = if (expanded) 180f else 0f,
-                animationSpec = OrchMotion.SnappyFloat,
-                label = "userPromptChevron"
-            )
             Surface(
-                shape = bubbleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
-                border = OrchGlass.CardBorderHighlighted,
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier
                     .maxWidthFraction(0.82f, 460.dp)
-                    .animateContentSize(animationSpec = OrchMotion.GentleSize)
+                    .animateContentSize()
             ) {
                 Column(
                     modifier = Modifier.padding(horizontal = OrchDimens.CardPaddingH, vertical = OrchDimens.CardPaddingV)
@@ -219,7 +234,7 @@ private fun UserBubble(
                                 contentDescription = if (expanded) "Collapse prompt" else "Expand prompt",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 size = 14.dp,
-                                modifier = Modifier.rotate(chevronRotation)
+                                modifier = Modifier.rotate(if (expanded) 180f else 0f)
                             )
                         }
                     }
@@ -251,8 +266,8 @@ private fun AttachmentChip(
     when {
         isImage -> Surface(
             shape = MaterialTheme.shapes.medium,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.84f),
-            border = OrchGlass.CardBorder,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier.size(72.dp)
         ) {
             AsyncImage(
@@ -273,8 +288,8 @@ private fun AttachmentChip(
             }
             Surface(
                 shape = MaterialTheme.shapes.small,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.84f),
-                border = OrchGlass.CardBorder
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -350,14 +365,9 @@ private fun WorkBlock(
         else -> listOfNotNull(if (dur != null) "Worked for $dur" else "Worked", stepCount).joinToString(" · ")
     }
 
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (open) 90f else 0f,
-        animationSpec = OrchMotion.SnappyFloat,
-        label = "workChevron"
-    )
-
     val hasItems = row.items.isNotEmpty()
-    val dividerColor = OrchGlass.DividerColor
+    val dividerColor = MaterialTheme.colorScheme.outlineVariant
+    val dividerStroke = DividerDefaults.Thickness
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -376,8 +386,8 @@ private fun WorkBlock(
                 .padding(vertical = 2.dp)
         ) {
             if (row.live) {
-                OrchShimmerText(
-                    text = title,
+                ActiveStatusRow(
+                    label = title,
                     modifier = Modifier.weight(1f, fill = false)
                 )
             } else {
@@ -395,20 +405,15 @@ private fun WorkBlock(
             }
             if (hasItems) {
                 Codicon(
-                    glyph = Codicons.ChevronRight,
+                    glyph = if (open) Codicons.ChevronDown else Codicons.ChevronRight,
                     contentDescription = if (open) "Collapse details" else "Expand details",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     size = 15.dp,
-                    autoMirror = true,
-                    modifier = Modifier.rotate(chevronRotation)
+                    autoMirror = !open
                 )
             }
         }
-        AnimatedVisibility(
-            visible = open && hasItems,
-            enter = OrchMotion.DisclosureEnter,
-            exit = OrchMotion.DisclosureExit
-        ) {
+        AnimatedVisibility(visible = open && hasItems) {
             Column(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
@@ -418,7 +423,7 @@ private fun WorkBlock(
                             color = dividerColor,
                             start = Offset(0f, 0f),
                             end = Offset(0f, size.height),
-                            strokeWidth = OrchDimens.DividerThickness.toPx()
+                            strokeWidth = dividerStroke.toPx()
                         )
                     }
                     .padding(start = 12.dp)
@@ -452,7 +457,7 @@ private fun CompactionBanner(block: TimelineBlock.Compaction) {
         }
     }
     if (live) {
-        OrchShimmerText(text = label)
+        ActiveStatusRow(label = label)
         return
     }
     val summary = block.summary?.trim()?.takeIf { it.isNotEmpty() }
@@ -461,11 +466,6 @@ private fun CompactionBanner(block: TimelineBlock.Compaction) {
         return
     }
     var expanded by rememberSaveable(block.id) { mutableStateOf(false) }
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (expanded) 90f else 0f,
-        animationSpec = OrchMotion.SnappyFloat,
-        label = "compactionChevron"
-    )
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -488,19 +488,14 @@ private fun CompactionBanner(block: TimelineBlock.Compaction) {
                 modifier = Modifier.weight(1f, fill = false)
             )
             Codicon(
-                glyph = Codicons.ChevronRight,
+                glyph = if (expanded) Codicons.ChevronDown else Codicons.ChevronRight,
                 contentDescription = if (expanded) "Collapse summary" else "Expand summary",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 size = 15.dp,
-                autoMirror = true,
-                modifier = Modifier.rotate(chevronRotation)
+                autoMirror = !expanded
             )
         }
-        AnimatedVisibility(
-            visible = expanded,
-            enter = OrchMotion.DisclosureEnter,
-            exit = OrchMotion.DisclosureExit
-        ) {
+        AnimatedVisibility(visible = expanded) {
             SelectionContainer {
                 Box(modifier = Modifier.padding(start = 12.dp, top = 4.dp, bottom = 4.dp)) {
                     ChatMarkdown(
@@ -529,12 +524,6 @@ private fun ThinkingBlock(item: WorkedItem.Thought) {
         if (dur != null) "Thought for $dur" else "Thought"
     }
 
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (open) 90f else 0f,
-        animationSpec = OrchMotion.SnappyFloat,
-        label = "thinkingChevron"
-    )
-
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -552,8 +541,8 @@ private fun ThinkingBlock(item: WorkedItem.Thought) {
                 .padding(vertical = 2.dp)
         ) {
             if (active) {
-                OrchShimmerText(
-                    text = label,
+                ActiveStatusRow(
+                    label = label,
                     modifier = Modifier.weight(1f, fill = false)
                 )
             } else {
@@ -571,20 +560,15 @@ private fun ThinkingBlock(item: WorkedItem.Thought) {
             }
             if (hasContent) {
                 Codicon(
-                    glyph = Codicons.ChevronRight,
+                    glyph = if (open) Codicons.ChevronDown else Codicons.ChevronRight,
                     contentDescription = if (open) "Collapse thinking" else "Expand thinking",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     size = 15.dp,
-                    autoMirror = true,
-                    modifier = Modifier.rotate(chevronRotation)
+                    autoMirror = !open
                 )
             }
         }
-        AnimatedVisibility(
-            visible = open && hasContent,
-            enter = OrchMotion.DisclosureEnter,
-            exit = OrchMotion.DisclosureExit
-        ) {
+        AnimatedVisibility(visible = open && hasContent) {
             val thinkingScroll = rememberScrollState()
             var autoScroll by remember(item.id) { mutableStateOf(true) }
             LaunchedEffect(thinkingScroll) {
@@ -638,12 +622,6 @@ private fun ToolRow(
     val live = item.status == WorkedToolCallStatus.RUNNING || waitingApproval
     val isFailed = item.isError == true || item.status == WorkedToolCallStatus.ERROR || item.status == WorkedToolCallStatus.DENIED
 
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (expanded) 90f else 0f,
-        animationSpec = OrchMotion.SnappyFloat,
-        label = "toolChevron"
-    )
-
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -661,9 +639,8 @@ private fun ToolRow(
                 .padding(vertical = 2.dp)
         ) {
             if (live) {
-                OrchShimmerText(
-                    text = if (waitingApproval) "Waiting approval" else display.activeLabel,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
+                ActiveStatusRow(
+                    label = if (waitingApproval) "Waiting approval" else display.activeLabel
                 )
             } else {
                 Text(
@@ -686,20 +663,15 @@ private fun ToolRow(
             }
             if (expandable) {
                 Codicon(
-                    glyph = Codicons.ChevronRight,
+                    glyph = if (expanded) Codicons.ChevronDown else Codicons.ChevronRight,
                     contentDescription = if (expanded) "Collapse details" else "Expand details",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     size = 15.dp,
-                    autoMirror = true,
-                    modifier = Modifier.rotate(chevronRotation)
+                    autoMirror = !expanded
                 )
             }
         }
-        AnimatedVisibility(
-            visible = expanded && expandable,
-            enter = OrchMotion.DisclosureEnter,
-            exit = OrchMotion.DisclosureExit
-        ) {
+        AnimatedVisibility(visible = expanded && expandable) {
             Column(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
@@ -707,10 +679,8 @@ private fun ToolRow(
                     .padding(top = 4.dp, bottom = 6.dp)
             ) {
                 if (output.isNotEmpty()) {
-                    Surface(
+                    OutlinedCard(
                         shape = MaterialTheme.shapes.small,
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-                        border = OrchGlass.CardBorder,
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(max = 220.dp)
