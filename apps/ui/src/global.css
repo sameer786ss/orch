@@ -476,7 +476,7 @@ input.toolbar-value{width:44px;background:var(--sunk);border:1px solid var(--lin
 .int-search{--i:14px;display:flex;align-items:center;gap:8px;width:min(320px,100%);height:36px;padding:0 6px 0 12px;border-radius:var(--r-lg);background:var(--sunk);border:1px solid var(--line-2);color:var(--fg-3)}
 .int-search:focus-within{border-color:var(--line-3)}
 .int-search input{flex:1;min-width:0;color:var(--fg);font-size:var(--fs-sm)}
-.int-tabs{display:flex;flex-wrap:wrap;gap:6px}
+.int-tabs{display:flex;gap:6px;padding-bottom:2px;overflow-x:auto;overscroll-behavior:none;scrollbar-width:none}
 .int-tab{display:inline-flex;align-items:center;gap:7px;flex:none;height:30px;padding:0 12px;border-radius:99px;border:1px solid var(--line-2);color:var(--fg-2);font-size:var(--fs-sm);font-weight:540;white-space:nowrap;transition:border-color .12s,color .12s}
 .int-tab:hover{border-color:var(--line-3);color:var(--fg)}
 .int-tab[aria-pressed="true"]{background:var(--inv-bg);border-color:transparent;color:var(--inv-fg)}
