@@ -13,12 +13,14 @@ import {
   OrchError,
   RASTER_EXTENSIONS,
   STREAM_KEEPALIVE_SECS,
+  isValidModelId,
   toModelOptionDtos,
   type AuthUserDto,
   type BudgetStatusDto,
   type RegisterWorkspaceRequestDto,
   type WorkspaceRefDto,
 } from "@orch/protocol";
+import { toThreadSummaryDto, toWorkspaceRefDto } from "@orch/storage";
 import { buildOpenApiDocument } from "@orch/protocol/openapi";
 import {
   authMeRoute,
@@ -52,6 +54,7 @@ import { streamSSE } from "hono/streaming";
 import type pino from "pino";
 
 const MAX_PENDING_SSE_WRITES = 500;
+const MAX_REQUEST_BODY_BYTES = 30 * 1024 * 1024;
 
 export interface OrchHttpBindings {
   Variables: {
@@ -64,6 +67,11 @@ export interface OrchHttpWorkspaceService {
     userId: string,
     body: RegisterWorkspaceRequestDto,
   ): Promise<WorkspaceRefDto>;
+  afterWorkspaceRegistered?(
+    userId: string,
+    saved: WorkspaceRefDto,
+    body: RegisterWorkspaceRequestDto,
+  ): void;
   warmWorkspace?(userId: string, workspaceUri: string): Promise<void>;
   deleteWorkspace?(
     userId: string,
@@ -139,11 +147,17 @@ function createSseResponse(
           });
         })
         .catch(() => {
-          pendingWrites = Math.max(0, pendingWrites - 1);
+          finish();
         });
     };
 
     const { unsubscribe, heartbeatData, onReady } = setup(writeEvent, finish);
+    let unsubscribed = false;
+    const unsubscribeOnce = () => {
+      if (unsubscribed) return;
+      unsubscribed = true;
+      unsubscribe();
+    };
 
     const keepAlive = setInterval(() => {
       writeEvent("heartbeat", heartbeatData ? heartbeatData() : "heartbeat");
@@ -152,7 +166,7 @@ function createSseResponse(
 
     stream.onAbort(() => {
       clearInterval(keepAlive);
-      unsubscribe();
+      unsubscribeOnce();
       finish();
     });
 
@@ -161,7 +175,7 @@ function createSseResponse(
       await donePromise;
     } finally {
       clearInterval(keepAlive);
-      unsubscribe();
+      unsubscribeOnce();
       await writeQueue;
     }
   }) as never;
@@ -242,6 +256,13 @@ export function createOrchHttpApp(deps: OrchHttpDeps): OpenAPIHono<OrchHttpBindi
   deps.mountPublicRoutes?.(app);
 
   app.use("/v1/*", async (c, next) => {
+    const contentLengthHeader = c.req.header("content-length");
+    if (contentLengthHeader && /^\d+$/.test(contentLengthHeader.trim())) {
+      if (Number(contentLengthHeader.trim()) > MAX_REQUEST_BODY_BYTES) {
+        throw OrchError.payloadTooLarge("Request body exceeds maximum allowed size.");
+      }
+    }
+
     if (deps.isDraining()) {
       const allowDuringDrain =
         c.req.method === "POST" &&
@@ -271,8 +292,11 @@ export function createOrchHttpApp(deps: OrchHttpDeps): OpenAPIHono<OrchHttpBindi
       if (cloned?.actionToken) {
         const tokenUser = deps.verifyInteractionActionToken(interactionId, cloned.actionToken);
         if (tokenUser) {
-          c.set("user", tokenUser);
-          return next();
+          const interaction = await storage.getInteraction(interactionId);
+          if (interaction && interaction.userId === tokenUser.id && interaction.status === "pending") {
+            c.set("user", tokenUser);
+            return next();
+          }
         }
       }
     }
@@ -306,8 +330,8 @@ export function createOrchHttpApp(deps: OrchHttpDeps): OpenAPIHono<OrchHttpBindi
           maxAttachmentFileBytes: MAX_ATTACHMENT_SOURCE_BYTES,
           imageExtensions: [...RASTER_EXTENSIONS],
         },
-        threads: threads.map(({ summary: _s, summaryUpToSeq: _u, userId: _uid, ...dto }) => dto),
-        workspaces: workspaces.map(({ userId: _uid, sandboxId: _sid, ...dto }) => dto),
+        threads: threads.map(toThreadSummaryDto),
+        workspaces: workspaces.map(toWorkspaceRefDto),
         vapidPublicKey: deps.vapidPublicKey ?? null,
       },
       200,
@@ -323,10 +347,7 @@ export function createOrchHttpApp(deps: OrchHttpDeps): OpenAPIHono<OrchHttpBindi
   app.openapi(listWorkspacesRoute, async (c) => {
     const user = c.get("user");
     const list = await storage.listWorkspaces(user.id);
-    return c.json(
-      list.map(({ userId: _uid, sandboxId: _sid, ...dto }) => dto),
-      200,
-    );
+    return c.json(list.map(toWorkspaceRefDto), 200);
   });
 
   app.openapi(registerWorkspaceRoute, async (c) => {
@@ -339,7 +360,8 @@ export function createOrchHttpApp(deps: OrchHttpDeps): OpenAPIHono<OrchHttpBindi
       label: ws.label,
       repoUrl: ws.repoUrl ?? null,
     });
-    const { userId: _uid, sandboxId: _sid, ...dto } = saved;
+    const dto = toWorkspaceRefDto(saved);
+    deps.workspace.afterWorkspaceRegistered?.(user.id, dto, body);
     return c.json(dto, 200);
   });
 
@@ -385,10 +407,7 @@ export function createOrchHttpApp(deps: OrchHttpDeps): OpenAPIHono<OrchHttpBindi
   app.openapi(listThreadsRoute, async (c) => {
     const user = c.get("user");
     const rows = await storage.listThreads(user.id);
-    return c.json(
-      rows.map(({ summary: _s, summaryUpToSeq: _u, userId: _uid, ...dto }) => dto),
-      200,
-    );
+    return c.json(rows.map(toThreadSummaryDto), 200);
   });
 
   app.openapi(createThreadRoute, async (c) => {
@@ -415,9 +434,12 @@ export function createOrchHttpApp(deps: OrchHttpDeps): OpenAPIHono<OrchHttpBindi
     const user = c.get("user");
     const { id } = c.req.valid("param");
     const body = c.req.valid("json");
+    if (body.modelId !== undefined && !isValidModelId(body.modelId)) {
+      throw OrchError.badRequest(`Unsupported model: ${body.modelId}`);
+    }
     const updated = await storage.updateThread(user.id, id, body);
     if (!updated) throw OrchError.notFound(`Thread not found: ${id}`);
-    const { summary: _s, summaryUpToSeq: _u, userId: _uid, ...dto } = updated;
+    const dto = toThreadSummaryDto(updated);
     events.publishUser(user.id, { type: "thread_updated", thread: dto });
     return c.json(dto, 200);
   });
@@ -526,8 +548,10 @@ export function createOrchHttpApp(deps: OrchHttpDeps): OpenAPIHono<OrchHttpBindi
     }
     const user = c.get("user");
     const query = c.req.valid("query");
-    const lastEventIdHeader = c.req.header("last-event-id");
-    const lastSeq = lastEventIdHeader ? Number.parseInt(lastEventIdHeader, 10) : 0;
+    const lastEventIdHeader = c.req.header("last-event-id")?.trim();
+    const parsedLastSeq =
+      lastEventIdHeader && /^\d+$/.test(lastEventIdHeader) ? Number(lastEventIdHeader) : 0;
+    const lastSeq = Number.isSafeInteger(parsedLastSeq) ? parsedLastSeq : 0;
 
     return createSseResponse(c, (writeEvent) => {
       // Buffer live events emitted synchronously while replay events are written first

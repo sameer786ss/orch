@@ -11,6 +11,7 @@ import com.orch.app.data.ArtifactLoader
 import com.orch.app.data.AuthManager
 import com.orch.app.data.CoreBridge
 import com.orch.app.data.OrchSentry
+import com.orch.app.protocol.OrchApiException
 import com.orch.app.protocol.OrchNetwork
 import com.orch.app.protocol.UserEvent
 import com.orch.app.protocol.model.BudgetStatus
@@ -170,10 +171,15 @@ class OrchViewModel(
         refreshBudget()
         sessionsController.beginBootstrapSync()
         bootstrapJob = viewModelScope.launch {
-            val savedModelIdDeferred = async { preferences.modelId.first().takeIf { it.isNotBlank() } }
-            val savedEffortDeferred = async { preferences.thinkingEffort.first() }
+            val uid = authManager.user.value?.id.orEmpty()
+            val savedModelIdDeferred = async { preferences.modelId(uid).first().takeIf { it.isNotBlank() } }
+            val savedEffortDeferred = async { preferences.thinkingEffort(uid).first() }
             val boot = runCatchingSuspend { core.api.bootstrap() }
                 .onFailure { err ->
+                    if (err is OrchApiException && (err.statusCode == 401 || err.statusCode == 403)) {
+                        authManager.signOut(err.message)
+                        return@onFailure
+                    }
                     OrchSentry.captureError(err, area = "bootstrap", action = "bootstrap_all")
                     _workspace.value = _workspace.value.copy(
                         workspacesFailed = _workspace.value.workspaces.isEmpty(),

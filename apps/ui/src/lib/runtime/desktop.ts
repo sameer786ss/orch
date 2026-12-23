@@ -139,9 +139,14 @@ export function createDesktopRuntime(): AppRuntime {
         }),
       );
     } else if (msg.kind === "http-chunk") {
-      pending.streamController?.enqueue(
-        msg.chunk instanceof Uint8Array ? msg.chunk : new Uint8Array(msg.chunk),
-      );
+      try {
+        pending.streamController?.enqueue(
+          msg.chunk instanceof Uint8Array ? msg.chunk : new Uint8Array(msg.chunk),
+        );
+      } catch {
+        pendingHttpCalls.delete(msg.id);
+        pending.cleanup();
+      }
     } else if (msg.kind === "http-end") {
       pendingHttpCalls.delete(msg.id);
       pending.cleanup();

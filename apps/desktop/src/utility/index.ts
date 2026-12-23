@@ -10,6 +10,10 @@ import {
   ORCH_VERSION,
   OrchError,
   SKIP_DIRS,
+  TERMINAL_MAX_COLS,
+  TERMINAL_MAX_ROWS,
+  TERMINAL_MIN_COLS,
+  TERMINAL_MIN_ROWS,
   isBilledModel,
   type ApprovalDecision,
   type DesktopAuthTokens,
@@ -42,11 +46,11 @@ Sentry.init({
   dsn: process.env.SENTRY_DSN?.trim() || undefined,
   release: `orch-desktop@${desktopVersion}`,
   environment: isProd ? "production" : "development",
-  tracesSampleRate: 1.0,
+  tracesSampleRate: isProd ? 0.2 : 1.0,
   attachStacktrace: true,
-  includeLocalVariables: true,
+  includeLocalVariables: false,
   integrations: [
-    Sentry.pinoIntegration({ log: { levels: ["info", "warn", "error", "fatal"] } }),
+    Sentry.pinoIntegration({ log: { levels: ["error", "fatal"] } }),
   ],
 });
 
@@ -57,8 +61,8 @@ function syncUtilitySentryUser(tokens: DesktopAuthTokens | null): void {
   }
   Sentry.setUser({
     id: tokens.user.id,
-    email: tokens.user.email,
-    username: tokens.user.name ?? undefined,
+    email: tokens.user.email ?? undefined,
+    username: tokens.user.displayName ?? undefined,
   });
 }
 
@@ -136,6 +140,7 @@ class LocalUtilityService {
     string,
     {
       refCount: number;
+      userRefs: Map<string, number>;
       watcher: FSWatcher;
       pending: Set<string>;
       timer: NodeJS.Timeout | null;
@@ -304,6 +309,19 @@ class LocalUtilityService {
             lastUsedAt: new Date().toISOString(),
           };
         },
+        deleteWorkspace: async (userId, workspaceUri) => {
+          this.drivers.delete(`${userId}::${workspaceUri}`);
+          const trimmed = workspaceUri.trim();
+          const entry = this.watchers.get(trimmed);
+          if (entry) {
+            this.watchers.delete(trimmed);
+            if (entry.timer) clearTimeout(entry.timer);
+            try {
+              entry.watcher.close();
+            } catch {
+            }
+          }
+        },
         resolveDriver: async (userId, workspaceUri) => resolveDriver(userId, workspaceUri),
       },
       mountAuthedRoutes: (hono) => {
@@ -429,7 +447,15 @@ class LocalUtilityService {
       this.ptys.get(msg.termId)?.write(msg.data);
     } else if (msg.kind === "term-resize") {
       const term = this.ptys.get(msg.termId);
-      if (term) term.resize(Math.max(20, msg.cols), Math.max(10, msg.rows));
+      if (term) {
+        const cols = Number.isFinite(msg.cols)
+          ? Math.min(TERMINAL_MAX_COLS, Math.max(TERMINAL_MIN_COLS, Math.trunc(msg.cols)))
+          : 80;
+        const rows = Number.isFinite(msg.rows)
+          ? Math.min(TERMINAL_MAX_ROWS, Math.max(TERMINAL_MIN_ROWS, Math.trunc(msg.rows)))
+          : 24;
+        term.resize(cols, rows);
+      }
     } else if (msg.kind === "term-close") {
       const pending = this.ptyFlushTimers.get(msg.termId);
       if (pending) {
@@ -509,11 +535,7 @@ class LocalUtilityService {
         const { done, value } = await reader.read();
         if (done || controller.signal.aborted) break;
         if (value && value.byteLength > 0) {
-          const chunk =
-            value.byteOffset === 0 && value.byteLength === value.buffer.byteLength
-              ? value
-              : value.slice();
-          port.postMessage({ kind: "http-chunk", id: msg.id, chunk });
+          port.postMessage({ kind: "http-chunk", id: msg.id, chunk: value });
         }
       }
 
@@ -563,10 +585,16 @@ class LocalUtilityService {
           ? "powershell.exe"
           : process.env.SHELL || (process.platform === "darwin" ? "/bin/zsh" : "/bin/bash");
       const shellArgs = process.platform === "win32" ? ["-NoLogo"] : ["-l"];
+      const safeCols = Number.isFinite(cols)
+        ? Math.min(TERMINAL_MAX_COLS, Math.max(TERMINAL_MIN_COLS, Math.trunc(cols)))
+        : 80;
+      const safeRows = Number.isFinite(rows)
+        ? Math.min(TERMINAL_MAX_ROWS, Math.max(TERMINAL_MIN_ROWS, Math.trunc(rows)))
+        : 24;
       const term = pty.spawn(shell, shellArgs, {
         name: "xterm-256color",
-        cols: Math.max(20, cols || 80),
-        rows: Math.max(10, rows || 24),
+        cols: safeCols,
+        rows: safeRows,
         cwd,
         env: { ...process.env, TERM: "xterm-256color" } as Record<string, string>,
       });
@@ -704,7 +732,13 @@ class LocalUtilityService {
     const existing = this.watchers.get(trimmed);
     if (existing) {
       existing.refCount += 1;
-      return () => this.releaseWatcher(trimmed);
+      existing.userRefs.set(userId, (existing.userRefs.get(userId) ?? 0) + 1);
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        this.releaseWatcher(trimmed, userId);
+      };
     }
 
     const extraIgnored = new Set([
@@ -723,13 +757,16 @@ class LocalUtilityService {
     ]);
 
     const pending = new Set<string>();
+    const userRefs = new Map<string, number>([[userId, 1]]);
     const state: {
       refCount: number;
+      userRefs: Map<string, number>;
       watcher: FSWatcher;
       pending: Set<string>;
       timer: NodeJS.Timeout | null;
     } = {
       refCount: 1,
+      userRefs,
       watcher: null as unknown as FSWatcher,
       pending,
       timer: null,
@@ -747,11 +784,13 @@ class LocalUtilityService {
         const paths = Array.from(pending.values());
         pending.clear();
         if (paths.length === 0) return;
-        this.events.publishUser(userId, {
-          type: "workspace_files_changed",
-          workspaceUri: trimmed,
-          paths,
-        });
+        for (const uid of state.userRefs.keys()) {
+          this.events.publishUser(uid, {
+            type: "workspace_files_changed",
+            workspaceUri: trimmed,
+            paths,
+          });
+        }
       }, 650);
       state.timer.unref();
     };
@@ -770,12 +809,20 @@ class LocalUtilityService {
     }
 
     this.watchers.set(trimmed, state);
-    return () => this.releaseWatcher(trimmed);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.releaseWatcher(trimmed, userId);
+    };
   }
 
-  private releaseWatcher(workspaceUri: string): void {
+  private releaseWatcher(workspaceUri: string, userId: string): void {
     const entry = this.watchers.get(workspaceUri);
     if (!entry) return;
+    const prevUserCount = entry.userRefs.get(userId) ?? 1;
+    if (prevUserCount <= 1) entry.userRefs.delete(userId);
+    else entry.userRefs.set(userId, prevUserCount - 1);
     entry.refCount -= 1;
     if (entry.refCount > 0) return;
     this.watchers.delete(workspaceUri);

@@ -116,8 +116,14 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
 
             if (kind == "approval") {
                 val title = data["title"] ?: "Orch · Command approval"
+                val commandTruncated = data["commandTruncated"] == "true"
+                val bodyText = if (commandTruncated) {
+                    "${data["body"] ?: "Run command"}\nOpen Orch to review the full command."
+                } else {
+                    data["body"] ?: "Run command"
+                }
                 val command = buildSpannedString {
-                    inSpans(TypefaceSpan("monospace")) { append(data["body"] ?: "Run command") }
+                    inSpans(TypefaceSpan("monospace")) { append(bodyText) }
                 }
                 val builder = NotificationCompat.Builder(this, OrchApplication.CHANNEL_INTERACTIONS)
                     .setSmallIcon(R.drawable.ic_notification)
@@ -129,7 +135,7 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
                     .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                     .setAutoCancel(true)
                     .setContentIntent(openThreadIntent(threadId, "interaction:$encodedInteractionId"))
-                if (actionToken != null) {
+                if (actionToken != null && !commandTruncated) {
                     builder
                         .addAction(
                             R.drawable.ic_notification,
@@ -144,21 +150,6 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
                                 extraKey = NotificationActionReceiver.EXTRA_DECISION,
                                 extraValue = "allow_once",
                                 slot = 1,
-                            )
-                        )
-                        .addAction(
-                            R.drawable.ic_notification,
-                            "Always allow",
-                            actionPendingIntent(
-                                action = NotificationActionReceiver.ACTION_DECISION,
-                                tag = tag,
-                                threadId = threadId,
-                                interactionId = interactionId,
-                                uri = "orch://notif/interaction/$encodedInteractionId/decision/2",
-                                actionToken = actionToken,
-                                extraKey = NotificationActionReceiver.EXTRA_DECISION,
-                                extraValue = "always_allow_command",
-                                slot = 2,
                             )
                         )
                         .addAction(
@@ -292,9 +283,15 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
         val accent = ContextCompat.getColor(this, R.color.orch_accent)
         val failure = ContextCompat.getColor(this, R.color.orch_error)
         val done = steps.count { it.status == STEP_COMPLETED }
+        val failed = steps.count { it.status == STEP_FAILED }
         val headline = steps.firstOrNull { it.status == STEP_IN_PROGRESS }?.title
             ?: statusTitle.takeIf { it.isNotBlank() }
             ?: steps.last().title
+        val progressText = if (failed > 0) {
+            "$headline · $failed failed, $done of ${steps.size} done"
+        } else {
+            "$headline · $done of ${steps.size} done"
+        }
         val style = NotificationCompat.ProgressStyle()
             .setStyledByProgress(true)
             .setProgressSegments(
@@ -307,7 +304,7 @@ class OrchFirebaseMessagingService : FirebaseMessagingService() {
             .setSmallIcon(R.drawable.ic_notification)
             .setColor(accent)
             .setContentTitle(title.ifBlank { "Orch run" })
-            .setContentText("$headline · $done of ${steps.size} done")
+            .setContentText(progressText)
             .setSubText(workspaceLabel.takeIf { it.isNotBlank() })
             .setShortCriticalText("$done/${steps.size}")
             .setStyle(style)

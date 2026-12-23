@@ -64,7 +64,7 @@ export class SqliteOrchStorage implements OrchStorage {
       }
       stmt.setReturnArrays(true);
       if (method === "get") {
-        return { rows: stmt.get(...bound) as unknown[] };
+        return { rows: stmt.get(...bound) as unknown as unknown[] };
       }
       return { rows: stmt.all(...bound) as unknown[] };
     });
@@ -163,6 +163,7 @@ export class SqliteOrchStorage implements OrchStorage {
         error_message TEXT
       );
       CREATE INDEX IF NOT EXISTS idx_runs_thread_status ON runs (thread_id, status);
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_runs_thread_active ON runs (thread_id) WHERE status IN ('running', 'waiting_interaction');
       CREATE TABLE IF NOT EXISTS timeline_blocks (
         id TEXT PRIMARY KEY,
         thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,

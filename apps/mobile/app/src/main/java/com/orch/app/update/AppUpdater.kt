@@ -121,9 +121,14 @@ class AppUpdater(private val context: Context) {
                         throw IOException("Blocked update download redirect.")
                     }
                     val body = response.body
-                    val total = body.contentLength().takeIf { it > 0 } ?: info.sizeBytes
+                    val contentLength = body.contentLength()
                     val maxBytes = if (info.sizeBytes > 0L) minOf(info.sizeBytes, MAX_APK_BYTES) else MAX_APK_BYTES
+                    if (contentLength > maxBytes) {
+                        throw IOException("The update file exceeded its expected size.")
+                    }
+                    val total = contentLength.takeIf { it > 0 } ?: info.sizeBytes
                     var copied = 0L
+                    var lastReportedProgress = -1f
                     body.byteStream().use { input ->
                         partial.outputStream().use { output ->
                             val buffer = ByteArray(BUFFER_BYTES)
@@ -137,7 +142,13 @@ class AppUpdater(private val context: Context) {
                                 }
                                 digest.update(buffer, 0, read)
                                 output.write(buffer, 0, read)
-                                if (total > 0) onProgress((copied.toFloat() / total).coerceIn(0f, 1f))
+                                if (total > 0) {
+                                    val progress = (copied.toFloat() / total).coerceIn(0f, 1f)
+                                    if (progress >= 1f || progress - lastReportedProgress >= 0.01f) {
+                                        lastReportedProgress = progress
+                                        onProgress(progress)
+                                    }
+                                }
                             }
                         }
                     }
@@ -146,7 +157,7 @@ class AppUpdater(private val context: Context) {
                 if (actualSha != info.sha256) {
                     throw IOException("The downloaded update failed verification. Please try again.")
                 }
-                if (!isValid(partial, info)) {
+                if (!isValid(partial, info) || !hasMatchingSignature(partial)) {
                     throw IOException("The downloaded update failed package verification. Please try again.")
                 }
                 val backup = if (target.exists()) File(directory, "${target.name}.bak") else null
@@ -239,6 +250,26 @@ class AppUpdater(private val context: Context) {
 
     private fun isValid(file: File, info: UpdateInfo): Boolean =
         file.isFile && archiveVersion(file) == info.versionCode
+
+    private fun hasMatchingSignature(archive: File): Boolean {
+        val pm = context.packageManager
+        val flags = PackageManager.GET_SIGNING_CERTIFICATES.toLong()
+        val installedInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(flags))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+        }
+        val archiveInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getPackageArchiveInfo(archive.path, PackageManager.PackageInfoFlags.of(flags))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getPackageArchiveInfo(archive.path, PackageManager.GET_SIGNING_CERTIFICATES)
+        } ?: return false
+        val installedSigs = installedInfo.signingInfo?.apkContentsSigners?.map { it.toByteArray().toList() }?.toSet().orEmpty()
+        val archiveSigs = archiveInfo.signingInfo?.apkContentsSigners?.map { it.toByteArray().toList() }?.toSet().orEmpty()
+        return installedSigs.isNotEmpty() && archiveSigs.isNotEmpty() && installedSigs == archiveSigs
+    }
 
     private fun archiveVersion(file: File): Long? {
         if (!file.isFile || file.extension != "apk") return null

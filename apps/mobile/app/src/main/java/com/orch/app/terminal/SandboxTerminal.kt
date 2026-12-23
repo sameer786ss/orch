@@ -6,6 +6,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.orch.app.data.CoreBridge
 import com.orch.app.data.OrchSentry
+import com.orch.app.data.normalizeWorkspacePath
+import com.orch.app.protocol.OrchConstants
 import com.orch.app.protocol.runCatchingSuspend
 import com.orch.app.protocol.toApiError
 import com.orch.app.ui.theme.TerminalBackground
@@ -81,6 +83,7 @@ class SandboxTerminal(private val core: CoreBridge) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Any()
+    private val emulatorLock = Any()
 
     private var activeId: String? = null
     private var lastCols = 0
@@ -91,6 +94,7 @@ class SandboxTerminal(private val core: CoreBridge) {
     fun connect(workspace: String, cols: Int, rows: Int) {
         val clampedCols = cols.coerceIn(MIN_COLS, MAX_COLS)
         val clampedRows = rows.coerceIn(MIN_ROWS, MAX_ROWS)
+        val normWorkspace = normalizeWorkspacePath(workspace)
 
         val prevId: String?
         val prevEmulator: TerminalEmulator?
@@ -103,7 +107,7 @@ class SandboxTerminal(private val core: CoreBridge) {
             if (closed) return
             val current = _state.value
             if (
-                current.workspace == workspace &&
+                normalizeWorkspacePath(current.workspace) == normWorkspace &&
                 (current.status == TerminalStatus.Connecting || current.status == TerminalStatus.Connected)
             ) {
                 return
@@ -159,9 +163,11 @@ class SandboxTerminal(private val core: CoreBridge) {
             }
         }
         if (prevId != null) runCatching { core.terminalClose(prevId) }
-        if (prevEmulator != null) runCatching { prevEmulator.close() }
+        if (prevEmulator != null) {
+            synchronized(emulatorLock) { runCatching { prevEmulator.close() } }
+        }
         if (!published) {
-            runCatching { emulator.close() }
+            synchronized(emulatorLock) { runCatching { emulator.close() } }
             return
         }
 
@@ -182,9 +188,11 @@ class SandboxTerminal(private val core: CoreBridge) {
                     },
                     onData = { bytes ->
                         if (bytes.isNotEmpty()) {
-                            val valid = synchronized(lock) { !closed && connectionGen == gen }
-                            if (valid) {
-                                runCatching { emulator.writeInput(bytes) }
+                            synchronized(emulatorLock) {
+                                val valid = synchronized(lock) { !closed && connectionGen == gen }
+                                if (valid) {
+                                    runCatching { emulator.writeInput(bytes) }
+                                }
                             }
                         }
                     },
@@ -290,14 +298,16 @@ class SandboxTerminal(private val core: CoreBridge) {
             _state.value = TerminalUi()
         }
         if (prevId != null) runCatching { core.terminalClose(prevId) }
-        if (emulator != null) runCatching { emulator.close() }
+        if (emulator != null) {
+            synchronized(emulatorLock) { runCatching { emulator.close() } }
+        }
         scope.cancel()
     }
 
     internal companion object {
-        const val MIN_COLS = 20
-        const val MAX_COLS = 240
-        const val MIN_ROWS = 8
-        const val MAX_ROWS = 100
+        const val MIN_COLS = OrchConstants.TERMINAL_MIN_COLS
+        const val MAX_COLS = OrchConstants.TERMINAL_MAX_COLS
+        const val MIN_ROWS = OrchConstants.TERMINAL_MIN_ROWS
+        const val MAX_ROWS = OrchConstants.TERMINAL_MAX_ROWS
     }
 }

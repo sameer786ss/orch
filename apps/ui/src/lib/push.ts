@@ -13,6 +13,14 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
   return out;
 }
 
+function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.byteLength !== b.byteLength) return false;
+  for (let i = 0; i < a.byteLength; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
 export async function registerWebPush(
   vapidPublicKey: string | null | undefined,
   opts?: { prompt?: boolean },
@@ -22,18 +30,27 @@ export async function registerWebPush(
   if (typeof Notification === "undefined") return null;
 
   try {
-    const registration = await navigator.serviceWorker.register("/sw.js");
+    await navigator.serviceWorker.register("/sw.js");
+    const registration = await navigator.serviceWorker.ready;
     let permission = Notification.permission;
     if (permission === "default" && opts?.prompt) {
       permission = await Notification.requestPermission();
     }
     if (permission !== "granted") return permission;
 
+    const expectedKey = urlBase64ToUint8Array(vapidPublicKey);
     let sub = await registration.pushManager.getSubscription();
+    if (sub) {
+      const existingKey = sub.options?.applicationServerKey;
+      if (existingKey && !bytesEqual(new Uint8Array(existingKey), expectedKey)) {
+        await sub.unsubscribe().catch(() => false);
+        sub = null;
+      }
+    }
     if (!sub) {
       sub = await registration.pushManager.subscribe({
         userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
+        applicationServerKey: expectedKey,
       });
     }
     const json = sub.toJSON();

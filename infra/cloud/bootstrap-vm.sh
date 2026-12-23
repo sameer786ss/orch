@@ -35,6 +35,9 @@ sudo install -o root -g root -m 644 "${SCRIPT_DIR}/Caddyfile" /etc/caddy/Caddyfi
 
 if [ ! -f /etc/orch.env ]; then
   echo "WARNING: /etc/orch.env does not exist yet. Populate secrets before starting orch.service."
+else
+  sudo chown root:root /etc/orch.env
+  sudo chmod 600 /etc/orch.env
 fi
 
 sudo systemctl daemon-reload

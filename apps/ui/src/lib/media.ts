@@ -11,11 +11,15 @@ export type DictationEvent =
 let dictationHandle: PcmCaptureHandle | null = null;
 let activeTranscriber: StreamingTranscriber | null = null;
 let dictationCb: ((ev: DictationEvent) => void) | null = null;
+let dictationGen = 0;
 
 export async function startDictation(cb: (ev: DictationEvent) => void): Promise<void> {
+  const myGen = ++dictationGen;
   await stopDictation(false);
+  if (dictationGen !== myGen) return;
 
   const { data, error } = await api.POST("/v1/gateway/transcribe/token");
+  if (dictationGen !== myGen) return;
   if (error || !data?.token) {
     throw new Error(errorMessage(error ?? "Failed to acquire voice transcription token"));
   }
@@ -30,7 +34,7 @@ export async function startDictation(cb: (ev: DictationEvent) => void): Promise<
 
   transcriber.on("turn", (turn) => {
     const text = turn.transcript ?? "";
-    if (!text.trim()) return;
+    if (!text.trim() || activeTranscriber !== transcriber) return;
     dictationCb?.({
       type: turn.end_of_turn ? "final" : "partial",
       text,
@@ -38,6 +42,7 @@ export async function startDictation(cb: (ev: DictationEvent) => void): Promise<
   });
 
   transcriber.on("error", (err) => {
+    if (activeTranscriber !== transcriber) return;
     dictationCb?.({
       type: "error",
       message: err instanceof Error ? err.message : "Voice transcription failed",
@@ -55,22 +60,33 @@ export async function startDictation(cb: (ev: DictationEvent) => void): Promise<
 
   try {
     await transcriber.connect();
-    dictationHandle = await startPcm16Capture((pcmBytes) => {
+    if (dictationGen !== myGen || activeTranscriber !== transcriber) {
+      await transcriber.close().catch(() => undefined);
+      return;
+    }
+    const handle = await startPcm16Capture((pcmBytes) => {
       if (activeTranscriber === transcriber) {
         transcriber.sendAudio(pcmBytes);
       }
     });
+    if (dictationGen !== myGen || activeTranscriber !== transcriber) {
+      await handle.stop();
+      await transcriber.close().catch(() => undefined);
+      return;
+    }
+    dictationHandle = handle;
   } catch (err) {
     if (activeTranscriber === transcriber) {
       activeTranscriber = null;
+      dictationCb = null;
     }
-    dictationCb = null;
     await transcriber.close().catch(() => undefined);
     throw err;
   }
 }
 
 export async function stopDictation(emitStopped = true): Promise<void> {
+  if (emitStopped) dictationGen += 1;
   const handle = dictationHandle;
   const transcriber = activeTranscriber;
   const cb = dictationCb;

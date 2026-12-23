@@ -5,7 +5,7 @@ import {
   type FileContentResponseDto,
   type FileListResponseDto,
 } from "@orch/api-client";
-import { basenameOfPath } from "@orch/protocol";
+import { basenameOfPath, fileExt } from "@orch/protocol";
 import { useQuery } from "@tanstack/react-query";
 import { queryClient, queryKeys } from "./queryClient";
 import { api, errorMessage } from "./transport";
@@ -46,14 +46,15 @@ export async function listWorkspaceFiles(
     return localHits;
   }
 
-  const { data } = await api.GET("/v1/files/search", {
+  const { data, error } = await api.GET("/v1/files/search", {
     params: { query: { workspaceUri, query: rawQuery } },
   });
-  if (!data?.matches.length) return localHits;
+  if (error || !data?.matches.length) return localHits;
 
   const seen = new Set(localHits.map((e) => e.path));
   const merged = [...localHits];
   for (const match of data.matches) {
+    if (match.line != null) continue;
     if (seen.has(match.path)) continue;
     seen.add(match.path);
     merged.push({ name: basenameOfPath(match.path) || match.path, path: match.path, isDir: false });
@@ -167,7 +168,7 @@ async function fileToAttachment(
   file: File,
   imageExts: ReadonlySet<string>,
 ): Promise<PlatformAttachmentInput> {
-  const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+  const ext = fileExt(file.name);
   const isImage = file.type.startsWith("image/") || imageExts.has(ext);
   const previewUrl = isImage ? URL.createObjectURL(file) : undefined;
   let width: number | undefined;
@@ -233,7 +234,9 @@ export function subscribeAttachmentDrop(
     const files = Array.from(e.dataTransfer?.files ?? []);
     if (files.length === 0) return;
     e.preventDefault();
-    void Promise.all(files.map((f) => fileToAttachment(f, imageExts))).then(cb);
+    void Promise.all(files.map((f) => fileToAttachment(f, imageExts)))
+      .then(cb)
+      .catch(() => undefined);
   };
   window.addEventListener("dragover", onDragOver);
   window.addEventListener("drop", onDrop);

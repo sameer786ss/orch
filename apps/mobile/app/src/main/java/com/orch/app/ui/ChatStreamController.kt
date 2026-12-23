@@ -90,18 +90,37 @@ class ChatStreamController(
         _modelUi.value = ModelUi(models = list, selectedModelId = selected.id, thinkingEffort = effort)
     }
 
-    private fun persistModelConfig(threadId: String?) {
+    private fun resolveContextWindow(modelId: String?): Long =
+        _modelUi.value.models.firstOrNull { it.id == modelId }?.contextWindow
+            ?: OrchConstants.MODEL_CATALOG.firstOrNull { it.id == modelId }?.contextWindow
+            ?: 0L
+
+    private fun persistModelConfig(
+        threadId: String?,
+        prevModelId: String,
+        prevEffort: ThinkingLevel,
+    ) {
         val snap = _modelUi.value
         val modelId = snap.selectedModelId.takeIf { it.isNotBlank() } ?: return
         val effort = snap.thinkingEffort
+        val uid = core.currentUserId().orEmpty()
         threadConfigJob?.cancel()
         threadConfigJob = scope.launch {
-            preferences.setModelId(modelId)
-            preferences.setThinkingEffort(effort)
+            preferences.setModelId(uid, modelId)
+            preferences.setThinkingEffort(uid, effort)
             if (threadId != null) {
                 runCatchingSuspend {
                     core.api.updateThread(threadId, UpdateThreadRequest(modelId = modelId, thinkingLevel = effort))
-                }.onFailure(reportError)
+                }.onFailure { err ->
+                    _modelUi.update { cur ->
+                        if (chatState.value.threadId == threadId && cur.selectedModelId == modelId && cur.thinkingEffort == effort) {
+                            cur.copy(selectedModelId = prevModelId, thinkingEffort = prevEffort)
+                        } else {
+                            cur
+                        }
+                    }
+                    reportError(err)
+                }
             }
         }
     }
@@ -114,7 +133,7 @@ class ChatStreamController(
         defaultModelId = model.id
         defaultThinkingEffort = nextEffort
         _modelUi.value = current.copy(selectedModelId = model.id, thinkingEffort = nextEffort)
-        persistModelConfig(chatState.value.threadId)
+        persistModelConfig(chatState.value.threadId, current.selectedModelId, current.thinkingEffort)
     }
 
     fun selectThinkingEffort(effort: ThinkingLevel) {
@@ -124,7 +143,7 @@ class ChatStreamController(
         userChangedEffort = true
         defaultThinkingEffort = resolved
         _modelUi.value = current.copy(thinkingEffort = resolved)
-        persistModelConfig(chatState.value.threadId)
+        persistModelConfig(chatState.value.threadId, current.selectedModelId, current.thinkingEffort)
     }
 
     fun onWorkspaceSelected(workspaceUri: String, workspaceLabel: String) {
@@ -223,6 +242,7 @@ class ChatStreamController(
                             pendingInteractions = snap.pendingInteractions,
                             appliedSeq = snap.snapshotSeq,
                             promptTokens = snap.thread.lastPromptTokens,
+                            contextWindow = resolveContextWindow(snap.thread.modelId),
                             workspaceUri = snap.thread.workspaceUri,
                             workspaceLabel = snap.thread.workspaceLabel,
                             compacting = snap.blocks.any { b -> b is TimelineBlock.Compaction && b.status == "running" },
@@ -266,6 +286,7 @@ class ChatStreamController(
         if (trimmed.isEmpty() && pendingFiles.isEmpty()) return false
 
         val expectedThreadId = current.threadId
+        val startConversationKey = current.conversationKey
         var targetThreadId = expectedThreadId
         chatState.update { it.copy(sending = true, errorMessage = null) }
         _attachments.value = emptyList()
@@ -274,7 +295,7 @@ class ChatStreamController(
             runCatchingSuspend {
                 val attachmentsDto = uploader.encodeAll(pendingFiles, activeLimits())
                 val afterEncode = chatState.value
-                if (afterEncode.threadId != expectedThreadId) {
+                if (afterEncode.conversationKey != startConversationKey || afterEncode.threadId != expectedThreadId) {
                     return@runCatchingSuspend false
                 }
                 val modelId = _modelUi.value.selectedModelId.takeIf { it.isNotBlank() }
@@ -292,12 +313,17 @@ class ChatStreamController(
                         )
                     )
                     sessionsController.upsertThread(created)
-                    if (chatState.value.threadId != null) {
+                    if (chatState.value.conversationKey != startConversationKey || chatState.value.threadId != null) {
                         return@runCatchingSuspend false
                     }
                     targetThreadId = created.id
                     chatState.update {
-                        it.copy(threadId = created.id, thread = created, errorMessage = null)
+                        it.copy(
+                            threadId = created.id,
+                            thread = created,
+                            contextWindow = resolveContextWindow(created.modelId),
+                            errorMessage = null,
+                        )
                     }
                     created.id
                 }
@@ -334,8 +360,8 @@ class ChatStreamController(
                 true
             }.fold(
                 onSuccess = { accepted ->
-                    val stillOnSameThread = chatState.value.threadId == targetThreadId ||
-                        (expectedThreadId == null && chatState.value.threadId == null)
+                    val stillOnSameThread = chatState.value.conversationKey == startConversationKey &&
+                        (chatState.value.threadId == targetThreadId || (expectedThreadId == null && chatState.value.threadId == null))
                     if (stillOnSameThread) {
                         chatState.update { it.copy(sending = false) }
                         if (!accepted) restoreAttachments(pendingFiles)
@@ -344,8 +370,8 @@ class ChatStreamController(
                 },
                 onFailure = { err ->
                     OrchSentry.captureError(err, area = "chat", action = "send")
-                    val stillOnSameThread = chatState.value.threadId == targetThreadId ||
-                        (expectedThreadId == null && chatState.value.threadId == null)
+                    val stillOnSameThread = chatState.value.conversationKey == startConversationKey &&
+                        (chatState.value.threadId == targetThreadId || (expectedThreadId == null && chatState.value.threadId == null))
                     if (stillOnSameThread) {
                         restoreAttachments(pendingFiles)
                         chatState.update { it.copy(sending = false, errorMessage = err.toApiError().message) }
@@ -447,16 +473,22 @@ class ChatStreamController(
                 ?: OrchConstants.MODEL_CATALOG
                     .firstOrNull { it.id == _modelUi.value.selectedModelId }?.vision
                 ?: false
+            var runningBytes = _attachments.value.sumOf { it.size }
             val added = ArrayList<PendingAttachment>()
             for (desc in described) {
                 if (desc.size > activeLimits.maxAttachmentFileBytes) {
                     emitNotice("${desc.name} exceeds the file size limit.")
                     continue
                 }
+                if (runningBytes + desc.size > activeLimits.maxAttachmentTotalBytes) {
+                    emitNotice("Total attachments exceed the size limit.")
+                    break
+                }
                 if (desc.isImage && !modelSupportsVision) {
                     emitNotice("Selected model does not support image attachments.")
                     continue
                 }
+                runningBytes += desc.size
                 added += desc
             }
             if (added.isNotEmpty()) {
@@ -554,9 +586,12 @@ class ChatStreamController(
             is UserEvent.BlockDelta -> {
                 chatState.update { state ->
                     if (state.threadId != ev.threadId || ev.seq <= state.appliedSeq) return@update state
-                    val updated = state.blocks.map { b ->
-                        if (b is TimelineBlock.Response && b.id == ev.blockId) b.copy(text = b.text + ev.delta) else b
-                    }
+                    val idx = state.blocks.indexOfFirst { it.id == ev.blockId }
+                    if (idx < 0) return@update state.copy(appliedSeq = ev.seq)
+                    val target = state.blocks[idx] as? TimelineBlock.Response
+                        ?: return@update state.copy(appliedSeq = ev.seq)
+                    val updated = state.blocks.toMutableList()
+                    updated[idx] = target.copy(text = target.text + ev.delta)
                     state.copy(blocks = updated, appliedSeq = ev.seq)
                 }
             }
@@ -566,12 +601,11 @@ class ChatStreamController(
                 chatState.update { state ->
                     if (state.threadId != ev.threadId || ev.seq <= state.appliedSeq) return@update state
                     val updated = updateWorkedBlock(state.blocks, ev.blockId) { items ->
-                        items.map { item ->
-                            if (item is WorkedItem.Thought && item.id == ev.itemId) {
-                                item.copy(text = item.text + ev.delta)
-                            } else {
-                                item
-                            }
+                        val itemIdx = items.indexOfFirst { it.id == ev.itemId }
+                        if (itemIdx < 0) items
+                        else {
+                            val thought = items[itemIdx] as? WorkedItem.Thought ?: return@updateWorkedBlock items
+                            items.toMutableList().also { it[itemIdx] = thought.copy(text = thought.text + ev.delta) }
                         }
                     }
                     state.copy(blocks = updated, appliedSeq = ev.seq)
@@ -686,16 +720,27 @@ class ChatStreamController(
     }
 
     private fun upsertBlock(blocks: List<TimelineBlock>, block: TimelineBlock): List<TimelineBlock> {
-        val next = blocks.filterNot { it.id == block.id } + block
-        return next.sortedBy { it.seq }
+        val idx = blocks.indexOfFirst { it.id == block.id }
+        if (idx >= 0) {
+            val prevSeq = blocks[idx].seq
+            val next = blocks.toMutableList()
+            next[idx] = block
+            return if (prevSeq == block.seq) next else next.sortedBy { it.seq }
+        }
+        val next = blocks + block
+        return if (blocks.isEmpty() || block.seq >= blocks.last().seq) next else next.sortedBy { it.seq }
     }
 
     private inline fun updateWorkedBlock(
         blocks: List<TimelineBlock>,
         blockId: String,
         transform: (List<WorkedItem>) -> List<WorkedItem>,
-    ): List<TimelineBlock> =
-        blocks.map { b ->
-            if (b is TimelineBlock.Worked && b.id == blockId) b.copy(items = transform(b.items)) else b
-        }
+    ): List<TimelineBlock> {
+        val idx = blocks.indexOfFirst { it.id == blockId }
+        if (idx < 0) return blocks
+        val worked = blocks[idx] as? TimelineBlock.Worked ?: return blocks
+        val nextItems = transform(worked.items)
+        if (nextItems === worked.items) return blocks
+        return blocks.toMutableList().also { it[idx] = worked.copy(items = nextItems) }
+    }
 }

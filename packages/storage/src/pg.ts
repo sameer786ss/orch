@@ -151,6 +151,7 @@ export class PostgresOrchStorage implements OrchStorage, CloudGatewayStorage {
         error_message TEXT
       );
       CREATE INDEX IF NOT EXISTS idx_runs_thread_status ON runs (thread_id, status);
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_runs_thread_active ON runs (thread_id) WHERE status IN ('running', 'waiting_interaction');
       CREATE TABLE IF NOT EXISTS timeline_blocks (
         id TEXT PRIMARY KEY,
         thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
@@ -267,11 +268,45 @@ export class PostgresOrchStorage implements OrchStorage, CloudGatewayStorage {
         return { ok: true };
       }
 
-      await tx.insert(pgVerifiedUsers).values({
-        phoneHash,
-        firebaseUid,
-        createdAt: nowIso(),
-      });
+      const inserted = await tx
+        .insert(pgVerifiedUsers)
+        .values({
+          phoneHash,
+          firebaseUid,
+          createdAt: nowIso(),
+        })
+        .onConflictDoNothing()
+        .returning();
+      if (inserted[0]) {
+        return { ok: true };
+      }
+
+      const afterPhone = await tx
+        .select()
+        .from(pgVerifiedUsers)
+        .where(eq(pgVerifiedUsers.phoneHash, phoneHash))
+        .limit(1);
+      if (afterPhone[0]) {
+        if (afterPhone[0].firebaseUid !== firebaseUid) {
+          return { ok: false, existingFirebaseUid: afterPhone[0].firebaseUid };
+        }
+        return { ok: true };
+      }
+
+      const afterUid = await tx
+        .select()
+        .from(pgVerifiedUsers)
+        .where(eq(pgVerifiedUsers.firebaseUid, firebaseUid))
+        .for("update")
+        .limit(1);
+      if (afterUid[0]) {
+        await tx
+          .update(pgVerifiedUsers)
+          .set({ phoneHash })
+          .where(eq(pgVerifiedUsers.firebaseUid, firebaseUid));
+        return { ok: true };
+      }
+
       return { ok: true };
     });
   }
@@ -373,7 +408,6 @@ export class PostgresOrchStorage implements OrchStorage, CloudGatewayStorage {
       .onConflictDoUpdate({
         target: pgPushEndpoints.id,
         set: {
-          userId: input.userId,
           platform: input.platform,
           fcmToken: input.fcmToken ?? null,
           webSubscriptionJson: input.webSubscriptionJson ?? null,

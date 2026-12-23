@@ -230,6 +230,7 @@ export class DesktopAuthVault {
     const verifier = randomBytes(32).toString("base64url");
     const challenge = createHash("sha256").update(verifier).digest("base64url");
     const state = randomBytes(16).toString("base64url");
+    const epochAtStart = this.sessionEpoch;
 
     const listener = await startOneShotLoopback({
       path: "/auth-callback",
@@ -244,6 +245,7 @@ export class DesktopAuthVault {
           returnedState: searchParams.get("state")?.trim(),
           expectedState: state,
           verifier,
+          epochAtStart,
         });
       },
     });
@@ -264,8 +266,12 @@ export class DesktopAuthVault {
     returnedState: string | undefined;
     expectedState: string;
     verifier: string;
+    epochAtStart: number;
   }): Promise<void> {
     try {
+      if (this.sessionEpoch !== params.epochAtStart) {
+        return;
+      }
       if (params.errMsg) {
         throw new Error(params.errMsg);
       }
@@ -276,6 +282,9 @@ export class DesktopAuthVault {
       const { data, error, response } = await this.cloudClient.POST("/v1/auth/exchange", {
         body: { code: params.code, codeVerifier: params.verifier },
       });
+      if (this.sessionEpoch !== params.epochAtStart) {
+        return;
+      }
       if (error || !data) {
         throw toOrchHttpError(response.status, error);
       }
@@ -284,6 +293,9 @@ export class DesktopAuthVault {
         requireFirebaseApiKey(this.apiKey),
         data.customToken,
       );
+      if (this.sessionEpoch !== params.epochAtStart) {
+        return;
+      }
       const next: StoredVaultRecord = {
         refreshToken: session.refreshToken,
         idToken: session.idToken,
@@ -294,6 +306,9 @@ export class DesktopAuthVault {
       this.saveToDisk(next);
       this.events.onTokensChanged?.(this.toTokens(next));
     } catch (err) {
+      if (this.sessionEpoch !== params.epochAtStart) {
+        return;
+      }
       const message = err instanceof Error ? err.message : "Sign-in failed";
       Sentry.withScope((scope) => {
         scope.setTag("orch.area", "auth");
@@ -351,6 +366,9 @@ export class DesktopAuthVault {
             err instanceof Error ? err : new Error(String(err), { cause: err }),
           );
         });
+        if (!this.stored || this.stored.expiresAt <= Date.now()) {
+          return null;
+        }
         return this.toTokens(this.stored);
       }
     })().finally(() => {

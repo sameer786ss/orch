@@ -13,7 +13,7 @@ import {
 } from "@orch/protocol";
 import ignore from "ignore";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
@@ -56,8 +56,8 @@ export function resolveLocalWorkspacePath(
   relPath = ".",
 ): { rootReal: string; fullPath: string; relPath: string } {
   const rootReal = path.resolve(rootDir);
-  const cleaned = relPath.replace(/\\/g, "/").replace(/^\/+/, "");
-  const fullPath = path.resolve(rootReal, cleaned || ".");
+  const raw = relPath.trim();
+  const fullPath = path.resolve(rootReal, raw || ".");
   if (fullPath !== rootReal && !fullPath.startsWith(rootReal + path.sep)) {
     throw OrchError.badRequest(`Path escapes workspace root: ${relPath}`);
   }
@@ -141,6 +141,32 @@ interface LocalCommandMeta {
 
 type LocalCommandHandle = BgCommandEntry<LocalCommandMeta>;
 
+function killProcessTree(proc: ChildProcess, signal: NodeJS.Signals): void {
+  try {
+    if (process.platform !== "win32" && proc.pid) {
+      process.kill(-proc.pid, signal);
+    } else {
+      proc.kill(signal);
+    }
+  } catch {
+    try {
+      proc.kill(signal);
+    } catch {
+    }
+  }
+}
+
+function buildSanitizedCommandEnv(): NodeJS.ProcessEnv {
+  const blocked = /^(SENTRY_DSN|FIREBASE_API_KEY|NODE_OPTIONS|E2B_API_KEY|NVIDIA_API_KEY|GEMINI_API_KEYS|TAVILY_API_KEY|COMPOSIO_API_KEY|ASSEMBLYAI_API_KEY|DATABASE_URL|VAPID_PRIVATE_KEY|ACTION_TOKEN_SECRET)$/i;
+  const env: NodeJS.ProcessEnv = { TERM: "xterm-256color" };
+  for (const [k, v] of Object.entries(process.env)) {
+    if (v !== undefined && !blocked.test(k)) {
+      env[k] = v;
+    }
+  }
+  return env;
+}
+
 export class LocalExecRegistry {
   private readonly registry = new BgCommandRegistry<LocalCommandMeta>();
 
@@ -177,10 +203,7 @@ export class LocalExecRegistry {
   killAll(): void {
     for (const h of this.registry.values()) {
       if (!h.exited) {
-        try {
-          h.meta.proc.kill("SIGKILL");
-        } catch {
-        }
+        killProcessTree(h.meta.proc, "SIGKILL");
       }
     }
     this.registry.clear();
@@ -306,7 +329,11 @@ export class LocalExecDriver implements ExecutionDriver {
     depth?: number,
   ): Promise<{ entries: DirEntryDto[]; truncated: boolean }> {
     const { rootReal, fullPath } = resolveLocalWorkspacePath(this.cwd, dir);
-    if (!existsSync(fullPath)) {
+    const rootSt = await fs.lstat(fullPath).catch((err: NodeJS.ErrnoException) => {
+      if (err.code === "ENOENT") return null;
+      throw err;
+    });
+    if (!rootSt) {
       return { entries: [], truncated: false };
     }
     await assertNoSymlinkEscape(rootReal, fullPath);
@@ -360,7 +387,11 @@ export class LocalExecDriver implements ExecutionDriver {
       this.cwd,
       opts?.path ?? ".",
     );
-    if (!existsSync(rootReal)) return { matches: [], truncated: false };
+    const rootSt = await fs.stat(rootReal).catch((err: NodeJS.ErrnoException) => {
+      if (err.code === "ENOENT") return null;
+      throw err;
+    });
+    if (!rootSt) return { matches: [], truncated: false };
     await assertNoSymlinkEscape(rootReal, fullPath);
 
     const ig = await createIgnoreFilter(rootReal);
@@ -391,13 +422,15 @@ export class LocalExecDriver implements ExecutionDriver {
     await assertNoSymlinkEscape(rootReal, fullPath);
 
     const isWin = process.platform === "win32";
-    const shell = isWin ? getPowerShellConfig().shell : process.env.SHELL || "/bin/bash";
-    const args = isWin ? ["-NoProfile", "-Command", command] : ["-lc", command];
+    const ps = isWin ? getPowerShellConfig() : null;
+    const shell = ps ? ps.shell : process.env.SHELL || "/bin/bash";
+    const args = ps ? [...ps.argsPrefix, command] : ["-lc", command];
 
     const proc = spawn(shell, args, {
       cwd: fullPath,
-      env: { ...process.env, TERM: "xterm-256color" },
+      env: buildSanitizedCommandEnv(),
       stdio: ["pipe", "pipe", "pipe"],
+      detached: !isWin,
     });
     const handle = this.registry.register(proc);
     const waitMs = opts?.waitMs ?? COMMAND_FOREGROUND_TIMEOUT_MS;
@@ -443,13 +476,10 @@ export class LocalExecDriver implements ExecutionDriver {
   async killCommand(commandId: string): Promise<{ ok: true }> {
     const handle = this.registry.get(commandId);
     if (!handle.exited) {
-      handle.meta.proc.kill("SIGTERM");
+      killProcessTree(handle.meta.proc, "SIGTERM");
       const escalate = setTimeout(() => {
         if (!handle.exited) {
-          try {
-            handle.meta.proc.kill("SIGKILL");
-          } catch {
-          }
+          killProcessTree(handle.meta.proc, "SIGKILL");
         }
       }, 2000);
       escalate.unref();
@@ -502,22 +532,8 @@ export class LocalExecDriver implements ExecutionDriver {
   async searchFiles(query: string): Promise<{ matches: FileSearchMatchDto[]; truncated: boolean }> {
     const needle = query.trim();
     if (!needle) return { matches: [], truncated: false };
-    const { rootReal } = resolveLocalWorkspacePath(this.cwd, ".");
-    if (!existsSync(rootReal)) return { matches: [], truncated: false };
-    await assertNoSymlinkEscape(rootReal, rootReal);
-
-    const ig = await createIgnoreFilter(rootReal);
-    const allFiles = await fg("**/*", {
-      cwd: rootReal,
-      dot: true,
-      onlyFiles: true,
-      followSymbolicLinks: false,
-      ignore: Array.from(SKIP_DIRS).map((d) => `**/${d}/**`),
-    });
-    const filteredPaths = allFiles
-      .map(normalizeRel)
-      .filter((norm) => !ig.ignores(norm));
-
+    const { entries } = await this.listDir(".", 8);
+    const filteredPaths = entries.filter((e) => !e.isDir).map((e) => e.path);
     return mergeFileAndContentSearch(needle, filteredPaths, (q) => this.search(q));
   }
 

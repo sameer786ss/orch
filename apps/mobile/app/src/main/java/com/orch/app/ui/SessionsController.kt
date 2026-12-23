@@ -43,6 +43,11 @@ class SessionsController(
         commitMerged(list)
     }
 
+    private fun sortByUpdatedDesc(items: Iterable<ThreadSummary>): List<ThreadSummary> {
+        val withTs = items.map { it to sessionUpdatedMillis(it.updatedAt) }
+        return withTs.sortedByDescending { it.second }.map { it.first }
+    }
+
     fun upsertThread(thread: ThreadSummary) {
         if (thread.id in deleting) return
         deletedTombstones.remove(thread.id)
@@ -50,8 +55,7 @@ class SessionsController(
             mutatedDuringRefresh[thread.id] = thread
         }
         workspaceState.update { state ->
-            val updated = (state.sessions.filterNot { it.id == thread.id } + thread)
-                .sortedByDescending { sessionUpdatedMillis(it.updatedAt) }
+            val updated = sortByUpdatedDesc(state.sessions.filterNot { it.id == thread.id } + thread)
             state.copy(sessions = updated, sessionsFailed = false)
         }
     }
@@ -109,7 +113,7 @@ class SessionsController(
         }
         mutatedDuringRefresh.clear()
         deletedTombstones.clear()
-        val fresh = merged.values.sortedByDescending { sessionUpdatedMillis(it.updatedAt) }
+        val fresh = sortByUpdatedDesc(merged.values)
         workspaceState.update { state ->
             state.copy(
                 sessions = fresh,

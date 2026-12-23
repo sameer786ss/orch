@@ -81,14 +81,13 @@ class ArtifactLoader(
         cacheMutex.withLock {
             cacheEpoch += 1
             if (!root.exists()) return@withLock
+            val normWorkspace = normalizeWorkspacePath(workspace)
+            val wsDir = File(root, workspaceDirName(normWorkspace))
             if (path == ".") {
-                root.deleteRecursively()
-                root.mkdirs()
+                if (wsDir.exists()) wsDir.deleteRecursively()
             } else {
-                val key = cacheKey(workspace, path)
-                val folder = UUID.nameUUIDFromBytes(key.toByteArray(Charsets.UTF_8)).toString()
-                val dir = File(root, folder)
-                if (dir.exists()) dir.deleteRecursively()
+                val fileDir = File(wsDir, fileDirName(path))
+                if (fileDir.exists()) fileDir.deleteRecursively()
             }
         }
     }
@@ -282,14 +281,24 @@ class ArtifactLoader(
     }
 
     private fun utf8SafeLength(bytes: ByteArray): Int {
-        var len = bytes.size
-        while (len > 0 && (bytes[len - 1].toInt() and 0xC0) == 0x80) {
-            len -= 1
+        if (bytes.isEmpty()) return 0
+        var idx = bytes.size - 1
+        var continuations = 0
+        while (idx >= 0 && (bytes[idx].toInt() and 0xC0) == 0x80 && continuations < 3) {
+            idx -= 1
+            continuations += 1
         }
-        if (len > 0 && (bytes[len - 1].toInt() and 0xC0) == 0xC0) {
-            len -= 1
+        if (idx < 0) return bytes.size
+        val lead = bytes[idx].toInt() and 0xFF
+        val expectedLen = when {
+            lead < 0x80 -> 1
+            (lead and 0xE0) == 0xC0 -> 2
+            (lead and 0xF0) == 0xE0 -> 3
+            (lead and 0xF8) == 0xF0 -> 4
+            else -> return bytes.size
         }
-        return len
+        val actualLen = bytes.size - idx
+        return if (actualLen < expectedLen) idx else bytes.size
     }
 
     private suspend fun copyContentUri(uri: Uri, key: String, name: String): File =
@@ -316,22 +325,26 @@ class ArtifactLoader(
     private suspend fun cachedOrFetch(workspace: String, path: String, name: String): File {
         val existing = cacheMutex.withLock {
             ensureRootLocked()
-            targetFileLocked(workspace, path, name).takeIf { it.isFile && it.length() > 0L }
+            targetFileLocked(workspace, path, name).takeIf { it.isFile }
         }
         return existing ?: writeAndCommit(workspace, path, name) { partial ->
             core.fileBinaryToFile(workspace, path, partial.absolutePath)
         }
     }
 
-    private fun cacheKey(workspace: String, path: String): String = when {
-        path.startsWith("content://") -> "local-uri|$path"
-        else -> "${normalizeWorkspacePath(workspace)}|${normalizeFilePath(path)}"
+    private fun workspaceDirName(workspace: String): String =
+        UUID.nameUUIDFromBytes(workspace.toByteArray(Charsets.UTF_8)).toString()
+
+    private fun fileDirName(path: String): String {
+        val key = if (path.startsWith("content://")) "local-uri|$path" else normalizeFilePath(path)
+        return UUID.nameUUIDFromBytes(key.toByteArray(Charsets.UTF_8)).toString()
     }
 
     private fun targetFileLocked(workspace: String, path: String, name: String): File {
-        val folder = UUID.nameUUIDFromBytes(cacheKey(workspace, path).toByteArray(Charsets.UTF_8)).toString()
+        val wsFolder = if (path.startsWith("content://")) "local-uri" else workspaceDirName(normalizeWorkspacePath(workspace))
+        val dir = File(File(root, wsFolder), fileDirName(path)).apply { mkdirs() }
         val safe = name.replace(UNSAFE, "_").trim('.').take(100).ifEmpty { "file" }
-        return File(File(root, folder).apply { mkdirs() }, safe)
+        return File(dir, safe)
     }
 
     private suspend fun writeAndCommit(

@@ -667,7 +667,7 @@ export interface components {
             command: string;
             cwd: string;
             status: components["schemas"]["InteractionStatus"];
-            decision?: components["schemas"]["ApprovalDecision"] & unknown;
+            decision?: components["schemas"]["ApprovalDecision"] | null;
             createdAt: string;
             resolvedAt?: string | null;
         } | {
@@ -760,7 +760,7 @@ export interface components {
             modelId: string;
             thinkingLevel: components["schemas"]["ThinkingLevel"];
             activeRunId?: string | null;
-            activeRunStatus?: components["schemas"]["RunStatus"] & unknown;
+            activeRunStatus?: components["schemas"]["RunStatus"] | null;
             taskStatus?: components["schemas"]["ThreadStatus"];
             lastPromptTokens: number;
             createdAt: string;
@@ -993,7 +993,7 @@ export interface components {
             type: "status_updated";
             seq: number;
             threadId: string;
-            status: components["schemas"]["ThreadStatus"] & unknown;
+            status: components["schemas"]["ThreadStatus"] | null;
         } | {
             /** @enum {string} */
             type: "budget_updated";
@@ -1105,6 +1105,9 @@ export interface components {
                 [key: string]: unknown;
             }[];
             stream?: boolean;
+            max_tokens?: number;
+            /** @enum {number} */
+            n?: 1;
         } & {
             [key: string]: unknown;
         };

@@ -38,13 +38,20 @@ export function classifyViewerKind(
   const ext = fileExt(filePath);
   const lowerMime = (mime ?? "").toLowerCase();
 
+  if (isBinary) {
+    if (PDF_VIEWER_EXTS.has(ext) || lowerMime === "application/pdf") return "pdf";
+    if (IMAGE_VIEWER_EXTS.has(ext) || lowerMime.startsWith("image/")) return "image";
+    if (VIDEO_VIEWER_EXTS.has(ext) || lowerMime.startsWith("video/")) return "video";
+    if (AUDIO_VIEWER_EXTS.has(ext) || lowerMime.startsWith("audio/")) return "audio";
+    return "binary";
+  }
   if (MARKDOWN_VIEWER_EXTS.has(ext) || lowerMime.startsWith("text/markdown")) return "markdown";
-  if (TEXT_CODE_EXTS.has(ext) && !isBinary) return "text";
+  if (TEXT_CODE_EXTS.has(ext)) return "text";
   if (PDF_VIEWER_EXTS.has(ext) || lowerMime === "application/pdf") return "pdf";
   if (IMAGE_VIEWER_EXTS.has(ext) || lowerMime.startsWith("image/")) return "image";
   if (VIDEO_VIEWER_EXTS.has(ext) || lowerMime.startsWith("video/")) return "video";
   if (AUDIO_VIEWER_EXTS.has(ext) || lowerMime.startsWith("audio/")) return "audio";
-  if (isBinary || BINARY_VIEWER_EXTS.has(ext)) return "binary";
+  if (BINARY_VIEWER_EXTS.has(ext)) return "binary";
   return "text";
 }
 

@@ -99,10 +99,12 @@ export function useCloudEvents() {
           "warning",
         );
         lastEventIdRef.current = undefined;
+        void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap });
         void queryClient.invalidateQueries({ queryKey: queryKeys.threads });
         void queryClient.invalidateQueries({ queryKey: queryKeys.budget });
         void queryClient.invalidateQueries({ queryKey: queryKeys.workspaces });
         void queryClient.invalidateQueries({ queryKey: queryKeys.connectors });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.policies });
         void queryClient.invalidateQueries({ queryKey: ["files"] });
         void useChatStore.getState().refreshCurrentThread();
         return;

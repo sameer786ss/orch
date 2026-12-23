@@ -43,6 +43,7 @@ export class CloudAuthService {
   constructor(
     private readonly config: GatewayAuthConfig,
     private readonly storage: CloudGatewayStorage,
+    private readonly onError?: (err: unknown, context: string) => void,
   ) {
     if (getApps().length === 0) {
       initializeApp({ projectId: config.vertexProjectId });
@@ -54,7 +55,7 @@ export class CloudAuthService {
   }
 
   private hashPhone(phoneE164: string): string {
-    return createHash("sha256")
+    return createHmac("sha256", this.config.actionTokenSecret)
       .update(`orch-phone-v1:${this.config.vertexProjectId}:${phoneE164}`)
       .digest("hex");
   }
@@ -137,7 +138,6 @@ export class CloudAuthService {
 
     const claim = await this.storage.claimVerifiedUserPhone(phoneHash, uid);
     if (!claim.ok) {
-      await this.auth.deleteUser(uid).catch(() => undefined);
       throw OrchError.conflict(
         "This phone number is already linked to another Orch account.",
         ERROR_CODES.PHONE_ALREADY_USED,
@@ -203,16 +203,9 @@ export class CloudAuthService {
       throw OrchError.unauthenticated("Missing Authorization Bearer token");
     }
     const user = await this.verifyBearerToken(rawIdToken);
-    if (!user.phoneNumber) {
-      throw OrchError.forbidden(
-        "Verified phone number is required",
-        ERROR_CODES.PHONE_VERIFICATION_REQUIRED,
-      );
-    }
-    await this.ensurePhoneUniqueness(user.id, user.phoneNumber);
     await this.auth
       .setCustomUserClaims(user.id, { orch_verified: true })
-      .catch(() => undefined);
+      .catch((err) => this.onError?.(err, "setCustomUserClaims"));
 
     const cookieValue = await this.auth.createSessionCookie(rawIdToken, {
       expiresIn: SESSION_COOKIE_MAX_AGE_MS,
@@ -228,27 +221,27 @@ export class CloudAuthService {
   async abandonUnverifiedAccount(rawHeaderOrToken: string): Promise<void> {
     const raw = rawHeaderOrToken.replace(/^Bearer\s+/i, "").trim();
     if (!raw) return;
-    const decoded = await this.auth.verifyIdToken(raw, false).catch(() => null);
+    const decoded = await this.auth.verifyIdToken(raw, true).catch(() => null);
     if (!decoded) return;
+    const identities = (decoded.firebase?.identities ?? {}) as Record<string, unknown>;
+    const hasGoogle =
+      decoded.firebase?.sign_in_provider === "google.com" ||
+      Array.isArray(identities["google.com"]);
+    if (!hasGoogle) return;
     const hasPhone =
       typeof decoded.phone_number === "string" &&
       E164_RE.test(decoded.phone_number.trim());
     if (!hasPhone) {
-      await this.auth.deleteUser(decoded.uid).catch(() => undefined);
+      await this.auth.deleteUser(decoded.uid).catch((err) =>
+        this.onError?.(err, "abandonUnverifiedAccount"),
+      );
     }
   }
 
   async createHandoffCode(user: VerifiedUser, codeChallenge: string): Promise<string> {
-    if (!user.phoneNumber) {
-      throw OrchError.forbidden(
-        "Verified phone number is required",
-        ERROR_CODES.PHONE_VERIFICATION_REQUIRED,
-      );
-    }
-    await this.ensurePhoneUniqueness(user.id, user.phoneNumber);
     await this.auth
       .setCustomUserClaims(user.id, { orch_verified: true })
-      .catch(() => undefined);
+      .catch((err) => this.onError?.(err, "setCustomUserClaims"));
 
     const now = Date.now();
     await this.storage.cleanupExpiredHandoffs(new Date(now).toISOString());

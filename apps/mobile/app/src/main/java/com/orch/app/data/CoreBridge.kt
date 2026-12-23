@@ -112,7 +112,8 @@ class OrchRemoteApi(
         val path = url.encodedPath
         return path != "/health" &&
             path != "/v1/auth/exchange" &&
-            path != "/v1/auth/logout"
+            path != "/v1/auth/logout" &&
+            path != "/v1/auth/abandon"
     }
 
     private suspend fun executeAuthed(
@@ -142,7 +143,12 @@ class OrchRemoteApi(
     }
 
     private fun toApiErrorResponse(resp: Response): OrchApiException {
-        val raw = runCatching { resp.body.string() }.getOrDefault("")
+        val raw = runCatching {
+            val source = resp.body.source()
+            source.request(MAX_ERROR_BODY_BYTES + 1L)
+            val take = minOf(source.buffer.size, MAX_ERROR_BODY_BYTES)
+            source.buffer.snapshot(take.toInt()).utf8()
+        }.getOrDefault("")
         val parsed = runCatching { OrchJson.decodeFromString(ApiError.serializer(), raw) }.getOrNull()
         val isHtml = raw.trimStart().startsWith("<", ignoreCase = true) ||
             resp.header("Content-Type")?.contains("text/html", ignoreCase = true) == true
@@ -386,53 +392,79 @@ class OrchRemoteApi(
         path: String,
         lastEventId: String?,
     ): Flow<T> = flow {
-        val resp = executeAuthed(
-            client = streamHttp,
-            buildUrl = { "$cleanBaseUrl$path".toHttpUrl() },
-            configure = {
-                get()
-                header("Accept", "text/event-stream")
-                if (!lastEventId.isNullOrBlank()) {
-                    header("Last-Event-ID", lastEventId)
-                }
-            },
-        )
-        resp.use { response ->
-            if (!response.isSuccessful) throw toApiErrorResponse(response)
-            val source = response.body.source()
-            var eventName = ""
-            val dataBuf = StringBuilder()
+        val url = "$cleanBaseUrl$path".toHttpUrl()
+        val needsAuth = requiresAuth(url)
 
-            suspend fun dispatchEvent() {
-                if (dataBuf.isEmpty()) {
-                    eventName = ""
-                    return
-                }
-                val data = dataBuf.toString()
-                val ev = eventName
-                dataBuf.setLength(0)
-                eventName = ""
-                if (data.isBlank() || data == "heartbeat" || ev == "heartbeat") return
-                try {
-                    emit(OrchJson.decodeFromString(serializer, data))
-                } catch (e: SerializationException) {
-                    throw OrchApiException(0, "PROTOCOL_ERROR", "Malformed SSE frame: ${e.message}")
-                }
+        suspend fun openCall(forceRefresh: Boolean): Pair<okhttp3.Call, Response> {
+            val builder = Request.Builder().url(url).get().header("Accept", "text/event-stream")
+            if (!lastEventId.isNullOrBlank()) {
+                builder.header("Last-Event-ID", lastEventId)
             }
+            if (needsAuth) {
+                builder.header("Authorization", "Bearer ${tokenLoader!!.invoke(forceRefresh)}")
+            }
+            val call = streamHttp.newCall(builder.build())
+            return call to call.awaitResponse()
+        }
 
-            while (currentCoroutineContext().isActive) {
-                val line = source.readUtf8Line() ?: break
-                when {
-                    line.isEmpty() -> dispatchEvent()
-                    line.startsWith(":") -> Unit
-                    line.startsWith("event:") -> eventName = line.substring(6).trim()
-                    line.startsWith("data:") -> {
-                        if (dataBuf.isNotEmpty()) dataBuf.append('\n')
-                        dataBuf.append(line.substring(5).trimStart())
+        var pair = openCall(false)
+        if (pair.second.code == 401 && needsAuth) {
+            pair.second.close()
+            pair = openCall(true)
+        }
+        val (activeCall, resp) = pair
+        val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+            if (cause is CancellationException) activeCall.cancel()
+        }
+        try {
+            resp.use { response ->
+                if (!response.isSuccessful) throw toApiErrorResponse(response)
+                val source = response.body.source()
+                var eventName = ""
+                val dataBuf = StringBuilder()
+
+                suspend fun dispatchEvent() {
+                    if (dataBuf.isEmpty()) {
+                        eventName = ""
+                        return
+                    }
+                    val data = dataBuf.toString()
+                    val ev = eventName
+                    dataBuf.setLength(0)
+                    eventName = ""
+                    if (data.isBlank() || data == "heartbeat" || ev == "heartbeat") return
+                    if (ev == "error") {
+                        val parsedErr = runCatching {
+                            OrchJson.decodeFromString(ApiError.serializer(), data)
+                        }.getOrNull()
+                        throw OrchApiException(
+                            statusCode = 500,
+                            code = parsedErr?.code ?: "STREAM_ERROR",
+                            message = parsedErr?.error ?: data,
+                        )
+                    }
+                    try {
+                        emit(OrchJson.decodeFromString(serializer, data))
+                    } catch (e: SerializationException) {
+                        throw OrchApiException(0, "PROTOCOL_ERROR", "Malformed SSE frame: ${e.message}")
+                    }
+                }
+
+                while (currentCoroutineContext().isActive) {
+                    val line = source.readUtf8Line() ?: break
+                    when {
+                        line.isEmpty() -> dispatchEvent()
+                        line.startsWith(":") -> Unit
+                        line.startsWith("event:") -> eventName = line.substring(6).trim()
+                        line.startsWith("data:") -> {
+                            if (dataBuf.isNotEmpty()) dataBuf.append('\n')
+                            dataBuf.append(line.substring(5).trimStart())
+                        }
                     }
                 }
             }
-            dispatchEvent()
+        } finally {
+            cancelHandle?.dispose()
         }
     }.flowOn(Dispatchers.IO)
 
@@ -493,6 +525,7 @@ class CoreBridge(val authManager: AuthManager) {
     private data class FileIndexEntry(
         val entries: List<DirEntry>,
         val truncated: Boolean,
+        val cachedAtMs: Long,
     )
 
     private val eventsLock = Any()
@@ -502,7 +535,7 @@ class CoreBridge(val authManager: AuthManager) {
     private var lastEventId: String? = null
     @Volatile
     private var eventsActive = false
-    private val userEventChannel = Channel<UserEvent>(Channel.UNLIMITED)
+    private val userEventChannel = Channel<UserEvent>(capacity = 512)
     val userEvents: Flow<UserEvent> = userEventChannel.receiveAsFlow()
 
     private val dictationLock = Any()
@@ -517,18 +550,25 @@ class CoreBridge(val authManager: AuthManager) {
     private val terminalConnections = ConcurrentHashMap<String, TerminalConnection>()
 
     private val fileCacheLock = Any()
-    private val fileIndexCache = HashMap<String, FileIndexEntry>()
+    private val fileIndexCache = LinkedHashMap<String, FileIndexEntry>(MAX_CACHED_FILE_INDEXES, 0.75f, true)
     private val fileCacheEpochs = HashMap<String, Long>()
 
     @Volatile
     private var shutdownStarted = false
+
+    private fun closeAllTerminals() {
+        val ids = synchronized(terminalLock) {
+            (terminalPending.keys + terminalConnections.keys).toList()
+        }
+        ids.forEach(::terminalClose)
+    }
 
     init {
         authManager.setOnSessionResetListener(this) {
             setEventsActive(false)
             lastEventId = null
             dictationCancel()
-            terminalConnections.keys.toList().forEach(::terminalClose)
+            closeAllTerminals()
             synchronized(fileCacheLock) {
                 fileIndexCache.clear()
                 fileCacheEpochs.clear()
@@ -552,17 +592,33 @@ class CoreBridge(val authManager: AuthManager) {
         }
     }
 
+    private fun putFileIndexEntryLocked(key: String, entry: FileIndexEntry) {
+        fileIndexCache[key] = entry
+        while (fileIndexCache.size > MAX_CACHED_FILE_INDEXES) {
+            val eldest = fileIndexCache.entries.iterator().next().key
+            fileIndexCache.remove(eldest)
+        }
+    }
+
     private suspend fun getWorkspaceFileIndex(workspace: String): FileIndexEntry {
         val key = normalizeWorkspacePath(workspace)
+        val now = System.currentTimeMillis()
         val epoch = synchronized(fileCacheLock) {
-            fileIndexCache[key]?.let { return it }
+            val cached = fileIndexCache[key]
+            if (cached != null && now - cached.cachedAtMs < FILE_INDEX_TTL_MS) {
+                return cached
+            }
             fileCacheEpochs[key] ?: 0L
         }
         val res = api.listFiles(key)
-        val entry = FileIndexEntry(entries = res.propertyEntries, truncated = res.truncated)
+        val entry = FileIndexEntry(
+            entries = res.propertyEntries,
+            truncated = res.truncated,
+            cachedAtMs = System.currentTimeMillis(),
+        )
         synchronized(fileCacheLock) {
             if ((fileCacheEpochs[key] ?: 0L) == epoch) {
-                fileIndexCache[key] = entry
+                putFileIndexEntryLocked(key, entry)
             }
         }
         return entry
@@ -630,10 +686,14 @@ class CoreBridge(val authManager: AuthManager) {
         val epoch = if (dir.isNullOrBlank()) synchronized(fileCacheLock) { fileCacheEpochs[key] ?: 0L } else 0L
         val res = api.listFiles(key, dir)
         if (dir.isNullOrBlank()) {
-            val entry = FileIndexEntry(entries = res.propertyEntries, truncated = res.truncated)
+            val entry = FileIndexEntry(
+                entries = res.propertyEntries,
+                truncated = res.truncated,
+                cachedAtMs = System.currentTimeMillis(),
+            )
             synchronized(fileCacheLock) {
                 if ((fileCacheEpochs[key] ?: 0L) == epoch) {
-                    fileIndexCache[key] = entry
+                    putFileIndexEntryLocked(key, entry)
                 }
             }
         }
@@ -699,6 +759,7 @@ class CoreBridge(val authManager: AuthManager) {
             } catch (err: Throwable) {
                 OrchSentry.captureError(err, area = "dictation", action = "ws_write")
                 onEvent(DictationEvent.Error(err.message ?: "Dictation stream disconnected"))
+                emitStoppedOnce()
                 readJob.cancel()
                 session.close(1011, "Write failed")
             }
@@ -1014,7 +1075,7 @@ class CoreBridge(val authManager: AuthManager) {
                             if (ev.seq > 0L) {
                                 lastEventId = ev.seq.toString()
                             }
-                            userEventChannel.trySend(ev)
+                            userEventChannel.send(ev)
                         }
                     if (authRejected) {
                         withContext(Dispatchers.Main.immediate) {
@@ -1041,7 +1102,14 @@ class CoreBridge(val authManager: AuthManager) {
         setEventsActive(false)
         userEventChannel.close()
         dictationCancel()
-        terminalConnections.keys.toList().forEach(::terminalClose)
+        closeAllTerminals()
         scope.cancel()
     }
+
+    private companion object {
+        const val MAX_CACHED_FILE_INDEXES = 16
+        const val FILE_INDEX_TTL_MS = 60_000L
+    }
 }
+
+private const val MAX_ERROR_BODY_BYTES = 64L * 1024L

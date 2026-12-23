@@ -23,6 +23,7 @@ import type { BudgetService } from "./budget.ts";
 const TOOLKIT_CATALOG_TTL_MS = 15 * 60_000;
 const TOOLKIT_CATALOG_LIMIT = 50;
 const MAX_CATALOG_PAGES = 20;
+const MAX_SESSION_OWNERS = 5_000;
 
 export interface GatewayProviderConfig {
   nvidiaApiKey: string;
@@ -47,6 +48,7 @@ export class CloudGateways {
   private geminiCursor = 0;
   private toolkitCatalogCache: { expiresAt: number; items: CatalogToolkitEntry[] } | null = null;
   private toolkitCatalogInflight: Promise<CatalogToolkitEntry[]> | null = null;
+  private readonly sessionOwners = new Map<string, string>();
 
   constructor(
     private readonly config: GatewayProviderConfig,
@@ -120,9 +122,12 @@ export class CloudGateways {
         seen.add(key);
 
         const rawCategories = item.meta?.categories ?? [];
-        const categories = rawCategories
-          .map((cat) => (typeof cat === "string" ? cat : cat?.name ?? cat?.id ?? "").trim())
-          .filter((name, idx, arr) => name.length > 0 && arr.indexOf(name) === idx);
+        const categorySet = new Set<string>();
+        for (const cat of rawCategories) {
+          const val = (typeof cat === "string" ? cat : cat?.name ?? cat?.id ?? "").trim();
+          if (val) categorySet.add(val);
+        }
+        const categories = Array.from(categorySet);
 
         const name = item.name?.trim() || slug;
         const description = item.meta?.description?.trim() || `${name} integration`;
@@ -213,6 +218,16 @@ export class CloudGateways {
     return [...connected, ...available];
   }
 
+  private rememberSessionOwner(sessionId: string, userId: string): void {
+    if (this.sessionOwners.has(sessionId)) {
+      this.sessionOwners.delete(sessionId);
+    } else if (this.sessionOwners.size >= MAX_SESSION_OWNERS) {
+      const oldest = this.sessionOwners.keys().next().value;
+      if (oldest) this.sessionOwners.delete(oldest);
+    }
+    this.sessionOwners.set(sessionId, userId);
+  }
+
   async getComposioMetaTools(
     userId: string,
     signal?: AbortSignal,
@@ -221,6 +236,7 @@ export class CloudGateways {
     const session = await this.composioClient.sessions.create(userId, {
       manageConnections: true,
     });
+    this.rememberSessionOwner(session.sessionId, userId);
     const tools = (await session.tools()) as unknown as Record<string, unknown>[];
     return {
       sessionId: session.sessionId,
@@ -234,9 +250,11 @@ export class CloudGateways {
     signal?: AbortSignal,
   ): Promise<{ successful: boolean; data: unknown; error?: string | null }> {
     if (signal?.aborted) throw OrchError.badRequest("Tool execution aborted");
-    const session = await this.composioClient.sessions.use(input.sessionId).catch(async () =>
-      this.composioClient.sessions.create(userId, { manageConnections: true }),
-    );
+    const owner = this.sessionOwners.get(input.sessionId);
+    if (!owner || owner !== userId) {
+      throw OrchError.notFound("Composio session not found");
+    }
+    const session = await this.composioClient.sessions.use(input.sessionId);
     const res = await session.execute(input.toolName, input.arguments);
     return {
       successful: res.resultType === "completed",
@@ -286,30 +304,6 @@ export class CloudGateways {
     await this.composioClient.connectedAccounts.delete(connectionId);
   }
 
-  private async recordProxyUsage(
-    userId: string,
-    modelId: string,
-    rawData: string,
-  ): Promise<void> {
-    const jsonStr = rawData.trim();
-    if (!jsonStr || jsonStr === "[DONE]") return;
-    try {
-      const parsed = JSON.parse(jsonStr) as {
-        usage?: { prompt_tokens?: number; completion_tokens?: number };
-      };
-      if (!parsed.usage) return;
-      const status = await this.budget.recordUsage(userId, {
-        input: parsed.usage.prompt_tokens ?? 0,
-        output: parsed.usage.completion_tokens ?? 0,
-        modelId,
-      });
-      this.events.publishUser(userId, { type: "budget_updated", budget: status });
-    } catch (err) {
-      if (err instanceof SyntaxError) return;
-      this.onError?.(err, "recordProxyStreamUsage");
-    }
-  }
-
   async proxyChatCompletions(
     userId: string,
     rawBody: GatewayChatCompletionsRequestDto,
@@ -326,46 +320,63 @@ export class CloudGateways {
     }
 
     const targetBase = isUtility ? GEMINI_OPENAI_BASE_URL : NVIDIA_BASE_URL;
-    const targetKey = isUtility ? this.nextGeminiKey() : this.config.nvidiaApiKey;
-
     const isStream = rawBody.stream === true;
     const body = {
       ...rawBody,
+      model: modelId,
       ...(isStream && isBilled ? { stream_options: { include_usage: true } } : {}),
     };
-
-    const upstream = await fetch(`${targetBase}/chat/completions`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${targetKey}`,
-      },
-      body: JSON.stringify(body),
-      signal,
-    });
+    const serializedBody = JSON.stringify(body);
+    const maxAttempts = isUtility ? this.config.geminiApiKeys.length : 1;
+    let upstream!: Response;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const targetKey = isUtility ? this.nextGeminiKey() : this.config.nvidiaApiKey;
+      upstream = await fetch(`${targetBase}/chat/completions`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${targetKey}`,
+        },
+        body: serializedBody,
+        signal,
+      });
+      if (
+        !isUtility ||
+        attempt === maxAttempts - 1 ||
+        (upstream.status !== 429 && upstream.status < 500)
+      ) {
+        break;
+      }
+      await upstream.body?.cancel().catch(() => undefined);
+    }
 
     const contentType = upstream.headers.get("content-type") || "application/json";
     const upstreamIsSse = contentType.toLowerCase().includes("text/event-stream");
 
     if (!upstream.ok || !isStream || !upstreamIsSse || !upstream.body) {
-      if (upstream.ok && !upstreamIsSse && isBilled) {
-        const clone = upstream.clone();
-        void clone
-          .json()
-          .then(async (payload: unknown) => {
-            const usage = (
-              payload as { usage?: { prompt_tokens?: number; completion_tokens?: number } }
-            )?.usage;
-            if (usage) {
-              const status = await this.budget.recordUsage(userId, {
-                input: usage.prompt_tokens ?? 0,
-                output: usage.completion_tokens ?? 0,
-                modelId,
-              });
-              this.events.publishUser(userId, { type: "budget_updated", budget: status });
-            }
-          })
-          .catch((err) => this.onError?.(err, "recordProxyUsage"));
+      if (upstream.ok && !upstreamIsSse && isBilled && upstream.body) {
+        const rawText = await upstream.text();
+        try {
+          const payload = JSON.parse(rawText) as {
+            usage?: { prompt_tokens?: number; completion_tokens?: number };
+          };
+          if (payload.usage) {
+            const status = await this.budget.recordUsage(userId, {
+              input: payload.usage.prompt_tokens ?? 0,
+              output: payload.usage.completion_tokens ?? 0,
+              modelId,
+            });
+            this.events.publishUser(userId, { type: "budget_updated", budget: status });
+          }
+        } catch (err) {
+          if (!(err instanceof SyntaxError)) {
+            this.onError?.(err, "recordProxyUsage");
+          }
+        }
+        return new Response(rawText, {
+          status: upstream.status,
+          headers: { "Content-Type": contentType },
+        });
       }
       return new Response(upstream.body, {
         status: upstream.status,
@@ -385,28 +396,51 @@ export class CloudGateways {
     }
 
     const decoder = new TextDecoder("utf-8", { fatal: false });
-    let pendingUsage = Promise.resolve();
+    const usageState: { lastUsage: { input: number; output: number } | null } = {
+      lastUsage: null,
+    };
     const parser = createParser({
       onEvent: (ev) => {
-        if (ev.data) {
-          pendingUsage = pendingUsage.then(() =>
-            this.recordProxyUsage(userId, modelId, ev.data),
-          );
+        const jsonStr = ev.data?.trim();
+        if (!jsonStr || jsonStr === "[DONE]") return;
+        try {
+          const parsed = JSON.parse(jsonStr) as {
+            usage?: { prompt_tokens?: number; completion_tokens?: number };
+          };
+          if (parsed.usage) {
+            usageState.lastUsage = {
+              input: parsed.usage.prompt_tokens ?? 0,
+              output: parsed.usage.completion_tokens ?? 0,
+            };
+          }
+        } catch {
         }
       },
     });
-    const drainTail = async () => {
+    const flushUsage = async () => {
       const tail = decoder.decode();
       if (tail) parser.feed(tail);
-      await pendingUsage;
+      const recorded = usageState.lastUsage;
+      if (!recorded) return;
+      usageState.lastUsage = null;
+      try {
+        const status = await this.budget.recordUsage(userId, {
+          input: recorded.input,
+          output: recorded.output,
+          modelId,
+        });
+        this.events.publishUser(userId, { type: "budget_updated", budget: status });
+      } catch (err) {
+        this.onError?.(err, "recordProxyStreamUsage");
+      }
     };
     const inspectStream = new TransformStream<Uint8Array, Uint8Array>({
       transform(chunk, controller) {
         controller.enqueue(chunk);
         parser.feed(decoder.decode(chunk, { stream: true }));
       },
-      flush: drainTail,
-      cancel: drainTail,
+      flush: flushUsage,
+      cancel: flushUsage,
     });
 
     return new Response(upstream.body.pipeThrough(inspectStream), {

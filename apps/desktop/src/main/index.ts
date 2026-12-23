@@ -66,10 +66,10 @@ Sentry.init({
   dsn: process.env.SENTRY_DSN?.trim() || undefined,
   release: `orch-desktop@${app.getVersion()}`,
   environment: app.isPackaged ? "production" : "development",
-  tracesSampleRate: 1.0,
+  tracesSampleRate: app.isPackaged ? 0.2 : 1.0,
   attachStacktrace: true,
-  includeLocalVariables: true,
-  enableRendererProfiling: true,
+  includeLocalVariables: false,
+  enableRendererProfiling: !app.isPackaged,
   integrations: [
     Sentry.consoleLoggingIntegration({ levels: ["warn", "error"] }),
   ],
@@ -102,20 +102,30 @@ function syncMainSentryUser(tokens: DesktopAuthTokens | null): void {
   }
   Sentry.setUser({
     id: tokens.user.id,
-    email: tokens.user.email,
-    username: tokens.user.name ?? undefined,
+    email: tokens.user.email ?? undefined,
+    username: tokens.user.displayName ?? undefined,
   });
 }
 
 let authSyncSeq = 0;
 const pendingAuthAcks = new Map<number, () => void>();
+const AUTH_ACK_TIMEOUT_MS = 5_000;
 
 function syncUtilityTokens(tokens: DesktopAuthTokens | null): Promise<void> {
   const proc = backendProc;
   if (!proc) return Promise.resolve();
   const requestId = ++authSyncSeq;
   return new Promise<void>((resolve) => {
-    pendingAuthAcks.set(requestId, resolve);
+    const timer = setTimeout(() => {
+      if (pendingAuthAcks.delete(requestId)) {
+        resolve();
+      }
+    }, AUTH_ACK_TIMEOUT_MS);
+    timer.unref?.();
+    pendingAuthAcks.set(requestId, () => {
+      clearTimeout(timer);
+      resolve();
+    });
     proc.postMessage({ type: "auth-tokens", tokens, requestId });
   });
 }

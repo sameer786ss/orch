@@ -27,16 +27,17 @@ function shouldReloadForChunkError(): boolean {
   }
 }
 
-export function lazyWithReload<P extends object = object>(
-  importer: () => Promise<{ default: ComponentType<P> }>,
-): LazyExoticComponent<ComponentType<P>> {
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function lazyWithReload<T extends ComponentType<any>>(
+  importer: () => Promise<{ default: T }>,
+): LazyExoticComponent<T> {
   return lazy(async () => {
     try {
       return await importer();
     } catch (error) {
       if (isChunkLoadError(error) && shouldReloadForChunkError()) {
         window.location.reload();
-        return await new Promise<{ default: ComponentType<P> }>(() => {});
+        return await new Promise<{ default: T }>(() => {});
       }
       throw error;
     }

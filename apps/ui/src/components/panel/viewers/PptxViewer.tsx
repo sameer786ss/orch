@@ -91,7 +91,7 @@ export function PptxViewer({ path, active }: { path: string; active: boolean }) 
     const canvas = canvasRef.current;
     if (!canvas) return;
     let cancelled = false;
-    const gen = ++pathGenRef.current;
+    pathGenRef.current += 1;
     aspectRef.current = DEFAULT_ASPECT;
     setLoading(true);
     setError(null);

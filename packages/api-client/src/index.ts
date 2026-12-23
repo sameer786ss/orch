@@ -86,10 +86,14 @@ export async function* streamSseJson<T>(
   };
   signal?.addEventListener("abort", onAbort, { once: true });
 
+  let completed = false;
   try {
     while (true) {
       const { value, done } = await reader.read();
-      if (done) break;
+      if (done) {
+        completed = true;
+        break;
+      }
       const data = value.data?.trim();
       if (!data || data === "heartbeat" || value.event === "heartbeat") {
         continue;
@@ -107,6 +111,9 @@ export async function* streamSseJson<T>(
     }
   } finally {
     signal?.removeEventListener("abort", onAbort);
+    if (!completed) {
+      await reader.cancel().catch(() => undefined);
+    }
     reader.releaseLock();
   }
 }

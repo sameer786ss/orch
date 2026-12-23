@@ -1,9 +1,10 @@
 import type {
   ApprovalDecision,
   AttachmentInputDto,
+  BootstrapResponseDto,
   InteractionDto,
+  ModelOptionDto,
   RunInfoDto,
-  StaticModelDefinitionDto,
   ThinkingLevel,
   ThreadStatusDto,
   ThreadSummaryDto,
@@ -11,6 +12,7 @@ import type {
   ToolPolicyDto,
   UserEventDto,
 } from "@orch/api-client";
+import { OrchHttpError } from "@orch/api-client";
 import { DEFAULT_THINKING_LEVEL } from "@orch/protocol";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { create } from "zustand";
@@ -120,12 +122,25 @@ const INITIAL_STATE: ChatState = {
 
 let modelPatchSeq = 0;
 let thinkingPatchSeq = 0;
+let pendingModelPatches = 0;
+let pendingThinkingPatches = 0;
+let chatEpoch = 0;
+let selectThreadAbort: AbortController | null = null;
+
+function resolveModelContextWindow(modelId: string | null | undefined): number {
+  const bootstrap = queryClient.getQueryData<BootstrapResponseDto>(queryKeys.bootstrap);
+  const models = bootstrap?.models ?? [];
+  return models.find((m) => m.id === modelId)?.contextWindow ?? 0;
+}
 
 export const useChatStore = create(
   immer<ChatState & ChatActions>((set, get) => ({
     ...INITIAL_STATE,
 
     newChat: () => {
+      chatEpoch += 1;
+      selectThreadAbort?.abort();
+      selectThreadAbort = null;
       useArtifactsStore.getState().dropWorkspaceTabs();
       set((s) => {
         s.currentThreadId = null;
@@ -137,6 +152,8 @@ export const useChatStore = create(
         s.appliedSeq = 0;
         s.promptTokens = 0;
         s.contextWindow = 0;
+        s.loadingThread = false;
+        s.sending = false;
         s.compacting = false;
         s.error = null;
       });
@@ -145,6 +162,10 @@ export const useChatStore = create(
     selectThread: async (threadId: string) => {
       const cleanId = threadId.trim();
       if (!cleanId) return;
+      const myEpoch = ++chatEpoch;
+      selectThreadAbort?.abort();
+      const ac = new AbortController();
+      selectThreadAbort = ac;
       const isSwitching = get().currentThreadId !== cleanId;
       if (isSwitching) {
         useArtifactsStore.getState().dropWorkspaceTabs();
@@ -158,11 +179,12 @@ export const useChatStore = create(
       try {
         const { data, error } = await api.GET("/v1/threads/{id}", {
           params: { path: { id: cleanId } },
+          signal: ac.signal,
         });
         if (error || !data) {
           throw new Error(errorMessage(error ?? "Failed to load thread"));
         }
-        if (get().currentThreadId !== cleanId) return;
+        if (myEpoch !== chatEpoch || get().currentThreadId !== cleanId) return;
 
         upsertThreadInCache(data.thread);
         useWorkspaceSelection.getState().setSelectedWorkspace({
@@ -178,7 +200,7 @@ export const useChatStore = create(
           s.pendingInteractions = data.pendingInteractions;
           s.appliedSeq = data.snapshotSeq;
           s.promptTokens = data.thread.lastPromptTokens;
-          s.contextWindow = 0;
+          s.contextWindow = resolveModelContextWindow(data.thread.modelId);
           s.selectedModelId = data.thread.modelId;
           s.thinkingLevel = data.thread.thinkingLevel;
           s.compacting = data.blocks.some(
@@ -191,13 +213,17 @@ export const useChatStore = create(
               : null;
         });
       } catch (e) {
-        if (get().currentThreadId !== cleanId) return;
+        if (ac.signal.aborted || myEpoch !== chatEpoch || get().currentThreadId !== cleanId) return;
         const msg = errorMessage(e);
         captureSentryError(e, { area: "chat", action: "select_thread" });
         set((s) => {
           s.loadingThread = false;
           s.error = msg;
         });
+      } finally {
+        if (selectThreadAbort === ac) {
+          selectThreadAbort = null;
+        }
       }
     },
 
@@ -213,6 +239,7 @@ export const useChatStore = create(
       if (get().sending) return;
 
       const targetThreadBefore = get().currentThreadId;
+      const startEpoch = chatEpoch;
       set((s) => {
         s.sending = true;
         s.error = null;
@@ -237,22 +264,36 @@ export const useChatStore = create(
           }
           activeThreadId = created.id;
           upsertThreadInCache(created);
+          if (chatEpoch !== startEpoch) {
+            set((s) => {
+              s.sending = false;
+            });
+            return;
+          }
           set((s) => {
-            if (s.currentThreadId === targetThreadBefore) {
+            if (chatEpoch === startEpoch && s.currentThreadId === targetThreadBefore) {
               s.currentThreadId = created.id;
               s.thread = created;
+              s.contextWindow = resolveModelContextWindow(created.modelId);
             }
           });
         }
 
         if (isRunActive(activeRun)) {
           addSentryBreadcrumb("chat", "steer active run", { threadId: activeThreadId });
-          const { error } = await api.POST("/v1/threads/{id}/steer", {
+          const { error, response } = await api.POST("/v1/threads/{id}/steer", {
             params: { path: { id: activeThreadId } },
             body: { text: trimmed, attachments },
           });
           if (error) {
-            throw new Error(errorMessage(error));
+            if (response.status === 404) {
+              set((s) => {
+                if (s.currentThreadId === activeThreadId) {
+                  s.activeRun = null;
+                }
+              });
+            }
+            throw new OrchHttpError(response.status, `HTTP_${response.status}`, errorMessage(error));
           }
           set((s) => {
             s.sending = false;
@@ -289,7 +330,10 @@ export const useChatStore = create(
         captureSentryError(e, { area: "chat", action: "send" });
         set((s) => {
           s.sending = false;
-          if (s.currentThreadId === activeThreadId || s.currentThreadId === targetThreadBefore) {
+          if (
+            chatEpoch === startEpoch &&
+            (s.currentThreadId === activeThreadId || s.currentThreadId === targetThreadBefore)
+          ) {
             s.error = msg;
           }
         });
@@ -347,12 +391,14 @@ export const useChatStore = create(
     },
 
     setModel: (modelId: string) => {
+      const prevModelId = get().selectedModelId;
       set((s) => {
         s.selectedModelId = modelId;
       });
       const threadId = get().currentThreadId;
       if (!threadId) return;
       const seq = ++modelPatchSeq;
+      pendingModelPatches += 1;
       void api
         .PATCH("/v1/threads/{id}", {
           params: { path: { id: threadId } },
@@ -362,6 +408,7 @@ export const useChatStore = create(
           if (seq !== modelPatchSeq || get().currentThreadId !== threadId) return;
           if (error) {
             set((s) => {
+              s.selectedModelId = prevModelId;
               s.error = errorMessage(error);
             });
             return;
@@ -371,18 +418,24 @@ export const useChatStore = create(
         .catch((err) => {
           if (seq !== modelPatchSeq || get().currentThreadId !== threadId) return;
           set((s) => {
+            s.selectedModelId = prevModelId;
             s.error = errorMessage(err);
           });
+        })
+        .finally(() => {
+          pendingModelPatches = Math.max(0, pendingModelPatches - 1);
         });
     },
 
     setThinkingLevel: (level: ThinkingLevel) => {
+      const prevLevel = get().thinkingLevel;
       set((s) => {
         s.thinkingLevel = level;
       });
       const threadId = get().currentThreadId;
       if (!threadId) return;
       const seq = ++thinkingPatchSeq;
+      pendingThinkingPatches += 1;
       void api
         .PATCH("/v1/threads/{id}", {
           params: { path: { id: threadId } },
@@ -392,6 +445,7 @@ export const useChatStore = create(
           if (seq !== thinkingPatchSeq || get().currentThreadId !== threadId) return;
           if (error) {
             set((s) => {
+              s.thinkingLevel = prevLevel;
               s.error = errorMessage(error);
             });
             return;
@@ -401,8 +455,12 @@ export const useChatStore = create(
         .catch((err) => {
           if (seq !== thinkingPatchSeq || get().currentThreadId !== threadId) return;
           set((s) => {
+            s.thinkingLevel = prevLevel;
             s.error = errorMessage(err);
           });
+        })
+        .finally(() => {
+          pendingThinkingPatches = Math.max(0, pendingThinkingPatches - 1);
         });
     },
 
@@ -419,8 +477,13 @@ export const useChatStore = create(
           if (s.currentThreadId === ev.thread.id) {
             s.thread = ev.thread;
             s.promptTokens = ev.thread.lastPromptTokens;
-            s.selectedModelId = ev.thread.modelId;
-            s.thinkingLevel = ev.thread.thinkingLevel;
+            if (pendingModelPatches === 0) {
+              s.selectedModelId = ev.thread.modelId;
+              s.contextWindow = resolveModelContextWindow(ev.thread.modelId);
+            }
+            if (pendingThinkingPatches === 0) {
+              s.thinkingLevel = ev.thread.thinkingLevel;
+            }
             s.taskStatus = ev.thread.taskStatus ?? null;
           }
         });
@@ -446,6 +509,7 @@ export const useChatStore = create(
         switch (ev.type) {
           case "run_started": {
             s.activeRun = ev.run;
+            s.pendingInteractions = [];
             s.error = null;
             break;
           }
@@ -538,6 +602,11 @@ export const useChatStore = create(
     },
 
     reset: () => {
+      chatEpoch += 1;
+      selectThreadAbort?.abort();
+      selectThreadAbort = null;
+      pendingModelPatches = 0;
+      pendingThinkingPatches = 0;
       set(() => ({ ...INITIAL_STATE }));
     },
   })),
@@ -546,8 +615,8 @@ export const useChatStore = create(
 registerAuthResetHandler(() => useChatStore.getState().reset());
 
 export function useSelectedModel(): {
-  models: StaticModelDefinitionDto[];
-  selectedModel: StaticModelDefinitionDto | null;
+  models: ModelOptionDto[];
+  selectedModel: ModelOptionDto | null;
 } {
   const { data: bootstrap } = useBootstrapQuery();
   const models = bootstrap?.models ?? [];

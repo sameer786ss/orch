@@ -20,13 +20,13 @@
               },
               "cols": {
                 "type": "integer",
-                "minimum": 1,
-                "maximum": 1000
+                "minimum": 20,
+                "maximum": 240
               },
               "rows": {
                 "type": "integer",
-                "minimum": 1,
-                "maximum": 1000
+                "minimum": 10,
+                "maximum": 100
               }
             },
             "required": [
@@ -528,15 +528,18 @@
         "properties": {
           "name": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "maxLength": 255
           },
           "mime": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "maxLength": 255
           },
           "dataUrl": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "maxLength": 13981270
           },
           "sizeBytes": {
             "type": "integer",
@@ -605,14 +608,12 @@
                 "$ref": "#/components/schemas/InteractionStatus"
               },
               "decision": {
-                "allOf": [
+                "oneOf": [
                   {
                     "$ref": "#/components/schemas/ApprovalDecision"
-                  },
-                  {
-                    "nullable": true
                   }
-                ]
+                ],
+                "nullable": true
               },
               "createdAt": {
                 "type": "string"
@@ -996,14 +997,12 @@
             "nullable": true
           },
           "activeRunStatus": {
-            "allOf": [
+            "oneOf": [
               {
                 "$ref": "#/components/schemas/RunStatus"
-              },
-              {
-                "nullable": true
               }
-            ]
+            ],
+            "nullable": true
           },
           "taskStatus": {
             "$ref": "#/components/schemas/ThreadStatus"
@@ -1262,6 +1261,7 @@
             "items": {
               "$ref": "#/components/schemas/AttachmentInput"
             },
+            "maxItems": 20,
             "default": []
           },
           "modelId": {
@@ -1284,6 +1284,7 @@
             "items": {
               "$ref": "#/components/schemas/AttachmentInput"
             },
+            "maxItems": 20,
             "default": []
           }
         },
@@ -1945,14 +1946,12 @@
                 "type": "string"
               },
               "status": {
-                "allOf": [
+                "oneOf": [
                   {
                     "$ref": "#/components/schemas/ThreadStatus"
-                  },
-                  {
-                    "nullable": true
                   }
-                ]
+                ],
+                "nullable": true
               }
             },
             "required": [
@@ -2080,13 +2079,15 @@
             "$ref": "#/components/schemas/PushPlatform"
           },
           "fcmToken": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1
           },
           "webSubscription": {
             "$ref": "#/components/schemas/WebPushSubscription"
           },
           "deviceLabel": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 120
           }
         },
         "required": [
@@ -2391,6 +2392,18 @@
           },
           "stream": {
             "type": "boolean"
+          },
+          "max_tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "maximum": 65536
+          },
+          "n": {
+            "type": "number",
+            "enum": [
+              1
+            ]
           }
         },
         "required": [

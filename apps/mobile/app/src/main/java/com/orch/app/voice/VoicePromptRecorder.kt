@@ -178,9 +178,12 @@ class VoicePromptRecorder {
             audioRecord = null
         }
         jobToJoin?.cancel()
+        // Stop native AudioRecord before joining so a blocking read() wakes immediately.
+        recToStop?.let {
+            runCatching { it.stop() }
+        }
         if (jobToJoin == null) {
             recToStop?.let {
-                runCatching { it.stop() }
                 runCatching { it.release() }
             }
         } else {

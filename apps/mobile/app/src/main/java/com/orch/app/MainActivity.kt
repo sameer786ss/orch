@@ -223,14 +223,14 @@ private enum class RootStage { Splash, Auth, Workspace }
 private class UserViewModelScope : ViewModel() {
     private val stores = HashMap<String, ViewModelStoreOwner>()
 
-    fun ownerFor(userId: String): ViewModelStoreOwner = stores.getOrPut(userId) {
+    fun ownerFor(sessionKey: String): ViewModelStoreOwner = stores.getOrPut(sessionKey) {
         object : ViewModelStoreOwner {
             override val viewModelStore = ViewModelStore()
         }
     }
 
-    fun release(userId: String) {
-        stores.remove(userId)?.viewModelStore?.clear()
+    fun release(sessionKey: String) {
+        stores.remove(sessionKey)?.viewModelStore?.clear()
     }
 
     override fun onCleared() {
@@ -262,11 +262,21 @@ private fun AppRoot(
     val signingIn by authManager.signingIn.collectAsStateWithLifecycle()
     val authError by authManager.error.collectAsStateWithLifecycle()
     val lastUser = remember { mutableStateOf(user) }
+    val sessionEpoch = remember { mutableStateOf(0L) }
+    val activeSessionKey = remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(user) {
         if (user != null) {
+            val nextKey = "${user!!.id}:${sessionEpoch.value}"
+            if (activeSessionKey.value == null || !activeSessionKey.value!!.startsWith("${user!!.id}:")) {
+                sessionEpoch.value += 1
+                activeSessionKey.value = "${user!!.id}:${sessionEpoch.value}"
+            } else if (activeSessionKey.value != nextKey) {
+                activeSessionKey.value = nextKey
+            }
             lastUser.value = user
         } else {
+            activeSessionKey.value = null
             onClearPendingEvents()
         }
     }
@@ -307,15 +317,19 @@ private fun AppRoot(
                 }
                 RootStage.Workspace -> {
                     val current = user ?: lastUser.value ?: return@AnimatedContent
-                    val owner = remember(current.id) { userScope.ownerFor(current.id) }
-                    DisposableEffect(current.id) {
+                    val sessionKey = remember(current.id) {
+                        activeSessionKey.value?.takeIf { it.startsWith("${current.id}:") }
+                            ?: "${current.id}:${sessionEpoch.value}"
+                    }
+                    val owner = remember(sessionKey) { userScope.ownerFor(sessionKey) }
+                    DisposableEffect(sessionKey) {
                         onDispose {
-                            if (authManager.user.value?.id != current.id) {
-                                userScope.release(current.id)
+                            if (activeSessionKey.value != sessionKey) {
+                                userScope.release(sessionKey)
                             }
                         }
                     }
-                    key(current.id) {
+                    key(sessionKey) {
                         OrchApp(
                             authManager = authManager,
                             viewModelStoreOwner = owner,

@@ -94,10 +94,12 @@ class WorkspaceController(
     private var createWorkspaceJob: Job? = null
     private var selectionEpoch = 0L
     private var openArtifactWorkspace: String? = null
+    private val pendingChangedPaths = LinkedHashMap<String, MutableSet<String>>()
 
     suspend fun applyWorkspaces(remote: List<WorkspaceRef>) {
         val epoch = selectionEpoch
-        val savedUri = preferences.activeWorkspaceUri.first()
+        val uid = core.currentUserId().orEmpty()
+        val savedUri = preferences.activeWorkspaceUri(uid).first()
         if (selectionEpoch != epoch) {
             workspaceState.update { it.copy(workspaces = remote, workspacesLoaded = true, workspacesFailed = false) }
             return
@@ -144,7 +146,8 @@ class WorkspaceController(
         val label = workspaceLabel.ifBlank { OrchConstants.DEFAULT_WORKSPACE_LABEL }
         workspaceState.update { it.copy(activeWorkspaceUri = uri, activeWorkspaceLabel = label) }
         onChatWorkspaceChanged(uri)
-        scope.launch { preferences.setActiveWorkspaceUri(if (isScratchWorkspace(uri)) null else uri) }
+        val uid = core.currentUserId().orEmpty()
+        scope.launch { preferences.setActiveWorkspaceUri(uid, if (isScratchWorkspace(uri)) null else uri) }
     }
 
     fun onChatWorkspaceChanged(workspace: String) {
@@ -204,7 +207,8 @@ class WorkspaceController(
                         workspaceError = null,
                     )
                 }
-                scope.launch { preferences.setActiveWorkspaceUri(created.workspaceUri) }
+                val uid = core.currentUserId().orEmpty()
+                scope.launch { preferences.setActiveWorkspaceUri(uid, created.workspaceUri) }
                 scope.launch { runCatchingSuspend { core.api.warmWorkspace(created.workspaceUri) } }
                 onStartNewChat(created.workspaceUri, created.label)
                 onSuccess()
@@ -230,7 +234,8 @@ class WorkspaceController(
         val nextLabel = target?.label ?: OrchConstants.DEFAULT_WORKSPACE_LABEL
         workspaceState.update { it.copy(activeWorkspaceUri = nextUri, activeWorkspaceLabel = nextLabel) }
         onChatWorkspaceChanged(nextUri)
-        scope.launch { preferences.setActiveWorkspaceUri(if (target == null) null else nextUri) }
+        val uid = core.currentUserId().orEmpty()
+        scope.launch { preferences.setActiveWorkspaceUri(uid, if (target == null) null else nextUri) }
         scope.launch { runCatchingSuspend { core.api.warmWorkspace(nextUri) } }
         if (forceNewChat || isThreadStarted()) {
             onStartNewChat(nextUri, nextLabel)
@@ -291,6 +296,8 @@ class WorkspaceController(
                 )
             }
         }
+        core.invalidateFileCache(normTarget)
+        scope.launch { artifactLoader.invalidate(normTarget, ".") }
         if (normalizeWorkspacePath(terminal.state.value.workspace) == normTarget) {
             terminal.disconnect()
         }
@@ -305,7 +312,8 @@ class WorkspaceController(
         if (activeDeleted) {
             selectionEpoch += 1
             onChatWorkspaceChanged(OrchConstants.CLOUD_DEFAULT_WORKSPACE)
-            scope.launch { preferences.setActiveWorkspaceUri(null) }
+            val uid = core.currentUserId().orEmpty()
+            scope.launch { preferences.setActiveWorkspaceUri(uid, null) }
             if (isThreadStarted()) {
                 onStartNewChat(OrchConstants.CLOUD_DEFAULT_WORKSPACE, OrchConstants.DEFAULT_WORKSPACE_LABEL)
             } else {
@@ -370,35 +378,47 @@ class WorkspaceController(
         val changedUri = normalizeWorkspacePath(workspaceUri)
         val targets = if (paths.isEmpty()) listOf(".") else paths
         core.invalidateFileCache(changedUri)
+        val queued = pendingChangedPaths.getOrPut(changedUri) { LinkedHashSet() }
+        if ("." in targets) {
+            queued.clear()
+            queued.add(".")
+        } else if ("." !in queued) {
+            queued.addAll(targets)
+        }
         filesChangedJob?.cancel()
         filesChangedJob = scope.launch {
-            for (path in targets) {
-                artifactLoader.invalidate(changedUri, path)
-            }
-            val openSourceKey = when (val state = _artifactUi.value.state) {
-                is ArtifactState.Ready -> state.sourceKey
-                is ArtifactState.Failed -> state.path
-                else -> null
-            }
-            val artifactWorkspace = openArtifactWorkspace
-            if (
-                openSourceKey != null &&
-                artifactWorkspace != null &&
-                normalizeWorkspacePath(artifactWorkspace) == changedUri &&
-                !openSourceKey.startsWith("content://") &&
-                targets.any { p -> p == "." || normalizeFilePath(p) == normalizeFilePath(openSourceKey) }
-            ) {
-                openFile(artifactWorkspace, openSourceKey)
+            val batch = pendingChangedPaths.toMap().mapValues { it.value.toList() }
+            pendingChangedPaths.clear()
+            for ((wsUri, wsPaths) in batch) {
+                for (path in wsPaths) {
+                    artifactLoader.invalidate(wsUri, path)
+                }
+                val openSourceKey = when (val state = _artifactUi.value.state) {
+                    is ArtifactState.Ready -> state.sourceKey
+                    is ArtifactState.Failed -> state.path
+                    else -> null
+                }
+                val artifactWorkspace = openArtifactWorkspace
+                if (
+                    openSourceKey != null &&
+                    artifactWorkspace != null &&
+                    normalizeWorkspacePath(artifactWorkspace) == wsUri &&
+                    !openSourceKey.startsWith("content://") &&
+                    wsPaths.any { p -> p == "." || normalizeFilePath(p) == normalizeFilePath(openSourceKey) }
+                ) {
+                    openFile(artifactWorkspace, openSourceKey)
+                }
             }
 
-            if (normalizeWorkspacePath(_files.value.workspace) != changedUri) {
+            val currentFilesWs = normalizeWorkspacePath(_files.value.workspace)
+            if (currentFilesWs !in batch) {
                 return@launch
             }
             fileRefreshJob?.cancel()
             fileRefreshJob = scope.launch {
                 delay(FILE_REFRESH_DEBOUNCE_MS)
                 val latest = _files.value
-                if (normalizeWorkspacePath(latest.workspace) == changedUri) {
+                if (normalizeWorkspacePath(latest.workspace) == currentFilesWs) {
                     browseFiles(latest.workspace, latest.currentPath, latest.query)
                 }
             }
@@ -446,9 +466,9 @@ class WorkspaceController(
         saveJob = scope.launch {
             val message = try {
                 withContext(Dispatchers.IO) {
+                    val file = artifactLoader.download(workspace, path, name)
                     val output = resolver.openOutputStream(destination, "wt")
                         ?: throw apiError(-1, "Unable to write the file.")
-                    val file = artifactLoader.download(workspace, path, name)
                     output.use { sink -> file.inputStream().use { it.copyTo(sink) } }
                 }
                 "Saved $name"

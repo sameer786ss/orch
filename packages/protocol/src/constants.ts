@@ -1,10 +1,17 @@
 export const ORCH_VERSION = "1.1.0";
 
 export const COMPACTION_THRESHOLD_RATIO = 0.80;
-export const COMPACTION_THRESHOLD_PCT = 80;
+export const COMPACTION_THRESHOLD_PCT = Math.round(COMPACTION_THRESHOLD_RATIO * 100);
 
 export const MAX_ATTACHMENT_SOURCE_BYTES = 10 * 1024 * 1024;
 export const MAX_ATTACHMENT_TOTAL_BYTES = 15 * 1024 * 1024;
+export const MAX_ATTACHMENT_COUNT = 20;
+export const MAX_ATTACHMENT_DATA_URL_CHARS = Math.ceil((MAX_ATTACHMENT_SOURCE_BYTES * 4) / 3) + 256;
+
+export const TERMINAL_MIN_COLS = 20;
+export const TERMINAL_MAX_COLS = 240;
+export const TERMINAL_MIN_ROWS = 10;
+export const TERMINAL_MAX_ROWS = 100;
 
 export const MAX_DIR_ENTRIES = 5_000;
 export const MAX_SEARCH_RESULTS = 200;
@@ -341,8 +348,16 @@ export const MODEL_CATALOG: readonly StaticModelDefinition[] = [
 
 export const DEFAULT_MODEL_ID = MODEL_CATALOG[0]!.id;
 
-export function findModelDefinition(modelId?: string | null): StaticModelDefinition {
-  return MODEL_CATALOG.find((m) => m.id === modelId) ?? MODEL_CATALOG[0]!;
+export function isValidModelId(modelId?: string | null): modelId is string {
+  return typeof modelId === "string" && MODEL_CATALOG.some((m) => m.id === modelId);
+}
+
+export function findModelDefinition(modelId: string): StaticModelDefinition {
+  const model = MODEL_CATALOG.find((m) => m.id === modelId);
+  if (!model) {
+    throw new Error(`Unsupported model: ${modelId}`);
+  }
+  return model;
 }
 
 export function toModelOptionDtos() {

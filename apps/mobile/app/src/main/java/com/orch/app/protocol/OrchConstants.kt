@@ -21,6 +21,7 @@ data class StaticModelDefinition(
     val vision: Boolean,
     val contextWindow: Long,
     val maxTokens: Long,
+    val thinkingLevels: List<ThinkingLevel>,
 )
 
 object OrchErrorCodes {
@@ -50,10 +51,15 @@ object OrchConstants {
     const val MAX_ATTACHMENT_SOURCE_BYTES = 10485760L
     const val MAX_TEXT_FILE_BYTES = 2097152L
     const val MAX_ATTACHMENT_TOTAL_BYTES = 15728640L
+    const val MAX_ATTACHMENT_COUNT = 20
+    const val TERMINAL_MIN_COLS = 20
+    const val TERMINAL_MAX_COLS = 240
+    const val TERMINAL_MIN_ROWS = 10
+    const val TERMINAL_MAX_ROWS = 100
     const val DEFAULT_MODEL_ID = "nvidia/nemotron-3.5-super-vl-120b-a12b"
     val DEFAULT_THINKING_LEVEL: ThinkingLevel = ThinkingLevel.MEDIUM
     val MODEL_CATALOG: List<StaticModelDefinition> = listOf(
-        StaticModelDefinition(id = "nvidia/nemotron-3.5-super-vl-120b-a12b", provider = "nvidia", name = "Nemotron 3.5 Super VL 120B", reasoning = true, vision = true, contextWindow = 262144L, maxTokens = 32768L)
+        StaticModelDefinition(id = "nvidia/nemotron-3.5-super-vl-120b-a12b", provider = "nvidia", name = "Nemotron 3.5 Super VL 120B", reasoning = true, vision = true, contextWindow = 262144L, maxTokens = 32768L, thinkingLevels = listOf(ThinkingLevel.LOW, ThinkingLevel.MEDIUM, ThinkingLevel.HIGH))
     )
     val RASTER_EXTENSIONS: Set<String> = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp", "ico", "tiff")
     val IMAGE_VIEWER_EXTENSIONS: Set<String> = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp", "ico", "tiff", "heic", "heif", "avif", "svg")

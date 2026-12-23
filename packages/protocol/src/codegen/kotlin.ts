@@ -15,12 +15,17 @@ import {
   IMAGE_VIEWER_EXTENSIONS,
   LOCAL_DEFAULT_WORKSPACE,
   MARKDOWN_EXTENSIONS,
+  MAX_ATTACHMENT_COUNT,
   MAX_ATTACHMENT_SOURCE_BYTES,
   MAX_ATTACHMENT_TOTAL_BYTES,
   MAX_TEXT_FILE_BYTES,
   MODEL_CATALOG,
   PDF_EXTENSIONS,
   RASTER_EXTENSIONS,
+  TERMINAL_MAX_COLS,
+  TERMINAL_MAX_ROWS,
+  TERMINAL_MIN_COLS,
+  TERMINAL_MIN_ROWS,
   TEXT_EXTENSIONS,
   VIDEO_EXTENSIONS,
 } from "../constants.ts";
@@ -38,7 +43,7 @@ export function generateKotlinConstants(): string {
   const defaultThinking = DEFAULT_THINKING_LEVEL.toUpperCase();
   const modelCatalogEntries = MODEL_CATALOG.map(
     (m) =>
-      `        StaticModelDefinition(id = ${JSON.stringify(m.id)}, provider = ${JSON.stringify(m.provider)}, name = ${JSON.stringify(m.name)}, reasoning = ${m.reasoning}, vision = ${m.vision}, contextWindow = ${m.contextWindow}L, maxTokens = ${m.maxTokens}L)`,
+      `        StaticModelDefinition(id = ${JSON.stringify(m.id)}, provider = ${JSON.stringify(m.provider)}, name = ${JSON.stringify(m.name)}, reasoning = ${m.reasoning}, vision = ${m.vision}, contextWindow = ${m.contextWindow}L, maxTokens = ${m.maxTokens}L, thinkingLevels = listOf(${m.thinkingLevels.map((lvl) => `ThinkingLevel.${lvl.toUpperCase()}`).join(", ")}))`,
   ).join(",\n");
   const errorCodeEntries = Object.entries(ERROR_CODES)
     .map(([k, v]) => `    const val ${k} = ${JSON.stringify(v)}`)
@@ -67,6 +72,7 @@ data class StaticModelDefinition(
     val vision: Boolean,
     val contextWindow: Long,
     val maxTokens: Long,
+    val thinkingLevels: List<ThinkingLevel>,
 )
 
 object OrchErrorCodes {
@@ -85,6 +91,11 @@ object OrchConstants {
     const val MAX_ATTACHMENT_SOURCE_BYTES = ${MAX_ATTACHMENT_SOURCE_BYTES}L
     const val MAX_TEXT_FILE_BYTES = ${MAX_TEXT_FILE_BYTES}L
     const val MAX_ATTACHMENT_TOTAL_BYTES = ${MAX_ATTACHMENT_TOTAL_BYTES}L
+    const val MAX_ATTACHMENT_COUNT = ${MAX_ATTACHMENT_COUNT}
+    const val TERMINAL_MIN_COLS = ${TERMINAL_MIN_COLS}
+    const val TERMINAL_MAX_COLS = ${TERMINAL_MAX_COLS}
+    const val TERMINAL_MIN_ROWS = ${TERMINAL_MIN_ROWS}
+    const val TERMINAL_MAX_ROWS = ${TERMINAL_MAX_ROWS}
     const val DEFAULT_MODEL_ID = ${JSON.stringify(DEFAULT_MODEL_ID)}
     val DEFAULT_THINKING_LEVEL: ThinkingLevel = ThinkingLevel.${defaultThinking}
     val MODEL_CATALOG: List<StaticModelDefinition> = listOf(

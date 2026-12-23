@@ -1,5 +1,7 @@
 import {
+  CLOUD_DEFAULT_WORKSPACE,
   DEFAULT_WORKSPACE_LABEL,
+  LOCAL_DEFAULT_WORKSPACE,
   type ApprovalDecision,
   type BudgetStatusDto,
   type InteractionDto,
@@ -7,8 +9,10 @@ import {
   type RunStatus,
   type ThinkingLevel,
   type ThreadStatusDto,
+  type ThreadSummaryDto,
   type TimelineBlockDto,
   type ToolPolicyDto,
+  type WorkspaceRefDto,
 } from "@orch/protocol";
 import { and, asc, desc, eq, gt, inArray, sql, type Column, type SQL } from "drizzle-orm";
 import type {
@@ -21,7 +25,7 @@ import type {
 
 export const ACTIVE_RUN_STATUSES: RunStatus[] = ["running", "waiting_interaction"];
 
-const SHELL_UNSAFE_RE = /[;|&`\n\r<>]|\$\(/;
+const SHELL_UNSAFE_RE = /[;|&`\n\r<>\\$()]|\$\(/;
 
 export function nowIso(): string {
   return new Date().toISOString();
@@ -169,6 +173,16 @@ export function toThreadRecord(
   };
 }
 
+export function toThreadSummaryDto(row: StoredThreadRecord): ThreadSummaryDto {
+  const { summary: _s, summaryUpToSeq: _u, userId: _uid, ...dto } = row;
+  return dto;
+}
+
+export function toWorkspaceRefDto(row: StoredWorkspaceRecord): WorkspaceRefDto {
+  const { userId: _uid, sandboxId: _sid, ...dto } = row;
+  return dto;
+}
+
 export function toWorkspaceRecord(row: {
   userId: string;
   workspaceUri: string;
@@ -268,8 +282,8 @@ export function buildBlockRowData(
     seq: block.seq,
     kind: block.kind,
     payloadJson: encodeJson(block),
-    startedAt: String(block.startedAt),
-    finishedAt: block.finishedAt != null ? String(block.finishedAt) : null,
+    startedAt: new Date(block.startedAt).toISOString(),
+    finishedAt: block.finishedAt != null ? new Date(block.finishedAt).toISOString() : null,
     durationMs: block.durationMs ?? null,
   };
 }
@@ -502,22 +516,36 @@ export function createDrizzleOrchMethods(
       userId: string,
       workspaceUri: string,
       sandboxId: string,
-    ): Promise<void> {
+    ): Promise<boolean> {
       const now = nowIso();
-      await db
-        .insert(t.workspaceSandboxes)
-        .values({
-          userId,
-          workspaceUri,
-          label: DEFAULT_WORKSPACE_LABEL,
-          repoUrl: null,
-          sandboxId,
-          lastUsedAt: now,
-        })
-        .onConflictDoUpdate({
-          target: [t.workspaceSandboxes.userId, t.workspaceSandboxes.workspaceUri],
-          set: { sandboxId, lastUsedAt: now },
-        });
+      if (workspaceUri === CLOUD_DEFAULT_WORKSPACE || workspaceUri === LOCAL_DEFAULT_WORKSPACE) {
+        await db
+          .insert(t.workspaceSandboxes)
+          .values({
+            userId,
+            workspaceUri,
+            label: DEFAULT_WORKSPACE_LABEL,
+            repoUrl: null,
+            sandboxId,
+            lastUsedAt: now,
+          })
+          .onConflictDoUpdate({
+            target: [t.workspaceSandboxes.userId, t.workspaceSandboxes.workspaceUri],
+            set: { sandboxId, lastUsedAt: now },
+          });
+        return true;
+      }
+      const updated = await db
+        .update(t.workspaceSandboxes)
+        .set({ sandboxId, lastUsedAt: now })
+        .where(
+          and(
+            eq(t.workspaceSandboxes.userId, userId),
+            eq(t.workspaceSandboxes.workspaceUri, workspaceUri),
+          ),
+        )
+        .returning();
+      return updated.length > 0;
     },
 
     async deleteWorkspace(userId: string, workspaceUri: string): Promise<boolean> {
@@ -577,7 +605,8 @@ export function createDrizzleOrchMethods(
         db
           .select()
           .from(t.runs)
-          .where(and(eq(t.runs.userId, userId), inArray(t.runs.status, ACTIVE_RUN_STATUSES))),
+          .where(and(eq(t.runs.userId, userId), inArray(t.runs.status, ACTIVE_RUN_STATUSES)))
+          .orderBy(asc(t.runs.startedAt)),
       ]);
 
       const activeByThread = new Map<string, RunInfoDto>();
@@ -697,12 +726,60 @@ export function createDrizzleOrchMethods(
     },
 
     async reconcileStaleRunsAndInteractions(errorMessage: string): Promise<void> {
-      const resolvedAt = nowIso();
+      const nowMs = Date.now();
+      const resolvedAt = new Date(nowMs).toISOString();
       await db.transaction(async (tx) => {
         await tx
           .update(t.runs)
           .set({ status: "failed", finishedAt: resolvedAt, errorMessage })
           .where(inArray(t.runs.status, ACTIVE_RUN_STATUSES));
+
+        const openBlockRows = await tx
+          .select()
+          .from(t.timelineBlocks)
+          .where(inArray(t.timelineBlocks.kind, ["compaction", "worked", "response"]));
+        for (const r of openBlockRows) {
+          if (r.finishedAt !== null) continue;
+          const parsed = parseBlockJson(r.payloadJson);
+          const durationMs = Math.max(0, nowMs - parsed.startedAt);
+          let closed: TimelineBlockDto;
+          if (parsed.kind === "compaction") {
+            closed = { ...parsed, status: "failed", finishedAt: nowMs, durationMs };
+          } else if (parsed.kind === "worked") {
+            const items = parsed.items.map((item) => {
+              if (item.type === "thought" && item.finishedAt == null) {
+                return {
+                  ...item,
+                  finishedAt: nowMs,
+                  durationMs: Math.max(0, nowMs - item.startedAt),
+                };
+              }
+              if (
+                item.type === "tool_call" &&
+                (item.status === "running" || item.status === "waiting_approval")
+              ) {
+                return {
+                  ...item,
+                  status: "error" as const,
+                  isError: true,
+                  result: { error: errorMessage },
+                };
+              }
+              return item;
+            });
+            closed = { ...parsed, items, finishedAt: nowMs, durationMs };
+          } else {
+            closed = { ...parsed, finishedAt: nowMs, durationMs };
+          }
+          await tx
+            .update(t.timelineBlocks)
+            .set({
+              payloadJson: encodeJson(closed),
+              finishedAt: resolvedAt,
+              durationMs,
+            })
+            .where(eq(t.timelineBlocks.id, r.id as string));
+        }
 
         const pendingRows = await tx
           .select()
@@ -887,6 +964,23 @@ export function createDrizzleOrchMethods(
     },
 
     async createToolPolicy(input): Promise<ToolPolicyDto> {
+      const existingRows = await db
+        .select()
+        .from(t.toolPolicies)
+        .where(
+          and(
+            eq(t.toolPolicies.userId, input.userId),
+            eq(t.toolPolicies.scope, input.scope),
+            eq(t.toolPolicies.toolName, "run_command"),
+            eq(t.toolPolicies.pattern, input.pattern),
+          ),
+        );
+      const duplicate = existingRows.find(
+        (r) => (r.workspaceUri ?? null) === (input.workspaceUri ?? null),
+      );
+      if (duplicate) {
+        return toToolPolicyDto(duplicate as Parameters<typeof toToolPolicyDto>[0]);
+      }
       const createdAt = nowIso();
       const row = {
         id: input.id,

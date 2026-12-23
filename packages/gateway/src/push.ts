@@ -1,8 +1,9 @@
-import type {
-  InteractionDto,
-  PushRegisterRequestDto,
-  RunInfoDto,
-  ThreadStatusDto,
+import {
+  OrchError,
+  type InteractionDto,
+  type PushRegisterRequestDto,
+  type RunInfoDto,
+  type ThreadStatusDto,
 } from "@orch/protocol";
 import type { CloudGatewayStorage, StoredPushEndpoint, StoredThreadRecord } from "@orch/storage";
 import { getMessaging, type Message as FcmMessage } from "firebase-admin/messaging";
@@ -21,6 +22,7 @@ export class CloudPushService {
     private readonly config: PushServiceConfig,
     private readonly storage: CloudGatewayStorage,
     private readonly auth: CloudAuthService,
+    private readonly onError?: (err: unknown, context: string) => void,
   ) {
     webpush.setVapidDetails(config.vapidSubject, config.vapidPublicKey, config.vapidPrivateKey);
   }
@@ -30,10 +32,16 @@ export class CloudPushService {
   }
 
   async register(userId: string, body: PushRegisterRequestDto): Promise<void> {
+    if (body.platform === "android_fcm" && !body.fcmToken?.trim()) {
+      throw OrchError.badRequest("fcmToken is required for android_fcm");
+    }
+    if (body.platform === "web_push" && !body.webSubscription?.endpoint) {
+      throw OrchError.badRequest("webSubscription is required for web_push");
+    }
     const keySource =
       body.platform === "android_fcm"
-        ? `fcm:${body.fcmToken ?? ""}`
-        : `web:${body.webSubscription?.endpoint ?? ""}`;
+        ? `fcm:${body.fcmToken!.trim()}`
+        : `web:${body.webSubscription!.endpoint}`;
     const id = createHash("sha256").update(`${userId}:${keySource}`).digest("hex").slice(0, 32);
 
     await this.storage.upsertPushEndpoint({
@@ -64,6 +72,8 @@ export class CloudPushService {
             .catch(async (err: { code?: string }) => {
               if (err?.code === "messaging/registration-token-not-registered") {
                 await this.storage.deletePushEndpoint(ep.id);
+              } else {
+                this.onError?.(err, "push:fcm_send");
               }
             });
         } else if (ep.platform === "web_push" && ep.webSubscriptionJson && webPayload) {
@@ -75,6 +85,8 @@ export class CloudPushService {
             .catch(async (err: { statusCode?: number }) => {
               if (err?.statusCode === 404 || err?.statusCode === 410) {
                 await this.storage.deletePushEndpoint(ep.id);
+              } else {
+                this.onError?.(err, "push:web_send");
               }
             });
         }
@@ -109,6 +121,7 @@ export class CloudPushService {
           kind: interaction.kind,
           title,
           body: body.slice(0, 240),
+          commandTruncated: String(body.length > 240),
           optionsJson:
             interaction.kind === "question" ? JSON.stringify(interaction.options) : "[]",
           allowFreeText:

@@ -11,7 +11,7 @@ import {
 } from "@orch/protocol";
 import { captureSentryError } from "../sentry";
 import { errorMessage } from "../utils";
-import type { AppRuntime, RuntimeAppView, TerminalEvent } from "./types";
+import type { AppRuntime, RuntimeAppView } from "./types";
 
 const UTF8_ENCODER = new TextEncoder();
 

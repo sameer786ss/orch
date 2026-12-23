@@ -5,9 +5,12 @@ import {
   DEFAULT_MODEL_ID,
   DEFAULT_THINKING_LEVEL,
   DEFAULT_WORKSPACE_LABEL,
+  MAX_ATTACHMENT_COUNT,
   OrchError,
+  createWorkspacePathNormalizer,
   findModelDefinition,
   inferToolDisplay,
+  isValidModelId,
   type ApprovalDecision,
   type AttachmentInputDto,
   type InteractionDto,
@@ -21,7 +24,12 @@ import {
   type TimelineBlockDto,
   type WorkedItemDto,
 } from "@orch/protocol";
-import type { OrchStorage, StoredLlmMessage, StoredThreadRecord } from "@orch/storage";
+import {
+  toThreadSummaryDto,
+  type OrchStorage,
+  type StoredLlmMessage,
+  type StoredThreadRecord,
+} from "@orch/storage";
 import { randomUUID } from "node:crypto";
 import type OpenAI from "openai";
 import type {
@@ -45,6 +53,7 @@ import {
   type HarnessGatewayClient,
 } from "./tools.ts";
 import {
+  authHeaders,
   compactMessagesWithUtilityModel,
   generateThreadTitle,
   getOpenAiClient,
@@ -53,6 +62,31 @@ import {
 
 const CHECKPOINT_FLUSH_MS = 750;
 const MAX_MAIN_STEPS = 40;
+const MAX_STEER_QUEUE = 10;
+const UNSAFE_PREFIX_COMMANDS = new Set([
+  "node",
+  "python",
+  "python3",
+  "ruby",
+  "perl",
+  "bash",
+  "sh",
+  "zsh",
+  "pwsh",
+  "powershell",
+  "env",
+  "eval",
+  "exec",
+  "xargs",
+  "sudo",
+  "curl",
+  "wget",
+  "npm",
+  "pnpm",
+  "yarn",
+  "bun",
+]);
+const SHELL_META_RE = /[;|&`\n\r<>\\$()]/;
 
 const BASE_SYSTEM_PROMPT = `You are Orch, an expert AI software engineering assistant.
 Work carefully inside the active workspace, inspect relevant files before editing, use run_command (e.g. rg/grep/find) to search across files, verify changes with relevant commands when appropriate, use update_status when working on multi-step tasks (and clear it when finished or no longer needed), and communicate concisely.`;
@@ -113,7 +147,9 @@ interface ActiveRunState {
   liveBlocks: Map<string, TimelineBlockDto>;
   interactionWaiters: Map<string, PendingWaiter>;
   lastFlushAt: number;
+  flushTimer: NodeJS.Timeout | null;
   flushChain: Promise<void>;
+  closing: boolean;
   runPromise: Promise<void>;
 }
 
@@ -138,14 +174,14 @@ function toUserOpenAiMessage(
   return { role: "user", content: parts };
 }
 
-function toThreadSummary(row: StoredThreadRecord): ThreadSummaryDto {
-  const { summary: _s, summaryUpToSeq: _u, userId: _uid, ...dto } = row;
-  return dto;
-}
-
 function extractCommandPrefixPattern(command: string): string {
-  const tokens = command.trim().split(/\s+/).filter(Boolean);
+  const trimmed = command.trim();
+  if (!trimmed) return "*";
+  if (SHELL_META_RE.test(trimmed)) return trimmed;
+  const tokens = trimmed.split(/\s+/).filter(Boolean);
   if (tokens.length === 0) return "*";
+  const bin = tokens[0]!.toLowerCase();
+  if (UNSAFE_PREFIX_COMMANDS.has(bin)) return trimmed;
   if (tokens.length === 1) return tokens[0]!;
   return `${tokens[0]} ${tokens[1]}*`;
 }
@@ -201,7 +237,7 @@ export class OrchHarness {
         : null);
 
     return {
-      thread: toThreadSummary(thread),
+      thread: toThreadSummaryDto(thread),
       activeRun,
       blocks,
       pendingInteractions,
@@ -230,17 +266,22 @@ export class OrchHarness {
       label: workspaceLabel,
     });
 
+    const modelId = input.modelId ?? DEFAULT_MODEL_ID;
+    if (!isValidModelId(modelId)) {
+      throw OrchError.badRequest(`Unsupported model: ${modelId}`);
+    }
+
     const created = await this.deps.storage.createThread({
       id: `thr_${randomUUID()}`,
       userId,
       title: input.title?.trim() || "New conversation",
       workspaceUri,
       workspaceLabel,
-      modelId: input.modelId || DEFAULT_MODEL_ID,
+      modelId,
       thinkingLevel: input.thinkingLevel || DEFAULT_THINKING_LEVEL,
     });
 
-    const summary = toThreadSummary(created);
+    const summary = toThreadSummaryDto(created);
     this.deps.events.publishUser(userId, { type: "thread_created", thread: summary });
     return summary;
   }
@@ -276,6 +317,7 @@ export class OrchHarness {
       throw OrchError.conflict("A run is already active on this thread; use steer instead.");
     }
     this.startingThreads.add(threadId);
+    let createdRunId: string | null = null;
 
     try {
       const thread = await this.deps.storage.getThread(userId, threadId);
@@ -283,7 +325,10 @@ export class OrchHarness {
 
       await this.deps.checkBudgetBeforeRun?.(userId);
 
-      const nextModelId = req.modelId || thread.modelId || DEFAULT_MODEL_ID;
+      const nextModelId = req.modelId ?? thread.modelId;
+      if (!isValidModelId(nextModelId)) {
+        throw OrchError.badRequest(`Unsupported model: ${nextModelId}`);
+      }
       const nextThinking = req.thinkingLevel || thread.thinkingLevel || DEFAULT_THINKING_LEVEL;
       if (nextModelId !== thread.modelId || nextThinking !== thread.thinkingLevel) {
         await this.deps.storage.updateThread(userId, threadId, {
@@ -297,6 +342,7 @@ export class OrchHarness {
         threadId,
         userId,
       });
+      createdRunId = run.id;
 
       const now = Date.now();
       const userBlock = await this.deps.storage.insertBlock({
@@ -320,13 +366,15 @@ export class OrchHarness {
         createdAt: new Date(now).toISOString(),
       });
 
-      const updatedThread = (await this.deps.storage.updateThread(userId, threadId, {}))!;
+      const updatedThread = (await this.deps.storage.updateThread(userId, threadId, {
+        updatedAt: new Date(now).toISOString(),
+      }))!;
       this.deps.events.publishUser(userId, { type: "run_started", threadId, run });
       this.deps.events.publishUser(userId, { type: "block_started", threadId, block: userBlock });
       this.deps.events.publishUser(userId, { type: "block_finished", threadId, block: userBlock });
       this.deps.events.publishUser(userId, {
         type: "thread_updated",
-        thread: toThreadSummary(updatedThread),
+        thread: toThreadSummaryDto(updatedThread),
       });
 
       const state: ActiveRunState = {
@@ -339,7 +387,9 @@ export class OrchHarness {
         liveBlocks: new Map(),
         interactionWaiters: new Map(),
         lastFlushAt: 0,
+        flushTimer: null,
         flushChain: Promise.resolve(),
+        closing: false,
         runPromise: Promise.resolve(),
       };
       this.activeRuns.set(run.id, state);
@@ -354,6 +404,16 @@ export class OrchHarness {
       });
 
       return { run, userBlock };
+    } catch (err) {
+      if (createdRunId && !this.activeRuns.has(createdRunId)) {
+        await this.deps.storage
+          .updateRunStatus(createdRunId, "failed", {
+            finishedAt: new Date().toISOString(),
+            errorMessage: err instanceof Error ? err.message : "Failed to initialize run",
+          })
+          .catch(() => undefined);
+      }
+      throw err;
     } finally {
       this.startingThreads.delete(threadId);
     }
@@ -367,6 +427,15 @@ export class OrchHarness {
     const active = this.activeRunByThread.get(threadId);
     if (!active || active.userId !== userId) {
       throw OrchError.notFound("No active run on this thread to steer");
+    }
+    if (active.closing || active.abortController.signal.aborted) {
+      throw OrchError.conflict("Run is finishing; start a new prompt instead.");
+    }
+    if (req.attachments.length > MAX_ATTACHMENT_COUNT) {
+      throw OrchError.badRequest(`Too many attachments (max ${MAX_ATTACHMENT_COUNT})`);
+    }
+    if (active.steerQueue.length >= MAX_STEER_QUEUE) {
+      throw OrchError.conflict("Too many queued steering messages on this run.");
     }
     active.steerQueue.push({ text: req.text, attachments: req.attachments });
   }
@@ -509,7 +578,7 @@ export class OrchHarness {
       if (updated) {
         this.deps.events.publishUser(userId, {
           type: "thread_updated",
-          thread: toThreadSummary(updated),
+          thread: toThreadSummaryDto(updated),
         });
       }
     } catch (err) {
@@ -528,13 +597,37 @@ export class OrchHarness {
 
     const cloneBlock = <T extends TimelineBlockDto>(block: T): T => structuredClone(block);
 
+    const clearFlushTimer = () => {
+      if (state.flushTimer) {
+        clearTimeout(state.flushTimer);
+        state.flushTimer = null;
+      }
+    };
+
     const flushBlock = (block: TimelineBlockDto, force = false): Promise<void> => {
       const snapshot = cloneBlock(block);
       state.liveBlocks.set(block.id, snapshot);
       const now = Date.now();
       if (!force && now - state.lastFlushAt < CHECKPOINT_FLUSH_MS) {
+        if (!state.flushTimer) {
+          const delayMs = Math.max(50, CHECKPOINT_FLUSH_MS - (now - state.lastFlushAt));
+          state.flushTimer = setTimeout(() => {
+            state.flushTimer = null;
+            const latest = state.liveBlocks.get(block.id);
+            if (!latest || state.closing) return;
+            state.lastFlushAt = Date.now();
+            const trailing = cloneBlock(latest);
+            state.flushChain = state.flushChain
+              .then(() => this.deps.storage.updateBlock(trailing))
+              .catch((err) => {
+                this.deps.onError?.(err, `flushBlock:${block.id}`);
+              });
+          }, delayMs);
+          state.flushTimer.unref?.();
+        }
         return Promise.resolve();
       }
+      clearFlushTimer();
       state.lastFlushAt = now;
       state.flushChain = state.flushChain
         .then(() => this.deps.storage.updateBlock(snapshot))
@@ -674,16 +767,25 @@ export class OrchHarness {
         userId,
         workspaceUri: currentThread.workspaceUri,
       });
+      const normalizeToolPath = createWorkspacePathNormalizer(exec.cwd);
 
       const connectedToolkits =
-        (await this.deps.gateway.listConnectedToolkits?.(userId).catch(() => [])) ?? [];
+        (await this.deps.gateway
+          .listConnectedToolkits?.(userId)
+          .catch((err) => {
+            this.deps.onError?.(err, `listConnectedToolkits:${userId}`);
+            return [];
+          })) ?? [];
       let composioMetaSessionId: string | null = null;
       let composioTools: ChatCompletionTool[] = [];
       try {
         const meta = await this.deps.gateway.getComposioMetaTools(userId, signal);
         composioMetaSessionId = meta.sessionId;
         composioTools = normalizeComposioToolsForOpenAi(meta.tools);
-      } catch {
+      } catch (err) {
+        if (!signal.aborted) {
+          this.deps.onError?.(err, `getComposioMetaTools:${userId}`);
+        }
       }
 
       const allTools = [...buildCoreToolDefinitions(), ...composioTools];
@@ -716,12 +818,15 @@ export class OrchHarness {
           if (!compacted) {
             compactionSkippedAtLlmCount = llmRows.length;
           } else {
-            compactionSkippedAtLlmCount = -1;
             currentThread = (await this.deps.storage.getThread(userId, threadId)) ?? currentThread;
             llmRows = await this.deps.storage.listLlmMessages(
               threadId,
               currentThread.summaryUpToSeq,
             );
+            compactionSkippedAtLlmCount =
+              currentThread.lastPromptTokens >= COMPACTION_THRESHOLD_RATIO * modelDef.contextWindow
+                ? llmRows.length
+                : -1;
           }
         }
 
@@ -778,7 +883,10 @@ export class OrchHarness {
           stream_options: { include_usage: true },
           ...(modelDef.reasoning ? { reasoning_effort: currentThread.thinkingLevel } : {}),
         };
-        const stream = await openai.chat.completions.create(streamParams, { signal });
+        const stream = await openai.chat.completions.create(streamParams, {
+          signal,
+          headers: authHeaders(endpoint),
+        });
 
         let assistantContent = "";
         let usageReport: { prompt_tokens?: number; completion_tokens?: number } | null = null;
@@ -884,10 +992,7 @@ export class OrchHarness {
               if (tcDelta.function?.name) {
                 if (!entry.function.name) {
                   entry.function.name = tcDelta.function.name;
-                } else if (
-                  tcDelta.function.name !== entry.function.name &&
-                  !entry.function.name.endsWith(tcDelta.function.name)
-                ) {
+                } else if (tcDelta.function.name !== entry.function.name) {
                   entry.function.name += tcDelta.function.name;
                 }
               }
@@ -967,7 +1072,7 @@ export class OrchHarness {
             toolCallId: tc.id,
             toolName,
             args: parsedArgs,
-            display: inferToolDisplay(toolName, parsedArgs),
+            display: inferToolDisplay(toolName, parsedArgs, normalizeToolPath),
             status: "running",
             result: null,
             isError: false,
@@ -1003,6 +1108,13 @@ export class OrchHarness {
                 const idx = worked.items.findIndex((i) => i.id === toolItem.id);
                 if (idx >= 0) worked.items[idx] = toolItem;
                 await flushBlock(worked, true);
+                this.deps.events.publishUser(userId, {
+                  type: "worked_item_started",
+                  threadId,
+                  runId: run.id,
+                  blockId: worked.id,
+                  item: structuredClone(toolItem),
+                });
 
                 const resolution = await this.waitForInteraction(state, currentThread, {
                   kind: "approval",
@@ -1147,6 +1259,8 @@ export class OrchHarness {
         this.deps.onError?.(err, `run:${run.id}`);
       }
     } finally {
+      state.closing = true;
+      clearFlushTimer();
       await closeResponseBlock().catch(() => undefined);
       await closeWorkedBlock().catch(() => undefined);
       await state.flushChain.catch(() => undefined);
@@ -1167,11 +1281,13 @@ export class OrchHarness {
           threadId,
           run: finishedRun,
         });
-        const latestThread = await this.deps.storage.updateThread(userId, threadId, {});
+        const latestThread = await this.deps.storage.updateThread(userId, threadId, {
+          updatedAt: new Date().toISOString(),
+        });
         if (latestThread) {
           this.deps.events.publishUser(userId, {
             type: "thread_updated",
-            thread: toThreadSummary(latestThread),
+            thread: toThreadSummaryDto(latestThread),
           });
           await this.deps.onRunFinished
             ?.(userId, latestThread, finishedRun)
@@ -1203,7 +1319,7 @@ export class OrchHarness {
     });
     this.deps.events.publishUser(state.userId, {
       type: "thread_updated",
-      thread: toThreadSummary({
+      thread: toThreadSummaryDto({
         ...latestThread,
         activeRunId: state.run.id,
         activeRunStatus: "waiting_interaction",
@@ -1229,10 +1345,10 @@ export class OrchHarness {
           (await this.deps.storage.getThread(state.userId, state.threadId)) ?? latestThread;
         this.deps.events.publishUser(state.userId, {
           type: "thread_updated",
-          thread: toThreadSummary({
+          thread: toThreadSummaryDto({
             ...resumedThread,
             activeRunId: state.run.id,
-            activeRunStatus: "running",
+            activeRunStatus: resumedRun?.status ?? "running",
           }),
         });
       }

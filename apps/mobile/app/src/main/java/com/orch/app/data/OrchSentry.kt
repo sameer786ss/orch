@@ -5,11 +5,16 @@ import io.sentry.Breadcrumb
 import io.sentry.Sentry
 import io.sentry.SentryLevel
 import kotlinx.coroutines.CancellationException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 
 private fun Throwable.shouldIgnoreSentryReport(): Boolean =
     generateSequence(this) { it.cause }.any {
-        it is CancellationException || it is UnknownHostException
+        it is CancellationException ||
+            it is UnknownHostException ||
+            it is SocketTimeoutException ||
+            it is ConnectException
     }
 
 object OrchSentry {

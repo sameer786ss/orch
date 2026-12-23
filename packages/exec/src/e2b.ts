@@ -204,7 +204,7 @@ export class CloudE2bManager {
 
     const promise = (async () => {
       try {
-        await this.evictIfOverCapacity(userId);
+        await this.evictIfOverCapacity(userId, key);
 
         let sandbox: Sandbox | null = null;
         let createdFresh = false;
@@ -231,7 +231,7 @@ export class CloudE2bManager {
           createdFresh = true;
         }
 
-        if (createdFresh || opts?.repoUrl?.trim() || opts?.initGit) {
+        if (createdFresh || opts?.initGit) {
           await this.initializeWorkspaceDir(
             sandbox,
             opts?.repoUrl ?? null,
@@ -277,12 +277,14 @@ export class CloudE2bManager {
       return;
     }
 
+    const ensureSafeDirCmd = `(git config --global --get-all safe.directory 2>/dev/null | grep -Fxq ${shellQuote(E2B_WORKSPACE_ROOT)}) || git config --global --add safe.directory ${shellQuote(E2B_WORKSPACE_ROOT)}`;
+
     const hasGit = await sandbox.files
       .exists(`${E2B_WORKSPACE_ROOT}/.git`, { user: SANDBOX_USER })
       .catch(() => false);
     if (hasGit) {
       await sandbox.commands
-        .run(`git config --global --add safe.directory ${E2B_WORKSPACE_ROOT}`, {
+        .run(ensureSafeDirCmd, {
           user: SANDBOX_USER,
           timeoutMs: 15_000,
         })
@@ -294,9 +296,14 @@ export class CloudE2bManager {
       const safeRepoUrl = validateGitRepoUrl(trimmedRepo);
       const script = [
         `if [ ! -d ${E2B_WORKSPACE_ROOT}/.git ]; then`,
-        `  rm -rf ${E2B_WORKSPACE_ROOT} && mkdir -p ${E2B_WORKSPACE_ROOT}`,
-        `  git clone --depth 1 ${shellQuote(safeRepoUrl)} ${E2B_WORKSPACE_ROOT}`,
-        `  git config --global --add safe.directory ${E2B_WORKSPACE_ROOT}`,
+        `  TMP_DIR=$(mktemp -d "${E2B_WORKSPACE_ROOT}.clone.XXXXXX")`,
+        `  if git clone --depth 1 ${shellQuote(safeRepoUrl)} "$TMP_DIR"; then`,
+        `    rm -rf ${E2B_WORKSPACE_ROOT} && mv "$TMP_DIR" ${E2B_WORKSPACE_ROOT}`,
+        `    ${ensureSafeDirCmd}`,
+        `  else`,
+        `    rm -rf "$TMP_DIR"`,
+        `    exit 1`,
+        `  fi`,
         `fi`,
       ].join("\n");
       try {
@@ -321,7 +328,7 @@ export class CloudE2bManager {
 
     if (initGit ?? !isDefaultWorkspace) {
       await sandbox.commands.run(
-        `cd ${E2B_WORKSPACE_ROOT} && git init -q && git config --global --add safe.directory ${E2B_WORKSPACE_ROOT}`,
+        `cd ${E2B_WORKSPACE_ROOT} && git init -q && ${ensureSafeDirCmd}`,
         { user: SANDBOX_USER, timeoutMs: 30_000 },
       );
     }
@@ -355,30 +362,35 @@ export class CloudE2bManager {
     return this.bgRegistry.get(commandId, userId);
   }
 
-  private evictIfOverCapacity(userId: string): Promise<void> {
+  private evictIfOverCapacity(userId: string, pendingKey: string): Promise<void> {
     const task = this.capacityQueue.then(async () => {
       const toPause: SandboxLease[] = [];
+      const userPrefix = `${userId}::`;
+      const inflightUserCount = Array.from(this.inflight.keys()).filter(
+        (k) => k !== pendingKey && k.startsWith(userPrefix),
+      ).length;
+      const inflightTotalCount = Array.from(this.inflight.keys()).filter(
+        (k) => k !== pendingKey,
+      ).length;
 
       const userLeases = Array.from(this.leases.values())
         .filter((l) => l.userId === userId)
         .sort((a, b) => a.lastUsedAt - b.lastUsedAt);
-      while (userLeases.length >= this.config.maxSandboxLeasesPerUser) {
+      while (userLeases.length + inflightUserCount >= this.config.maxSandboxLeasesPerUser) {
         const oldest = userLeases.shift();
-        if (oldest) {
-          this.leases.delete(oldest.key);
-          toPause.push(oldest);
-        }
+        if (!oldest) break;
+        this.leases.delete(oldest.key);
+        toPause.push(oldest);
       }
 
       const remainingLeases = Array.from(this.leases.values()).sort(
         (a, b) => a.lastUsedAt - b.lastUsedAt,
       );
-      while (remainingLeases.length >= this.config.maxSandboxLeasesTotal) {
+      while (remainingLeases.length + inflightTotalCount >= this.config.maxSandboxLeasesTotal) {
         const oldest = remainingLeases.shift();
-        if (oldest) {
-          this.leases.delete(oldest.key);
-          toPause.push(oldest);
-        }
+        if (!oldest) break;
+        this.leases.delete(oldest.key);
+        toPause.push(oldest);
       }
 
       if (toPause.length > 0) {
@@ -437,6 +449,9 @@ export class CloudE2bManager {
       this.leases.delete(key);
     }
     const sandboxId = lease?.sandbox.sandboxId ?? knownSandboxId ?? null;
+    if (sandboxId) {
+      this.bgRegistry.deleteMatching((entry) => entry.meta.sandbox.sandboxId === sandboxId);
+    }
     if (!lease && !sandboxId) return;
 
     if (lease) {
@@ -482,7 +497,11 @@ export class E2bExecDriver implements ExecutionDriver {
     return sandbox;
   }
 
-  private async assertNoSymlinkEscape(sandbox: Sandbox, target: string): Promise<void> {
+  private async assertNoSymlinkEscape(
+    sandbox: Sandbox,
+    target: string,
+    mkdirParent?: string,
+  ): Promise<void> {
     const script = [
       `ROOT=$(readlink -f ${shellQuote(E2B_WORKSPACE_ROOT)}) || exit 1`,
       `CUR=${shellQuote(target)}`,
@@ -490,10 +509,19 @@ export class E2bExecDriver implements ExecutionDriver {
       `  CUR=$(dirname "$CUR")`,
       `done`,
       `CHECK=$(readlink -m "$CUR") || exit 1`,
+      `case "$CHECK" in`,
+      `  "$ROOT"|"$ROOT"/*) ;;`,
+      `  *) echo "ESCAPE"; exit 0 ;;`,
+      `esac`,
+      ...(mkdirParent ? [`mkdir -p ${shellQuote(mkdirParent)} || exit 1`] : []),
       `printf '%s\\n%s\\n' "$ROOT" "$CHECK"`,
     ].join("\n");
-    const res = await sandbox.commands.run(script, { user: SANDBOX_USER, timeoutMs: 10_000 });
-    const [rootReal, targetReal] = res.stdout.trim().split("\n");
+    const res = await sandbox.commands.run(script, { user: SANDBOX_USER, timeoutMs: 15_000 });
+    const out = res.stdout.trim();
+    if (out === "ESCAPE") {
+      throw OrchError.badRequest("Symlink target escapes workspace root");
+    }
+    const [rootReal, targetReal] = out.split("\n");
     if (!rootReal || !targetReal) {
       throw OrchError.badRequest("Unable to verify workspace path confinement");
     }
@@ -577,15 +605,12 @@ export class E2bExecDriver implements ExecutionDriver {
     const sandbox = await this.getSandbox();
     const target = confineWorkspacePath(filePath);
     const relPath = toRelRemotePath(target);
-    await this.assertNoSymlinkEscape(sandbox, target);
     const parent = path.posix.dirname(target);
-    if (parent && parent !== E2B_WORKSPACE_ROOT) {
-      await sandbox.commands.run(`mkdir -p ${shellQuote(parent)}`, {
-        user: SANDBOX_USER,
-        timeoutMs: 15_000,
-      });
-      await this.assertNoSymlinkEscape(sandbox, target);
-    }
+    await this.assertNoSymlinkEscape(
+      sandbox,
+      target,
+      parent && parent !== E2B_WORKSPACE_ROOT ? parent : undefined,
+    );
     await sandbox.files.write(target, content, { user: SANDBOX_USER });
     this.opts.onFileWritten?.(relPath);
     return { path: relPath, bytes: Buffer.byteLength(content, "utf8") };
@@ -641,8 +666,8 @@ export class E2bExecDriver implements ExecutionDriver {
       .map((d) => `-name ${shellQuote(d)}`)
       .join(" -o ");
 
-    // Prune SKIP_DIRS on the sandbox side so node_modules/.git/target are never walked
-    const findCmd = `if [ -d ${shellQuote(target)} ]; then find ${shellQuote(target)} -mindepth 1 -maxdepth ${maxDepth} \\( ${pruneArgs} \\) -prune -o -printf '%y\\t%s\\t%T@\\t%p\\n' | head -n ${MAX_DIR_ENTRIES * 2}; fi`;
+    // Prune SKIP_DIRS on the sandbox side and emit NUL-delimited records to preserve special filenames
+    const findCmd = `if [ -d ${shellQuote(target)} ]; then find ${shellQuote(target)} -mindepth 1 -maxdepth ${maxDepth} \\( ${pruneArgs} \\) -prune -o -printf '%y\\t%s\\t%T@\\t%p\\0'; fi`;
 
     const [findRes, ig] = await Promise.all([
       sandbox.commands.run(findCmd, { user: SANDBOX_USER, timeoutMs: 25_000 }),
@@ -652,7 +677,7 @@ export class E2bExecDriver implements ExecutionDriver {
     const entries: DirEntryDto[] = [];
     let truncated = false;
 
-    for (const line of findRes.stdout.split("\n")) {
+    for (const line of findRes.stdout.split("\0")) {
       if (!line) continue;
       const tab1 = line.indexOf("\t");
       const tab2 = line.indexOf("\t", tab1 + 1);
@@ -708,6 +733,9 @@ export class E2bExecDriver implements ExecutionDriver {
       stdout = res.stdout;
     } catch (err) {
       const exitResult = extractCommandExitResult(err);
+      if (exitResult?.exitCode === 2) {
+        throw OrchError.badRequest(exitResult.stderr.trim() || "Invalid search pattern");
+      }
       if (!exitResult || (exitResult.exitCode !== 1 && !exitResult.stdout)) {
         throw err;
       }

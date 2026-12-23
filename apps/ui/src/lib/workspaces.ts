@@ -243,6 +243,8 @@ export function applyWorkspaceDeleted(workspaceUri: string): void {
   queryClient.setQueryData<ThreadSummaryDto[]>(queryKeys.threads, (prev) =>
     (prev ?? []).filter((t) => t.workspaceUri !== workspaceUri),
   );
+  queryClient.removeQueries({ queryKey: ["files", workspaceUri] });
+  void queryClient.invalidateQueries({ queryKey: queryKeys.policies });
   useWorkspaceSelection.setState((s) => {
     if (s.selectedWorkspaceUri === workspaceUri) {
       s.selectedWorkspaceUri = null;

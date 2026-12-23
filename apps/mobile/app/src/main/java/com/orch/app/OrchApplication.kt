@@ -151,7 +151,9 @@ private class NativeAnimatedImageDecoder(
             options: Options,
             imageLoader: ImageLoader,
         ): Decoder? {
-            if (!isAnimatedSource(result.source.source())) return null
+            val buffered = result.source.source()
+            if (!isAnimatedSource(buffered)) return null
+            if (buffered.peek().request(MAX_ANIMATED_BYTES + 1L)) return null
             return NativeAnimatedImageDecoder(result.source, options)
         }
 
@@ -169,6 +171,7 @@ private class NativeAnimatedImageDecoder(
         }
 
         private companion object {
+            const val MAX_ANIMATED_BYTES = 24L * 1024L * 1024L
             val GIF_HEADER_89A = "GIF89a".encodeUtf8()
             val GIF_HEADER_87A = "GIF87a".encodeUtf8()
             val WEBP_RIFF = "RIFF".encodeUtf8()

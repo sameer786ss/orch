@@ -49,21 +49,25 @@ export function validateGitRepoUrl(rawUrl: string): string {
     throw OrchError.badRequest("Repository URL must not embed credentials");
   }
   const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const isIpv6 = host.includes(":");
   if (
     !host ||
     host === "localhost" ||
     host.endsWith(".localhost") ||
     host.endsWith(".local") ||
-    host === "::1" ||
+    host === "0.0.0.0" ||
     host.startsWith("127.") ||
     host.startsWith("10.") ||
     host.startsWith("192.168.") ||
     host.startsWith("169.254.") ||
     /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
-    host === "0.0.0.0" ||
-    host.startsWith("fc") ||
-    host.startsWith("fd") ||
-    host.startsWith("fe80:")
+    (isIpv6 &&
+      (host === "::1" ||
+        host === "::" ||
+        host.startsWith("fc") ||
+        host.startsWith("fd") ||
+        host.startsWith("fe80:") ||
+        host.startsWith("::ffff:")))
   ) {
     throw OrchError.badRequest("Repository URL host is not allowed");
   }
@@ -134,6 +138,14 @@ export class BgCommandRegistry<TMeta> {
       throw OrchError.notFound(`Command not found: ${commandId}`);
     }
     return entry;
+  }
+
+  deleteMatching(predicate: (entry: BgCommandEntry<TMeta>) => boolean): void {
+    for (const [id, entry] of this.entries) {
+      if (predicate(entry)) {
+        this.entries.delete(id);
+      }
+    }
   }
 
   values(): IterableIterator<BgCommandEntry<TMeta>> {

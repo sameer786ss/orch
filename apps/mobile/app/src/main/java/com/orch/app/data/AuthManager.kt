@@ -257,13 +257,17 @@ class AuthManager private constructor(context: Context) {
                 )
             }.onSuccess { authUser ->
                 if (authEpoch != epoch) {
-                    if (signedInFirebase) firebaseAuth.signOut()
+                    if (signedInFirebase && _user.value == null && !_signingIn.value) {
+                        firebaseAuth.signOut()
+                    }
                     return@onSuccess
                 }
                 profileSynced = true
                 withContext(Dispatchers.Main.immediate) {
                     if (authEpoch != epoch) {
-                        firebaseAuth.signOut()
+                        if (_user.value == null && !_signingIn.value) {
+                            firebaseAuth.signOut()
+                        }
                         return@withContext
                     }
                     onSessionResetListener?.invoke()
@@ -271,7 +275,9 @@ class AuthManager private constructor(context: Context) {
                     _signingIn.value = false
                 }
             }.onFailure { failure ->
-                if (signedInFirebase) firebaseAuth.signOut()
+                if (signedInFirebase && _user.value == null && !_signingIn.value) {
+                    firebaseAuth.signOut()
+                }
                 if (authEpoch != epoch) return@onFailure
                 OrchSentry.captureError(failure, area = "auth", action = "exchange_auth")
                 synchronized(stateLock) {
@@ -316,6 +322,14 @@ class AuthManager private constructor(context: Context) {
             val fetchedDto = runCatchingSuspend {
                 api.authMe()
             }.onFailure { err ->
+                if (err is OrchApiException && (err.statusCode == 401 || err.statusCode == 403)) {
+                    if (authEpoch == epoch && _user.value?.id == current.id) {
+                        withContext(Dispatchers.Main.immediate) {
+                            signOut(err.message)
+                        }
+                    }
+                    return@withLock
+                }
                 OrchSentry.captureError(err, area = "auth", action = "sync_profile")
             }.getOrNull() ?: return
             val fetched = AuthUser(

@@ -1,5 +1,13 @@
 import { z } from "@hono/zod-openapi";
-import { THINKING_LEVELS } from "./constants.ts";
+import {
+  MAX_ATTACHMENT_COUNT,
+  MAX_ATTACHMENT_DATA_URL_CHARS,
+  TERMINAL_MAX_COLS,
+  TERMINAL_MAX_ROWS,
+  TERMINAL_MIN_COLS,
+  TERMINAL_MIN_ROWS,
+  THINKING_LEVELS,
+} from "./constants.ts";
 
 export const ApiErrorSchema = z
   .object({
@@ -77,11 +85,12 @@ export const AuthSessionResponseSchema = z
   .openapi("AuthSessionResponse");
 export type AuthSessionResponseDto = z.infer<typeof AuthSessionResponseSchema>;
 
-export interface DesktopAuthTokens {
-  idToken: string;
-  expiresAt: number;
-  user: AuthUserDto;
-}
+export const DesktopAuthTokensSchema = z.object({
+  idToken: z.string(),
+  expiresAt: z.number(),
+  user: AuthUserSchema,
+});
+export type DesktopAuthTokens = z.infer<typeof DesktopAuthTokensSchema>;
 
 export const ModelOptionSchema = z
   .object({
@@ -139,9 +148,9 @@ export type RegisterWorkspaceRequestDto = z.infer<typeof RegisterWorkspaceReques
 
 export const AttachmentInputSchema = z
   .object({
-    name: z.string().min(1),
-    mime: z.string().min(1),
-    dataUrl: z.string().min(1),
+    name: z.string().min(1).max(255),
+    mime: z.string().min(1).max(255),
+    dataUrl: z.string().min(1).max(MAX_ATTACHMENT_DATA_URL_CHARS),
     sizeBytes: z.number().int().nonnegative().optional(),
   })
   .openapi("AttachmentInput");
@@ -315,6 +324,16 @@ export const RespondInteractionRequestSchema = z
     answer: z.string().optional(),
     actionToken: z.string().optional(),
   })
+  .superRefine((data, ctx) => {
+    const hasDecision = data.decision !== undefined;
+    const hasAnswer = data.answer !== undefined && data.answer.trim().length > 0;
+    if (hasDecision === hasAnswer) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Provide exactly one of decision or non-empty answer.",
+      });
+    }
+  })
   .openapi("RespondInteractionRequest");
 export type RespondInteractionRequestDto = z.infer<typeof RespondInteractionRequestSchema>;
 
@@ -417,9 +436,17 @@ export type UpdateThreadRequestDto = z.infer<typeof UpdateThreadRequestSchema>;
 export const SendPromptRequestSchema = z
   .object({
     text: z.string().default(""),
-    attachments: z.array(AttachmentInputSchema).default([]),
+    attachments: z.array(AttachmentInputSchema).max(MAX_ATTACHMENT_COUNT).default([]),
     modelId: z.string().optional(),
     thinkingLevel: ThinkingLevelSchema.optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.text.trim().length === 0 && data.attachments.length === 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Prompt must include text or at least one attachment.",
+      });
+    }
   })
   .openapi("SendPromptRequest");
 export type SendPromptRequestDto = z.infer<typeof SendPromptRequestSchema>;
@@ -427,7 +454,7 @@ export type SendPromptRequestDto = z.infer<typeof SendPromptRequestSchema>;
 export const SteerRunRequestSchema = z
   .object({
     text: z.string().min(1),
-    attachments: z.array(AttachmentInputSchema).default([]),
+    attachments: z.array(AttachmentInputSchema).max(MAX_ATTACHMENT_COUNT).default([]),
   })
   .openapi("SteerRunRequest");
 export type SteerRunRequestDto = z.infer<typeof SteerRunRequestSchema>;
@@ -474,9 +501,25 @@ export const WebPushSubscriptionSchema = z
 export const PushRegisterRequestSchema = z
   .object({
     platform: PushPlatformSchema,
-    fcmToken: z.string().optional(),
+    fcmToken: z.string().min(1).optional(),
     webSubscription: WebPushSubscriptionSchema.optional(),
-    deviceLabel: z.string().optional(),
+    deviceLabel: z.string().max(120).optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.platform === "android_fcm" && !data.fcmToken?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["fcmToken"],
+        message: "fcmToken is required for android_fcm.",
+      });
+    }
+    if (data.platform === "web_push" && !data.webSubscription) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["webSubscription"],
+        message: "webSubscription is required for web_push.",
+      });
+    }
   })
   .openapi("PushRegisterRequest");
 export type PushRegisterRequestDto = z.infer<typeof PushRegisterRequestSchema>;
@@ -490,8 +533,8 @@ export const TerminalClientFrameSchema = z
   .discriminatedUnion("type", [
     z.object({
       type: z.literal("resize"),
-      cols: z.number().int().min(1).max(1000),
-      rows: z.number().int().min(1).max(1000),
+      cols: z.number().int().min(TERMINAL_MIN_COLS).max(TERMINAL_MAX_COLS),
+      rows: z.number().int().min(TERMINAL_MIN_ROWS).max(TERMINAL_MAX_ROWS),
     }),
   ])
   .openapi("TerminalClientFrame");
@@ -666,6 +709,8 @@ export const GatewayChatCompletionsRequestSchema = z
     model: z.string().min(1),
     messages: z.array(z.record(z.string(), z.unknown())).min(1),
     stream: z.boolean().optional(),
+    max_tokens: z.number().int().positive().max(65_536).optional(),
+    n: z.literal(1).optional(),
   })
   .passthrough()
   .openapi("GatewayChatCompletionsRequest");

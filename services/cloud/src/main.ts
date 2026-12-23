@@ -27,6 +27,10 @@ import {
   GEMINI_OPENAI_BASE_URL,
   NVIDIA_BASE_URL,
   OrchError,
+  TERMINAL_MAX_COLS,
+  TERMINAL_MAX_ROWS,
+  TERMINAL_MIN_COLS,
+  TERMINAL_MIN_ROWS,
   TerminalClientFrameSchema,
   isBilledModel,
 } from "@orch/protocol";
@@ -40,6 +44,7 @@ import { WebSocket, WebSocketServer } from "ws";
 import { loadCloudConfig } from "./config.ts";
 
 const WS_HEARTBEAT_MS = 25_000;
+const MAX_WS_BUFFERED_BYTES = 4 * 1024 * 1024;
 const ALLOWED_ORIGIN_SET = new Set<string>(ALLOWED_CORS_ORIGINS);
 const pinoLogger = createOrchPino("orch-cloud");
 
@@ -91,9 +96,19 @@ async function main() {
   await storage.init();
 
   const events = new UserEventHub();
+  const reportAreaError = (area: string) => (err: unknown, context: string) => {
+    pinoLogger.error({ err, area, context }, `${area} error`);
+    Sentry.withScope((scope) => {
+      scope.setTag("orch.area", area);
+      scope.setTag("orch.context", context);
+      Sentry.captureException(err);
+    });
+  };
+
   const auth = new CloudAuthService(
     { vertexProjectId: config.vertexProjectId, actionTokenSecret: config.actionTokenSecret },
     storage,
+    reportAreaError("auth"),
   );
   const budget = new BudgetService(storage);
   const gateways = new CloudGateways(
@@ -106,14 +121,7 @@ async function main() {
     },
     budget,
     events,
-    (err, context) => {
-      pinoLogger.error({ err, context }, "gateway error");
-      Sentry.withScope((scope) => {
-        scope.setTag("orch.area", "gateway");
-        scope.setTag("orch.context", context);
-        Sentry.captureException(err);
-      });
-    },
+    reportAreaError("gateway"),
   );
   const push = new CloudPushService(
     {
@@ -123,6 +131,7 @@ async function main() {
     },
     storage,
     auth,
+    reportAreaError("push"),
   );
 
   const activeTerminals = new Map<string, number>();
@@ -158,7 +167,11 @@ async function main() {
       initGit,
     });
     if (sandbox.sandboxId && sandbox.sandboxId !== prevSandboxId) {
-      await storage.setWorkspaceSandboxId(userId, workspaceUri, sandbox.sandboxId);
+      const attached = await storage.setWorkspaceSandboxId(userId, workspaceUri, sandbox.sandboxId);
+      if (!attached) {
+        await e2b.killSandbox(userId, workspaceUri, sandbox.sandboxId).catch(() => undefined);
+        throw OrchError.notFound(`Workspace not found: ${workspaceUri}`);
+      }
     }
     return sandbox;
   };
@@ -244,8 +257,8 @@ async function main() {
       const user = await auth.authenticateHonoContext(c);
       Sentry.getIsolationScope().setUser({
         id: user.id,
-        email: user.email,
-        username: user.name ?? undefined,
+        email: user.email ?? undefined,
+        username: user.displayName ?? undefined,
       });
       return user;
     },
@@ -261,24 +274,29 @@ async function main() {
     },
     getBudget: (userId) => budget.getStatus(userId),
     workspace: {
-      async registerWorkspace(userId, body) {
+      async registerWorkspace(_userId, body) {
         const uri =
           body.workspaceUri?.startsWith(CLOUD_WORKSPACE_PREFIX)
             ? body.workspaceUri
             : `${CLOUD_WORKSPACE_PREFIX}${randomUUID()}`;
         const rawRepo = body.repoUrl?.trim() || null;
         const repoUrl = rawRepo ? validateGitRepoUrl(rawRepo) : null;
-        if (body.initGit && !repoUrl) {
-          void resolveUserSandbox(userId, uri, true).catch((err) => {
-            pinoLogger.warn({ err, userId, uri }, "failed to pre-init git workspace");
-          });
-        }
         return {
           workspaceUri: uri,
           label: body.label.trim() || DEFAULT_WORKSPACE_LABEL,
           repoUrl,
           lastUsedAt: new Date().toISOString(),
         };
+      },
+      afterWorkspaceRegistered(userId, saved, body) {
+        if (body.initGit && !saved.repoUrl) {
+          void resolveUserSandbox(userId, saved.workspaceUri, true).catch((err) => {
+            pinoLogger.warn(
+              { err, userId, uri: saved.workspaceUri },
+              "failed to pre-init git workspace",
+            );
+          });
+        }
       },
       async warmWorkspace(userId, workspaceUri) {
         await resolveUserSandbox(userId, workspaceUri);
@@ -303,7 +321,6 @@ async function main() {
     noServer: true,
     maxPayload: 2 * 1024 * 1024,
     perMessageDeflate: false,
-    handleProtocols: (protocols) => (protocols.has("orch-bearer") ? "orch-bearer" : false),
   });
 
   server.on("upgrade", async (req, socket, head) => {
@@ -314,17 +331,13 @@ async function main() {
         throw OrchError.forbidden("Origin not allowed");
       }
 
-      const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
-      const subprotocols = (req.headers["sec-websocket-protocol"] || "")
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const bearerIdx = subprotocols.indexOf("orch-bearer");
-      const subprotocolToken =
-        bearerIdx >= 0 && subprotocols[bearerIdx + 1] ? subprotocols[bearerIdx + 1]! : undefined;
-      const authHeader = subprotocolToken
-        ? `Bearer ${subprotocolToken}`
-        : req.headers.authorization;
+      let url: URL;
+      try {
+        url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+      } catch {
+        throw OrchError.badRequest("Invalid WebSocket request URL");
+      }
+      const authHeader = req.headers.authorization;
 
       const user = authHeader
         ? await auth.verifyBearerToken(authHeader)
@@ -338,8 +351,13 @@ async function main() {
 
       const workspaceUri =
         url.searchParams.get("workspaceUri")?.trim() || CLOUD_DEFAULT_WORKSPACE;
-      const cols = Math.max(20, Number.parseInt(url.searchParams.get("cols") || "80", 10) || 80);
-      const rows = Math.max(10, Number.parseInt(url.searchParams.get("rows") || "24", 10) || 24);
+      const clampInt = (raw: string | null, fallback: number, min: number, max: number) => {
+        const parsed = raw ? Number.parseInt(raw, 10) : fallback;
+        const value = Number.isFinite(parsed) ? parsed : fallback;
+        return Math.min(max, Math.max(min, value));
+      };
+      const cols = clampInt(url.searchParams.get("cols"), 80, TERMINAL_MIN_COLS, TERMINAL_MAX_COLS);
+      const rows = clampInt(url.searchParams.get("rows"), 24, TERMINAL_MIN_ROWS, TERMINAL_MAX_ROWS);
 
       const sandbox = await resolveUserSandbox(user.id, workspaceUri);
       if (socket.destroyed || draining) {
@@ -381,8 +399,8 @@ async function main() {
           Sentry.withScope((scope) => {
             scope.setUser({
               id: user.id,
-              email: user.email,
-              username: user.name ?? undefined,
+              email: user.email ?? undefined,
+              username: user.displayName ?? undefined,
             });
             scope.setTag("orch.area", "terminal");
             scope.setTag("orch.action", "ws_error");
@@ -400,7 +418,12 @@ async function main() {
             timeoutMs: 0,
             envs: { TERM: "xterm-256color" },
             onData(chunk) {
-              if (ws.readyState === WebSocket.OPEN) ws.send(chunk);
+              if (ws.readyState !== WebSocket.OPEN) return;
+              if (ws.bufferedAmount > MAX_WS_BUFFERED_BYTES) {
+                ws.close(1009, "Terminal output buffer exceeded");
+                return;
+              }
+              ws.send(chunk);
             },
           });
 
@@ -456,8 +479,8 @@ async function main() {
           Sentry.withScope((scope) => {
             scope.setUser({
               id: user.id,
-              email: user.email,
-              username: user.name ?? undefined,
+              email: user.email ?? undefined,
+              username: user.displayName ?? undefined,
             });
             scope.setTag("orch.area", "terminal");
             scope.setTag("orch.action", "pty_create");
@@ -505,7 +528,10 @@ async function main() {
       sdNotify.stopping(process.pid);
     }
     pinoLogger.info({ signal: sig }, "draining orch-cloud");
-    await harness.disposeAll().catch(() => undefined);
+    await Promise.race([
+      harness.disposeAll().catch(() => undefined),
+      new Promise<void>((resolve) => setTimeout(resolve, 5_000)),
+    ]);
     await e2b.pauseAllActive().catch(() => undefined);
     await Promise.race([
       new Promise<void>((resolve) => server.close(() => resolve())),

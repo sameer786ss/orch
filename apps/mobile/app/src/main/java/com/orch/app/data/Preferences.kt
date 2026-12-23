@@ -19,20 +19,20 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore("o
 class OrchPreferences(context: Context) {
     private val store = context.applicationContext.dataStore
 
-    val modelId: Flow<String> = store.data
+    fun modelId(userId: String): Flow<String> = store.data
         .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
-        .map { it[MODEL].orEmpty() }
+        .map { it[userModelKey(userId)].orEmpty() }
 
-    val thinkingEffort: Flow<ThinkingLevel?> = store.data
+    fun thinkingEffort(userId: String): Flow<ThinkingLevel?> = store.data
         .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
         .map { prefs ->
-            val raw = prefs[THINKING_EFFORT]
+            val raw = prefs[userThinkingEffortKey(userId)]
             ThinkingLevel.entries.firstOrNull { it.value == raw }
         }
 
-    val activeWorkspaceUri: Flow<String?> = store.data
+    fun activeWorkspaceUri(userId: String): Flow<String?> = store.data
         .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
-        .map { it[ACTIVE_WORKSPACE_URI]?.takeIf { value -> value.isNotBlank() } }
+        .map { it[userWorkspaceKey(userId)]?.takeIf { value -> value.isNotBlank() } }
 
     val themeMode: Flow<ThemeMode> = store.data
         .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
@@ -42,18 +42,19 @@ class OrchPreferences(context: Context) {
         store.edit { it[THEME_MODE] = mode.key }
     }
 
-    suspend fun setModelId(id: String) {
-        store.edit { it[MODEL] = id }
+    suspend fun setModelId(userId: String, id: String) {
+        store.edit { it[userModelKey(userId)] = id }
     }
 
-    suspend fun setThinkingEffort(effort: ThinkingLevel) {
-        store.edit { it[THINKING_EFFORT] = effort.value }
+    suspend fun setThinkingEffort(userId: String, effort: ThinkingLevel) {
+        store.edit { it[userThinkingEffortKey(userId)] = effort.value }
     }
 
-    suspend fun setActiveWorkspaceUri(workspaceUri: String?) {
+    suspend fun setActiveWorkspaceUri(userId: String, workspaceUri: String?) {
+        val key = userWorkspaceKey(userId)
         store.edit { prefs ->
-            if (workspaceUri.isNullOrBlank()) prefs.remove(ACTIVE_WORKSPACE_URI)
-            else prefs[ACTIVE_WORKSPACE_URI] = workspaceUri
+            if (workspaceUri.isNullOrBlank()) prefs.remove(key)
+            else prefs[key] = workspaceUri
         }
     }
 
@@ -93,9 +94,9 @@ class OrchPreferences(context: Context) {
 
     private companion object {
         const val PKCE_TTL_MS = 10 * 60 * 1000L
-        val MODEL = stringPreferencesKey("default_model")
-        val THINKING_EFFORT = stringPreferencesKey("thinking_effort")
-        val ACTIVE_WORKSPACE_URI = stringPreferencesKey("active_workspace_uri")
+        fun userModelKey(userId: String) = stringPreferencesKey("default_model:$userId")
+        fun userThinkingEffortKey(userId: String) = stringPreferencesKey("thinking_effort:$userId")
+        fun userWorkspaceKey(userId: String) = stringPreferencesKey("active_workspace_uri:$userId")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val PKCE_VERIFIER = stringPreferencesKey("pkce_code_verifier")
         val PKCE_STATE = stringPreferencesKey("pkce_state")

@@ -43,14 +43,14 @@ export async function handleConnectorsOAuthCallback(
   params: URLSearchParams,
 ): Promise<string | null> {
   const status = params.get("status")?.trim().toLowerCase() ?? "";
-  const detail =
-    params.get("message")?.trim() ||
+  const errorParam =
     params.get("error_description")?.trim() ||
     params.get("error")?.trim() ||
     "";
+  const detail = params.get("message")?.trim() || errorParam;
   addSentryBreadcrumb("connectors", "handle oauth callback", { status });
   await queryClient.refetchQueries({ queryKey: queryKeys.connectors });
-  if (status === "failed" || status === "error" || detail) {
+  if (status === "failed" || status === "error" || status === "cancelled" || errorParam) {
     const msg = detail || "Connector authorization was not completed.";
     useConnectorErrorStore.getState().setError(msg);
     captureSentryMessage(msg, {

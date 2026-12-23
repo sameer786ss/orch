@@ -13,7 +13,8 @@ export { registerAuthResetHandler };
 
 export type AuthStatus = "loading" | "signedOut" | "signedIn";
 
-let inflightFinalize: { userId: string; promise: Promise<void> } | null = null;
+let authEpoch = 0;
+let inflightFinalize: { userId: string; epoch: number; promise: Promise<void> } | null = null;
 let cleanupDesktopSignInWait: (() => void) | null = null;
 
 function clearDesktopSignInWait(): void {
@@ -43,9 +44,11 @@ interface AuthActions {
 
 async function finalizeAuthenticatedUser(
   user: AuthUserDto,
+  epoch: number,
   set: (fn: (state: AuthState) => void) => void,
 ): Promise<void> {
   const { data, error } = await api.GET("/v1/bootstrap");
+  if (epoch !== authEpoch) return;
   if (error || !data) {
     throw new Error(errorMessage(error ?? "Failed to bootstrap account"));
   }
@@ -89,15 +92,20 @@ function ensureAuthenticatedUser(
     });
     return Promise.resolve();
   }
-  if (inflightFinalize && inflightFinalize.userId === user.id) {
+  if (
+    inflightFinalize &&
+    inflightFinalize.userId === user.id &&
+    inflightFinalize.epoch === authEpoch
+  ) {
     return inflightFinalize.promise;
   }
-  const promise = finalizeAuthenticatedUser(user, set).finally(() => {
+  const epoch = ++authEpoch;
+  const promise = finalizeAuthenticatedUser(user, epoch, set).finally(() => {
     if (inflightFinalize?.promise === promise) {
       inflightFinalize = null;
     }
   });
-  inflightFinalize = { userId: user.id, promise };
+  inflightFinalize = { userId: user.id, epoch, promise };
   return promise;
 }
 
@@ -110,6 +118,8 @@ export const useAuthStore = create(
     error: null,
 
     handleSessionRevoked: () => {
+      authEpoch += 1;
+      inflightFinalize = null;
       clearDesktopSignInWait();
       setSentryUser(null);
       resetAllUserStores();
@@ -159,23 +169,15 @@ export const useAuthStore = create(
       try {
         await runtime.auth.signInWithGoogle();
         if (runtime.kind === "desktop" && typeof window !== "undefined") {
-          let focusGrace: number | undefined;
           const resetIfStillPending = () => {
             clearDesktopSignInWait();
             set((s) => {
               if (s.status !== "signedIn") s.signingIn = false;
             });
           };
-          const onFocus = () => {
-            window.clearTimeout(focusGrace);
-            focusGrace = window.setTimeout(resetIfStillPending, 1500);
-          };
           const timeoutId = window.setTimeout(resetIfStillPending, 90_000);
-          window.addEventListener("focus", onFocus);
           cleanupDesktopSignInWait = () => {
-            window.clearTimeout(focusGrace);
             window.clearTimeout(timeoutId);
-            window.removeEventListener("focus", onFocus);
           };
         }
       } catch (e) {
@@ -188,6 +190,8 @@ export const useAuthStore = create(
     },
 
     signOut: async () => {
+      authEpoch += 1;
+      inflightFinalize = null;
       clearDesktopSignInWait();
       await runtime.auth.signOut();
       setSentryUser(null);

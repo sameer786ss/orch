@@ -28,7 +28,7 @@ h1,h2,h3{font-family:var(--display);font-weight:700;letter-spacing:-.02em;text-w
 [hidden]{display:none!important}
 .selectable,.selectable *,input,textarea,[contenteditable],[contenteditable] *{user-select:text;-webkit-user-select:text}
 :focus{outline:none}
-:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+:focus-visible:not(input,textarea,[contenteditable]){outline:2px solid var(--focus);outline-offset:1px}
 ::selection{background:oklch(.68 .2 38/.28)}
 svg{pointer-events:none}
 .icon{width:var(--i,16px);height:var(--i,16px);flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle}

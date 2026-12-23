@@ -20,6 +20,34 @@ import {
 
 let cachedDocument: ReturnType<OpenAPIHono["getOpenAPIDocument"]> | null = null;
 
+function normalizeNullableAllOf(node: unknown): void {
+  if (!node || typeof node !== "object") return;
+  if (Array.isArray(node)) {
+    for (const item of node) normalizeNullableAllOf(item);
+    return;
+  }
+  const obj = node as Record<string, unknown>;
+  if (
+    Array.isArray(obj.allOf) &&
+    obj.allOf.length === 2 &&
+    obj.allOf[0] &&
+    typeof obj.allOf[0] === "object" &&
+    "$ref" in (obj.allOf[0] as Record<string, unknown>) &&
+    obj.allOf[1] &&
+    typeof obj.allOf[1] === "object" &&
+    Object.keys(obj.allOf[1] as Record<string, unknown>).length === 1 &&
+    (obj.allOf[1] as Record<string, unknown>).nullable === true
+  ) {
+    const refEntry = obj.allOf[0];
+    delete obj.allOf;
+    obj.oneOf = [refEntry];
+    obj.nullable = true;
+  }
+  for (const val of Object.values(obj)) {
+    normalizeNullableAllOf(val);
+  }
+}
+
 export function buildOpenApiDocument() {
   if (cachedDocument) return cachedDocument;
 
@@ -42,7 +70,7 @@ export function buildOpenApiDocument() {
   for (const route of ALL_OPENAPI_ROUTES) {
     app.openapi(route, (() => new Response(null, { status: 204 })) as never);
   }
-  cachedDocument = app.getOpenAPIDocument({
+  const doc = app.getOpenAPIDocument({
     openapi: "3.0.3",
     info: {
       title: "Orch Cloud & Local API",
@@ -51,5 +79,7 @@ export function buildOpenApiDocument() {
         "Unified Orch API for Cloud (Neon + E2B) and Local (SQLite + Local OS) built on @hono/zod-openapi and Hono.",
     },
   });
+  normalizeNullableAllOf(doc);
+  cachedDocument = doc;
   return cachedDocument;
 }

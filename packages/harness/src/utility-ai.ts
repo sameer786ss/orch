@@ -11,8 +11,12 @@ export interface LlmEndpointConfig {
 const MAX_CACHED_CLIENTS = 32;
 const clientPool = new Map<string, OpenAI>();
 
+export function authHeaders(endpoint: LlmEndpointConfig): Record<string, string> {
+  return { Authorization: `Bearer ${endpoint.apiKey}` };
+}
+
 export function getOpenAiClient(endpoint: LlmEndpointConfig): OpenAI {
-  const key = `${endpoint.baseUrl}\0${endpoint.apiKey}`;
+  const key = endpoint.baseUrl;
   const existing = clientPool.get(key);
   if (existing) {
     clientPool.delete(key);
@@ -21,7 +25,7 @@ export function getOpenAiClient(endpoint: LlmEndpointConfig): OpenAI {
   }
   const client = new OpenAI({
     baseURL: endpoint.baseUrl,
-    apiKey: endpoint.apiKey,
+    apiKey: "per-request",
   });
   if (clientPool.size >= MAX_CACHED_CLIENTS) {
     const oldest = clientPool.keys().next().value;
@@ -78,7 +82,7 @@ export async function generateThreadTitle(opts: {
       ],
       response_format: { type: "json_object" },
     },
-    { signal: opts.signal },
+    { signal: opts.signal, headers: authHeaders(opts.endpoint) },
   );
 
   const content = completion.choices[0]?.message?.content?.trim() || "";
@@ -121,6 +125,32 @@ function serializeMessagesForCompaction(messages: readonly ChatCompletionMessage
   return lines.join("\n\n");
 }
 
+function estimateMessagesChars(messages: readonly ChatCompletionMessageParam[]): {
+  chars: number;
+  imageCount: number;
+} {
+  let chars = 0;
+  let imageCount = 0;
+  for (const msg of messages) {
+    if (typeof msg.content === "string") {
+      chars += msg.content.length;
+    } else if (Array.isArray(msg.content)) {
+      for (const p of msg.content) {
+        if (p.type === "text") chars += p.text.length;
+        else if (p.type === "image_url") imageCount += 1;
+      }
+    }
+    if ("tool_calls" in msg && Array.isArray(msg.tool_calls)) {
+      for (const tc of msg.tool_calls) {
+        if ("function" in tc) {
+          chars += tc.function.name.length + tc.function.arguments.length;
+        }
+      }
+    }
+  }
+  return { chars, imageCount };
+}
+
 export async function compactMessagesWithUtilityModel(opts: {
   endpoint: LlmEndpointConfig;
   previousSummary: string | null;
@@ -151,7 +181,7 @@ export async function compactMessagesWithUtilityModel(opts: {
       ],
       response_format: { type: "json_object" },
     },
-    { signal: opts.signal },
+    { signal: opts.signal, headers: authHeaders(opts.endpoint) },
   );
 
   const content = completion.choices[0]?.message?.content?.trim() || "";
@@ -166,9 +196,10 @@ export async function compactMessagesWithUtilityModel(opts: {
       ].join("\n")
     : content || opts.previousSummary || "";
 
-  const keptChars = serializeMessagesForCompaction(opts.keptMessages ?? []).length;
+  const keptEstimate = estimateMessagesChars(opts.keptMessages ?? []);
   return {
     summary: formatted,
-    estimatedTokensAfter: Math.ceil((formatted.length + keptChars) / 4),
+    estimatedTokensAfter:
+      Math.ceil((formatted.length + keptEstimate.chars) / 4) + keptEstimate.imageCount * 1000,
   };
 }

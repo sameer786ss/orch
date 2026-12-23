@@ -5,7 +5,7 @@ Wants=network-online.target
 
 [Service]
 Type=notify
-NotifyAccess=all
+NotifyAccess=main
 WatchdogSec=60
 User=orch
 Group=orch
@@ -14,7 +14,7 @@ EnvironmentFile=/etc/orch.env
 Environment=NODE_ENV=production
 Environment=NODE_COMPILE_CACHE=/var/cache/orch/compile-cache
 Environment=UV_THREADPOOL_SIZE=8
-Environment="NODE_OPTIONS=--max-old-space-size=1152 --max-semi-space-size=32 --dns-result-order=ipv4first --network-family-autoselection-attempt-timeout=250 --use-system-ca --no-deprecation --disable-proto=throw"
+Environment="NODE_OPTIONS=--max-old-space-size=1024 --max-semi-space-size=32 --dns-result-order=ipv4first --network-family-autoselection-attempt-timeout=250 --use-system-ca --no-deprecation --disable-proto=throw"
 ExecStart=/usr/bin/node /opt/orch/dist/main.js
 Restart=always
 RestartSec=2

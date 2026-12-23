@@ -143,9 +143,16 @@ export function applyStatusUpdate(
     case "set": {
       const steps = params.steps ?? [];
       if (steps.length === 0) return null;
+      const deduped: TaskStepDto[] = [];
+      for (const s of steps) {
+        const idx = deduped.findIndex((existing) => existing.id === s.id);
+        const entry = { id: s.id, title: s.title, status: s.status };
+        if (idx >= 0) deduped[idx] = entry;
+        else deduped.push(entry);
+      }
       return {
         title: params.title ?? null,
-        steps: steps.map((s) => ({ id: s.id, title: s.title, status: s.status })),
+        steps: deduped,
       };
     }
     case "add": {

@@ -24,6 +24,7 @@ export type UserEventPayload =
   | Omit<Extract<UserEventDto, { type: "status_updated" }>, "seq">
   | Omit<Extract<UserEventDto, { type: "budget_updated" }>, "seq">
   | Omit<Extract<UserEventDto, { type: "workspace_files_changed" }>, "seq">
+  | Omit<Extract<UserEventDto, { type: "workspace_deleted" }>, "seq">
   | Omit<Extract<UserEventDto, { type: "resync_required" }>, "seq">
   | Omit<Extract<UserEventDto, { type: "heartbeat" }>, "seq">;
 
@@ -37,6 +38,8 @@ interface UserBufferState {
  * Per-user monotonic event bus with bounded in-memory ring buffer and atomic subscribe+replay.
  */
 export class UserEventHub {
+  // Startup monotonic offset guarantees post-restart seq values never collide with pre-restart client Last-Event-IDs.
+  private readonly initialSeqBase = Math.max(1, (Date.now() - 1_700_000_000_000) * 100);
   private readonly users = new Map<string, UserBufferState>();
   private readonly userListeners = new Map<string, Set<(ev: UserEventDto) => void>>();
 
@@ -47,7 +50,7 @@ export class UserEventHub {
       return state;
     }
     this.pruneIdleUsers();
-    state = { seq: 0, lastActiveAt: Date.now(), history: [] };
+    state = { seq: this.initialSeqBase, lastActiveAt: Date.now(), history: [] };
     this.users.set(userId, state);
     return state;
   }
