@@ -220,9 +220,9 @@ html[data-resizing="true"] *,.workspace:has(>.gutter[data-separator="active"]) *
 .chat-inner{display:flex;flex-direction:column;gap:22px;width:100%;max-width:var(--chat-w);margin:0 auto;padding:22px var(--chat-pad) 40px}
 .chat-jump{--i:16px;position:absolute;z-index:6;left:50%;bottom:14px;display:inline-grid;place-items:center;width:32px;height:32px;margin-left:-16px;border-radius:50%;background:var(--raise-2);border:1px solid var(--line-2);box-shadow:var(--shadow-pop);color:var(--fg-2)}
 .chat-jump:hover{color:var(--fg)}
-.chat[data-home]{overflow:hidden auto;overscroll-behavior:none}
+.chat[data-home]{display:grid;grid-template-rows:1fr auto 1fr;justify-items:center;overflow:hidden auto;overscroll-behavior:none}
 .home-field{position:absolute;inset:0 0 auto;width:100%;height:560px;pointer-events:none;opacity:.75;mask-image:radial-gradient(70% 80% at 50% 0%,#000 25%,transparent 75%)}
-.hero{position:relative;z-index:1;width:100%;max-width:calc(var(--chat-w) + 40px);margin:auto auto 0;padding:24px var(--chat-pad) 22px;text-align:center}
+.hero{position:relative;z-index:1;grid-row:1;align-self:end;width:100%;max-width:calc(var(--chat-w) + 40px);margin:0 auto;padding:24px var(--chat-pad) 22px;text-align:center}
 .hero h1{color:var(--fg);font:730 var(--fs-hero)/1.05 var(--display);font-stretch:118%;letter-spacing:-.03em}
 .hero h1 em{font-style:normal;color:var(--ember-fg)}
 .hero p{margin-top:10px;color:var(--fg-3);font-size:var(--fs-lg)}
@@ -230,7 +230,7 @@ html[data-resizing="true"] *,.workspace:has(>.gutter[data-separator="active"]) *
 .dock::before{content:"";position:absolute;left:0;right:0;bottom:100%;height:32px;pointer-events:none;background:linear-gradient(transparent,var(--stage))}
 .dock>*{width:100%;max-width:var(--chat-w);margin-inline:auto}
 .dock>.alert{margin-bottom:8px}
-.chat[data-home] .dock{z-index:1;margin-bottom:auto;background:transparent}
+.chat[data-home] .dock{z-index:1;grid-row:2;width:100%;background:transparent}
 .chat[data-home] .dock::before{display:none}
 .composer-stack,.composer-top{display:flex;flex-direction:column;gap:8px;min-width:0}
 .composer{position:relative;display:flex;flex-direction:column;min-width:0;border-radius:var(--r-2xl);background:var(--raise);border:1px solid var(--line-2);box-shadow:var(--shadow-composer);transition:border-color .15s,box-shadow .2s}
