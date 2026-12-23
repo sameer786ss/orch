@@ -608,12 +608,14 @@
                 "$ref": "#/components/schemas/InteractionStatus"
               },
               "decision": {
-                "oneOf": [
+                "allOf": [
                   {
                     "$ref": "#/components/schemas/ApprovalDecision"
+                  },
+                  {
+                    "nullable": true
                   }
-                ],
-                "nullable": true
+                ]
               },
               "createdAt": {
                 "type": "string"
@@ -997,12 +999,14 @@
             "nullable": true
           },
           "activeRunStatus": {
-            "oneOf": [
+            "allOf": [
               {
                 "$ref": "#/components/schemas/RunStatus"
+              },
+              {
+                "nullable": true
               }
-            ],
-            "nullable": true
+            ]
           },
           "taskStatus": {
             "$ref": "#/components/schemas/ThreadStatus"
@@ -1946,12 +1950,14 @@
                 "type": "string"
               },
               "status": {
-                "oneOf": [
+                "allOf": [
                   {
                     "$ref": "#/components/schemas/ThreadStatus"
+                  },
+                  {
+                    "nullable": true
                   }
-                ],
-                "nullable": true
+                ]
               }
             },
             "required": [
