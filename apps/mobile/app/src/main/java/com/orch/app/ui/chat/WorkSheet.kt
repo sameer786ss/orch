@@ -126,23 +126,22 @@ fun WorkPanelContent(
             },
             onClose = onDismiss
         )
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(
-                    if (docked) Modifier.weight(1f)
-                    else Modifier.heightIn(min = 180.dp, max = 520.dp)
-                )
-        ) {
+        val containerModifier = Modifier
+            .fillMaxWidth()
+            .then(
+                when {
+                    docked -> Modifier.weight(1f)
+                    row.items.isEmpty() -> Modifier.heightIn(min = 160.dp)
+                    else -> Modifier.heightIn(max = 520.dp)
+                }
+            )
+        Box(modifier = containerModifier) {
             if (row.items.isEmpty()) {
                 OrchEmptyMessage(text = "No steps recorded")
             } else {
                 LazyColumn(
-                    contentPadding = PaddingValues(
-                        horizontal = OrchDimens.ScreenPadding,
-                        vertical = OrchDimens.CardPaddingV
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(OrchDimens.ScreenPadding),
+                    verticalArrangement = Arrangement.spacedBy(OrchDimens.ItemGap),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     items(row.items, key = { it.id }) { item ->
@@ -176,7 +175,7 @@ private fun ThinkingBlock(item: WorkedItem.Thought) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
-                .heightIn(min = 28.dp)
+                .heightIn(min = 32.dp)
                 .clip(MaterialTheme.shapes.extraSmall)
                 .then(
                     if (hasContent) {
@@ -185,7 +184,7 @@ private fun ThinkingBlock(item: WorkedItem.Thought) {
                         Modifier
                     }
                 )
-                .padding(vertical = 2.dp)
+                .padding(vertical = 4.dp)
         ) {
             if (active) {
                 ActiveStatusRow(
@@ -248,7 +247,7 @@ private fun ToolRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
-                .heightIn(min = 28.dp)
+                .heightIn(min = 32.dp)
                 .clip(MaterialTheme.shapes.extraSmall)
                 .then(
                     if (expandable) {
@@ -257,7 +256,7 @@ private fun ToolRow(
                         Modifier
                     }
                 )
-                .padding(vertical = 2.dp)
+                .padding(vertical = 4.dp)
         ) {
             if (live) {
                 ActiveStatusRow(
@@ -297,7 +296,7 @@ private fun ToolRow(
                 shape = MaterialTheme.shapes.small,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 4.dp, bottom = 6.dp)
+                    .padding(top = 4.dp, bottom = 4.dp)
             ) {
                 SelectionContainer {
                     Text(

@@ -82,7 +82,12 @@ fun ChatRowView(
         is WorkRow -> WorkBlock(row, onOpenWork)
         is TextRow -> SelectionContainer { ChatMarkdown(row.text) }
         is CompactionRow -> CompactionBanner(row.block)
-        is PendingRow -> ActiveStatusRow(label = row.label)
+        is PendingRow -> ActiveStatusRow(
+            label = row.label,
+            modifier = Modifier
+                .heightIn(min = 32.dp)
+                .padding(vertical = 4.dp)
+        )
         is NoticeRow -> OrchBanner(text = row.text, isError = row.isError)
         is CopyRow -> CopyAction(row.text, ts = row.ts)
         is ApprovalRow -> if (onApproveTool != null) {
@@ -346,7 +351,7 @@ private fun WorkBlock(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         modifier = Modifier
-            .heightIn(min = 28.dp)
+            .heightIn(min = 32.dp)
             .clip(MaterialTheme.shapes.extraSmall)
             .then(
                 if (hasItems) {
@@ -355,7 +360,7 @@ private fun WorkBlock(
                     Modifier
                 }
             )
-            .padding(vertical = 2.dp)
+            .padding(vertical = 4.dp)
     ) {
         if (row.live) {
             ActiveStatusRow(
@@ -403,7 +408,12 @@ private fun CompactionBanner(block: TimelineBlock.Compaction) {
         }
     }
     if (live) {
-        ActiveStatusRow(label = label)
+        ActiveStatusRow(
+            label = label,
+            modifier = Modifier
+                .heightIn(min = 32.dp)
+                .padding(vertical = 4.dp)
+        )
         return
     }
     val summary = block.summary?.trim()?.takeIf { it.isNotEmpty() }
@@ -417,10 +427,10 @@ private fun CompactionBanner(block: TimelineBlock.Compaction) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
-                .heightIn(min = 26.dp)
+                .heightIn(min = 32.dp)
                 .clip(MaterialTheme.shapes.extraSmall)
                 .clickable(role = Role.Button) { expanded = !expanded }
-                .padding(vertical = 2.dp)
+                .padding(vertical = 4.dp)
         ) {
             Text(
                 text = label,
@@ -481,7 +491,7 @@ private fun CopyAction(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(
-            space = if (hasCopy) 0.dp else 4.dp,
+            space = 0.dp,
             alignment = if (alignEnd) Alignment.End else Alignment.Start
         ),
         modifier = Modifier

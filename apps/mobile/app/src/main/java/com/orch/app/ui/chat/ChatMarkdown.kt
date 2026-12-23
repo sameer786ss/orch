@@ -173,10 +173,10 @@ fun ChatMarkdown(
         table = styles.table
     )
     val padding = markdownPadding(
-        block = if (compact) 4.dp else 7.dp,
+        block = if (compact) 4.dp else 8.dp,
         list = if (compact) 2.dp else 4.dp,
-        listItemTop = 1.5.dp,
-        listItemBottom = 1.5.dp,
+        listItemTop = if (compact) 1.dp else 2.dp,
+        listItemBottom = if (compact) 1.dp else 2.dp,
         listIndent = 22.dp,
         blockQuote = PaddingValues(vertical = 2.dp),
         blockQuoteText = PaddingValues(vertical = 2.dp),
@@ -270,7 +270,7 @@ private fun ChatCodeBlockCard(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = OrchDimens.TouchTarget)
+                        .heightIn(min = OrchDimens.CompactButtonHeight)
                         .padding(start = 12.dp)
                 ) {
                     Text(
@@ -289,7 +289,7 @@ private fun ChatCodeBlockCard(
                         clipLabel = "code",
                         contentDescription = "Copy code",
                         iconSize = 15.dp,
-                        buttonSize = OrchDimens.TouchTarget
+                        buttonSize = OrchDimens.CompactButtonHeight
                     )
                 }
             }

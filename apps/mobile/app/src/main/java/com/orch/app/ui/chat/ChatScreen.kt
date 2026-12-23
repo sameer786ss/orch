@@ -92,7 +92,7 @@ import kotlin.math.roundToInt
 
 private val MessageGap = 18.dp
 private val BlockGap = 6.dp
-private val CopyGap = 6.dp
+private val CopyGap = 4.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
