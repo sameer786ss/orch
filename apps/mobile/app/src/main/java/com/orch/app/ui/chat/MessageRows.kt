@@ -101,7 +101,7 @@ fun ChatRowView(
     when (row) {
         is UserRow -> UserBubble(row)
         is WorkRow -> WorkBlock(row, connectorIcons, onOpenFile)
-        is TextRow -> SelectionContainer { ChatMarkdown(row.text, incremental = row.live) }
+        is TextRow -> SelectionContainer { ChatMarkdown(row.text) }
         is CompactionRow -> CompactionBanner(row.block)
         is PendingRow -> ActiveStatusRow(label = row.label)
         is NoticeRow -> OrchBanner(text = row.text, isError = row.isError)
@@ -501,8 +501,7 @@ private fun CompactionBanner(block: TimelineBlock.Compaction) {
                     ChatMarkdown(
                         text = summary,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        compact = true,
-                        incremental = false
+                        compact = true
                     )
                 }
             }
@@ -599,8 +598,7 @@ private fun ThinkingBlock(item: WorkedItem.Thought) {
                     ChatMarkdown(
                         text = item.text.trimStart('\n'),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        compact = true,
-                        incremental = active
+                        compact = true
                     )
                 }
             }

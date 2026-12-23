@@ -11,9 +11,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.KeyboardActionHandler
+import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,7 +37,6 @@ import com.orch.app.ui.components.OrchBanner
 import com.orch.app.ui.components.OrchBottomSheet
 import com.orch.app.ui.components.OrchPrimaryButton
 import com.orch.app.ui.components.OrchSheetHeader
-import com.orch.app.ui.components.OrchTextField
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchDimens
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -110,16 +111,18 @@ fun NewWorkspaceSheet(
                 )
             }
 
-            OrchTextField(
+            OutlinedTextField(
                 state = workspaceLabelState,
-                label = "Workspace name",
+                label = { Text("Workspace name") },
                 enabled = !workspaceBusy,
                 isError = labelError,
-                placeholder = "e.g. my-app",
+                lineLimits = TextFieldLineLimits.SingleLine,
+                placeholder = { Text("e.g. my-app") },
                 keyboardOptions = KeyboardOptions(
                     capitalization = KeyboardCapitalization.None,
                     imeAction = ImeAction.Next
-                )
+                ),
+                modifier = Modifier.fillMaxWidth()
             )
             if (labelError) {
                 Text(
@@ -129,18 +132,20 @@ fun NewWorkspaceSheet(
                 )
             }
 
-            OrchTextField(
+            OutlinedTextField(
                 state = repoUrlState,
-                label = "Git repository URL (optional)",
+                label = { Text("Git repository URL (optional)") },
                 enabled = !workspaceBusy,
                 isError = urlError,
-                placeholder = "https://github.com/org/repo",
+                lineLimits = TextFieldLineLimits.SingleLine,
+                placeholder = { Text("https://github.com/org/repo") },
                 keyboardOptions = KeyboardOptions(
                     capitalization = KeyboardCapitalization.None,
                     keyboardType = KeyboardType.Uri,
                     imeAction = ImeAction.Done
                 ),
-                onKeyboardAction = KeyboardActionHandler { submit() }
+                onKeyboardAction = KeyboardActionHandler { submit() },
+                modifier = Modifier.fillMaxWidth()
             )
             if (urlError) {
                 Text(

@@ -1,8 +1,6 @@
 package com.orch.app.ui.components
 
 import android.content.ClipData
-import android.content.Context
-import android.text.format.Formatter
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.combinedClickable
@@ -112,8 +110,6 @@ fun openExternalUri(
     }
 }
 
-fun formatByteSize(context: Context, bytes: Long): String = Formatter.formatShortFileSize(context, bytes)
-
 @Composable
 fun OrchCopyButton(
     text: String,
@@ -196,16 +192,6 @@ fun OrchSelectableRow(
         ListItem(
             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
             leadingContent = leading,
-            headlineContent = {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall.copy(
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                    ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            },
             supportingContent = subtitle?.takeIf { it.isNotBlank() }?.let { sub ->
                 {
                     Text(
@@ -234,7 +220,16 @@ fun OrchSelectableRow(
             } else {
                 Modifier
             }
-        )
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 
     if (onLongClick == null) {
@@ -565,36 +560,6 @@ fun OrchSecondaryButton(
 }
 
 @Composable
-fun OrchTextField(
-    state: TextFieldState,
-    placeholder: String,
-    modifier: Modifier = Modifier,
-    label: String? = null,
-    enabled: Boolean = true,
-    isError: Boolean = false,
-    singleLine: Boolean = true,
-    maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
-    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
-    onKeyboardAction: KeyboardActionHandler? = null
-) {
-    OutlinedTextField(
-        state = state,
-        enabled = enabled,
-        isError = isError,
-        lineLimits = if (singleLine) {
-            TextFieldLineLimits.SingleLine
-        } else {
-            TextFieldLineLimits.MultiLine(maxHeightInLines = maxLines)
-        },
-        label = label?.takeIf { it.isNotBlank() }?.let { { Text(text = it) } },
-        placeholder = { Text(text = placeholder) },
-        keyboardOptions = keyboardOptions,
-        onKeyboardAction = onKeyboardAction,
-        modifier = modifier.fillMaxWidth()
-    )
-}
-
-@Composable
 fun OrchBanner(
     text: String,
     modifier: Modifier = Modifier,
@@ -647,18 +612,6 @@ fun OrchBanner(
 }
 
 @Composable
-fun OrchLoadingIndicator(modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .semantics { contentDescription = "Loading" },
-        contentAlignment = Alignment.Center
-    ) {
-        CircularProgressIndicator()
-    }
-}
-
-@Composable
 fun OrchEmptyMessage(
     text: String,
     modifier: Modifier = Modifier,
@@ -703,8 +656,7 @@ fun OrchAlertDialog(
     cancellable: Boolean = true,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val hasConfirm = confirmLabel != null && onConfirm != null
-    val hasDismiss = cancellable && dismissLabel != null
+    val activeDismissLabel = dismissLabel?.takeIf { cancellable }
     AlertDialog(
         onDismissRequest = { if (cancellable) onDismiss() },
         properties = DialogProperties(
@@ -719,27 +671,27 @@ fun OrchAlertDialog(
             )
         },
         confirmButton = {
-            if (hasConfirm) {
+            if (confirmLabel != null && onConfirm != null) {
                 TextButton(
-                    onClick = onConfirm!!,
+                    onClick = onConfirm,
                     colors = if (destructive) {
                         ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
                     } else {
                         ButtonDefaults.textButtonColors()
                     }
                 ) {
-                    Text(text = confirmLabel!!)
+                    Text(text = confirmLabel)
                 }
-            } else if (hasDismiss) {
+            } else if (activeDismissLabel != null) {
                 TextButton(onClick = onDismiss) {
-                    Text(text = dismissLabel!!)
+                    Text(text = activeDismissLabel)
                 }
             }
         },
-        dismissButton = if (hasConfirm && hasDismiss) {
+        dismissButton = if (confirmLabel != null && onConfirm != null && activeDismissLabel != null) {
             {
                 TextButton(onClick = onDismiss) {
-                    Text(text = dismissLabel!!)
+                    Text(text = activeDismissLabel)
                 }
             }
         } else {

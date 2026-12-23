@@ -34,8 +34,7 @@ data class WorkRow(
 @Immutable
 data class TextRow(
     override val key: String,
-    val text: String,
-    val live: Boolean = false
+    val text: String
 ) : ChatRow
 
 @Immutable
@@ -180,8 +179,7 @@ fun rowsOfTimeline(
                                 hasVisibleNonCompaction = true
                                 rows += TextRow(
                                     key = block.id,
-                                    text = block.text,
-                                    live = live,
+                                    text = block.text
                                 )
                             }
                         }

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -60,7 +61,6 @@ import com.orch.app.ui.components.OrchAlertDialog
 import com.orch.app.ui.components.OrchBanner
 import com.orch.app.ui.components.OrchBottomSheet
 import com.orch.app.ui.components.OrchEmptyMessage
-import com.orch.app.ui.components.OrchLoadingIndicator
 import com.orch.app.ui.components.OrchPrimaryButton
 import com.orch.app.ui.components.OrchSearchBar
 import com.orch.app.ui.components.OrchSecondaryButton
@@ -217,7 +217,10 @@ fun FilesPanelContent(
             ) {
                 val isEmpty = if (query.isNotBlank()) files.searchEntries.isEmpty() else files.treeEntries.isEmpty()
                 when {
-                    files.loading || debouncingSearch -> OrchLoadingIndicator()
+                    files.loading || debouncingSearch -> Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) { CircularProgressIndicator() }
                     files.error != null -> OrchEmptyMessage(
                         text = files.error,
                         isError = true,

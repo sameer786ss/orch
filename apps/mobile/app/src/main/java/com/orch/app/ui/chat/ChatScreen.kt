@@ -3,7 +3,6 @@ package com.orch.app.ui.chat
 import android.net.Uri
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
@@ -12,13 +11,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
@@ -29,12 +26,16 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FabPosition
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -43,10 +44,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -58,7 +59,6 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -66,7 +66,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.orch.app.R
@@ -84,7 +83,6 @@ import com.orch.app.ui.ChatUi
 import com.orch.app.ui.PendingAttachment
 import com.orch.app.ui.components.OrchAlertDialog
 import com.orch.app.ui.components.OrchEmptyMessage
-import com.orch.app.ui.components.OrchLoadingIndicator
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchDimens
@@ -107,7 +105,7 @@ fun ChatScreen(
     selectedModelId: String,
     submittingInteractions: Set<String> = emptySet(),
     connectorIcons: Map<String, String> = emptyMap(),
-    snackbarLift: Dp = 0.dp,
+    snackbarHostState: SnackbarHostState? = null,
     showMenuButton: Boolean = true,
     onMenu: () -> Unit,
     onPickWorkspace: () -> Unit,
@@ -127,24 +125,15 @@ fun ChatScreen(
     onStopDictation: () -> Unit,
     onCancelDictation: () -> Unit,
     onSearchFiles: (suspend (String) -> List<FileSearchMatch>)? = null,
-    onNotify: (String) -> Unit = {},
-    onComposerClearanceChanged: (Dp) -> Unit = {}
+    onNotify: (String) -> Unit = {}
 ) {
-    val density = LocalDensity.current
-    var capsuleHeightPx by remember { mutableIntStateOf(0) }
-
-    val capsuleHeight = if (capsuleHeightPx > 0) {
-        with(density) { capsuleHeightPx.toDp() }
-    } else {
-        112.dp
-    }
-    val bottomSystemInset = WindowInsets.ime.union(WindowInsets.navigationBars)
-        .asPaddingValues()
-        .calculateBottomPadding()
-    val composerBottomClearance = capsuleHeight + bottomSystemInset
-
-    LaunchedEffect(composerBottomClearance) {
-        onComposerClearanceChanged(composerBottomClearance)
+    val scope = rememberCoroutineScope()
+    val listState = key(chat.conversationKey) { rememberLazyListState() }
+    var autoFollow by remember(chat.conversationKey) { mutableStateOf(true) }
+    val showPinToBottom by remember(listState) {
+        derivedStateOf {
+            listState.layoutInfo.totalItemsCount > 0 && !autoFollow && listState.canScrollForward
+        }
     }
 
     val model = remember(models, selectedModelId) { models.firstOrNull { it.id == selectedModelId } }
@@ -250,37 +239,12 @@ fun ChatScreen(
                 )
             }
         },
-        contentWindowInsets = WindowInsets(0)
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(top = innerPadding.calculateTopPadding())
-        ) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-            ) {
-                MessageList(
-                    chat = chat,
-                    submittingInteractions = submittingInteractions,
-                    connectorIcons = connectorIcons,
-                    topContentPadding = 8.dp,
-                    bottomContentPadding = 16.dp,
-                    emptyStateBottomPadding = 16.dp,
-                    floatingBottomClearance = 12.dp,
-                    snackbarLift = snackbarLift,
-                    onOpenFile = onOpenFile,
-                    onRetryLoad = onRetryLoad,
-                    onApproveTool = onApproveTool,
-                    onRespondQuestion = onRespondQuestion,
-                )
-            }
-
+        bottomBar = {
             Box(
                 contentAlignment = Alignment.BottomCenter,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
             ) {
                 Composer(
                     threadId = chat.threadId,
@@ -310,13 +274,65 @@ fun ChatScreen(
                     onCancelDictation = onCancelDictation,
                     onSearchFiles = onSearchFiles,
                     onNotify = onNotify,
-                    onCapsuleHeightChanged = { capsuleHeightPx = it },
                     modifier = Modifier
                         .widthIn(max = OrchDimens.ContentMaxWidth + OrchDimens.ScreenPadding * 2)
                         .fillMaxWidth()
-                        .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
                 )
             }
+        },
+        snackbarHost = {
+            if (snackbarHostState != null) {
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier
+                        .widthIn(max = OrchDimens.ContentMaxWidth)
+                        .padding(horizontal = OrchDimens.ScreenPadding)
+                )
+            }
+        },
+        floatingActionButton = {
+            AnimatedVisibility(visible = showPinToBottom) {
+                SmallFloatingActionButton(
+                    onClick = {
+                        scope.launch {
+                            listState.scrollToBottomExact()
+                            autoFollow = true
+                        }
+                    },
+                    shape = CircleShape,
+                    modifier = Modifier.testTag("chat_scroll_to_bottom_button")
+                ) {
+                    Codicon(
+                        glyph = Codicons.ArrowDown,
+                        contentDescription = "Scroll to latest",
+                        size = 19.dp
+                    )
+                }
+            }
+        },
+        floatingActionButtonPosition = FabPosition.Center,
+        contentWindowInsets = WindowInsets(0)
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            MessageList(
+                chat = chat,
+                listState = listState,
+                autoFollow = autoFollow,
+                onAutoFollowChange = { autoFollow = it },
+                submittingInteractions = submittingInteractions,
+                connectorIcons = connectorIcons,
+                topContentPadding = 8.dp,
+                bottomContentPadding = 16.dp,
+                emptyStateBottomPadding = 16.dp,
+                onOpenFile = onOpenFile,
+                onRetryLoad = onRetryLoad,
+                onApproveTool = onApproveTool,
+                onRespondQuestion = onRespondQuestion,
+            )
         }
     }
 
@@ -370,29 +386,28 @@ private data class AutoFollowSnap(
 @Composable
 private fun MessageList(
     chat: ChatUi,
+    listState: LazyListState,
+    autoFollow: Boolean,
+    onAutoFollowChange: (Boolean) -> Unit,
     submittingInteractions: Set<String>,
     connectorIcons: Map<String, String>,
     topContentPadding: Dp,
     bottomContentPadding: Dp,
     emptyStateBottomPadding: Dp,
-    floatingBottomClearance: Dp,
-    snackbarLift: Dp,
     onOpenFile: (String) -> Unit,
     onRetryLoad: () -> Unit,
     onApproveTool: ((String, ApprovalDecision) -> Unit)? = null,
     onRespondQuestion: ((String, String) -> Unit)? = null,
 ) {
     key(chat.conversationKey) {
-        val listState = rememberLazyListState()
-        val scope = rememberCoroutineScope()
         val rows = chat.rows
-        var autoFollow by remember { mutableStateOf(true) }
+        val updateAutoFollow by rememberUpdatedState(onAutoFollowChange)
 
         val scrollIntentConnection = remember(listState) {
             object : NestedScrollConnection {
                 override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                     if (source == NestedScrollSource.UserInput && available.y > 0f && listState.canScrollBackward) {
-                        autoFollow = false
+                        updateAutoFollow(false)
                     }
                     return Offset.Zero
                 }
@@ -407,7 +422,7 @@ private fun MessageList(
                 )
             }.distinctUntilChanged().collect { (scrolling, canForward) ->
                 if (!scrolling && !canForward) {
-                    autoFollow = true
+                    updateAutoFollow(true)
                 }
             }
         }
@@ -425,7 +440,7 @@ private fun MessageList(
             }
             if (newestPromptKey != null && newestPromptKey != lastSeenPromptKey) {
                 lastSeenPromptKey = newestPromptKey
-                autoFollow = true
+                updateAutoFollow(true)
             }
         }
 
@@ -450,99 +465,59 @@ private fun MessageList(
             }
         }
 
-        val showPinToBottom by remember(listState) {
-            derivedStateOf {
-                listState.layoutInfo.totalItemsCount > 0 && !autoFollow && listState.canScrollForward
-            }
-        }
-        val lift by animateDpAsState(
-            targetValue = snackbarLift,
-            label = "snackbarLift"
-        )
-
-        Box(modifier = Modifier.fillMaxSize()) {
-            Box(
-                modifier = Modifier.fillMaxSize()
-            ) {
-                AnimatedContent(
-                    targetState = rows.isEmpty(),
-                    label = "chatEmptyOrList"
-                ) { isEmpty ->
-                    if (isEmpty) {
-                        EmptyState(
-                            chat = chat,
-                            topPadding = topContentPadding,
-                            bottomPadding = emptyStateBottomPadding,
-                            onRetryLoad = onRetryLoad
-                        )
-                    } else {
-                        LazyColumn(
-                            state = listState,
-                            contentPadding = PaddingValues(
-                                start = OrchDimens.ScreenPadding,
-                                end = OrchDimens.ScreenPadding,
-                                top = topContentPadding,
-                                bottom = bottomContentPadding
-                            ),
+        AnimatedContent(
+            targetState = rows.isEmpty(),
+            label = "chatEmptyOrList",
+            modifier = Modifier.fillMaxSize()
+        ) { isEmpty ->
+            if (isEmpty) {
+                EmptyState(
+                    chat = chat,
+                    topPadding = topContentPadding,
+                    bottomPadding = emptyStateBottomPadding,
+                    onRetryLoad = onRetryLoad
+                )
+            } else {
+                LazyColumn(
+                    state = listState,
+                    contentPadding = PaddingValues(
+                        start = OrchDimens.ScreenPadding,
+                        end = OrchDimens.ScreenPadding,
+                        top = topContentPadding,
+                        bottom = bottomContentPadding
+                    ),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .nestedScroll(scrollIntentConnection)
+                ) {
+                    itemsIndexed(
+                        items = rows,
+                        key = { _, row -> row.key },
+                        contentType = { _, row -> row::class }
+                    ) { index, row ->
+                        Box(
+                            contentAlignment = Alignment.TopCenter,
                             modifier = Modifier
-                                .fillMaxSize()
-                                .nestedScroll(scrollIntentConnection)
+                                .fillMaxWidth()
+                                .animateItem()
+                                .padding(top = gapAbove(rows.getOrNull(index - 1), row))
                         ) {
-                            itemsIndexed(
-                                items = rows,
-                                key = { _, row -> row.key },
-                                contentType = { _, row -> row::class }
-                            ) { index, row ->
-                                Box(
-                                    contentAlignment = Alignment.TopCenter,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .animateItem()
-                                        .padding(top = gapAbove(rows.getOrNull(index - 1), row))
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .widthIn(max = OrchDimens.ContentMaxWidth)
-                                            .fillMaxWidth()
-                                    ) {
-                                        ChatRowView(
-                                            row = row,
-                                            submittingInteractions = submittingInteractions,
-                                            connectorIcons = connectorIcons,
-                                            onOpenFile = onOpenFile,
-                                            onApproveTool = onApproveTool,
-                                            onRespondQuestion = onRespondQuestion,
-                                        )
-                                    }
-                                }
+                            Box(
+                                modifier = Modifier
+                                    .widthIn(max = OrchDimens.ContentMaxWidth)
+                                    .fillMaxWidth()
+                            ) {
+                                ChatRowView(
+                                    row = row,
+                                    submittingInteractions = submittingInteractions,
+                                    connectorIcons = connectorIcons,
+                                    onOpenFile = onOpenFile,
+                                    onApproveTool = onApproveTool,
+                                    onRespondQuestion = onRespondQuestion,
+                                )
                             }
                         }
                     }
-                }
-            }
-
-            AnimatedVisibility(
-                visible = showPinToBottom,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .offset { IntOffset(0, -lift.roundToPx()) }
-                    .padding(bottom = floatingBottomClearance)
-            ) {
-                SmallFloatingActionButton(
-                    onClick = {
-                        scope.launch {
-                            listState.scrollToBottomExact()
-                            autoFollow = true
-                        }
-                    },
-                    shape = CircleShape,
-                    modifier = Modifier.testTag("chat_scroll_to_bottom_button")
-                ) {
-                    Codicon(
-                        glyph = Codicons.ArrowDown,
-                        contentDescription = "Scroll to latest",
-                        size = 19.dp
-                    )
                 }
             }
         }
@@ -558,11 +533,12 @@ private fun EmptyState(
 ) {
     when {
         chat.loading -> Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(top = topPadding, bottom = bottomPadding)
         ) {
-            OrchLoadingIndicator()
+            CircularProgressIndicator()
         }
         chat.loadFailed -> Box(
             modifier = Modifier

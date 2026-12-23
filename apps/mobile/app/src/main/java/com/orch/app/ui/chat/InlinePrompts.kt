@@ -15,11 +15,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.KeyboardActionHandler
+import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,7 +38,6 @@ import com.orch.app.protocol.Interaction
 import com.orch.app.protocol.model.ApprovalDecision
 import com.orch.app.ui.components.OrchPrimaryButton
 import com.orch.app.ui.components.OrchSecondaryButton
-import com.orch.app.ui.components.OrchTextField
 import com.orch.app.ui.icons.Codicon
 import com.orch.app.ui.icons.Codicons
 import com.orch.app.ui.theme.OrchDimens
@@ -223,11 +224,13 @@ internal fun InlineQuestionCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    OrchTextField(
+                    OutlinedTextField(
                         state = answerState,
                         enabled = !submitting,
-                        placeholder = if (hasOptions) "Or type a response…" else "Type your response…",
-                        singleLine = true,
+                        lineLimits = TextFieldLineLimits.SingleLine,
+                        placeholder = {
+                            Text(if (hasOptions) "Or type a response…" else "Type your response…")
+                        },
                         keyboardOptions = KeyboardOptions(
                             capitalization = KeyboardCapitalization.Sentences,
                             imeAction = ImeAction.Send

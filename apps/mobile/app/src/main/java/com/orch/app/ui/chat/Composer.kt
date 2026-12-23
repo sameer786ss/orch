@@ -57,7 +57,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -140,7 +139,6 @@ fun Composer(
     onCancelDictation: () -> Unit,
     onSearchFiles: (suspend (String) -> List<FileSearchMatch>)? = null,
     onNotify: (String) -> Unit = {},
-    onCapsuleHeightChanged: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalHapticFeedback.current
@@ -228,7 +226,6 @@ fun Composer(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = OrchDimens.ScreenPadding)
-            .onSizeChanged { onCapsuleHeightChanged(it.height) }
     ) {
         AnimatedVisibility(
             visible = controlsEnabled && activeMention != null && mentionSuggestions.isNotEmpty()

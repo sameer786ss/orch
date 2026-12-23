@@ -38,7 +38,7 @@ class OrchApplication : Application(), SingletonImageLoader.Factory {
             options.dsn = BuildConfig.SENTRY_DSN
             options.release = "${BuildConfig.APPLICATION_ID}@${BuildConfig.VERSION_NAME}+${BuildConfig.VERSION_CODE}"
             options.environment = if (BuildConfig.DEBUG) "development" else "production"
-            options.isSendDefaultPii = true
+            options.dataCollection.forceDataCollection()
             options.logs.isEnabled = true
             options.isEnableAutoSessionTracking = true
             options.isAnrEnabled = true

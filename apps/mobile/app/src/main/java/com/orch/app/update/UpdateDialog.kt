@@ -1,5 +1,6 @@
 package com.orch.app.update
 
+import android.text.format.Formatter
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
@@ -13,7 +14,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.orch.app.ui.components.OrchAlertDialog
-import com.orch.app.ui.components.formatByteSize
 
 @Composable
 fun UpdateDialog(
@@ -31,7 +31,7 @@ fun UpdateDialog(
     when (state) {
         is UpdateState.Available -> {
             title = "Update available"
-            val sizeLabel = if (state.info.sizeBytes > 0L) " (${formatByteSize(context, state.info.sizeBytes)})" else ""
+            val sizeLabel = if (state.info.sizeBytes > 0L) " (${Formatter.formatShortFileSize(context, state.info.sizeBytes)})" else ""
             val meteredNote = if (state.isMetered) {
                 " You're on a metered network, so mobile data may be used."
             } else {

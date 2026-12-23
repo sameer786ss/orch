@@ -25,7 +25,7 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 
 class OrchFirebaseMessagingService : FirebaseMessagingService() {
-    @Suppress("DEPRECATION")
+    @Deprecated("Deprecated in FirebaseMessagingService")
     override fun onNewToken(token: String) {
         val auth = AuthManager.get(applicationContext)
         if (auth.user.value == null) return

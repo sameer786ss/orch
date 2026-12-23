@@ -8,6 +8,7 @@ import android.graphics.Color as AndroidColor
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.foundation.Image
@@ -143,7 +144,7 @@ fun ArtifactPanelContent(
     val subtitle = when (state) {
         is ArtifactState.Loading -> state.path
         is ArtifactState.Failed -> state.path
-        is ArtifactState.Ready -> state.sizeBytes?.let { "${state.path} · ${formatByteSize(context, it)}" } ?: state.path
+        is ArtifactState.Ready -> state.sizeBytes?.let { "${state.path} · ${Formatter.formatShortFileSize(context, it)}" } ?: state.path
     }
     val canDownload = ready != null
     val textContent = ready?.content as? ArtifactContent.Text
@@ -229,7 +230,7 @@ private fun ArtifactViewerContent(
                 .background(MaterialTheme.colorScheme.background)
         ) {
             when (state) {
-                is ArtifactState.Loading -> OrchLoadingIndicator()
+                is ArtifactState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 is ArtifactState.Failed -> OrchEmptyMessage(
                     text = state.message,
                     isError = true
@@ -376,7 +377,7 @@ private fun ImageViewer(file: File, name: String, sourceKey: String) {
                 .padding(16.dp)
         )
         when {
-            loading -> OrchLoadingIndicator()
+            loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             failed -> OrchEmptyMessage(
                 text = "This image can't be displayed.",
                 isError = true
@@ -456,7 +457,7 @@ private fun NativePdfViewer(
     }
 
     when (val current = loadState) {
-        PdfLoadState.Loading -> OrchLoadingIndicator()
+        PdfLoadState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         is PdfLoadState.Failed -> OrchEmptyMessage(
             text = current.message,
             isError = true,
@@ -544,7 +545,7 @@ private fun PdfPageCard(
                         .fillMaxWidth()
                         .height(360.dp)
                 ) {
-                    OrchLoadingIndicator()
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 }
             }
         }
@@ -608,7 +609,7 @@ private fun CodeView(text: String, fileName: String, artifactKey: String) {
     }
     val ready = lines
     if (ready == null) {
-        OrchLoadingIndicator()
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         return
     }
     val style = MaterialTheme.typography.bodyMedium

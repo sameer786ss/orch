@@ -15,12 +15,12 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.orch.app.data.ArtifactState
 import com.orch.app.ui.chat.ChatScreen
@@ -98,14 +98,13 @@ internal fun DrawerHost(
 internal fun ChatPaneHost(
     vm: OrchViewModel,
     isExpanded: Boolean,
-    snackbarLift: Dp,
+    snackbarHostState: SnackbarHostState?,
     onMenu: () -> Unit,
     onPickWorkspace: () -> Unit,
     onOpenExplorer: () -> Unit,
     onOpenTerminal: () -> Unit,
     onAttach: () -> Unit,
-    onPickModel: () -> Unit,
-    onComposerClearanceChanged: (Dp) -> Unit
+    onPickModel: () -> Unit
 ) {
     val chat by vm.chat.collectAsStateWithLifecycle()
     val attachments by vm.attachments.collectAsStateWithLifecycle()
@@ -149,7 +148,7 @@ internal fun ChatPaneHost(
         models = modelUi.models,
         selectedModelId = modelUi.selectedModelId,
         connectorIcons = connectorIcons,
-        snackbarLift = snackbarLift,
+        snackbarHostState = snackbarHostState,
         showMenuButton = !isExpanded,
         onMenu = onMenu,
         onPickWorkspace = onPickWorkspace,
@@ -169,8 +168,7 @@ internal fun ChatPaneHost(
         onStopDictation = vm.chatController::stopDictation,
         onCancelDictation = vm.chatController::cancelDictation,
         onSearchFiles = vm.workspaceController::searchWorkspaceFiles,
-        onNotify = vm::emitNotice,
-        onComposerClearanceChanged = onComposerClearanceChanged
+        onNotify = vm::emitNotice
     )
 }
 
@@ -399,6 +397,7 @@ internal fun ArtifactModalHost(vm: OrchViewModel) {
 internal fun ConnectorsOverlayHost(
     visible: Boolean,
     vm: OrchViewModel,
+    snackbarHostState: SnackbarHostState?,
     onBack: () -> Unit,
     launchOAuth: (String) -> Unit
 ) {
@@ -406,6 +405,7 @@ internal fun ConnectorsOverlayHost(
     ConnectorsOverlay(
         visible = visible,
         connectors = connectors,
+        snackbarHostState = snackbarHostState,
         onBack = onBack,
         onRefresh = { vm.connectorsController.loadConnectors(force = true) },
         onConnect = { id -> vm.connectorsController.connectConnector(id, launchOAuth) },
@@ -417,6 +417,7 @@ internal fun ConnectorsOverlayHost(
 private fun ConnectorsOverlay(
     visible: Boolean,
     connectors: ConnectorsUi,
+    snackbarHostState: SnackbarHostState?,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onConnect: (String) -> Unit,
@@ -435,6 +436,7 @@ private fun ConnectorsOverlay(
         ) {
             ConnectorsScreen(
                 connectors = connectors,
+                snackbarHostState = snackbarHostState,
                 onBack = onBack,
                 onRefresh = onRefresh,
                 onConnect = onConnect,

@@ -24,32 +24,22 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLocaleList
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -69,15 +59,12 @@ import com.mikepenz.markdown.m3.markdownColor
 import com.mikepenz.markdown.m3.markdownTypography
 import com.mikepenz.markdown.model.markdownPadding
 import com.mikepenz.markdown.model.rememberMarkdownState
-import com.mikepenz.markdown.model.rememberStreamingMarkdownState
 import com.orch.app.ui.components.OrchCopyButton
 import com.orch.app.ui.components.highlightCodeBlock
 import com.orch.app.ui.components.openExternalUri
 import com.orch.app.ui.theme.OrchDimens
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import org.intellij.markdown.ast.ASTNode
 import org.intellij.markdown.ast.getTextInNode
@@ -104,8 +91,7 @@ fun ChatMarkdown(
     text: String,
     modifier: Modifier = Modifier,
     color: Color = MaterialTheme.colorScheme.onSurface,
-    compact: Boolean = false,
-    incremental: Boolean = false
+    compact: Boolean = false
 ) {
     val baseBodyLarge = MaterialTheme.typography.bodyLarge
     val baseBodyMedium = MaterialTheme.typography.bodyMedium
@@ -217,14 +203,7 @@ fun ChatMarkdown(
         blockQuoteText = PaddingValues(vertical = 2.dp),
         blockQuoteBar = PaddingValues.Absolute(left = 4.dp, top = 2.dp, right = 12.dp, bottom = 2.dp)
     )
-    var stickyStreaming by remember { mutableStateOf(incremental) }
-    SideEffect {
-        if (incremental && !stickyStreaming) stickyStreaming = true
-    }
-    val useStreaming = incremental || stickyStreaming
-    val latestIncremental by rememberUpdatedState(incremental)
-
-    val components = remember(useStreaming) {
+    val components = remember {
         markdownComponents(
             codeFence = { model ->
                 MarkdownCodeFence(
@@ -235,8 +214,7 @@ fun ChatMarkdown(
                     ChatCodeBlockCard(
                         code = code,
                         language = language,
-                        style = style,
-                        incremental = latestIncremental
+                        style = style
                     )
                 }
             },
@@ -249,8 +227,7 @@ fun ChatMarkdown(
                     ChatCodeBlockCard(
                         code = code,
                         language = language,
-                        style = style,
-                        incremental = latestIncremental
+                        style = style
                     )
                 }
             },
@@ -274,110 +251,32 @@ fun ChatMarkdown(
     }
 
     CompositionLocalProvider(LocalUriHandler provides safeUriHandler) {
-        if (useStreaming) {
-            var generation by remember { mutableIntStateOf(0) }
-            val latestText by rememberUpdatedState(text)
-            val streamingState = key(generation) { rememberStreamingMarkdownState() }
-            LaunchedEffect(generation) {
-                var synced = ""
-                val initial = latestText
-                if (initial.isNotEmpty()) {
-                    streamingState.append(initial)
-                    synced = initial
-                }
-                while (true) {
-                    val target = latestText
-                    if (target == synced) {
-                        snapshotFlow { latestText }.first { it != synced }
-                        continue
-                    }
-                    if (!target.startsWith(synced)) {
-                        generation += 1
-                        return@LaunchedEffect
-                    }
-                    if (!latestIncremental) {
-                        streamingState.append(target.substring(synced.length))
-                        synced = target
-                        continue
-                    }
-                    val nextEnd = nextStreamEndIndex(target, synced.length)
-                    streamingState.append(target.substring(synced.length, nextEnd))
-                    synced = target.substring(0, nextEnd)
-                    if (nextEnd < target.length) {
-                        withFrameNanos { }
-                    }
-                }
-            }
-            Markdown(
-                streamingMarkdownState = streamingState,
-                colors = colors,
-                typography = typography,
-                padding = padding,
-                components = components,
-                modifier = modifier.fillMaxWidth()
-            )
-        } else {
-            val state = rememberMarkdownState(text, retainState = true, immediate = true)
-            Markdown(
-                markdownState = state,
-                colors = colors,
-                typography = typography,
-                padding = padding,
-                components = components,
-                modifier = modifier.fillMaxWidth()
-            )
-        }
+        val state = rememberMarkdownState(text, retainState = true, immediate = true)
+        Markdown(
+            markdownState = state,
+            colors = colors,
+            typography = typography,
+            padding = padding,
+            components = components,
+            modifier = modifier.fillMaxWidth()
+        )
     }
 }
-
-private fun nextStreamEndIndex(text: String, start: Int): Int {
-    val remaining = text.length - start
-    if (remaining <= 6) return text.length
-    val rawStep = (remaining / 5).coerceAtLeast(6)
-    var end = (start + rawStep).coerceAtMost(text.length)
-    val searchLimit = (end + 6).coerceAtMost(text.length)
-    while (end < searchLimit && !text[end - 1].isWhitespace()) {
-        end++
-    }
-    return end
-}
-
-private data class HighlightedCodeKey(
-    val code: String,
-    val language: String?
-)
 
 @Composable
 private fun ChatCodeBlockCard(
     code: String,
     language: String?,
-    style: TextStyle,
-    incremental: Boolean
+    style: TextStyle
 ) {
     val trimmedCode = remember(code) { code.trimEnd('\n', '\r') }
-    val latestIncremental by rememberUpdatedState(incremental)
-    val cacheKey = remember(trimmedCode, language) { HighlightedCodeKey(trimmedCode, language) }
-    val highlightedPair by produceState(
-        initialValue = HighlightedCodeKey("", null) to AnnotatedString(trimmedCode),
-        cacheKey
+    val highlighted by produceState(
+        initialValue = AnnotatedString(trimmedCode),
+        trimmedCode,
+        language
     ) {
-        if (latestIncremental) delay(40)
-        val styled = withContext(Dispatchers.Default) {
-            highlightCodeBlock(cacheKey.code, cacheKey.language)
-        }
-        value = cacheKey to styled
-    }
-    val highlighted = remember(highlightedPair, cacheKey) {
-        val (prevKey, prevStyled) = highlightedPair
-        when {
-            prevKey == cacheKey -> prevStyled
-            prevKey.language == cacheKey.language &&
-                prevKey.code.isNotEmpty() &&
-                cacheKey.code.startsWith(prevKey.code) -> buildAnnotatedString {
-                append(prevStyled)
-                append(cacheKey.code.substring(prevKey.code.length))
-            }
-            else -> AnnotatedString(cacheKey.code)
+        value = withContext(Dispatchers.Default) {
+            highlightCodeBlock(trimmedCode, language)
         }
     }
     val label = remember(language) {
@@ -620,6 +519,11 @@ private fun TableRowView(
     centerVertically: Boolean,
     uppercase: Boolean = false
 ) {
+    val localeList = LocalLocaleList.current
+    val currentLocale = remember(localeList) {
+        localeList.firstOrNull()
+            ?: androidx.compose.ui.text.intl.Locale(Locale.getDefault().toLanguageTag())
+    }
     Row(
         modifier = Modifier
             .height(IntrinsicSize.Min)
@@ -644,7 +548,7 @@ private fun TableRowView(
                 align == TextAlign.End -> Alignment.TopEnd
                 else -> Alignment.TopStart
             }
-            val annotated = remember(content, cellNode, style, annotator, uppercase) {
+            val annotated = remember(content, cellNode, style, annotator, uppercase, currentLocale) {
                 if (cellNode != null) {
                     val trimmed = trimAnnotatedString(
                         content.buildMarkdownAnnotatedString(
@@ -653,7 +557,7 @@ private fun TableRowView(
                             annotatorSettings = annotator
                         )
                     )
-                    if (uppercase) trimmed.toUpperCase(LocaleList.current) else trimmed
+                    if (uppercase) trimmed.toUpperCase(currentLocale) else trimmed
                 } else {
                     AnnotatedString("")
                 }

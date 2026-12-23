@@ -23,10 +23,10 @@ import com.orch.app.protocol.model.ThinkingLevel
 import com.orch.app.protocol.model.UpdateThreadRequest
 import com.orch.app.protocol.runCatchingSuspend
 import com.orch.app.protocol.toApiError
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -266,11 +266,10 @@ class ChatStreamController(
 
         val expectedThreadId = current.threadId
         var targetThreadId = expectedThreadId
-        val result = CompletableDeferred<Boolean>()
         chatState.update { it.copy(sending = true, errorMessage = null) }
         _attachments.value = emptyList()
 
-        scope.launch {
+        return scope.async {
             runCatchingSuspend {
                 val attachmentsDto = uploader.encodeAll(pendingFiles, activeLimits())
                 val afterEncode = chatState.value
@@ -332,36 +331,38 @@ class ChatStreamController(
                     }
                 }
                 true
-            }.onSuccess { accepted ->
-                val stillOnSameThread = chatState.value.threadId == targetThreadId ||
-                    (expectedThreadId == null && chatState.value.threadId == null)
-                if (stillOnSameThread) {
-                    chatState.update { it.copy(sending = false) }
-                    if (!accepted && pendingFiles.isNotEmpty()) {
-                        _attachments.update { cur ->
-                            val uris = cur.mapTo(HashSet()) { it.uri }
-                            pendingFiles.filterNot { it.uri in uris } + cur
+            }.fold(
+                onSuccess = { accepted ->
+                    val stillOnSameThread = chatState.value.threadId == targetThreadId ||
+                        (expectedThreadId == null && chatState.value.threadId == null)
+                    if (stillOnSameThread) {
+                        chatState.update { it.copy(sending = false) }
+                        if (!accepted && pendingFiles.isNotEmpty()) {
+                            _attachments.update { cur ->
+                                val uris = cur.mapTo(HashSet()) { it.uri }
+                                pendingFiles.filterNot { it.uri in uris } + cur
+                            }
                         }
                     }
-                }
-                result.complete(accepted)
-            }.onFailure { err ->
-                OrchSentry.captureError(err, area = "chat", action = "send")
-                val stillOnSameThread = chatState.value.threadId == targetThreadId ||
-                    (expectedThreadId == null && chatState.value.threadId == null)
-                if (stillOnSameThread) {
-                    if (pendingFiles.isNotEmpty()) {
-                        _attachments.update { cur ->
-                            val uris = cur.mapTo(HashSet()) { it.uri }
-                            pendingFiles.filterNot { it.uri in uris } + cur
+                    accepted
+                },
+                onFailure = { err ->
+                    OrchSentry.captureError(err, area = "chat", action = "send")
+                    val stillOnSameThread = chatState.value.threadId == targetThreadId ||
+                        (expectedThreadId == null && chatState.value.threadId == null)
+                    if (stillOnSameThread) {
+                        if (pendingFiles.isNotEmpty()) {
+                            _attachments.update { cur ->
+                                val uris = cur.mapTo(HashSet()) { it.uri }
+                                pendingFiles.filterNot { it.uri in uris } + cur
+                            }
                         }
+                        chatState.update { it.copy(sending = false, errorMessage = err.toApiError().message) }
                     }
-                    chatState.update { it.copy(sending = false, errorMessage = err.toApiError().message) }
+                    false
                 }
-                result.complete(false)
-            }
-        }
-        return result.await()
+            )
+        }.await()
     }
 
     fun stop() {

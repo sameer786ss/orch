@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -36,6 +38,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -68,7 +72,6 @@ import com.orch.app.ui.ConnectorItemUi
 import com.orch.app.ui.ConnectorsUi
 import com.orch.app.ui.components.OrchAlertDialog
 import com.orch.app.ui.components.OrchBanner
-import com.orch.app.ui.components.OrchLoadingIndicator
 import com.orch.app.ui.components.OrchPrimaryButton
 import com.orch.app.ui.components.OrchSearchBar
 import com.orch.app.ui.components.OrchSecondaryButton
@@ -105,6 +108,7 @@ private fun formatCategoryLabel(raw: String): String =
 @Composable
 fun ConnectorsScreen(
     connectors: ConnectorsUi,
+    snackbarHostState: SnackbarHostState? = null,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onConnect: (String) -> Unit,
@@ -318,6 +322,17 @@ fun ConnectorsScreen(
                 }
             }
         },
+        snackbarHost = {
+            if (snackbarHostState != null) {
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier
+                        .widthIn(max = OrchDimens.ContentMaxWidth)
+                        .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
+                        .padding(horizontal = OrchDimens.ScreenPadding)
+                )
+            }
+        },
         contentWindowInsets = WindowInsets(0)
     ) { innerPadding ->
         LazyVerticalGrid(
@@ -354,9 +369,14 @@ fun ConnectorsScreen(
 
                 if (connectors.loading && connectors.items.isEmpty()) {
                     item(key = "loading", span = { GridItemSpan(maxLineSpan) }) {
-                        OrchLoadingIndicator(
-                            modifier = Modifier.padding(vertical = 48.dp)
-                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 48.dp)
+                        ) {
+                            CircularProgressIndicator()
+                        }
                     }
                 } else if (filteredItems.isEmpty() && !(connectors.items.isEmpty() && connectors.error != null)) {
                     item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {

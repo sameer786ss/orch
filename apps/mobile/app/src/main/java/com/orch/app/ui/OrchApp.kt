@@ -11,40 +11,28 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.PermanentDrawerSheet
 import androidx.compose.material3.PermanentNavigationDrawer
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -72,7 +60,6 @@ fun OrchApp(
     onLaunchOAuth: (String) -> Unit
 ) {
     val context = LocalContext.current
-    val density = LocalDensity.current
     val application = context.applicationContext as Application
     val vm: OrchViewModel = viewModel(
         viewModelStoreOwner = viewModelStoreOwner,
@@ -88,8 +75,6 @@ fun OrchApp(
     val snackbar = remember { SnackbarHostState() }
     var sheet by rememberSaveable { mutableStateOf(Sheet.None) }
     var screen by rememberSaveable { mutableStateOf(AppScreen.Chat) }
-    var composerClearanceDp by remember { mutableStateOf(112.dp) }
-    var snackbarHeightPx by remember { mutableIntStateOf(0) }
 
     val launchOAuth: (String) -> Unit = remember(onLaunchOAuth, vm) {
         { url ->
@@ -185,12 +170,6 @@ fun OrchApp(
         )
     }
 
-    val snackbarLift = if (snackbar.currentSnackbarData != null && snackbarHeightPx > 0) {
-        with(density) { snackbarHeightPx.toDp() } + 8.dp
-    } else {
-        0.dp
-    }
-
     val mainBody: @Composable () -> Unit = {
         Row(
             modifier = Modifier.fillMaxSize()
@@ -199,7 +178,7 @@ fun OrchApp(
                 ChatPaneHost(
                     vm = vm,
                     isExpanded = isExpanded,
-                    snackbarLift = snackbarLift,
+                    snackbarHostState = snackbar.takeIf { screen == AppScreen.Chat },
                     onMenu = { scope.launch { drawerState.open() } },
                     onPickWorkspace = { sheet = Sheet.Workspaces },
                     onOpenExplorer = {
@@ -221,13 +200,13 @@ fun OrchApp(
                         }
                     },
                     onAttach = { sheet = Sheet.Attach },
-                    onPickModel = { sheet = Sheet.Models },
-                    onComposerClearanceChanged = { composerClearanceDp = it }
+                    onPickModel = { sheet = Sheet.Models }
                 )
 
                 ConnectorsOverlayHost(
                     visible = screen == AppScreen.Connectors,
                     vm = vm,
+                    snackbarHostState = snackbar.takeIf { screen == AppScreen.Connectors },
                     onBack = { screen = AppScreen.Chat },
                     launchOAuth = launchOAuth
                 )
@@ -243,70 +222,46 @@ fun OrchApp(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        if (isExpanded) {
-            PermanentNavigationDrawer(
-                drawerContent = {
-                    PermanentDrawerSheet(
-                        windowInsets = WindowInsets(0),
-                        modifier = Modifier.width(OrchDimens.PermanentDrawerWidth)
-                    ) {
-                        Row(modifier = Modifier.fillMaxSize()) {
-                            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                                drawerContent()
-                            }
-                            VerticalDivider()
-                        }
-                    }
-                }
-            ) {
-                mainBody()
-            }
-        } else {
-            ModalNavigationDrawer(
-                drawerState = drawerState,
-                gesturesEnabled = screen == AppScreen.Chat,
-                drawerContent = {
-                    ModalDrawerSheet(
-                        windowInsets = WindowInsets(0),
-                        modifier = Modifier.width(OrchDimens.ModalDrawerMaxWidth)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .onFocusChanged { drawerHasFocus = it.hasFocus }
-                                .focusTarget()
-                        ) {
+    if (isExpanded) {
+        PermanentNavigationDrawer(
+            drawerContent = {
+                PermanentDrawerSheet(
+                    windowInsets = WindowInsets(0),
+                    modifier = Modifier.width(OrchDimens.PermanentDrawerWidth)
+                ) {
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                             drawerContent()
                         }
+                        VerticalDivider()
                     }
                 }
-            ) {
-                mainBody()
             }
+        ) {
+            mainBody()
         }
-
-        val snackbarModifier = if (screen == AppScreen.Chat) {
-            Modifier
-                .align(Alignment.BottomCenter)
-                .widthIn(max = OrchDimens.ContentMaxWidth)
-                .padding(
-                    start = OrchDimens.ScreenPadding,
-                    end = OrchDimens.ScreenPadding,
-                    bottom = composerClearanceDp + 8.dp
-                )
-        } else {
-            Modifier
-                .align(Alignment.BottomCenter)
-                .widthIn(max = OrchDimens.ContentMaxWidth)
-                .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
-                .padding(horizontal = OrchDimens.ScreenPadding, vertical = 12.dp)
+    } else {
+        ModalNavigationDrawer(
+            drawerState = drawerState,
+            gesturesEnabled = screen == AppScreen.Chat,
+            drawerContent = {
+                ModalDrawerSheet(
+                    windowInsets = WindowInsets(0),
+                    modifier = Modifier.width(OrchDimens.ModalDrawerMaxWidth)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .onFocusChanged { drawerHasFocus = it.hasFocus }
+                            .focusTarget()
+                    ) {
+                        drawerContent()
+                    }
+                }
+            }
+        ) {
+            mainBody()
         }
-
-        SnackbarHost(
-            hostState = snackbar,
-            modifier = snackbarModifier.onSizeChanged { snackbarHeightPx = it.height }
-        )
     }
 
     SheetsHost(
