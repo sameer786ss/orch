@@ -14,11 +14,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ShortNavigationBar
-import androidx.compose.material3.ShortNavigationBarItem
-import androidx.compose.material3.ShortNavigationBarItemDefaults
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -225,7 +224,6 @@ fun LauncherPill(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun OrchTabBar(
     selected: HomeTab,
@@ -233,14 +231,17 @@ fun OrchTabBar(
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
-    ShortNavigationBar(
+    NavigationBar(
         containerColor = scheme.background,
+        tonalElevation = 0.dp,
         windowInsets = WindowInsets(0),
-        modifier = modifier.fillMaxWidth()
+        modifier = modifier
+            .fillMaxWidth()
+            .height(64.dp)
     ) {
         HomeTab.entries.forEach { tab ->
             val isSelected = tab == selected
-            ShortNavigationBarItem(
+            NavigationBarItem(
                 selected = isSelected,
                 onClick = { onSelect(tab) },
                 icon = {
@@ -258,13 +259,12 @@ fun OrchTabBar(
                         overflow = TextOverflow.Ellipsis
                     )
                 },
-                colors = ShortNavigationBarItemDefaults.colors(
+                colors = NavigationBarItemDefaults.colors(
                     selectedIconColor = scheme.onSurface,
                     unselectedIconColor = scheme.onSurfaceVariant,
-                    selectedTextColorTopIconPosition = scheme.onSurface,
-                    selectedTextColorStartIconPosition = scheme.onSurface,
+                    selectedTextColor = scheme.onSurface,
                     unselectedTextColor = scheme.onSurfaceVariant,
-                    selectedIndicatorColor = scheme.surfaceContainerHigh
+                    indicatorColor = scheme.surfaceContainerHigh
                 )
             )
         }
